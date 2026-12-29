@@ -180,7 +180,7 @@ priv fn review_composer(app: App, mut v: ui.View<Msg>, open: bool) {
     let t = app.theme
     let r = app.git.reviews
     if r.reply is .Some(id) { git_button(mut v, t, "reply", if t.language == .Spanish { "Responder a $id  ×" } else { "Reply to $id  ×" }, .Review(.Respond(.None))) }
-    ftll.design.field(mut v, t, "comment", t.word("Leave a comment"), r.body, |move q| .Git(.Review(.Body(move q))))
+    comment_editor(app, mut v, r.body, t.word("Leave a comment"), 96.0)
     v.row("submit", git_bar()) { mut v =>
         git_button(mut v, t, "post", t.word("Comment…"), .Review(.Post))
         if open && r.reply.is_none() {
@@ -396,19 +396,6 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
         }
         patch_view(app, mut v)
         if full && !app.git.reader.listing { review_file_footer(app, mut v) }
-        let reader = app.git.reader
-        if reader.anchor.is_some() && reader.file < reader.files.len() && reader.cursor < reader.index.lines.len() {
-            let row = reader.index.lines[reader.cursor]
-            let n = if reader.left { row.old } else { row.new }
-            for c in p.inline {
-                if c.path != reader.files[reader.file].path || c.line != .Some(n) || reader.left != (c.side == .Left) { continue }
-                let author = c.author.clone() ?? t.word("Reviewer")
-                v.row("inline-${c.id}", git_bar()) { mut v =>
-                    v.text_box("text", "$author · ${c.body}", .Fill, .Fill, v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
-                    git_button(mut v, t, "reply", t.word("Reply"), .Review(.Respond(.Some(c.parent ?? c.id))))
-                }
-            }
-        }
     } else {
         let step = if r.tab == .Guide { r.tour ?? 0 } else { 0 }
         v.scroll("detail-$tab-$step", ui.Box { h: .Fill, gap: if full { 20.0 } else { ftll.design.SPACE_X3 } }) { mut v => review_content(app, mut v, p) }

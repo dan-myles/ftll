@@ -108,7 +108,7 @@ priv fn git_issue_view(app: App, mut v: ui.View<Msg>, p: ftll.protocol.IssuesVie
             }
             ftll.design.paragraph(mut v,t,"body-${comment.id}",comment.body,t.ink)
         }
-        ftll.design.field(mut v,t,"comment",t.word("Leave a comment"),r.body,|move text| .Git(.Review(.Body(move text))))
+        comment_editor(app, mut v, r.body, t.word("Leave a comment"), 96.0)
         v.row("submit",ui.Box {}) { mut v =>
             v.spacer("space",.Fill,.Hug)
             ftll.design.button(mut v,t,"post",t.word("Comment…"),.Git(.Review(.Post)))

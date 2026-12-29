@@ -109,14 +109,15 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
             let y = r.top(row).to_f32() * pitch - r.scroll
             let bottom = if r.draft_after() == .Some(row + 1) { r.base_top(row + 1) } else { r.top(row + 1) }
             if r.annotations.get_view(row) is .Some(notes) {
-                bottom -= notes.len() * COMMENT_ROWS
+                bottom -= notes.len() * r.comment_rows
                 for j in 0..notes.len() {
                     if notes[j] >= comments.len() { continue }
                     let note = comments[notes[j]]
+                    if note.remote.is_some() { continue }
                     let at = (bottom + j * COMMENT_ROWS).to_f32() * pitch - r.scroll
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at, w: width, h: pitch * COMMENT_ROWS.to_f32() }, fill: t.base })
                     if !r.split || left == note.left {
-                        let body = if note.remote.is_some() { "${note.location} · ${note.body}" } else { note.body.clone() }
+                        let body = note.body.clone()
                         let label = t.font(ftll.design.TEXT_UI)
                         let y = at + (pitch * COMMENT_ROWS.to_f32() - label.line_height) / 2.0
                         patch_text(mut v, "↳", ftll.design.SPACE_X3, y, label, t.ink2)

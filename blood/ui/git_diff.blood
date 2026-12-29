@@ -120,6 +120,7 @@ pub struct PatchReader {
     layout_menu: bool = false
     folded: Set<u64> = Set.new()
     layouts: Map<u64, bool> = Map.new()
+    navigating: bool = false
     anchor: Option<u64> = .None
     cursor: u64 = 0
     left: bool = false
@@ -127,13 +128,15 @@ pub struct PatchReader {
     finding: bool = false
     comparison: str = ""
     query: str = ""
-    note: str = ""
+    note: PromptEditor = PromptEditor {}
+    parent: Option<u64> = .None
     added: u64 = 0
     removed: u64 = 0
     first_file: u64 = 0
     columns: u64 = 0
     tops: Vec<u64> = []
     annotations: Map<u64, Vec<u64>> = Map.new()
+    comment_rows: u64 = COMMENT_ROWS
     annotated: Option<u64> = .None
 }
 
@@ -154,7 +157,8 @@ fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     r.horizontal = 0.0
     r.layout_menu = false
     r.listing = false
-    r.note = ""
+    r.note = PromptEditor {}
+    r.parent = .None
 }
 
 fn PatchReader.count(r: PatchReader) -> u64 {
@@ -168,6 +172,7 @@ fn PatchReader.row(r: PatchReader, i: u64) -> u64 {
 fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
     if i >= r.index.lines.len() { return }
     let _ = r.folded.remove(r.file)
+    r.navigating = false
     r.cursor = i
     r.anchor = .Some(i)
     r.left = r.index.lines[i].kind == .Remove
@@ -196,6 +201,7 @@ fn PatchReader.step(mut r: PatchReader, back: bool, target: PatchTarget, pitch: 
             if search && !std.text.lower(s[line.start..line.end]).contains(q) { continue }
             if file != r.file { r.select_file(file) }
             r.jump(i, pitch)
+            r.navigating = true
             return
         }
     }
@@ -219,10 +225,12 @@ fn patch_blob(mut r: PatchReader, source: str) -> bool {
 // The draft moves with the selection. Account for it at lookup time so
 // typing in a large patch never rebuilds the index.
 priv const COMMENT_ROWS: u64 = 2
-priv const DRAFT_ROWS: u64 = 5
+fn PatchReader.draft_rows(r: PatchReader) -> u64 {
+    if r.note.doc.text().is_empty() && r.note.marked.is_empty() { 5 } else { 7 }
+}
 
 fn PatchReader.draft_after(r: PatchReader) -> Option<u64> {
-    if r.anchor.is_none() || r.dragging || r.cursor >= r.index.lines.len() { return .None }
+    if r.navigating || r.anchor.is_none() || r.dragging || r.cursor >= r.index.lines.len() { return .None }
     .Some(r.row(r.cursor) + 1)
 }
 
@@ -232,15 +240,15 @@ fn PatchReader.base_top(r: PatchReader, row: u64) -> u64 {
 
 fn PatchReader.top(r: PatchReader, row: u64) -> u64 {
     let y = r.base_top(row)
-    if r.draft_after() is .Some(after) && row >= after { return y + DRAFT_ROWS }
+    if r.draft_after() is .Some(after) && row >= after { return y + r.draft_rows() }
     y
 }
 
 fn PatchReader.locate(r: PatchReader, offset: u64) -> u64 {
     let y = offset
     if r.draft_after() is .Some(after) && y >= r.base_top(after) {
-        if y < r.base_top(after) + DRAFT_ROWS { return after - 1 }
-        y -= DRAFT_ROWS
+        if y < r.base_top(after) + r.draft_rows() { return after - 1 }
+        y -= r.draft_rows()
     }
     if r.tops.is_empty() { return y }
     let lo: u64 = 0
@@ -286,6 +294,7 @@ priv fn patch_rows(source: str, l: PatchLine, cols: u64) -> u64 {
 priv fn patch_annotations(mut r: PatchReader, comments: Vec<GitComment>) {
     r.annotations.clear()
     r.annotated = .Some(comments.len())
+    r.comment_rows = if !comments.is_empty() && comments[0].remote.is_some() { 4 } else { COMMENT_ROWS }
     let locations: Map<(bool, u32), Vec<u64>> = Map.new()
     for i in 0..comments.len() {
         let note = comments[i]
@@ -337,7 +346,7 @@ fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font, comments: Vec<Git
             if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
             if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
         }
-        if r.annotations.get_view(i) is .Some(notes) { height += notes.len() * COMMENT_ROWS }
+        if r.annotations.get_view(i) is .Some(notes) { height += notes.len() * r.comment_rows }
         y += height
     }
     r.tops.push(y)

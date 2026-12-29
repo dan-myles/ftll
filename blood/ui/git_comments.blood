@@ -1,0 +1,119 @@
+namespace ftll.ui
+
+// A queued edit belongs to the exact draft the platform field displayed.
+priv fn comment_target(app: App) -> str {
+    let g = app.git
+    let r = g.reviews
+    let sheet = if app.nav.sheet is .Some(s) { s.path.clone() } else { "" }
+    let head = if r.page is .Some(p) { p.head_oid.clone() } else { "" }
+    let key = "${g.project}/${g.thread}/${r.issues}/${r.number}/$head/$sheet"
+    if sheet == "comments" || sheet == "review" { return key }
+    if g.screen == .Pulls && (r.issues || r.tab == .Conversation) { return "$key/body/${r.reply ?? 0}" }
+    let d = g.reader
+    if g.screen != .Changes && !(g.screen == .Pulls && r.tab == .Files) { return "" }
+    if d.file >= d.files.len() || d.draft_after().is_none() { return "" }
+    "$key/${d.files[d.file].path}/${d.left}/${d.anchor ?? 0}/${d.cursor}/${d.parent ?? 0}"
+}
+
+priv fn comment_inset(app: App) -> f32 {
+    if app.git.screen == .Pulls && !app.git.reader.split { 80.0 } else { 0.0 }
+}
+
+priv fn prepare_comment(mut app: App, host: u64, width: f32) -> bool needs { ui.WindowHost } {
+    if host == 0 { return false }
+    let room = width - (if speech_available(app) { ftll.design.SIZE_ROW } else { 0.0 })
+    if app.nav.sheet is .Some(s) {
+        if s.path == "comments" { return draft_layout(mut app.git.summary, app.theme, host, room, 96.0) }
+        if s.path == "review" { return draft_layout(mut app.git.reviews.body, app.theme, host, room + 8.0, 100.0) }
+        return false
+    }
+    if app.git.screen == .Pulls && (app.git.reviews.issues || app.git.reviews.tab == .Conversation) {
+        return draft_layout(mut app.git.reviews.body, app.theme, host, room, 96.0)
+    }
+    if app.git.reader.draft_after().is_none() { return false }
+    let h = app.git.reader.draft_rows().to_f32() * ftll.design.code_font(app.theme, .Plain).line_height - 64.0
+    draft_layout(mut app.git.reader.note, app.theme, host, room - 24.0 - comment_inset(app), h)
+}
+
+priv fn comment_edit(mut e: PromptEditor, mut clipboard: Option<str>, host: u64, move event: ui.InputEvent) needs { ui.WindowHost } {
+    if event.kind is .Down { button: .Right, .. } { spelling_click(mut e, event.x, event.y); return }
+    editor_input(mut e, mut clipboard, host, move event)
+}
+
+priv fn comment_input(mut app: App, target: str, key: ui.Id, move event: ui.InputEvent, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    if target.is_empty() || target != comment_target(app) || app.git.thread != app.thread.value { return }
+    if !(event.kind is .Blur) && (app.git.pending.is_some() || app.git.proposal.is_some()) { return }
+    if event.kind is .Down { cmds.focus(key) }
+    let host = app.transcript.host
+    if app.nav.sheet is .Some(s) && s.path == "comments" {
+        let before = app.git.summary.doc.rev()
+        comment_edit(mut app.git.summary, mut app.clipboard, host, move event)
+        if app.git.summary.doc.rev() != before { app.machines.after_move = .None }
+    } else if app.git.screen == .Pulls && (git_modal(app) || app.git.reviews.issues || app.git.reviews.tab == .Conversation) {
+        comment_edit(mut app.git.reviews.body, mut app.clipboard, host, move event)
+    } else { comment_edit(mut app.git.reader.note, mut app.clipboard, host, move event) }
+}
+
+priv fn comment_editor(app: App, mut v: ui.View<Msg>, e: PromptEditor, hint: str, height: f32) {
+    let t = app.theme
+    let target = comment_target(app)
+    let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CARD,
+        border: .Some(if e.focused { t.line_strong } else { t.line }), border_w: 1.0 })
+    v.row("comment-editor", ui.Box { h: .Fixed(height), style }) { mut v =>
+        let key = v.scope_id().child("editor").child("edit")
+        v.col("editor", ui.Box { h: .Fill, w: .Fill }) { mut v =>
+            draft_paint(e, mut v, t, hint)
+            let clear = ui.Color.clear()
+            let input = v.style(ui.Style { bg: .Some(clear), pressed_bg: .Some(clear), hover_bg: .Some(clear),
+                color: .Some(clear), font: t.font(ftll.design.TEXT_REPLY) })
+            v.platform_field("edit", hint, e.doc.text(), e.selection, e.doc.rev(), true, ui.FieldSpec { style: input, h: .Fill })
+            v.describe_label(hint)
+            v.on_input { move event =>
+                if event.mods.cmd && event.kind is .Key { key: .Enter, .. } { return .Pass }
+                match draft_reply(e, key, move event) {
+                    .Send(.DraftInput(_, input_event)) => .Send(.Git(.CommentInput(target.clone(), key, move input_event)))
+                    _ => .Pass
+                }
+            }
+        }
+        if speech_available(app) {
+            icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(key)))
+        }
+    }
+}
+
+// Only materialize the comment cards intersecting the patch viewport.
+// The same row offsets drive painting, selection and pointer hit testing.
+priv fn inline_threads(app: App, mut v: ui.View<Msg>, pitch: f32) {
+    let r = app.git.reader
+    if r.annotations.is_empty() { return }
+    let t = app.theme
+    let first = r.locate((r.scroll / pitch).to_u64())
+    let end = std.num.min(r.count(), r.locate(((r.scroll + v.height()) / pitch).to_u64()) + 2)
+    let height = r.comment_rows.to_f32() * pitch
+    for row in first..end {
+        let .Some(notes) = r.annotations.get_view(row) else { continue }
+        let bottom = if r.draft_after() == .Some(row + 1) { r.base_top(row + 1) } else { r.top(row + 1) }
+        for j in 0..notes.len() {
+            let i = notes[j]
+            if i >= app.git.reviews.notes.len() { continue }
+            let note = app.git.reviews.notes[i]
+            let .Some(parent) = note.remote else { continue }
+            let y = (bottom - (notes.len() - j) * r.comment_rows).to_f32() * pitch - r.scroll
+            if y + height <= 0.0 || y >= v.height() { continue }
+            v.col("thread-$i", ui.Box { h: .Fill, pad: ui.Insets { top: y, left: if r.split { 8.0 } else { 80.0 }, right: 8.0 } }) { mut v =>
+                v.col("card", ui.Box { h: .Fixed(height), pad: ui.Insets.xy(12.0, 4.0), style: v.style(ui.Style { bg: .Some(t.raised), clip_children: true }) }) { mut v =>
+                    v.row("byline", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
+                        ftll.design.label(mut v, t, "author", note.location, ftll.design.TEXT_UI_STRONG, t.ink)
+                        ftll.design.label(mut v, t, "time", review_age(app.now_ms, note.at), ftll.design.TEXT_UI, t.ink3)
+                        v.spacer("gap", .Fill, .Hug)
+                        git_button(mut v, t, "reply", t.word("Reply"), .Review(.InlineReply(parent)))
+                    }
+                    v.scroll("text", ui.Box { h: .Fill }) { mut v =>
+                        ftll.design.paragraph(mut v, t, "body", note.body, t.ink, ftll.design.TEXT_UI)
+                    }
+                }
+            }
+        }
+    }
+}

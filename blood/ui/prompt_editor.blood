@@ -101,6 +101,9 @@ priv fn draft_layout(mut e: PromptEditor, t: ftll.design.Theme, host: u64, width
 pub fn editor_cursor(app: App, rect: ui.Rect) -> ui.ImeCursor {
     let caret = if app.git.form.message.focused { app.git.form.message.ime }
         else if app.git.form.description.focused { app.git.form.description.ime }
+        else if git_modal(app) && app.git.summary.focused { app.git.summary.ime }
+        else if app.git.reviews.body.focused && (git_modal(app) || app.git.reviews.tab == .Conversation) { app.git.reviews.body.ime }
+        else if app.git.reader.note.focused && app.git.reader.anchor.is_some() { app.git.reader.note.ime }
         else if app.construct.swarm.goal.focused { app.construct.swarm.goal.ime }
         else if app.nav.page.is_some() { answer_cursor(app.files.inbox) ?? app.prompt_editor.ime }
         else { answer_cursor(app.files.inline) ?? app.prompt_editor.ime }

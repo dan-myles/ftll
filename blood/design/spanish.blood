@@ -1743,6 +1743,7 @@ priv fn es_11(english: str) -> str {
         "File change" => "Cambio de archivo"
         "File changed on disk. Your draft is intact." => "El archivo cambió en el disco. Tu borrador sigue intacto."
         "Fingerprint" => "Huella digital"
+        "Finish or cancel the current comment first." => "Termina o cancela el comentario actual antes de continuar."
         "Fixed items" => "Elementos fijos"
         "Fleet roles" => "Funciones en la flota"
         "Folder path" => "Ruta de la carpeta"

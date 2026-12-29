@@ -16,7 +16,7 @@ fn git_movable(app: App) -> bool {
         app.run.is_some() || !app.items.is_empty() || !app.composer.queue.is_empty() ||
         app.watch.is_some() || app.pending_submit.is_some() || app.creating.is_some() || app.clear_request.is_some() ||
         app.editing.is_some() || !app.saved_draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() ||
-        app.conversations.contains(app.thread) || !app.git.comments.is_empty() || !app.git.reader.note.is_empty() { return false }
+        app.conversations.contains(app.thread) || !app.git.comments.is_empty() || !app.git.reader.note.doc.text().is_empty() { return false }
     for (_, notes) in app.git.sending_comments.entries() { if notes.thread == app.thread.value { return false } }
     let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
     let old = app.side.list.rows[i].data

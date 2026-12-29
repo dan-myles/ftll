@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv struct ReviewData {
+    always: bool = false
     hooks: Option<ftll.protocol.PushHooks> = .None
     pending: Option<u64> = .None
     preview: str = ""
@@ -18,6 +19,7 @@ priv struct PrivateReply {
 pub enum ReviewAction {
     Preview(u64)
     Link(u64)
+    RememberHooks
     Hook(ftll.protocol.HookChoice)
     Private(str)
     Erase
@@ -96,8 +98,15 @@ priv fn request_review(mut app: App, rev: u64, move action: ReviewAction) {
     }
     if app.connection != "Connected" { return }
     let key = row.source.clone()
-    if action is .Hook(choice) && row.review.hooks.is_some() {
-        let serial = area_request(mut app, .Files, .Queue(.Answer { entry: key, answer: .Text { text: choice.label() } }))
+    if row.review.hooks.is_some() {
+        if action is .RememberHooks { app.files.inbox.rows[i].review.always = !row.review.always; return }
+        let text = match action {
+            .Decline => "Decline"
+            .Hook(.Always) if !row.review.always => return
+            .Hook(choice) => choice.label()
+            _ => return
+        }
+        let serial = area_request(mut app, .Files, .Queue(.Answer { entry: key, answer: .Text { text } }))
         app.files.inbox.rows[i].sending = .Some(serial)
         return
     }
@@ -198,12 +207,8 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
     }
     if row.review.pending.is_some() { ftll.design.heading(mut v, t, "pending", t.word("Loading preview…")); return true }
     if row.review.hooks is .Some(hooks) {
-        ftll.design.paragraph(mut v, t, "destination", if t.language == .Spanish { "¿Ejecutar los hooks de Git para subir a ${hooks.destination}?" } else { "Run Git hooks for the push to ${hooks.destination}?" }, t.ink)
-        if hooks.preview is .Some(preview) {
-            ftll.design.paragraph(mut v, t, "summary", if t.language == .Spanish { "${preview.source} → ${preview.destination} · Commits: ${preview.count} · Archivos: ${preview.files}" } else { "${preview.source} → ${preview.destination} · ${preview.count} commits · ${preview.files} files" }, t.ink2)
-            for commit in preview.commits { ftll.design.paragraph(mut v, t, commit.short, "${commit.short}  ${commit.subject}", t.ink2, ftll.design.TEXT_CODE) }
-        }
-        for n in 0..hooks.names.len() { ftll.design.button(mut v, t, "hook-$n", hooks.names[n], .Files(.Review(rev, .Preview(n)))) }
+        ftll.design.card(mut v, t, "push") { mut v => review_hooks(mut v, t, row, hooks) }
+        return true
     }
     if row.review.candidate && row.review.oid.is_empty() {
         ftll.design.button(mut v, t, "review", t.word("Review proposed change"), .Files(.Review(rev, .Preview(0))))
@@ -212,11 +217,6 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
         if row.review.candidate && row.review.preview.len() <= 16384 && row.review.preview.split("\n").len() <= 120 {
             candidate_preview(mut v,t,row.review.preview)
         } else { ftll.design.paragraph(mut v, t, "preview", row.review.preview, t.ink, ftll.design.TEXT_CODE) }
-    }
-    if row.review.hooks.is_some() {
-        let choices: Vec<ftll.protocol.HookChoice> = [.Once, .Always, .Skip]
-        for choice in choices { ftll.design.button(mut v, t, choice.label(), choice.label(), .Files(.Review(rev, .Hook(choice)))) }
-        return true
     }
     false
 }
@@ -233,5 +233,32 @@ priv fn candidate_preview(mut v: ui.View<Msg>, t: ftll.design.Theme, text: str) 
                 ftll.design.paragraph(mut v,t,"line",line,t.ink,ftll.design.TEXT_CODE)
             }
         }
+    }
+}
+
+priv fn review_hooks(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, hooks: ftll.protocol.PushHooks) {
+    let rev = row.revision
+    ftll.design.label(mut v, t, "waiting", t.word("Waiting on you"), ftll.design.TEXT_UI_STRONG, t.palette.copper)
+    if hooks.preview is .Some(preview) {
+        outgoing_preview(mut v, t, preview, true)
+    } else {
+        ftll.design.paragraph(mut v, t, "destination", if t.language == .Spanish { "¿Ejecutar los hooks de Git para subir a ${hooks.destination}?" } else { "Run Git hooks for the push to ${hooks.destination}?" }, t.ink)
+    }
+    for n in 0..hooks.names.len() {
+        ftll.design.button(mut v, t, "hook-$n", "›  ${hooks.names[n]}", .Files(.Review(rev, .Preview(n))), ftll.design.Button { tone: .Quiet })
+    }
+    if !row.review.preview.is_empty() {
+        ftll.design.paragraph(mut v, t, "script", row.review.preview, t.ink, ftll.design.TEXT_CODE)
+    }
+    ftll.design.paragraph(mut v, t, "explain", t.word("The repository runs this code on the machine before pushing."), t.ink2, ftll.design.TEXT_UI)
+    sheet_switch(mut v, t, "remember", t.word("Always allow these hooks in this project"), row.review.always, .Files(.Review(rev, .RememberHooks)))
+    ftll.design.rule(mut v, t, "hook-rule")
+    v.row("hook-actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        if row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", t.word("Open thread"), .WatchThread(thread.clone())) }
+        ftll.design.button(mut v, t, "skip", t.word("Push without hooks"), .Files(.Review(rev, .Hook(.Skip))), ftll.design.Button { tone: .Quiet })
+        v.spacer("gap", .Fill, .Hug)
+        ftll.design.button(mut v, t, "deny", t.word("Deny"), .Files(.Review(rev, .Decline)), ftll.design.Button { tone: .Quiet })
+        let choice: ftll.protocol.HookChoice = if row.review.always { .Always } else { .Once }
+        ftll.design.button(mut v, t, "allow", t.word("Allow and push"), .Files(.Review(rev, .Hook(choice))), ftll.design.Button { tone: .Primary })
     }
 }

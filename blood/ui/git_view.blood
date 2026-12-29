@@ -18,7 +18,6 @@ pub enum PatchMsg {
     Start(u64, bool, bool)
     Extend(u64)
     Release
-    Note(str)
     CancelNote
     Copy
     Draft
@@ -57,11 +56,19 @@ priv fn selected_patch(r: PatchReader, excerpt: bool = false) -> str {
 
 fn patch_update(mut app: App, move msg: PatchMsg) {
     let pitch = ftll.design.code_font(app.theme, .Plain).line_height
+    if msg is .Start || msg is .Step || msg is .Search || msg is .File || msg is .NextFile {
+        if !app.git.reader.note.doc.text().is_empty() || !app.git.reader.note.marked.is_empty() {
+            app.git.error = .Local("Finish or cancel the current comment first.")
+            return
+        }
+        app.git.reader.parent = .None
+    }
     match move msg {
+        .CancelNote => { app.git.error = .None; patch_move(mut app.git.reader, .CancelNote, pitch) }
         .Copy => app.clipboard = .Some(selected_patch(app.git.reader))
         .Draft => {
             let r = app.git.reader
-            if r.file >= r.files.len() || r.anchor.is_none() || r.note.trim().is_empty() { return }
+            if r.file >= r.files.len() || r.anchor.is_none() || r.note.doc.text().trim().is_empty() { return }
             let line = r.index.lines[r.cursor]
             let n = if r.left { line.old } else { line.new }
             if n == 0 { app.git.error = .Local("End the selection on a line of code"); return }
@@ -72,9 +79,9 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             let side = if r.left { " (old)" } else { "" }
             let excerpt = selected_patch(r, true)
             app.machines.after_move = .None
-            app.git.comments.push(GitComment { path: r.files[r.file].path.clone(), line: std.num.max(a, n), left: r.left, location: "${r.files[r.file].path}:$range$side", body: r.note.clone(), excerpt: move excerpt })
+            app.git.comments.push(GitComment { path: r.files[r.file].path.clone(), line: std.num.max(a, n), left: r.left, location: "${r.files[r.file].path}:$range$side", body: r.note.doc.to_str(), excerpt: move excerpt })
             app.git.error = .None
-            app.git.reader.note = ""
+            app.git.reader.note = PromptEditor {}
             app.git.reader.anchor = .None
         }
         action => {
@@ -107,6 +114,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
                 r.scroll = std.num.max(0.0, (r.top(r.row(r.cursor)).to_f32() - 3.0) * pitch)
             }
             else { r.step(false, .Change, pitch) }
+            r.navigating = false
         }
         .Files(dy) => {
             if r.files.len() <= 4 || dy == 0.0 { return }
@@ -128,8 +136,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Search(back) => r.step(back, .Search, pitch)
         .Find => r.finding = !r.finding
         .Query(text) => r.query = move text
-        .Note(text) => r.note = move text
-        .CancelNote => { r.note = ""; r.anchor = .None; r.dragging = false }
+        .CancelNote => { r.note = PromptEditor {}; r.parent = .None; r.anchor = .None; r.dragging = false }
         .Layout(value) => if value != r.split { patch_switch_layout(mut r, pitch) }
         .Split => patch_switch_layout(mut r, pitch)
         .List => r.listing = !r.listing
@@ -142,6 +149,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
             if !extend || r.anchor.is_none() || left != r.left { r.anchor = .Some(i) }
             r.cursor = i
             r.left = left
+            r.navigating = false
             r.dragging = true
         }
         .Extend(i) => { if r.dragging && i < r.index.lines.len() { r.cursor = i } }
@@ -163,12 +171,12 @@ priv fn patch_input(r: PatchReader, comments: Vec<GitComment>, pitch: f32, cell:
             let bottom = if r.draft_after() == .Some(row + 1) { r.base_top(row + 1) } else { r.top(row + 1) }
             let line = ((r.scroll + e.y) / pitch).to_u64()
             if line >= bottom { return .Pass }
-            if r.annotations.get_view(row) is .Some(notes) && line + notes.len() * COMMENT_ROWS >= bottom {
-                let offset = (line + notes.len() * COMMENT_ROWS - bottom) / COMMENT_ROWS
+            if r.annotations.get_view(row) is .Some(notes) && line + notes.len() * r.comment_rows >= bottom {
+                let offset = (line + notes.len() * r.comment_rows - bottom) / r.comment_rows
                 if offset >= notes.len() || notes[offset] >= comments.len() { return .Pass }
                 let note = comments[notes[offset]]
                 if r.split && (e.x < e.rect.w / 2.0) != note.left { return .Pass }
-                if note.remote is .Some(id) { return .Send(.Git(.Review(.Locate(id)))) }
+                if note.remote is .Some(id) { return .Send(.Git(.Review(.InlineReply(id)))) }
                 return .Send(.Git(.Comments))
             }
             let left = r.split && e.x < e.rect.w / 2.0
@@ -316,7 +324,8 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
     }
     let count = r.files.len()
     let review = app.git.screen == .Pulls
-    if review { review_file_controls(app, mut v) }
+    let single = review && count == 1 && !r.listing && !review_single(app)
+    if review && !single { review_file_controls(app, mut v) }
     if r.listing {
         if !review { git_button(mut v, t, "all", t.word("Back to patch"), .Read(.List)) }
         v.scroll("file-list", ui.Box { h: .Fill }) { mut v =>
@@ -383,6 +392,10 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
         if review {
             ftll.design.label(mut v,t,"added","+${file.additions}",ftll.design.TEXT_CODE,t.ok)
             ftll.design.label(mut v,t,"removed","−${file.deletions}",ftll.design.TEXT_CODE,t.failure)
+            if single {
+                icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, t.word("Find in diff"), .Git(.Read(.Find)))
+                git_button(mut v, t, "layout", if r.split { t.word("Unified") } else { t.word("Split") }, .Read(.Split))
+            }
         } else {
             let mode = if r.split { t.word("Split") } else { t.word("Unified") }
             v.row("mode",ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: v.style(t.interactive(ui.Color.clear(),.Rest)) }) { mut v =>
@@ -431,18 +444,18 @@ priv fn patch_body(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>, lan
             }
             let cell = v.measure_text("0", ftll.design.code_font(t, .Plain))
             v.on_input { move e => patch_input(r, comments, pitch, cell, e) }
-            if r.anchor.is_some() && !r.dragging {
-                let top = if r.draft_after() is .Some(after) { (r.base_top(after).to_f32() * pitch - r.scroll).max(0.0) } else { 0.0 }
-                let height = DRAFT_ROWS.to_f32() * pitch
-                v.col("editor", ui.Box { h: .Fill }) { mut v =>
-                    if top > 0.0 { v.rect("offset", ui.Box { h: .Fill, max_h: top }) }
+            if app.git.screen == .Pulls { inline_threads(app, mut v, pitch) }
+            if r.draft_after() is .Some(after) {
+                let top = r.base_top(after).to_f32() * pitch - r.scroll
+                let height = r.draft_rows().to_f32() * pitch
+                v.col("editor", ui.Box { h: .Fill, pad: ui.Insets { top, left: comment_inset(app) } }) { mut v =>
                     v.col("selection", ui.Box { h: .Fixed(height), gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X3, ftll.design.SPACE_X2), style: v.style(ui.Style { blocks_input: true, bg: .Some(t.base) }) }) { mut v =>
-                        ftll.design.field(mut v, t, "note", t.word("Comment on selection"), r.note, |move q| .Git(.Read(.Note(move q))))
+                        comment_editor(app, mut v, r.note, if r.parent.is_some() { t.word("Reply to this thread") } else if app.git.screen == .Pulls { t.word("Comment on this change") } else { t.word("Comment on selection") }, height - 64.0)
                         v.row("buttons", git_bar()) { mut v =>
-                            git_button(mut v, t, "copy", t.word("Copy"), .Read(.Copy))
+                            icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, t.word("Copy"), .Git(.Read(.Copy)))
                             v.spacer("gap", .Fill, .Hug)
                             git_button(mut v, t, "cancel", t.word("Cancel"), .Read(.CancelNote))
-                            if app.git.screen == .Pulls { git_button(mut v, t, "post", t.word("Review…"), .Review(.Line)) }
+                            if app.git.screen == .Pulls { ftll.design.button(mut v, t, "post", if r.parent.is_some() { t.word("Post reply") } else { t.word("Post comment") }, .Git(.Review(.Line))) }
                             else { ftll.design.button(mut v, t, "draft", t.word("Add comment"), .Git(.Read(.Draft))) }
                         }
                     }

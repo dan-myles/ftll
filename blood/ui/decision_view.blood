@@ -40,7 +40,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
     let id = row.revision
     let keys = !app.preferences.connection.card && app.side.menu == .None && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
         && app.models.picker == .Closed && !app.find.open && (inbox || (decision_visible(app) && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
-    if inbox && row.thread is .Some(thread) {
+    if inbox && row.review.hooks.is_none() && row.thread is .Some(thread) {
         let linked = false
         if row.card is .Some(card) && row.patch.is_none() {
             for link in card.links { if link is .Thread { thread: id, .. } && id == thread { linked = true; break } }
@@ -262,7 +262,7 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
                 } else { ftll.design.button(mut v, t, "construct", t.word("Open Construct"), .Construct(.Command(0))) }
             }
         } else {
-            ftll.design.paragraph(mut v, t, "title", request_title(t, row), t.ink, if inbox && row.card.is_some() { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
+            ftll.design.paragraph(mut v, t, "title", request_title(t, row), t.ink, if inbox && (row.card.is_some() || row.review.hooks.is_some()) { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
             if !origin.is_empty() { ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI) }
         }
         approval_changes(mut v, t, row, inbox)

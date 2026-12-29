@@ -374,7 +374,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
     match reply {
         _ if message_confirmed(reply) && sent is .Some(.Core(.MessageSend { .. })) => {
             app.git.comments.clear()
-            app.git.summary = ""
+            app.git.summary = PromptEditor {}
             git_dismiss(mut app)
             app.git.result = .Local(if reply is .Core(.MessageSent | .Accepted) { "Review sent to thread" } else { "Review queued" })
         }

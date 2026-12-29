@@ -48,7 +48,7 @@ priv fn motion_scene(name: str, dark: bool) -> Option<App> {
             caret: app.draft.len(), revision: app.prompts.revision, query, project: app.project_id.clone() })
         if files { app.models.request = .Some(2); app.models.available.clear() }
     }
-    if name == "motion-pulls" { app.git.reviews.body = "The totals row reads well. Ship it." }
+    if name == "motion-pulls" { app.git.reviews.body = git_document("The totals row reads well. Ship it.") }
     if name == "motion-composer" { app.draft = "Check the event log." }
     .Some(move app)
 }

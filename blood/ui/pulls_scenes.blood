@@ -96,6 +96,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         page.files[0].deletions = 2
         if name == "pulls-inline" {
             page.inline[0].path = path.clone()
+            page.inline[0].at = app.now_ms - 900000
             page.inline[0].line = .Some(10)
             page.inline[0].body = "Do we update this count on rollback too?"
             page.inline[0].author = .Some("ana")
@@ -136,7 +137,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
                 app.git.reviews.stops = [ftll.protocol.PullsStop { path: path.clone(), title: "Read the totals", note: "Start with the counter that replaces a scan of every row." }]
                 review_update(mut app, .Stop(0))
             }
-            if name == "pulls-inline" { app.git.reader.jump(4, 20.0); app.git.reader.note = "Can we cover archived threads in the migration?" }
+            if name == "pulls-inline" { app.git.reader.jump(4, 20.0) }
         }
         "pulls-merge" => app.git.reviews.merge = true
         "pulls-checks" => app.git.reviews.tab = .Checks
@@ -204,7 +205,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
     }
     if scene_name == "autopilot-settings" { pilot_update(mut app, .Settings) }
     if scene_name == "github-review" {
-        app.git.reviews.body = "The migration is separate now."
+        app.git.reviews.body = git_document("The migration is separate now.")
         review_update(mut app, .Compose)
         review_update(mut app, .ChooseVerdict(.Approve))
     }
@@ -237,7 +238,7 @@ priv fn feed_review(mut app: App, step: u64) {
     if current.row.number != 96 || app.git.reviews.rows.is_empty() || app.git.reviews.rows[0].number != 96 { return }
     match step {
         0 | 5 => { app.git.reviews.merge = false; app.git.pending = .Some(1) }
-        1 | 6 => { app.git.pending = .None; app.git.reviews.body = "" }
+        1 | 6 => { app.git.pending = .None; app.git.reviews.body = git_document("") }
         2 | 7 => {
             let page = current.clone()
             if step == 2 {

@@ -40,6 +40,11 @@ priv fn check_spelling(mut app: ftll.ui.App, handle: u64) -> bool needs { Cocoa 
     let rev = app.prompt_editor.doc.rev()
     let changed = app.prompt_editor.doc.text() == app.draft && check_editor(mut app.prompt_editor, enabled, handle)
     if rev != app.prompt_editor.doc.rev() { ftll.ui.corrected_prompt(mut app) }
+    let summary = app.git.summary.doc.rev()
+    changed = check_editor(mut app.git.summary, enabled, handle) || changed
+    if summary != app.git.summary.doc.rev() { app.machines.after_move = .None }
+    changed = check_editor(mut app.git.reader.note, enabled, handle) || changed
+    changed = check_editor(mut app.git.reviews.body, enabled, handle) || changed
     let inbox = app.nav.page.is_some()
     let .Some(i) = ftll.ui.answer_row(app, inbox) else { return changed }
     let count = if inbox { app.files.inbox.rows[i].fields.len() } else { app.files.inline.rows[i].fields.len() }

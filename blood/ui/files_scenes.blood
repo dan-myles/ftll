@@ -193,8 +193,11 @@ Index: apps/daemon/src/store/checkpoint.rs
                 ] }
             ftll.protocol.QueueEntry { key: "ask:cache", at: 0, title: card.question.clone(), kind: .Question, options: ["Enable", "Keep current settings"], decision_card: .Some(card) }
         } else if name == "git-push-inbox" {
-            ftll.protocol.QueueEntry { key: "push:1", at: 0, title: "Push feat/wal to origin", kind: .Approval,
-                push_hooks: .Some(ftll.protocol.PushHooks { destination: "origin/feat/wal", project: app.project_id.clone(), names: ["pre-push"], digest: "preview" }) }
+            let preview = sample_outgoing()
+            ftll.protocol.QueueEntry { key: "ask:push:1:preview", at: app.now_ms - 60000, title: "Push these commits?", kind: .Approval,
+                thread: .Some(app.thread.clone()), project: .Some(app.project_id.clone()),
+                push_hooks: .Some(ftll.protocol.PushHooks { destination: preview.destination.clone(), project: app.project_id.clone(),
+                    names: [".git/hooks/pre-push"], digest: "preview", preview: .Some(move preview) }) }
         } else if name == "inbox-private" {
             ftll.protocol.QueueEntry { key: "ask:1", at: 0, title: "Connect the preview environment", kind: .Question, secret_name: .Some("Preview token") }
         } else {
@@ -205,6 +208,10 @@ Index: apps/daemon/src/store/checkpoint.rs
             app.files.overview.brief = .Some(ftll.protocol.QueueBrief { from_: 1, to: 2,
                 blocked: [ftll.protocol.QueueLine { text: "Event log in SQLite needs permission to push.", thread: .Some(app.thread.clone()) }],
                 completed: [ftll.protocol.QueueLine { text: "Split the protocol into modules" }] })
+        }
+        if name == "git-push-inbox" {
+            refresh_inbox(mut app.files.inbox, mut app.files.revision, [first])
+            return .Some(move app)
         }
         refresh_inbox(mut app.files.inbox, mut app.files.revision, [
             first,
@@ -384,7 +391,7 @@ priv fn operations_scene(name: str, dark: bool) -> App {
         app = move background
         app.nav.sheet = .None
         app.git.comments.clear()
-        app.git.summary = ""
+        app.git.summary = PromptEditor {}
         app.draft = ""
     }
     app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: if clone { "clone" } else { "scripts" } })

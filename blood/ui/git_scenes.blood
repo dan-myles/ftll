@@ -138,7 +138,7 @@ priv fn git_action_scene(mut app: App, name: str) {
         "git-review-comments" => {
             app.draft = "Tighten these before we ship."
             app.git.comments.push(GitComment { path: "git/panel.rs", line: 127, location: "git/panel.rs:127", body: "Can the anchor point into a folded line?" })
-            app.git.summary = "Please cover folded lines in the test."
+            app.git.summary = git_document("Please cover folded lines in the test.")
             git_present(mut app, "comments")
         }
         "git-commit-changes" => {
@@ -169,11 +169,7 @@ priv fn git_action_scene(mut app: App, name: str) {
         }
         "git-push-preview" | "git-push-hooks" | "git-hook-preview" => {
             app.git.form.action = .Push
-            app.git.form.preview = .Some(ftll.protocol.PushPreview {
-                source: "ftll/diff-view", destination: "origin/ftll/diff-view", count: 2, files: 2, digest: "sample",
-                commits: [ftll.protocol.OutgoingCommit { short: "54bd2e3", subject: "Keep the active line in view", author: "dan", additions: 2, deletions: 1 },
-                    ftll.protocol.OutgoingCommit { short: "b7c319e", subject: "Cover narrow panes", author: "dan", additions: 36, deletions: 11 }]
-            })
+            app.git.form.preview = .Some(sample_outgoing())
             if name == "git-push-preview" { git_present(mut app, "push") }
             else {
                 app.git.form.hooks = .Some(ftll.protocol.PushHooks { project: app.project_id.clone(), thread: .Some(app.thread.clone()),
@@ -208,13 +204,13 @@ priv fn sample_review_comments(dark: bool) -> Option<App> {
         if n == 42 { app.git.reader.jump(i, pitch) }
         if n == 44 {
             app.git.reader.cursor = i
-            app.git.reader.note = "Say why a missing decision is no effect, not an error"
+            app.git.reader.note = git_document("Say why a missing decision is no effect, not an error")
             patch_update(mut app, .Draft)
         }
         if n == 46 {
             app.git.reader.jump(i, pitch)
             app.git.reader.scroll = 0.0
-            app.git.reader.note = "Name the field"
+            app.git.reader.note = git_document("Name the field")
             break
         }
     }
@@ -249,4 +245,12 @@ priv fn workspace_sample(name: str, dark: bool) -> Option<App> {
     app.git.workspace.checkout = .Some(move checkout)
     app.git.workspace.status = .Some(move status)
     .Some(move app)
+}
+
+priv fn sample_outgoing() -> ftll.protocol.PushPreview {
+    ftll.protocol.PushPreview {
+        source: "ftll/diff-view", destination: "origin/ftll/diff-view", count: 2, files: 2, digest: "sample",
+        commits: [ftll.protocol.OutgoingCommit { short: "54bd2e3", subject: "Keep the active line in view", author: "dan", additions: 2, deletions: 1 },
+            ftll.protocol.OutgoingCommit { short: "b7c319e", subject: "Cover narrow panes", author: "dan", additions: 36, deletions: 11 }]
+    }
 }

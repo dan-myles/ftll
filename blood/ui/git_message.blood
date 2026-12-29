@@ -26,6 +26,7 @@ priv fn git_editor_height(f: GitForm, field: GitDocument) -> f32 {
 priv fn git_prepare_editors(mut app: App, host: u64, width: f32) -> bool needs { ui.WindowHost } {
     if host == 0 { return false }
     let .Some(sheet) = app.nav.sheet else { return false }
+    if sheet.area == .Git && (sheet.path == "comments" || sheet.path == "review") { return prepare_comment(mut app, host, std.num.min(width, 566.0) - 56.0) }
     if sheet.area != .Git || (sheet.path != "commit" && sheet.path != "pr") { return false }
     let room = std.num.min(width, 566.0) - 56.0
     let changed = false

@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct GitComment {
     remote: Option<u64> = .None
+    at: i64 = 0
     path: str = ""
     line: u32 = 0
     left: bool = false
@@ -22,7 +23,7 @@ fn git_change_thread(mut app: App, split: bool) {
     let sending = std.mem.replace(mut app.git.sending_comments, Map.new())
     if !app.git.comments.is_empty() {
         let notes = GitNotes { thread: app.git.thread.clone(), comments: std.mem.replace(mut app.git.comments, []),
-            summary: std.mem.replace(mut app.git.summary, "") }
+            summary: std.mem.replace(mut app.git.summary, PromptEditor {}).doc.to_str() }
         if app.git.sent is .Some(.Core(.MessageSend { .. })) && app.git.screen != .Pulls && app.git.pending is .Some(id) {
             sending.insert(id, move notes)
         } else { saved.insert(app.git.thread.clone(), move notes) }
@@ -37,7 +38,7 @@ fn git_change_thread(mut app: App, split: bool) {
         saved_comments: move saved, sending_comments: move sending }
     if previous is .Some(notes) {
         app.git.comments = move notes.comments
-        app.git.summary = move notes.summary
+        app.git.summary = git_document(move notes.summary)
     }
 }
 
@@ -45,9 +46,9 @@ fn git_comments_received(mut g: GitArea, id: u64, sent: bool) {
     let .Some(notes) = g.sending_comments.remove(id) else { return }
     if sent { return }
     if notes.thread == g.thread {
-        if !notes.summary.is_empty() && !g.summary.is_empty() { notes.summary.push("\n\n") }
-        notes.summary.push(g.summary)
-        g.summary = move notes.summary
+        if !notes.summary.is_empty() && !g.summary.doc.text().is_empty() { notes.summary.push("\n\n") }
+        notes.summary.push(g.summary.doc.text())
+        g.summary = git_document(move notes.summary)
         for note in notes.comments { g.comments.push(note.clone()) }
         g.error = .Local("Couldn’t send the review. Your comments are still here.")
     } else {
@@ -104,7 +105,7 @@ fn git_review_count(app: App) -> u64 {
 
 fn git_review_text(app: App) -> str {
     if git_review_count(app) == 0 { return "" }
-    let text = app.git.summary.trim().clone()
+    let text = app.git.summary.doc.text().trim().clone()
     if !text.is_empty() { text.push("\n\n") }
     text.push("Review comments on the diff:\n")
     for c in app.git.comments {
@@ -119,7 +120,7 @@ fn git_review_text(app: App) -> str {
 fn git_review_submitted(mut app: App, id: u64) {
     if git_review_count(app) == 0 { return }
     let notes = GitNotes { thread: app.git.thread.clone(), comments: std.mem.replace(mut app.git.comments, []),
-        summary: std.mem.replace(mut app.git.summary, "") }
+        summary: std.mem.replace(mut app.git.summary, PromptEditor {}).doc.to_str() }
     app.git.sending_comments.insert(id, move notes)
 }
 
@@ -131,7 +132,7 @@ fn git_send_comments(mut app: App) {
     for (_, previous) in app.git.sending_comments.entries() {
         if previous.thread == app.git.thread { app.git.error = .Local("Waiting for the previous review to send"); return }
     }
-    if app.git.comments.is_empty() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "comments") { return }
+    if !app.git.summary.marked.is_empty() || app.git.comments.is_empty() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "comments") { return }
     let text = git_review_text(app)
     if text.is_empty() { app.git.error = .Local("Finish editing the queued message first"); return }
     let count: u64 = 0
@@ -160,12 +161,13 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
             }
             let options: Vec<ftll.protocol.Verdict> = [.Comment, .Approve, .RequestChanges]
             let labels = [t.word("Comment"), t.word("Approve"), t.word("Request changes")]
-            v.col("options", ui.Box { gap: 4.0 }) { mut v =>
+            v.col("options", ui.Box { gap: 8.0 }) { mut v =>
                 for i in 0..options.len() {
                     if i > 0 && review_mine(g.reviews,page) { break }
                     let on = options[i] == g.reviews.verdict
                     v.row("verdict-$i", ui.Box { min_h: 48.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center, gap: 10.0,
-                        style: v.style(t.interactive(t.row_ground, if on { .Focus } else { .Rest })) }) { mut v =>
+                        style: v.style(ui.Style { border: .Some(if on { t.line_strong } else { t.line }), border_w: 1.0,
+                            radius: ftll.design.RADIUS_CARD, ..t.interactive(if on { t.raised } else { t.row_ground }, .Rest) }) }) { mut v =>
                         ftll.design.label(mut v,t,"radio",if on { "◉" } else { "○" },ftll.design.TEXT_READ,t.ink)
                         ftll.design.label(mut v,t,"name",labels[i],ftll.design.TEXT_UI_STRONG,t.ink)
                     }
@@ -175,7 +177,8 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
             }
             ftll.design.label(mut v,t,"label",t.word("Review"),ftll.design.TEXT_UI_STRONG,t.ink)
             if !g.error.is_empty() { ftll.design.paragraph(mut v,t,"error",g.error.text(t),t.failure) }
-            ftll.design.field(mut v,t,"summary",t.word("Leave a comment"),g.reviews.body,|move q| .Git(.Review(.Body(move q))))
+            comment_editor(app, mut v, g.reviews.body, t.word("Leave a comment"), 100.0)
+            ftll.design.rule(mut v, t, "footer")
             v.row("actions",git_bar()) { mut v =>
                 v.spacer("gap",.Fill,.Hug)
                 ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet })
@@ -347,9 +350,7 @@ priv fn comment_contents(app: App, mut v: ui.View<Msg>) {
     }
     v.spacer("space", .Fill, .Fixed(ftll.design.SPACE_X3))
     ftll.design.label(mut v, t, "comment", t.word("Comment"), ftll.design.TEXT_READ_STRONG, t.ink)
-    let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0, radius: ftll.design.RADIUS_CARD,
-        pad: ui.Insets.all(ftll.design.SPACE_X3), ..ftll.design.editor_style(t, g.summary) })
-    v.field("summary", t.word("Optional comment"), g.summary, ui.FieldSpec { style, h: .Fixed(96.0) }, |move text| .Git(.Summary(move text)))
+    comment_editor(app, mut v, g.summary, t.word("Optional comment"), 96.0)
 }
 
 priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
@@ -358,7 +359,7 @@ priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
     v.row("heading", ui.Box { align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "message", t.word("Commit message"), ftll.design.TEXT_READ_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
-        if !f.message.doc.text().contains("\n") { git_button(mut v, t, "details", if f.details { t.word("Collapse") } else { t.word("Expand") }, .Edit(.Details)) }
+        if !f.message.doc.text().contains("\n") { git_button(mut v, t, "details", if f.details { t.word("Collapse") } else { t.word("Details") }, .Edit(.Details)) }
         git_button(mut v, t, "generate", if f.message.doc.text().is_empty() { t.word("Write message") } else { t.word("Write again") }, .Edit(.Generate))
     }
     git_editor(mut v, t, f, .Commit)
@@ -389,6 +390,10 @@ priv fn commit_paths(app: App, mut v: ui.View<Msg>) {
 priv fn push_contents(app: App, mut v: ui.View<Msg>, commits: bool) {
     let t = app.theme
     let .Some(p) = app.git.form.preview else { return }
+    outgoing_preview(mut v, t, p, commits)
+}
+
+priv fn outgoing_preview(mut v: ui.View<Msg>, t: ftll.design.Theme, p: ftll.protocol.PushPreview, commits: bool) {
     let fields = [t.word("From"), t.word("To"), "Commits", t.word("Changed files")]
     let values = [p.source.clone(), p.destination.clone(), "${p.count}", "${p.files}"]
     v.col("outgoing", ui.Box {}) { mut v =>
