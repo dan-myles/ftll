@@ -333,7 +333,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
 }
 
 priv fn can_transfer(app: App, f: ftll.protocol.machine.Fleet, thread: ftll.protocol.ThreadId, to: ftll.protocol.MachineId) -> bool {
-    if !f.admin || thread != app.thread { return false }
+    if !f.admin || thread != app.thread || !app.composer.queue.is_empty() { return false }
     if f.move_of(thread) is .Some(x) && !x.step.is_over() { return false }
     let list = app.side.list
     let .Some(index) = list.index.lookup(thread) else { return false }

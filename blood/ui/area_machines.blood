@@ -83,6 +83,7 @@ pub enum MachinesMsg {
     Host(str)
     Threads(str)
     MoveMenu
+    RetryMove(str)
     MoveTo(str)
     MoveNow(ftll.protocol.ThreadId,ftll.protocol.MachineId,bool)
     ChangeConstruct
@@ -209,6 +210,15 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .MoveMenu => {
             if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
             app.machines.selected = ""
+            app.machines.error = ""
+            app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
+        }
+        .RetryMove(id) => {
+            let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+            let .Some(x) = app.side.list.rows[i].moving else { return }
+            if x.id != id || x.step != .Failed || app.connection != "Connected" || app.machines.fleet.is_none() { return }
+            if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
+            app.machines.selected = x.to.value.clone()
             app.machines.error = ""
             app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
         }

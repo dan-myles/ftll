@@ -35,7 +35,7 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
     let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
     let row = app.side.list.rows[i]
     let t = app.theme
-    v.row("machine-strip", ui.Box { h: .Fixed(height), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4,0.0) }) { mut v =>
+    v.row("machine-strip", ui.Box { h: .Fixed(height), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(thread_margin(thread_width(app,v.width())),0.0) }) { mut v =>
         if row.moving is .Some(x) && app.machines.dismissed != x.id {
             let source = side_machine_name(app, .Some(x.from_.clone()))
             let target = side_machine_name(app, .Some(x.to.clone()))
@@ -46,12 +46,20 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
                 .Done if x.carried == .Some(.Session) => "Session transferred"
                 _ => x.note.clone() ?? ""
             }
-            ftll.design.row(mut v,t,"progress","${side_transfer_text(x)} · $source → $target",ftll.design.Row { detail, danger: x.step == .Failed })
-            if x.step == .Failed { ftll.design.button(mut v,t,"review","Review machines",.Machines(.Command(0))) }
+            // The holder switches only at CleaningUp. Failed moves keep the
+            // original pin, but a disconnected client may have missed a retry.
+            let retained = x.step == .Failed && app.connection == "Connected" && row.data.machine == .Some(x.from_.clone())
+            let title = if retained { "Your thread and changes stayed on $source" } else { "${side_transfer_text(x)} · $source → $target" }
+            ftll.design.row(mut v,t,"progress",title,ftll.design.Row { detail, indent: 0.0 })
+            if retained && app.machines.fleet is .Some(f) && f.admin {
+                ftll.design.button(mut v,t,"retry","Try again",.Machines(.RetryMove(x.id.clone())))
+            } else if x.step == .Failed {
+                ftll.design.button(mut v,t,"review","Machines",.Machines(.Command(0)))
+            }
             if x.step.is_over() { icon_button(mut v,t,"dismiss",ftll.design.GLYPH_X,"Dismiss move",.Machines(.DismissMove(x.id.clone()))) }
         } else {
             let name = side_machine_name(app,row.data.machine)
-            ftll.design.row(mut v,t,"offline","$name is offline",ftll.design.Row { detail: "Reconnect the machine to continue this thread." })
+            ftll.design.row(mut v,t,"offline","$name is offline",ftll.design.Row { detail: "Reconnect the machine to continue this thread.", indent: 0.0 })
             ftll.design.button(mut v,t,"review","Machines",.Machines(.Command(0)))
         }
     }

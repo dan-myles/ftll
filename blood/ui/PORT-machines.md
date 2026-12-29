@@ -12,7 +12,7 @@ authoritative for roles, device access, leases, builds and rentals.
 | machines/mod.rs, view.rs, overview.rs, host.rs, satellite.rs | area_machines, machines_view | Load history, projects, applied and wanted revisions, hashes, failure times, item counts and resolved names, sources, overrides and missing secrets. The server keeps no prior bundle for item-by-item comparison |
 | machines/actions.rs, dialogs.rs, ssh.rs, tools.rs | machines_actions, machines_view, machines_activity | Preset and custom pairing roles, SSH options, progress, remedies and command copying |
 | machines/connect.rs, reach.rs | machines_inspector, connection, onboarding, settings_access | Change Construct opens the existing role or disconnect confirmation. Nearby discovery and pairing require setup. The in-page connection sheets are fixtures only |
-| machines/picker.rs, thread.rs, transfer/mod.rs | machines_view, machines_inspector, machines_actions | Per-machine thread lists and a move popover in the transcript. Current thread to an online host with a checkout or clonable remote. Rechecks interruption and known workspace members on confirmation. Multi-checkout projects offer a machine picker. The transcript follows fleet moves and offers a route back to Machines on failure |
+| machines/picker.rs, thread.rs, transfer/mod.rs | machines_view, machines_inspector, machines_actions | Per-machine thread lists and a move popover in the transcript. Current thread to an online host with a checkout or clonable remote. Rechecks interruption and known workspace members on confirmation. Multi-checkout projects offer a machine picker. The transcript follows fleet moves. A confirmed failure identifies the retained source and reopens destination review on retry. Queued messages block transfer |
 | machines/update.rs | machines_actions, machines_view | Fleet and individual updates, participant state and retry. Refresh via Versions, per-target transition log |
 | fleet/mod.rs, view.rs, inspector.rs | machines_activity, machines_inspector, machines_view | Build status, progress, cancellation, logs and artifact paths. Host and current-thread filters. Like the reference, artifact rows show paths and sizes. Builds and leased devices open beside the current transcript |
 | fleet/map/mod.rs, motion.rs, view.rs | machines_map, area_machines, desktop/machines_art | Staggered layout with eased zoom, measured traffic, device and satellite routes, RTT, link details, particle directions, pan, zoom and filters. ID-based slots survive roster changes. Traffic pulses follow active directions. AppKit magnification targets the originating window |
@@ -52,12 +52,34 @@ passed with isolated storage and mock transports.
 
 ## Disposable fleet rehearsal
 
-An isolated Blood Construct paired Blood and Rust satellites over loopback.
-The project had a checkout on both. A watched OpenCode thread moved to Rust
-with its session. Killing the destination on the return trip resulted in an
-unavailable satellite link error during copying. An independent Blood desktop
-probe watched the live fleet feed and captured the transcript and sidebar
-while pausing, after the session moved and after the link failed.
+A disposable Blood Construct moved a populated thread from Blood to Rust,
+back to Blood and on to a second Blood satellite. The initial rehearsal used Rust to attach the third checkout.
+The repeat used Blood for that checkout throughout. A fixture
+seeded 50 questions, 50 replies, 10 tool calls, a PNG and the 50 user prompts
+in a real OpenCode session. Each hop preserved the ordered bodies, attachment
+bytes, session prompts, tracked edits and untracked file. The old satellite
+removed its thread. After the final hop a loopback mock model received the
+first and last markers alongside a follow-up. Its answer reached the thread.
+Neither former host recorded a run for that follow-up.
+
+Both satellite implementations refuse to freeze a thread with queued
+messages. A queued message on Blood survived that refusal unchanged. The
+fixture used queue.remove before retrying. No queued message was transferred.
+
+Separate runs killed the destination at each persisted stage. Freezing,
+exporting, carrying and importing ended with the original holder. Switching
+and cleaning up ended with the new holder. A temporary SQLite trigger slowed
+the following write for the two short stages. Killing and restarting the
+Construct during export also completed the move. After each recovery one
+satellite held the editable thread, the other had removed it, and a rename
+through the Construct reached the holder. The data checks passed each time.
+These were idle transfers. They do not prove mutual exclusion for every
+possible race with a running agent.
+
+A headless Blood desktop watched the live thread and fleet feeds during a
+successful move and a failed return. The strip uses the transcript margins.
+The desktop supplies its Construct mark at window creation.
+
 A private loopback SSH server
 also joined, reconnected and was removed using the Rust CLI against Blood.
 The signed release rehearsal updated the Construct and both an awake and a

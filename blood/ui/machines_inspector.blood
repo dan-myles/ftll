@@ -135,7 +135,9 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
         let name = side_machine_name(app,.Some(target.clone()))
         let ready = !s.selected.is_empty() && can_transfer(app,f,app.thread,target)
         let warning = if busy { "The current run will be interrupted." } else { "Sending pauses during the move." }
-        let help = if ready { "$warning If the session cannot travel, $name will continue from a brief." } else { "Choose an online machine with access to this project." }
+        let help = if !app.composer.queue.is_empty() { "Send or remove queued messages before moving this thread." }
+            else if !s.selected.is_empty() && !thread_host_issue(app,target).is_empty() { "$name is unavailable. Reconnect it or choose another machine." }
+            else if ready { "$warning If the session cannot travel, $name will continue from a brief." } else { "Choose an online machine with access to this project." }
         ftll.design.paragraph(mut v,t,"help",help,t.ink2)
         if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"issue",s.error,t.failure) }
         ftll.design.rule(mut v,t,"line")
