@@ -9,6 +9,7 @@ priv struct Record {
 
 @derive(std.Json)
 priv struct Handoff {
+    pub implementation: str,
     pub version: u32,
     pub server: Record,
     pub password: str,
@@ -76,8 +77,11 @@ priv fn take_handoff(path: str) -> Handoff needs { std.sys.Fs } fails { Error } 
     defer bytes.zeroize()
     let n = std.sys.Fs.read_at(fd, 0, 8192, mut bytes) catch { _ => fail .Startup }
     if n != info.len { fail .Invalid }
+    // A Rust handoff has no implementation field. Leave it for its watchdog.
+    let entry = std.json.decode_bytes<Handoff>(bytes.view_of()) catch { _ => fail .Invalid }
+    if entry.implementation != "ftll.blood" || entry.version != 1 { fail .Invalid }
     std.sys.Fs.remove(path) catch { _ => fail .Startup }
-    std.json.decode_bytes<Handoff>(bytes.view_of()) catch { _ => fail .Invalid }
+    entry
 }
 
 pub fn hold_server(move server: Server, config: ServerConfig, pidfile: str)
@@ -87,7 +91,7 @@ pub fn hold_server(move server: Server, config: ServerConfig, pidfile: str)
     } }
     let hold = server.hold() catch { e => { stop(move server); fail e } }
     let entry = Handoff {
-        version: 1, server: record, password: server.password.clone(), watchdog: hold.port, token: hold.token.clone(),
+        implementation: "ftll.blood", version: 1, server: record, password: server.password.clone(), watchdog: hold.port, token: hold.token.clone(),
         base: digest(config, false), full: digest(config, true),
     }
     write_private("$pidfile.handoff", std.json.encode(entry)) catch {

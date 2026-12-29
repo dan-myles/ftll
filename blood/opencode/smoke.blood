@@ -117,9 +117,14 @@ priv fn exercise(config: ServerConfig)
     let ids = Ids {}
     let (session, last, waiting) = before_restart(config, mut ids)?
     std.sys.Stdio.write_out("killed server mid-run\n")?
-    let replacement = start(config)?
     let pidfile = "${config.home}/opencode.pid"
+    let legacy = r#"{"version":1,"server":{"pid":2,"port":1,"started":""},"password":"","watchdog":1,"token":"","base":"","full":""}"#
+    write_private("$pidfile.handoff", legacy) catch { _ => fail Error.Invalid }
+    if (try take_handoff("$pidfile.handoff")) is .Ok(_) { fail Error.Invalid }
+    if std.sys.Fs.stat("$pidfile.handoff")?.len != legacy.len() { fail Error.Invalid }
+    let replacement = start(config)?
     hold_server(move replacement, config, pidfile)?
+    std.sys.Stdio.write_out("ignored Rust handoff and started fresh server\n")?
     let adopted = take_server(config, pidfile)?
     defer Adopted.close(move adopted)
     std.sys.Stdio.write_out("adopted replacement through watchdog handoff\n")?
