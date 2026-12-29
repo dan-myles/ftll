@@ -886,6 +886,7 @@ priv fn es_7(english: str) -> str {
         "Batches" => "Lotes"
         "Blocked" => "Bloqueado"
         "Boat VM" => "Máquina virtual de Boat"
+        "Boat said the key can’t create sandboxes (sandbox.create is missing)." => "Boat indica que la clave no permite crear entornos aislados (falta el permiso sandbox.create)."
         "Build output changed. Reopen the build." => "La salida de compilación ha cambiado. Vuelve a abrir la compilación."
         "Busy machines can extend automatically." => "Las máquinas ocupadas pueden ampliar el plazo automáticamente."
         "By time" => "Por fecha"
