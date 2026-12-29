@@ -64,3 +64,38 @@ test "approval binds exact command and an interrupted claim never runs again" {
         assert db.integer("SELECT count(*) FROM captain_inbox", [])? == 2
     }
 }
+
+test "only the active dream can propose instructions and missed slots are claimed once" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.captain.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO chief(id,project,created,updated) VALUES(1,'p',1,1)")?
+        let _ = command(db, "", "start", .Open, 10)?
+        assert nightly(db, "p", 9, 20)?.is_none()
+        assert nightly(db, "p", 15, 20)? == .Some("chief/dream/15")
+        db.batch("INSERT INTO dream_runs(project,trigger,state,request,thread,started,cap_at,touched,journal_upto,activity_upto)
+            VALUES('p','nightly','running','chief/dream/15','dream',20,100,20,0,0);
+            CREATE TABLE issues(seq INTEGER,status TEXT,priority INTEGER,title TEXT,updated INTEGER);
+            CREATE TABLE issue_reports(issue INTEGER);
+            CREATE TABLE swarm_batches(id TEXT,project TEXT,title TEXT,state TEXT,created INTEGER,ended INTEGER);
+            CREATE TABLE swarm_items(batch TEXT,state TEXT)")?
+        assert nightly(db, "p", 15, 21)?.is_none()
+        assert (try { let _ = dream_inputs(db, "worker", 21)?; false } catch { ftll.construct.Rejected { code: "forbidden", .. } => true, _ => ? })
+        assert dream_inputs(db, "dream", 21)?.contains("coverage")
+        let habits: Vec<str> = ["profile: tea", "order: confirm before sending"]
+        dream_proposals(db, "dream", habits)?
+        dream_proposals(db, "dream", habits)?
+        assert db.integer("SELECT count(*) FROM chief_proposals WHERE decision IS NULL", [])? == 2
+        assert ftll.captain.read(db, "chief", "AGENTS.md", .None)?.revision == 1
+        db.batch("UPDATE dream_runs SET state='finished'")?
+        assert (try { dream_proposals(db, "dream", habits)?; false } catch { ftll.construct.Rejected { code: "forbidden", .. } => true, _ => ? })
+        assert nightly(db, "p", 15, 30)?.is_none()
+        let brief = ftll.protocol.QueueBrief { from_: 20, to: 30 }
+        on_return(db, brief)?
+        on_return(db, brief)?
+        assert db.integer("SELECT count(*) FROM captain_inbox WHERE kind='brief_due'", [])? == 1
+    }
+}

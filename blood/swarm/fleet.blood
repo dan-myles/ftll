@@ -1,0 +1,9 @@
+namespace ftll.swarm
+
+pub fn fleet(db: ftll.store.Db, dir: str, hubs: ftll.protocol.hub.project.Hubs, now: i64) -> ftll.protocol.hub.project.Hubs needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let view_ = hubs.clone()
+    view_.chief = ftll.chief.presence(db, dir)?
+    view_.captains = ftll.captain.snapshot(db, dir, now)?
+    view_.batches = snapshot(db, now)?
+    view_
+}
