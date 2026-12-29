@@ -85,3 +85,25 @@ test "a restore refuses a stale tree without touching later work" {
         assert std.sys.Fs.read_text("$dir/file")? == "later"
     }
 }
+
+test "worktree retries reuse only their own branch and removal protects dirty work" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("workspace")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let dir = "$root/source"
+        std.sys.Fs.make_dir_all(dir)?
+        let _ = read(dir, ["init", "-b", "main"])?
+        let _ = read(dir, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"])?
+        let id = ftll.protocol.RequestId { value: "request" }
+        let first = create_worktree(dir, root, "Project", "Topic", "ftll/", .None, id)?
+        assert first == create_worktree(dir, root, "Project", "Topic", "ftll/", .None, id)?
+        std.sys.write_text("${first.path}/untracked", "keep")?
+        let failed: Option<bool> = try { remove_worktree(dir, first.path, false)?; true }
+        assert failed.is_none()
+        assert std.sys.Fs.read_text("${first.path}/untracked")? == "keep"
+        std.sys.Fs.remove("${first.path}/untracked")?
+        remove_worktree(dir, first.path, false)?
+        assert !std.sys.Fs.exists(first.path)?
+    }
+}

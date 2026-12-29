@@ -1,0 +1,91 @@
+namespace ftll.worktree
+
+pub fn slug(text: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    let gap = false
+    for c in std.text.lower(text).chars() {
+        if c <= 127 && std.text.is_ascii_alnum(c.to_u8()) {
+            if gap && bytes.len() > 0 {
+                if bytes.len() >= 39 { break }
+                bytes.push_byte(45)
+            }
+            gap = false
+            bytes.push_byte(c.to_u8())
+            if bytes.len() >= 40 { break }
+        } else { gap = true }
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn tag(request: ftll.protocol.RequestId) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(request.value)
+    bytes.push_byte(255)
+    std.text.fmt_hex_u64(std.crypto.siphash13(0, 0, bytes.view_of()) & 4294967295, 8)
+}
+
+priv fn listed(project: str, path: str) -> ftll.protocol.WorktreeInfo
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    validate_workspace(project, path)?
+    for item in worktrees(project, .None)? {
+        if !item.main && item.path == path { return item.clone() }
+    }
+    fail .Invalid
+}
+
+// The parent belongs to the satellite. The caller has checked setup trust and holds the repository lock.
+pub fn create_worktree(project: str, parent: str, project_name: str, title: str, branch_prefix: str,
+    base: Option<str>, request: ftll.protocol.RequestId) -> ftll.protocol.Workspace
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    if request.value.is_empty() || request.value.contains("\0") || request.value.trim() != request.value { fail .Invalid }
+    let source = base ?? "HEAD"
+    if source.starts_with("-") { fail .Invalid }
+    let tip = revision(project, "$source^{commit}")?
+    check_oid(tip)?
+    let name = slug(project_name)
+    if name.is_empty() { name = "project" }
+    let stem = slug(title)
+    if stem.is_empty() { stem = "thread-${tag(request)}" }
+    let root = std.os.DirFd.open_dir_nofollow(parent)?
+    defer root.close_quiet()
+    root.mkdir_at_bytes(name, 448) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } }
+    }
+    let folder = root.open_dir_at_nofollow(name)?
+    defer folder.close_quiet()
+    let dir = std.sys.Fs.resolve(parent)?
+    for n in 1..101u64 {
+        let leaf = if n == 1 { stem.clone() } else { "$stem-$n" }
+        let branch = "$branch_prefix$leaf"
+        check_branch(project, branch)?
+        let key = "branch.$branch.ftllrequest"
+        let mine = execute(project, ["config", "--get", key.clone()], 20, [], 1048576, true)?.trim() == request.value
+        let existing: Option<str> = try revision(project, "refs/heads/$branch")
+        let exists = try { let _ = folder.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW)?; true } catch {
+            std.os.Errno { code } => { if code != std.os.ENOENT { fail std.os.Errno { code } }; false }
+        }
+        if !mine && (exists || existing.is_some()) { continue }
+        let path = "$dir/$name/$leaf"
+        if !exists {
+            if !mine { let _ = git(project, ["config", key, request.value.clone()], 20, [])? }
+            let args: Vec<str> = if existing.is_some() { ["worktree", "add", path.clone(), branch.clone()] }
+                else { ["worktree", "add", "-b", branch.clone(), path.clone(), tip.clone()] }
+            let _ = git(project, args, 60, [])?
+        }
+        let item = listed(project, path)?
+        if item.branch != .Some(branch.clone()) { fail .Invalid }
+        return ftll.protocol.Workspace { path, worktree: true }
+    }
+    fail .Invalid
+}
+
+pub fn remove_worktree(project: str, path: str, force: bool)
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let _ = listed(project, path)?
+    let args: Vec<str> = ["worktree", "remove"]
+    if force { args.push("--force") }
+    else if !read(path, ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])?.is_empty() { fail .Invalid }
+    args.push("--")
+    args.push(path.clone())
+    let _ = git(project, args, 60, [])?
+}

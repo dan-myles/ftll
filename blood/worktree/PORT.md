@@ -13,7 +13,7 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/restore.rs | restore.blood plans one checkout and restores or deletes paths. Missing staging, atomic exchange and undo. Satellite core: journal and recovery. |
 | git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
 | git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
-| git/workspace.rs | run.blood checks canonical paths and common repositories. Missing managed creation and removal. |
+| git/workspace.rs | run.blood and workspace.blood validate and manage worktrees with request markers. Missing PR checkout. |
 | git/group.rs | group.blood validates grouped checkpoint identity. Missing grouped worktree creation. Satellite core: ordered locks and ownership. |
 | git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
 | git/retire.rs | Missing atomic retirement and administrative cleanup. |
