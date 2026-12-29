@@ -83,6 +83,14 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             .Board => if app.hub.board.compose && app.hub.board.pending == 0 {
                 hub_edit(mut app.hub.board.editor, generation, key, move action, mut app.clipboard, mut cmds)
             }
+            .Source => if app.hub.reader.source && app.hub.reader.request == 0 {
+                match action {
+                    .Input(_, change) if change.operation is .Select => ()
+                    .Vertical | .SelectAll | .SelectRows | .Copy(false) | .Page => ()
+                    _ => return
+                }
+                hub_edit(mut app.hub.reader.selection, generation, key, move action, mut app.clipboard, mut cmds)
+            }
             .Artifact => if app.hub.reader.request == 0 {
                 hub_edit(mut app.hub.reader.editor, generation, key, move action, mut app.clipboard, mut cmds)
             }
@@ -223,11 +231,11 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             let text = std.text.join(reader.editor.file.lines, "\n")
             if reader.request != 0 || text.trim().is_empty() { return }
             let anchor: ftll.protocol.hub.artifact.Anchor = if reader.quote.is_empty() { .Document } else {
-                if ftll.protocol.hub.artifact.locate(reader.kind, reader.text, reader.quote, 0).is_none() {
+                if ftll.protocol.hub.artifact.locate(reader.kind, reader.text, reader.quote, reader.occurrence ?? 0).is_none() {
                     app.hub.problem = "That quote is missing from this version."
                     return
                 }
-                .Text { quote: reader.quote.clone() }
+                .Text { quote: reader.quote.clone(), occurrence: reader.occurrence }
             }
             let cmd = ftll.protocol.hub.artifact.Command.Comment {
                 project: app.hub.project.clone(), slug: reader.slug.clone(), version: reader.version, anchor: move anchor, parent: reader.parent, text: move text

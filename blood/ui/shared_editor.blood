@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 @derive(Copy, Eq)
-pub enum DraftOwner { File(u64), Memory, Board, Artifact }
+pub enum DraftOwner { File(u64), Memory, Board, Artifact, Source }
 
 pub enum DraftEdit {
     Input(u64, ui.FieldChange)
@@ -264,7 +264,7 @@ priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u6
     let lo = if anchor < caret { anchor } else { caret }
     let hi = if anchor < caret { caret } else { anchor }
     let cross = lo.row != hi.row && i >= lo.row && i <= hi.row
-    let code = owner is .Memory || owner is .File
+    let code = owner is .Source || owner is .Memory || owner is .File
     let style = v.style(ui.Style { font: t.font(if code { ftll.design.TEXT_CODE } else { ftll.design.TEXT_UI }), color: .Some(t.ink), bg: .Some(if cross { t.hover } else { t.well }), pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) })
     let height = if owner is .File { ftll.design.SIZE_ROW } else { ftll.design.SIZE_FIELD }
     let spec = ui.FieldSpec { h: .Fixed(height), style }
@@ -276,8 +276,17 @@ priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u6
         let field = line_field(d.lines[i])
         let a = if i == lo.row { lo.byte } else { 0 }
         let b = if i == hi.row { hi.byte } else { field.value.len() }
+        field.read_only = owner == .Source
         if i == caret.row { field.rev = d.field.rev }
         if anchor < caret { field.select(a, b) } else { field.select(b, a) }
+        v.text_field("edit", label, field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
+    } else if owner == .Source {
+        let field = line_field(d.lines[i])
+        if d.active == .Some(i) {
+            field.rev = d.field.rev
+            field.select(d.field.selection.anchor, d.field.selection.caret)
+        }
+        field.read_only = true
         v.text_field("edit", label, field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
     } else if d.active == .Some(i) {
         v.text_field("edit", label, d.field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
@@ -285,18 +294,21 @@ priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u6
         let field = line_field(d.lines[i])
         v.text_field("edit", label, field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
     }
-    v.on_key(.Enter, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Enter(i))))
     v.on_key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .SelectAll)))
-    v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Undo(false))))
-    v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Hub(.Draft(owner, gen, key, .Undo(true))))
+    if owner != .Source {
+        v.on_key(.Enter, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Enter(i))))
+        v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Undo(false))))
+        v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Hub(.Draft(owner, gen, key, .Undo(true))))
+    }
     for extend in [false, true] {
         v.on_key(.Up, ui.Mods { shift: extend }, .Hub(.Draft(owner, gen, key, .Vertical(i, false, extend))))
         v.on_key(.Down, ui.Mods { shift: extend }, .Hub(.Draft(owner, gen, key, .Vertical(i, true, extend))))
     }
     if cross {
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Copy(false))))
-        v.on_key(.Char { ch: 'x' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Copy(true))))
+        if owner != .Source { v.on_key(.Char { ch: 'x' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Copy(true)))) }
     }
+    if owner == .Source { return }
     if cross || (d.active == .Some(i) && lo == hi && caret.byte == 0 && i > 0) {
         v.on_key(.Backspace, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Erase(false))))
     }

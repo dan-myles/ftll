@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub enum ReaderAction {
     Quote(str)
+    QuoteSelection
     Reply(Option<u64>)
     Tags(str)
     Tag
@@ -35,8 +36,36 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
     let command: ftll.protocol.hub.artifact.Command = match move action {
         .Page(start) => { app.hub.reader.start = start; return }
         .Comments(start) => { app.hub.reader.first = start; return }
-        .Quote(text) => { app.hub.reader.quote = move text; return }
-        .Reply(parent) => { app.hub.reader.parent = parent; app.hub.reader.quote = ""; return }
+        .Quote(text) => { app.hub.reader.quote = move text; app.hub.reader.occurrence = .None; return }
+        .QuoteSelection => {
+            if !r.source { return }
+            let d = r.selection.file
+            let a = draft_anchor(d)
+            let b = draft_line_caret(d)
+            if a == b { return }
+            let first = if a < b { a } else { b }
+            let offset = first.byte
+            for i in 0..first.row { offset += d.lines[i].len() + 1 }
+            let selected: Option<str> = .None
+            let _ = draft_apply(mut app.hub.reader.selection.file, .Copy(false), mut selected)
+            let .Some(text) = selected else { return }
+            let quote = std.text.join(std.text.split_whitespace(text), " ")
+            if quote.is_empty() || quote.len() > ftll.protocol.hub.artifact.MAX_QUOTE {
+                app.hub.problem = "Select a shorter passage with some text."
+                return
+            }
+            let matches = ftll.protocol.hub.artifact.places(app.hub.reader.kind, app.hub.reader.text, quote)
+            let occurrence = for i in 0..matches.len() {
+                if matches[i].start >= offset && matches[i].end <= offset + text.len() { break i.to_u32() }
+            } else { app.hub.problem = "Select text without Markdown formatting."; return }
+            app.hub.reader.occurrence = .Some(occurrence)
+            app.hub.reader.quote = move quote
+            app.hub.reader.parent = .None
+            app.hub.reader.source = false
+            app.hub.problem = ""
+            return
+        }
+        .Reply(parent) => { app.hub.reader.parent = parent; app.hub.reader.occurrence = .None; app.hub.reader.quote = ""; return }
         .Tags(text) => { app.hub.reader.tags = move text; return }
         .EditTags => { app.hub.reader.tagging = !r.tagging; return }
         .Tag => {
@@ -67,7 +96,15 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
         .Share(share) => .Share { project: move project, slug: move slug, version: r.version, share: move share }
         .CloseShare => { app.hub.reader.share = .None; return }
         .Copy => { app.clipboard = .Some(r.text.clone()); return }
-        .Source => { app.hub.reader.source = !app.hub.reader.source; return }
+        .Source => {
+            if !r.source {
+                let lines = r.text.split("\n")
+                if lines.is_empty() { return }
+                app.hub.reader.selection = HubDraft { file: FileDraft { lines: move lines, generation: r.version } }
+            }
+            app.hub.reader.source = !app.hub.reader.source
+            return
+        }
     }
     artifact_request(mut app, move command)
 }

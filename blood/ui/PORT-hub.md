@@ -19,10 +19,12 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 The desktop shell owns live startup, area command transport, thread selection and native view lifetime.
 Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, tag edits, linked tasks and source threads, quoted comments, replies, resolution and explicit HTML opening use the area transport.
 The injected script is the existing window.ftll API required by artifact documents.
-Authority stays in Blood. CDN permission lasts for this document only. Missing saved per-device grants and direct text selection. The headless desktop drag check moved a sample task to Done and inspected the accessible task title and history rows.
+Authority stays in Blood. CDN permission lasts for this document only. Read-only source selection can quote the chosen occurrence across lines. Selections spanning Markdown markup can require manual quoting. Saved per-device grants are missing. The headless desktop drag check moved a sample task to Done and inspected the accessible task title and history rows.
 A 10,004-row history rendered 380 accessibility nodes. With 10,412 generated tasks, the headless desktop
 requested and displayed pages of 50, 50 and 12 at offsets 0, 5,000 and 10,400. A temporary feed supplied
 the pages. Keyboard events exercised creation, Escape, next page and task/post switching. A separate
 probe checked multiline paste, splitting UTF-8 at the caret, rejecting stale edits and saving with the
 expected revision. Live VoiceOver, a live board with thousands of cards,
-native notification delivery and full motion parity remain unverified.
+native notification delivery, the visible Dock badge and full motion parity remain unverified.
+
+On an isolated Blood server with a scripted OpenCode backend, the project manager posted a note and a question, claimed and completed a task, and returned to idle. The live desktop client saw the task in Done and answered through the shared Inbox controls. The queue and board waiting counts both returned to zero. A dream worker read its inputs and filed a summary. The local WebKit fixture checked sandbox restrictions, topic updates and document replacement.

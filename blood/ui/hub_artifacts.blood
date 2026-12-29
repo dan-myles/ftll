@@ -7,6 +7,8 @@ priv struct Reader {
     tagging: bool = false
     parent: Option<u64> = .None
     quote: str = ""
+    occurrence: Option<u32> = .None
+    selection: HubDraft = HubDraft {}
     tasks: Vec<ftll.protocol.hub.board.TaskRef> = []
     reference: Option<ftll.protocol.hub.artifact.Reference> = .None
     preview: u64 = 0
@@ -135,7 +137,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.button(mut v, t, "share", "Share", .Hub(.Reader(.Share(.Check))))
         if !reader.text.is_empty() {
             ftll.design.button(mut v, t, "copy", "Copy", .Hub(.Reader(.Copy)))
-            if reader.picture.is_some() { ftll.design.button(mut v, t, "source", if reader.source { "Preview" } else { "Source" }, .Hub(.Reader(.Source))) }
+            ftll.design.button(mut v, t, "source", if reader.source { "Preview" } else { "Select text" }, .Hub(.Reader(.Source)))
         }
     }
     if reader.tagging {
@@ -154,7 +156,15 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     for version in reader.versions {
         ftll.design.button(mut v, t, "version-${version.version}", "Version ${version.version} · ${version.title}", .Hub(.Reader(.Version(version.version))))
     }
-    if !reader.source && reader.picture is .Some(art) {
+    if reader.source {
+        v.col("source-lines", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            hub_editor(mut v, t, reader.selection, .Source)
+            let selected = reader.selection.file
+            if draft_anchor(selected) != draft_line_caret(selected) {
+                ftll.design.button(mut v, t, "quote-selected", "Quote selection", .Hub(.Reader(.QuoteSelection)))
+            }
+        }
+    } else if reader.picture is .Some(art) {
         ftll.design.artwork(mut v, "preview", art, std.num.min(680.0, app.hub.width - 64.0))
     } else if reader.preview != 0 { ftll.design.label(mut v, t, "loading", "Loading preview…", ftll.design.TEXT_UI, t.ink2) }
     else if reader.text.is_empty() { ftll.design.label(mut v, t, "empty", "No inline preview available", ftll.design.TEXT_UI, t.ink2) }

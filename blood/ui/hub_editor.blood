@@ -20,11 +20,12 @@ priv fn hub_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, draft: HubDraft, o
     let start = draft.start
     let key = v.scope_id()
     v.col("lines-$generation", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-        if owner != .Memory { ftll.design.label(mut v, t, "title", if owner == .Artifact { "Add a comment" } else { "Details" }, ftll.design.TEXT_UI, t.ink2) }
+        if owner != .Memory && owner != .Source { ftll.design.label(mut v, t, "title", if owner == .Artifact { "Add a comment" } else { "Details" }, ftll.design.TEXT_UI, t.ink2) }
         if start >= 40 { ftll.design.button(mut v, t, "prev", "Previous lines", .Hub(.Draft(owner, generation, key, .Page(start - 40)))) }
         for i in start..std.num.min(start + 40, d.lines.len()) {
             v.row_ix(i, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 draft_row(mut v, t, d, i, owner, key)
+                if owner == .Source { return }
                 icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert below line ${i + 1}", .Hub(.Draft(owner, generation, key, .Insert(i + 1))))
                 icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove line ${i + 1}", .Hub(.Draft(owner, generation, key, .Remove(i))))
             }
