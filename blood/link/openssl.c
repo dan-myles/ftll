@@ -2,6 +2,9 @@
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
+#ifdef __APPLE__
+#include <Security/Security.h>
+#endif
 #include <limits.h>
 #include <string.h>
 
@@ -126,7 +129,47 @@ int ftll_ssl_write(SSL *s, const unsigned char *p, size_t len) {
     return result(s, SSL_write(s, p, len > INT_MAX ? INT_MAX : (int)len));
 }
 
-SSL *ftll_ssl_relay(int fd, const unsigned char *name, size_t len, int pinned) {
+// Avoid OpenSSL's build-time CA path and environment overrides.
+static int system_roots(SSL_CTX *ctx) {
+#ifdef __APPLE__
+    CFArrayRef anchors = NULL;
+    if (SecTrustCopyAnchorCertificates(&anchors) != errSecSuccess || !anchors) return 0;
+    X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+    int loaded = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(anchors); ++i) {
+        SecCertificateRef anchor = (SecCertificateRef)CFArrayGetValueAtIndex(anchors, i);
+        CFDataRef der = SecCertificateCopyData(anchor);
+        if (!der) continue;
+        const unsigned char *p = CFDataGetBytePtr(der);
+        X509 *cert = d2i_X509(NULL, &p, CFDataGetLength(der));
+        if (cert && X509_STORE_add_cert(store, cert)) loaded = 1;
+        X509_free(cert);
+        CFRelease(der);
+    }
+    CFRelease(anchors);
+    return loaded;
+#else
+    static const char *const bundles[] = {
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/ssl/cert.pem"
+    };
+    for (size_t i = 0; i < sizeof(bundles) / sizeof(*bundles); ++i) {
+        if (SSL_CTX_load_verify_file(ctx, bundles[i])) {
+            STACK_OF(X509) *roots = X509_STORE_get1_all_certs(SSL_CTX_get_cert_store(ctx));
+            int loaded = sk_X509_num(roots) > 0;
+            sk_X509_pop_free(roots, X509_free);
+            if (loaded) return 1;
+        }
+        ERR_clear_error();
+    }
+    return 0;
+#endif
+}
+
+SSL *ftll_ssl_relay(int fd, const unsigned char *name, size_t len, int pinned, int *no_roots) {
+    *no_roots = 0;
     if (!len || len > 253 || memchr(name, 0, len)) return NULL;
     char host[254];
     memcpy(host, name, len);
@@ -136,7 +179,10 @@ SSL *ftll_ssl_relay(int fd, const unsigned char *name, size_t len, int pinned) {
     SSL *s = NULL;
     if (!SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION)) goto done;
     if (!pinned) {
-        if (!SSL_CTX_set_default_verify_paths(ctx)) goto done;
+        if (!system_roots(ctx)) {
+            *no_roots = 1;
+            goto done;
+        }
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
     }
     s = SSL_new(ctx);

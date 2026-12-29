@@ -22,7 +22,7 @@ processes use `std.sys.ProcSys`.
 | src/reconnect.rs | reconnect.blood |
 | src/rng.rs | reconnect.blood uses std.sys.Random and ftll.retry |
 | src/stdio.rs | stdio.blood, transport.blood |
-| src/tls.rs | tls.blood, openssl.c, tls_tests.blood, bundle-macos.sh. The construct peeks at the first byte in its listen.blood |
+| src/tls.rs | tls.blood, openssl.c, tls_tests.blood, tests/roots.c, rebuild-openssl.sh. The construct peeks at the first byte in its listen.blood |
 | src/traffic.rs | traffic.blood |
 | src/transport.rs | transport.blood, quic.blood |
 | tests/it/main.rs | Blood discovers package tests |
@@ -63,9 +63,14 @@ processes use `std.sys.ProcSys`.
   for that lane only. Consume received bytes to return credit.
 - `IrohTarget.run` tries direct addresses first. For the commander's relay
   it pins the TLS certificate to the commander's Ed25519 key. A public
-  relay uses the OpenSSL trust roots and hostname verification. Only the
+  relay uses the system trust roots and hostname verification. Only the
   explicit n0 mode selects n0 hosts. A receiving peer can use `Relay.open`
-  and `Relay.forward` with a dedicated loopback UDP socket per peer.
+  and `Relay.serve` with one loopback QUIC listener. The pool holds up to
+  15 peer sockets per Blood poll batch. Idle routes expire after 40 seconds.
+  A local iroh relay carried six Blood peers through one authenticated
+  connection. With one stalled after QUIC authentication, five concurrent
+  dialers each completed the FTLL handshake and a distinct 64 KiB echo.
+  The acceptor handled these handshakes in sequence.
   Only QUIC packets cross the relay. The inner handshake independently
   authenticates both peers. `MachineKey.relay_identity` and
   `Stream.relay_server` provide TLS for the construct's relay server.
@@ -75,16 +80,49 @@ processes use `std.sys.ProcSys`.
 The stock Blood QUIC client failed against iroh 1.6 with TLS alert 296
 (`IncorrectCertificateTypeExtension`). OpenSSL 4 supplies TLS 1.3, RFC 7250
 raw Ed25519 public keys, signatures and QUIC with ALPN `ftll/1`. The two C
-files bridge OpenSSL callbacks, macros and DER pointers. No vendored code.
-Run `bundle-macos.sh` on the executable before signing it and its two copied
-libraries. Verify the minimum OS and provide OpenSSL trust roots in the
-release environment. Homebrew's libraries on the build host target macOS 27.
+files bridge OpenSSL callbacks, macros and DER pointers.
+
+## Static OpenSSL
+
+The archives in `vendor` are OpenSSL 4.1.1, Apache-2.0 (see
+[vendor/LICENSE.txt](vendor/LICENSE.txt)). The official
+[release tarball](https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz)
+has SHA-256 `cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62`,
+checked against the publisher's release digest before extraction. Run
+`blood/link/rebuild-openssl.sh` on Apple Silicon with Xcode tools, make,
+Perl and Zig. It builds static TLS 1.3 and QUIC for macOS arm64 (15.0)
+and Linux GNU x86_64 and aarch64. It copies the public headers needed by
+the two shims and checks their configuration against each target.
+For a security update, change the version and independently verified
+release digest in that script, rebuild all three targets, review header and
+configuration changes, update this record, run the tests and relink every
+shipped binary. Check `otool -L` or `readelf -d` for dynamic dependencies.
+
+Public TLS uses the macOS Keychain system anchors or a Linux system CA
+bundle. No loaded roots is an error. From this directory, run the trust
+test on macOS with the following commands.
+
+```sh
+cc -mmacosx-version-min=15.0 -Ivendor/include tests/roots.c quic.c \
+  -Lvendor/macos -lftllssl -lftllcrypto -framework Security -framework CoreFoundation -o /tmp/ftll-roots-test
+/tmp/ftll-roots-test
+```
+
+On Linux use the matching vendor directory and omit the framework and
+deployment flags. Both Linux targets cross-linked on macOS. They were
+not run on Linux. GNU ld skips incompatible library directories. As in
+`ftll.secrets`, for LLD on Linux arm64 select only `vendor/aarch64` in
+the Linux `lib_dirs` before building. The test uses an in-memory trust store to check a valid
+certificate and specific failures for untrusted, wrong-host and expired
+certificates.
+
+## Remaining compatibility work
 
 A Rust peer can connect directly or through a known iroh v3 relay. OpenSSL
 does not expose iroh's QUIC extensions for hole punching, address discovery
 or multipath migration. A relayed connection stays relayed. Public DNS
-endpoint publication and lookup, path telemetry and a shared multi-peer
-relay endpoint remain unported. The public n0 hosts were not contacted.
+endpoint publication and lookup, path telemetry and network change handling
+remain unported. The public n0 hosts were not contacted.
 The construct's relay service and access policy live outside this package.
 Discovery uses IPv4 multicast, handles A and AAAA records, and throttles
 queries per browser. The caller schedules advertisements. Discovery was

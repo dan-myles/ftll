@@ -73,7 +73,11 @@ pub fn Relay.open(fd: view std.os.Fd, key: MachineKey, hint: RelayHint, owner: s
     let until = std.sys.Clock.now() + HANDSHAKE_NS
     std.os.set_nonblocking(fd)?
     let raw = fd.borrow().raw_fd()
-    let .Some(p) = OpenSsl.relay(raw, std.bytes.of_str(url.host), if pinned { 1 } else { 0 }) else { fail .Tls }
+    let no_roots: i32 = 0
+    let .Some(p) = OpenSsl.relay(raw, std.bytes.of_str(url.host), if pinned { 1 } else { 0 }, mut no_roots) else {
+        if no_roots != 0 { fail .Protocol("no system CA certificates available for public relay TLS") }
+        fail .Tls
+    }
     let stream = Stream { input: raw, output: raw, ssl: .Some(p) }
     errdefer stream.close()
     loop {
@@ -338,4 +342,91 @@ pub fn IrohTarget.run(target: IrohTarget, key: MachineKey, token: Option<str>,
         if !retry_public { return }
     }
     fail .Closed
+}
+
+// Each peer has a different loopback source port, even when the local
+// dispatcher uses a single QUIC listener for all peers. The relay's sender
+// selects a route only. Admission must always use the QUIC-proven identity.
+priv struct Route {
+    peer: str = "",
+    seen: u64 = 0,
+}
+
+priv fn route(mut routes: Vec<Route>, sender: str, now: u64) -> Option<u64> {
+    let free: Option<u64> = .None
+    for i in 0..routes.len() {
+        if routes[i].peer == sender {
+            routes[i].seen = now
+            return .Some(i)
+        }
+        if free.is_none() && (routes[i].peer.is_empty() || now >= routes[i].seen + 2 * IDLE_NS) {
+            free = .Some(i)
+        }
+    }
+    if free is .Some(i) { routes[i] = Route { peer: sender.clone(), seen: now } }
+    free
+}
+
+priv fn close_bridges(move sockets: Vec<std.os.Fd>) needs { std.sys.Net } {
+    loop {
+        match move sockets.into_empty() {
+            .Ok(()) => return,
+            .Err(rest) => {
+                sockets = move rest
+                let fd = sockets.pop() catch { std.NotFound { .. } => continue }
+                std.sys.Net.close_quiet(move fd)
+            },
+        }
+    }
+}
+
+/// Reserve one bounded kernel datagram queue per peer. A full queue drops
+/// packets for that peer, just like UDP. QUIC supplies retransmission and
+/// credit. Service at most one outgoing packet per peer per round.
+pub fn Relay.serve(r: Relay, quic_port: u16, capacity: u64, stop: std.sync.WaitFlag)
+    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
+    fails { LinkError, std.os.Errno, std.sys.IoError } {
+    if capacity == 0 || capacity > 15 || quic_port == 0 { fail .Protocol("invalid relay listener capacity or port") }
+    let local = std.sys.SocketAddr.localhost(quic_port)
+    let .Some(p) = r.stream.ssl else { fail .Tls }
+    let sockets: Vec<std.os.Fd> = []
+    defer close_bridges(move sockets)
+    let polls = std.os.poll_batch(r.stream.input, std.os.POLLIN)
+    let routes: Vec<Route> = []
+    for i in 0..capacity {
+        let fd = loopback_udp()?
+        sockets.push(move fd)
+        std.sys.Net.set_nonblocking(sockets[i], true)?
+        polls.items[i+1] = std.os.PollFd.new(sockets[i].borrow(), std.os.POLLIN)
+        routes.push(Route {})
+    }
+    let bytes = std.bytes.Bytes.new()
+    while !stop.is_set() && !std.tasks.scope_cancelled() {
+        let pending = OpenSsl.pending(p) > 0
+        let ms: i32 = if pending { 0 } else { 100 }
+        let _ = std.os.Libc.poll(mut polls, std.ffi.CNfds.from_u64(capacity+1), ms) catch {
+            std.os.Errno { code } => { if code == std.os.EINTR { continue }; fail .Io(code) },
+        }
+        for i in 0..capacity {
+            if polls.items[i+1].revents == 0 { continue }
+            bytes.clear()
+            let info = std.sys.Net.recv_from(sockets[i], mut bytes, 65535) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => continue,
+                _ => ?,
+            }
+            if info.addr == local && info.len > 0 && !routes[i].peer.is_empty() {
+                r.send(routes[i].peer, bytes)?
+            }
+        }
+        if !pending && polls.items[0].revents == 0 { continue }
+        let .Some(batch) = r.receive(std.sys.Clock.now() + IDLE_NS)? else { continue }
+        let .Some(i) = route(mut routes, batch.sender, std.sys.Clock.now()) else { continue }
+        let pos: u64 = 0
+        while pos < batch.bytes.len() {
+            let end = std.num.min(batch.bytes.len(), pos + batch.segment)
+            let sent = try std.sys.Net.send_to(sockets[i], local, batch.bytes.view_of()[pos..end])
+            if sent.is_err() { break }
+            pos = end
+        }
+    }
 }
