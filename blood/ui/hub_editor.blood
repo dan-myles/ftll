@@ -1,0 +1,84 @@
+namespace ftll.ui
+
+// Share the file editor's selection, CRLF and multiline paste behavior.
+priv struct HubDraft {
+    file: FileDraft = FileDraft { lines: [""] }
+    start: u64 = 0
+}
+
+pub enum HubEdit {
+    Input(u64, ui.Id, Option<ui.FieldChange>)
+    Insert(u64)
+    Remove(u64)
+    Page(u64)
+}
+
+priv fn hub_edit(mut draft: HubDraft, generation: u64, move action: HubEdit, mut cmds: ui.Cmds<Msg>) {
+    if generation != draft.file.generation { return }
+    match move action {
+        .Page(start) => { if start < draft.file.lines.len() { draft.start = start }; return }
+        .Insert(i) => {
+            if i > draft.file.lines.len() { return }
+            let line = if i > 0 && draft.file.lines[i - 1].ends_with("\r") { "\r" } else { "" }
+            draft.file.lines.insert(i, line) ?? ()
+            draft.start = i / 40 * 40
+        }
+        .Remove(i) => {
+            let _ = draft.file.lines.remove(i) catch { std.NotFound {} => return }
+            if draft.file.lines.is_empty() { draft.file.lines.push("") }
+            if draft.start >= draft.file.lines.len() { draft.start = (draft.file.lines.len() - 1) / 40 * 40 }
+        }
+        .Input(n, key, change) => {
+            if n >= draft.file.lines.len() { return }
+            activate_line(mut draft.file, n)
+            let row = if change is .Some(edit) {
+                if edit.operation is .Paste && edit.text.contains("\n") && draft.file.field.accepts(draft.file.field.rev, edit) {
+                    splice_lines(mut draft.file, n, edit.selection.anchor, edit.selection.caret, edit.text)
+                } else {
+                    if draft.file.field.apply_change(edit) == .Changed {
+                        let cr = draft.file.lines[n].ends_with("\r")
+                        draft.file.lines[n] = draft.file.field.value.clone()
+                        if cr { draft.file.lines[n].push("\r") }
+                    }
+                    return
+                }
+            } else {
+                let selection = draft.file.field.selection
+                splice_lines(mut draft.file, n, selection.anchor, selection.caret, "\n")
+            }
+            draft.start = row / 40 * 40
+            cmds.focus(key.child("lines-${draft.file.generation}").index(row).child("edit"))
+            return
+        }
+    }
+    draft.file.generation += 1
+    draft.file.active = .None
+}
+
+priv fn hub_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, draft: HubDraft, memory: bool) {
+    let d = draft.file
+    let generation = d.generation
+    let start = draft.start
+    let key = v.scope_id()
+    v.col("lines-$generation", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+        if !memory { ftll.design.label(mut v, t, "title", "Details", ftll.design.TEXT_UI, t.ink2) }
+        if start >= 40 { ftll.design.button(mut v, t, "prev", "Previous lines", .Hub(.Edit(memory, generation, .Page(start - 40)))) }
+        for i in start..std.num.min(start + 40, d.lines.len()) {
+            v.row_ix(i, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                let label = "Line ${i + 1}"
+                let style = v.style(ui.Style { font: t.font(if memory { ftll.design.TEXT_CODE } else { ftll.design.TEXT_UI }), color: .Some(t.ink), bg: .Some(t.well), pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) })
+                let spec = ui.FieldSpec { h: .Fixed(ftll.design.SIZE_FIELD), style }
+                if d.active == .Some(i) {
+                    v.text_field("edit", label, d.field, spec, { move change => .Hub(.Edit(memory, generation, .Input(i, key, .Some(move change)))) })
+                } else {
+                    let field = line_field(d.lines[i])
+                    v.text_field("edit", label, field, spec, { move change => .Hub(.Edit(memory, generation, .Input(i, key, .Some(move change)))) })
+                }
+                v.on_key(.Enter, ui.Mods {}, .Hub(.Edit(memory, generation, .Input(i, key, .None))))
+                icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert below line ${i + 1}", .Hub(.Edit(memory, generation, .Insert(i + 1))))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove line ${i + 1}", .Hub(.Edit(memory, generation, .Remove(i))))
+            }
+        }
+        if start + 40 < d.lines.len() { ftll.design.button(mut v, t, "next", "Next lines", .Hub(.Edit(memory, generation, .Page(start + 40)))) }
+    }
+}

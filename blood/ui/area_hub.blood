@@ -29,6 +29,7 @@ pub struct HubArea {
 }
 
 pub enum HubMsg {
+    Edit(bool, u64, HubEdit)
     Retry
     Activity(u64, u64)
     Workers(u64)
@@ -62,6 +63,13 @@ pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) 
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Edit(memory, generation, action) => {
+            if memory && app.hub.memory.edit && app.hub.memory.request == 0 {
+                hub_edit(mut app.hub.memory.editor, generation, move action, mut cmds)
+            } else if !memory && app.hub.board.compose && app.hub.board.pending == 0 {
+                hub_edit(mut app.hub.board.editor, generation, move action, mut cmds)
+            }
+        }
         .Retry => {
             app.hub.contact_due = 0
             app.hub.timed_out = false

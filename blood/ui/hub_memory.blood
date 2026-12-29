@@ -9,13 +9,12 @@ priv struct ProjectMemory {
     compare: Option<u64> = .None
     patch: str = ""
     confirm: bool = false
-    start: u64 = 0
     files: Vec<ftll.protocol.hub.memory.File> = []
     habits: Vec<ftll.protocol.hub.memory.Habit> = []
     requests: Vec<ftll.protocol.hub.memory.UserRequest> = []
     path: str = ""
     revision: u64 = 0
-    lines: Vec<str> = []
+    editor: HubDraft = HubDraft {}
     draft: str = ""
     edit: bool = false
 }
@@ -31,11 +30,7 @@ pub enum MemoryAction {
     Compare(u64)
     Revert
     Back
-    Page(u64)
     Edit
-    Line(u64, str)
-    Insert(u64)
-    Remove(u64)
     Save
     Draft(str)
     Add(bool)
@@ -57,7 +52,6 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
         .Section(i) => {
             app.hub.memory.section = i
             app.hub.memory.habit = .None
-            app.hub.memory.start = 0
             app.hub.memory.draft = ""
             return
         }
@@ -71,8 +65,7 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
             app.hub.memory.path = move path
             app.hub.memory.revision = 0
             app.hub.memory.edit = true
-            app.hub.memory.lines = [""]
-            app.hub.memory.start = 0
+            app.hub.memory.editor.file.lines = [""]
             return
         }
         .Revise(id) => {
@@ -109,12 +102,8 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
             app.hub.memory.history.clear()
             return
         }
-        .Page(start) => { if start < memory.lines.len() { app.hub.memory.start = start }; return }
         .Edit => { app.hub.memory.edit = true; return }
-        .Line(i, text) => { if i < memory.lines.len() { app.hub.memory.lines[i] = move text }; return }
-        .Insert(i) => { app.hub.memory.lines.insert(i, "") ?? (); return }
-        .Remove(i) => { let _ = app.hub.memory.lines.remove(i) ?? ""; return }
-        .Save => .Write { project: move project, path: memory.path.clone(), expected_revision: memory.revision, text: std.text.join(memory.lines, "\n") }
+        .Save => .Write { project: move project, path: memory.path.clone(), expected_revision: memory.revision, text: std.text.join(memory.editor.file.lines, "\n") }
         .Draft(text) => { app.hub.memory.draft = move text; return }
         .Add(habit) => if habit { .HabitAdd { project: move project, text: memory.draft.clone() } } else { .RequestOpen { project: move project, text: memory.draft.clone() } }
         .Request(request, open) => .RequestSet { project: move project, request, open }
@@ -135,9 +124,8 @@ priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.
             app.hub.memory.path = path.clone()
             app.hub.memory.revision = revision
             app.hub.memory.edit = false
-            app.hub.memory.start = 0
-            app.hub.memory.lines.clear()
-            for line in text.split("\n") { app.hub.memory.lines.push(line.clone()) }
+            app.hub.memory.editor = HubDraft { file: FileDraft { lines: [], generation: serial } }
+            for line in text.split("\n") { app.hub.memory.editor.file.lines.push(line.clone()) }
         }
         .History { project, path, revisions } => if project == app.hub.project && path == app.hub.memory.path {
             app.hub.memory.history = revisions.clone()
@@ -183,20 +171,9 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
             else { ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Edit))) }
             ftll.design.button(mut v, t, "back", if m.edit { "Cancel" } else { "Back" }, .Hub(.Memory(.List)))
         }
-        if !m.edit { ftll.design.paragraph(mut v, t, "text", std.text.join(m.lines, "\n"), t.ink); return }
+        if !m.edit { ftll.design.paragraph(mut v, t, "text", std.text.join(m.editor.file.lines, "\n"), t.ink); return }
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Hub(.Memory(.Save)))
-        v.col("lines", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-            if m.start >= 40 { ftll.design.button(mut v, t, "prev", "Previous lines", .Hub(.Memory(.Page(m.start - 40)))) }
-            for i in m.start..std.num.min(m.start + 40, m.lines.len()) {
-                v.row("line-$i", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.field(mut v, t, "text", "Line ${i + 1}", m.lines[i], |move text| .Hub(.Memory(.Line(i, move text))))
-                    ftll.design.button(mut v, t, "add", "Insert line", .Hub(.Memory(.Insert(i + 1))))
-                    ftll.design.button(mut v, t, "remove", "Remove", .Hub(.Memory(.Remove(i))))
-                }
-            }
-            if m.start + 40 < m.lines.len() { ftll.design.button(mut v, t, "next", "Next lines", .Hub(.Memory(.Page(m.start + 40)))) }
-            if m.lines.is_empty() { ftll.design.button(mut v, t, "add", "Add line", .Hub(.Memory(.Insert(0)))) }
-        }
+        hub_editor(mut v, t, m.editor, true)
         return
     }
     memory_tabs(app, mut v, m.section)

@@ -89,7 +89,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         if name == "hub-memory-edit" {
             app.hub.memory.path = "MEMORY.md"
             app.hub.memory.revision = 4
-            app.hub.memory.lines = ["# Project memory", "", "Keep board reads paginated."]
+            app.hub.memory.editor.file.lines = ["# Project memory", "", "Keep board reads paginated."]
             app.hub.memory.edit = true
         }
         hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: 5580000, thread: shell.threads[0].id.clone(), events: 1,
