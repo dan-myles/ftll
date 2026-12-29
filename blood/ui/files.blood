@@ -31,6 +31,8 @@ priv struct Document {
     offsets: Vec<u64> = [0]
     indexed: u64 = 0
     preview: Option<Message> = .None
+    pages: Vec<u64> = []
+    page: u64 = 0
     editors: Vec<ftll.protocol.Editor> = []
 }
 
@@ -81,6 +83,7 @@ pub enum FileAction {
     Disk(u64, u64, f32)
     Zoom(u64, bool, f32, f32)
     Preview(u64)
+    MarkdownPage(u64, u64)
     SelectRow(u64, u64, ui.Id)
     Pick(u64, u64)
     Edit(u64)
@@ -144,7 +147,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
         if !(action is .Folder || action is .Grep || action is .Config || action is .Linked) { return }
     }
-    if action is .Zoom || action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Copy
+    if action is .Zoom || action is .Disk || action is .Preview || action is .MarkdownPage || action is .Edit || action is .Line || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Favorite || action is .Editors || action is .External {
         edit_document(mut app, move action)
         return
@@ -231,6 +234,42 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+priv fn markdown_file(path: str) -> bool {
+    let name = path.ascii_lower_str()
+    name.ends_with(".md") || name.ends_with(".markdown") || name.ends_with(".mdx")
+}
+
+// Bound the number of blocks mounted in the panel. Prefer a paragraph
+// break, then a whole line, and always keep UTF-8 characters intact.
+priv fn file_preview(mut doc: Document, page: u64) {
+    let .Text { text } = doc.file.body else { return }
+    if doc.pages.is_empty() {
+        doc.pages.push(0)
+        let start: u64 = 0
+        while start < text.len() {
+            let end = text.floor_char_boundary(std.num.min(start + 65536, text.len()))
+            if end < text.len() {
+                let line = end
+                let i = end
+                while i > start + 32768 {
+                    if text.byte(i-1) == 10 {
+                        if line == end { line = i }
+                        if text.byte(i-2) == 10 { line = i; break }
+                    }
+                    i -= 1
+                }
+                end = line
+            }
+            doc.pages.push(end)
+            start = end
+        }
+        if text.is_empty() { doc.pages.push(0) }
+    }
+    if page >= doc.pages.len()-1 { return }
+    doc.page = page
+    doc.preview = .Some(markdown(text[doc.pages[page]..doc.pages[page+1]]))
+}
+
 priv fn edit_document(mut app: App, move action: FileAction) {
     let .Some(scope) = app.files.browser.scope.clone() else { return }
     let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return }
@@ -244,7 +283,10 @@ priv fn edit_document(mut app: App, move action: FileAction) {
         }
         .Preview(serial) if serial == id && doc.draft.is_none() => {
             if doc.preview.is_some() { doc.preview = .None }
-            else if doc.file.body is .Text { text } && text.len() <= 65536 { doc.preview = .Some(markdown(text)) }
+            else if markdown_file(path) { file_preview(mut doc,0) }
+        }
+        .MarkdownPage(serial,page) if serial == id && doc.preview.is_some() && doc.draft.is_none() => {
+            file_preview(mut doc,page)
         }
         .Copy(serial) if serial == id => {
             if doc.draft is .Some(d) { app.clipboard = .Some(std.text.join(d.lines, "\n")) }
@@ -253,6 +295,7 @@ priv fn edit_document(mut app: App, move action: FileAction) {
         .Edit(serial) if serial == id && doc.draft.is_none() => {
             if doc.file.body is .Text { text } && text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() {
                 doc.preview = .None
+                doc.pages.clear()
                 doc.draft = .Some(FileDraft { lines: text.split("\n") })
                 app.files.browser.status = ""
             }
@@ -436,7 +479,9 @@ priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
             if b.doc is .Some(doc) && doc.draft.is_some() { b.status = "Save or discard your draft first."; return }
             browser_reset(mut b, .Document)
             b.offset = if b.line > 0 { b.line.to_u64() - 1 } else { 0 }
-            b.doc = .Some(Document { serial: id, file: file.clone() })
+            let doc = Document { serial: id, file: file.clone() }
+            if b.line == 0 && markdown_file(file.path) { file_preview(mut doc,0) }
+            b.doc = .Some(move doc)
         }
         .Workspace(.Editors { editors }) => {
             if b.doc is .Some(doc) {

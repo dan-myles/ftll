@@ -142,6 +142,13 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
     ftll.design.label(mut v,t,"help",t.word("Choose a shortcut, then press new keys. Delete unbinds it. Esc cancels."),ftll.design.TEXT_UI,t.ink2)
     let entries = command_titles(app)
     let _ = bindings(app,mut entries)
+    // Settings shows the assigned key even when the rule targets another view.
+    for rule in app.keymap.rules {
+        if rule.remove { continue }
+        for i in 0..entries.len() {
+            if entries[i].id == rule.id { entries[i].shortcut = rule.label.clone(); break }
+        }
+    }
     let conflicts = shortcut_conflicts(app,mut entries)
     let query = std.text.lower(e.filter.trim())
     for entry in entries {

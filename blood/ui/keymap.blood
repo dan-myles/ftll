@@ -98,8 +98,11 @@ priv fn holds(app: App, code: Vec<Predicate>) -> bool {
             .Connected => app.connection == "Connected"
             .Ready => app.side.loaded
             .Mac => true
-            .Swarm => app.nav.page is .Some(p) && p.area == .Construct && p.path.starts_with("swarms")
-            .Update => app.preferences.connection.offer is .Some(offer) && offer.build.is_some() && !app.preferences.connection.updating
+            .Swarm => app.nav.page is .Some(p) && (p.area == .Hub || (p.area == .Construct && p.path.starts_with("swarms")))
+            .Update => match app.preferences.connection.phase {
+                .Upgrade { host, installing, .. } => !host && !installing
+                _ => app.preferences.connection.offer is .Some(offer) && offer.build.is_some() && !app.preferences.connection.updating
+            }
             .Batch => {
                 let enabled = for hub in app.hub.snapshot.hubs { if hub.enabled { break true } } else { false }
                 enabled || (for c in app.hub.snapshot.captains { if !(c.archived ?? false) { break true } } else { false })

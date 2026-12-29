@@ -77,13 +77,16 @@ priv fn sample_language(name: str, dark: bool) -> Option<App> {
         "state-commander-only" => "state-machines-loading",
         "image-zoom" | "image-pixels" => "sent-images",
         "composer-mention" => "composer-idle",
-        "keybindings" => "settings-keybindings",
+        "keybindings" | "keybindings-conflict" => "settings-keybindings",
         "es-approval" => "approval-command",
         "state-disconnected" | "state-disconnected-draft" | "state-disconnected-details" => "conn-offline",
         "state-accounts-empty" | "state-accounts-failed" => "settings-accounts-empty",
         _ => name.clone()
     }
     let app = scripted_scene(source, dark)?
+    if name == "keybindings-conflict" {
+        app.keymap = keymap(r#"[{"command":"thread.new","key":"mod+o","when":"threadRunning"},{"command":"palette.toggle","key":"mod+o","when":"connected"}]"#)
+    }
     if name == "focus-transcript" {
         app.sidebar = false
         app.transcript.keyboard_focus = true

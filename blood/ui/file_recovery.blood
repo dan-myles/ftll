@@ -94,6 +94,8 @@ priv fn resume_read(mut app: App, id: u64, rev: u64, i: u64) {
             draft.conflict = .Some(doc.file.clone())
             app.files.browser.status = "File changed on disk. Your recovered draft is intact."
         } else { app.files.browser.status = "Recovered draft" }
+        doc.preview = .None
+        doc.pages.clear()
         doc.draft = .Some(move draft)
         let _ = app.files.recovery.copies.remove(i) catch { std.NotFound {} => { app.files.browser.doc = .Some(move doc); return } }
         app.files.recovery.revision += 1

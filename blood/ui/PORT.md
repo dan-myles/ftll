@@ -32,12 +32,12 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | i18n/mod.rs | ../design/theme.blood, ../desktop/remembered.blood | Partial. Device language and fallback to English. |
 | i18n/native.rs | ../desktop/mac.blood | Partial. AppKit and Dock menu captions follow the selected language. Native spelling and accessibility labels still need verification. |
 | keys/actions.rs | palette.blood | Partial |
-| keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. Action coverage and native menu synchronization incomplete. |
+| keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. The native menu uses the active window’s bindings. |
 | keys/menu.rs | menu.blood, ../desktop/mac_menu.blood | Six native menus use the active window’s command registry. Live checks pending. |
 | keys/mod.rs | app.blood | Partial |
 | keys/quit.rs | app.blood, ../desktop/mac.blood | Partial |
-| keys/settings.rs | settings_view.blood, shortcut_editor.blood, ../desktop/remembered.blood | Record, remove, filter and reset custom bindings. Conflicts reflect the current context. Invalid files stay read-only. |
-| keys/when.rs | keymap.blood | Partial. Logical operators, grouping and window context. Unsupported swarm state and update predicates reject the rule. |
+| keys/settings.rs | settings_view.blood, shortcut_editor.blood, ../desktop/remembered.blood | Record, remove, filter and reset custom bindings. Conflict checks include inactive rules and compare required and forbidden flags. Invalid files stay read-only. |
+| keys/when.rs | keymap.blood | Logical operators, grouping, window context, swarm, batch and app update predicates. |
 | lib.rs | app.blood, client.blood | Partial |
 | links.rs | links.blood, ../desktop/mac_links.blood | Probed deferred routing, consent and invalid links. Native delivery pending. |
 | motion/mod.rs | chrome.blood, find.blood, pickers.blood, ../design/overlays.blood | Partial. Sidebar and find layout, picker entrance. Picker exit and motion scenes incomplete. |
@@ -65,16 +65,16 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/view.rs | terminal_view.blood, chrome.blood | Partial. Tabs, split rows or columns, zoom and focus. Nested splits and draggable dividers missing. |
 | theme.rs | ../design/theme.blood | Partial |
 | thread/diff.rs | tool_rows.blood, area_git.blood | Expandable edit rows in activity.blood, nested 14-line previews, per-file counts, turn totals and turn-scoped Open diff. |
-| thread/find.rs | find.blood, viewport.blood | Partial |
+| thread/find.rs | find.blood, viewport.blood | Item navigation opens folded matches and highlights matching ranges on visible lines. |
 | thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
 | thread/images.rs | images.blood, message_image.blood, sent_previews.blood, construct_images.blood, scenes.blood, viewport.blood | Partial. Visible sent and tool thumbnails, full image on demand, zoom, wheel pan and sibling navigation. Gesture and keyboard parity unverified. |
-| speech.rs | voice.blood, ../desktop/speech.blood | Partial. Playback shows elapsed and estimated time with 26 progress bars. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
+| speech.rs | voice.blood, ../desktop/speech.blood | Partial. Playback shows elapsed and estimated time with 26 progress bars. Reads link labels, simplifies inline math and names display formulas and code blocks in English or Spanish. Audible playback still needs a logged-in Mac. |
 | thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood, subagents.blood | Partial. Expand a delegation to see its prompt and child steps. The result stays visible unless repeated by an expanded reply. Nested delegations use indented text. Copy preserves the reply Markdown across steps. The author line shows elapsed time. The footer shows tokens and any charge. |
 | thread/links.rs | markdown.blood, file_links.blood | Inline paths, line and column suffixes, Markdown line anchors, workspace confinement and draft guard. |
 | thread/markdown.rs | markdown.blood, fences.blood, disclosures.blood | Partial. Code fences use Blood syntax plus Go, HTML, CSS, Markdown and Dockerfile. Unknown languages keep their label and Copy with plain text. Rune has a larger lexer set. |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
 | thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Expansion keeps the full output. Terminal styling differs. |
-| thread/quote.rs | composer.blood | Partial |
+| thread/quote.rs | selection.blood, composer.blood | Selection actions float beside the first line. The composer previews up to 20,000 characters and sends a block quote. |
 | thread/recovery.rs | failed_turn.blood, activity.blood, allowance.blood | Partial. Latest failure actions and expandable provider details. Sidebar limit status follows run events and snapshots. Missing resuming animation. |
 | thread/scenes.rs | scenes.blood, thread_scenes.blood, thread_samples.blood | Partial |
 | thread/side.rs | side_chat.blood, layout.blood, viewport.blood, ../desktop/side_chat.blood | Partial. Fork questions and quotes open a new window. The two panes share measured rows with independent scrolling. Nested chats follow the parent chain and show depth. Quoted messages keep the original text for recall and rewind. Live fork verification remains. |

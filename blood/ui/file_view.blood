@@ -173,7 +173,14 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
     match doc.file.body {
         .Text { text } => {
             if doc.preview is .Some(message) {
-                v.scroll("markdown", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
+                if doc.pages.len() > 2 {
+                    v.row("pages", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                        if doc.page > 0 { ftll.design.button(mut v,t,"prev",t.word("Previous"),file_msg(.MarkdownPage(id,doc.page-1))) }
+                        ftll.design.label(mut v,t,"page","${doc.page+1} / ${doc.pages.len()-1}",ftll.design.TEXT_UI,t.ink2)
+                        if doc.page+2 < doc.pages.len() { ftll.design.button(mut v,t,"next",t.word("Next"),file_msg(.MarkdownPage(id,doc.page+1))) }
+                    }
+                }
+                v.scroll("markdown-${doc.page}", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
                     for n in 0..message.blocks.len() {
                         let line = message.blocks[n]
                         if line.kind == .Rule { ftll.design.rule(mut v, t, "rule-$n") }
@@ -239,7 +246,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
         ftll.design.button(mut v, t, "open", t.word("Open in…"), file_msg(.Editors(id)))
         if doc.file.body is .Text { text } {
-            if (doc.file.path.ends_with(".md") || doc.file.path.ends_with(".markdown")) && text.len() <= 65536 {
+            if markdown_file(doc.file.path) {
                 ftll.design.button(mut v, t, "preview", if doc.preview.is_some() { t.word("Source") } else { t.word("Preview") }, file_msg(.Preview(id)))
             }
             ftll.design.button(mut v, t, "copy", t.word("Copy"), file_msg(.Copy(id)))

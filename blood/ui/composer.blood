@@ -178,6 +178,10 @@ priv fn context_height(app: App) -> f32 {
 
 priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str, move remove: Msg) {
     v.row(key, ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
+        if key == "quote" {
+            ftll.design.label(mut v, t, "kind", t.word("Quote"), ftll.design.TEXT_UI, t.ink)
+            v.spacer("gap", .Fixed(ftll.design.SPACE_X2), .Hug)
+        }
         v.text_box("summary", text, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
         icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Remove"), move remove)
     }
