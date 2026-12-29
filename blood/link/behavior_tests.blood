@@ -93,3 +93,33 @@ test "reconnect stops on a permanent refusal" {
         assert(outcome is .Err(.Refused(_)))
     }
 }
+
+test "a readiness host can suspend mid-frame and flush correlated replies and pongs" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
+        let (a, b) = memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let x = Stream.socket(a)?
+        defer x.close()
+        let y = Stream.socket(b)?
+        defer y.close()
+        let link = Link.new(false, MIN_FRAME, MIN_FRAME)?
+        let until = std.sys.Clock.now() + HANDSHAKE_NS
+        let .Wait(w) = link.poll_frame(x)? else { assert(false); return }
+        assert(w.fd == a.borrow().raw_fd() && w.events == std.os.POLLIN)
+        y.write([0,0,0,3,ftll.protocol.KIND_NOTIFY], until)?
+        assert(link.poll_frame(x)? is .Wait(_))
+        y.write([42,43], until)?
+        let .Ready(frame) = link.poll_frame(x)? else { assert(false); return }
+        assert(frame == .Notify([42,43]))
+        y.send(.Ping(11), MIN_FRAME, until)?
+        assert(link.poll_frame(x)? is .Wait(_))
+        let id = link.request(x, [1], REQUEST_MS)?
+        assert(link.flush_ready(x)? is .Ready(_))
+        assert(y.read_frame(MIN_FRAME, until)? == .Pong(11))
+        assert(y.read_frame(MIN_FRAME, until)? == .Request(id, REQUEST_MS, [1]))
+        y.send(.Reply(id, [2]), MIN_FRAME, until)?
+        let .Ready(answer) = link.poll_frame(x)? else { assert(false); return }
+        assert(answer == .Reply(id, [2]))
+    }
+}

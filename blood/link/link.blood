@@ -9,6 +9,7 @@ pub struct Link {
     priv peer_limit: u32,
     priv local_limit: u32,
     priv next: u64 = 1,
+    priv out: Outbox = Outbox {},
     priv pending: Map<u64, u64>,
     priv incoming: Map<u64, u64>,
     priv partial: Vec<u8> = [0, 0, 0, 0],
@@ -59,8 +60,12 @@ priv fn read_control(mut link: Link, s: Stream, until: u64) -> Frame needs { std
 pub fn Link.write(mut link: Link, s: Stream, frame: Frame) needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     if link.closed { fail .Closed }
     control_only(s, frame)?
-    s.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS) catch {
-        e => { link.closed = true; fail e },
+    if link.out.enabled {
+        enqueue(mut link.out, frame, link.peer_limit)?
+    } else {
+        s.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS) catch {
+            e => { link.closed = true; fail e },
+        }
     }
     record(mut link, frame, true, std.sys.Clock.now())
     if frame is .Goodbye(_) { link.closed = true }
@@ -133,30 +138,13 @@ priv fn dispatch(mut link: Link, s: Stream, move frame: Frame, now: u64) -> Opti
 }
 
 pub fn Link.next_frame(mut link: Link, s: Stream) -> Frame needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
+    if link.out.enabled { fail .Protocol("use poll_frame on a queued link") }
     loop {
         if link.closed { fail .Closed }
-        let now = std.sys.Clock.now()
-        let idle = link.last_read + IDLE_NS
-        if now >= idle { link.closed = true; fail .Timeout }
-        if now >= link.next_ping {
-            link.write(s, .Ping(now))?
-            link.next_ping = now + KEEPALIVE_NS
+        let wake = match service_deadlines(mut link, s)? {
+            .Ready(event) => return move event,
+            .Wait(w) => w.until,
         }
-        let wake = std.num.min(idle, link.next_ping)
-        let expired: Option<u64> = .None
-        for id in link.pending.keys_view() {
-            let deadline = link.pending.lookup(id) ?? 0
-            if deadline <= now { expired = .Some(id); break }
-            wake = std.num.min(wake, deadline)
-        }
-        if expired is .Some(id) { link.cancel(s, id)?; return .Cancel(id) }
-        let stale: Vec<u64> = []
-        for id in link.incoming.keys_view() {
-            let deadline = link.incoming.lookup(id) ?? 0
-            if deadline <= now { stale.push(id) } else { wake = std.num.min(wake, deadline) }
-        }
-        for id in stale { let _ = link.incoming.remove(id) }
-        link.lanes.expire(now / 1000000)
         let frame = read_control(mut link, s, wake) catch {
             LinkError.Timeout => continue,
             e => { link.closed = true; fail e },
@@ -165,4 +153,30 @@ pub fn Link.next_frame(mut link: Link, s: Stream) -> Frame needs { std.sys.Clock
         let event = dispatch(mut link, s, move frame, link.last_read) catch { e => { link.closed = true; fail e } }
         if event is .Some(value) { return move value }
     }
+}
+
+priv fn service_deadlines(mut link: Link, s: Stream) -> Step<Frame> needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    let idle = link.last_read + IDLE_NS
+    if now >= idle { link.closed = true; fail .Timeout }
+    if now >= link.next_ping {
+        link.write(s, .Ping(now))?
+        link.next_ping = now + KEEPALIVE_NS
+    }
+    let wake = std.num.min(idle, link.next_ping)
+    let expired: Option<u64> = .None
+    for id in link.pending.keys_view() {
+        let deadline = link.pending.lookup(id) ?? 0
+        if deadline <= now { expired = .Some(id); break }
+        wake = std.num.min(wake, deadline)
+    }
+    if expired is .Some(id) { link.cancel(s, id)?; return .Ready(.Cancel(id)) }
+    let stale: Vec<u64> = []
+    for id in link.incoming.keys_view() {
+        let deadline = link.incoming.lookup(id) ?? 0
+        if deadline <= now { stale.push(id) } else { wake = std.num.min(wake, deadline) }
+    }
+    for id in stale { let _ = link.incoming.remove(id) }
+    link.lanes.expire(now / 1000000)
+    .Wait(Interest { fd: s.input, events: std.os.POLLIN, until: wake })
 }

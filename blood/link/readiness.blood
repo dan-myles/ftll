@@ -1,0 +1,165 @@
+namespace ftll.link
+
+/// Register the requested descriptor and also wake at the absolute clock
+/// deadline. QUIC can need a timer even when no datagrams arrive.
+@derive(Copy)
+pub struct Interest {
+    pub fd: i32,
+    pub events: i16,
+    pub until: u64,
+}
+
+@derive(Copy)
+pub enum Step<T> { Ready(T), Wait(Interest) }
+
+priv fn interest(s: Stream, writing: bool, until: u64) -> Interest
+    needs { OpenSsl, std.sys.Clock } fails { LinkError } {
+    if s.quic is .Some(p) {
+        let ms = OpenSsl.events(p)
+        if ms < 0 { fail .Tls }
+        let now = std.sys.Clock.now()
+        let wake = now + ms.to_u64() * 1000000
+        if !writing && s.ssl is .Some(stream) {
+            if OpenSsl.pending(stream) > 0 { wake = now }
+        }
+        return Interest { fd: s.input, events: std.os.POLLIN, until: std.num.min(until, wake) }
+    }
+    if writing { return Interest { fd: s.output, events: std.os.POLLOUT, until } }
+    Interest { fd: s.input, events: std.os.POLLIN, until }
+}
+
+priv fn ssl_progress(s: Stream, rc: i32, until: u64) -> Step<u64>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if rc > 0 { return .Ready(rc.to_u64()) }
+    if rc == -2 || rc == -3 { return .Wait(interest(s, rc == -3, until)?) }
+    retry_io(s, rc, until)?
+    fail .Tls
+}
+
+pub fn Stream.try_read(s: Stream, mut dst: [u8], until: u64) -> Step<u64>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if dst.len == 0 { return .Ready(0) }
+    if std.sys.Clock.now() >= until { fail .Timeout }
+    if s.ssl is .Some(p) {
+        return ssl_progress(s, OpenSsl.read(p, mut dst), until)?
+    }
+    loop {
+        let n = std.os.Libc.read(s.input, mut dst) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                if code == std.os.EAGAIN { return .Wait(interest(s, false, until)?) }
+                fail .Io(code)
+            },
+        }
+        if n == 0 { fail .Closed }
+        return .Ready(n.to_u64())
+    }
+}
+
+/// After Wait retry with the same bytes. Advance only by the count in Ready.
+pub fn Stream.try_write(s: Stream, src: [u8], until: u64) -> Step<u64>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if src.len == 0 { return .Ready(0) }
+    if std.sys.Clock.now() >= until { fail .Timeout }
+    if s.ssl is .Some(p) {
+        return ssl_progress(s, OpenSsl.write(p, src), until)?
+    }
+    loop {
+        let n = std.os.Libc.write(s.output, src) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                if code == std.os.EAGAIN { return .Wait(interest(s, true, until)?) }
+                fail .Io(code)
+            },
+        }
+        if n == 0 { fail .Closed }
+        return .Ready(n.to_u64())
+    }
+}
+
+priv struct Outbox {
+    enabled: bool = false,
+    queue: std.VecDeque<std.bytes.Bytes> = std.VecDeque.new(),
+    current: std.bytes.Bytes = std.bytes.Bytes.new(),
+    at: u64 = 0,
+    size: u64 = 0,
+    until: u64 = 0,
+}
+
+/// Switch before the first request. All writes, including automatic replies,
+/// now enqueue. The host calls flush_ready after dispatch or application writes.
+pub fn Link.queue_writes(mut link: Link) { link.out.enabled = true }
+
+priv fn enqueue(mut out: Outbox, frame: Frame, limit: u32) needs { std.sys.Clock } fails { LinkError } {
+    let bytes = frame.encode(limit) catch { e => fail .InvalidFrame(e) }
+    let essential = match frame {
+        .Pong(_) | .Cancel(_) | .LaneReset(_, _) | .LaneCredit(_, _) | .Error(_, _) => true,
+        _ => false,
+    }
+    let cap: u64 = if essential { 134217728 } else { 67108864 }
+    if out.size + bytes.len() > cap { fail .Protocol("outgoing queue limit") }
+    if out.size == 0 { out.until = std.sys.Clock.now() + WRITE_NS }
+    out.size += bytes.len()
+    out.queue.push_back(move bytes)
+}
+
+pub fn Link.flush_ready(mut link: Link, s: Stream) -> Step<()> needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    errdefer { link.closed = true }
+    while link.out.size > 0 {
+        if link.out.at == link.out.current.len() {
+            let .Some(next) = link.out.queue.pop_front() else { fail .Closed }
+            link.out.current = move next
+            link.out.at = 0
+        }
+        let data = link.out.current.view_range(link.out.at, link.out.current.len())
+        match s.try_write(data, link.out.until)? {
+            .Wait(w) => return .Wait(w),
+            .Ready(n) => {
+                link.out.at += n
+                link.out.size -= n
+                if link.out.at == link.out.current.len() { link.out.until = std.sys.Clock.now() + WRITE_NS }
+            },
+        }
+    }
+    link.out.current.clear()
+    link.out.at = 0
+    .Ready(())
+}
+
+/// Always try before sleeping, including after an event. TLS and QUIC can
+/// hold decrypted data when the underlying descriptor is no longer readable.
+pub fn Link.poll_frame(mut link: Link, s: Stream) -> Step<Frame> needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    link.queue_writes()
+    errdefer { link.closed = true }
+    loop {
+        if link.closed { fail .Closed }
+        let until = match service_deadlines(mut link, s)? {
+            .Ready(event) => return .Ready(move event),
+            .Wait(w) => w.until,
+        }
+        let n = link.partial.len()
+        let step = s.try_read(mut link.partial.items.slice_mut(link.at, n), until) catch {
+            LinkError.Timeout => continue,
+            _ => ?,
+        }
+        match step {
+            .Wait(w) => return .Wait(w),
+            .Ready(got) => link.at += got,
+        }
+        if link.at < n { continue }
+        link.at = 0
+        if link.prefix {
+            let len = frame_length(link.partial, link.local_limit) catch { e => fail .InvalidFrame(e) }
+            link.partial = Vec.filled<u8>(len.to_u64(), 0)
+            link.prefix = false
+            continue
+        }
+        let frame = decode_frame(link.partial, link.local_limit) catch { e => fail .InvalidFrame(e) }
+        link.prefix = true
+        link.partial = [0, 0, 0, 0]
+        control_only(s, frame)?
+        link.last_read = std.sys.Clock.now()
+        if dispatch(mut link, s, move frame, link.last_read)? is .Some(event) { return .Ready(move event) }
+        if link.out.size > 0 { return .Wait(Interest { fd: s.input, events: std.os.POLLIN, until: std.sys.Clock.now() }) }
+    }
+}

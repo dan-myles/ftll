@@ -15,7 +15,7 @@ processes use `std.sys.ProcSys`.
 | src/handshake.rs | handshake.blood, behavior_tests.blood |
 | src/iroh.rs | quic.blood, quic.c, relay.blood, tls.blood, quic_tests.blood, relay_tests.blood. Partial, see below |
 | src/lane.rs | lane.blood, lane_tests.blood, quic.blood |
-| src/link.rs | link.blood, behavior_tests.blood. The caller drives dispatch |
+| src/link.rs | link.blood, readiness.blood, behavior_tests.blood. The caller drives dispatch |
 | src/machine.rs | machine.blood |
 | src/nearby.rs | nearby.blood, mdns.blood, mdns_tests.blood |
 | src/pairing.rs | pairing.blood, join.blood, pairing_tests.blood |
@@ -42,7 +42,14 @@ processes use `std.sys.ProcSys`.
   limits. Drive `next_frame` to handle keepalives, timeouts, replies and
   incoming requests. Answer requests explicitly. Dispatch and writes run
   synchronously, so keep work that can block off the reader. There is no
-  background queue or automatic reply when the caller discards a request.
+  automatic reply when the caller discards a request.
+- For a readiness loop, call `link.queue_writes()` before the first write.
+  Drain `link.poll_frame(stream)` until it returns `Wait`. After every
+  dispatch or application write call `link.flush_ready(stream)`. Combine
+  the returned descriptor interests and wake at the earliest absolute
+  deadline in nanoseconds. Retry on readiness or timeout. Raw streams
+  expose `try_read` and `try_write` with the same contract. Retain the same
+  write buffer until OpenSSL reports progress.
 - Use `memory_pair` for two local endpoints or `memory_listener` and its
   sink for repeated dials. `Stream.stdio` uses this process's standard
   descriptors. `CommandDialer.dial` starts a child. If capturing stderr,
