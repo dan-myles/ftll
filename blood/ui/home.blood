@@ -172,7 +172,7 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                     ftll.design.rule(mut v, t, "rule-$i")
                     v.row("request-${row.revision}", ui.Box { align: .Center, min_h: 76.0 }) { mut v =>
                         ftll.design.row(mut v, t, "item", row.title, ftll.design.Row {
-                            detail: row.meta.clone(), status: .Some(.Waiting), height: 64.0
+                            detail: request_origin(app, row), status: .Some(.Waiting), height: 64.0
                         })
                         v.on_click(.Hub(.Ticket(row.revision)))
                         v.describe_click_label(if t.language == .Spanish { "Responder a ${row.title}" } else { "Answer ${row.title}" })

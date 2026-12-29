@@ -165,25 +165,61 @@ priv fn decision_actions(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     }
 }
 
-priv fn request_origin(side: SideList, row: Ticket) -> str {
-    let .Some(thread) = row.thread else { return row.meta.clone() }
-    let .Some(index) = side.index.lookup(thread) else { return row.meta.clone() }
-    let data = side.rows[index].data
+// Resolve names at paint time. Fleet labels can arrive after the request
+// and can change while it waits. A missing machine is never assumed local.
+priv fn request_origin(app: App, row: Ticket, inbox: bool = true) -> str {
+    let side = app.side.list
     let labels: Vec<str> = []
+    let machine = row.machine.clone()
+    let project = row.project.clone()
+    let thread = row.thread.clone()
     if row.item is .Some(item) {
+        thread = .Some(item.thread.clone())
         match item.body {
             .ApprovalRequest { subagent: .Some(agent), .. } => labels.push(agent.clone())
             .UserInputRequest { subagent: .Some(agent), .. } => labels.push(agent.clone())
             _ => ()
         }
+        if !inbox && app.files.thread == item.thread.value {
+            machine = app.files.machine.clone()
+            // A matching queue entry may specify a different execution target.
+            for queued in app.files.inbox.rows {
+                if queued.stale { continue }
+                let .Some(other) = queued.item else { continue }
+                if other.thread == item.thread && other.id == item.id && other.body.request() == item.body.request() {
+                    if queued.machine.is_some() { machine = queued.machine.clone() }
+                    project = queued.project.clone()
+                    break
+                }
+            }
+        }
     }
-    if !data.backend.is_empty() { labels.push(data.backend.clone()) }
-    if row.machine is .Some(machine) { labels.push(machine.value.clone()) }
-    else if data.machine is .Some(machine) { labels.push(machine.value.clone()) }
-    let project = row.project.clone() ?? data.project.clone()
-    if side.project_index.lookup(project) is .Some(i) { labels.push(side.projects[i].name.clone()) }
-    else { labels.push(project.value.clone()) }
-    labels.push(if data.title.is_empty() { thread.value.clone() } else { data.title.clone() })
+    let backend = ""
+    let title = ""
+    let worktree = ""
+    if thread is .Some(id) {
+        title = id.value.clone()
+        if side.index.lookup(id) is .Some(index) {
+            let data = side.rows[index].data
+            if machine.is_none() { machine = data.machine.clone() }
+            if project.is_none() { project = .Some(data.project.clone()) }
+            if !data.title.is_empty() { title = data.title.clone() }
+            backend = data.backend.clone()
+            if id != app.thread && machine == data.machine && project == .Some(data.project.clone())
+                && data.workspace is .Some(workspace) && workspace.worktree { worktree = workspace.path.clone() }
+        }
+    }
+    if machine.is_some() { labels.push(side_machine_name(app, machine)) }
+    if project is .Some(id) && (inbox || id != app.project_id) {
+        if side.project_index.lookup(id) is .Some(i) { labels.push(side.projects[i].name.clone()) }
+        else { labels.push(id.value.clone()) }
+    }
+    if !worktree.is_empty() { labels.push(move worktree) }
+    if inbox {
+        if !backend.is_empty() { labels.push(move backend) }
+        if !title.is_empty() { labels.push(move title) }
+    }
+    if !row.meta.is_empty() { return row.meta.clone() }
     std.text.join(labels, " · ")
 }
 
@@ -192,14 +228,14 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
     let st = if !inbox && row.ask is .Permit { ftll.design.code_approval(t) } else { ui.Style { bg: .Some(t.base) } }
     let gap = if row.swarm { ftll.design.SPACE_X4 } else if row.card.is_some() || row.ask is .Permit { ftll.design.SPACE_X3 } else { ftll.design.SPACE_X2 }
     v.col("request-${row.revision}", ui.Box { gap, pad: if !inbox && row.ask is .Questions { ui.Insets.xy(0.0, ftll.design.SPACE_X2) } else { ui.Insets.all(ftll.design.SPACE_X4) }, style: v.style(st) }) { mut v =>
-        let origin = if inbox { request_origin(app.side.list, row) } else { row.meta.clone() }
+        let origin = request_origin(app, row, inbox)
         if inbox && row.card.is_some() {
             if row.swarm && row.project is .Some(project) {
                 origin = if t.language == .Spanish { "Pregunta del enjambre ${project.value} · $origin" } else { "${project.value} swarm asks · $origin" }
             }
             if row.source.starts_with("chief:") || row.review.candidate {
                 origin = t.word("Construct")
-                if row.machine is .Some(machine) { origin.push(" · ${machine.value}") }
+                if row.machine.is_some() { origin.push(" · ${side_machine_name(app, row.machine)}") }
             }
             if row.asked_at > 0 && app.now_ms >= row.asked_at {
                 if !origin.is_empty() { origin.push(" · ") }
@@ -365,7 +401,7 @@ priv fn inbox_rows(app: App, mut v: ui.View<Msg>) {
         for row in r.rows {
             ftll.design.row(mut v, t, "entry-${row.revision}", request_title(t, row), ftll.design.Row {
                 status: if row.ask is .Notice { .None } else { .Some(.Waiting) }, selected: r.selected == .Some(row.revision),
-                detail: request_origin(app.side.list, row), meta: if row.asked_at > 0 && app.now_ms >= row.asked_at { side_age(app.now_ms, row.asked_at) } else { "" }, height: ftll.design.SIZE_THREAD_TWO
+                detail: request_origin(app, row), meta: if row.asked_at > 0 && app.now_ms >= row.asked_at { side_age(app.now_ms, row.asked_at) } else { "" }, height: ftll.design.SIZE_THREAD_TWO
             })
             v.on_click(respond(true, row.revision, .Select))
             v.describe_click_label(row.title)

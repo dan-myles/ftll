@@ -28,7 +28,7 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
                     v.on_click(.Navigate(Route { area: .Hub, path: "inbox" }))
                 }
                 ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: if ticket.asked_at > 0 { hub_age(app.theme, app.now_ms, ticket.asked_at) } else { "" },
-                    detail: if ticket.ask is .Questions(q) && q.len() == 1 { t.count(q[0].options.len(), "answer", "answers") } else { ticket.meta.clone() } })
+                    detail: if ticket.ask is .Questions(q) && q.len() == 1 { t.count(q[0].options.len(), "answer", "answers") } else { request_origin(app, ticket) } })
                 v.on_click(.Hub(.Ticket(ticket.revision)))
                 count += 1
                 if count == 3 { break }

@@ -96,7 +96,7 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         run: .Some(ftll.protocol.RunId { value: "run" }), connection: if name == "approval-offline" { "Offline" } else { "Connected" },
         recent: ["Stream replies into the transcript", "Split the protocol into modules"]
     }
-    app.files.agent = "OpenCode · studio"
+    app.files.machine = .Some(ftll.protocol.MachineId { value: "studio" })
     app.files.thread = app.thread.value.clone()
     item(mut app, .UserMessage { text: "Move the event log to WAL mode, then push the branch." })
     let approval = ftll.protocol.ApprovalId { value: "approve" }

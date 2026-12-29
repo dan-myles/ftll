@@ -21,7 +21,7 @@ priv struct Ticket {
     source: str
     identity: str
     title: str
-    meta: str
+    meta: str = ""
     detail: str
     ask: Ask
     project: Option<ftll.protocol.ProjectId> = .None
@@ -91,13 +91,12 @@ priv fn waiting(item: ftll.protocol.TurnItem) -> bool {
 priv fn decision_describe(mut ticket: Ticket, item: ftll.protocol.TurnItem) {
     ticket.item = .Some(item.clone())
     match item.body {
-        .ApprovalRequest { kind, action, resources, diff, reason, subagent, always, .. } => {
+        .ApprovalRequest { kind, action, resources, diff, reason, always, .. } => {
             ticket.title = match kind {
                 .Command => "Allow this command?"
                 .FileEdit => "Allow these edits?"
                 .Other => "Allow $action?"
             }
-            if subagent is .Some(agent) { ticket.meta = "$agent · ${ticket.meta}" }
             let text = std.text.join(resources, "\n")
             if text.is_empty() { text = action.clone() }
             if diff is .Some(patch) {
@@ -108,8 +107,7 @@ priv fn decision_describe(mut ticket: Ticket, item: ftll.protocol.TurnItem) {
             ticket.detail = move text
             ticket.ask = .Permit { once: action.clone(), always: always.clone() }
         }
-        .UserInputRequest { title, questions, subagent, .. } => {
-            if subagent is .Some(agent) { ticket.meta = "$agent · ${ticket.meta}" }
+        .UserInputRequest { title, questions, .. } => {
             ticket.title = title.clone()
             for _ in questions { ticket.fields.push(FormAnswer {}) }
             ticket.ask = .Questions(questions.clone())
@@ -118,7 +116,7 @@ priv fn decision_describe(mut ticket: Ticket, item: ftll.protocol.TurnItem) {
     }
 }
 
-priv fn thread_request(mut r: Requests, mut revision: u64, item: ftll.protocol.TurnItem, meta: str) {
+priv fn thread_request(mut r: Requests, mut revision: u64, item: ftll.protocol.TurnItem) {
     for i in 0..r.rows.len() {
         if r.rows[i].item is .Some(old) && old.id == item.id && old.thread == item.thread {
             if waiting(item) && r.rows[i].identity == std.json.encode(item) { r.rows[i].stale = false; return }
@@ -128,7 +126,7 @@ priv fn thread_request(mut r: Requests, mut revision: u64, item: ftll.protocol.T
     }
     if !waiting(item) { return }
     revision += 1
-    let ticket = Ticket { revision, identity: std.json.encode(item), source: "", title: "", detail: "", meta: meta.clone(), ask: .Notice }
+    let ticket = Ticket { revision, identity: std.json.encode(item), source: "", title: "", detail: "", ask: .Notice }
     decision_describe(mut ticket, item)
     identify_answer(mut ticket)
     r.rows.push(move ticket)

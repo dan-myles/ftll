@@ -32,7 +32,7 @@ pub struct FilesArea {
     inbox: Requests = Requests {}
     feed: Option<u64> = .None
     loaded: bool = false
-    agent: str = ""
+    machine: Option<ftll.protocol.MachineId> = .None
     thread: str = ""
 }
 
@@ -266,11 +266,9 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.scripts.run = .None
             for run in snapshot.runs { app.files.scripts.run = .Some(run.id.clone()) }
             reveal_hit(mut app)
-            let agent = snapshot.thread.backend.clone()
-            if snapshot.thread.machine is .Some(machine) { agent.push(" · ${machine.value}") }
             if app.files.thread != app.thread.value { app.files.inline = Requests {} }
             app.files.thread = app.thread.value.clone()
-            app.files.agent = move agent
+            app.files.machine = snapshot.thread.machine.clone()
             let interrupted: Set<ftll.protocol.RunId> = Set.new()
             for run in snapshot.runs { if run.status == .Interrupted { interrupted.insert(run.id.clone()) } }
             let missing: Vec<u64> = []
@@ -286,7 +284,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             for item in snapshot.items {
                 if item.root_request_run() is .Some(run) && interrupted.contains(run) { continue }
                 if item.body is .ApprovalRequest || item.body is .UserInputRequest {
-                    thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
+                    thread_request(mut app.files.inline, mut app.files.revision, item)
                 }
             }
             share_pending(mut app.files)
@@ -377,9 +375,9 @@ priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
             if app.files.thread != app.thread.value {
                 app.files.inline = Requests {}
                 app.files.thread = app.thread.value.clone()
-                app.files.agent = app.model.clone()
+                app.files.machine = .None
             }
-            thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
+            thread_request(mut app.files.inline, mut app.files.revision, item)
             if waiting(item) { share_pending(mut app.files) }
         }
         .Core(.RunStarted { run }) if run.thread == app.thread => app.files.scripts.run = .Some(run.id.clone())

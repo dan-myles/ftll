@@ -10,7 +10,8 @@ priv fn watch_thread_machines(mut app: App) {
     }
     let s = app.machines
     let menu = app.side.menu
-    let needed = app.palette.open || (app.nav.page.is_none() && !app.thread.value.is_empty()) || menu is .Workspace || menu is .Attach || menu == .Clone || menu == .Create || menu == .Add
+    let requests = app.nav.page is .Some(page) && (page.path == "inbox" || (page.area == .Hub && !app.files.inbox.rows.is_empty()))
+    let needed = requests || app.palette.open || (app.nav.page.is_none() && !app.thread.value.is_empty()) || menu is .Workspace || menu is .Attach || menu == .Clone || menu == .Create || menu == .Add
     if !needed {
         if s.subscription != 0 { stop_machines(mut app) }
     } else if s.subscription == 0 && s.error.is_empty() && app.connection == "Connected" {
