@@ -21,6 +21,7 @@ pub enum SettingsRequest {
 
 priv fn load_service(mut p: Preferences) needs { Client } {
     match p.page {
+        .Machines => load_network(mut p, .None)
         .Updates => service_request(mut p, .Update(.Status))
         .Backups => service_request(mut p, .Backup(.List))
         .Usage => { let days = p.services.days; service_request(mut p, .Usage(days)) }

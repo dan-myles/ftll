@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct FleetPreferences {
+    network: Option<ftll.protocol.machine.Network> = .None
     hosts: Map<str, ftll.protocol.fleet.Host> = Map.new()
     diagnoses: Map<str, ftll.protocol.machine.Diagnosis> = Map.new()
     running: Map<str, bool> = Map.new()
@@ -71,7 +72,7 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 let own = p.synced.get(key, level)
                 let origin = own.is_some()
                 let value = own ?? p.synced.get(key, .Global) ?? .Null
-                let enabled = value.as_bool() ?? (i == 0)
+                let enabled = value.as_bool() ?? (i == 0 || i == 3)
                 v.col(key, ui.Box { w: .Fixed(ftll.design.SIZE_HOME_SYMBOL), gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
                     let why = ""
                     if p.fleet.hosts.get_view(title) is .Some(host) {
@@ -94,6 +95,20 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
 
 priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
     match p.page {
+        .Machines => {
+            if p.fleet.network is .Some(network) {
+                ftll.design.label(mut v, t, "reach", "Who can connect", ftll.design.FONT_BODY_STRONG, t.ink)
+                if network.reach_fixed is .Some(reason) { ftll.design.paragraph(mut v, t, "fixed", reason, t.ink2) }
+                else if network.reach is .Some(reach) {
+                    v.row("lan", ui.Box { align: .Center }) { mut v =>
+                        ftll.design.row(mut v, t, "name", "Allow local network connections")
+                        ftll.design.switch(mut v, t, "reach", "Allow local network connections", reach == .Lan,
+                            .Preferences(.Reach(if reach == .Lan { .ThisMachine } else { .Lan })))
+                    }
+                }
+                if network.warning is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", warning, t.failure) }
+            }
+        }
         .Swarms => swarms_view(p, t, mut v)
         .WorkerTools => tool_matrix(p, t, mut v)
         .Diagnostics => {
@@ -125,4 +140,17 @@ priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) ->
         _ => return false
     }
     true
+}
+
+priv fn load_network(mut p: Preferences, reach: Option<ftll.protocol.machine.Reach>) needs { Client } {
+    if reach.is_some() {
+        let .Some(current) = p.fleet.network else { return }
+        if current.reach_fixed.is_some() || current.reach.is_none() { return }
+    }
+    let cmd: ftll.protocol.machine.Command = if reach is .Some(r) { .Reach { reach: r } } else { .Network }
+    let reply = Client.preferences(.Machine(move cmd), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    if reply is .Network(net) && (reach.is_none() || net.reach == reach) {
+        p.fleet.network = .Some(net.clone())
+        p.error = ""
+    } else { p.error = "Network access was not confirmed." }
 }

@@ -1,0 +1,38 @@
+namespace ftll.ui
+
+pub struct DirectoryPage {
+    list: ftll.protocol.settings.SlackList
+    choices: Vec<ftll.protocol.settings.SlackChoice>
+    next: Option<str>
+}
+
+priv fn read_directory(mut p: Preferences, list: ftll.protocol.settings.SlackList, move cursor: str) needs { Client } {
+    p.slack = .None
+    p.error = ""
+    let result = Client.preferences(.Settings(.SlackList { list, cursor }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    if result is .Settings(.SlackList { choices, next }) {
+        p.slack = .Some(DirectoryPage { list, choices: choices.clone(), next: next.clone() })
+    } else { p.error = "No Slack directory received." }
+}
+
+priv fn slack_picker(p: Preferences, key: str, value: std.json.Value, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let lists: [ftll.protocol.settings.SlackList; 3] = [.Workspace, .Channels, .Members]
+    for list in lists {
+        if list.key() != key { continue }
+        if p.slack is .Some(page) && page.list == list {
+            ftll.design.button(mut v, t, "close", "Close", .Preferences(.CloseDirectory))
+            if page.choices.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No matches on this page.", t.ink2) }
+            v.scroll("choices", ui.Box { max_h: ftll.design.SIZE_ROW * 5.0 }) { mut v =>
+                for choice in page.choices {
+                    let name = if list == .Channels { "#${choice.name}" } else { choice.name.clone() }
+                    ftll.design.row(mut v, t, choice.id, name, ftll.design.Row { selected: value.as_str() == .Some(choice.id.clone()), meta: choice.id.clone() })
+                    v.on_click(.Preferences(.Set(list.key(), .Some(.Str { value: choice.id.clone() }))))
+                    v.describe_click_label("$name (${choice.id})")
+                }
+            }
+            if page.next is .Some(cursor) {
+                ftll.design.button(mut v, t, "next", "Next page", .Preferences(.Browse(list, cursor.clone())))
+            }
+        } else { ftll.design.button(mut v, t, "browse", "Choose", .Preferences(.Browse(list, ""))) }
+    }
+}

@@ -38,6 +38,7 @@ priv fn scripted_setup(request: PreferenceRequest, state: Preferences) -> Prefer
     match request {
         .StartLocal => .Connected("Iris")
         .Nearby => .Nearby(["Iris", "orbit"])
+        .PairLink(link) if state.setup.pairing && !link.is_empty() => .Connected("Iris")
         .Pair(name) => {
             if !state.setup.nearby.contains(name) { fail Unavailable { reason: "That construct is no longer nearby." } }
             .Phrase("harbor velvet orbit cinder maple quartz")
@@ -83,14 +84,16 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
         ob.step = .Done
     } else {
         match name {
+            "ob-launch" => { ob.here = false; ob.launch = true }
             "ob-welcome" => ob.here = false
             "ob-welcome-commander" => ob.here = true
             "ob-welcome-starting" => ob.busy = "Starting FTLL"
             "ob-commander" | "ob-commander-join" => { ob.step = .Commander; ob.here = name == "ob-commander" }
-            "ob-connect" | "ob-connect-asking" | "ob-connect-refused" | "ob-connect-busy" | "ob-connecting" => {
+            "ob-connect-link" | "ob-connect" | "ob-connect-asking" | "ob-connect-refused" | "ob-connect-busy" | "ob-connecting" => {
                 ob.here = false
                 ob.pairing = true
                 ob.nearby = ["Iris", "orbit"]
+                if name == "ob-connect-link" { provide { Scripted } { vault_update(mut app.preferences, .Add) } }
                 if name == "ob-connect-asking" { ob.phrase = "harbor velvet orbit cinder maple quartz" }
                 if name == "ob-connect-refused" { app.preferences.error = "This Mac wasn’t approved." }
                 if name == "ob-connecting" || name == "ob-connect-busy" { ob.busy = "Connecting to Iris" }

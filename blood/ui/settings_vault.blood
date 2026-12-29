@@ -102,6 +102,22 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         }
         .Save => {
             if !p.vault.open || p.vault.access.revision.is_some() { return }
+            if p.setup.open && p.setup.pairing {
+                let link = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
+                clear_vault(mut p.vault)
+                if !link.starts_with("ftll://") || link.len() <= 7 { link.zeroize(); p.error = "Enter a pairing link."; return }
+                let request: PreferenceRequest = .PairLink(ftll.protocol.credential.Secret.new(move link))
+                let reply = try Client.preferences(request, p)
+                match move request { .PairLink(secret) => secret.zeroize(), _ => () }
+                if reply is .Ok(.Connected(machine)) && !machine.is_empty() {
+                    p.construct = machine.clone()
+                    p.local = false
+                    p.setup.pairing = false
+                    p.setup.step = .Done
+                    p.error = ""
+                } else { p.error = "Could not join. Ask for a new link." }
+                return
+            }
             if p.login.wait is .Some(flow) {
                 if flow.paste != .Some(true) || p.vault.bytes.is_empty() { p.error = "Enter the sign-in code."; return }
                 let code = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }

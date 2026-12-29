@@ -2,6 +2,26 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Settings(.SlackList { list, cursor }) => {
+            let entries: Vec<ftll.protocol.settings.SlackChoice> = match list {
+                .Workspace => [ftll.protocol.settings.SlackChoice { id: "T04ATELIER", name: "Atelier" }]
+                .Channels if cursor.is_empty() => [
+                    ftll.protocol.settings.SlackChoice { id: "C02DESIGN", name: "design" },
+                    ftll.protocol.settings.SlackChoice { id: "C17LAUNCH", name: "launch" },
+                    ftll.protocol.settings.SlackChoice { id: "G03STUDIO", name: "studio" }
+                ]
+                .Channels => [ftll.protocol.settings.SlackChoice { id: "C42DEV", name: "development" }]
+                .Members => [ftll.protocol.settings.SlackChoice { id: "U51IRIS", name: "Iris" }]
+            }
+            .Settings(.SlackList { choices: move entries, next: if list == .Channels && cursor.is_empty() { .Some("more") } else { .None } })
+        }
+        .Machine(.Network) => .Network(state.fleet.network.clone() ?? ftll.protocol.machine.Network { transport: "tcp", reach: .Some(.ThisMachine) })
+        .Machine(.Reach { reach }) if !state.setup.open => {
+            let .Some(net) = state.fleet.network.clone() else { fail Unavailable { reason: "Read network settings first." } }
+            if net.reach_fixed.is_some() { fail Unavailable { reason: "The command line controls network access." } }
+            net.reach = .Some(reach)
+            .Network(move net)
+        }
         .Provider(.List { .. }) => .Provider(.Catalog { catalog: sample_providers() })
         .Account(.SignIn { integration, method, .. }) => .Provider(.SignIn { sign_in: example_login(integration, method == "paste") })
         .Provider(.SignInWait { attempt, provider, .. }) | .Provider(.SignInCode { attempt, provider, .. }) => {
@@ -23,6 +43,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
         .Hub(.Enable { project, .. }) => .Hub(.Enabled { project: project.clone() })
         .Hub(.Disable { project }) => .Hub(.Disabled { project: project.clone() })
         .Hub(.Configure { project, settings }) => .Hub(.Configured { project: project.clone(), settings: settings.clone() })
+        .Upgrade(version) if state.connection.phase is .Upgrade { version: offered, host: false, installing: false } && offered == version => .Completed
         .Reconnect => .Connected(state.construct.clone())
         .Resend(id, .MessageSend { .. }, .WhenOnline { ttl }) if ttl > 0 => .Queued(id.clone())
         .Service(command) => scripted_service(command, state)?
@@ -65,7 +86,14 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     })
     if service_scene(mut p, name) { p.refresh_rows(); app.preferences = move p; return .Some(move app) }
     if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
-    if name == "settings-diffs-split" {
+    if name == "settings-machines-fixed" || name == "settings-machines" {
+        p.page = .Machines
+        p.fleet.network = .Some(ftll.protocol.machine.Network { transport: "tcp", reach: .Some(.ThisMachine),
+            reach_fixed: if name == "settings-machines-fixed" { .Some("The command line chose where this construct listens (--listen loopback). Start it without --listen to choose here.") } else { .None } })
+    } else if name == "settings-slack" || name == "settings-slack-picker" {
+        p.page = .Notifications
+        if name == "settings-slack-picker" { p.synced.put("slack.team", .Global, .Some(.Str { value: "T04ATELIER" })) }
+    } else if name == "settings-diffs-split" {
         p.page = .Diffs
         p.device.put("diffs.layout", .Global, .Some(.Str { value: "split" }))
     } else if name == "settings-repositories" {
@@ -89,6 +117,8 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         if !found { return .None }
     }
     p.refresh_rows()
+    if name == "settings-slack-picker" { provide { Scripted } { read_directory(mut p, .Channels, "") } }
+    if name == "settings-slack" { p.editing = "slack.project"; p.draft = "ftll" }
     if name == "settings-prices" {
         provide { Scripted } { catalog_update(mut p, .Open("usage.prices")) }
         p.catalog.rows[0][0] = "anthropic/claude-sonnet-4-5"

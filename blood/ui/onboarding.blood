@@ -2,6 +2,10 @@ namespace ftll.ui
 
 pub struct Onboarding {
     open: bool = false
+    launch: bool = false
+    wind: Option<ftll.design.Art> = .None
+    word: Option<ftll.design.Art> = .None
+    opacity: f32 = 0.0
     step: ftll.protocol.setup.Step = .Welcome
     here: bool = false
     pairing: bool = false
@@ -30,6 +34,7 @@ pub struct Onboarding {
 
 pub enum SetupAction {
     Begin
+    DismissLaunch
     Back
     Next
     Skip
@@ -41,6 +46,7 @@ pub enum SetupAction {
     Repo(str)
     Start
     AddMachine
+    Link
     Tour
 }
 
@@ -213,9 +219,13 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
     p.error = ""
     if !p.setup.busy.is_empty() && !(action is .Back) { return }
     match move action {
+        .DismissLaunch => { p.setup.launch = false; p.setup.wind = .None; p.setup.word = .None }
         .Begin => { clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
         .Role(here) => p.setup.here = here
         .Nearby(i) => { if p.setup.phrase.is_empty() && i < p.setup.nearby.len() { p.setup.selected = i } }
+        .Link => {
+            if p.setup.pairing && p.setup.phrase.is_empty() { vault_update(mut p, .Add) }
+        }
         .AddMachine => {
             if p.setup.step != .Machines || !p.setup.here || p.setup.waiting { return }
             if !p.setup.lan {

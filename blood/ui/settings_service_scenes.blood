@@ -142,9 +142,17 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
             p.synced.put("backups.keep", .Global, .Some(std.json.Value.from_i64(14)))
             p.services.backup = .Some(move status)
         }
-        "settings-updates" | "settings-updates-no-clock" | "settings-updates-ready" | "settings-update-all" | "settings-update-retry" => {
+        "settings-update-app" | "settings-updates" | "settings-updates-no-clock" | "settings-updates-ready" | "settings-update-all" | "settings-update-retry" => {
             p.page = .Updates
             let status = sample_updates(name != "settings-updates" && name != "settings-updates-no-clock")
+            if name == "settings-update-app" {
+                status.current = "0.3.2"
+                status.phase = .Idle
+                status.available = .None
+                status.fleet = .Some(ftll.protocol.Fleet { version: "0.3.2", participants: [
+                    ftll.protocol.UpdateParticipant { name: "This Mac", target: .Client { device: ftll.protocol.machine.DeviceId { value: "dev_laptop" } }, attempt: 1, progress: .AwaitingConsent }
+                ] })
+            }
             if name == "settings-updates-no-clock" { status.checked = .None }
             if name == "settings-update-all" || name == "settings-update-retry" { status.fleet = .Some(sample_fleet(name == "settings-update-retry")) }
             p.services.update = .Some(move status)

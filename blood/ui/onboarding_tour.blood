@@ -66,3 +66,19 @@ pub fn mount_setup(mut app: App, request: SetupIllustration, move images: Vec<ft
     app.preferences.setup.strand = frame
     true
 }
+
+// Host frames use design.sand on a worker and replace the same window image.
+pub fn setup_launch_frame(mut app: App, field: ftll.design.Art, mark: ftll.design.Art, elapsed: f32) -> bool {
+    if !app.preferences.setup.launch || !app.preferences.setup.open { return false }
+    if elapsed >= ftll.design.BRAND_LAUNCH_SECONDS || app.theme.reduced_motion {
+        app.preferences.setup.launch = false
+        app.preferences.setup.wind = .None
+        app.preferences.setup.word = .None
+        return false
+    }
+    app.preferences.setup.wind = .Some(field)
+    app.preferences.setup.word = .Some(mark)
+    let x = std.num.clamp((elapsed / ftll.design.BRAND_LAUNCH_SECONDS - 0.75) * 4.0, 0.0, 1.0)
+    app.preferences.setup.opacity = x * x * (3.0 - 2.0 * x)
+    true
+}

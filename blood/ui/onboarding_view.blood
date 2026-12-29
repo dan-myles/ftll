@@ -37,7 +37,25 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
 priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View<Msg>) {
     let t = ftll.design.setup_theme(theme)
     let ob = p.setup
-    if p.login.listing { v.key(.Escape, ui.Mods {}, login_msg(.Cancel)) } else if p.vault.open { v.key(.Escape, ui.Mods {}, vault_msg(.Cancel)) } else { setup_keys(ob, mut v) }
+    if ob.launch && !t.reduced_motion && ob.wind is .Some(field) && ob.word is .Some(mark) {
+        let width = v.width()
+        let height = v.height()
+        v.key(.Enter, ui.Mods {}, setup_msg(.DismissLaunch))
+        v.key(.Escape, ui.Mods {}, setup_msg(.DismissLaunch))
+        v.stack("launch", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
+            ftll.design.artwork(mut v, "field", field, width)
+            v.col("title", ui.Box { align: .Center, pad: ui.Insets { top: height * 96.0 / 900.0 } }) { mut v =>
+                ftll.design.artwork(mut v, "mark", mark, width * 438.0 / 1440.0, ob.opacity)
+            }
+        }
+        v.on_click(setup_msg(.DismissLaunch))
+        v.describe_click_label("Skip introduction")
+        return
+    }
+    if ob.pairing && p.connection.phase is .Upgrade {
+        v.key(.Escape, ui.Mods {}, setup_msg(.Back))
+        v.key(.Enter, ui.Mods {}, link_msg(.Upgrade))
+    } else if p.login.listing { v.key(.Escape, ui.Mods {}, login_msg(.Cancel)) } else if p.vault.open { v.key(.Escape, ui.Mods {}, vault_msg(.Cancel)) } else { setup_keys(ob, mut v) }
     let width = v.width()
     let height = v.height()
     let column = if ob.step == .Import || ob.step == .Project || ob.step == .Tools { ftll.design.SIZE_MEASURE_MIN }
@@ -102,6 +120,18 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         setup_copy(t, mut v, page.title, page.body, true)
         primary = if i + 1 < pages.len() { "Next" } else { "Open FTLL" }
         skip = "Skip tour"
+    } else if ob.pairing && p.connection.phase is .Upgrade { version, installing, .. } {
+        setup_copy(t, mut v, "Update this app to connect.", "This construct needs FTLL $version.")
+        if installing { ftll.design.paragraph(mut v, t, "install", "Installing FTLL", t.ink2) }
+        else { ftll.design.button(mut v, t, "upgrade", "Update this app", link_msg(.Upgrade)) }
+        if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+        ftll.design.button(mut v, t, "back", "Back", setup_msg(.Back))
+        return
+    } else if ob.pairing && p.vault.open {
+        setup_copy(t, mut v, "Enter a pairing link.", "Create a one-use link on your construct.")
+        masked_field(p.vault, t, mut v, "Pairing link")
+        ftll.design.button(mut v, t, "join", "Connect", vault_msg(.Save))
+        ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
     } else if ob.pairing && !ob.phrase.is_empty() {
         let name = ob.nearby.get_cloned(ob.selected) ?? "your construct"
         setup_copy(t, mut v, "Approve this Mac on $name.", "Compare these six words on the Machines screen before approving this Mac.")
@@ -114,6 +144,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             v.on_click(setup_msg(.Nearby(i)))
             v.describe_click_label("Ask ${ob.nearby[i]} to join")
         }
+        ftll.design.button(mut v, t, "link", "Use a pairing link", setup_msg(.Link))
         primary = "Ask to join"
     } else {
         match ob.step {
