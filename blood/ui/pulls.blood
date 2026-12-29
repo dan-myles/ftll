@@ -11,6 +11,11 @@ pub struct ReviewSearch {
 }
 
 pub struct Reviews {
+    description: Message = Message {}
+    me: Option<str> = .None
+    working: bool = false
+    brief: str = ""
+    choices: Vec<str> = []
     issues: bool = false
     filter: u64 = 0
     query: str = ""
@@ -42,6 +47,7 @@ pub enum ReviewMsg {
     Browse(bool)
     Filter(u64)
     Query(str)
+    Web(str)
     Save
     Saved(u64)
     Forget(u64)
@@ -65,11 +71,19 @@ pub enum ReviewMsg {
     Label(bool, str)
     Reviewer(bool, str)
     Work
+    Brief(str)
+    Checkout(Option<u64>)
     Guide
     Stop(u64)
     Pilot(PilotMsg)
     IssueClose(ftll.protocol.IssuesReason)
     IssueLink
+}
+
+fn review_mine(r: Reviews, page: ftll.protocol.PullsView) -> bool {
+    let .Some(author) = page.row.author else { return false }
+    if page.me is .Some(me) { return std.text.lower(me) == std.text.lower(author) }
+    r.me is .Some(login) && std.text.lower(login) == std.text.lower(author)
 }
 
 fn review_ready(p: ftll.protocol.PullsView) -> bool {
@@ -126,6 +140,7 @@ priv fn review_read(mut app: App, number: u64) {
         app.git.reviews.page = .None
         app.git.reviews.issue = .None
         app.git.reviews.tab = .Conversation
+        app.git.reviews.brief = ""
         app.git.reviews.body = ""
         app.git.reviews.name = ""
         app.git.reviews.merge = false
@@ -141,6 +156,8 @@ priv fn review_read(mut app: App, number: u64) {
 
 priv fn review_reset_diff(mut g: GitArea) {
     g.reader = PatchReader { split: g.reader.split }
+    g.reviews.working = false
+    g.reviews.choices.clear()
     g.reviews.stops.clear()
     g.reviews.tour = .None
     g.reviews.visited = Set.new()
@@ -230,6 +247,10 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
     match move msg {
         .Browse(kind) => review_list(mut app, kind, 0)
         .Filter(i) => review_list(mut app, issues, i)
+        .Web(url) => {
+            if url.starts_with("https://") { app.url = .Some(move url) }
+            else { app.git.error = "Only HTTPS links can open from reviews" }
+        }
         .Query(text) => app.git.reviews.query = move text
         .Save => {
             let q = app.git.reviews.query.trim().clone()
@@ -282,7 +303,13 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
         .Pilot(action) => pilot_update(mut app, action)
         .MergeMenu => app.git.reviews.merge = !app.git.reviews.merge
         .Delete => app.git.reviews.delete_branch = !app.git.reviews.delete_branch
-        .Work => git_propose(mut app.git, "Work on pull request", "Create a new thread and check out #$number in a worktree.", .Core(.ThreadCreate { project, workspace: .PullRequest { number } }))
+        .Work => {
+            app.git.reviews.working = !app.git.reviews.working
+            app.git.reviews.choices.clear()
+            if app.git.reviews.working { git_send(mut app, .Core(.GitWorktrees { project, thread: .Some(thread) })) }
+        }
+        .Brief(text) => app.git.reviews.brief = move text
+        .Checkout(choice) => review_checkout(mut app, choice)
         .Stop(i) => {
             if i >= app.git.reviews.stops.len() { return }
             app.git.reviews.tour = .Some(i)
@@ -312,6 +339,11 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
                     review_act(mut app, "Post line comment", detail, move act)
                 }
                 .Verdict(verdict) => {
+                    if !page.row.state.is_open() || page.head_oid.is_empty() { app.git.error = "Refresh the open pull request before reviewing"; return }
+                    if verdict != .Comment && review_mine(app.git.reviews, page) {
+                        app.git.error = "You can only comment on your own pull request"
+                        return
+                    }
                     let label = match verdict { .Approve => "Approve", .RequestChanges => "Request changes", .Comment => "Post review" }
                     review_act(mut app, label, body, .Review { verdict, body: body.clone() })
                 }
@@ -364,6 +396,7 @@ priv fn review_jump(mut g: GitArea, pitch: f32) {
     for i in 0..g.reader.files.len() {
         if g.reader.files[i].path != path { continue }
         g.reader.select_file(i)
+        let _ = g.reader.folded.remove(i)
         let .Some(id) = location else { return }
         let .Some(p) = g.reviews.page else { return }
         for c in p.inline {
@@ -401,10 +434,15 @@ priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     for i in 0..app.git.reviews.rows.len() {
         if app.git.reviews.rows[i].number == number { app.git.reviews.rows[i] = page.row.clone(); break }
     }
+    app.git.reviews.description = markdown(page.body)
     app.git.reviews.page = .Some(page.clone())
     if checking is .Some(act) {
         if !same || !page.row.state.is_open() || (act is .Merge && !review_ready(page)) {
             app.git.error = "The pull request changed. Review the new version before submitting."
+            return
+        }
+        if act is .Review { verdict, .. } && verdict != .Comment && review_mine(app.git.reviews, page) {
+            app.git.error = "You can only comment on your own pull request"
             return
         }
         let command: ftll.protocol.Command = .Pulls(.Act { project: app.project_id.clone(), number, act: act.clone() })
@@ -422,7 +460,8 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
         return
     }
     match reply {
-        .Pulls(.List { rows, .. }) => {
+        .Pulls(.List { rows, me }) => {
+            app.git.reviews.me = me.clone()
             app.git.reviews.rows = rows.clone()
             review_order(mut app.git.reviews)
             for row in rows { if row.number == number { review_read(mut app, number); return } }
@@ -436,10 +475,40 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             else { app.git.reviews.issue = .None; app.git.reviews.number = 0 }
         }
         .Issues(.View { view_ }) if view_.row.number == number => {
+            app.git.reviews.description = markdown(view_.body)
             app.git.reviews.issue = .Some(view_.clone())
             for i in 0..app.git.reviews.tickets.len() {
                 if app.git.reviews.tickets[i].number == number { app.git.reviews.tickets[i] = view_.row.clone(); break }
             }
+        }
+        .Core(.Worktrees { worktrees }) if app.git.reviews.working => {
+            let .Some(page) = app.git.reviews.page else { return }
+            for tree in worktrees {
+                if !page.head_oid.is_empty() && tree.head is .Some(oid) && oid == page.head_oid && tree.branch is .Some(branch) && branch == page.row.head {
+                    app.git.reviews.choices.push(tree.path.clone())
+                }
+            }
+        }
+        .Core(.Thread { thread }) if sent is .Some(.Core(.ThreadCreate { .. })) && thread.project == app.project_id => {
+            app.git.created = .Some(thread.id.clone())
+            app.git.reviews.working = false
+            let id = thread.id.clone()
+            let draft = ThreadDraft { draft: app.git.reviews.brief.clone(), quote: "", files: [] }
+            app.drafts.insert(id.clone(), move draft)
+            if thread.pr is .Some(link) && link.number == number { review_start(mut app, id) }
+            else {
+                let link: ftll.protocol.Command = .Core(.GitPrLink { thread: id, pr: "$number" })
+                app.git.sent = .Some(link.clone())
+                git_send(mut app, move link)
+            }
+        }
+        .Core(.Accepted) if sent is .Some(.Core(.GitPrLink { .. })) => {
+            if sent is .Some(.Core(.GitPrLink { thread, .. })) { review_start(mut app, thread) }
+        }
+        .Core(.MessageSent { .. }) if sent is .Some(.Core(.MessageSend { .. })) => {
+            if sent is .Some(.Core(.MessageSend { thread, .. })) { let _ = app.drafts.remove(thread) }
+            app.git.reviews.brief = ""
+            app.git.result = "The machine received the first message in the new thread"
         }
         .Pulls(.View { view_ }) => review_page(mut app, view_)
         .Pulls(.Guide { head, stops }) if app.git.reviews.page is .Some(p) && p.head_oid == head => {
@@ -481,4 +550,34 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Core(.Accepted) if sent is .Some(.Autopilot(_)) => pilot_update(mut app, .Refresh)
         _ => { app.git.sent = move sent; git_action_reply(mut app, reply) }
     }
+}
+
+priv fn review_checkout(mut app: App, choice: Option<u64>) {
+    let r = app.git.reviews
+    let .Some(page) = r.page else { return }
+    if !r.working || !page.row.state.is_open() { return }
+    let text = r.brief.trim()
+    if text.is_empty() { app.git.error = "Write a first message"; return }
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = "Shorten the first message"; return }
+    let number = r.number
+    let title = "#$number ${page.row.title}"
+    let where_ = "New worktree for ${page.row.head}"
+    let workspace: ftll.protocol.WorkspaceChoice = if choice is .Some(i) {
+        if i >= r.choices.len() { return }
+        where_ = "Existing checkout at ${r.choices[i]}"
+        .Worktree { path: r.choices[i].clone() }
+    } else { .PullRequest { number } }
+    let detail = "$title\n$where_\nReviewed head · ${page.head_oid}\n\nCreate a new thread, link #$number and send this message\n$text"
+    let project = app.project_id.clone()
+    git_propose(mut app.git, "Create thread and send", detail, .Core(.ThreadCreate { project, title: .Some(move title), workspace }))
+}
+
+priv fn review_start(mut app: App, thread: ftll.protocol.ThreadId) {
+    if app.git.created != .Some(thread.clone()) { app.git.error = "Unexpected thread for this pull request"; return }
+    let text = app.git.reviews.brief.trim().clone()
+    let command: ftll.protocol.Command = .Core(.MessageSend { thread: thread.clone(), text })
+    app.git.sent = .Some(command.clone())
+    git_send(mut app, move command)
 }

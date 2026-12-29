@@ -39,7 +39,7 @@ priv fn patch_text(mut v: ui.View<Msg>, text: str, x: f32, y: f32, font: ui.Font
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { x, y, w: 8192.0, h: font.line_height }, font, color })
 }
 
-priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, source: str, language: str, line: PatchLine, y: f32) {
+priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, source: str, language: str, line: PatchLine, spans: Vec<syntax.Span>, y: f32) {
     let font = ftll.design.code_font(t, .Plain)
     let text = source[line.start..line.end]
     let origin = ftll.design.SPACE_X2
@@ -47,7 +47,6 @@ priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, so
         patch_text(mut v, text, origin, y, font, t.ink3)
         return
     }
-    let spans = patch_tokens(text, language)
     let marks: Vec<bool> = []
     if line.pair is .Some(i) && spans.len() <= 96 {
         let other = r.index.lines[i]
@@ -68,7 +67,10 @@ priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, so
             let stop = std.num.min(span.end, edge)
             let token = text[start..stop]
             let size: u64 = 0
-            for k in 0..token.len() { if token.is_char_boundary(k) { size += 1 } }
+            for k in 0..token.len() {
+                if token.byte(k) == 9 { size += 4 - (column + size) % 4 }
+                else if token.is_char_boundary(k) { size += 1 }
+            }
             let x = origin + column.to_f32() * cell
             if span.tone != .Space && py + font.line_height > 0.0 {
                 if i < marks.len() && marks[i] {
@@ -116,9 +118,39 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
         }
         v.spacer("numbers", .Fixed(gutter), .Fill)
         v.col("code", ui.Box { h: .Fill, style: clip }) { mut v =>
-            for row in first..end {
+            // Seed both sides from nearby context. Seeking to the last row must
+            // never require scanning the whole file or crossing a hunk boundary.
+            let before = syntax.start(language)
+            let after = before
+            let spans: Vec<syntax.Span> = []
+            let scratch: Vec<syntax.Span> = []
+            let begin = first
+            let budget: u64 = 8192
+            while begin > 0 && first - begin < 48 {
+                begin -= 1
+                let .Some(i) = r.at_row(begin, left) else { continue }
+                let line = r.index.lines[i]
+                if line.kind == .Hunk { break }
+                if line.end - line.start > budget { begin += 1; break }
+                budget -= line.end - line.start
+            }
+            for row in begin..end {
                 let .Some(i) = r.at_row(row, left) else { continue }
-                patch_code(mut v, t, r, s, language, r.index.lines[i], r.top(row).to_f32() * pitch - r.scroll)
+                let line = r.index.lines[i]
+                let text = s[line.start..line.end]
+                spans.clear()
+                if line.kind == .Hunk { before.reset(); after.reset() }
+                else if line.kind != .Note {
+                    if left || line.kind == .Remove { syntax.lex_line(mut before, text, mut spans) }
+                    else {
+                        if !r.split && line.kind == .Context {
+                            scratch.clear()
+                            syntax.lex_line(mut before, text, mut scratch)
+                        }
+                        syntax.lex_line(mut after, text, mut spans)
+                    }
+                }
+                if row >= first { patch_code(mut v, t, r, s, language, line, spans, r.top(row).to_f32() * pitch - r.scroll) }
             }
         }
     }

@@ -88,8 +88,40 @@ priv fn review_composer(app: App, mut v: ui.View<Msg>, open: bool) {
     v.row("submit", git_bar()) { mut v =>
         git_button(mut v, t, "post", "Comment…", .Review(.Post))
         if open && !r.issues && r.reply.is_none() {
-            git_button(mut v, t, "changes", "Request changes…", .Review(.Verdict(.RequestChanges)))
-            git_button(mut v, t, "approve", "Approve…", .Review(.Verdict(.Approve)))
+            if r.page is .Some(page) && !review_mine(r, page) {
+                git_button(mut v, t, "changes", "Request changes…", .Review(.Verdict(.RequestChanges)))
+                git_button(mut v, t, "approve", "Approve…", .Review(.Verdict(.Approve)))
+            }
+        }
+    }
+}
+
+priv fn review_description(app: App, mut v: ui.View<Msg>, url: str) {
+    let t = app.theme
+    let blocks = app.git.reviews.description.blocks
+    if url.starts_with("https://") { git_button(mut v, t, "open-web", "Open in browser", .Review(.Web(url.clone()))) }
+    for i in 0..blocks.len() {
+        let line = blocks[i]
+        if line.kind == .Rule { ftll.design.rule(mut v, t, "rule-$i"); continue }
+        if line.kind == .Code || line.kind == .CodeHeader {
+            ftll.design.label(mut v, t, "code-$i", line.text, ftll.design.TEXT_CODE, t.ink2)
+            continue
+        }
+        let runs: Vec<ftll.design.RichRun> = []
+        for span in line.spans {
+            runs.push(ftll.design.RichRun { text: line.text[span.start..span.end].clone(), role: rich_role(line, span.tone) })
+        }
+        if runs.is_empty() || line.text.contains("\n") {
+            ftll.design.label(mut v, t, "body-$i", line.text, ftll.design.TEXT_READ, t.ink)
+        } else {
+            let side = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 }
+            let pad = if app.git.reviews.issues { ftll.design.SPACE_X8 * 2.0 } else { ftll.design.SPACE_X8 }
+            let width = std.num.max(100.0, v.width() - side - (panel_width(app, v.width()) ?? 0.0) - review_list_width(v.width()) - pad - 1.0)
+            ftll.design.prose(mut v, t, "body-$i", width, runs)
+        }
+        for j in 0..line.links.len() {
+            let target = line.links[j].url
+            if target.starts_with("https://") { git_button(mut v, t, "link-$i-$j", target, .Review(.Web(target.clone()))) }
         }
     }
 }
@@ -98,7 +130,7 @@ priv fn git_issue_view(app: App, mut v: ui.View<Msg>, p: ftll.protocol.IssuesVie
     let t = app.theme
     v.scroll("issue", git_stack()) { mut v =>
         git_title(mut v, t, "#${p.row.number} · ${p.row.title}")
-        git_copy(mut v, t, "body", p.body)
+        review_description(app, mut v, p.url)
         review_tags(app, mut v, p.row.labels, p.row.assignees)
         for comment in p.comments {
             let author = comment.author.clone() ?? "Comment"
@@ -118,7 +150,7 @@ priv fn review_conversation(app: App, mut v: ui.View<Msg>, p: ftll.protocol.Pull
     let verdict = match p.row.review { .Approved => "Approved", .ChangesRequested => "Changes requested", .None => "No review yet" }
     git_copy(mut v, t, "verdict", "Review · $verdict")
     review_tags(app, mut v, p.row.labels, p.requested)
-    ftll.design.label(mut v, t, "body", p.body, ftll.design.TEXT_READ, t.ink)
+    review_description(app, mut v, p.url)
     for i in 0..p.notes.len() { git_copy(mut v, t, "note-$i", p.notes[i]) }
     for remark in p.remarks {
         let author = remark.author.clone() ?? "Reviewer"
@@ -135,7 +167,15 @@ priv fn review_conversation(app: App, mut v: ui.View<Msg>, p: ftll.protocol.Pull
         git_button(mut v, t, "reply-${comment.id}", "Reply", .Review(.Respond(.Some(comment.parent ?? comment.id))))
     }
     review_composer(app, mut v, p.row.state.is_open())
-    if p.row.state.is_open() { git_button(mut v, t, "work", "Work on this pull request…", .Review(.Work)) }
+    if p.row.state.is_open() {
+        let r = app.git.reviews
+        git_button(mut v, t, "work", if r.working { "Cancel checkout" } else { "Work on this pull request…" }, .Review(.Work))
+        if r.working {
+            ftll.design.field(mut v, t, "brief", "First message", r.brief, |move text| .Git(.Review(.Brief(move text))))
+            git_button(mut v, t, "new", "New worktree for ${p.row.head}…", .Review(.Checkout(.None)))
+            for i in 0..r.choices.len() { git_button(mut v, t, "existing-$i", "Use ${r.choices[i]}…", .Review(.Checkout(.Some(i)))) }
+        }
+    }
     if p.stack.is_some() { git_button(mut v, t, "stack", "View stack", .Review(.Tab(.Stack))) }
     git_button(mut v, t, "pilot", "Autopilot", .Review(.Tab(.Autopilot)))
 }
@@ -152,7 +192,7 @@ priv fn review_content(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView
                 let status: ftll.design.Status = match c.outcome_ { .Passed => .Done, .Failed => .Failed, .Pending => .Running, .Quiet => .Idle }
                 ftll.design.row(mut v, t, "check-$i", c.name, ftll.design.Row { status: .Some(status), danger: c.outcome_ == .Failed })
                 if c.summary is .Some(summary) { git_copy(mut v, t, "summary-$i", summary) }
-                if c.url is .Some(url) { git_copy(mut v, t, "url-$i", url) }
+                if c.url is .Some(url) && url.starts_with("https://") { git_button(mut v, t, "url-$i", "Open check log", .Review(.Web(url.clone()))) }
             }
         }
         .Guide => {
@@ -255,7 +295,7 @@ fn reviews_view(app: App, mut v: ui.View<Msg>, place: Place) {
             v.col("review", git_stack()) { mut v =>
                 if !g.error.is_empty() { ftll.design.label(mut v, t, "problem", g.error, ftll.design.TEXT_UI, t.failure) }
                 if !g.result.is_empty() { git_copy(mut v, t, "result", g.result) }
-                if g.created is .Some(id) { ftll.design.button(mut v, t, "thread", "Open new thread", .WatchThread(id.clone())) }
+                if g.pending.is_none() && g.created is .Some(id) { ftll.design.button(mut v, t, "thread", "Open new thread", .WatchThread(id.clone())) }
                 if g.pending.is_some() { git_copy(mut v, t, "loading", "Waiting for the machine…") }
                 else if g.proposal is .Some(proposal) { git_confirmation(app, mut v, proposal) }
                 else if r.issues && r.issue is .Some(issue) { git_issue_view(app, mut v, issue) }

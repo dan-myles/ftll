@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub enum PatchMsg {
     File(u64)
+    Fold
     NextFile(bool)
     Step(bool)
     Search(bool)
@@ -57,13 +58,20 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             app.git.reader.note = ""
             app.git.reader.anchor = .None
         }
-        action => patch_move(mut app.git.reader, move action, pitch)
+        action => {
+            let file = app.git.reader.file
+            patch_move(mut app.git.reader, move action, pitch)
+            if app.git.reader.file != file { app.git.reviews.tour = .None }
+        }
     }
 }
 
 priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
     match move msg {
-        .File(i) => r.select_file(i)
+        .Fold => {
+            if !r.folded.remove(r.file) { let _ = r.folded.insert(r.file) }
+        }
+        .File(i) => { if i == r.file { r.listing = false } else { r.select_file(i) } }
         .NextFile(back) => {
             let n = r.files.len()
             if n != 0 { r.select_file((r.file + (if back { n - 1 } else { 1 })) % n) }
@@ -219,6 +227,9 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     let language = ""
     for part in name.split(".") { language = part.clone() }
     v.row("file-bar", git_bar()) { mut v =>
+        let closed = r.folded.contains(r.file)
+        icon_button(mut v, t, "fold", if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN },
+            if closed { "Expand patch" } else { "Collapse patch" }, .Git(.Read(.Fold)))
         git_button(mut v, t, "back", "‹", .Read(.NextFile(true)))
         v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
         git_button(mut v, t, "forward", "›", .Read(.NextFile(false)))
@@ -226,6 +237,7 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         git_button(mut v, t, "prev", "↑", .Read(.Step(true)))
         git_button(mut v, t, "next", "↓", .Read(.Step(false)))
     }
+    if r.folded.contains(r.file) { v.spacer("folded", .Fill, .Fill); return }
     if r.split {
         v.row("sides", ui.Box { h: .Fixed(ftll.design.TEXT_UI.line_height) }) { mut v =>
             let st = v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink3) })
@@ -252,6 +264,36 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.field(mut v, t, "note", "Comment on selection", r.note, |move q| .Git(.Read(.Note(move q))))
             if app.git.screen == .Pulls { git_button(mut v, t, "post", "Review…", .Review(.Line)) }
             else { git_button(mut v, t, "draft", "Add to draft", .Read(.Draft)) }
+        }
+    }
+}
+
+fn git_todos(mut g: GitArea, item: ftll.protocol.TurnItem) {
+    if item.ordinal < g.plan_ordinal { return }
+    if item.body is .TodoList { todos } {
+        g.todos = todos.clone()
+        g.plan_ordinal = item.ordinal
+    }
+}
+
+fn git_plan(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let todos = app.git.todos
+    let done: u64 = 0
+    for todo in todos { if todo.status == .Completed { done += 1 } }
+    v.scroll("plan", git_stack()) { mut v =>
+        git_title(mut v, t, "Plan")
+        if todos.is_empty() { git_copy(mut v, t, "empty", "No plan in this thread"); return }
+        v.row("progress", git_bar()) { mut v =>
+            ftll.design.meter(mut v, t, "meter", done.to_f32() / todos.len().to_f32(), t.ok, t.line)
+            git_copy(mut v, t, "count", "$done of ${todos.len()} completed")
+        }
+        for i in 0..todos.len() {
+            let todo = todos[i]
+            let label = match todo.status { .InProgress => "In progress", .Completed => "Done", .Cancelled => "Cancelled", .Pending => "Pending" }
+            let ink = match todo.status { .InProgress => t.ink, .Completed => t.ok, _ => t.ink3 }
+            ftll.design.label(mut v, t, "status-$i", label, ftll.design.TEXT_UI_STRONG, ink)
+            ftll.design.label(mut v, t, "todo-$i", todo.content, ftll.design.TEXT_READ, t.ink2)
         }
     }
 }

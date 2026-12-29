@@ -102,6 +102,7 @@ pub struct PatchReader {
     split: bool = false
     scroll: f32 = 0.0
     listing: bool = false
+    folded: Set<u64> = Set.new()
     anchor: Option<u64> = .None
     cursor: u64 = 0
     left: bool = false
@@ -140,6 +141,7 @@ fn PatchReader.row(r: PatchReader, i: u64) -> u64 {
 
 fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
     if i >= r.index.lines.len() { return }
+    let _ = r.folded.remove(r.file)
     r.cursor = i
     r.anchor = .Some(i)
     r.left = r.index.lines[i].kind == .Remove
@@ -204,21 +206,25 @@ fn PatchReader.locate(r: PatchReader, y: u64) -> u64 {
 }
 
 fn patch_break(text: str, start: u64, cols: u64) -> u64 {
-    if start + cols >= text.len() { return text.len() }
-    let limit = start + cols
-    while limit > start && !text.is_char_boundary(limit) { limit -= 1 }
-    let i = limit
-    while i > start + cols / 2 {
-        let c = text.byte(i - 1)
-        if c == 32 || c == 44 || c == 46 || c == 40 || c == 58 { return i }
-        i -= 1
+    let at = start
+    let width: u64 = 0
+    let boundary = start
+    while at < text.len() {
+        let c = text.byte(at)
+        let step = if c == 9 { 4 - width % 4 } else { 1 }
+        if width + step > cols { break }
+        width += step
+        at += 1
+        while at < text.len() && !text.is_char_boundary(at) { at += 1 }
+        if width > cols / 2 && (c == 32 || c == 44 || c == 46 || c == 40 || c == 58 || c == 9) { boundary = at }
     }
-    limit
+    if at < text.len() && boundary > start { boundary } else { at }
 }
 
 priv fn patch_rows(source: str, l: PatchLine, cols: u64) -> u64 {
-    if l.kind == .Hunk || l.kind == .Note || l.end - l.start <= cols { return 1 }
+    if l.kind == .Hunk || l.kind == .Note { return 1 }
     let text = source[l.start..l.end]
+    if text.len() <= cols && !text.contains("\t") { return 1 }
     let start: u64 = 0
     let rows: u64 = 0
     while start < text.len() {

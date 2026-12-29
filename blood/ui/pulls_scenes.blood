@@ -23,13 +23,15 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
         app.git.reviews.issues = true
         app.git.reviews.number = 51
         app.git.reviews.tickets = [row.clone()]
-        app.git.reviews.issue = .Some(ftll.protocol.IssuesView { row, url: "", body: "The selected line moves when the next patch loads." })
+        let issue = ftll.protocol.IssuesView { row, url: "", body: "The **selected line** moves when the next patch loads." }
+        app.git.reviews.description = markdown(issue.body)
+        app.git.reviews.issue = .Some(move issue)
         return .Some(move app)
     }
     let row = sample_pull(96, "Hub overview counts come from totals and indexes", "ana")
     if name == "pulls" || name == "pulls-review" { row.review = .ChangesRequested }
     let page = ftll.protocol.PullsView {
-        row: row.clone(), url: "", body: "Overview counts were folded from the whole history on every change. They now come from running totals kept with each write, and from the indexes the inbox already has.",
+        row: row.clone(), url: "", body: "Overview counts were folded from the whole history on every change. They now come from **running totals** kept with each write, and from the indexes the inbox already has.",
         head_oid: "0dc40c3de0123456789abcd0123456789abcdef0", mergeable: .Clean, requested: ["bob"],
         stack: .Some(ftll.protocol.Stack { number: 96, base: "main", layers: [
             ftll.protocol.Layer { number: 95, head: "feat/95", state: .Open, title: .Some("Share one read per change") },

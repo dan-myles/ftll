@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 @derive(Copy, Eq)
-pub enum GitScreen { Changes, Scope, History, Branches, Worktrees, Actions, Menu, Restore, Pulls }
+pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Actions, Menu, Restore, Pulls }
 
 pub struct GitArea {
     reviews: Reviews = Reviews {}
@@ -17,6 +17,8 @@ pub struct GitArea {
     scope: ftll.protocol.DiffKind = .Uncommitted
     commits: Vec<ftll.protocol.Commit> = []
     turns: Vec<ftll.protocol.RunId> = []
+    todos: Vec<ftll.protocol.Todo> = []
+    plan_ordinal: u64 = 0
     thread: str = ""
     project: str = ""
     pending: Option<u64> = .None
@@ -119,8 +121,9 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     let g = app.git
     v.col("git", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.base) }) }) { mut v =>
         v.row("toolbar", git_bar()) { mut v =>
-            ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_DIFF, t.ink2)
-            git_button(mut v, t, "changes", "Changes", .Scope(g.scope.clone()))
+            if g.todos.is_empty() { ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_DIFF, t.ink2) }
+            git_button(mut v, t, "changes", if g.todos.is_empty() { "Changes" } else { "Diff" }, .Scope(g.scope.clone()))
+            if !g.todos.is_empty() { git_button(mut v, t, "plan", "Plan", .Show(.Plan)) }
             git_button(mut v, t, "menu", "Git", .Show(.Menu))
             icon_button(mut v, t, "pulls", ftll.design.GLYPH_GIT_PULL_REQUEST, "Pull requests", .Git(.Command(2)))
             v.spacer("gap", .Fill, .Hug)
@@ -135,6 +138,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
         match g.screen {
             .Changes => git_changes(app, mut v)
+            .Plan => git_plan(app, mut v)
             .Scope | .History => git_scope(app, mut v)
             _ => git_workspace_view(app, mut v)
         }
@@ -186,6 +190,9 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             app.git.workspace.status = .Some(status.clone())
         }
         .Thread(snapshot) if snapshot.thread.id == app.thread => {
+            app.git.todos.clear()
+            app.git.plan_ordinal = 0
+            for item in snapshot.items { git_todos(mut app.git, item) }
             app.git.workspace.checkout = snapshot.thread.workspace.clone()
             app.git.workspace.linked = snapshot.thread.pr.clone()
             app.git.turns = [run.id.clone() for run in snapshot.runs if run.ended_at.is_some()]
@@ -193,6 +200,9 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         .Failed(id, reason) if app.git.pending == .Some(id) => {
             app.git.pending = .None
             app.git.reviews.verifying = .None
+            if app.git.screen == .Pulls && (app.git.sent is .Some(.Core(.GitPrLink { .. })) || app.git.sent is .Some(.Core(.MessageSend { .. }))) {
+                app.git.result = "The new thread still has the first message as a draft"
+            }
             app.git.sent = .None
             app.git.form.hooks = .None
             app.git.error = reason.clone()
@@ -226,6 +236,10 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
 }
 
 priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
+    if event is .Core(.ItemUpserted { item }) && item.thread == app.thread && item.body is .TodoList {
+        git_bind(mut app)
+        git_todos(mut app.git, item)
+    }
     if event is .Core(.ThreadWorktreeParked { thread, branch }) && thread == app.thread {
         if app.git.workspace.checkout is .Some(w) {
             let next = w.clone()

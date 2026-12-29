@@ -5,13 +5,13 @@ project and thread. The stable paths are changes, pulls, pulls/<number> and issu
 
 | Rust under ftll-ui/src | Blood and gaps |
 | --- | --- |
-| git/mod.rs, panel.rs, inspector.rs, scenes.rs | area_git, git_diff, git_code, git_view and git_scenes. Turn, working tree, branch and commit scopes, inline and blob responses, paired and unified rows, syntax and word spans, search, copy and draft comments. Option-Up/Down moves between changes, Command-Option-Left/Right between files, Command-Option-F opens search. Wrapped rows align both sides. The device layout setting seeds each thread. Missing per-file folding, multi-line lexer state, persisted per-file layout and plan tab. |
+| git/mod.rs, panel.rs, inspector.rs, scenes.rs | area_git, git_diff, git_code, git_view and git_scenes. Turn, working tree, branch and commit scopes, inline and blob responses, paired and unified rows, syntax and word spans, search, copy and draft comments. Option-Up/Down moves between changes, Command-Option-Left/Right between files, Command-Option-F opens search. Wrapped rows align both sides. The device layout setting seeds each thread. Files fold independently. The Plan tab follows the latest todo list. Syntax state uses up to 48 prior rows or 8 KiB of context per side, so longer multiline tokens can lose their colour. Layout changes do not persist per file. |
 | git/actions.rs, actions_view.rs, actions_scenes.rs, branches.rs, workspace.rs, repositories.rs, preview.rs, review_push.rs | git_actions, git_workspace and git_scenes. Branch creation and switching, worktree threads and removal, selected commits, pull, push previews, hook script and digest approval, PR creation and linking. Status comes from AreaInput.Git. The sidebar owns grouped workspace creation and Files owns inbox approval review. Search all branches asks the machine for matching refs when the first page is truncated. Missing the full GitHub sign-in flow. |
 | scripts/mod.rs (restore) | git_actions and git_workspace. Review paths, protect later edits, send the expected tree, keep the undo reference from the restore reply. |
 | git/autopilot.rs | git_pilot. Per-thread status, history, limits, rebase and merge settings, enable, pause and disable. Files owns candidate approvals. The fleet subscription gates configuration and global pause. Status refresh is manual. |
 | pulls/browser.rs, list_state.rs, mod.rs, view.rs, keys.rs, saved.rs | pulls, pulls_view and area_git. List filters, search, seven sort modes, in-window saved queries with filter and sort, refresh and keyboard command registry. Missing persisted named views and pagination. |
-| pulls/detail.rs, review.rs, lines.rs, files.rs, preview.rs | pulls and pulls_view. Checks, remarks, tags, reviewers, replies, line ranges, reviews, close, reopen, ready and merge. Fresh view before review, inline comment or merge. Head and base changes invalidate consent. Select a line to see its comments or jump to it from Conversation. Missing rich Markdown, external links and review batches. |
-| pulls/guide.rs, stack.rs, work.rs | Guide requests, previous and next stops, reviewed markers, stack layers and checkout in a new thread. Missing swarm handoff. |
+| pulls/detail.rs, review.rs, lines.rs, files.rs, preview.rs | pulls and pulls_view. Checks, remarks, tags, reviewers, replies, line ranges, reviews, close, reopen, ready and merge. Fresh view before review, inline comment or merge. Head and base changes invalidate consent. Select a line to see its comments or jump to it from Conversation. Descriptions use the transcript Markdown parser. PR, issue and check links open through the host over HTTPS. Comments remain plain text. The UI sends individual reviews. |
+| pulls/guide.rs, stack.rs, work.rs | Guide requests, previous and next stops, reviewed markers, stack layers and checkout in a new thread. An existing worktree must match both branch and head to appear. The first message waits for a PR link. A failed link leaves a draft. Missing swarm handoff. |
 | pulls/issues.rs, issues_view.rs, scenes.rs | Issue list and detail, labels, assignees, comment, link, close and reopen. pulls_scenes supplies snapshots. |
 
 The UI dispatches protocol 156 through the host. Live service coverage depends
@@ -20,5 +20,5 @@ Scripted verification is not evidence that a live repository changed.
 
 Use git-diff-uncommitted, git-diff-split, git-diff-large, git-diff-empty,
 git-diff-find or git-review-comments with the desktop snapshot host.
-Other scenes include git-push-hooks, git-restore, pulls-inline, pulls-guide,
+Other scenes include git-plan, git-push-hooks, git-restore, pulls-inline, pulls-guide,
 pulls-tour, pulls-checks, pulls-merge, pulls-saved, issues and autopilot-working.

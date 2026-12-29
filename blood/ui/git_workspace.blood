@@ -68,7 +68,7 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     if w.kept.is_some() { git_button(mut v, t, "undo", "Undo restore…", .Edit(.Undo)) }
     ftll.design.rule(mut v, t, "link-rule")
     if w.linked is .Some(pr) {
-        git_copy(mut v, t, "pr", "#${pr.number} · ${pr.title}")
+        ftll.design.button(mut v, t, "pr", "#${pr.number} · ${pr.title}", .Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
         git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch" }, .Edit(.Watch(!pr.watch)))
         git_button(mut v, t, "unlink", "Unlink…", .Edit(.Unlink))
     } else {
