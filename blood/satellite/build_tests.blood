@@ -27,3 +27,46 @@ test "private build output stays on the authenticated link and out of receipts" 
         assert db.receipt(call.request.value)?.is_none()
     }
 }
+
+test "a build claim survives interruption and a retry cannot run the command twice" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let data = tmp.path()
+        let source = "$data/source"
+        let _ = move_git(data,["init","--quiet",source.clone()])?
+        std.sys.write_text("$source/a","old")?
+        let _ = move_git(source,["add","a"])?
+        let _ = move_git(source,["commit","-m","base"])?
+        std.sys.write_text("$source/a","change")?
+        std.sys.write_text("$source/b","new")?
+        let root = FileRoot { path: source.clone(), worktree: false }
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let .Snapshot { commit, diff, untracked } = build_request(data,.Some(root.clone()),.Snapshot { thread: thread.clone(), build: "test" })? else { fail ftll.store.Error.Invalid }
+        let .Bundle { bundle } = build_request(data,.Some(root.clone()),.Bundle { thread: thread.clone(), build: "test", commit: commit.clone() })? else { fail ftll.store.Error.Invalid }
+        let .Some(patch) = diff else { fail ftll.store.Error.Invalid }
+        let .Some(extra) = untracked else { fail ftll.store.Error.Invalid }
+        let spec = ftll.protocol.BuildSpec { command: "cat a b > result; echo once", timeout_secs: 60, artifacts: ["result"] }
+        let start = ftll.protocol.BuildStart { project: ftll.protocol.ProjectId { value: "p1" }, build: "test", slot: 0, commit,
+            bundle: .Some(bundle.blob.clone()), diff: .Some(patch.blob.clone()), untracked: .Some(extra.blob.clone()), spec }
+        let queue = std.sync.Channel.new<Work>(2)
+        defer std.sync.Channel.release(move queue)
+        let events = std.sync.Channel.new<ReadJob>(4)
+        defer std.sync.Channel.release(move events)
+        let equipment = std.sync.Shared.new_mutex(Equipment.open(Config { data_dir: data.clone(), opencode: .None }))
+        let worker = Worker { equipment, data: data.clone(), env: std.sys.Env.snapshot(), receiver: queue.with_receiver { r => r.share() }, sender: events.sink(), limit: .None }
+        defer dispose_worker(move worker)
+        let request = ftll.protocol.RequestId { value: "test" }
+        start_host_build(worker,request,start)?
+        let .Status { value } = build_status(data,"test",false)? else { fail ftll.store.Error.Invalid }
+        assert !value.running && value.exit_code == .Some(0) && value.artifacts.len() == 1
+        let _ = build_request(data,.Some(root.clone()),.Place { thread, into: "output", files: value.artifacts.clone() })?
+        assert std.sys.Fs.read_text("$source/output/result")? == "changenew"
+        let run = build_dir(data,"test")?
+        std.sys.Fs.remove("$run/result.json")?
+        start_host_build(worker,request,start)?
+        let .Status { value: lost } = build_status(data,"test",false)? else { fail ftll.store.Error.Invalid }
+        assert !lost.running && lost.error.is_some()
+        assert std.sys.Fs.read_text("$run/log")? == "once\n"
+    }
+}

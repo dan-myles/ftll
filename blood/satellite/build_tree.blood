@@ -51,6 +51,8 @@ priv fn place_build(dir: str, blobs: ftll.blobs.Blobs, into: str, files: Vec<ftl
 
 priv fn build_request(data: str, root: Option<FileRoot>, command: ftll.protocol.BuildCommand) -> ftll.protocol.BuildReply
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
+    if command is .Status { build } { return build_status(data,build,false)? }
+    if command is .Stop { build } { return build_status(data,build,true)? }
     if command is .Have { project, commit } {
         let mirror = "$data/builds/projects/${ftll.devices.project_folder(project)}/repo.git"
         return ftll.devices.have(mirror,commit) catch { _ => fail ftll.protocol.RpcError.internal("Cannot inspect build mirror") }

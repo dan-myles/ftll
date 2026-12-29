@@ -85,6 +85,15 @@ priv fn work_loop(move worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Prepare(request,.Build(_,.Start { value })) {
+            start_host_build(worker,request,value) catch {
+                ftll.protocol.RpcError { code, message } => {
+                    let error = ftll.protocol.RpcError { code, message: message.clone() }
+                    if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move error)))).is_err() { return }
+                }
+            }
+            continue
+        }
         if perform(mut leases,worker.data,job,worker.limit) is .Some(done) {
             if worker.sender.send(.Done(move done)) is .Err(_) { return }
         }

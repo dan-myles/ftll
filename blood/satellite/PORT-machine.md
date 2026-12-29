@@ -10,7 +10,7 @@
 | trust.rs | trust.blood resolves pinned, paired QUIC and numeric loopback targets and constructs the authenticated hello. Missing host connection. ftll.link needs a MachineKey constructor for a 32-byte keychain seed. |
 | settings.rs, manage.rs, manage/ | manage.blood commits project trust, runtime mode, grant revocation, titles, placement, unread markers and groups. Missing title propagation, fork, deletion, relocation and settings hooks. |
 | update.rs | update.blood handles binary fetch, digest verification, signed release staging, update admission, startup markers, backup and launch. update_watch.blood runs the PID-checked watchdog and rollback. Missing CLI argument dispatch, host integration, handoff and release staging cleanup. |
-| build | build_tree.blood handles local blob snapshots, bundles, placement, mirror queries and direct private commands. Build replies bypass receipts and duplicate sharing. Missing host start, logs, status, stop and live blob exchange. |
+| build | build_tree.blood handles local blob snapshots, bundles, placement, mirror queries and direct private commands. Build replies bypass receipts and duplicate sharing. build_host.blood claims run folders, checks build inputs, locks mirrors and slots, runs commands, publishes artifacts and status, records cancellation and detects interrupted claims. Missing log lanes, secret environment requests on remote builds, update gate integration and live blob exchange. Eight workers can hold build slots at once. |
 | fleet, devices, baku, artifacts, visuals | Missing satellite routing and worker supervision. |
 
 Use one UpdateGate on the state owner. Call enter before admitting work and
