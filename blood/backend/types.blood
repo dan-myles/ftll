@@ -1,0 +1,146 @@
+namespace ftll.backend
+
+@derive(Copy, Eq)
+pub enum LoginMethod {
+    Proxy,
+    Native,
+}
+
+@derive(Copy, Eq)
+pub struct Capabilities {
+    pub interrupt: bool,
+    pub permissions: bool,
+    pub multiple_accounts: bool,
+    pub thread_login: Option<LoginMethod>,
+    pub custom_mcp_tools: bool,
+    pub generate_title: bool,
+    pub fork: bool,
+    pub generate_text: bool,
+    pub candidate_turns: bool,
+    pub session_context: bool,
+    pub providers: bool,
+    pub steer: bool,
+    pub compact: bool,
+    pub rewind: bool,
+    pub slash_commands: bool,
+    pub persistent_goals: bool,
+    pub skills: bool,
+    pub usage_limits: bool,
+    pub credentials: bool,
+    pub session_transfer: bool,
+}
+
+pub struct ImportSession {
+    pub directory: str,
+    pub config: SessionConfig,
+    pub project_config: bool,
+    pub export: Option<Vec<u8>>,
+    pub brief: str,
+}
+
+pub enum SignInStep {
+    Start {
+        provider: str,
+        method: str,
+        answers: Map<str, str>,
+        label: Option<str>,
+    },
+    Wait {
+        provider: str,
+        attempt: str,
+        wait: std.time.Duration,
+    },
+    Code {
+        provider: str,
+        attempt: str,
+        code: str,
+    },
+    Cancel {
+        provider: str,
+        attempt: str,
+    },
+}
+
+pub struct ForkPoint {
+    pub keep: Vec<str>,
+    pub later: Vec<str>,
+}
+
+pub struct Forked {
+    pub session: SessionId,
+    pub messages: Vec<(str, str)>,
+}
+
+pub struct StartSession {
+    pub directory: str,
+    pub config: SessionConfig,
+    pub project_config: bool,
+}
+
+pub struct SessionConfig {
+    pub model: Option<str>,
+    pub variant: Option<str>,
+}
+
+pub struct Prompt {
+    pub text: str,
+    pub files: Vec<PromptFile>,
+    pub skills: Vec<str>,
+    pub intent: Intent,
+    pub replay: bool,
+}
+
+@derive(Copy, Eq)
+pub enum Intent {
+    Start,
+    Steer,
+}
+
+pub enum PromptFile {
+    Bytes {
+        name: str,
+        mime: str,
+        data: Vec<u8>,
+    },
+    Path { path: str },
+}
+
+@derive(Eq, Hash)
+pub struct SessionId { pub value: str }
+
+@derive(Eq, Hash)
+pub struct MessageRef { pub value: str }
+
+pub const UNCLAIMED_CARD_PREFIX: str = "unclaimed:"
+pub const SHARED_CARD_PREFIX: str = "reused:"
+
+pub fn prompt(text: str) -> Prompt {
+    Prompt { text: text.clone(), files: [], skills: [], intent: .Start, replay: false }
+}
+
+pub enum BackendError {
+    Unsupported {
+        backend: str,
+        feature: str,
+    },
+    NotRunning(str),
+    UnknownSession(SessionId),
+    Io(str),
+    Busy,
+    Cancelled,
+    InDoubt,
+    Other(str),
+    RequestGone(ftll.protocol.ApprovalId),
+    Refused(str),
+}
+
+pub fn BackendError.backend_ends_run(e: BackendError) -> bool {
+    e is .Cancelled || e is .InDoubt
+}
+
+test "only cancellation and uncertain delivery leave completion with the backend" {
+    assert BackendError.Cancelled.backend_ends_run()
+    assert BackendError.InDoubt.backend_ends_run()
+    assert !BackendError.Busy.backend_ends_run()
+    assert !BackendError.Refused("refused").backend_ends_run()
+}
