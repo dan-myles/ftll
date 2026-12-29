@@ -385,7 +385,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 app.side.menu_x = ftll.design.SIZE_RAIL + ftll.design.SPACE_X3
                 app.side.menu_y = ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X4
             }
-            if menu == .Add || menu is .Workspace || menu is .Attach || menu == .Create { app.side.setup = SideSetup {} }
+            if menu == .Add || menu == .Clone || menu is .Workspace || menu is .Attach || menu == .Create { app.side.setup = SideSetup {} }
             if menu is .Workspace(p) { app.side.setup.machine = side_saved_machine(app,p) }
             app.side.menu = menu
             app.side.edit = ""
@@ -449,8 +449,10 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.edit = repo.url.clone()
             app.side.menu = .Clone
         }
-        .Jobs => side_jobs(mut app, .None)
-        .StopClone(n) => side_jobs(mut app, .Some(n))
+        .CloneFolder(text) => app.side.setup.folder = move text
+        .Jobs => side_jobs(mut app, .CloneList { machine: .None })
+        .PollClones(generation) => poll_clones(mut app, generation, mut cmds)
+        .StopClone(job, machine) => if app.side.menu == .Jobs { side_jobs(mut app, .CloneCancel { job, machine }) }
         .Member(p) => {
             if app.side.setup.members.remove(p).is_none() { app.side.setup.members.insert(p, true) }
         }
@@ -502,6 +504,10 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         other => side_organize(mut app, other)
     }
     if app.side.menu != .Copy && app.side.copying.target.is_some() { end_copy(mut app) }
+    if previous != app.serial && app.side.setup.pending == .Some(app.serial) && (app.side.menu == .Clone || app.side.menu == .Jobs) {
+        app.side.setup.poll = app.serial
+        cmds.after(std.time.millis(1000), .Side(.PollClones(app.serial)))
+    }
     if previous != app.serial && app.side.placing.contains(app.serial) {
         app.side.toast = app.serial
         cmds.after(std.time.millis(5000), .Side(.Expire(app.serial)))

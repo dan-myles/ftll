@@ -4,6 +4,9 @@ pub struct SideSetup {
     pick_host: bool = false
     machine: Option<ftll.protocol.MachineId> = .None
     parent: str = ""
+    folder: str = ""
+    poll: u64 = 0
+    refreshing: Option<u64> = .None
     pending: Option<u64> = .None
     catalog: u64 = 0
     repos: Vec<ftll.protocol.HostRepo> = []
@@ -236,7 +239,6 @@ priv fn side_create(mut app: App) {
     if app.side.setup.pending.is_some() { return }
     let text = app.side.edit.trim()
     if text.is_empty() { app.problem = "Enter a name, path or URL"; return }
-    if app.side.menu == .Clone && !ftll.protocol.clone_url_ok(text) { app.problem = "Enter a valid repository URL"; return }
     let machine = app.side.setup.machine.clone()
     let path = app.side.setup.parent.trim()
     let parent: Option<str> = if path.is_empty() { .None } else { .Some(path.clone()) }
@@ -244,7 +246,14 @@ priv fn side_create(mut app: App) {
         .Attach(p) => .Placement(.ProjectAdd { project: .Some(app.side.list.projects[p].id.clone()), path: text.clone(), machine: move machine })
         .Add if machine.is_none() => .Core(.ProjectAdd { path: text.clone() })
         .Add => .Placement(.ProjectAdd { path: text.clone(), machine: move machine })
-        .Clone => .Repo(.CloneStart { url: text.clone(), parent: move parent, machine: move machine })
+        .Clone => {
+            let .Some(url) = ftll.protocol.github_url(text) else { app.problem = "Enter a repository URL or owner/name"; return }
+            let name = app.side.setup.folder.trim()
+            if name == "." || name == ".." || name.contains("/") { app.problem = "Enter a folder name without slashes"; return }
+            let folder: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
+            let destination = ftll.protocol.placement.CloneDestination { parent: move parent, folder }
+            .Placement(.RepoAdd { url, destination: .Some(move destination), machine: move machine })
+        }
         .Create => {
             let name = ftll.protocol.project_name(text) catch { e => { app.problem = e.message.clone(); return } }
             .Repo(.ProjectCreate { name: move name, parent: move parent, machine: move machine })
@@ -255,18 +264,32 @@ priv fn side_create(mut app: App) {
     app.side.setup.pending = .Some(serial)
 }
 
-priv fn side_jobs(mut app: App, cancel: Option<u64>) {
+priv fn side_jobs(mut app: App, move command: ftll.protocol.RepoCommand) {
     if app.side.setup.pending.is_some() { return }
-    let cmd: ftll.protocol.RepoCommand = if cancel is .Some(n) {
-        let .Some(job) = app.side.setup.jobs.get_view(n) else { return }
-        .CloneCancel { job: job.id.clone(), machine: job.machine.clone() }
-    } else { .CloneList { machine: app.side.setup.machine.clone() } }
-    let serial = area_request(mut app, .Side, .Repo(move cmd))
+    app.side.setup.refreshing = .None
+    let serial = area_request(mut app, .Side, .Repo(move command))
     app.side.setup.pending = .Some(serial)
     app.side.menu = .Jobs
 }
 
+priv fn poll_clones(mut app: App, generation: u64, mut cmds: ui.Cmds<Msg>) {
+    if app.side.setup.poll != generation || (app.side.menu != .Jobs && app.side.menu != .Clone) { return }
+    if app.side.setup.pending.is_none() && app.side.setup.refreshing.is_none() {
+        if app.side.menu != .Jobs { return }
+        let running = for job in app.side.setup.jobs { if !job.state.ended() { break true } } else { false }
+        if !running { return }
+        let serial = area_request(mut app, .Side, .Repo(.CloneList { machine: .None }))
+        app.side.setup.refreshing = .Some(serial)
+    }
+    cmds.after(std.time.millis(1000), .Side(.PollClones(generation)))
+}
+
 priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) {
+    if app.side.setup.refreshing == .Some(serial) {
+        app.side.setup.refreshing = .None
+        if app.side.menu == .Jobs && reply is .Repo(.Clones { jobs }) { app.side.setup.jobs = jobs.clone() }
+        return
+    }
     if app.side.setup.pending != .Some(serial) { return }
     app.side.setup.pending = .None
     if app.side.menu == .GitHub {
@@ -284,7 +307,7 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
             if app.side.setup.jobs.is_empty() { app.side.setup.jobs.push(job.clone()) }
             else {
                 for i in 0..app.side.setup.jobs.len() {
-                    if app.side.setup.jobs[i].id == job.id { app.side.setup.jobs[i] = job.clone(); break }
+                    if app.side.setup.jobs[i].id == job.id && app.side.setup.jobs[i].machine == job.machine { app.side.setup.jobs[i] = job.clone(); break }
                 }
             }
         }
@@ -317,7 +340,7 @@ priv fn side_clone_menu(app: App, mut v: ui.View<Msg>) {
         if !job.state.ended() && job.percent is .Some(n) {
             ftll.design.segmented_progress(mut v, t, "progress-$i", n)
         }
-        if !job.state.ended() { side_link(mut v, t, "cancel-$i", "Cancel clone", .StopClone(i), ftll.design.GLYPH_X, "") }
+        if !job.state.ended() { side_link(mut v, t, "cancel-$i", "Cancel clone", .StopClone(job.id.clone(), job.machine.clone()), ftll.design.GLYPH_X, "") }
     }
     ftll.design.rule(mut v, t, "divider")
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>

@@ -130,6 +130,8 @@ pub enum SideMsg {
     Published(bool)
     Hook(u64)
     Parent(str)
+    CloneFolder(str)
+    PollClones(u64)
     Machine(Option<ftll.protocol.MachineId>)
     Jobs
     Repository(u64, u64)
@@ -138,7 +140,7 @@ pub enum SideMsg {
     Hover(u64, f32)
     Leave(u64)
     Peek(u64, u64, f32)
-    StopClone(u64)
+    StopClone(str, Option<ftll.protocol.MachineId>)
     Member(u64)
     WorkspaceOptions
     Workspace(u64, bool)
@@ -309,6 +311,10 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.projects.pending.contains(serial) { side_index_reply(mut app, serial, []); return }
             if app.side.session.reading == .Some(serial) || app.side.session.sending == .Some(serial) { app.side.session = SideImport {} }
             if app.side.publish.sending == .Some(serial) { app.side.publish.sending = .None; app.side.publish.hooks = .None }
+            if app.side.setup.refreshing == .Some(serial) {
+                app.side.setup.refreshing = .None
+                app.side.setup.poll = 0
+            }
             if app.side.setup.pending == .Some(serial) { app.side.setup.pending = .None }
             let _ = app.side.placing.remove(serial)
             let _ = app.side.undo_requested.remove(serial)
