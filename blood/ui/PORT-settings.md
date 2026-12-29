@@ -27,7 +27,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/secrets/access.rs | settings_access | Create scope, policy edit, explicit All, history for removed secrets, UTC dates, thread, machine, role and project. Live audit rows use IDs where display names are unavailable. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Inline loading and errors, cancellation on draft changes, navigation and connection changes. Layout and focus differ. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
-| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Per-item results and migration incomplete. No role change or removal tested. |
+| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Cancel receives focus on review. The role review explains migration by backup and the effect on work and connected machines. The completion view accepts a MacRemoval receipt with completed operations and a Keychain count. Desktop receipt routing pending. A simulated reply checked the count and rejection without a pending removal. No role change or removal was performed. |
 | settings/tools.rs | settings_tools | HTTP and local forms, revision-checked edits, two-step removal, scoped assignments, test counts and Executor status. Initial machine assignments wait for each confirmation. Manage omits the raw command or URL. Broker details incomplete. |
 | settings/updates.rs | settings_release, settings_services | Version by device, last check, update phases, errors, release notes and schema controls for channel, automatic updates and install window. Immediate Construct update only without clients or an active rollout. Host update unverified. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. The desktop handles this app’s download and restart from the connected offer. No live upgrade was attempted. |
@@ -243,7 +243,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-source-control | 6.61 | 7.77 | Sidebar, tabs, type, controls and section spacing |
 | settings-subscriptions | 10.12 | 10.96 | Claude and Antigravity icons, active labels, list spacing and sidebar |
 | settings-swarms | 5.89 | 6.83 | Sidebar, tabs, type, controls and section spacing |
-| settings-this-mac | 8.28 | 9.53 | Laptop icon, paths, refresh button and spacing |
+| settings-this-mac | 8.18 | 9.44 | Laptop icon, paths, refresh button and spacing |
 | settings-threads | 9.39 | 10.55 | Sidebar, tabs, type, controls and section spacing |
 | settings-tools | 4.87 | 6.01 | Scope spacing, lamp and shell selection |
 | settings-tools-add | 6.3 | 7.42 | Field heights and transport track width |

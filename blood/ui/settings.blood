@@ -98,6 +98,7 @@ pub enum PreferenceRequest {
 pub enum PreferenceReply {
     Cancelled
     Survey(MacSurvey)
+    Removed(MacRemoval)
     Paused(Option<i64>)
     Rent(ftll.protocol.provision.Rent)
     Provider(ftll.protocol.provider.Reply)
@@ -336,7 +337,11 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         }
         .Backup(event) => backup_action(mut p, move event)
         .PasteMasked => paste_masked(mut p, app.transcript.host)
-        .Mac(event) => mac_action(mut p, move event)
+        .Mac(event) => {
+            let reviewing = event is .Change || event is .Remove
+            mac_action(mut p, move event)
+            if reviewing && p.mac.review.is_some() { cmds.focus(settings_content(.ThisMac).child("confirm").child("cancel")) }
+        }
         .Machines(path) => {
             p.connection.card = false
             p.refresh_rows()
