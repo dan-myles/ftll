@@ -1,0 +1,23 @@
+namespace ftll.satellite
+
+test "managed mode applies to both defaults and individual threads and frozen threads reject edits" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "default" },
+            command: .Core(.DefaultRuntimeModeSet { mode: .FullAccess }) }
+        assert (machine_immediate(db,call,.Some(.Auto),1)? ?? "").contains("forbidden")
+        call.request.value = "thread"
+        call.command = .Core(.ThreadRuntimeModeSet { thread: thread.clone(), mode: .FullAccess })
+        assert (machine_immediate(db,call,.Some(.Auto),2)? ?? "").contains("forbidden")
+        assert db.last_seq()? == 2
+        let freeze = move_call("freeze",.Freeze { thread: thread.clone(), transfer: "moving", to: ftll.protocol.MachineId { value: "there" } })
+        let _ = machine_immediate(db,freeze,.None,3)?
+        call.request.value = "rename"
+        call.command = .Core(.ThreadRename { thread: thread.clone(), title: "Should stay" })
+        assert (machine_immediate(db,call,.None,4)? ?? "").contains("conflict")
+        assert db.last_seq()? == 3
+    }
+}

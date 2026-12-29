@@ -1,0 +1,58 @@
+namespace ftll.satellite
+
+pub struct Equipment {
+    pub credentials: Credentials
+    pub loadout: Loadout
+    pub keys: ftll.keychain.Keychain
+    pub managed: bool
+}
+
+pub fn Equipment.open(config: Config) -> Equipment needs { std.sys.Env, std.sys.Process } {
+    let dir = config.data_dir
+    Equipment {
+        credentials: Credentials { machine: ftll.protocol.MachineId { value: config.machine.clone() } },
+        loadout: Loadout { dir: "$dir/$OPENCODE_HOME", blobs: ftll.blobs.Blobs { dir: "$dir/$BLOBS" },
+            deadbolt: std.sys.Env.var("FTLL_DEADBOLT") ?? "deadbolt" },
+        keys: ftll.keychain.open(dir), managed: config.opencode.is_some()
+    }
+}
+
+priv fn Equipment.prepare(mut state: Equipment, call: MachineCall) -> MachineResult
+    needs { ftll.backend.Backend, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.protocol.RpcError } {
+    call.authorize()?
+    match call.command {
+        .Credentials(_) => MachineResult { reply: state.credentials.handle(call,state.loadout)? }
+        .Config(.Apply { bundle }) => {
+            let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+            if external_password(settings).is_some() { fail unsupported_feature("External server passwords need the keychain worker") }
+            let restart = state.loadout.install_files(bundle) catch { _ => fail ftll.protocol.RpcError.internal("Cannot apply the OpenCode loadout") }
+            let took: ftll.protocol.config.Took = if !state.managed { .NoBackend }
+                else if restart { .RestartWaiting { runs: 0 } } else { .Live }
+            MachineResult { reply: .Config(.Applied { rev: bundle.rev, hash: bundle.hash.clone(), took, deadbolt: .None }) }
+        }
+        _ => fail unsupported_feature("This machine cannot handle the requested operation")
+    }
+}
+
+priv fn release_equipment(move handle: std.sync.Shared<std.sync.Mutex<Equipment>>) {
+    std.sync.Shared.release_mutex(move handle)
+}
+
+pub layer SatelliteServices(move handle: std.sync.Shared<std.sync.Mutex<Equipment>>): MachineServices
+    needs { ftll.backend.Backend, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } {
+    let shared: std.sync.Shared<std.sync.Mutex<Equipment>> = move handle
+    defer release_equipment(move shared)
+
+    fn prepare(call: MachineCall) -> MachineResult fails { ftll.protocol.RpcError } {
+        std.sync.Shared.with_mutex(shared) { mut state => try state.prepare(call) }?
+    }
+
+    fn commit(db: ftll.store.Db, call: MachineCall, result: MachineResult) fails { ftll.store.Error, ftll.protocol.RpcError } {
+        call.authorize()?
+        if call.command is .Credentials(_) { fail unsupported_feature("Account replies require a live connection") }
+        if !(call.command is .Config(.Apply { .. })) || !(result.reply is .Config(.Applied { .. })) || !result.events.is_empty() {
+            fail unsupported_feature("Unexpected machine result")
+        }
+    }
+}

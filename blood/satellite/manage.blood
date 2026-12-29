@@ -1,0 +1,117 @@
+namespace ftll.satellite
+
+priv fn changing(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> ftll.protocol.Thread
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    refuse_moving(db,thread)?
+    thread_record(db,thread)?
+}
+
+priv fn edit_thread(db: ftll.store.Db, command: ftll.protocol.CoreCommand, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let event: ftll.protocol.CoreEvent = match command {
+        .ProjectTrustSet { project, trust } => {
+            if project_record(db,project)?.trust == trust { return .Core(.Accepted) }
+            .ProjectTrustSet { project: project.clone(), trust }
+        }
+        .DefaultRuntimeModeSet { mode } => {
+            check_mode(limit,mode)?
+            if mode_for_creation(db)? == mode { return .Core(.Accepted) }
+            .DefaultRuntimeModeSet { mode }
+        }
+        .ThreadRuntimeModeSet { thread, mode } => {
+            check_mode(limit,mode)?
+            if changing(db,thread)?.runtime_mode == mode { return .Core(.Accepted) }
+            .ThreadRuntimeModeSet { thread: thread.clone(), mode }
+        }
+        .ThreadGrantRevoke { thread, grant } => {
+            if !changing(db,thread)?.grants.contains(grant) { return .Core(.Accepted) }
+            .ThreadPermissionRevoked { thread: thread.clone(), grant: grant.clone() }
+        }
+        .ThreadRename { thread, title } => {
+            let clean = std.text.join(std.text.split_whitespace(title)," ")
+            if clean.is_empty() { fail ftll.protocol.RpcError.bad_request("A title cannot be empty") }
+            let end: u64 = 0
+            for _ in 0..200 {
+                if end == clean.len() { break }
+                end += std.text.decode_char(clean,end).len
+            }
+            let found = changing(db,thread)?
+            if found.title == clean[0..end] && found.sidebar.title_source == .User { return .Core(.Accepted) }
+            .ThreadTitled { thread: thread.clone(), title: clean[0..end].clone() }
+        }
+        .ThreadGroupSet { thread, group } => {
+            let name: Option<str> = if group is .Some(raw) {
+                ftll.protocol.group_name(raw) catch { e => fail ftll.protocol.RpcError.bad_request(e.message) }
+            } else { .None }
+            if changing(db,thread)?.group == name { return .Core(.Accepted) }
+            .ThreadGroupSet { thread: thread.clone(), group: move name }
+        }
+        .ThreadShelve { thread, shelf } => {
+            let side = changing(db,thread)?.sidebar
+            let before = side.placement()
+            if before.shelf == shelf { return .Core(.Placed { before, after: before, revision: side.placement_revision }) }
+            let after = ftll.protocol.Placement { shelf }
+            let _ = append_event(db,.ThreadPlaced { thread: thread.clone(), place: after },now)?
+            return .Core(.Placed { before, after, revision: side.placement_revision+1 })
+        }
+        .ThreadRestore { thread, place, revision } => {
+            if changing(db,thread)?.sidebar.placement_revision != revision {
+                fail ftll.protocol.RpcError { code: .Conflict, message: "The thread moved since this change" }
+            }
+            .ThreadPlaced { thread: thread.clone(), place }
+        }
+        .ThreadReorder { threads } => {
+            for id in threads { let _ = changing(db,id)? }
+            .ThreadsReordered { threads: threads.clone() }
+        }
+        .ThreadMarkRead { thread, through } => {
+            let side = changing(db,thread)?.sidebar
+            if !side.mark_read(through) { return .Core(.Accepted) }
+            .ThreadUnreadSet { thread: thread.clone(), unread: false }
+        }
+        .ThreadMarkUnread { thread } => {
+            if changing(db,thread)?.sidebar.unread { return .Core(.Accepted) }
+            .ThreadUnreadSet { thread: thread.clone(), unread: true }
+        }
+        _ => fail unsupported_feature("Unsupported thread change")
+    }
+    let _ = append_event(db,move event,now)?
+    .Core(.Accepted)
+}
+
+pub fn commit_management(db: ftll.store.Db, call: MachineCall, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    call.authorize()?
+    let .Core(command) = call.command else { fail unsupported_feature("Expected a thread or project command") }
+    transact(db,call.request,{ =>
+        let reply = edit_thread(db,command,limit,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(move reply)
+    })?
+}
+
+pub fn machine_immediate(db: ftll.store.Db, call: MachineCall, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
+    -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let transfer = match call.command {
+        .Core(.ProjectTrustSet { .. }) | .Core(.DefaultRuntimeModeSet { .. }) | .Core(.ThreadRuntimeModeSet { .. }) |
+        .Core(.ThreadGrantRevoke { .. }) | .Core(.ThreadRename { .. }) | .Core(.ThreadGroupSet { .. }) |
+        .Core(.ThreadShelve { .. }) | .Core(.ThreadRestore { .. }) | .Core(.ThreadReorder { .. }) |
+        .Core(.ThreadMarkRead { .. }) | .Core(.ThreadMarkUnread { .. }) => false
+        .Transfer(.Freeze { .. }) | .Transfer(.Thaw { .. }) | .Transfer(.Release { .. }) => true
+        _ => return .None
+    }
+    let result = if transfer {
+        commit_move(db,call,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Some(refuse_call(db,call.request,ftll.protocol.RpcError { code, message: message.clone() })?)
+            _ => ?
+        }
+    } else {
+        commit_management(db,call,limit,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Some(refuse_call(db,call.request,ftll.protocol.RpcError { code, message: message.clone() })?)
+            _ => ?
+        }
+    }
+    .Some(move result)
+}

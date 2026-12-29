@@ -8,7 +8,7 @@
 | credentials/, executor.rs | Missing pinned gateway, aliases, proxy, selection and executor. |
 | loadout/mod.rs, files.rs, deadbolt.rs | loadout.blood and loadout_files.blood validate items, fetch skills, resolve Deadbolt, render through ftll.opencode, gate secret-dependent servers on restart and atomically replace owned files. Missing restart scheduling, Deadbolt status and provider aliases. |
 | trust.rs | trust.blood resolves pinned, paired QUIC and numeric loopback targets and constructs the authenticated hello. Missing host connection. ftll.link needs a MachineKey constructor for a 32-byte keychain seed. |
-| settings.rs, manage.rs, manage/ | Missing trust, configuration and management. |
+| settings.rs, manage.rs, manage/ | manage.blood commits project trust, runtime mode, grant revocation, titles, placement, unread markers and groups. Missing title propagation, fork, deletion, relocation and settings hooks. |
 | update.rs | update.blood handles binary fetch, digest verification, signed release staging, update admission, startup markers, backup and launch. update_watch.blood runs the PID-checked watchdog and rollback. Missing CLI argument dispatch, host integration, handoff and release staging cleanup. |
 | fleet, build, devices, baku, artifacts, visuals | Missing satellite routing and worker supervision. |
 
@@ -26,3 +26,11 @@ that link. Never put a credentials.export reply or a sign-in URL into a
 receipt. Call scan after applying and every 30 seconds. Send its reports
 over the same live link, then acknowledge each reply. On sign-in completion
 send capture reports, then call captured after all received Kept.
+
+machine_immediate(db,call,limit,now) runs before dispatch on the state owner.
+Supply SatelliteServices with a shared mutex holding Equipment.open(config).
+The layer handles local loadouts and accounts. Apply bundles needing missing
+blobs after Loadout.fetch runs on a link worker. The keychain service is
+not shareable, so external password settings need Loadout.apply on a
+keychain worker. Call configure before restarting the server and restarted
+after it succeeds. No restart scheduler yet.

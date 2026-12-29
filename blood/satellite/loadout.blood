@@ -137,16 +137,23 @@ pub fn Loadout.providers(state: Loadout, endpoints: Vec<ftll.protocol.credential
 pub fn Loadout.apply(mut state: Loadout, bundle: ftll.protocol.config.Bundle, keys: ftll.keychain.Keychain) -> bool
     needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.keychain.Security, ftll.link.OpenSsl }
     fails { LoadoutError, std.os.Errno, std.sys.IoError } {
+    let restart = state.install_files(bundle)?
+    let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    if external_password(settings) is .Some(name) && bundle.secrets.value.get_view(name) is .Some(secret) {
+        let _ = keys.set(PASSWORD_ACCOUNT,secret.value) catch { _ => fail .Keychain }
+    } else { keys.delete(PASSWORD_ACCOUNT) catch { _ => fail .Keychain } }
+    restart
+}
+
+pub fn Loadout.install_files(mut state: Loadout, bundle: ftll.protocol.config.Bundle) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    fails { LoadoutError, std.os.Errno, std.sys.IoError } {
     for item in bundle.items { item.validate() catch { _ => fail .Invalid } }
     let (_,refs) = ftll.opencode.render(bundle.items,state.dir,state.base,Set.new(),state.deadbolt) catch { _ => fail .Invalid }
     let wanted = resolve_loadout(bundle,refs,state.deadbolt)?
     let stored = StoredLoadout { rev: bundle.rev, hash: bundle.hash.clone(), items: bundle.items.clone(), settings: bundle.settings.clone() }
     let config = config_text(state,stored,state.endpoints()?,wanted,state.running)?
     write_loadout(state.dir,state.blobs,move stored,config,bundle.force == .Some(true))?
-    let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
-    if external_password(settings) is .Some(name) && bundle.secrets.value.get_view(name) is .Some(secret) {
-        let _ = keys.set(PASSWORD_ACCOUNT,secret.value) catch { _ => fail .Keychain }
-    } else { keys.delete(PASSWORD_ACCOUNT) catch { _ => fail .Keychain } }
     state.wanted = move wanted
     state.running != state.wanted
 }
