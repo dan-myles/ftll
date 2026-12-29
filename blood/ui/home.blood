@@ -139,13 +139,16 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
         if row.ask is .Notice || row.ask is .Restricted { break false }
     } else { true }
     let runs = summary.running.count
+    let failed = summary.failed.count
     let title = if n > 0 && decisions { if n == 1 { t.word("One decision needs you.") } else { if t.language == .Spanish { "Tienes $n decisiones pendientes." } else { "$n decisions need you." } } }
         else if n > 1 { if t.language == .Spanish { "Tienes $n elementos en la bandeja." } else { "$n items in your Inbox." } } else if n == 1 { t.word("One item in your Inbox.") }
+        else if failed > 1 { if t.language == .Spanish { "Fallaron $failed hilos" } else { "$failed threads failed" } }
+        else if failed == 1 { if t.language == .Spanish { "Falló un hilo" } else { "1 thread failed" } }
         else if runs > 1 { if t.language == .Spanish { "$runs agentes trabajando" } else { "$runs agents working" } } else if runs == 1 { t.word("1 agent working") } else { t.word("All quiet") }
     let thread_unit = t.word(if summary.listed == 1 { "thread" } else { "threads" })
     let project_unit = t.word(if summary.projects == 1 { "project" } else { "projects" })
     let subtitle = if summary.projects == 0 { t.word("Add a project to start your first thread.") }
-        else if runs == 0 || n == 0 { if t.language == .Spanish { "${summary.listed} $thread_unit en ${summary.projects} $project_unit" } else { "${summary.listed} $thread_unit in ${summary.projects} $project_unit" } }
+        else if runs == 0 || (n == 0 && failed == 0) { if t.language == .Spanish { "${summary.listed} $thread_unit en ${summary.projects} $project_unit" } else { "${summary.listed} $thread_unit in ${summary.projects} $project_unit" } }
         else if runs == 1 { t.word("One thread is running.") }
         else if summary.machines > 1 { if t.language == .Spanish { "Hay $runs hilos activos en ${summary.machines} máquinas." } else { "$runs threads are running across ${summary.machines} machines." } }
         else { if t.language == .Spanish { "Hay $runs hilos activos." } else { "$runs threads are running." } }
