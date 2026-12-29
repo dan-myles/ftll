@@ -242,19 +242,45 @@ priv fn chat_connection(move job: Ingress)
     if (try forward_chat(client,shared,request,mut started)).is_err() && !started { chat_error(client,400) }
 }
 
+priv const MAX_CHATS: u64 = 256
+
+priv fn busy_chat(move socket: std.os.Fd) needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } {
+    let .Ok(client) = try ftll.link.Stream.take(move socket) else { return }
+    defer client.close()
+    let body = "{\"error\":{\"message\":\"The satellite is handling $MAX_CHATS model requests. Try again shortly.\"}}"
+    let data = "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    client.write(std.bytes.of_str(data),std.sys.Clock.now()+1000000000) ?? ()
+}
+
 priv fn serve_logins(socket: std.os.Fd, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>)
     needs { std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Threads, std.tasks.Tasks } {
-    let _ = std.tasks.for_n_bounded(32,32) { _ =>
-        while !std.tasks.scope_cancelled() {
-            let .Ok(fd) = try std.sys.Net.accept(socket) else { break }
-            let ingress = Ingress { socket: move fd, shared: shared.share() }
-            match std.sys.Thread.spawn(move ingress,{ move job => chat_connection(move job) }) {
-                .Ok(worker) => std.sys.Thread.join(move worker)
-                .Err(e) => {
-                    let Ingress { socket: failed, shared: abandoned } = move e.arg
-                    std.sys.Net.close_quiet(move failed)
-                    release_equipment(move abandoned)
-                }
+    // A parallel loop has at most 64 lanes in this runtime. Keep one
+    // acceptor independent of the streams so overload gets a reply.
+    let active = Vec.new_linear<std.sys.Thread<()>>()
+    defer Vec.drain_with(move active) { move worker => std.sys.Thread.join(move worker) }
+    let backoff: i64 = 5
+    while !std.tasks.scope_cancelled() {
+        let .Ok(fd) = try std.sys.Net.accept(socket) else {
+            if std.tasks.scope_cancelled() { break }
+            std.sys.Clock.sleep(std.time.millis(backoff))
+            backoff = std.num.min(backoff*2,250)
+            continue
+        }
+        backoff = 5
+        let index: u64 = 0
+        while index < active.len_linear() {
+            if !std.sys.Thread.is_finished(active.view_linear()[index]) { index += 1; continue }
+            let .Ok(worker) = try active.swap_remove(index) else { break }
+            std.sys.Thread.join(move worker)
+        }
+        if active.len_linear() >= MAX_CHATS { busy_chat(move fd); continue }
+        let ingress = Ingress { socket: move fd, shared: shared.share() }
+        match std.sys.Thread.spawn(move ingress,{ move job => chat_connection(move job) }) {
+            .Ok(worker) => active.push_linear(move worker)
+            .Err(e) => {
+                let Ingress { socket: failed, shared: abandoned } = move e.arg
+                busy_chat(move failed)
+                release_equipment(move abandoned)
             }
         }
     }

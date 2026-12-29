@@ -19,9 +19,13 @@ and a downloaded executable are unnecessary.
 
 ## Which logins the relay accepts
 
+An unpinned built-in provider uses OpenCode’s normal credential and model catalog.
+It can use the Responses API and models outside the table. The table limits only
+which built-in models offer a pin.
+
 The relay accepts Vault endpoints that speak OpenAI Chat Completions over HTTPS or
-loopback HTTP. A built-in key uses a fixed destination. A custom endpoint with the
-same provider ID blocks the built-in route.
+loopback HTTP. A pinned built-in key uses a fixed destination. An account
+snapshot cannot give a custom endpoint the ID of a native login.
 
 | API key | Chat models |
 | --- | --- |
@@ -30,8 +34,8 @@ same provider ID blocks the built-in route.
 | DeepSeek | deepseek-chat, deepseek-reasoner |
 
 Other providers and OAuth logins have no pin route. OpenCode still refreshes OAuth
-for the machine default. The restricted server copies the short-lived alias keys and
-removes them on revocation. It never gets OAuth refresh tokens.
+for the machine default. The restricted server copies active native API keys and
+short-lived alias keys and removes them on revocation. It never gets OAuth refresh tokens.
 
 ## Choosing a login
 
@@ -79,7 +83,8 @@ running work, answer pending requests and clear the queue before switching.
    and private model together. Replace the model with its public name and
    send one request to the configured upstream. OpenSSL verifies the system
    trust chain and hostname for HTTPS. Never follow redirects, retry a POST,
-   or fall back to another account.
+   or fall back to another account. Up to 256 relay streams can run at once.
+   Excess requests receive HTTP 429 with a retry message.
 5. Discard upstream errors and headers. Check complete response lines for an
    echoed key before forwarding them, including across network chunk boundaries.
    A 401 or 403 blocks the account version. Removing the route stops further
