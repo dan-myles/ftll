@@ -1,6 +1,7 @@
 namespace ftll.tools
 
 pub service Router {
+    fn checkout(project: ftll.protocol.ProjectId, to: ftll.protocol.MachineId) fails { ftll.construct.Rejected }
     fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected }
     fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected }
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected }

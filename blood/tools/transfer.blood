@@ -17,15 +17,41 @@ priv struct Moved {
     error: Option<str>
 }
 
+// Cloning can outlive a pairing, a thread move or a change of project.
+priv fn recheck_move(db: ftll.store.Db,dir: str,agent: Agent,target: ftll.protocol.Thread)
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let current = lookup(db,dir,target.id.value)?
+    if current.machine!=target.machine || current.project!=target.project { fail refused("The thread changed during checkout.") }
+    match agent {
+        .Outside { link: .Device { id,.. },.. } => operate(outside(db,.Some(id.clone()))?)?
+        .Outside { link: .Owner,.. } => ()
+        .Thread(caller) => {
+            let source = lookup(db,dir,caller.id.value)?
+            if source.machine!=caller.machine || source.project!=caller.project { fail refused("The calling thread moved.") }
+            if chief(db,agent)? { active(db)? }
+            reach(db,agent,current,true)?
+        }
+    }
+}
+
 priv fn relocate(db: ftll.store.Db,dir: str,call: Call,target: ftll.protocol.Thread) -> ftll.protocol.ToolResult
     needs { Router,ftll.store.Sqlite,std.sys.Clock,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     let args = std.json.decode<MoveInput>(call.args.encode()) catch { _ => fail invalid("Invalid move arguments.") }
     let .Some(to) = args.machine else { fail invalid("Name the `machine` to move it to (see the machine tool).") }
     let command = ftll.protocol.TransferCommand.Move { thread: target.id.clone(),to: to.clone(),interrupt: args.interrupt }
-    let online: Vec<str> = []
+    let request = "${call.request}/move"
     let labels = Router.labels()?
+    if labels.contains(to.value) {
+        let missing = ftll.construct.missing_checkouts(db,dir,request,command)?
+        for project in missing {
+            Router.checkout(project,to)?
+            recheck_move(db,dir,call.agent,target)?
+        }
+        if !missing.is_empty() { labels = Router.labels()? }
+    }
+    let online: Vec<str> = []
     for machine in [machine_of(target)?,to.value.clone()] { if labels.contains(machine) { online.push(machine.clone()) } }
-    let current = ftll.construct.begin_transfer(db,dir,"${call.request}/move",command,online,call.now)?
+    let current = ftll.construct.begin_transfer(db,dir,request,command,online,call.now)?
     let end = std.sys.Clock.now()+300000000000
     while !current.step.is_over() && std.sys.Clock.now()<end {
         std.sys.Clock.sleep(std.time.millis(250))

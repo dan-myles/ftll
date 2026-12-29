@@ -2,6 +2,11 @@ namespace ftll.tools
 
 priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
     needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn checkout(project: ftll.protocol.ProjectId, to: ftll.protocol.MachineId) fails { ftll.construct.Rejected } {
+        let pair: Vec<str> = [project.value.clone(),to.value.clone()]
+        let job = ftll.construct.Work.Job { name: "checkout:${std.json.encode(pair)}" }
+        let _ = ftll.construct.Handlers.handle("repos",job,.Some(live))?
+    }
     fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { live.collect(machine,request,action,15000,limit)? }
     fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { attach_terminal(live,machine,request,action,input,wait_ms)? }
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } {

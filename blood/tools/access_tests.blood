@@ -1,6 +1,9 @@
 namespace ftll.tools
 
 priv layer Inspect: Router {
+    fn checkout(project: ftll.protocol.ProjectId, to: ftll.protocol.MachineId) fails { ftll.construct.Rejected } {
+        fail refused("checkout ${project.value} on ${to.value}")
+    }
     fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { fail refused("unexpected stream") }
     fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { fail refused("unexpected terminal") }
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } {
@@ -8,7 +11,7 @@ priv layer Inspect: Router {
         .None
     }
     fn route(machine: str) -> Option<ftll.protocol.machine.Route> fails { ftll.construct.Rejected } { .None }
-    fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { let online: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new(); online.insert("m",[]); move online }
+    fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { let online: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new(); online.insert("m",[]); online.insert("other",[]); move online }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")
     }
@@ -225,6 +228,16 @@ test "link ownership precedes replay and command targets come from the typed act
         assert invoke(db, dir, "m", "r", r#"{"action":"rename","thread":"child","title":"second"}"#)? == first
         assert invoke(db, dir, "m", "s", r#"{"action":"rename","thread":"sibling","title":"bad"}"#)?.error == .Some(true)
         assert invoke(db, dir, "m", "a", r#"{"action":"runtime_mode","thread":"t","mode":"full_access"}"#)?.text.contains("user")
+        let dest = ftll.store.open_mirror(ftll.construct.mirror_path(dir,"log_b")?,"log_b",true)?
+        defer ftll.store.close(move dest)
+        db.batch("INSERT INTO mirrors(log,machine) VALUES('log_b','other'); INSERT INTO machines(id,json) VALUES('other',json_object('log','log_b'))")?
+        let move_args = r#"{"action":"move","thread":"child","machine":"other","project":"forged"}"#
+        assert invoke(db,dir,"m","transfer",move_args)?.text=="checkout p on other"
+        assert db.integer("SELECT count(*) FROM transfer_moves",[])?==0
+        // A retry after the transfer was recorded must not enqueue another checkout.
+        let prior = ftll.protocol.TransferMove { id: "saved",thread: target.id.clone(),from_: ftll.protocol.MachineId { value: "m" },to: ftll.protocol.MachineId { value: "other" },step: .Failed,started_at: 1,updated_at: 2,error: .Some("saved failure") }
+        let _ = db.execute("INSERT INTO transfer_moves(thread,id,request,holder,interrupt,json) VALUES('child','saved','transfer/move','log_a',0,?1)",[.Text(std.json.encode(prior))])?
+        assert invoke(db,dir,"m","transfer",move_args)?.text.contains("saved failure")
     }
 }
 
