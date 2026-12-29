@@ -15,114 +15,132 @@ priv fn registration(db: ftll.store.Db, caller: Caller, bytes: Vec<u8>) -> ftll.
     reg
 }
 
-priv fn send_next(db: ftll.store.Db, machine: str, mut link: ftll.link.Link, stream: ftll.link.Stream) -> Option<(u64, str)> needs { ftll.store.Sqlite, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.link.LinkError } {
-    let .Some(entry) = outbox_next(db, machine, now_ms())? else { return .None }
-    let command = std.json.decode<ftll.protocol.Command>(entry.command) catch { _ => fail .Invalid }
-    let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: entry.request.clone() }, .Command(move command))
-    let id = link.request(stream, std.bytes.of_str(std.json.encode(request)), 60000)?
-    .Some((id, entry.request.clone()))
+priv struct Feed {
+    machine: str
+    log: str
+    cursor: Cursor
+    subscription: str
+    subscribe: Option<u64>
+    pending: Option<(u64, str)> = .None
+    next: u64 = 2
+    deadline: u64 = 0
+    check: u64 = 0
 }
 
-priv fn feed(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, cursor: Cursor, mut feeds: Feeds, mut link: ftll.link.Link, stream: ftll.link.Stream) needs { ftll.store.Sqlite, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.link.LinkError } {
-    let log = mirror.log()?
-    let subscription = "mirror:$log:${cursor.generation}"
-    let subscribe: Option<u64> = .None
-    if !cursor.diverged {
-        let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: subscription.clone() }, .Plain(.SubscribeLog { after: .Some(ftll.protocol.Seq { value: cursor.seq.to_u64() }), at: cursor.at }))
-        subscribe = .Some(link.request(stream, std.bytes.of_str(std.json.encode(request)), ftll.link.REQUEST_MS)?)
-    }
-    let pending = send_next(db, machine, mut link, stream)?
-    loop {
-        let frame = link.next_frame(stream)?
-        match frame {
-            .Goodbye(_) => return
-            .Cancel(id) => {
-                if subscribe == .Some(id) { fail ftll.link.LinkError.Timeout }
-                if pending is .Some((sent, _)) {
-                    if id == sent { pending = send_next(db, machine, mut link, stream)? }
-                }
-            }
-            .Request(id, _, _) => link.answer(stream, id, std.bytes.of_str(std.json.encode(unsupported())), true)?
-            .Notify(bytes) => {
-                let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
-                let .Ok(notice) = try std.json.decode<ftll.protocol.Notification>(text) else { continue }
-                if notice is .Stream { subscription: sub, item: .Event(record) } {
-                    if sub.value == subscription && !cursor.diverged {
-                        let _ = feeds.ingest(db, mirror, cursor.generation, [record.clone()], now_ms()) catch {
-                            Rejected { .. } => fail ftll.link.LinkError.Closed
-                            _ => ?
-                        }
-                    }
-                }
-            }
-            .Reply(id, bytes) | .Error(id, bytes) => {
-                let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
-                if subscribe == .Some(id) {
-                    subscribe = .None
-                    if frame is .Error(_, _) {
-                        let error = std.json.decode<Rejected>(text) catch { _ => fail .InvalidHandshake }
-                        if error.code != "conflict" { fail ftll.link.LinkError.Closed }
-                        let divergence = ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: cursor.seq.to_u64() }, reason: error.message.clone() }
-                        record_machine(db, .Diverged { machine: ftll.protocol.MachineId { value: machine.clone() }, diverged: divergence }, now_ms())?
-                        fail ftll.link.LinkError.Closed
-                    }
-                    let reply = std.json.decode<ftll.protocol.CoreReply>(text) catch { _ => fail .InvalidHandshake }
-                    if !(reply is .Subscribed) { fail ftll.link.LinkError.Closed }
-                    continue
-                }
-                let .Some((expected, request)) = pending else { fail ftll.link.LinkError.Closed }
-                if id != expected { fail ftll.link.LinkError.Closed }
-                let value = std.json.Value.parse(text) catch { _ => fail .InvalidHandshake }
-                let outcome: Outcome = if frame is .Error(_, _) {
-                    let _ = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .InvalidHandshake }
-                    .Err { error: move value }
-                } else {
-                    let _ = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail .InvalidHandshake }
-                    .Ok { reply: move value }
-                }
-                let _ = delivered(db, request, outcome, now_ms())?
-                if request.starts_with("queue/") {
-                    for item in pending_answers(db)? {
-                        if item.request == request {
-                            let _ = finish_answer(db, item.entry, item.attempt, outcome, now_ms()) catch {
-                                Rejected { .. } => fail ftll.store.Error.Invalid
-                                _ => ?
-                            }
-                            break
-                        }
-                    }
-                }
-                pending = send_next(db, machine, mut link, stream)?
-            }
-            _ => fail ftll.link.LinkError.Protocol("Unexpected satellite frame")
-        }
-    }
-}
-
-priv fn serve_satellite(db: ftll.store.Db, dir: str, caller: Caller, name: str, mut link: ftll.link.Link, stream: ftll.link.Stream) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.link.LinkError } {
-    let .Request(id, _, bytes) = link.next_frame(stream)? else { fail ftll.link.LinkError.InvalidHandshake }
-    let reg = registration(db, caller, bytes) catch {
-        Rejected { code, message } => {
-            link.answer(stream, id, std.bytes.of_str(std.json.encode(Rejected { code, message })), true)?
-            fail ftll.link.LinkError.Closed
-        }
-        _ => ?
-    }
+priv fn start_feed(db: ftll.store.Db, dir: str, name: str, reg: ftll.protocol.machine.Registration, mut feeds: Feeds, id: u64, mut frames: Vec<ftll.link.Frame>) -> Feed needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let log = reg.log.value
     let machine = reg.machine.value
-    let path = mirror_path(dir, log) catch { _ => fail .InvalidHandshake }
+    let path = mirror_path(dir, log)?
     let create = db.integer("SELECT count(*) FROM mirrors WHERE log=?1 AND relayed>0", [.Text(log.clone())])? == 0
     let mirror = ftll.store.open_mirror(path, log, create)?
     defer ftll.store.close(move mirror)
-    let feeds = Feeds.new()
     let current = ftll.protocol.machine.Machine {
         id: reg.machine.clone(), name: name.clone(), os: reg.os.clone(), arch: reg.arch.clone(), software: reg.software.clone(),
         log: reg.log.clone(), status: .Online, last_seen: now_ms(), load: .Some(reg.load)
     }
     apply_duties(db, reg)?
     let cursor = feeds.register(db, mirror, current, now_ms())?
-    errdefer { let _ = try feeds.disconnect(db, machine, log, cursor.generation, now_ms()) }
-    link.answer(stream, id, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted)), false)?
-    feed(db, mirror, machine, cursor, mut feeds, mut link, stream)?
-    feeds.disconnect(db, machine, log, cursor.generation, now_ms())?
+    frames.push(.Reply(id, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted))))
+    let subscription = "mirror:$log:${cursor.generation}"
+    let subscribe: Option<u64> = .None
+    if !cursor.diverged {
+        let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: subscription.clone() }, .Plain(.SubscribeLog { after: .Some(ftll.protocol.Seq { value: cursor.seq.to_u64() }), at: cursor.at }))
+        subscribe = .Some(1)
+        frames.push(.Request(1, ftll.link.REQUEST_MS, std.bytes.of_str(std.json.encode(request))))
+    }
+    Feed { machine: machine.clone(), log: log.clone(), cursor, subscription, subscribe }
+}
+
+priv fn receipt(db: ftll.store.Db, request: str, text: str, error_frame: bool) needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let value = std.json.Value.parse(text) catch { _ => fail bad_request() }
+    let outcome: Outcome = if error_frame {
+        let _ = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail bad_request() }
+        .Err { error: move value }
+    } else {
+        let _ = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail bad_request() }
+        .Ok { reply: move value }
+    }
+    let _ = delivered(db, request, outcome, now_ms())?
+    if request.starts_with("queue/") {
+        for item in pending_answers(db)? {
+            if item.request == request {
+                let _ = finish_answer(db, item.entry, item.attempt, outcome, now_ms()) catch {
+                    Rejected { .. } => fail ftll.store.Error.Invalid
+                    _ => ?
+                }
+                break
+            }
+        }
+    }
+}
+
+priv fn Feed.step(mut f: Feed, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if feeds.links.lookup(f.machine) != .Some(f.cursor.generation) { fail bad_request() }
+    if input is .Frame(frame) {
+        match frame {
+            .Request(id, _, _) => frames.push(.Error(id, std.bytes.of_str(std.json.encode(unsupported()))))
+            .Notify(bytes) => {
+                let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
+                let .Ok(notice) = try std.json.decode<ftll.protocol.Notification>(text) else { return }
+                if notice is .Stream { subscription, item: .Event(record) } {
+                    if subscription.value == f.subscription && !f.cursor.diverged {
+                        let mirror = ftll.store.open_mirror(mirror_path(dir, f.log)?, f.log, false)?
+                        defer ftll.store.close(move mirror)
+                        let _ = feeds.ingest(db, mirror, f.cursor.generation, [record.clone()], now_ms())?
+                    }
+                }
+            }
+            .Reply(id, bytes) | .Error(id, bytes) => {
+                let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
+                if f.subscribe == .Some(id) {
+                    f.subscribe = .None
+                    if frame is .Error(_, _) {
+                        let error = std.json.decode<Rejected>(text) catch { _ => fail bad_request() }
+                        if error.code == "conflict" {
+                            let divergence = ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: f.cursor.seq.to_u64() }, reason: error.message.clone() }
+                            record_machine(db, .Diverged { machine: ftll.protocol.MachineId { value: f.machine.clone() }, diverged: divergence }, now_ms())?
+                        }
+                        fail bad_request()
+                    }
+                    let reply = std.json.decode<ftll.protocol.CoreReply>(text) catch { _ => fail bad_request() }
+                    if !(reply is .Subscribed) { fail bad_request() }
+                } else if f.pending is .Some((expected, request)) {
+                    if id != expected { return }
+                    receipt(db, request, text, frame is .Error(_, _))?
+                    f.pending = .None
+                    f.check = 0
+                }
+            }
+            .Cancel(_) | .Ping(_) => ()
+            _ => fail bad_request()
+        }
+    }
+    let now = std.sys.Clock.now()
+    if f.pending is .Some((id, _)) && now >= f.deadline {
+        frames.push(.Cancel(id))
+        f.pending = .None
+    }
+    if f.pending.is_some() || now < f.check { return }
+    f.check = now + 250000000
+    if outbox_waiting(db, f.machine)? == 0 { return }
+    let .Some(entry) = outbox_next(db, f.machine, now_ms())? else { return }
+    let command = std.json.decode<ftll.protocol.Command>(entry.command) catch { _ => fail .Invalid }
+    let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: entry.request.clone() }, .Command(move command))
+    frames.push(.Request(f.next, 60000, std.bytes.of_str(std.json.encode(request))))
+    f.pending = .Some((f.next, entry.request.clone()))
+    f.deadline = now + 60000000000
+    f.next += 1
+}
+
+priv fn satellite_step(mut session: Session, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if session.feed is .Some(current) {
+        let f = current.clone()
+        f.step(mut feeds, input, db, dir, mut frames)?
+        session.feed = .Some(move f)
+        return
+    }
+    if input is .Tick { return }
+    let .Frame(.Request(id, _, bytes)) = input else { fail bad_request() }
+    let reg = registration(db, session.caller, bytes)?
+    session.feed = .Some(start_feed(db, dir, session.name, reg, mut feeds, id, mut frames)?)
 }

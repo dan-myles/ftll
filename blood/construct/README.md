@@ -27,7 +27,9 @@ names. This keeps construct independent of the feature packages.
 
 Pass the registered subjects to `open(path, subjects)` and move them into
 `listener.subjects` after `Listener.open(dir, endpoint, name)`. Provide the
-host layer for `Handlers` around `listener.accept(db, socket)`. A host with
+host layer for `Handlers` and `std.tasks.PoolTasks` around
+`listener.listen(db, socket)`. Eight socket workers share one serialized database
+owner. Handlers run on that owner and should return promptly. A host with
 only core routes can provide `Handlers.Unavailable`, which rejects extensions.
 The command JSON includes the request's `kind` discriminator. Use
 `subjects.publish(log, record)` after committing an event and

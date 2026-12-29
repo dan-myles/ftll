@@ -1,0 +1,116 @@
+namespace ftll.construct
+
+// Each socket owns its TLS state. Only the listener task touches the registry.
+// A worker waits for its own answer before reading another frame, so a slow
+// peer cannot fill the mailbox or receive a previous connection's replies.
+priv enum Input {
+    Hello(ftll.protocol.Hello, Peer)
+    Frame(ftll.link.Frame)
+    Tick
+    Left
+}
+
+priv enum Output {
+    Admit(Option<ftll.protocol.Refusal>)
+    Frames(Vec<ftll.link.Frame>)
+    Stop
+}
+
+priv linear struct Turn {
+    slot: u64
+    input: Input
+    reply: std.sync.Sink<Output>
+}
+
+priv fn discard_turn(move turn: Turn) {
+    let Turn { slot: _, input: _, reply } = turn
+    std.sync.Sink.release(move reply)
+}
+
+priv fn exchange(mail: std.sync.Channel<Turn>, slot: u64, move input: Input) -> Output {
+    let out = std.sync.Channel.new<Output>(1)
+    defer std.sync.Channel.release(move out)
+    let turn = Turn { slot, input: move input, reply: out.sink() }
+    match move mail.try_send(move turn) {
+        .Ok(_) => ()
+        .Err(.Full { item } | .Closed { item }) => { discard_turn(move item); return .Stop }
+    }
+    out.recv() catch { std.sync.ChannelClosed {} => .Stop }
+}
+
+// Only the first byte can time out for a tick. Once a prefix has started,
+// finish that frame within the idle deadline or tear down the connection.
+priv fn incoming(stream: ftll.link.Stream, limit: u32, deadline: u64) -> Input needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    let first = stream.read_exact(1, std.num.min(deadline, std.sys.Clock.now() + 25000000)) catch {
+        ftll.link.LinkError.Timeout => return .Tick
+        _ => ?
+    }
+    let rest = stream.read_exact(3, deadline)?
+    let prefix: [u8; 4] = [first[0], rest[0], rest[1], rest[2]]
+    let length = ftll.link.frame_length(prefix, limit) catch { e => fail .InvalidFrame(e) }
+    let bytes = stream.read_exact(length.to_u64(), deadline)?
+    .Frame(ftll.link.decode_frame(bytes, limit) catch { e => fail .InvalidFrame(e) })
+}
+
+priv fn connection(mail: std.sync.Channel<Turn>, slot: u64, fd: view std.os.Fd, identity: ftll.link.ServerIdentity, welcome: ftll.protocol.Welcome) needs { Socket, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.link.LinkError, std.os.Errno } {
+    let peer = inspect_socket(fd)?
+    let stream = if peer.secure { ftll.link.Stream.server_tls(fd, identity)? } else { ftll.link.Stream.socket(fd)? }
+    defer ftll.link.Stream.close(move stream)
+    let hello = stream.accept(welcome) { h =>
+        match exchange(mail, slot, .Hello(h.clone(), peer.clone())) {
+            .Admit(reason) => move reason
+            _ => .Some(ftll.protocol.Refusal { code: .Auth, reason: "Authentication unavailable" })
+        }
+    }?
+    let idle = std.sys.Clock.now() + ftll.link.IDLE_NS
+    let ping = std.sys.Clock.now() + ftll.link.KEEPALIVE_NS
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= idle { fail .Timeout }
+        if now >= ping {
+            stream.send(.Ping(now), hello.max_frame, now + ftll.link.WRITE_NS)?
+            ping = now + ftll.link.KEEPALIVE_NS
+        }
+        let input = incoming(stream, welcome.max_frame, idle)?
+        if input is .Frame(frame) {
+            idle = std.sys.Clock.now() + ftll.link.IDLE_NS
+            match frame {
+                .Goodbye(_) => return
+                .Handshake(_) => fail .InvalidHandshake
+                .Ping(nonce) => stream.send(.Pong(nonce), hello.max_frame, std.sys.Clock.now() + ftll.link.WRITE_NS)?
+                .Pong(_) | .Unknown(_) => continue
+                _ => ()
+            }
+        }
+        let .Frames(frames) = exchange(mail, slot, move input) else { return }
+        for frame in frames { stream.send(frame, hello.max_frame, std.sys.Clock.now() + ftll.link.WRITE_NS)? }
+    }
+}
+
+priv fn worker(mail: std.sync.Channel<Turn>, slot: u64, socket: std.os.Fd, identity: ftll.link.ServerIdentity, welcome: ftll.protocol.Welcome) needs { Socket, std.sys.Net, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } {
+    loop {
+        let fd = std.sys.Net.accept(socket) catch { std.sys.IoError { .. } => return }
+        defer std.sys.Net.close_quiet(move fd)
+        defer { let _ = exchange(mail, slot, .Left) }
+        connection(mail, slot, fd, identity, welcome) catch {
+            ftll.link.LinkError.Closed | ftll.link.LinkError.Tls | ftll.link.LinkError.Refused(_)
+            | ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout | ftll.link.LinkError.InvalidHandshake
+            | ftll.link.LinkError.InvalidFrame(_) | ftll.link.LinkError.PinMismatch | ftll.link.LinkError.Io(_)
+            | ftll.link.LinkError.LaneReset(_) | std.os.Errno { .. } => continue
+        }
+    }
+}
+
+pub fn Listener.listen(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { std.tasks.Tasks, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
+    let mail = std.sync.Channel.new<Turn>(8)
+    defer { std.sync.Channel.close_drain(move mail) { move turn => discard_turn(move turn) } }
+    let identity = listener.identity
+    scope {
+        let task = fork {
+            std.tasks.for_n_bounded(8, 8) { slot => worker(mail, slot, socket, identity, welcome) }
+        }
+        defer std.tasks.Task.cancel(move task)
+        broker(mail, listener, db)
+    }
+}

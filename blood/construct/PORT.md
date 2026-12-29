@@ -4,7 +4,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 
 | Reference | Blood files | Coverage |
 | --- | --- | --- |
-| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Live link cancellation and iroh remain. |
+| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. Accurate revoke counts and iroh remain. |
 | `auth/devices.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood) | SQLite pairing codes, approvals, token hashes and key revocation. |
 | `auth/scopes.rs` | [scopes.blood](scopes.blood) | Command and request scope checks. Descriptive text remains. |
 | `auth/tests.rs` | [auth_tests.blood](auth_tests.blood), [scopes_tests.blood](scopes_tests.blood) | Coverage includes pairing replay, approvals, revocation, scope and registration checks. Live races remain. |
@@ -14,7 +14,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies and restartable restore. Bundle verification remains. |
 | `blobs.rs` | [blobs.blood](blobs.blood) | Shared ftll.blobs store rooted in the construct folder. |
 | `config.rs` | [config.blood](config.blood) | TCP flags and paths. Full relay URL validation remains. |
-| `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live fanout remains. |
+| `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live fanout through [broker.blood](broker.blood). |
 | `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
 | `fleet.rs` |  | Missing |
 | `flows.rs` |  | Missing |
@@ -50,7 +50,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `listen.rs` | [listen.blood](listen.blood), [config.blood](config.blood) | Loopback and LAN TCP. Additional specific addresses and inherited listeners remain. |
 | `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |
 | `network.rs` | [config.blood](config.blood) | Network flags only. No iroh endpoint. |
-| `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic maintenance remains. |
+| `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic sweep while handling links. |
 | `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | Home selection and common checkout check. Thread placement and decoration remain. |
 | `push.rs` |  | Missing |
 | `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | [queue_view.blood](queue_view.blood) covers approvals, input, notices and offline alerts. Other subjects, presence and named time zones remain. |
@@ -66,13 +66,13 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `server/agents.rs` |  | Missing |
 | `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. Lane handlers remain. |
 | `server/files.rs` |  | Missing |
-| `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh and subject contributions remain. |
-| `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | TCP handshake and dispatch. Concurrent links remain. |
+| `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh. Subject contributions remain. |
+| `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Eight simultaneous links. |
 | `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | Machine list, pairing, settings, extensions and offline home commands. General forwarding remains. |
 | `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription and outbox delivery. Notices and relays remain. |
 | `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |
 | `server/screens.rs` |  | Missing |
-| `server/subscriptions.rs` | [subscriptions.blood](subscriptions.blood) | Shell and thread snapshots and replay. Independent live fanout and event decoration remain. |
+| `server/subscriptions.rs` | [subscriptions.blood](subscriptions.blood) | Shell and thread snapshots and replay. Live fanout. Event decoration remains. |
 | `server/terminals.rs` |  | Missing |
 | `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. Downstream notifications, MCP and thread policy remain. |
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |

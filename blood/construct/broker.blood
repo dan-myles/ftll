@@ -1,0 +1,95 @@
+namespace ftll.construct
+
+priv struct Session {
+    caller: Caller
+    name: str
+    satellite: bool
+    subscriptions: Vec<Subscription> = []
+    feed: Option<Feed> = .None
+    revision: u64 = 0
+    refresh: u64 = 0
+}
+
+priv struct Broker {
+    sessions: Map<u64, Session>
+    feeds: Feeds
+    revision: u64 = 1
+}
+
+priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    let .Some(session) = state.sessions.remove(slot) else { return }
+    if session.feed is .Some(f) {
+        state.feeds.disconnect(db, f.machine, f.log, f.cursor.generation, now_ms())?
+        state.revision += 1
+    }
+}
+
+priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: Listener, h: ftll.protocol.Hello, peer: Peer) -> Output needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Clock, std.sys.Random } {
+    if h.role == .Commander { return .Admit(.Some(ftll.protocol.Refusal { code: .Role, reason: "Expected a client or satellite" })) }
+    let caller = admit(db, h, peer, listener.local, now_ms()) catch {
+        Rejected { code, message } => return .Admit(.Some(ftll.protocol.Refusal { code: if code == "pending" { .Pending } else { .Auth }, reason: message.clone() }))
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Stop
+    }
+    state.sessions.insert(slot, Session { caller, name: h.name.clone(), satellite: h.role == .Satellite })
+    state.revision += 1
+    .Admit(.None)
+}
+
+priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: ftll.store.Db, listener: Listener) -> Output needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    if session.caller is .Device { id, .. } {
+        if db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(id.clone())])? == 0 { return .Stop }
+    }
+    let frames: Vec<ftll.link.Frame> = []
+    if input is .Frame(_) { state.revision += 1 }
+    if session.satellite {
+        satellite_step(mut session, mut state.feeds, input, db, listener.dir, mut frames)?
+        return .Frames(move frames)
+    }
+    let notices: Vec<str> = []
+    let before = session.subscriptions.len()
+    if input is .Frame(frame) {
+        match frame {
+            .Request(id, _, bytes) => frames.push(respond(db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices))
+            .Cancel(_) | .Ping(_) => ()
+            _ => return .Stop
+        }
+    }
+    let now = std.sys.Clock.now()
+    if session.revision != state.revision || now >= session.refresh {
+        for i in 0..std.num.min(before, session.subscriptions.len()) {
+            read_subscription(mut session.subscriptions[i], db, listener, session.caller, mut notices)?
+        }
+        session.revision = state.revision
+        session.refresh = now + 1000000000
+    }
+    for notice in notices { frames.push(.Notify(std.bytes.of_str(notice))) }
+    .Frames(move frames)
+}
+
+priv fn Broker.turn(mut state: Broker, slot: u64, input: Input, listener: Listener, db: ftll.store.Db) -> Output needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+    if input is .Left {
+        state.leave(slot, db)?
+        return .Frames([])
+    }
+    if input is .Hello(h, peer) { return state.join(slot, db, listener, h, peer) }
+    let .Some(session) = state.sessions.remove(slot) else { return .Stop }
+    let result = session.step(mut state, input, db, listener) catch { Rejected { .. } | ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => Output.Stop }
+    state.sessions.insert(slot, move session)
+    move result
+}
+
+priv fn broker(mail: std.sync.Channel<Turn>, listener: Listener, db: ftll.store.Db) needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } {
+    let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
+    let sweep: u64 = 0
+    loop {
+        let turn = mail.recv() catch { std.sync.ChannelClosed {} => return }
+        let Turn { slot, input, reply } = turn
+        defer std.sync.Sink.release(move reply)
+        let result = state.turn(slot, input, listener, db) catch { ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => Output.Stop }
+        let _ = reply.try_send(move result)
+        if std.sys.Clock.now() >= sweep {
+            let _ = outbox_expire(db, now_ms()) catch { ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => continue }
+            sweep = std.sys.Clock.now() + 30000000000
+        }
+    }
+}
