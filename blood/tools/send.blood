@@ -99,6 +99,7 @@ priv struct Launch {
     title: Option<str> = .None
     model: Option<str> = .None
     runtime_mode: Option<ftll.protocol.RuntimeMode> = .None
+    purpose: ftll.protocol.hub.project.Purpose = .Implementation
     worktree: bool = false
     base: Option<str> = .None
     brief: str
@@ -118,11 +119,19 @@ priv fn placement(db: ftll.store.Db, dir: str, project: str, wanted: Option<ftll
     needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     if db.optional("SELECT machine FROM tool_launches WHERE request=?1", [.Text(call.request.clone())])? is .Some(id) { return id.clone() }
     let values = ftll.construct.settings(db)?
+    let allowed: Option<Vec<ftll.protocol.MachineId>> = .None
+    if wanted.is_none() && call.agent is .Thread(parent) {
+        if db.optional("SELECT runs_on FROM captains c JOIN captain_sessions s ON s.captain=c.id WHERE s.thread=?1",[.Text(parent.id.value.clone())])? is .Some(raw) {
+            let runs = std.json.decode<ftll.protocol.captain.RunsOn>(raw) catch { _ => fail .Invalid }
+            if runs is .Machines { machines } { allowed = .Some(machines.clone()) }
+        }
+    }
     let online = Router.labels()?
     let best: Option<str> = .None
     let cost = std.u64.MAX
     for m in ftll.construct.machines(db)? {
         if wanted is .Some(id) && id != m.id { continue }
+        if allowed is .Some(ids) && !ids.contains(m.id) { continue }
         if !online.contains(m.id.value) { continue }
         let roles = ftll.protocol.fleet.roles(values, m.id)
         let load = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
@@ -157,12 +166,18 @@ priv fn launch(db: ftll.store.Db, dir: str, call: Call) -> Launched
         if input.runtime_mode.is_none() { input.runtime_mode = .Some(caller.runtime_mode) }
         if caller.login is .Some(login) { pin = login.pin.clone() }
         if pin.is_some() && input.model.is_some() && input.model != caller.model { fail refused("A child of a pinned thread must use its parent's model and login.") }
+        if pin.is_none() && input.model.is_none() {
+            if db.optional("SELECT settings FROM hubs WHERE enabled=1 AND project=?1 AND pm=?2",[.Text(caller.project.value.clone()),.Text(caller.id.value.clone())])? is .Some(raw) {
+                let settings = std.json.decode<ftll.protocol.hub.project.Settings>(raw) catch { _ => fail .Invalid }
+                input.model = settings.worker_model(input.purpose)
+            }
+        }
         if input.model.is_none() { input.model = caller.model.clone() }
     }
     let .Some(project) = input.project else { fail invalid("Name the `project` to launch in (the project tool's `list` has them).") }
     let depth = hop(db,dir,call.agent)?
     let machine = placement(db,dir,project.value,input.machine,call)?
-    let title: Option<str> = if input.title is .Some(s) && !s.trim().is_empty() { .Some(clip(s,120,"")) } else { .None }
+    let title: Option<str> = if input.title is .Some(s) && !s.trim().is_empty() { .Some(clip(s.trim(),120,"")) } else { .None }
     let workspace: ftll.protocol.WorkspaceChoice = if input.worktree { .NewWorktree { base: input.base.clone() } } else { .Local }
     let create = ftll.protocol.placement.Command.ThreadCreate { project: project.clone(), title, model: input.model.clone(), workspace, on_: .Machine { machine: ftll.protocol.MachineId { value: machine.clone() } } }
     if chief(db,call.agent)? { reserve_child(db,dir,call)? }

@@ -35,6 +35,11 @@ priv fn outside(db: ftll.store.Db, device: Option<str>) -> Agent needs { ftll.st
 }
 
 priv fn lookup(db: ftll.store.Db, dir: str, id: str) -> ftll.protocol.Thread needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(t) = find_thread(db,dir,id)? else { fail unknown(id) }
+    move t
+}
+
+priv fn find_thread(db: ftll.store.Db, dir: str, id: str) -> Option<ftll.protocol.Thread> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let holder = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(id.clone())])?
     let found: Option<ftll.protocol.Thread> = .None
     for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
@@ -48,8 +53,7 @@ priv fn lookup(db: ftll.store.Db, dir: str, id: str) -> ftll.protocol.Thread nee
         thread.machine = .Some(ftll.protocol.MachineId { value: row[1].text()? })
         found = .Some(move thread)
     }
-    let .Some(thread) = move found else { fail unknown(id) }
-    move thread
+    move found
 }
 
 priv fn unknown(id: str) -> ftll.construct.Rejected {

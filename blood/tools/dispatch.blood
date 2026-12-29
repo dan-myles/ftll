@@ -12,7 +12,11 @@ priv struct Call {
 priv fn arguments(text: str) -> std.json.Value fails { ftll.construct.Rejected } {
     if text.len() > ftll.protocol.MAX_ARGUMENTS { fail invalid("The arguments are too large.") }
     let value = std.json.Value.parse(if text == "null" { "{}" } else { text }) catch { _ => fail invalid("Invalid JSON.") }
-    if !value.is_object() { fail invalid("a tool's arguments are a JSON object") }
+    let .Object { keys,.. } = value else { fail invalid("a tool's arguments are a JSON object") }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys.get(i).clone()) { fail invalid("Duplicate argument.") }
+    }
     value
 }
 
@@ -68,6 +72,16 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
             let hubs = ftll.construct.hub_snapshot(db,dir,call.now)?
             return rendered(std.json.encode(ftll.swarm.fleet(db,dir,hubs,call.now)?))?
         }
+    }
+    if call.agent is .Outside { .. } && call.tool=="swarm" {
+        let change = action=="launch" || action=="cancel"
+        if change {
+            operate(call.agent)?
+            if receipt(db,call)? is .Some(saved) { return saved.clone() }
+        } else if action!="status" && action!="report" { fail refused("This action requires a swarm lead.") }
+        let result = ftll.swarm.outside_tool_at(db,dir,call.request,call.args.encode(),call.now)?
+        if change && result.error!=.Some(true) { return keep(db,call,result)? }
+        return result
     }
     if call.tool=="files" && action=="grep" { return grep(db,dir,call)? }
     if call.tool=="git" && (action=="status" || action=="pr") { return git_read(db,dir,call,action)? }

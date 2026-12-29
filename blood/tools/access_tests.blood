@@ -10,6 +10,9 @@ priv layer Inspect: Router {
     }
 
     fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
+        if machine=="m" && action is .Command(.Core(.ThreadRuntimeModeSet { thread,mode: .ApprovalRequired })) && thread.value=="created" {
+            return std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
         if machine=="host" && action is .Command(.Device(.Lease { lease,thread,ask })) {
             let held = ftll.protocol.fleet.Lease { id: lease.clone(),thread: thread.clone(),host: ftll.protocol.MachineId { value: "host" },platform: ask.platform,model: "phone",os: "ios",since: 1,expires: 900001 }
             return std.json.encode(ftll.protocol.fleet.Reply.Leased { lease: held })
@@ -23,6 +26,10 @@ priv layer Inspect: Router {
         fail refused("unexpected satellite request")
     }
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
+        if command is .Placement(.ThreadCreate { project,on_: .Machine { machine },.. }) && project.value=="p" && machine.value=="m" {
+            let child = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "created" },project: project.clone(),title: "task",backend: "test",status: .Running,created_at: 2,updated_at: 2 }
+            return std.json.encode(ftll.protocol.CoreReply.Thread { thread: child })
+        }
         if command is .Core(.ThreadRename { thread, title }) {
             return std.json.encode("$request ${thread.value} $title")
         }
@@ -173,6 +180,14 @@ test "link ownership precedes replay and command targets come from the typed act
         assert canvas_since(db,.Some(base),true,14)?.len()==1
         db.batch("DELETE FROM captain_sessions")?
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
+        let machine = ftll.protocol.machine.Machine { id: ftll.protocol.MachineId { value: "m" },name: "m",os: "test",arch: "test",software: "test",log: ftll.protocol.LogId { value: "log_a" },status: .Online,last_seen: 1 }
+        ftll.construct.record_machine(db,.Registered { machine },10)?
+        let launched = invoke(db,dir,"m","launch-test",r#"{"action":"launch","brief":"hello"}"#)?
+        assert launched.text.contains("launch-test/brief/created")
+        assert db.integer("SELECT count(*) FROM tool_children WHERE parent='t' AND thread='created' AND machine='m' AND project='p'",[])?==1
+        assert invoke(db,dir,"m","move",r#"{"action":"move","thread":"sibling","machine":"other"}"#)?.text.contains("only change")
+        let batch = ftll.construct.Work.Command { request: "batch",device: .Some("d"),json: r#"{"kind":"command","command":"tool.call","tool":"swarm","arguments":{"action":"launch","project":"p"}}"# }
+        assert handle(db,dir,batch,10)?.contains("operate")
         let sent = invoke(db,dir,"m","send",r#"{"action":"send","thread":"child","text":"hello","machine":"other"}"#)?
         assert sent.error.is_none() && sent.text.contains("send/send/child")
         let offline = Call { agent: .Thread(lookup(db,dir,"t")?),request: "delayed",tool: "thread",args: .Null,now: 10 }

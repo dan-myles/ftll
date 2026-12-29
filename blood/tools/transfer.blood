@@ -1,0 +1,48 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct MoveInput {
+    machine: Option<ftll.protocol.MachineId> = .None
+    interrupt: bool = false
+}
+
+@derive(std.Json)
+priv struct Moved {
+    thread: ftll.protocol.ThreadId
+    @std.Json(rename: "from") from_: ftll.protocol.MachineId
+    to: ftll.protocol.MachineId
+    status: str
+    session: Option<str>
+    note: Option<str>
+    error: Option<str>
+}
+
+priv fn relocate(db: ftll.store.Db,dir: str,call: Call,target: ftll.protocol.Thread) -> ftll.protocol.ToolResult
+    needs { Router,ftll.store.Sqlite,std.sys.Clock,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let args = std.json.decode<MoveInput>(call.args.encode()) catch { _ => fail invalid("Invalid move arguments.") }
+    let .Some(to) = args.machine else { fail invalid("Name the `machine` to move it to (see the machine tool).") }
+    let command = ftll.protocol.TransferCommand.Move { thread: target.id.clone(),to: to.clone(),interrupt: args.interrupt }
+    let online: Vec<str> = []
+    let labels = Router.labels()?
+    for machine in [machine_of(target)?,to.value.clone()] { if labels.contains(machine) { online.push(machine.clone()) } }
+    let current = ftll.construct.begin_transfer(db,dir,"${call.request}/move",command,online,call.now)?
+    let end = std.sys.Clock.now()+300000000000
+    while !current.step.is_over() && std.sys.Clock.now()<end {
+        std.sys.Clock.sleep(std.time.millis(250))
+        let .Some(raw) = db.optional("SELECT json FROM transfer_moves WHERE thread=?1 AND id=?2",[.Text(target.id.value.clone()),.Text(current.id.clone())])? else { break }
+        current = std.json.decode<ftll.protocol.TransferMove>(raw) catch { _ => fail .Invalid }
+    }
+    let status = match current.step {
+        .Done => "moved"
+        .Failed => "failed; it stays where it was"
+        _ => "still moving; `read` it or call `list` to see where it is"
+    }
+    let session: Option<str> = match current.carried {
+        .Some(.Session) => .Some("its agent's session came along whole")
+        .Some(.Brief) => .Some("its agent there starts fresh with a brief of the conversation")
+        .None => .None
+    }
+    let result = Moved { thread: current.thread.clone(),from_: current.from_.clone(),to: current.to.clone(),status,session,note: current.note.clone(),error: current.error.clone() }
+    if current.step==.Failed { return ftll.protocol.ToolResult.error(std.json.encode(result)) }
+    keep(db,call,ftll.protocol.ToolResult.json(result))?
+}

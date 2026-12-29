@@ -198,15 +198,10 @@ priv fn wait(db: ftll.store.Db, dir: str, call: Call, id: str) -> ftll.protocol.
     let delegated = db.integer("SELECT count(*) FROM tool_children WHERE thread=?1 AND parent=?2 AND request=?3",[.Text(id.clone()),.Text(key.clone()),.Text(call.request.clone())])?==1
     let mirror_deadline = std.num.min(end,std.sys.Clock.now()+5000000000)
     loop {
-        let t = lookup(db,dir,id) catch {
-            ftll.construct.Rejected { code,message } => {
-                if delegated && message==unknown(id).message && std.sys.Clock.now()<mirror_deadline {
-                    std.sys.Clock.sleep(std.time.millis(100))
-                    continue
-                }
-                fail ftll.construct.Rejected { code: code.clone(),message: message.clone() }
-            }
-            _ => ?
+        let .Some(t) = find_thread(db,dir,id)? else {
+            if !delegated || std.sys.Clock.now()>=mirror_deadline { fail unknown(id) }
+            std.sys.Clock.sleep(std.time.millis(100))
+            continue
         }
         reach(db,call.agent,t,false)?
         let s = {
@@ -276,6 +271,7 @@ priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> f
     }
     let t = lookup(db,dir,id)?
     reach(db,call.agent,t,true)?
+    if action == "move" { return relocate(db,dir,call,t)? }
     if action == "interrupt" {
         let mirror = store_of(db,dir,t)?
         defer ftll.store.close(move mirror)
