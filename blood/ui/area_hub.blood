@@ -45,6 +45,7 @@ pub enum HubMsg {
     Retry
     Start(ftll.protocol.ProjectId)
     Initialize(ftll.protocol.ProjectId)
+    ToggleActivityFilter
     Activity(u64, u64)
     ToggleThreads(u64)
     Choose
@@ -54,6 +55,7 @@ pub enum HubMsg {
     Goal(str)
     SaveGoal
     Messages(bool)
+    CancelStop
     Stop(bool)
     SelectTicket(Option<u64>)
     Ticket(u64)
@@ -132,6 +134,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .ToggleThreads(group) => {
             if !app.hub.groups.open.remove(group) { let _ = app.hub.groups.open.insert(group) }
         }
+        .ToggleActivityFilter => app.hub.activity.filter_open = !app.hub.activity.filter_open
         .Activity(filter, offset) => { app.hub.activity.dirty = app.hub.activity.dirty || filter != app.hub.activity.filter; app.hub.activity.filter = filter; app.hub.activity.offset = offset }
         .Choose => app.hub.choosing = !app.hub.choosing
         .Project(project) | .ProjectMemory(project, _) => {
@@ -165,6 +168,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             let _ = area_request(mut app, .Hub, .Hub(move cmd))
             app.hub.manage = false
         }
+        .CancelStop => app.hub.confirm_stop = false
         .Stop(confirm) => {
             if confirm && app.hub.confirm_stop {
                 let cmd = ftll.protocol.hub.Command.Disable { project: app.hub.project.clone() }
@@ -196,6 +200,8 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 app.hub.project = move project
                 app.hub.activity.dirty = true
                 app.hub.activity.lanes_dirty = true
+                app.hub.confirm_stop = false
+                app.hub.activity.filter_open = false
                 app.hub.activity.filter = 0
                 return
             }
@@ -214,12 +220,14 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 }
             }
             app.hub.manage = false
+            app.hub.confirm_stop = false
             app.hub.choosing = false
             app.hub.ticket = .None
             app.hub.activity.offset = 0
             app.hub.groups = HubThreads {}
             app.hub.activity.lanes_dirty = true
             app.hub.activity.dirty = true
+            app.hub.activity.filter_open = false
             app.hub.activity.filter = 0
             if app.hub.project.value.is_empty() || route.path == "home" {
                 app.hub.project = app.project_id.clone()
@@ -518,6 +526,7 @@ priv fn hub_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
     app.hub.width = std.num.max(width, 128.0)
+    if app.hub.ticket is .Some(id) && decision_index(app.files.inbox, id).is_none() { app.hub.ticket = .None; return true }
     if app.hub.groups.dirty && app.nav.page is .Some(page) && page.area == .Hub && page.path == "threads" {
         app.hub.groups.dirty = false
         app.hub.groups.rows = project_threads(app.side.list, app.hub.snapshot, app.hub.project)
@@ -570,7 +579,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
-        let title = if home { t.word("Home") } else { app.hub.name.clone() }
+        let title = if home { t.word("Home") } else if t.language == .Spanish { "Enjambre de ${app.hub.name}" } else { "${app.hub.name} swarm" }
         ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
         if !home && app.side.list.project_index.lookup(app.hub.project) is .Some(p) {
             v.on_click(.Side(.Show(.EditProject(p))))
@@ -591,7 +600,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         }
         v.spacer("space", .Fill, .Hug)
         if !home {
-            ftll.design.button(mut v, t, "swarm", t.word("Open swarm"), .Navigate(Route { area: .Construct, path: "swarms/project/${app.hub.project.value}" }))
+            ftll.design.button(mut v, t, "swarm", t.word("Open swarm"), .Navigate(Route { area: .Construct, path: "swarms/project/${app.hub.project.value}" }), ftll.design.Button { tone: .Quiet, reveal_on_hover: true })
         }
     }
     ftll.design.rule(mut v, t, "bar-rule")
@@ -617,7 +626,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         let current: u64 = if route.path == "dreams" { 2 } else { 0 }
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
         let per_row: u64 = if app.hub.width >= 585.0 { 7 } else if app.hub.width >= 430.0 { 5 } else { 3 }
-        v.col("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
+        v.col("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X6, ftll.design.SPACE_X1) }) { mut v =>
             for row in 0..((paths.len() + per_row - 1) / per_row) {
                 let start = row * per_row
                 let end = std.num.min(start + per_row, paths.len())
@@ -679,10 +688,16 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
         let inset = ui.Insets.all(pad)
         let overview = route.path == "overview" && !app.hub.manage
+        let compact = route.path == "dreams" || route.path == "board" || route.path == "automations"
         let reading = route.path == "artifacts" && !app.hub.reader.slug.is_empty()
         if overview || reading { inset.top = ftll.design.SPACE_X3 }
+        if route.path == "history" || route.path == "board" || route.path == "dreams" { inset.top = ftll.design.SPACE_X6 }
+        if route.path == "board" || route.path == "dreams" {
+            if app.hub.width >= 600.0 { inset.left = ftll.design.SPACE_X10; inset.right = ftll.design.SPACE_X10 }
+        }
+        if overview && app.hub.ticket.is_some() { inset.top = ftll.design.SPACE_X6 }
         if reading && app.hub.width >= 600.0 { inset.left = ftll.design.SPACE_X6; inset.right = ftll.design.SPACE_X6 }
-        v.col("content", ui.Box { gap: if reading { ftll.design.SPACE_X4 } else if overview { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
+        v.col("content", ui.Box { gap: if reading || compact { ftll.design.SPACE_X4 } else if overview || route.path == "history" { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem.text(t), ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem.text(t), ftll.design.TEXT_UI, t.failure) }
             match route.path {
@@ -734,9 +749,9 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                 }
             }
             hub_alert(mut v, t, hub)
-            project_batch_cards(app, mut v, hub.project)
+            if app.hub.ticket.is_none() { project_batch_cards(app, mut v, hub.project) }
             for ticket in app.files.inbox.rows {
-                if !project_ticket(app, ticket) { continue }
+                if !project_ticket(app, ticket) || (app.hub.ticket.is_some() && app.hub.ticket != .Some(ticket.revision)) { continue }
                 ftll.design.rule(mut v, t, "line")
                 v.row("request", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
                     v.col("details", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
@@ -744,14 +759,25 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                         if !ticket.detail.is_empty() { ftll.design.paragraph(mut v, t, "context", ticket.detail, t.ink2) }
                     }
                     if wide {
-                        ftll.design.button(mut v, t, "answer", t.word("Answer"), .Hub(.Ticket(ticket.revision)))
+                        if app.hub.ticket.is_none() { ftll.design.button(mut v, t, "answer", t.word("Answer"), .Hub(.SelectTicket(.Some(ticket.revision)))) }
                         ftll.design.button(mut v, t, "inbox", t.word("Open Inbox"), .Navigate(Route { area: .Hub, path: "inbox" }))
                     }
                 }
-                if !wide { ftll.design.button(mut v, t, "answer", t.word("Review request"), .Hub(.Ticket(ticket.revision))) }
+                if !wide && app.hub.ticket.is_none() { ftll.design.button(mut v, t, "answer", t.word("Review request"), .Hub(.SelectTicket(.Some(ticket.revision)))) }
                 ftll.design.rule(mut v, t, "end-request")
                 break
             }
+        }
+        if app.hub.ticket is .Some(id) && decision_index(app.files.inbox, id) is .Some(index) && project_ticket(app, app.files.inbox.rows[index]) {
+            let ticket = app.files.inbox.rows[index]
+            v.key(.Escape, ui.Mods {}, .Hub(.SelectTicket(.None)))
+            if ticket.ask is .Questions && ticket.card.is_none() && !ticket.review.candidate && ticket.secret.is_none() && ticket.patch.is_none() && ticket.item.is_none() {
+                request_controls(app, mut v, ticket, true, true)
+            } else {
+                ftll.design.button(mut v, t, "back", t.word("Overview"), .Hub(.SelectTicket(.None)))
+                ticket_view(app, mut v, ticket, true)
+            }
+            return
         }
         if !hub.workers.is_empty() { activity_chart(app, mut v, hub, wide) }
         if !wide || hub.workers.is_empty() {

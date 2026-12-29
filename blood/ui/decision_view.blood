@@ -35,7 +35,7 @@ priv fn decision_visible(app: App) -> bool {
     t.decision_height > 0 && t.scroll <= end && t.scroll + ui.engine.height_units(t.height) >= end + t.decision_height
 }
 
-priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
+priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool, hub: bool = false) {
     let t = app.theme
     let id = row.revision
     let keys = !app.preferences.connection.card && app.side.menu == .None && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
@@ -145,7 +145,15 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
             }
         }
     }
-    if inbox { decision_actions(mut v, t, row, inbox, keys) }
+    if hub {
+        let ready = decision_answers(row).is_some()
+        ftll.design.rule(mut v, t, "end-options")
+        v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "later", t.word("Later"), .Hub(.SelectTicket(.None)), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "send", t.word("Send answer"), respond(true, id, .Submit), ftll.design.Button { tone: .Primary, look: if ready { .Rest } else { .Disabled } })
+            if ready && keys && row.highlight.is_none() { v.key(.Enter, ui.Mods {}, respond(true, id, .Submit)) }
+        }
+    } else if inbox { decision_actions(mut v, t, row, inbox, keys) }
 }
 
 priv fn decision_actions(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inbox: bool, keys: bool) {

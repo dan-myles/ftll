@@ -180,52 +180,64 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.button(mut v, t, "done", t.word("Done"), .Hub(.Rule(.Dismiss)))
         return
     }
-    v.row("head", ui.Box { align: .Center }) { mut v =>
-        ftll.design.heading(mut v, t, "heading", t.word("Automations"), app.hub.name)
-        ftll.design.button(mut v, t, "create", if rules.creating { t.word("Cancel") } else { t.word("New automation") }, .Hub(.Rule(.Create)))
+    let count: u64 = 0
+    for rule in rules.entries { if rule.project == app.hub.project { count += 1 } }
+    v.row("head", ui.Box { align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "heading", t.count(count, "automation", "automations"), ftll.design.TEXT_TITLE, t.ink)
+            ftll.design.paragraph(mut v, t, "summary", if t.language == .Spanish { "El constructo ejecuta las automatizaciones de tu proyecto incluso con la aplicación cerrada." } else { "Schedules, webhooks and finished threads that start work on your machines. The Construct keeps the time, so they fire while this app is closed." }, t.ink2, ftll.design.TEXT_UI)
+        }
+        ftll.design.button(mut v, t, "create", if rules.creating { t.word("Close") } else { t.word("New automation") }, .Hub(.Rule(.Create)), ftll.design.Button { tone: if rules.creating { .Quiet } else { .Primary } })
     }
     if rules.creating {
-        ftll.design.field(mut v, t, "name", t.word("Automation name"), rules.name, |move s| .Hub(.Rule(.Name(move s))))
-        v.key(.Escape, ui.Mods {}, .Hub(.Rule(.Create)))
-        if rules.editing is .Some(old) {
-            ftll.design.paragraph(mut v, t, "details", old.words, t.ink2)
-        }
-        ftll.design.segmented(mut v, t, "target", [t.word("Wake"), t.word("Start"), t.word("Batch"), t.word("Continue")], rules.form.target, 300.0) { i => .Hub(.Rule(.Target(i))) }
-        if rules.form.target == 2 {
-            if rules.trigger == 5 {
-                ftll.design.segmented(mut v, t, "source", [t.word("Fixed items"), t.word("Webhook data")], if rules.form.payload { 1 } else { 0 }, 260.0, |i| .Hub(.Rule(.Payload(i == 1))))
+        let style = v.style(ui.Style { border: .Some(t.line), border_w: 1.0 })
+        v.col("form", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5), style }) { mut v =>
+            ftll.design.heading(mut v, t, "editor", if rules.editing.is_some() { t.word("Edit automation") } else { t.word("New automation") }, app.hub.name)
+            ftll.design.label(mut v, t, "name-label", t.word("Name"), ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.field(mut v, t, "name", t.word("Automation name"), rules.name, |move s| .Hub(.Rule(.Name(move s))))
+            v.key(.Escape, ui.Mods {}, .Hub(.Rule(.Create)))
+            if rules.editing is .Some(old) {
+                ftll.design.paragraph(mut v, t, "details", old.words, t.ink2)
             }
-            if rules.trigger == 5 && rules.form.payload {
-                ftll.design.field(mut v, t, "pointer", t.word("JSON pointer to items"), rules.form.pointer, |move s| .Hub(.Rule(.Pointer(move s))))
-                ftll.design.label(mut v, t, "root", t.word("Leave empty to use the whole request body."), ftll.design.TEXT_UI, t.ink2)
-            } else {
-                rule_item_view(mut v, t, rules.form)
+            ftll.design.label(mut v, t, "when", if t.language == .Spanish { "Cuándo" } else { "When" }, ftll.design.TEXT_UI_STRONG, t.ink)
+            let triggers = [t.word("Task"), t.word("Issue"), "PR", t.word("Thread"), t.word("Schedule"), "Webhook"]
+            let columns: u64 = if app.hub.width < 600.0 { 3 } else { 6 }
+            v.col("triggers", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                for row in 0..(6 / columns) {
+                    let first = row * columns
+                    let selected = if rules.trigger >= first { rules.trigger - first } else { 6 }
+                    ftll.design.segmented(mut v, t, "trigger-$row", triggers[first..first+columns], selected, 78.0 * columns.to_f32()) { i => .Hub(.Rule(.Trigger(first + i))) }
+                }
             }
-        }
-        if rules.form.target == 3 {
-            ftll.design.field(mut v, t, "thread", t.word("Thread ID"), rules.form.thread, |move s| .Hub(.Rule(.Thread(move s))))
-        }
-        let triggers = [t.word("Task"), t.word("Issue"), "PR", t.word("Thread"), t.word("Schedule"), "Webhook"]
-        let columns: u64 = if app.hub.width < 545.0 { 3 } else { 6 }
-        v.col("triggers", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-            for row in 0..(6 / columns) {
-                let first = row * columns
-                let selected = if rules.trigger >= first { rules.trigger - first } else { 6 }
-                ftll.design.segmented(mut v, t, "trigger-$row", triggers[first..first+columns], selected, 78.0 * columns.to_f32()) { i => .Hub(.Rule(.Trigger(first + i))) }
+            if rules.trigger == 4 { rule_schedule_view(app, mut v) }
+            else if rules.trigger == 5 && rules.editing is .Some(old) && old.trigger is .Webhook {
+                ftll.design.label(mut v, t, "hook", t.word("The current webhook secret will still work."), ftll.design.TEXT_UI, t.ink2)
             }
+            else if rules.trigger == 5 { ftll.design.paragraph(mut v, t, "hook", t.word("The Construct creates a secret when you save. Copy it on the next page."), t.ink2) }
+            else {
+                let events = [t.word("When a task changes"), t.word("When an issue is filed"), t.word("When a pull request changes"), t.word("When a thread finishes")]
+                ftll.design.label(mut v, t, "event", events[rules.trigger], ftll.design.TEXT_UI, t.ink2)
+                rule_filter(mut v, t, rules)
+            }
+            ftll.design.label(mut v, t, "then", if t.language == .Spanish { "Entonces" } else { "Then" }, ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.segmented(mut v, t, "target", [t.word("Wake"), t.word("Start"), t.word("Batch"), t.word("Continue")], rules.form.target, 300.0) { i => .Hub(.Rule(.Target(i))) }
+            if rules.form.target == 2 {
+                if rules.trigger == 5 {
+                    ftll.design.segmented(mut v, t, "source", [t.word("Fixed items"), t.word("Webhook data")], if rules.form.payload { 1 } else { 0 }, 260.0, |i| .Hub(.Rule(.Payload(i == 1))))
+                }
+                if rules.trigger == 5 && rules.form.payload {
+                    ftll.design.field(mut v, t, "pointer", t.word("JSON pointer to items"), rules.form.pointer, |move s| .Hub(.Rule(.Pointer(move s))))
+                    ftll.design.label(mut v, t, "root", t.word("Leave empty to use the whole request body."), ftll.design.TEXT_UI, t.ink2)
+                } else {
+                    rule_item_view(mut v, t, rules.form)
+                }
+            }
+            if rules.form.target == 3 {
+                ftll.design.field(mut v, t, "thread", t.word("Thread ID"), rules.form.thread, |move s| .Hub(.Rule(.Thread(move s))))
+            }
+            ftll.design.field(mut v, t, "message", t.word("Instructions"), rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
+            ftll.design.button(mut v, t, "save", if rules.editing.is_some() { t.word("Save changes") } else { t.word("Create automation") }, .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
         }
-        if rules.trigger == 4 { rule_schedule_view(app, mut v) }
-        else if rules.trigger == 5 && rules.editing is .Some(old) && old.trigger is .Webhook {
-            ftll.design.label(mut v, t, "hook", t.word("The current webhook secret will still work."), ftll.design.TEXT_UI, t.ink2)
-        }
-        else if rules.trigger == 5 { ftll.design.paragraph(mut v, t, "hook", t.word("The Construct creates a secret when you save. Copy it on the next page."), t.ink2) }
-        else {
-            let events = [t.word("When a task changes"), t.word("When an issue is filed"), t.word("When a pull request changes"), t.word("When a thread finishes")]
-            ftll.design.label(mut v, t, "event", events[rules.trigger], ftll.design.TEXT_UI, t.ink2)
-            rule_filter(mut v, t, rules)
-        }
-        ftll.design.field(mut v, t, "message", t.word("Instructions"), rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
-        ftll.design.button(mut v, t, "save", if rules.editing.is_some() { t.word("Save changes") } else { t.word("Create automation") }, .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
         return
     }
     for rule in rules.entries {
@@ -371,7 +383,7 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let form = app.hub.rules.form
     v.col("schedule", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.segmented(mut v, t, "type", [t.word("Interval"), t.word("Weekly"), t.word("Once")], form.schedule, 285.0) { i => .Hub(.Rule(.Schedule(i))) }
+        ftll.design.segmented(mut v, t, "type", [t.word("Every"), t.word("At a time"), t.word("Once")], form.schedule, 285.0) { i => .Hub(.Rule(.Schedule(i))) }
         if form.schedule == 0 {
             ftll.design.label(mut v, t, "minutes", t.word("Repeat every (minutes)"), ftll.design.TEXT_UI, t.ink)
             ftll.design.field(mut v, t, "every", t.word("Minutes"), form.minutes, |move s| .Hub(.Rule(.Minutes(move s))))
@@ -379,7 +391,12 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
             if form.schedule == 2 {
                 ftll.design.field(mut v, t, "date", t.word("YYYY-MM-DD"), form.date, |move s| .Hub(.Rule(.Date(move s))))
             } else {
-                v.row("days", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                v.row("days", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+                    if app.hub.width >= 580.0 {
+                        v.col("clock", ui.Box { w: .Fixed(84.0) }) { mut v =>
+                            ftll.design.field(mut v, t, "time", "HH:MM", form.time, |move s| .Hub(.Rule(.Time(move s))))
+                        }
+                    }
                     for day in ftll.protocol.automation.Weekday.all() {
                         let selected = form.weekdays.contains(day)
                         ftll.design.chip(mut v, t, day.short(), t.word(day.short()), if selected { .Focus } else { .Rest }, if selected { ftll.design.GLYPH_CHECK } else { "" })
@@ -389,14 +406,25 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
                 }
                 if form.weekdays.is_empty() { ftll.design.label(mut v, t, "daily", t.word("Every day"), ftll.design.TEXT_UI, t.ink2) }
             }
-            ftll.design.field(mut v, t, "time", "HH:MM", form.time, |move s| .Hub(.Rule(.Time(move s))))
-            ftll.design.field(mut v, t, "zone", t.word("Time zone"), form.zone, |move s| .Hub(.Rule(.Zone(move s))))
+            if form.schedule == 2 || app.hub.width < 580.0 {
+                ftll.design.field(mut v, t, "time", "HH:MM", form.time, |move s| .Hub(.Rule(.Time(move s))))
+            }
+            v.col("timezone", ui.Box { w: .Fixed(std.num.min(240.0, std.num.max(120.0, app.hub.width-96.0))) }) { mut v =>
+                ftll.design.field(mut v, t, "zone", t.word("Time zone"), form.zone, |move s| .Hub(.Rule(.Zone(move s))))
+            }
         }
-        ftll.design.button(mut v, t, "preview", t.word("Preview schedule"), .Hub(.Rule(.Preview)))
         if app.hub.rules.preview is .Some(preview) {
-            ftll.design.paragraph(mut v, t, "words", preview.words, t.ink)
-            for i in 0..preview.next.len() { ftll.design.label(mut v, t, "run-$i", preview.next[i], ftll.design.TEXT_UI, t.ink2) }
-        }
+            v.col("preview", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "when", if t.language == .Spanish { "Cuándo se ejecuta" } else { "When it fires" }, ftll.design.TEXT_CAPTION, t.ink2)
+                ftll.design.paragraph(mut v, t, "words", preview.words, t.ink, ftll.design.TEXT_UI_STRONG)
+                for i in 0..preview.next.len() {
+                    v.row("run-$i", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                        ftll.design.label(mut v, t, "label", if i == 0 { t.word("Next") } else { t.word("Then") }, ftll.design.TEXT_CAPTION, t.ink2)
+                        ftll.design.label(mut v, t, "date", preview.next[i], ftll.design.TEXT_UI, t.ink)
+                    }
+                }
+            }
+        } else { ftll.design.button(mut v, t, "preview", t.word("Preview schedule"), .Hub(.Rule(.Preview))) }
     }
 }
 

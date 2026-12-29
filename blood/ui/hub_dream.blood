@@ -153,7 +153,7 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
     v.col("dream-${run.id}", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
         if run.state.live() {
             if t.texture != .Off {
-                let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+                let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X10 }
                 let width = app.hub.width - pad * 2.0
                 v.row("art", ui.Box { h: .Fixed(width * ftll.design.DREAM_BAND / 768.0) }) { mut v =>
                     if app.hub.dream.band is .Some(art) { ftll.design.artwork(mut v, "band", art, width) }
@@ -169,14 +169,26 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
             }
         } else {
             let state = if run.state == .Partial && run.ended is .Some(at) && at >= run.cap_at { t.word("Time limit reached") } else { run.state.name() }
-            ftll.design.row(mut v, t, "state", if t.language == .Spanish { "Sueño #${run.id}" } else { "Dream #${run.id}" }, ftll.design.Row {
-                detail: if t.language == .Spanish { "${run.trigger.name()} · $state · Entradas: ${run.inputs}" } else { "${run.trigger.name()} · $state · ${run.inputs} inputs" }, meta: hub_age(app.now_ms, run.started)
-            })
-            v.on_click(.Hub(.Dream(.Toggle(run.id))))
-            v.describe_click_label(if expanded { if t.language == .Spanish { "Contraer sueño ${run.id}" } else { "Collapse dream ${run.id}" } } else { if t.language == .Spanish { "Revisar sueño ${run.id}" } else { "Review dream ${run.id}" } })
+            ftll.design.rule(mut v, t, "divider")
+            v.row("state", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    let date = if expanded { state.clone() } else { "${hub_age(app.now_ms, run.started)} · $state" }
+                    ftll.design.label(mut v, t, "title", date, ftll.design.TEXT_HOME_SECTION, t.ink)
+                    if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2, ftll.design.TEXT_UI) }
+                    else if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink2, ftll.design.TEXT_UI) }
+                    else { ftll.design.label(mut v, t, "detail", "${run.trigger.name()} · ${run.inputs}", ftll.design.TEXT_UI, t.ink2) }
+                }
+                v.on_click(.Hub(.Dream(.Toggle(run.id))))
+                v.describe_click_label(if expanded { t.word("Close") } else { t.word("Review") })
+                if expanded && (run.state == .Finished || run.state == .Partial) && !run.revised().is_empty() {
+                    ftll.design.button(mut v, t, "revert", if app.hub.dream.confirm { t.word("Confirm revert") } else { t.word("Revert") }, .Hub(.Dream(.Restore(run.id))))
+                } else {
+                    ftll.design.button(mut v, t, "review", if expanded { t.word("Close") } else { t.word("Review") }, .Hub(.Dream(.Toggle(run.id))))
+                }
+            }
         }
-        if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink) }
-        if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2) }
+        if (run.state.live() || (expanded && run.message.is_some())) && run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink) }
+        if run.state.live() && run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2) }
         if expanded || run.state.live() {
             if run.model is .Some(model) { ftll.design.label(mut v, t, "model", model, ftll.design.TEXT_UI, t.ink2) }
             dream_steps(app, mut v, run)
@@ -189,9 +201,6 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
                 v.on_click(.Navigate(Route { area: .Hub, path: "memory" }))
             }
             if run.thread is .Some(id) { ftll.design.button(mut v, t, "open", t.word("Open thread"), .WatchThread(id.clone())) }
-            if (run.state == .Finished || run.state == .Partial) && !run.revised().is_empty() {
-                ftll.design.button(mut v, t, "revert", if app.hub.dream.confirm { t.word("Confirm revert") } else { t.word("Revert changes") }, .Hub(.Dream(.Restore(run.id))))
-            }
         }
     }
 }
@@ -201,14 +210,11 @@ priv fn dream_view(app: App, mut v: ui.View<Msg>, dreams: ftll.protocol.hub.drea
     memory_tabs(app, mut v, 4)
     let review = app.hub.dream
     if !review.editing { for run in dreams.runs { if run.state.live() { dream_run(app, mut v, run) } } }
-    v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.heading(mut v, t, "heading", t.word("Recent runs"), if t.language == .Spanish { "En espera: ${dreams.waiting}" } else { "${dreams.waiting} waiting" })
-        ftll.design.button(mut v, t, "settings", if review.editing { t.word("Cancel") } else { t.word("Settings") }, .Hub(.Dream(.Edit)))
-        if !review.editing {
-            if dreams.live().is_none() { ftll.design.button(mut v, t, "start", t.word("Start dream"), .Hub(.Dream(.Start))) }
-        }
+    if review.editing {
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Hub(.Dream(.Edit)))
+        dream_settings(app, mut v)
+        return
     }
-    if review.editing { dream_settings(app, mut v); return }
     for run in dreams.runs { if !run.state.live() { dream_run(app, mut v, run) } }
     for run in review.older {
         let duplicate = for live in dreams.runs { if live.id == run.id { break true } } else { false }
@@ -216,5 +222,9 @@ priv fn dream_view(app: App, mut v: ui.View<Msg>, dreams: ftll.protocol.hub.drea
     }
     if dreams.runs.len() >= ftll.protocol.hub.dream.SHOWN && review.older.is_empty() {
         ftll.design.button(mut v, t, "list", t.word("Load earlier dreams"), .Hub(.Dream(.More)))
+    }
+    v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.heading(mut v, t, "heading", t.word("Settings"), if t.language == .Spanish { "En espera: ${dreams.waiting}" } else { "${dreams.waiting} waiting" })
+        ftll.design.button(mut v, t, "settings", t.word("Edit"), .Hub(.Dream(.Edit)))
     }
 }

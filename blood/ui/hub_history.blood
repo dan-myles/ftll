@@ -30,13 +30,29 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     activity_list(app, mut v, hub)
 }
 
-priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, wide: bool = false) {
+priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, wide: bool = false, split: bool = false) {
     let t = app.theme
     let stop = std.num.min(hub.workers.len(), if wide { 8u64 } else { 5u64 })
     v.col("workers", ui.Box {}) { mut v =>
-        if wide { ftll.design.label(mut v, t, "heading", t.word("Agents"), ftll.design.BRAND_SECTION, t.ink) }
+        if split {
+            v.row("agents", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
+                ftll.design.icon(mut v, "icon", ftll.design.GLYPH_BOT, t.ink2)
+                ftll.design.label(mut v, t, "heading", t.word("Agents"), ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "count", "${hub.workers.len()}", ftll.design.TEXT_CAPTION, t.ink2)
+            }
+        } else if wide { ftll.design.label(mut v, t, "heading", t.word("Agents"), ftll.design.BRAND_SECTION, t.ink) }
         else { ftll.design.heading(mut v, t, "heading", t.word("Agents"), "${hub.workers.len()}") }
-        for i in 0..stop {
+        // Stable order within each status, bounded by the number of visible rows.
+        let order: Vec<u64> = []
+        for rank in 0..3 {
+            for i in 0..hub.workers.len() {
+                if order.len() == stop { break }
+                let status = hub_status(hub.workers[i].status)
+                let priority: u64 = if status == .Waiting { 0 } else if status == .Running { 1 } else { 2 }
+                if priority == rank { order.push(i) }
+            }
+        }
+        for i in order {
             let worker = hub.workers[i]
             let machine = if worker.machine is .Some(id) { id.value.clone() } else { "" }
             ftll.design.rule(mut v, t, "line-$i")
@@ -55,19 +71,21 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
                 if !machine.is_empty() { facts.push(machine.clone()) }
                 if started > 0 { facts.push(if t.language == .Spanish { "Inicio ${turn_time(started, app.zone_seconds)}" } else { "Started ${turn_time(started, app.zone_seconds)}" }) }
                 let status = hub_status(worker.status)
-                if worker.status == .Idle && app.hub.activity.threads.lookup(worker.thread) is .Some(recent) &&
+                if !split && worker.status == .Idle && app.hub.activity.threads.lookup(worker.thread) is .Some(recent) &&
                    !recent.runs.is_empty() && recent.runs[recent.runs.len()-1].status == .Completed { status = .Done }
                 let word = match status {
                     .Running => t.word("Running"), .Done => t.word("Finished"), .Waiting => t.word("Answer"), .Failed => t.word("Failed")
                     _ => if worker.status == .Interrupted { t.word("Stopped") } else { t.word("Idle") }
                 }
-                v.row(worker.thread.value, ui.Box { h: .Fixed(ftll.design.SIZE_SWARM_AGENT), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                v.row(worker.thread.value, ui.Box { min_h: ftll.design.SIZE_SWARM_AGENT, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     v.col("agent", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
-                        ftll.design.label(mut v, t, "title", worker.title, ftll.design.TEXT_READ_STRONG, t.ink)
-                        ftll.design.label(mut v, t, "detail", std.text.join(facts, " · "), ftll.design.TEXT_CAPTION, t.ink2)
+                        let title = t.font(ftll.design.TEXT_READ_STRONG)
+                        let caption = t.font(ftll.design.TEXT_UI)
+                        v.text_box("title", worker.title, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
+                        v.text_box("detail", std.text.join(facts, " · "), .Fill, .Fixed(caption.line_height), v.style(ui.Style { font: caption, color: .Some(t.ink2) }))
                     }
                     ftll.design.mark(mut v, t, "status", status)
-                    ftll.design.label(mut v, t, "word", word, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "word", word, ftll.design.TEXT_UI, if status == .Waiting { t.signal } else if status == .Running { t.palette.live } else { t.ink2 })
                 }
             } else {
                 ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)), detail: machine })

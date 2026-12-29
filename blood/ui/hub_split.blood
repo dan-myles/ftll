@@ -7,51 +7,77 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
         ftll.design.label(mut v, t, "title", t.word("Overview"), ftll.design.TEXT_UI_STRONG, t.ink)
         v.spacer("fill", .Fill, .Hug)
-        ftll.design.button(mut v, t, "open", t.word("Open overview"), .Navigate(Route { area: .Hub, path: "overview" }))
+        ftll.design.button(mut v, t, "open", t.word("Open overview"), .Navigate(Route { area: .Hub, path: "overview" }), ftll.design.Button { tone: .Quiet })
         icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close overview"), .CloseArea(.Panel))
     }
     ftll.design.rule(mut v, t, "line")
-    v.scroll("summary", ui.Box { h: .Fill, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+    v.scroll("summary", ui.Box { h: .Fill, gap: ftll.design.SPACE_X4, pad: ui.Insets.xy(ftll.design.SPACE_X6, ftll.design.SPACE_X8) }) { mut v =>
         for hub in app.hub.snapshot.hubs {
             if hub.project != app.hub.project || !hub.is_pm(app.thread) { continue }
+            let total: u64 = 0
+            for ticket in app.files.inbox.rows { if project_ticket(app, ticket) { total += 1 } }
             let count: u64 = 0
             for ticket in app.files.inbox.rows {
                 if !project_ticket(app, ticket) { continue }
-                if count == 0 { ftll.design.heading(mut v, t, "outbox", t.word("Outbox")) }
-                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: t.word("Answer") })
+                if count == 0 {
+                    v.row("outbox", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_INBOX, t.ink2)
+                        ftll.design.label(mut v, t, "title", t.word("Outbox"), ftll.design.TEXT_UI_STRONG, t.ink)
+                        ftll.design.label(mut v, t, "count", "$total", ftll.design.TEXT_CAPTION, t.ink2)
+                    }
+                    v.on_click(.Navigate(Route { area: .Hub, path: "inbox" }))
+                }
+                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: if ticket.asked_at > 0 { hub_age(app.now_ms, ticket.asked_at) } else { "" },
+                    detail: if ticket.ask is .Questions(q) && q.len() == 1 { t.count(q[0].options.len(), "answer", "answers") } else { ticket.meta.clone() } })
                 v.on_click(.Hub(.Ticket(ticket.revision)))
                 count += 1
                 if count == 3 { break }
             }
             hub_alert(mut v, t, hub)
-            hub_activity(app, mut v, hub, "usage")
-            project_batch_cards(app, mut v, hub.project)
-            hub_workers(app, mut v, hub)
-            ftll.design.button(mut v, t, "automations", t.word("Automations"), .Navigate(Route { area: .Hub, path: "automations" }))
-            if hub.pm is .Some(pm) && pm == app.thread {
-                ftll.design.row(mut v, t, "model", t.word("Model"), ftll.design.Row { meta: app.models.id.clone() })
-                v.on_click(.Picker(.Model))
-            }
+            hub_workers(app, mut v, hub, true, true)
             let rows = app.hub.activity.rows
             if !rows.is_empty() {
                 v.col("recent", ui.Box {}) { mut v =>
-                    ftll.design.heading(mut v, t, "heading", t.word("Recent activity"))
-                    for i in 0..std.num.min(rows.len(), 4) {
+                    ftll.design.label(mut v, t, "heading", t.word("Recent activity"), ftll.design.BRAND_SECTION, t.ink)
+                    v.on_click(.Navigate(Route { area: .Hub, path: "history" }))
+                    for i in 0..std.num.min(rows.len(), 3) {
                         let event = rows[i]
                         ftll.design.rule(mut v, t, "line-$i")
-                        ftll.design.row(mut v, t, "event-$i", event.title, ftll.design.Row { meta: hub_age(app.now_ms, event.at) })
+                        ftll.design.row(mut v, t, "event-$i", event.title, ftll.design.Row { meta: turn_time(event.at, app.zone_seconds), height: 44.0 })
                         if event.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
                     }
                 }
             }
             if hub.settings.goal is .Some(goal) { ftll.design.paragraph(mut v, t, "goal", goal, t.ink2) }
-            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                if !hub.paused { ftll.design.button(mut v, t, "wake", t.word("Wake now"), .Hub(.Wake)) }
-                ftll.design.button(mut v, t, "pause", if hub.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+            project_batch_cards(app, mut v, hub.project)
+            if !(for batch in app.hub.snapshot.batches { if batch.of(hub.project, .Project) { break true } } else { false }) {
+                v.col("empty-batches", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.heading(mut v, t, "title", t.word("Batches"))
+                    ftll.design.rule(mut v, t, "divider")
+                    ftll.design.paragraph(mut v, t, "hint", if t.language == .Spanish { "Un lote envía una tarea a varios agentes." } else { "None yet. A batch runs one ask across many agents." }, t.ink2, ftll.design.TEXT_UI)
+                }
             }
+            ftll.design.button(mut v, t, "start-batch", t.word("Start a batch"), .Navigate(Route { area: .Construct, path: "swarms-batch/${hub.project.value}" }))
+            hub_activity(app, mut v, hub, "usage")
+            ftll.design.button(mut v, t, "automations", t.word("Automations"), .Navigate(Route { area: .Hub, path: "automations" }))
+            if hub.pm is .Some(pm) && pm == app.thread {
+                ftll.design.row(mut v, t, "model", t.word("Model"), ftll.design.Row { meta: app.models.id.clone() })
+                v.on_click(.Picker(.Model))
+            }
+            ftll.design.button(mut v, t, "pause", if hub.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
             return
         }
         ftll.design.paragraph(mut v, t, "unavailable", t.word("This thread no longer belongs to the swarm."), t.ink2)
+    }
+    ftll.design.rule(mut v, t, "bottom")
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X3) }) { mut v =>
+        for hub in app.hub.snapshot.hubs {
+            if hub.project != app.hub.project || !hub.is_pm(app.thread) || !hub.enabled { continue }
+            if !hub.paused && !app.hub.confirm_stop { ftll.design.button(mut v, t, "wake", t.word("Wake now"), .Hub(.Wake)) }
+            ftll.design.button(mut v, t, "stop", if app.hub.confirm_stop { t.word("Confirm stop") } else { t.word("Stop swarm") },
+                .Hub(.Stop(app.hub.confirm_stop)), ftll.design.Button { tone: if app.hub.confirm_stop { .Destructive } else { .Quiet } })
+            if app.hub.confirm_stop { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Hub(.CancelStop), ftll.design.Button { tone: .Quiet }) }
+        }
     }
 }
 

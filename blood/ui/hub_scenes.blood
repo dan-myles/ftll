@@ -3,7 +3,7 @@ namespace ftll.ui
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "hub-decision" {
         let app = hub_area_scene("hub-overview", dark)?
-        app.nav.page = .Some(Route { area: .Hub, path: "inbox" })
+        app.files.inbox.rows[0].fields[0].picked = [0]
         app.hub.ticket = .Some(app.files.inbox.rows[0].revision)
         return .Some(move app)
     }
@@ -112,13 +112,14 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
                 sidebar: ftll.protocol.ThreadSidebar { shelf: if i == 0 { .Settled } else { .Archived } }, created_at: 0, updated_at: 0 })
         }
     }
-    if name == "hub-overview" || name.starts_with("hub-artifacts") {
+    let history = name == "hub-activity" || name == "hub-activity-tools"
+    if name == "hub-overview" || name.starts_with("hub-artifacts") || board_scene || history || name == "hub-memory-edit" || name == "dreaming" {
         app.now_ms = SAMPLE_TIME
         app.zone_seconds = -21600
         hub.session_started_at = app.now_ms - 10800000
         app.files.loaded = true
         refresh_inbox(mut app.files.inbox, mut app.files.revision, [
-            ftll.protocol.QueueEntry { key: "notice:n:merge", at: 0, title: "Which lands first, the protocol split or the event log?",
+            ftll.protocol.QueueEntry { key: "notice:n:merge", at: SAMPLE_TIME - 720000, title: "Which lands first, the protocol split or the event log?",
                 detail: "The protocol split and the event log both touch rpc.rs. Merging the split first means the log's branch rebases onto it and holding it keeps the log's review small.",
                 kind: .Question, project: .Some(app.hub.project.clone()), swarm: .Some(true),
                 options: ["Merge the protocol split first", "Hold it until the event log lands", "Ask me again tomorrow"] }
@@ -140,6 +141,10 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-copy" }, title: "Tighten the landing page copy",
             project: site, backend: "opencode", status: .Idle, created_at: SAMPLE_TIME, updated_at: SAMPLE_TIME })
         hub.settings.goal = .Some("Ship the protocol split and event log")
+        if board_scene && name != "board-empty" && name != "board-new-task" {
+            hub.board.waiting = 2
+            app.files.inbox.omitted = 2
+        }
         let intervals: Vec<Vec<i64>> = [[14, 11, 9, 6, 5, 0], [12, 9, 8, 6, 4, 1], [10, 9, 8, 5, 3, 0]]
         for i in 0..intervals.len() {
             let recent = RecentTurns {}
@@ -207,30 +212,44 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             app.hub.memory.path = "INSTRUCTIONS.md"
             app.hub.memory.revision = 2
             app.hub.memory.editor.file.lines = ["Work the way this project works.", "", "## Habits", "- Run cargo fmt before every commit.", "- Ask before deleting a worktree."]
-            app.hub.memory.latest = .Some((3, "Work the way this project works.\n\n## Habits\n- Run cargo fmt before every commit.\n- Ship on Fridays."))
+            memory_compare(mut app.hub.memory, 3, "Work the way this project works.\n\n## Habits\n- Run cargo fmt before every commit.\n- Ship on Fridays.")
             app.hub.memory.edit = true
         }
-        hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: 5580000, thread: shell.threads[0].id.clone(), events: 1,
-            state: .Done, summaries: ["Event log in SQLite finished on studio"] })
-        if name == "hub-activity" || name == "hub-activity-tools" {
-            for i in 0..3 {
-                let id = shell.threads[i].id.clone()
-                let recent = RecentTurns {}
-                recent.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "run-$i" }, thread: id.clone(), status: .Completed, started_at: 5200000 + i.to_i64() * 120000, ended_at: .Some(5420000 + i.to_i64() * 120000) })
-                recent.tools.push(ToolUse { id: ftll.protocol.TurnItemId { value: "item-$i" }, name: "Command", status: .Completed, at: 5390000 })
-                app.hub.activity.threads.insert(move id, move recent)
+        if history {
+            let id = ftll.protocol.ThreadId { value: "t-pm" }
+            hub.pm = .Some(id.clone())
+            let recent = RecentTurns {}
+            let minutes: Vec<i64> = [0, 5, 7, 14]
+            let summaries = ["Event log in SQLite finished on studio", "", "Split the protocol into modules finished on studio", "Stream replies into the transcript failed on this-mac"]
+            for i in 0..minutes.len() {
+                let at = app.now_ms - minutes[i] * 60000
+                if !summaries[i].is_empty() {
+                    hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: i+1, at_: at, thread: id.clone(), events: 1,
+                        state: .Done, summaries: [summaries[i].clone()] })
+                }
+                recent.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "run-$i" }, thread: id.clone(), status: .Completed, started_at: at-1000, ended_at: .Some(at) })
+                if i == 3 { recent.tools.push(ToolUse { id: ftll.protocol.TurnItemId { value: "item-$i" }, name: "ftll_thread", status: .Completed, at: at+2000 }) }
             }
+            app.hub.activity.threads.insert(move id, move recent)
             if name == "hub-activity-tools" { app.hub.activity.filter = 1 }
         }
         hub.metrics.wakes_day = 4
         hub.metrics.usage.push(ftll.protocol.hub.project.RoleUsage { role: .Some(.Worker), runs: 3, input: 12800, output: 6400, cost: 1.25 })
         hub.dream.runs.push(ftll.protocol.hub.dream.Run { id: 1, project: project.clone(), trigger: .Manual, state: .Running,
-            thread: .Some(shell.threads[1].id.clone()), started: 5700000, cap_at: 6900000, inputs: 14, steps: [
+            thread: .Some(shell.threads[1].id.clone()), started: app.now_ms - 300000, cap_at: app.now_ms + 900000, inputs: 14, steps: [
                 ftll.protocol.hub.dream.Step { path: ftll.protocol.hub.dream.INPUTS, state: .Done },
                 ftll.protocol.hub.dream.Step { path: "facts/build.md", state: .Done, before: 3, after: 4, writes: 2 },
                 ftll.protocol.hub.dream.Step { path: "facts/opencode.md", state: .Done, before: 2, after: 3, writes: 1 },
                 ftll.protocol.hub.dream.Step { path: "topics/hub.md", state: .Reading }
             ] })
+    }
+    if name == "dreaming" {
+        for i in 0..2 {
+            let start = app.now_ms - if i == 0 { 93600000 } else { 259200000 }
+            hub.dream.runs.push(ftll.protocol.hub.dream.Run { id: 2+i, project: project.clone(), trigger: .Idle,
+                state: if i == 0 { .Partial } else { .Failed }, started: start, cap_at: start + 1200000,
+                ended: .Some(start + 1200000), message: .Some(if i == 0 { "It ran past its 20-minute cap. What it wrote is kept." } else { "No machine with this project’s checkout came online to dream on." }) })
+        }
     }
     app.hub.snapshot.hubs.push(move hub)
     let hubs = app.hub.snapshot.clone()
@@ -270,9 +289,18 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             let titles = ["Wake the swarm when a lease runs out", "Snapshot the Board tab in both themes", "Retry a renewal the link dropped", "Load Board tasks a page at a time", "Label facets count under the other filters", "Resume a blocked worker", "Finish the review"]
             let states: Vec<ftll.protocol.hub.board.TaskStatus> = [.Todo, .Todo, .InProgress, .InReview, .InReview, .Todo, .Done]
             for i in 0..titles.len() {
-                let task = ftll.protocol.hub.board.Task { seq: 10405 - i, title: titles[i].clone(), status: states[i], priority: 1, created_at: 0, updated_at: 0 }
+                let ids: Vec<u64> = [10405,10391,10388,10402,10377,10365,10360]
+                let task = ftll.protocol.hub.board.Task { seq: ids[i], title: titles[i].clone(), status: states[i], priority: 1, created_at: 0, updated_at: 0 }
                 if i == 5 { task.blocked = .Some(true) }
-                if i == 3 { task.review = .Some(ftll.protocol.hub.board.Review { round: 0, cap: 2, waiting: .Some(true), ask: 2 }) }
+                if i == 2 || i == 3 {
+                    task.lease = .Some(ftll.protocol.hub.board.Lease { thread: shell.threads[i-1].id.clone(), machine: ftll.protocol.MachineId { value: "cedar" },
+                        title: if i == 2 { "Lease renewal retries" } else { "Board pages" }, until: app.now_ms + 60000 })
+                }
+                if i == 3 {
+                    task.labels = ["board", "perf"]
+                    task.review = .Some(ftll.protocol.hub.board.Review { round: 3, cap: 3, waiting: .Some(true), ask: 2, head: .Some("9f3c2a1") })
+                }
+                if i == 4 { task.review = .Some(ftll.protocol.hub.board.Review { round: 1, cap: 2 }) }
                 page.tasks.push(move task)
             }
             let counts: Vec<u32> = [2874, 6, 3, 7411, 118]
@@ -287,9 +315,15 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         }
         if name == "board-new-post" || name == "board-posts" || name == "board-reply" {
             page.view.tab = .Posts
-            page.total = 1
-            page.channels = ["board", "review"]
-            page.posts.push(ftll.protocol.hub.board.Post { id: 44, channel: "board", kind: .Question, author: "Board pages", body: "Should a cancelled task still count toward its label’s facet?", at_: 5570000, task: .Some(10402) })
+            page.total = 5
+            page.channels = ["general", "review"]
+            page.posts.push(ftll.protocol.hub.board.Post { id: 44, channel: "general", kind: .Question, author: "Board pages", body: "Should a cancelled task still count toward its label’s facet?", at_: app.now_ms - 900000, task: .Some(10402), waiting: .Some(true) })
+            for (id, author, body, minutes) in [(43u64, "Label facets", "Check the count after clearing the status filter.", 25i64),
+                (42u64, "Lease renewal retries", "Lease refreshes are ready to hand off.", 35i64),
+                (41u64, "Label facets", "Round 1 is up: feat/facets at 2b81d0e.", 52i64),
+                (40u64, "Board pages", "Paging works at 10k tasks; checking the sort next.", 60i64)] {
+                page.posts.push(ftll.protocol.hub.board.Post { id, channel: if id == 41 { "review" } else { "general" }, kind: .Status, author: author.clone(), body: body.clone(), at_: app.now_ms - minutes * 60000, task: .Some(10402) })
+            }
         }
         if name == "board-task" || name == "board-stale" {
             if name == "board-stale" {
@@ -297,7 +331,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
                 app.hub.board.feedback_for = .Some((10402, 0, 1, 0))
             }
             page.view.open = .Some(10402)
-            page.detail = .Some(ftll.protocol.hub.board.TaskDetail { task: page.tasks[3].clone(), body: "Read a page at a time and preserve filters.", creator: "You" })
+            page.detail = .Some(ftll.protocol.hub.board.TaskDetail { task: page.tasks[3].clone(), body: "Pages answer in under a millisecond at 10k tasks; the facet query uses the label index.", creator: "ftll swarm" })
         }
         app.hub.board.query = page.view.clone()
         app.hub.board.page = .Some(move page)
@@ -436,15 +470,18 @@ priv fn hub_chat_fixture(mut app: App, name: str) {
     app.nav.page = .None
     app.nav.panel = .Some(Route { area: .Hub, place: .Panel, path: "overview" })
     app.hub.all_activity = name == "hub-all"
+    if name == "hub-split" { app.hub.split = .Some(454.0) }
     if name != "hub-split" { app.files.inbox.rows.clear() }
     app.thread = ftll.protocol.ThreadId { value: "t-pm" }
     let thread = ftll.protocol.Thread { id: app.thread.clone(), project: app.hub.project.clone(), title: "ftll swarm",
         backend: "opencode", model: .Some("opencode/big-pickle"), status: .Running, created_at: 0, updated_at: app.now_ms }
     let snap = ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 40 }, thread: move thread, items: [], runs: [] }
     for i in 0..3 {
+        let elapsed: Vec<i64> = [420000, 300000, 15000]
+        let duration: Vec<i64> = [18000, 9000, 0]
         snap.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "r$i" }, thread: app.thread.clone(),
-            status: if i == 2 { .Running } else { .Completed }, started_at: app.now_ms - 300000 + i.to_i64() * 120000,
-            ended_at: if i == 2 { .None } else { .Some(app.now_ms - 240000 + i.to_i64() * 120000) } })
+            status: if i == 2 { .Running } else { .Completed }, started_at: app.now_ms - elapsed[i],
+            ended_at: if i == 2 { .None } else { .Some(app.now_ms - elapsed[i] + duration[i]) } })
     }
     let bodies: Vec<ftll.protocol.TurnItemBody> = [
         .UserMessage { text: "Split the hub work across the machines and keep me posted." },
@@ -463,11 +500,8 @@ priv fn hub_chat_fixture(mut app: App, name: str) {
             status: if i == 6 { .Running } else { .Completed } })
     }
     let hub = app.hub.snapshot.hubs[0].clone()
-    hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: app.now_ms - 30000, thread: app.thread.clone(), events: 1,
+    hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: app.now_ms - 10000, thread: app.thread.clone(), events: 1,
         state: .Done, summaries: ["Event log in SQLite finished on studio"] })
-    for i in 0..hub.workers.len() {
-        hub.workers[i].machine = .Some(ftll.protocol.MachineId { value: if i == 0 { "This Mac" } else { "studio" } })
-    }
     app.hub.snapshot.hubs[0] = move hub
     remember_turns(mut app.hub.activity, snap)
     restore(mut app, snap)
@@ -485,7 +519,7 @@ priv fn feed_workspace(mut app: App, step: u64) {
     }
     if step == 2 || step == 3 {
         if app.files.inbox.rows.is_empty() { return }
-        app.nav.page = .Some(Route { area: .Hub, path: "inbox" })
+        app.files.inbox.rows[0].fields[0].picked = [0]
         app.hub.ticket = .Some(app.files.inbox.rows[0].revision)
         if step == 3 { app.files.inbox.rows[0].choice = .Some(1) }
         return

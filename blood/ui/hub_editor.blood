@@ -14,18 +14,23 @@ priv fn hub_edit(mut draft: HubDraft, generation: u64, key: ui.Id, move action: 
     }
 }
 
-priv fn hub_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, draft: HubDraft, owner: DraftOwner) {
+priv fn hub_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, draft: HubDraft, owner: DraftOwner, hint: str = "") {
     let d = draft.file
     let generation = d.generation
     let start = draft.start
     let key = v.scope_id()
-    v.col("lines-$generation", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-        if owner != .Memory && owner != .Source { ftll.design.label(mut v, t, "title", if owner == .Artifact { t.word("Add a comment") } else { t.word("Details") }, ftll.design.TEXT_UI, t.ink2) }
+    let box = ui.Box { gap: ftll.design.SPACE_X1 }
+    if owner == .Board {
+        box.min_h = 96.0
+        box.style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0 })
+    }
+    v.col("lines-$generation", box) { mut v =>
+        if owner == .Artifact { ftll.design.label(mut v, t, "title", t.word("Add a comment"), ftll.design.TEXT_UI, t.ink2) }
         if start >= 40 { ftll.design.button(mut v, t, "prev", t.word("Previous lines"), .Hub(.Draft(owner, generation, key, .Page(start - 40)))) }
         for i in start..std.num.min(start + 40, d.lines.len()) {
             v.row_ix(i, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                draft_row(mut v, t, d, i, owner, key)
-                if owner == .Source { return }
+                draft_row(mut v, t, d, i, owner, key, hint)
+                if owner == .Source || (owner == .Board && d.lines.len() == 1) { return }
                 icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, if t.language == .Spanish { "Insertar debajo de la línea ${i + 1}" } else { "Insert below line ${i + 1}" }, .Hub(.Draft(owner, generation, key, .Insert(i + 1))))
                 icon_button(mut v, t, "remove", ftll.design.GLYPH_X, if t.language == .Spanish { "Eliminar línea ${i + 1}" } else { "Remove line ${i + 1}" }, .Hub(.Draft(owner, generation, key, .Remove(i))))
             }

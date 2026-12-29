@@ -8,6 +8,7 @@ priv struct ActivityCache {
     lanes_dirty: bool = true
     threads: Map<ftll.protocol.ThreadId, RecentTurns> = Map.new()
     order: Vec<ftll.protocol.ThreadId> = []
+    filter_open: bool = false
     filter: u64 = 0
     offset: u64 = 0
 }
@@ -153,12 +154,12 @@ priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.pro
     v.col("chart", ui.Box { gap: if links { ftll.design.SPACE_X3 } else { ftll.design.SPACE_X1 } }) { mut v =>
         v.row("head", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "time", t.word("Last 15 minutes"), ftll.design.BRAND_SECTION, t.ink)
-            if links {
+            if links || app.hub.width > 480.0 {
                 v.spacer("fill", .Fill, .Hug)
                 let from = turn_time(app.now_ms - 900000, app.zone_seconds)
                 let until = turn_time(app.now_ms, app.zone_seconds)
                 ftll.design.label(mut v, t, "period", "$from – $until", ftll.design.TEXT_CAPTION, t.ink2)
-                ftll.design.button(mut v, t, "activity", t.word("All activity"), .Navigate(Route { area: .Hub, path: "history" }), ftll.design.Button { tone: .Quiet })
+                if links { ftll.design.button(mut v, t, "activity", t.word("All activity"), .Navigate(Route { area: .Hub, path: "history" }), ftll.design.Button { tone: .Quiet }) }
             }
         }
         v.col("lanes", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
@@ -223,8 +224,17 @@ priv fn activity_rows(cache: ActivityCache, hub: ftll.protocol.hub.project.Hub) 
 priv fn activity_list(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub) {
     let t = app.theme
     let a = app.hub.activity
-    ftll.design.label(mut v, t, "history", t.word("All activity"), ftll.design.BRAND_PAGE_TITLE, t.ink)
-    ftll.design.segmented(mut v, t, "filter", [t.word("All"), t.word("Tools"), t.word("Sessions")], a.filter, 265.0) { i => .Hub(.Activity(i, 0)) }
+    v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.col("heading", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v, t, "history", t.word("All activity"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.label(mut v, t, "background", if t.language == .Spanish { "Incluye turnos en segundo plano" } else { "Including background turns" }, ftll.design.TEXT_UI, t.ink2)
+        }
+        ftll.design.button(mut v, t, "filter", t.word("Filter"), .Hub(.ToggleActivityFilter))
+        if app.hub.width >= 450.0 { ftll.design.button(mut v, t, "overview", t.word("Overview"), .Navigate(Route { area: .Hub, path: "overview" })) }
+    }
+    if a.filter_open || a.filter != 0 {
+        ftll.design.segmented(mut v, t, "filters", [t.word("All"), t.word("Tools"), t.word("Sessions")], a.filter, 265.0) { i => .Hub(.Activity(i, 0)) }
+    }
     if a.filter != 2 { activity_chart(app, mut v, hub) }
     if a.rows.is_empty() { ftll.design.label(mut v, t, "quiet", t.word("No activity yet."), ftll.design.TEXT_UI, t.ink2); return }
     let start = if a.offset < a.rows.len() { a.offset } else { 0 }
@@ -233,7 +243,7 @@ priv fn activity_list(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proj
         for i in start..stop {
             let row = a.rows[i]
             ftll.design.rule(mut v, t, "line-$i")
-            ftll.design.row(mut v, t, "event-$i", row.title, ftll.design.Row { meta: if row.at == 0 { "" } else { hub_age(app.now_ms, row.at) } })
+            ftll.design.row(mut v, t, "event-$i", row.title, ftll.design.Row { meta: if row.at == 0 { "" } else { turn_time(row.at, app.zone_seconds) }, height: 44.0 })
             if row.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
         }
     }

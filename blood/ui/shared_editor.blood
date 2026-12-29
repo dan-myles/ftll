@@ -257,7 +257,7 @@ priv fn draft_gutter(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i:
     }
 }
 
-priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u64, owner: DraftOwner, key: ui.Id) {
+priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u64, owner: DraftOwner, key: ui.Id, hint: str = "") {
     let gen = d.generation
     let anchor = draft_anchor(d)
     let caret = draft_line_caret(d)
@@ -268,10 +268,10 @@ priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u6
     let style = v.style(ui.Style { font: t.font(if code { ftll.design.TEXT_CODE } else { ftll.design.TEXT_UI }), color: .Some(t.ink), bg: .Some(if cross { t.hover } else { t.well }), pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) })
     let height = if owner is .File { ftll.design.SIZE_ROW } else { ftll.design.SIZE_FIELD }
     let spec = ui.FieldSpec { h: .Fixed(height), style }
-    if !(owner is .File) {
+    if !(owner is .File) && hint.is_empty() {
         draft_gutter(mut v, t, d, i, owner, key, height, ftll.design.SPACE_X1)
     }
-    let label = if t.language == .Spanish { "Línea ${i + 1}" } else { "Line ${i + 1}" }
+    let label = if !hint.is_empty() && i == 0 { hint.clone() } else if t.language == .Spanish { "Línea ${i + 1}" } else { "Line ${i + 1}" }
     if cross {
         let field = line_field(d.lines[i])
         let a = if i == lo.row { lo.byte } else { 0 }
