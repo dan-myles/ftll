@@ -16,6 +16,7 @@ priv struct PortKey {
 @derive(Copy)
 priv enum LaneOp {
     Rpc
+    Approved
     Pair(u64)
     Collect(u64)
     Pin

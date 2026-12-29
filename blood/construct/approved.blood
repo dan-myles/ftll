@@ -1,0 +1,34 @@
+namespace ftll.construct
+
+// Send only a claim id. The socket owner reads the approved command itself.
+pub fn Live.approved(live: Live, request: str) needs { std.sys.Clock } fails { Rejected } {
+    if !live.chief { fail unsupported() }
+    let _ = exchange(live, .None, .Approved, .None, .None, std.bytes.of_str(request), 60000)?
+}
+
+priv fn dispatch_approval(db: ftll.store.Db, listener: Listener, move call: LiveCall)
+    needs { DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.link.OpenSsl, std.sys.Random, ftll.store.Sqlite, std.sys.Clock } {
+    let LiveCall { answer, payload, deadline, .. } = move call
+    let result: Result<Vec<u8>,Rejected> = try {
+        if deadline <= std.sys.Clock.now() { fail offline() }
+        run_approval(db, listener, std.bytes.to_str(payload) ?? "")?
+        .Ok([])
+    } catch {
+        Rejected { code, message } => .Err(Rejected { code: code.clone(), message: message.clone() })
+        _ => .Err(Rejected { code: "internal", message: "Could not execute the approved command" })
+    }
+    finish_live(move answer, move result)
+}
+
+priv fn run_approval(db: ftll.store.Db, listener: Listener, request: str)
+    needs { DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.link.OpenSsl, std.sys.Random, ftll.store.Sqlite, std.sys.Clock }
+    fails { ftll.store.Error, Rejected } {
+    let rows = db.query("SELECT command,digest,name FROM chief_decisions WHERE 'queue/chief:'||id||'/0'=?1 AND state='running' AND NOT EXISTS(SELECT 1 FROM chief WHERE paused=1)", [.Text(request.clone())])?
+    if rows.len() != 1 { fail unsupported() }
+    let json = rows[0][0].text()?
+    let hash = ftll.link.sha256(std.bytes.of_str(json)) catch { _ => fail .Invalid }
+    if ftll.blobs.hex(hash) != rows[0][1].text()? || listener.subjects.owner(rows[0][2].text()?).is_some() { fail unsupported() }
+    let command = std.json.decode<ftll.protocol.Command>(json) catch { _ => fail bad_request() }
+    let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() }, .Command(move command))
+    let _ = route_client(db, .Owner, std.json.encode(envelope), now_ms(), .Some(listener))?
+}

@@ -29,7 +29,13 @@ priv fn route_approved(db: ftll.store.Db, dir: str, subjects: ftll.construct.Sub
         return
     }
     let value = std.json.Value.parse(std.json.encode(envelope.request)) catch { _ => fail .Invalid }
-    let _ = subjects.dispatch(.Owner, request, value)?
+    let .Some(name) = value.get_view("command") else { fail .Invalid }
+    let tag = name.as_str() ?? ""
+    if subjects.owner(tag).is_some() {
+        let _ = subjects.dispatch(.Owner, request, value)?
+    } else {
+        live.approved(request)?
+    }
 }
 
 pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live) -> str
