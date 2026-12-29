@@ -638,7 +638,8 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             if !snap && mac_changes(mut desk.pages[i].state, info.focused || desk.pages.len() == 1) { redraw = true }
             if !snap && info.focused && check_spelling(mut desk.pages[i].state, r.window_handle(id)) { redraw = true }
             if !desk.pages[i].state.spoken.is_empty() {
-                let words = std.mem.replace(mut desk.pages[i].state.spoken, "")
+                let caption = std.mem.replace(mut desk.pages[i].state.spoken, "")
+                let words = desk.pages[i].state.theme.word(caption)
                 if !snap && info.focused { let _ = r.with_window(id) { mut w => let _ = w.a11y_announce(words, true) } }
             }
             if live && start_side(mut desk, i) {

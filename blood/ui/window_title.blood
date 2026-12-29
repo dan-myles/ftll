@@ -16,7 +16,7 @@ pub fn window_title(app: App) -> str {
     if app.side.list.index.lookup(app.thread) is .Some(i) {
         let thread = app.side.list.rows[i].data
         if !thread.title.trim().is_empty() { title = thread.title.clone() }
-        let state = title_status(thread.status)
+        let state = app.theme.word(title_status(thread.status))
         if !state.is_empty() { title.push(", $state") }
     }
     let waiting = waiting_on_you(app)

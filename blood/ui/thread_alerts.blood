@@ -9,12 +9,13 @@ priv fn thread_alert(mut notices: HubNotices, list: SideList, before: ftll.proto
         else if after.sidebar.finished > before.sidebar.finished && after.status == .Idle { "Finished" }
         else if after.sidebar.finished > before.sidebar.finished && after.status == .Failed { "Failed" }
         else { return }
+    let name = ""
     if list.project_index.lookup(after.project) is .Some(i) {
         let project = list.projects[i]
         if project.sidebar.archived { return }
-        if !project.sidebar.scratch { message.push(" in ${project.name}") }
+        if !project.sidebar.scratch { name = project.name.clone() }
     }
-    notices.changes.push(HubAlert { id: "thread-${after.id.value}", thread: after.id.value.clone(), title: after.title.clone(), body: move message })
+    notices.changes.push(HubAlert { id: "thread-${after.id.value}", copy: .Thread(move name), thread: after.id.value.clone(), title: after.title.clone(), body: move message })
 }
 
 priv fn alert_snapshot(mut notices: HubNotices, list: SideList, shell: ftll.protocol.ShellSnapshot) {
@@ -51,8 +52,7 @@ priv fn queue_alerts(mut notices: HubNotices, list: SideList, queue: ftll.protoc
     if queue.digest is .Some(digest) && notices.digest != digest.id {
         notices.digest = digest.id.clone()
         if notices.queue_loaded {
-            let title = if digest.count == 1 { "1 update from your swarms" } else { "${digest.count} updates from your swarms" }
-            notices.changes.push(HubAlert { id: "digest", title, body: std.text.join(digest.titles, " · ") })
+            notices.changes.push(HubAlert { id: "digest", copy: .Digest(digest.count), body: std.text.join(digest.titles, " · ") })
         }
     }
     notices.queue_loaded = true

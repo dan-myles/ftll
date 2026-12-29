@@ -231,8 +231,18 @@ priv fn install_menus() -> bool needs { Cocoa } {
     if Cocoa.size(bar) == 0 { return false }
     let .Some(top) = Cocoa.item(bar, 0) else { return false }
     let .Some(first) = Cocoa.submenu(top) else { return false }
+    // The runner initially uses the first window title for the application.
+    // A thread name belongs only to the window and can change independently.
+    Cocoa.set_title(top, ns(c"FTLL"))
+    Cocoa.set_title(first, ns(c"FTLL"))
+    for i in 0..Cocoa.size(first) {
+        let .Some(item) = Cocoa.item(first, i) else { continue }
+        let .Some(action) = Cocoa.action(item) else { continue }
+        if action.raw == Cocoa.sel_register(c"hide:").raw { Cocoa.set_title(item, ns(c"Hide FTLL")) }
+    }
     if Cocoa.size(first) == 0 { return false }
     let .Some(last) = Cocoa.item(first, Cocoa.size(first) - 1) else { return false }
+    Cocoa.set_title(last, ns(c"Quit FTLL"))
     Cocoa.shortcut(last, ns(c""))
     for m in [first, menu] {
         let item = Cocoa.add(m, ns(c"New window"), action, ns(c"N"))
@@ -267,6 +277,7 @@ priv fn native_word(language: ftll.design.Language, english: str) -> Object need
 // Remember the original captions on the menu objects. Window names and
 // other items inserted by AppKit never pass through the translation table.
 priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool) needs { Cocoa } {
+    if !heading && Cocoa.action(item) is .Some(action) && action.raw == Cocoa.sel_register(c"makeKeyAndOrderFront:").raw { return }
     let key = Cocoa.sel_register(c"ftllEnglishTitle")
     let saved = if Cocoa.attached(item, key) is .Some(original) { original } else {
         let saved = Cocoa.caption(item)
@@ -275,6 +286,7 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
             if title != "Edit" && title != "View" && title != "Window" && title != "File" && title != "Help" { return }
         } else {
             match title {
+                "Close All" | "Writing Tools" | "AutoFill" | "Start Dictation…" | "Emoji & Symbols" |
                 "About FTLL" | "Hide FTLL" | "Hide Others" | "Show All" | "Quit FTLL" | "Undo" | "Redo" | "Cut" | "Copy" |
                 "Paste" | "Select All" | "Enter Full Screen" | "Exit Full Screen" | "Minimize" | "Zoom" | "Close" |
                 "New window" | "Start a swarm for this project" | "Open project overview" | "Stop the swarm" => ()

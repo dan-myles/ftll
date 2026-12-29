@@ -21,8 +21,8 @@ priv fn review_header(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
     v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         v.col("title", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.paragraph(mut v, t, "title", p.row.title, t.ink, ftll.design.TEXT_DISPLAY)
-            let author = p.row.author.clone() ?? "Someone"
-            let action = if p.row.state == .Merged { "merged" } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
+            let author = p.row.author.clone() ?? t.word("Someone")
+            let action = if p.row.state == .Merged { if t.language == .Spanish { "fusionó" } else { "merged" } } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
             ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "#${p.row.number} · $author $action ${p.row.head} en ${p.row.base}" } else { "#${p.row.number} · $author $action ${p.row.head} into ${p.row.base}" }, t.ink2, ftll.design.TEXT_UI)
         }
         if p.url.starts_with("https://") {
@@ -33,12 +33,12 @@ priv fn review_header(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
 
 priv fn review_merge(mut v: ui.View<Msg>, t: ftll.design.Theme, r: Reviews, p: ftll.protocol.PullsView) {
     ftll.design.card(mut v, t, "merge-options") { mut v =>
-        ftll.design.label(mut v,t,"heading","Merge #${p.row.number} into ${p.row.base}",ftll.design.TEXT_UI_STRONG,t.ink)
+        ftll.design.label(mut v,t,"heading",if t.language == .Spanish { "Fusionar #${p.row.number} en ${p.row.base}" } else { "Merge #${p.row.number} into ${p.row.base}" },ftll.design.TEXT_UI_STRONG,t.ink)
         let selected: u64 = match r.method { .Squash => 0, .Merge => 1, .Rebase => 2 }
         ftll.design.segmented(mut v,t,"method",[t.word("Squash and merge"), t.word("Merge commit"), t.word("Rebase and merge")],selected,392.0) { i =>
             .Git(.Review(.Method(match i { 1 => .Merge, 2 => .Rebase, _ => .Squash })))
         }
-        git_switch(mut v,t,"delete","Delete branch ${p.row.head}",r.delete_branch,.Git(.Review(.Delete)))
+        git_switch(mut v,t,"delete",if t.language == .Spanish { "Eliminar rama ${p.row.head}" } else { "Delete branch ${p.row.head}" },r.delete_branch,.Git(.Review(.Delete)))
         ftll.design.paragraph(mut v,t,"safety",t.word("Branch rules and required checks may still block the merge."),t.ink2,ftll.design.TEXT_UI)
         v.row("confirm",ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.spacer("space",.Fill,.Hug)
@@ -49,10 +49,10 @@ priv fn review_merge(mut v: ui.View<Msg>, t: ftll.design.Theme, r: Reviews, p: f
 }
 
 priv fn review_browser_row(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.PullsRow) {
-    let author = row.author.clone() ?? "Someone"
+    let author = row.author.clone() ?? t.word("Someone")
     let status: ftll.design.Status = if row.checks == .Failing { .Failed } else if row.checks == .Pending { .Running }
         else if row.review == .ChangesRequested { .Waiting } else if row.review == .Approved { .Done } else { .Idle }
-    let state = if !row.state.is_open() || row.state == .Draft { review_state(row.state) }
+    let state = if !row.state.is_open() || row.state == .Draft { t.word(review_state(row.state)) }
         else if row.checks == .Failing { t.word("Checks failed") } else if row.checks == .Pending { t.word("Checks running") }
         else if row.review == .ChangesRequested { t.word("Changes requested") } else if row.review == .Approved { t.word("Approved") } else { t.word("Open") }
     v.row("pr-${row.number}",ui.Box { min_h: 76.0, gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0,12.0), style: v.style(t.interactive(t.row_ground,.Rest)) }) { mut v =>

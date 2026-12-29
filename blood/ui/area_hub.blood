@@ -586,7 +586,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
                 v.spacer("inset", .Fixed(ftll.design.SPACE_X3), .Hug)
                 ftll.design.mark(mut v, t, "status", standing)
                 v.spacer("gap", .Fixed(ftll.design.SPACE_X2), .Hug)
-                ftll.design.label(mut v, t, "standing", word, ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "standing", t.word(word), ftll.design.TEXT_UI, t.ink2)
             }
         }
         v.spacer("space", .Fill, .Hug)
