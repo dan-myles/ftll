@@ -1,0 +1,17 @@
+namespace ftll.visual
+
+test "reject active content, remote resources, excess bytes and deep trees" {
+    let hostile = [
+        "<script>alert(1)</script>",
+        "<svg onload='run()'/>",
+        "<svg><image href='https://example.org/photo'/></svg>",
+        "<p style='background:u&#114;l(https://example.org/x)'>text</p>",
+        "<style>@import 'https://example.org';</style>",
+        "<!DOCTYPE svg><svg/>",
+        "<div>".repeat(65),
+        "x".repeat(MAX_HTML+1),
+    ]
+    for input in hostile { assert (try sanitize(input)).is_err() }
+    let clean = sanitize("<p>&lt;script&gt;</p><svg><path fill='url(#a)'/></svg>")?
+    assert clean.body.contains("&lt;script&gt;")
+}

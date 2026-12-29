@@ -1,0 +1,92 @@
+namespace ftll.visual
+
+pub const MAX_HTML: u64 = 61440
+pub const MAX_ELEMENTS: u64 = 20000
+@derive(Copy, Eq)
+pub enum Error { Size, Depth, Malformed, Forbidden, Render, Width }
+pub struct Clean { priv body: str }
+
+priv fn permitted(name: str) -> bool {
+    match name {
+        "h1" | "h2" | "h3" | "h4" | "p" | "span" | "div" | "section" | "article" |
+        "header" | "footer" | "main" | "aside" | "b" | "em" | "i" | "strong" | "small" |
+        "br" | "hr" | "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "pre" | "code" |
+        "kbd" | "samp" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" |
+        "figure" | "figcaption" | "svg" | "g" | "rect" | "line" | "circle" | "ellipse" |
+        "polyline" | "polygon" | "path" | "defs" | "marker" | "text" | "tspan" | "title" |
+        "linearGradient" | "stop" => true,
+        _ => false,
+    }
+}
+
+priv fn attribute(name: str, value: str) -> bool {
+    match name {
+        "xmlns" => return value == "http://www.w3.org/2000/svg",
+        "class" | "id" | "role" | "aria-label" | "viewBox" | "width" | "height" | "x" |
+        "y" | "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "r" | "rx" | "ry" | "points" |
+        "d" | "fill" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin" |
+        "stroke-dasharray" | "fill-opacity" | "fill-rule" | "stroke-opacity" | "opacity" |
+        "font-size" | "font-family" | "font-weight" | "text-anchor" | "transform" | "style" |
+        "markerWidth" | "markerHeight" | "refX" | "refY" | "orient" | "marker-end" |
+        "offset" | "stop-color" | "stop-opacity" | "colspan" | "rowspan" => (),
+        _ => return false,
+    }
+    let v = std.text.ascii_lower_str(value)
+    if v.starts_with("url(#") && v.ends_with(")") {
+        for c in v[5..v.len()-1].chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false }
+        }
+        return true
+    }
+    if v.contains("url") || v.contains("//") || v.contains("\\") ||
+        v.contains("/*") || v.contains("@") || v.contains("expression") || v.contains("image") ||
+        v.contains("javascript:") || v.contains("behavior:") || v.contains("binding") { return false }
+    true
+}
+
+pub fn sanitize(html: str) -> Clean fails { Error } {
+    if html.len() > MAX_HTML { fail .Size }
+    let s = xml.Scanner.with_options(xml.Options { max_attributes: 64, max_token_bytes: MAX_HTML })
+    s.push(html)
+    s.finish()
+    let stack: Vec<str> = []
+    let out = ""
+    let elements: u64 = 0
+    loop {
+        let .Ok(step) = try s.next() else { fail .Malformed }
+        let .Token(token) = step else { break }
+        let buf = s.buffer()
+        match token.kind {
+            .Text => out.push(ftll.chart.escape(xml.decode(token.content(buf)))),
+            .Comment => (),
+            .StartTag | .EmptyTag => {
+                elements += 1
+                if elements > MAX_ELEMENTS { fail .Size }
+                if stack.len() >= 64 { fail .Depth }
+                let name = xml.decode(token.qualified(buf))
+                if !permitted(name) { fail .Forbidden }
+                out.push("<$name")
+                let attrs = token.attrs(buf)
+                while attrs.next(buf) is .Some(a) {
+                    let key = xml.decode(a.qualified(buf))
+                    let value = a.value(buf)
+                    if !attribute(key,value) { fail .Forbidden }
+                    out.push(" $key=\"${ftll.chart.escape(value)}\"")
+                }
+                if token.kind == .EmptyTag || name == "br" || name == "hr" { out.push("/>") }
+                else {
+                    out.push(">")
+                    stack.push(name)
+                }
+            },
+            .EndTag => {
+                let name = xml.decode(token.qualified(buf))
+                if (stack.pop() ?? "") != name { fail .Malformed }
+                out.push("</$name>")
+            },
+            _ => fail .Forbidden,
+        }
+    }
+    if !stack.is_empty() { fail .Malformed }
+    Clean { body: out }
+}

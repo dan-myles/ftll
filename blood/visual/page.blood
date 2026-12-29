@@ -1,0 +1,51 @@
+namespace ftll.visual
+
+pub const CSP: str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+
+@derive(Copy, Eq)
+pub enum Theme { Dark, Light }
+
+pub fn Theme.tokens(t: Theme) -> str { if t == .Dark { DARK } else { LIGHT } }
+
+pub fn Theme.vars(t: Theme) -> Map<str,str> {
+    let vars: Map<str,str> = Map.new()
+    for line in t.tokens().lines() {
+        let text = line.trim()
+        if !text.starts_with("--") { continue }
+        let .Ok(pair) = try text.split_once(":") else { continue }
+        let key = pair.before[2..].clone()
+        let value = pair.after.trim().strip_suffix(";") ?? pair.after.trim()
+        vars.insert(key,value)
+    }
+    vars
+}
+
+pub fn resolve_vars(text: str, theme: Theme) -> str {
+    let out = text.clone()
+    if out.contains("var(--") {
+        theme.vars().for_each { key,v => out = out.replace("var(--$key)",v) }
+    }
+    out
+}
+
+pub fn browser_page(title: str, clean: Clean, theme: Theme) -> str {
+    let policy = ftll.chart.escape(CSP)
+    let page = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta http-equiv='Content-Security-Policy' content='$policy'><title>${ftll.chart.escape(title)}</title><style>${theme.tokens()}</style><style>$SHEET</style></head><body>${clean.body}</body></html>"
+    page
+}
+
+pub fn html_document(html: str, theme: Theme) -> str fails { Error } {
+    browser_page("",sanitize(html)?,theme)
+}
+
+pub fn chart_html(spec: ftll.chart.Spec, width: u64, theme: Theme) -> Clean fails { Error } {
+    if width < 240 || width > 1600 { fail .Width }
+    let .Ok(plot) = try ftll.chart.layout(spec,width.to_f64()-40.0) else { fail .Malformed }
+    let v = theme.vars()
+    let palette = ftll.chart.Colours {
+        series: [(v.get("series-1") ?? ""), (v.get("series-2") ?? ""), (v.get("series-3") ?? ""), (v.get("series-4") ?? "")],
+        other: (v.get("series-other") ?? ""), line: (v.get("line") ?? ""), line_strong: (v.get("line-strong") ?? ""),
+        ink2: (v.get("ink2") ?? ""), ink3: (v.get("ink3") ?? ""), ground: (v.get("ground") ?? ""), font: "Space Grotesk, sans-serif",
+    }
+    Clean { body: ftll.chart.svg(plot,palette) }
+}
