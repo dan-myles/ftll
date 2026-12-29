@@ -3,6 +3,19 @@ namespace ftll.ui
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "hill" || name.starts_with("hill-") { return hill_scene(name, dark) }
     if name == "restore-thread" { return restore_thread_scene(dark) }
+    if name.starts_with("state-") || name == "projects" || name == "move-project" {
+        return side_project_scene(name, dark)
+    }
+    if name.starts_with("clone-") || name == "group-dialog" || name == "project-details" {
+        return side_clone_scene(name, dark)
+    }
+    if name.starts_with("project-") || name == "repo-menu" {
+        return side_identity_scene(name, dark)
+    }
+    side_dialog_scene(name, dark)
+}
+
+priv fn side_project_scene(name: str, dark: bool) -> Option<App> {
     if name == "state-no-threads" {
         let app = hub_area_scene("home-first-thread", dark)?
         app.nav.page = .None
@@ -36,6 +49,10 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         app.side.list.layout()
         return .Some(move app)
     }
+    side_list_scene(name, dark)
+}
+
+priv fn side_clone_scene(name: str, dark: bool) -> Option<App> {
     if name == "clone-destination" || name == "clone-limited" || name == "clone-progress" {
         let app = scene("streaming", dark)?
         app.side.menu = .Clone
@@ -74,6 +91,10 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         app.side.menu = .Details(0)
         return .Some(move app)
     }
+    side_list_scene(name, dark)
+}
+
+priv fn side_identity_scene(name: str, dark: bool) -> Option<App> {
     if name == "project-edit" || name == "project-identity" || name == "project-identity-edit" || name == "repo-menu" {
         let app = if name == "project-edit" { side_list_scene("projects-index", dark)? }
             else if name == "repo-menu" { side_list_scene("sidebar-grouped", dark)? }
@@ -93,6 +114,10 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         }
         return .Some(move app)
     }
+    side_list_scene(name, dark)
+}
+
+priv fn side_dialog_scene(name: str, dark: bool) -> Option<App> {
     let dialogs: Vec<str> = ["new-project", "publish", "publish-owners", "publish-hooks", "published", "snooze-custom", "snooze-custom-refused", "archive-thread", "rename-thread"]
     if dialogs.contains(name) {
         let app = scene("streaming", dark)?

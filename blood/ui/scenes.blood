@@ -72,12 +72,15 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
 }
 
 priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
-    // Area fixtures build on these transcripts. Dispatching them through every
-    // area again nests several full App values on the main thread's stack.
-    if name != "streaming" && name != "demo" && name != "composer-idle" {
-        if area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-        if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    }
+    // Build shared transcripts directly. Keep the dispatch frame small
+    // while a fixture constructs its own window state.
+    if name == "streaming" || name == "demo" || name == "composer-idle" { return conversation_scene(name, dark) }
+    let screen = area_scene(name, dark)
+    if screen.is_some() { return move screen }
+    other_scene(name, dark)
+}
+
+priv fn other_scene(name: str, dark: bool) -> Option<App> {
     if name == "palette" || name == "palette-action" || name == "palette-no-command" {
         let .Some(app) = scene("home", dark) else { return .None }
         let query = if name == "palette" { "" } else if name == "palette-action" { ">hide" } else { ">hide all panes" }
@@ -122,6 +125,10 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
         app.transcript.push(markdown(markdown_sample()))
         return .Some(move app)
     }
+    conversation_scene(name, dark)
+}
+
+priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
     let app = App {
         thread: ftll.protocol.ThreadId { value: "t-stream" }, theme: ftll.design.theme(dark),
         project_id: ftll.protocol.ProjectId { value: "p-ftll" }, status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",

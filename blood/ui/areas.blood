@@ -36,14 +36,26 @@ pub enum AreaInput {
     Ended(str)
 }
 
+// The dev compiler reserves space for each matched Option<App> until
+// the function returns. Keep just one result slot across all areas.
 priv fn area_scene(name: str, dark: bool) -> Option<App> {
-    if hub_area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    if git_area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    if side_area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    if construct_area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    if files_area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    if machines_area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
+    for area in [Area.Hub, .Git, .Side, .Construct, .Files, .Machines, .Settings] {
+        let screen = area_fixture(area, name, dark)
+        if screen.is_some() { return move screen }
+    }
     .None
+}
+
+priv fn area_fixture(area: Area, name: str, dark: bool) -> Option<App> {
+    match area {
+        .Hub => hub_area_scene(name, dark)
+        .Git => git_area_scene(name, dark)
+        .Side => side_area_scene(name, dark)
+        .Construct => construct_area_scene(name, dark)
+        .Files => files_area_scene(name, dark)
+        .Machines => machines_area_scene(name, dark)
+        .Settings => preferences_scene(name, dark)
+    }
 }
 
 priv fn area_commands(app: App, mut entries: Vec<CommandEntry>) {
