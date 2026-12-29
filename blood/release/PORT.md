@@ -29,3 +29,10 @@ distribution. For installation, use Target.of(executable), pass its bundle
 flag to stage and its path to install. On macOS the installed version check
 warms the new executable for up to five seconds. A timeout leaves the health
 check to the watchdog. Launch errors and wrong versions restore the old build.
+
+Staged keeps a SHA-256 digest across the idle window. Install checks the
+destination-side copy of a bare CLI before the swap. For a bundle it checks
+the saved zip and unpacks those bytes again beside the destination. The
+earlier version probe's directory is never promoted. Pass verified bytes
+from Release.fetch(APP_ASSET) to app_digest with a writable parent directory
+to read the full SHA-256 of the embedded CLI without running it.

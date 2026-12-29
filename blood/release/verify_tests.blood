@@ -84,11 +84,44 @@ test "install restores the previous file after a failed launch" {
         let path = dir.join("new")?
         std.sys.write_text(at,"old")?
         std.sys.write_text(path,"#!/bin/sh\nexit 1\n")?
-        let staged = Staged { path: move path, bundle: false, version: "1" }
+        let staged = Staged { path: path.clone(), bundle: false, version: "1", digest: file_hash(path)? }
+        std.sys.write_text(path,"#!/bin/sh\necho ftll 1\n")?
+        let changed = false
+        install(staged.clone(),at) catch { Error.Tampered => changed = true, e => fail e }
+        assert changed && std.sys.Fs.read_text(at)? == "old" && !std.sys.Fs.exists("$at.prev")?
+        std.sys.write_text(path,"#!/bin/sh\nexit 1\n")?
         let refused = false
         install(move staged,at) catch { Error.Unpack => { refused = true }, e => fail e }
         assert refused
         assert std.sys.Fs.read_text(at)? == "old"
         assert !std.sys.Fs.exists("$at.prev")?
+    }
+}
+
+test "the signed zip determines the embedded build and the entire installed app after an idle window" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, Verify } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let dir = temp.path()
+        let app = "$dir/FTLL.app"
+        let binary = "$app/Contents/MacOS/ftll"
+        std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
+        std.sys.write_text(binary,"#!/bin/sh\necho ftll 1\n")?
+        executable(binary)?
+        let zip = "$dir/$APP_ASSET"
+        let _ = run("/usr/bin/ditto",["-c","-k","--keepParent",app.clone(),zip.clone()],60000000000,65536)?
+        let data = std.sys.Fs.read_regular_bounded_nofollow(zip,MAX_ASSET)?.into_vec()
+        assert app_digest(data,dir)? == file_hash(binary)?
+        let preview = unpack_app(data,dir)?
+        std.sys.write_text("$preview/changed","changed")?
+        let staged = Staged { path: zip.clone(), bundle: true, version: "1", digest: digest_hex(data)? }
+        std.sys.write_text(zip,"replaced")?
+        let refused = false
+        install(staged.clone(),app) catch { Error.Tampered => refused = true, e => fail e }
+        assert refused && !std.sys.Fs.exists("$app.prev")?
+        std.sys.Fs.write(zip,data)?
+        install(move staged,app)?
+        assert std.sys.Fs.exists("$app.prev")? && !std.sys.Fs.exists("$app/changed")?
     }
 }

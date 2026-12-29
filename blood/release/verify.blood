@@ -70,12 +70,15 @@ pub fn verify_sums(sums: [u8], signature: str, tag: str) -> Sums needs { Verify 
     verify_key(sums,signature,PUBLIC_KEY,tag)?
 }
 
-pub fn Sums.check(sums: Sums, name: str, data: [u8]) needs { Verify } fails { Error } {
+priv fn digest_hex(data: [u8]) -> str needs { Verify } fails { Error } {
     if data.len() > MAX_ASSET { fail .TooLarge }
     let digest = Vec.zeroed_u8(32)
     if Verify.hash(mut digest,data) != 0 { fail .Tampered }
     let hex: Vec<u8> = []
     for b in digest { hex.push_hex(b.to_u64(),2,.Lower) }
-    let actual = hex.to_str() catch { _ => fail .Tampered }
-    if actual != sums.get(name)? { fail .Tampered }
+    hex.to_str() catch { _ => fail .Tampered }
+}
+
+pub fn Sums.check(sums: Sums, name: str, data: [u8]) needs { Verify } fails { Error } {
+    if digest_hex(data)? != sums.get(name)? { fail .Tampered }
 }

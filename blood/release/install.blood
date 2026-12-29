@@ -84,10 +84,28 @@ priv fn unpack_app(data: Vec<u8>, stage: str) -> str needs { std.sys.Process,std
     let zip = "$stage/$APP_ASSET"
     std.sys.Fs.write(zip,data)?
     let _ = run("/usr/bin/ditto",["-x","-k",zip.clone(),into.clone()],120000000000,65536)?
-    for entry in std.sys.Fs.list(into)? {
-        if entry.name.ends_with(".app") { return "$into/${entry.name}" }
-    }
-    fail Error.Unpack
+    let app = "$into/FTLL.app"
+    if std.sys.Fs.lstat(app)?.kind != .Dir { fail Error.Unpack }
+    move app
+}
+
+priv fn scratch_dir(dir: str) -> str needs { std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    let uuid = std.Uuid.v4() catch { _ => fail Error.Unpack }
+    let path = "$dir/.ftll-update-${uuid.text()}"
+    std.sys.Fs.create_dir_mode(path,0o700)?
+    move path
+}
+
+priv fn file_hash(path: str) -> str needs { Verify,std.sys.Fs } fails { Error,std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,MAX_ASSET)?
+    digest_hex(bytes)?
+}
+
+pub fn app_digest(bytes: Vec<u8>, dir: str) -> str needs { Verify,std.sys.Fs,std.sys.Process,std.sys.Random } fails { Error,std.sys.IoError } {
+    let scratch = scratch_dir(dir)?
+    defer { std.sys.Fs.remove_tree(scratch) ?? () }
+    let app = unpack_app(bytes,scratch)?
+    file_hash("$app/Contents/MacOS/ftll")?
 }
 
 pub struct Target { pub path: str, pub bundle: bool }
@@ -107,7 +125,7 @@ pub fn Target.of(exe: str) -> Target {
     Target { path: exe.clone(), bundle: false }
 }
 
-pub struct Staged { priv path: str, priv bundle: bool, priv version: str }
+pub struct Staged { priv path: str, priv bundle: bool, priv version: str, priv digest: str }
 
 pub fn target() -> str fails { Error } {
     match std.os.host_cpu() {
@@ -133,8 +151,9 @@ pub fn stage(r: Release, installed: semver.Version, channel: Channel, bundle: bo
         move dest
     }
     let version = r.tag_name[1..r.tag_name.len()].clone()
+    let digest = if bundle { digest_hex(data)? } else { file_hash(path)? }
     says_version(if bundle { "$path/Contents/MacOS/ftll" } else { path.clone() },version)?
-    Staged { path: move path, bundle, version: move version }
+    Staged { path: if bundle { "$dir/$APP_ASSET" } else { path.clone() }, bundle, version: move version, digest: move digest }
 }
 
 pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.Process,std.sys.Random } fails { Error,std.sys.IoError } {
@@ -142,9 +161,14 @@ pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.P
     if destination.bundle != staged.bundle || destination.path != at { fail Error.Unpack }
     let prev = "$at.prev"
     if staged.bundle {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(staged.path,MAX_ASSET)?
+        if digest_hex(bytes)? != staged.digest { fail Error.Tampered }
+        let scratch = scratch_dir(std.path.parent(at) ?? ".")?
+        defer { std.sys.Fs.remove_tree(scratch) ?? () }
+        let app = unpack_app(bytes.into_vec(),scratch)?
         if std.sys.Fs.exists(prev)? { std.sys.Fs.remove_tree(prev)? }
         std.sys.Fs.rename(at,prev)?
-        std.sys.Fs.rename(staged.path,at) catch {
+        std.sys.Fs.rename(app,at) catch {
             e => {
                 std.sys.Fs.rename(prev,at)?
                 fail e
@@ -155,6 +179,7 @@ pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.P
         let scratch = "$at.new-${uuid.text()}"
         errdefer { std.sys.Fs.remove(scratch) ?? () }
         let _ = std.sys.Fs.copy_file(staged.path,scratch)?
+        if file_hash(scratch)? != staged.digest { fail Error.Tampered }
         executable(scratch)?
         let fd = std.sys.Fs.open(scratch,.ReadNonBlockNoFollow)?
         defer std.sys.Fs.close_quiet(move fd)
