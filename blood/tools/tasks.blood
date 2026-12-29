@@ -1,0 +1,140 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct Change {
+    title: Option<str> = .None
+    body: Option<str> = .None
+    priority: Option<u8> = .None
+    labels: Option<Vec<str>> = .None
+    artifacts: Option<Vec<str>> = .None
+    status: Option<ftll.protocol.hub.board.TaskStatus> = .None
+    lease_minutes: u32 = 30
+    summary: Option<str> = .None
+    branch: Option<str> = .None
+    head: Option<str> = .None
+    pr: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ChangedTask {
+    task: ftll.protocol.hub.board.Task
+    @std.Json(omit_empty) note: Option<str> = .None
+    @std.Json(omit_empty) unblocked: Vec<u64> = []
+}
+
+priv struct TaskChange {
+    project: ftll.protocol.ProjectId
+    thread: ftll.protocol.ThreadId
+    machine: ftll.protocol.MachineId
+    title: str
+    seq: u64
+    request: str
+    now: i64
+}
+
+priv fn task_key(c: TaskChange) -> Vec<ftll.store.Value> { [.Text(c.project.value.clone()),.Integer(c.seq.to_i64())] }
+priv fn task_actor(c: TaskChange) -> ftll.protocol.hub.board.Actor { .Agent { thread: c.thread.clone(), machine: c.machine.clone() } }
+
+priv fn board_event(db: ftll.store.Db, change: ftll.protocol.hub.board.Event, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(change))])?
+}
+
+priv fn task_inbox(db: ftll.store.Db,c: TaskChange,kind: str,summary: str,detail: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,summary,detail,origin,at) SELECT project,?2,?3,?4,?5,?6 FROM hubs WHERE project=?1 AND enabled=1",
+        [.Text(c.project.value.clone()),.Text(kind.clone()),.Text(summary.clone()),.Text(detail.clone()),.Text("board:${c.request}:$kind:$detail"),.Integer(c.now)])?
+}
+
+priv fn values_for(input: Vec<str>,labels: bool) -> Vec<str> fails { ftll.construct.Rejected } {
+    let items: Vec<str> = []
+    for raw in input {
+        let text = raw.trim()
+        if text.is_empty() { continue }
+        if labels {
+            if std.text.char_count(text)>40 { fail invalid("A label is at most 40 characters.") }
+            items.push(std.text.lower(text))
+        } else {
+            ftll.protocol.hub.artifact.check_slug(text) catch { e => fail invalid(e.message) }
+            items.push(text.clone())
+        }
+    }
+    items.sort()
+    items.dedup()
+    if items.len() > (if labels { 10 } else { 16 }) { fail invalid("A task links at most 16 artifacts and has at most 10 labels.") }
+    items
+}
+
+priv fn edit_task(db: ftll.store.Db,c: TaskChange,args: Change,source: std.json.Value,create: bool) needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let title = (args.title.clone() ?? "").trim()
+    if (create || args.title.is_some()) && (title.is_empty() || std.text.char_count(title)>200) { fail invalid("A task title is 1 to 200 characters.") }
+    if args.body is .Some(body) && body.len()>8192 { fail invalid("The body is at most 8192 bytes.") }
+    if args.priority is .Some(rank) && rank>3 { fail invalid("priority is 0 (urgent) to 3 (low)") }
+    let key = task_key(c)
+    if create {
+        let _ = db.execute("INSERT INTO board_tasks(project,seq,title,creator,status,created,updated) VALUES(?1,?2,?3,?4,'todo',?5,?5)",[.Text(c.project.value.clone()),.Integer(c.seq.to_i64()),.Text(title.clone()),.Text(c.title.clone()),.Integer(c.now)])?
+        let _ = db.execute("INSERT OR REPLACE INTO board_next(project,seq) VALUES(?1,?2+1)",key)?
+        board_event(db,.TaskCreated { project: c.project.clone(),seq: c.seq,by: task_actor(c) },c.now)?
+    }
+    let _ = db.execute("UPDATE board_tasks SET title=coalesce(?3,title),body=coalesce(?4,body),priority=coalesce(?5,priority),updated=?6 WHERE project=?1 AND seq=?2",
+        [.Text(c.project.value.clone()),.Integer(c.seq.to_i64()),if args.title.is_some() { .Text(title.clone()) } else { .Null },ftll.captain.nullable(args.body),if args.priority is .Some(n) { .Integer(n.to_i64()) } else { .Null },.Integer(c.now)])?
+    if args.labels is .Some(labels) {
+        let _ = db.execute("DELETE FROM board_labels WHERE project=?1 AND seq=?2",key)?
+        for label in values_for(labels,true)? {
+            let _ = db.execute("INSERT INTO board_labels(project,seq,label) VALUES(?1,?2,?3)",[.Text(c.project.value.clone()),.Integer(c.seq.to_i64()),.Text(label.clone())])?
+        }
+    }
+    if args.artifacts is .Some(slugs) {
+        let _ = db.execute("DELETE FROM board_task_artifacts WHERE project=?1 AND seq=?2",key)?
+        for slug in values_for(slugs,false)? {
+            let _ = db.execute("INSERT INTO board_task_artifacts(project,seq,slug) VALUES(?1,?2,?3)",[.Text(c.project.value.clone()),.Integer(c.seq.to_i64()),.Text(slug.clone())])?
+        }
+    }
+    if source.get_view("depends_on") is .Some(deps) && !deps.is_null() {
+        let .List { items } = deps else { fail invalid("Expected a list of task numbers.") }
+        if db.optional("SELECT status FROM board_tasks WHERE project=?1 AND seq=?2",key)? != .Some("todo") { fail invalid("Only a task to do takes new dependencies.") }
+        let ids: Vec<u64> = []
+        for i in 0..items.len() { ids.push(seq_of(items.get(i))?) }
+        ids.sort()
+        ids.dedup()
+        if ids.len()>20 { fail invalid("a task depends on at most 20 others") }
+        let _ = db.execute("DELETE FROM board_deps WHERE project=?1 AND seq=?2",key)?
+        for dep in ids {
+            let bind: Vec<ftll.store.Value> = [.Text(c.project.value.clone()),.Integer(c.seq.to_i64()),.Integer(dep.to_i64())]
+            if db.integer("SELECT count(*) FROM board_tasks WHERE project=?1 AND seq=?3",bind)? == 0 { fail invalid("there is no task #$dep on this Board") }
+            let cycle = "WITH RECURSIVE path(n) AS (SELECT ?3 UNION SELECT on_seq FROM board_deps d JOIN path ON d.seq=path.n WHERE d.project=?1) SELECT EXISTS(SELECT 1 FROM path WHERE n=?2)"
+            if db.integer(cycle,bind)? != 0 { fail invalid("a task can't depend on itself") }
+            let _ = db.execute("INSERT INTO board_deps(project,seq,on_seq) VALUES(?1,?2,?3)",bind)?
+        }
+    }
+}
+
+priv fn task_at(db: ftll.store.Db,c: TaskChange) -> ftll.protocol.hub.board.Task needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Some(task) = ftll.construct.board_task(db,c.project.value,c.seq)? else { fail invalid("there is no task #${c.seq} on this Board") }
+    task.clone()
+}
+
+priv fn change_task(db: ftll.store.Db,t: ftll.protocol.Thread,call: Call,action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Some(machine) = t.machine else { fail .Invalid }
+    let args = std.json.decode<Change>(call.args.encode()) catch { _ => fail invalid("Invalid task change.") }
+    ftll.construct.expire_board(db,call.now)?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if receipt(db,call)? is .Some(saved) { db.commit()?; return saved.clone() }
+    let p = t.project.value
+    let seq = task_number(call.args)? ?? 0
+    if action=="create_task" {
+        seq = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?1),1)",[.Text(p.clone())])?.to_u64()
+        if seq>100000 { fail invalid("this Board holds its most tasks (100000)") }
+    } else if action=="claim_task" && call.args.get_view("task").is_none() {
+        seq = db.integer("SELECT coalesce((SELECT seq FROM board_tasks t WHERE project=?1 AND status='todo' AND NOT EXISTS(SELECT 1 FROM board_deps d JOIN board_tasks b ON d.project=b.project AND d.on_seq=b.seq WHERE d.project=?1 AND d.seq=t.seq AND b.status NOT IN ('done','cancelled')) ORDER BY priority,seq LIMIT 1),0)",[.Text(p.clone())])?.to_u64()
+        if seq==0 { fail invalid("no task is ready to claim") }
+    }
+    let c = TaskChange { project: t.project.clone(),thread: t.id.clone(),machine: machine.clone(),title: if t.title.trim().is_empty() { "Thread ${t.id.value}" } else { t.title.clone() },seq,request: call.request.clone(),now: call.now }
+    let result = if action=="create_task" || (action=="update_task" && args.status.is_none()) {
+        if action=="update_task" { let _ = task_at(db,c)? }
+        edit_task(db,c,args,call.args,action=="create_task")?
+        ftll.protocol.ToolResult.json(ChangedTask { task: task_at(db,c)? })
+    } else { transition(db,c,action,args,call.args)? }
+    let saved = record_result(db,call,result)?
+    db.commit()?
+    saved
+}

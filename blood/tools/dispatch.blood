@@ -64,6 +64,7 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         return rendered(std.json.encode(ftll.construct.queue_snapshot(db, dir, call.now)?))?
     }
     if call.agent is .Thread(t) {
+        if call.tool == "project_hub" { return project_hub(db,t,call,action)? }
         if call.tool == "project_board" { return board(db,dir,t,call,action)? }
         if call.tool == "visual" { return show(call)? }
         if call.tool == "canvas" { return draw(db,t,call,action)? }

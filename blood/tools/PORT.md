@@ -12,7 +12,7 @@ session or scopes from arguments.
 | --- | --- | --- |
 | tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Chief decision requests, pauses and targeted audit are wired. Concurrent claims and mirror wait remain. |
 | tools/outside.rs | dispatch | Paired tool.call. HTTP bearer listener and stdio host remain. |
-| tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Wake and Inbox projection remain. |
+| tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Crew Inbox projection is transactional. Wake and app Inbox projection remain. |
 | tools/ask/private.rs | | Missing. Secret answers fail closed. |
 | tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Local commands need their registered handlers. Stream actions and remaining typed reads missing. |
@@ -21,7 +21,8 @@ session or scopes from arguments.
 | tools/terminal.rs, devices.rs | | Missing. |
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. Transcript feed, subscriptions and act remain. |
 | visual.rs | visual | Route visual work to visual_command(db, blobs, pool, work, now) with live ftll.visual workers. Sanitized HTML and checked charts render to the blob store. Browser links, prewarming and cleanup remain. |
-| hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. Task changes remain. |
+| hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. tasks and lease implement edits, claims, dependencies, completion, review limits and unblocking. Scheduler triggers and automatic captain labels remain. |
+| hub/outbox.rs | hub | notify_user for project leads. Construct notices and other project_hub actions remain. |
 
 ## Human actions
 

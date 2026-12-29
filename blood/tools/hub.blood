@@ -1,0 +1,18 @@
+namespace ftll.tools
+
+priv fn project_hub(db: ftll.store.Db,t: ftll.protocol.Thread,call: Call,action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if action!="notify_user" { fail invalid("That project hub action is unavailable.") }
+    let .Some(machine) = t.machine else { fail .Invalid }
+    if receipt(db,call)? is .Some(saved) { return saved.clone() }
+    let ask = std.json.decode<ftll.protocol.hub.outbox.Ask>(call.args.encode()) catch { _ => fail invalid("Give a title for the notice.") }
+    let level = ask.level()
+    let sent = ftll.construct.notify(db,call.request,t.id,machine,t.project,move ask,call.now)?
+    let text = match sent {
+        .New(id) => {
+            let tail = if level.queued() { " It waits in their Inbox; their answer comes to your inbox as an `outbox_answered` event." } else { " It doesn't wait for an answer." }
+            "Sent to the user as notice $id (${level.name()}).$tail"
+        }
+        .Repeat(id) => "The user has this already, as notice $id, not answered yet: it counts as a repeat and doesn't notify again."
+    }
+    keep(db,call,ftll.protocol.ToolResult.ok(text))?
+}

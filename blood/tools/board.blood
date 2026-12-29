@@ -3,11 +3,15 @@ namespace ftll.tools
 priv fn task_number(args: std.json.Value) -> Option<u64> fails { ftll.construct.Rejected } {
     let .Some(task) = args.get_view("task") else { return .None }
     if task.is_null() { return .None }
+    .Some(seq_of(task)?)
+}
+
+priv fn seq_of(task: std.json.Value) -> u64 fails { ftll.construct.Rejected } {
     let s = (task.as_str() ?? task.encode()).trim()
     let raw = std.text.strip_prefix(s,"task:") ?? s.clone()
     let n = std.num.parse_u64(std.text.strip_prefix(raw,"#") ?? raw.clone()) catch { _ => fail invalid("Expected a task number like #12.") }
     if n > std.i64.MAX.to_u64() { fail invalid("Task number is too large.") }
-    .Some(n)
+    n
 }
 
 @derive(std.Json)
@@ -21,6 +25,9 @@ priv struct BoardRead {
 
 priv fn board(db: ftll.store.Db,dir: str,t: ftll.protocol.Thread,call: Call,action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     if action == "post" { return post(db,dir,t,call)? }
+    if action.ends_with("_task") || action.ends_with("_lease") {
+        if action != "get_task" { return change_task(db,t,call,action)? }
+    }
     let args = std.json.decode<BoardRead>(call.args.encode()) catch { _ => fail invalid("Invalid Board filters.") }
     let query = ftll.protocol.hub.board.BoardView.tasks(t.project,std.num.clamp(args.limit,1,50))
     query.offset = args.offset

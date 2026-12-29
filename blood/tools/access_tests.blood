@@ -25,6 +25,7 @@ test "link ownership precedes replay and command targets come from the typed act
         subjects.register(canvas_subject())?
         subjects.register(ftll.captain.subject())?
         subjects.register(ftll.chief.subject())?
+        subjects.register(ftll.swarm.subject())?
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         assert db.integer("SELECT version FROM schema_versions WHERE subject='tools'", [])? == 4
@@ -50,6 +51,27 @@ test "link ownership precedes replay and command targets come from the typed act
         assert uplink(db,dir,"m",post,10)?.error == .Some(true)
         assert db.integer("SELECT count(*) FROM board_notices",[])? == 0
         assert db.integer("SELECT count(*) FROM board_posts",[])? == 1
+        post.request.value = "create"
+        post.arguments = r#"{"action":"create_task","title":"Build","project":"other"}"#
+        assert uplink(db,dir,"m",post,10)?.error.is_none()
+        post.request.value = "claim"
+        post.arguments = r##"{"action":"claim_task","task":"#1"}"##
+        assert uplink(db,dir,"m",post,10)?.error.is_none()
+        post.request.value = "steal"
+        post.caller.value = "sibling"
+        post.arguments = r#"{"action":"complete_task","task":1,"summary":"done","thread":"t"}"#
+        assert uplink(db,dir,"m",post,10)?.error == .Some(true)
+        post.request.value = "review"
+        post.caller.value = "t"
+        post.arguments = r#"{"action":"complete_task","task":1,"head":"abc","cap":50}"#
+        db.batch("UPDATE board_tasks SET round=2")?
+        assert uplink(db,dir,"m",post,10)?.text.contains("person must grant")
+        assert db.integer("SELECT review_waiting FROM board_tasks WHERE project='p' AND seq=1",[])? == 1
+        let question = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "ask" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "ask_user", arguments: r#"{"question":"Which project?","decision_card":{"context":"Choose a project","links":[{"kind":"source","label":"work"}],"options":[],"why_human":"Preference"}}"# }
+        assert uplink(db,dir,"m",question,10)?.text.contains("q:ask")
+        assert questions(db)?.contains("Which project?")
+        let _ = answer(db,"q:ask","project p",11)?
+        assert uplink(db,dir,"m",question,12)?.text.contains("project p")
         let drawing = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "draw" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "canvas", arguments: r#"{"action":"apply","source":"clear","caller":"chief"}"# }
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('t','chief','test',1)")?
@@ -80,6 +102,7 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
         subjects.register(canvas_subject())?
         subjects.register(ftll.captain.subject())?
         subjects.register(ftll.chief.subject())?
+        subjects.register(ftll.swarm.subject())?
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','ci','client','read','active',X'00',1)")?

@@ -61,6 +61,7 @@ priv fn ask(db: ftll.store.Db, thread: ftll.protocol.Thread, request: str, run: 
         let .Some(machine) = thread.machine else { fail .Invalid }
         let q = ftll.protocol.ToolQuestion { id: ftll.protocol.QuestionId { value: id.clone() }, thread: thread.id.clone(), machine: machine.clone(), project: thread.project.clone(), text: title, options: labels, decision_card: .Some(move card), asked_at: now }
         if db.execute("INSERT OR IGNORE INTO questions(id,thread,json,run) VALUES(?1,?2,?3,?4)", [.Text(id.clone()), .Text(thread.id.value.clone()), .Text(std.json.encode(q)), turn])? == 1 {
+            ftll.captain.question(db,q)?
             event(db, now, .Asked { question: q })?
         }
     } else if input.wait_for.is_none() { fail invalid("Nothing to ask.") }

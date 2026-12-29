@@ -1,0 +1,111 @@
+namespace ftll.tools
+
+priv fn lease(db: ftll.store.Db,c: TaskChange,task: ftll.protocol.hub.board.Task,minutes: u32,renew: bool) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let seq = c.seq
+    if task.status != .Todo || renew {
+        let .Some(holder) = task.lease else { fail refused("#$seq is not leased to this thread.") }
+        if holder.thread != c.thread { fail refused("#$seq is claimed by ${holder.title} (thread ${holder.thread.value}) until ${holder.until}") }
+    }
+    if task.blocked == .Some(true) { fail invalid("#$seq waits on dependencies that aren't done") }
+    if db.integer("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='issues'",[])? != 0 {
+        let locked = db.integer("SELECT EXISTS(SELECT 1 FROM issues WHERE task_project=?1 AND task_seq=?2 AND route IN ('pending','assigned','queued','active','waiting') AND worker IS NOT ?3)",[.Text(c.project.value.clone()),.Integer(seq.to_i64()),.Text(c.thread.value.clone())])?
+        if locked != 0 { fail refused("The project swarm already has a worker for this issue.") }
+    }
+    let until = c.now+std.num.clamp(minutes,1,240).to_i64()*60000
+    let _ = db.execute("UPDATE board_tasks SET status='in_progress',lease_thread=?3,lease_machine=?4,lease_title=?5,lease_until=?6,updated=?7 WHERE project=?1 AND seq=?2",
+        [.Text(c.project.value.clone()),.Integer(seq.to_i64()),.Text(c.thread.value.clone()),.Text(c.machine.value.clone()),.Text(c.title.clone()),.Integer(until),.Integer(c.now)])?
+    if task.status != .InProgress { board_event(db,.TaskMoved { project: c.project.clone(),seq,from_: task.status,to: .InProgress,by: task_actor(c) },c.now)? }
+    let result = ChangedTask { task: task_at(db,c)? }
+    if !renew { result.note = .Some("#$seq is yours until $until. Renew before then, complete it, or release it.") }
+    ftll.protocol.ToolResult.json(result)
+}
+
+priv fn review(db: ftll.store.Db,c: TaskChange,task: ftll.protocol.hub.board.Task,args: Change) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    for text in [args.branch.clone(),args.head.clone(),args.pr.clone()] {
+        if text is .Some(value) && value.len()>500 { fail invalid("Branch, head and PR take at most 500 bytes each.") }
+    }
+    let seq = c.seq
+    let prior = task.review.clone() ?? ftll.protocol.hub.board.Review { round: 0,cap: 2 }
+    let round = prior.round+1
+    let cap = prior.cap
+    if round>cap {
+        if prior.waiting != .Some(true) {
+            let _ = db.execute("UPDATE board_tasks SET review_waiting=1,review_ask=review_ask+1,updated=max(updated+1,?3) WHERE project=?1 AND seq=?2",[.Text(c.project.value.clone()),.Integer(seq.to_i64()),.Integer(c.now)])?
+            task_inbox(db,c,"board_mention","${c.title} asked on the Board: #$seq ${task.title} wants review round $round","a review post waiting on the user")?
+        }
+        return ftll.protocol.ToolResult.error("#$seq has had ${prior.round} review rounds, its cap. A person must grant another before it goes to review again; they have been asked. Keep the lease and wait, or release it.")
+    }
+    let _ = db.execute("UPDATE board_tasks SET status='in_review',lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,branch=coalesce(?3,branch),head=coalesce(?4,head),pr=coalesce(?5,pr),round=?6,review_waiting=0,result=coalesce(?7,result),updated=?8 WHERE project=?1 AND seq=?2",
+        [.Text(c.project.value.clone()),.Integer(seq.to_i64()),ftll.captain.nullable(args.branch),ftll.captain.nullable(args.head),ftll.captain.nullable(args.pr),.Integer(round.to_i64()),ftll.captain.nullable(args.summary),.Integer(c.now)])?
+    board_event(db,.TaskMoved { project: c.project.clone(),seq,from_: task.status,to: .InReview,by: task_actor(c) },c.now)?
+    task_inbox(db,c,"task_in_review","#$seq ${task.title} is in review","task #$seq, round $round")?
+    ftll.protocol.ToolResult.json(ChangedTask { task: task_at(db,c)?,note: .Some("#$seq is in review (round $round of $cap).") })
+}
+
+priv fn transition(db: ftll.store.Db,c: TaskChange,action: str,args: Change,source: std.json.Value) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let task = task_at(db,c)?
+    let seq = c.seq
+    let from = task.status
+    let to: ftll.protocol.hub.board.TaskStatus = .Todo
+    if args.summary is .Some(text) && text.len()>8192 { fail invalid("The summary is at most 8192 bytes.") }
+    match action {
+        "claim_task" | "renew_lease" => return lease(db,c,task,args.lease_minutes,action=="renew_lease")?
+        "release_lease" | "fail_task" | "complete_task" => {
+            if action=="release_lease" && from==.Todo { return ftll.protocol.ToolResult.json(ChangedTask { task: task.clone(),note: .Some("#$seq isn't held") }) }
+            let reviewed = args.branch.is_some() || args.head.is_some() || args.pr.is_some()
+            if action=="complete_task" && ((!reviewed && from==.Done) || (reviewed && from==.InReview && task.review is .Some(r) && (args.head.is_none() || args.head==r.head))) {
+                return ftll.protocol.ToolResult.json(ChangedTask { task: task.clone(),note: .Some("#$seq is ${std.text.lower(from.words())} already") })
+            }
+            if !(task.lease is .Some(holder) && holder.thread==c.thread) { fail refused("#$seq is not leased to this thread.") }
+            if action=="complete_task" {
+                if reviewed { return review(db,c,task,args)? }
+                to = .Done
+            }
+            if action=="fail_task" {
+                let .Some(summary) = args.summary else { fail invalid("Give a summary of the failure.") }
+                task_inbox(db,c,"task_failed","#$seq ${task.title} failed","task #$seq; ${clip(summary,200,"")}")?
+            }
+        }
+        "land_task" | "reopen_task" => {
+            if action=="land_task" && from==.Done { return ftll.protocol.ToolResult.json(ChangedTask { task: task.clone(),note: .Some("#$seq is done already") }) }
+            if from != .InReview { fail invalid("#$seq isn't in review") }
+            if action=="land_task" { to = .Done }
+        }
+        "update_task" => {
+            for key in ["title","body","priority","labels","depends_on","artifacts"] {
+                if source.get_view(key) is .Some(value) && !value.is_null() { fail invalid("Change `status` in a call of its own.") }
+            }
+            let .Some(status) = args.status else { fail .Invalid }
+            if status!=.Todo && status!=.Cancelled { fail invalid("update_task sets status to todo or cancelled; use claim_task, complete_task or land_task for the rest.") }
+            if status==from { return ftll.protocol.ToolResult.json(ChangedTask { task: task.clone(),note: .Some("#$seq is ${std.text.lower(from.words())} already") }) }
+            if status==.Todo && !from.settled() { fail invalid("Use release_lease or reopen_task.") }
+            to = status
+        }
+        _ => fail invalid("Unknown Board action.")
+    }
+    if to==.Done && task.blocked == .Some(true) { fail invalid("#$seq waits on dependencies that aren't done") }
+    let deps = db.query("SELECT t.seq,t.title,t.status FROM board_deps d JOIN board_tasks t ON t.project=d.project AND t.seq=d.seq WHERE d.project=?1 AND d.on_seq=?2 ORDER BY t.seq",task_key(c))?
+    if from.settled() && !to.settled() {
+        for row in deps {
+            let state = row[2].text()?
+            if state!="todo" && state!="cancelled" { fail invalid("#${row[0].integer()?} builds on #$seq and has started; reopen it as a new task instead") }
+        }
+    }
+    let _ = db.execute("UPDATE board_tasks SET status=?3,lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,review_waiting=0,result=coalesce(?4,result),updated=?5 WHERE project=?1 AND seq=?2",
+        [.Text(c.project.value.clone()),.Integer(seq.to_i64()),.Text(to.name()),if action=="update_task" || action=="release_lease" { .Null } else { ftll.captain.nullable(args.summary) },.Integer(c.now)])?
+    board_event(db,.TaskMoved { project: c.project.clone(),seq,from_: from,to,by: task_actor(c) },c.now)?
+    if to==.Done { task_inbox(db,c,"task_completed","#$seq ${task.title} is done","task #$seq")? }
+    let result = ChangedTask { task: task_at(db,c)? }
+    if to.settled() && !from.settled() {
+        for row in deps {
+            let n = row[0].integer()?.to_u64()
+            if row[2].text()? != "todo" { continue }
+            let .Some(next) = ftll.construct.board_task(db,c.project.value,n)? else { fail .Invalid }
+            if next.blocked==.Some(true) { continue }
+            result.unblocked.push(n)
+            board_event(db,.TaskUnblocked { project: c.project.clone(),seq: n },c.now)?
+            task_inbox(db,c,"task_ready","#$n ${next.title} is ready","task #$n; its dependencies are done")?
+        }
+    }
+    ftll.protocol.ToolResult.json(result)
+}
