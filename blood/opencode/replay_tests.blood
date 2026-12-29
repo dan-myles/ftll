@@ -167,3 +167,29 @@ test "OpenCode run ownership and call attribution at every durable replay cut" {
     stop_deadline(WAIT_NS - 1, WAIT_NS)?
     assert (try stop_deadline(WAIT_NS, WAIT_NS)) is .Err(.Other(_))
 }
+
+test "Only an untouched idle session may receive a missing initial prompt" {
+    let t = Tracker { root: "root", restricted: false, unconfirmed: .Some("mine"),
+        restart_pending: true, run: .Some(ftll.protocol.RunId { value: "user" }), prompt: .Some("mine") }
+    t.queued.insert("mine","payload")
+    let snap = Snapshot { id: "root", title: "", seq: .None, parent: .None,
+        active: false, history: [], inbox: [], forms: [], permissions: [] }
+    assert missing_send(t,snap).is_none()
+    snap.seq = .Some(1)
+    assert missing_send(t,snap) == .Some(("mine","payload"))
+    snap.active = true
+    assert missing_send(t,snap).is_none()
+    snap.active = false
+    snap.inbox.push(raw(r#"{"id":"mine"}"#)?)
+    assert missing_send(t,snap).is_none()
+    snap.inbox.clear()
+    snap.history.push(raw(r#"{"id":"mine","type":"user"}"#)?)
+    assert missing_send(t,snap).is_none()
+    snap.history.clear()
+    snap.history.push(raw(r#"{"id":"old","type":"idle"}"#)?)
+    assert missing_send(t,snap).is_none()
+    t.mark = .Some(std.json.encode(Mark { cursor: "old", markers: 0 }))
+    assert missing_send(t,snap).is_some()
+    t.uncertain_stop = true
+    assert missing_send(t,snap).is_none()
+}

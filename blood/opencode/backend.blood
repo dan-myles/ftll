@@ -56,6 +56,15 @@ pub fn State.restore_send(mut s: State, session: ftll.backend.SessionId, run: ft
     s.tracked.insert(session.value.clone(), move t)
 }
 
+// Only the initial prompt of an unacknowledged run can be absent from
+// both the inbox and history after a crash before the first POST.
+pub fn State.unconfirmed(mut s: State, session: ftll.backend.SessionId, message: ftll.backend.MessageRef) {
+    if s.tracked.remove(session.value) is .Some(t) {
+        if t.prompt == .Some(message.value.clone()) { t.unconfirmed = t.prompt.clone() }
+        s.tracked.insert(session.value.clone(), move t)
+    }
+}
+
 priv fn backend_error(e: Error) -> ftll.backend.BackendError {
     match e {
         .Http(code) => .Refused("OpenCode returned HTTP $code"),

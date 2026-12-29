@@ -209,6 +209,21 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
     }
 }
 
+// A send can be committed before its worker runs. Require a stable, idle
+// snapshot and an unchanged checkpoint before posting that exact ID again.
+priv fn missing_send(t: Tracker, root: Snapshot) -> Option<(str,str)> {
+    let .Some(id) = t.unconfirmed else { return .None }
+    if t.uncertain_stop || t.delivered || !t.restart_pending || root.seq.is_none() || root.active || !root.inbox.is_empty() ||
+        !root.permissions.is_empty() || !root.forms.is_empty() || has_prompt(root.history,id) { return .None }
+    let mark = mark_of(t)
+    if mark.markers != 0 || !t.steers.is_empty() || !t.open.is_empty() { return .None }
+    if root.history.is_empty() {
+        if !mark.cursor.is_empty() { return .None }
+    } else if mark.cursor.is_empty() || string(root.history[0],"id") != mark.cursor { return .None }
+    let .Some(body) = t.queued.lookup(id) else { return .None }
+    .Some((id.clone(),move body))
+}
+
 priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
     needs { Network, ftll.backend.EventSink } fails { Error } {
     let keys = std.sync.Shared.with_mutex(shared) { mut s => s.tracked.keys() }
@@ -240,10 +255,20 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
         // Re-submit only messages the replacement still holds. A repeated POST
         // with the original id wakes the inbox without creating another message.
         let replay: Vec<(str, str)> = []
+        let start = false
         let applied = std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(key) is .Some(t) {
                 let current = t.generation == generation && !t.dispatching
                 if current {
+                    if missing_send(t,batch[0]) is .Some(send) {
+                        replay.push(send.clone())
+                        start = true
+                        t.dispatching = true
+                        t.restart_pending = false
+                        s.tracked.insert(key.clone(),move t)
+                        return true
+                    }
+                    t.unconfirmed = .None
                     reconcile(mut t, batch)
                     if t.restart_pending && !t.uncertain_stop {
                         for entry in batch[0].inbox {
@@ -261,7 +286,7 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
         if !applied { missed = .Some(.Gap) }
         if !replay.is_empty() {
             let retry = for (id, body) in replay {
-                if (try dispatch_prompt(c, root, id, body, false)) is .Err(e) {
+                if (try dispatch_prompt(c, root, id, body, start)) is .Err(e) {
                     missed = .Some(e)
                     break true
                 }
@@ -271,6 +296,7 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                     if t.generation == generation {
                         t.dispatching = false
                         t.restart_pending = retry
+                        if !retry { t.unconfirmed = .None }
                         t.generation += 1
                     }
                     s.tracked.insert(key.clone(), move t)

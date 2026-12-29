@@ -10,6 +10,12 @@ priv fn finish_run(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.
         let _ = append_event(db,.ItemUpserted(move item),now)?
     }
     let _ = append_event(db,.RunFinished { thread: thread.clone(), run: run.clone(), outcome_: outcome.clone() },now)?
+    // A recovered run can complete without the original delivery worker
+    // ever recording its acknowledgement. Completion confirms the starter
+    // only. Keep failed deliveries and unconfirmed steers for the composer.
+    if outcome is .Completed {
+        let _ = db.execute("DELETE FROM outbox WHERE item=(SELECT id FROM items WHERE run=?1 ORDER BY rowid LIMIT 1) AND failed IS NULL AND discarded=0 AND queued IS NULL AND stopped=0",[.Text(run.value.clone())])?
+    }
     let _ = db.execute("DELETE FROM outbox WHERE sent=1 AND item IN (SELECT id FROM items WHERE run=?1)",[.Text(run.value.clone())])?
     refresh_status(db,thread,now,true)?
 }

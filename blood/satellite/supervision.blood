@@ -105,7 +105,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     restricted.env.insert("FTLL_EXECUTOR_TOKEN",executor.token.clone())
     if native.port == restricted.port { fail ftll.opencode.Error.Startup }
     state.config = .Some(config.clone())
-    restore_sessions(db,mut initial)?
+    restore_sessions(db,mut initial,state.max_mode)?
     let shared = std.sync.Shared.new_mutex(move initial)
     defer std.sync.Shared.release_mutex(move shared)
     let machines = std.sync.Shared.new_mutex(move equipment)
