@@ -1,0 +1,188 @@
+namespace ftll.construct
+
+// A relay keeps each direction within one receive window. Return credit to
+// the source only when the destination has taken the corresponding bytes.
+priv struct Direction {
+    chunks: std.VecDeque<Vec<u8>> = std.VecDeque.new()
+    consumed: u64 = 0
+    end: bool = false
+    finished: bool = false
+}
+
+priv struct Bridge {
+    client: u64
+    generation: u64
+    up: u64
+    down: u64
+    kind: ftll.protocol.LaneKind
+    typing: bool
+    deadline: u64
+    input: Direction
+    output: Direction
+    accepted: bool = false
+    ready: bool = false
+    closed: bool = false
+    client_done: bool = false
+    server_done: bool = false
+}
+
+priv fn watch_target(db: ftll.store.Db, dir: str, plain: ftll.protocol.PlainRequest) -> (str, Option<ftll.protocol.LaneKind>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    match plain {
+        .TerminalAttach { thread, .. } | .TerminalList { thread } | .TerminalResize { thread, .. } | .TerminalClose { thread, .. } | .SceneWatch { thread } => {
+            let .Some(target) = holder(db, dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            let kind: Option<ftll.protocol.LaneKind> = match plain {
+                .TerminalAttach { .. } => .Some(.Terminal)
+                .SceneWatch { .. } => .Some(.Stage)
+                _ => .None
+            }
+            (target.machine.clone(), kind)
+        }
+        .DeviceWatch { lease } => {
+            let .Some(json) = db.optional("SELECT lease FROM device_leases WHERE id=?1 AND phase='held'", [.Text(lease.clone())])? else {
+                fail Rejected { code: "not_found", message: "No device is leased as $lease" }
+            }
+            let held = std.json.decode<ftll.protocol.fleet.Lease>(json) catch { _ => fail .Invalid }
+            if held.id != lease { fail .Invalid }
+            (held.host.value.clone(), .Some(.Screen))
+        }
+        _ => fail unsupported()
+    }
+}
+
+priv fn relay_request(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id: u64, timeout: u32, caller: Caller, text: str) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let request = std.json.decode<ftll.protocol.ClientRequest>(text) catch { _ => fail bad_request() }
+    let .Plain(plain) = request.request else { fail bad_request() }
+    let checked = std.json.Value.parse(std.json.encode(plain)) catch { _ => fail bad_request() }
+    caller.allow(checked)?
+    let (machine, lane) = watch_target(db, dir, plain)?
+    let .Some(generation) = state.feeds.links.lookup(machine) else { fail Rejected { code: "unreachable", message: "$machine is offline." } }
+    let typing = match caller { .Owner => true, .Device { scopes, .. } => scopes.contains("operate") }
+    if state.calls.len() >= 1024 { fail Rejected { code: "internal", message: "Too many requests in flight" } }
+    let entity = match plain {
+        .TerminalAttach { thread, .. } | .TerminalList { thread } | .TerminalResize { thread, .. } | .TerminalClose { thread, .. } | .SceneWatch { thread } => "thread:${thread.value}"
+        .DeviceWatch { lease } => "lease:$lease"
+        _ => fail bad_request()
+    }
+    let outbound = ftll.protocol.ClientRequest.new(request.id.clone(), .Plain(plain.clone()))
+    let payload = std.bytes.of_str(std.json.encode(outbound))
+    state.calls.push(Call { client, id, generation, payload, entity, lane, typing, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
+}
+
+priv fn open_bridge(mut upstream: Session, mut client: Session, call: Call, kind: ftll.protocol.LaneKind, data: Vec<u8>, mut frames: Vec<ftll.link.Frame>, mut bridges: Vec<Bridge>) -> ftll.link.Frame needs { std.sys.Clock } fails { Rejected } {
+    let text = std.text.from_utf8(data) catch { _ => fail bad_request() }
+    let reply = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail bad_request() }
+    let ticket = match reply {
+        .Core(.TerminalAttached { ticket, .. }) => { if kind != .Terminal { fail bad_request() }; ticket }
+        .Fleet(.Watching { ticket }) => { if kind == .Terminal { fail bad_request() }; ticket }
+        _ => fail bad_request()
+    }
+    if ticket.kind != kind { fail bad_request() }
+    let now = std.sys.Clock.now() / 1000000
+    let accept = upstream.lanes.accept(ticket, now) catch { _ => fail bad_request() }
+    let offer = client.lanes.offer(kind, .None, now)
+    let payload = match reply {
+        .Core(.TerminalAttached { terminal, from_, reset, .. }) => std.json.encode(ftll.protocol.CoreReply.TerminalAttached { terminal: terminal.clone(), ticket: offer, from_, reset })
+        _ => std.json.encode(ftll.protocol.fleet.Reply.Watching { ticket: offer })
+    }
+    bridges.push(Bridge { client: call.client, generation: call.generation, up: ticket.lane.value, down: offer.lane.value, kind,
+        typing: call.typing || kind == .Stage, deadline: now + ftll.protocol.TICKET_TTL_MS, input: Direction {}, output: Direction {} })
+    frames.push(move accept)
+    .Reply(call.id, std.bytes.of_str(payload))
+}
+
+priv fn open_replies(mut session: Session, mut state: Broker, generation: u64, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } {
+    for i in 0..state.calls.len() {
+        if state.calls[i].generation != generation { continue }
+        let .Some(kind) = state.calls[i].lane else { continue }
+        let .Some(.Reply(_, data)) = state.calls[i].result else { continue }
+        let slot = state.calls[i].client
+        let .Some(client) = state.sessions.remove(slot) else { continue }
+        let result = open_bridge(mut session, mut client, state.calls[i], kind, data, mut frames, mut state.bridges) catch {
+            Rejected { .. } => error_frame(state.calls[i].id, "internal", "The machine did not return the requested lane")
+        }
+        state.sessions.insert(slot, move client)
+        state.calls[i].result = .Some(move result)
+        state.calls[i].lane = .None
+    }
+}
+
+priv fn relay_side(mut lanes: ftll.link.Lanes, id: u64, mut received: Direction, mut sending: Direction, input: Input, mut frames: Vec<ftll.link.Frame>, now: u64, allow: bool, mut ready: bool) -> bool fails { ftll.link.LinkError } {
+    if input is .Frame(frame) {
+        match frame {
+            .LaneAccept(lane, window) => {
+                if lane == id {
+                    let reply = lanes.confirm(id, window, now)?
+                    ready = reply is .LaneCredit(_, _)
+                    frames.push(move reply)
+                    if !ready { return false }
+                }
+            }
+            .LaneCredit(lane, n) => { if lane == id { lanes.grant(id, n, now)?; ready = true } }
+            .LaneData(lane, data) => {
+                if lane == id && lanes.receive(id, data.len())? {
+                    if allow && !data.is_empty() {
+                        let offset: u64 = 0
+                        while offset < data.len() {
+                            let end = std.num.min(offset + ftll.protocol.DATA_CHUNK, data.len())
+                            received.chunks.push_back(data.slice(offset, end))
+                            offset = end
+                        }
+                    }
+                    else { received.consumed += data.len() }
+                }
+            }
+            .LaneEnd(lane) => {
+                if lane == id {
+                    let _ = lanes.end(id, true)?
+                    received.end = true
+                }
+            }
+            .LaneReset(lane, _) => { if lane == id { return false } }
+            _ => ()
+        }
+    }
+    if received.consumed != 0 {
+        if lanes.consume(id, received.consumed)? is .Some(credit) { frames.push(credit.clone()) }
+        received.consumed = 0
+    }
+    if !ready { return true }
+    while sending.chunks.front() is .Some(data) {
+        let .Some(chunk) = lanes.send(id, data.view_of())? else { return true }
+        frames.push(move chunk)
+        sending.consumed += data.len()
+        let _ = sending.chunks.pop_front()
+    }
+    if sending.end && !sending.finished {
+        if lanes.end(id, false)? is .Some(end) { frames.push(end.clone()) }
+        sending.finished = true
+    }
+    true
+}
+
+priv fn bridge_step(mut session: Session, mut bridges: Vec<Bridge>, input: Input, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } fails { ftll.link.LinkError } {
+    let now = std.sys.Clock.now() / 1000000
+    for i in 0..bridges.len() {
+        let server = session.satellite
+        if server {
+            let .Some(feed) = session.feed else { continue }
+            if feed.cursor.generation != bridges[i].generation || bridges[i].server_done { continue }
+        } else if session.slot != bridges[i].client || bridges[i].client_done { continue }
+        let id = if server { bridges[i].up } else { bridges[i].down }
+        if now >= bridges[i].deadline && (!bridges[i].accepted || !bridges[i].ready) { bridges[i].closed = true }
+        if !bridges[i].closed {
+            let ok = if server {
+                relay_side(mut session.lanes, id, mut bridges[i].output, mut bridges[i].input, input, mut frames, now, true, mut bridges[i].ready)?
+            } else {
+                let typing = bridges[i].typing
+                relay_side(mut session.lanes, id, mut bridges[i].input, mut bridges[i].output, input, mut frames, now, typing, mut bridges[i].accepted)?
+            }
+            if !ok || bridges[i].output.finished || (bridges[i].input.finished && bridges[i].kind != .Terminal) { bridges[i].closed = true }
+        }
+        if bridges[i].closed {
+            if (server && !bridges[i].input.finished) || (!server && !bridges[i].output.finished) { frames.push(.LaneReset(id, "Relay closed")) }
+            session.lanes.reset(id)
+            if server { bridges[i].server_done = true } else { bridges[i].client_done = true }
+        }
+    }
+    bridges.retain { b => !b.server_done || !b.client_done }
+}

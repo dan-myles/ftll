@@ -143,7 +143,8 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
             }
             for key in expired { let _ = pending.remove(key) }
         }
-        if previous != state.revision || now >= refresh {
+        if previous != state.revision || now >= refresh || state.pump {
+            state.pump = false
             let ids: Vec<u64> = []
             for slot in state.sessions.keys_view() { ids.push(slot) }
             for slot in ids {

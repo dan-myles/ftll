@@ -64,16 +64,16 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
 | `server/agents.rs` |  | Missing |
-| `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. [file_lanes.blood](file_lanes.blood) handles blob uploads, downloads and admin backup downloads. Terminal and screen relays remain. |
+| `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. [file_lanes.blood](file_lanes.blood) handles blob uploads, downloads and admin backup downloads. Terminal and screen relays in [relay_lanes.blood](relay_lanes.blood). |
 | `server/files.rs` |  | Missing |
 | `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh. Subject contributions remain. |
 | `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Readiness-driven [connection host](../link/host.blood) and concurrent extension handlers. Heavy built-in reads still run on the owner. |
 | `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | [forward.blood](forward.blood) forwards core and file commands by thread, project and home. Includes online replies and offline delivery. Multi-machine reorder, thread moves, repo integration and mirror waits remain. |
 | `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription and outbox delivery. Notices and relays remain. |
 | `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |
-| `server/screens.rs` |  | Missing |
+| `server/screens.rs` | [relay_lanes.blood](relay_lanes.blood) | Screen and scene tickets, credit, input scopes and closure. |
 | `server/subscriptions.rs` | [subscriptions.blood](subscriptions.blood) | Shell and thread snapshots and replay. Live fanout. Event decoration remains. |
-| `server/terminals.rs` |  | Missing |
+| `server/terminals.rs` | [relay_lanes.blood](relay_lanes.blood) | Terminal requests, attachment relay, read-only input filtering and half-close. |
 | `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. Downstream notifications, MCP and thread policy remain. |
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |
 | `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |

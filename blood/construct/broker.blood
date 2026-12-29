@@ -16,6 +16,8 @@ priv struct Session {
 priv struct Broker {
     sessions: Map<u64, Session>
     calls: Vec<Call> = []
+    bridges: Vec<Bridge> = []
+    pump: bool = false
     feeds: Feeds
     revision: u64 = 1
     fleet: Option<ftll.protocol.machine.Fleet> = .None
@@ -25,6 +27,18 @@ priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { st
     let .Some(session) = state.sessions.remove(slot) else { return }
     for file in session.files { discard_file(file) }
     state.calls.retain { call => call.client != slot }
+    for i in 0..state.bridges.len() {
+        if state.bridges[i].client == slot {
+            state.bridges[i].client_done = true
+            state.bridges[i].closed = true
+            state.pump = true
+        }
+        if session.feed is .Some(f) && f.cursor.generation == state.bridges[i].generation {
+            state.bridges[i].server_done = true
+            state.bridges[i].closed = true
+            state.pump = true
+        }
+    }
     if session.feed is .Some(f) {
         for i in 0..state.calls.len() {
             if state.calls[i].generation == f.cursor.generation && state.calls[i].result.is_none() {
@@ -58,8 +72,14 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
         state.revision += 1
         state.fleet = .None
     }
+    if input is .Frame(.LaneData(_, _) | .LaneAccept(_, _) | .LaneReset(_, _) | .LaneEnd(_) | .LaneCredit(_, _)) { state.pump = true }
+    bridge_step(mut session, mut state.bridges, input, mut frames) catch { _ => fail bad_request() }
     if session.satellite {
         satellite_step(mut session, mut state.calls, mut state.feeds, input, db, listener.dir, mut frames)?
+        if session.feed is .Some(f) {
+            let generation = f.cursor.generation
+            open_replies(mut session, mut state, generation, mut frames)
+        }
         return .Frames(move frames)
     }
     file_step(mut session, listener.dir, input, mut frames) catch {

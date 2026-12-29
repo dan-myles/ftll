@@ -110,3 +110,23 @@ test "file lanes verify content before publishing and keep archives admin-only" 
         assert frames[3] == ftll.link.Frame.LaneEnd(lane)
     }
 }
+
+test "read-only terminal input stops at the relay and output remains credit limited" {
+    let lanes = ftll.link.Lanes.new(false, 131072)
+    let ticket = lanes.offer(.Terminal, .None, 0)
+    let lane = ticket.lane.value
+    let ready = false
+    let input = Direction {}
+    let output = Direction {}
+    let frames: Vec<ftll.link.Frame> = []
+    let chunk = Vec.filled<u8>(65536, 42)
+    for _ in 0..3 { output.chunks.push_back(chunk.clone()) }
+    assert relay_side(mut lanes, lane, mut input, mut output, .Frame(.LaneAccept(lane, 131072)), mut frames, 1, false, mut ready)?
+    assert ready && output.chunks.len() == 1 && output.consumed == 131072
+    assert relay_side(mut lanes, lane, mut input, mut output, .Frame(.LaneData(lane, chunk.clone())), mut frames, 2, false, mut ready)?
+    assert input.chunks.is_empty()
+    assert relay_side(mut lanes, lane, mut input, mut output, .Frame(.LaneCredit(lane, 65536)), mut frames, 3, false, mut ready)?
+    assert output.chunks.is_empty()
+    assert relay_side(mut lanes, lane, mut input, mut output, .Frame(.LaneData(lane, chunk)), mut frames, 4, true, mut ready)?
+    assert input.chunks.len() == 1
+}

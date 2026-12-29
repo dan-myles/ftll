@@ -111,7 +111,7 @@ priv fn Feed.step(mut f: Feed, mut feeds: Feeds, input: Input, db: ftll.store.Db
                     f.check = 0
                 }
             }
-            .Cancel(_) | .Ping(_) => ()
+            .Cancel(_) | .Ping(_) | .LaneData(_, _) | .LaneEnd(_) | .LaneReset(_, _) | .LaneCredit(_, _) | .LaneAccept(_, _) => ()
             _ => fail bad_request()
         }
     }

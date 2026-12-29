@@ -6,6 +6,9 @@ priv struct Call {
     generation: u64
     payload: Vec<u8>
     expires: u64
+    entity: str = ""
+    lane: Option<ftll.protocol.LaneKind> = .None
+    typing: bool = false
     wire: Option<u64> = .None
     deadline: u64 = 0
     result: Option<ftll.link.Frame> = .None
@@ -19,24 +22,28 @@ priv fn error_frame(id: u64, code: str, message: str) -> ftll.link.Frame {
 // forwarded request. A reconnect cannot answer a previous link's requests.
 priv fn forward_calls(mut calls: Vec<Call>, mut feed: Feed, input: Input, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } fails { Rejected } {
     let now = std.sys.Clock.now()
+    let busy: Set<str> = Set.new()
     for i in 0..calls.len() {
         if calls[i].generation != feed.cursor.generation || calls[i].result.is_some() { continue }
+        if !busy.insert(calls[i].entity.clone()) { continue }
         if calls[i].wire is .Some(wire) {
             if input is .Frame(frame) {
                 if frame is .Reply(id, data) && id == wire {
                     let text = std.text.from_utf8(data) catch { _ => fail bad_request() }
                     let _ = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail bad_request() }
+                    let _ = busy.remove(calls[i].entity)
                     calls[i].result = .Some(.Reply(calls[i].id, data.clone()))
                     continue
                 }
                 if frame is .Error(id, data) && id == wire {
                     let text = std.text.from_utf8(data) catch { _ => fail bad_request() }
                     let _ = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail bad_request() }
+                    let _ = busy.remove(calls[i].entity)
                     calls[i].result = .Some(.Error(calls[i].id, data.clone()))
                     continue
                 }
             }
-            if now < calls[i].deadline { return }
+            if now < calls[i].deadline { continue }
             frames.push(.Cancel(wire))
         }
         if now >= calls[i].expires { continue }
@@ -44,7 +51,6 @@ priv fn forward_calls(mut calls: Vec<Call>, mut feed: Feed, input: Input, mut fr
         calls[i].deadline = now + 60000000000
         frames.push(.Request(feed.next, 60000, calls[i].payload.clone()))
         feed.next += 1
-        return
     }
 }
 
@@ -61,7 +67,12 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
     let raw = std.json.Value.parse(text) catch { _ => fail bad_request() }
     let .Some(body) = raw.get_view("request") else { fail bad_request() }
     caller.allow(body)?
-    if field(body, "kind")? != "command" { return false }
+    let kind = field(body, "kind")?
+    if kind == "terminal_attach" || kind == "terminal_close" || kind == "terminal_list" || kind == "terminal_resize" || kind == "device_watch" || kind == "scene_watch" {
+        relay_request(mut state, db, dir, client, id, timeout, caller, text)?
+        return true
+    }
+    if kind != "command" { return false }
     let request = std.json.decode<ftll.protocol.ClientRequest>(text) catch { _ => fail bad_request() }
     let .Command(original) = request.request else { fail bad_request() }
     let checked = std.json.Value.parse(std.json.encode(request.request)) catch { _ => fail bad_request() }
@@ -88,8 +99,13 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
         fail Rejected { code: "unreachable", message: "$machine is offline." }
     }
     if state.calls.len() >= 1024 { fail Rejected { code: "internal", message: "Too many requests in flight. Try again later." } }
+    let entity = match command.target() {
+        .Thread(thread) => "thread:${thread.value}"
+        .Project(project) => "project:${project.value}"
+        _ => "machine:$machine"
+    }
     let outbound = ftll.protocol.ClientRequest.new(request.id.clone(), .Command(move command))
     let payload = std.bytes.of_str(std.json.encode(outbound))
-    state.calls.push(Call { client, id, generation, payload, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
+    state.calls.push(Call { client, id, generation, payload, entity, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
     true
 }
