@@ -95,6 +95,12 @@ priv fn local_login(p: Preferences, flow: ftll.protocol.provider.SignIn) -> bool
     p.remote.live && p.login.listing && p.local && p.fleet.loaded && p.fleet.home == .Some(flow.machine.clone())
 }
 
+pub fn login_page_failed(mut app: App, url: str) -> bool {
+    if !(app.preferences.login.wait is .Some(flow) && flow.url == url) { return false }
+    app.preferences.error = .Local("Could not open the sign-in page. Copy the link and open it in your browser.")
+    true
+}
+
 priv fn open_login_page(mut app: App) {
     let .Some(flow) = app.preferences.login.wait else { return }
     if !local_login(app.preferences, flow) { return }

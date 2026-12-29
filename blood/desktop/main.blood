@@ -689,7 +689,14 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             if snap { continue }
             if std.mem.replace(mut desk.pages[i].state.url, .None) is .Some(url) {
                 if url.starts_with("https://") || url.starts_with("http://") {
-                    ui.desktop.open_url(url) catch { _ => std.sys.Stdio.eprintln("Could not open link") }
+                    ui.desktop.open_url(url) catch {
+                        _ => {
+                            if ftll.ui.login_page_failed(mut desk.pages[i].state, url) {
+                                r.invalidate(id)
+                                changed = true
+                            } else { std.sys.Stdio.eprintln("Could not open link") }
+                        }
+                    }
                 }
             }
             if std.mem.replace(mut desk.pages[i].state.notice, .None) is .Some(title) {
