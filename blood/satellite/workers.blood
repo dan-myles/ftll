@@ -169,6 +169,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, rpc: view Option<Constr
 }
 
 priv linear struct Worker {
+    forge: Option<std.sync.Shared<std.sync.Mutex<ForgeCache>>> = .None
     files: Option<std.sync.Shared<std.sync.Mutex<FileCache>>> = .None
     rpc: Option<ConstructRpc> = .None
     backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
@@ -181,7 +182,8 @@ priv linear struct Worker {
 }
 
 priv fn dispose_worker(move worker: Worker) needs { std.sys.Fs, std.os.Libc } {
-    let Worker { receiver, sender, equipment, backend, rpc, files, .. } = move worker
+    let Worker { receiver, sender, equipment, backend, rpc, files, forge, .. } = move worker
+    match move forge { .Some(cache) => std.sync.Shared.release_mutex(move cache), .None => {} }
     match move files { .Some(cache) => close_file_cache(move cache), .None => {} }
     match move rpc { .Some(client) => ConstructRpc.release(move client), .None => {} }
     release_backend(move backend)
@@ -447,13 +449,15 @@ priv fn start_workers(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.o
         queue.close()
         Vec.drain_with(move workers) { move thread => std.sys.Thread.join(move thread) }
     }
+    let forge = std.sync.Shared.new_mutex(ForgeCache {})
+    defer std.sync.Shared.release_mutex(move forge)
     let files = file_cache()
     defer close_file_cache(move files)
     let source = queue.with_receiver { r => r.share() }
     defer std.sync.Receiver.release(move source)
     for _ in 0..count {
         let handle: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = match backend { .Some(state) => .Some(state.share()), .None => .None }
-        let worker = Worker { files: .Some(files.share()), rpc: .Some(listener.rpc()), backend: move handle, equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: listener.jobs.sink(), limit }
+        let worker = Worker { forge: .Some(forge.share()), files: .Some(files.share()), rpc: .Some(listener.rpc()), backend: move handle, equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: listener.jobs.sink(), limit }
         match std.sys.Thread.spawn(move worker,{ move input => start_session_worker(move input) }) {
             .Ok(thread) => workers.push_linear(move thread)
             .Err(e) => { dispose_worker(move e.arg); fail e.error }

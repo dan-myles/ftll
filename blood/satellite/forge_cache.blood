@@ -1,0 +1,30 @@
+namespace ftll.satellite
+
+// Workers share one immutable environment, including the glab executable
+// and host. Always recheck the repository before using that host's status.
+priv struct ForgeCache {
+    until: u64 = 0
+    status: ftll.protocol.Forge = .Unknown
+}
+
+priv fn local_status(worker: Worker, dir: str) -> ftll.protocol.Forge
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Clock } {
+    let found: Option<ftll.worktree.GitLab> = try ftll.worktree.gitlab(dir)
+    if found.is_none() { return .Unknown }
+    let .Some(cache) = worker.forge else { return ftll.worktree.local_forge(dir) }
+    let now = std.sys.Clock.now()
+    let previous: Option<ftll.protocol.Forge> = std.sync.Shared.with_mutex(cache) { mut entry =>
+        if entry.until > now { .Some(entry.status.clone()) } else { .None }
+    }
+    if previous is .Some(state) { return state.clone() }
+    let status = ftll.worktree.local_forge(dir)
+    if status is .Unknown { return .Unknown }
+    let duration: u64 = if status is .Ready { .. } { 600000000000 } else { 60000000000 }
+    std.sync.Shared.with_mutex(cache) { mut entry =>
+        if entry.until <= now {
+            entry.status = status.clone()
+            entry.until = now+duration
+        }
+    }
+    move status
+}

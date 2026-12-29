@@ -65,6 +65,12 @@ priv fn pull_selector(input: str) -> ftll.protocol.PullSelector fails { ftll.pro
     .Number(n)
 }
 
+priv fn linked_pull(page: ftll.protocol.PullsView, watch: bool) -> ftll.protocol.ThreadPr {
+    let row = page.row
+    ftll.protocol.ThreadPr { number: row.number, url: page.url.clone(), title: row.title.clone(), state: row.state,
+        head: row.head.clone(), base: row.base.clone(), checks: row.checks, review: row.review, watch }
+}
+
 priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread, dir: str, managed: bool) -> ForgeResult
     needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Clock }
     fails { ftll.protocol.RpcError, ftll.worktree.ForgeError, ftll.worktree.Error, std.sys.IoError } {
@@ -73,7 +79,7 @@ priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread,
     match job.command {
         .Core(.GitForge { .. }) => {
             if managed { return ForgeResult { reply: rpc.call(.Request(.RepoForge),30000)? } }
-            ForgeResult { reply: .Core(.Forge { forge: ftll.worktree.local_forge(dir) }) }
+            ForgeResult { reply: .Core(.Forge { forge: local_status(worker,dir) }) }
         }
         .Core(.GitPrUnlink { .. }) => {
             if owner.pr.is_none() { return ForgeResult {} }
@@ -83,6 +89,11 @@ priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread,
             let selector = pull_selector(pr)?
             let (_,linked) = if managed { read_linked(rpc,job.project.id,move selector,false)? }
                 else { ftll.worktree.local_pull(dir,selector,false)? }
+            if owner.pr is .Some(old) && old.number == linked.number {
+                linked.watch = old.watch
+                if linked == old { return ForgeResult {} }
+                return ForgeResult { event: .Some(.ThreadPrUpdated { thread: id.clone(), pr: move linked }), previous: .Some(old.clone()) }
+            }
             ForgeResult { event: .Some(.ThreadPrLinked { thread: id.clone(), pr: move linked }) }
         }
         .Core(.GitPrWatch { watch,.. }) => {
@@ -95,7 +106,7 @@ priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread,
         .Core(.GitPrRefresh { .. }) => {
             let .Some(previous) = owner.pr else { return ForgeResult {} }
             let report: Option<ftll.protocol.PullsView> = .None
-            let (_,linked) = if managed {
+            let linked = if managed {
                 let reply = rpc.request<ftll.protocol.PullRead>(.Request(.RepoPullRead { project: job.project.id.clone(),
                     selector: .Number(previous.number),fresh: !job.background }),60000)?
                 let .Found { view_,login } = reply else { fail move_conflict("Cannot refresh the linked pull request") }
@@ -104,8 +115,14 @@ priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread,
                     page.me = login.clone()
                     report = .Some(move page)
                 }
-                ftll.worktree.pull_info(view_,previous.watch)?
-            } else { ftll.worktree.local_pull(dir,.Number(previous.number),previous.watch)? }
+                let (_,next) = ftll.worktree.pull_info(view_,previous.watch)?
+                move next
+            } else {
+                let (page,_) = ftll.worktree.gitlab(dir)?.pull(previous.number)?
+                let next = linked_pull(page,previous.watch)
+                if previous.watch { report = .Some(move page) }
+                move next
+            }
             if linked.number != previous.number { fail move_conflict("The linked pull request changed") }
             if linked.state is .Closed | .Merged { linked.watch = false }
             if linked == previous { return ForgeResult { report,previous: .Some(previous.clone()) } }
@@ -273,6 +290,13 @@ priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, no
             if event is .ThreadPrLinked { thread,pr } {
                 let _ = db.execute("DELETE FROM git_pr_marks WHERE thread=?1 AND key=?2",
                     [.Text(thread.value.clone()),.Text("ignore:${pr.number}")]) catch { e => return .Err(.Store(e)) }
+            }
+            if event is .ThreadPrLinked { thread,pr } | .ThreadPrUpdated { thread,pr } {
+                let key = "closed:${pr.number}:"
+                let mark = if pr.state == .Closed {
+                    PrChange.Mark { thread: thread.clone(), key, at: now }
+                } else { PrChange.Unmark { thread: thread.clone(), prefix: key } }
+                mark.write(db) catch { e => return .Err(.Store(e)) }
             }
             let _ = append_event(db,event.clone(),now) catch { e => return .Err(.Store(e)) }
             if placement is .Some(thread) {
