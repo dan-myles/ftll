@@ -32,26 +32,14 @@ priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
     std.text.from_utf8_lossy(out.stdout)
 }
 
-priv fn branch_ok(name: str) -> bool {
-    if name.is_empty() || name.len() > 200 || name.starts_with("-") || name.contains("..") || name.ends_with(".") { return false }
-    for part in name.split("/") {
-        if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false }
-        for i in 0..part.len() {
-            let b = part.byte(i)
-            if !std.text.is_ascii_alnum(b) && b != 45 && b != 95 && b != 46 { return false }
-        }
-    }
-    true
-}
-
 pub fn clone_bundle(dir: str, bundle: Option<str>, origin: str, branch: Option<str>)
     needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
-    if origin.is_empty() || origin.starts_with("-") || origin.len() > 2048 || origin.contains("\0") { fail .Invalid }
+    if origin.is_empty() || origin.starts_with("-") || origin.len() > ftll.protocol.MAX_URL || origin.contains("\0") { fail .Invalid }
     let name = branch ?? ""
     if bundle is .Some(file) {
         if !file.starts_with("/") || file.contains("\0") { fail .Invalid }
         let args: Vec<str> = ["clone", "--progress"]
-        if branch_ok(name) {
+        if ftll.protocol.branch_ok(name) {
             args.push("--branch")
             args.push(name.clone())
         }
@@ -60,10 +48,10 @@ pub fn clone_bundle(dir: str, bundle: Option<str>, origin: str, branch: Option<s
         args.push(".")
         let _ = run(dir, args, 1800)?
         let _ = run(dir, ["remote", "set-url", "origin", origin.clone()], 600)?
-        if branch_ok(name) { let _ = run(dir, ["remote", "set-head", "origin", name.clone()], 600)? }
+        if ftll.protocol.branch_ok(name) { let _ = run(dir, ["remote", "set-head", "origin", name.clone()], 600)? }
     } else {
         let _ = run(dir, ["init", "--quiet"], 600)?
-        if branch_ok(name) { let _ = run(dir, ["symbolic-ref", "HEAD", "refs/heads/$name"], 600)? }
+        if ftll.protocol.branch_ok(name) { let _ = run(dir, ["symbolic-ref", "HEAD", "refs/heads/$name"], 600)? }
         let _ = run(dir, ["remote", "add", "origin", origin.clone()], 600)?
     }
 }
@@ -74,7 +62,7 @@ pub fn initialize(dir: str, title: str) -> Option<str>
     if name.is_empty() || name.len() > 400 { fail .Invalid }
     let chars: u64 = 0
     for _ in name.chars() { chars += 1 }
-    if chars > 100 { fail .Invalid }
+    if chars > ftll.protocol.MAX_PROJECT_NAME { fail .Invalid }
     let root = std.os.DirFd.open_dir_nofollow(dir)?
     defer root.close_quiet()
     let readme = false
@@ -106,4 +94,18 @@ pub fn initialize(dir: str, title: str) -> Option<str>
         _ => ?
     }
     .None
+}
+
+pub fn progress(line: str) -> Option<(ftll.protocol.CloneStage, Option<u8>)> {
+    let text = std.text.strip_prefix(line.trim(), "remote: ") ?? line.trim()
+    let stage: ftll.protocol.CloneStage = if text.starts_with("Counting objects") || text.starts_with("Enumerating objects") { .Counting }
+        else if text.starts_with("Compressing objects") { .Compressing }
+        else if text.starts_with("Receiving objects") { .Receiving }
+        else if text.starts_with("Resolving deltas") { .Resolving }
+        else if text.starts_with("Updating files") { .Checkout }
+        else { return .None }
+    let parts = text.split(":")
+    if parts.len() < 2 { return .Some((stage, .None)) }
+    let n = std.num.parse_u64(parts[1].split("%")[0].trim()) ?? 256
+    .Some((stage, if n > 255 { .None } else { .Some(std.num.min(n, 100).to_u8()) }))
 }

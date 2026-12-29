@@ -55,7 +55,7 @@ pub fn listening(root: u32) -> Vec<u16> needs { std.sys.Process } fails { std.sy
         if !ports.contains(port) {
             ports.push(port)
             ports.sort()
-            if ports.len() > 16 { let _ = ports.pop() ?? 0 }
+            if ports.len() > ftll.protocol.MAX_PORTS { let _ = ports.pop() ?? 0 }
         }
     }
     ports

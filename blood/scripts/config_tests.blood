@@ -19,3 +19,11 @@ test "untrusted scripts and symlinked config are refused even with a fallback" {
     }
 }
 
+test "worktree setup is withheld until the project is trusted" {
+    let cfg = parse("t3.json", "{\"scripts\":[{\"name\":\"Setup\",\"command\":\"echo ready > .setup-done\",\"runOnWorktreeCreate\":true}]}")?
+    assert cfg.scripts.len() == 1
+    let setup = cfg.scripts[0].clone()
+    assert setup.run_on_worktree_create
+    assert (try launch_command(false, setup.command, .WorktreeCreated)).is_err()
+    assert launch_command(true, setup.command, .WorktreeCreated)? == "echo ready > .setup-done"
+}
