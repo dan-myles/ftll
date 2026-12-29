@@ -24,6 +24,11 @@ of the adjacent OFL variable fonts. See Rich text for the weight adjustments.
 ## Controls
 
 Pass a stable key within the current parent. Actions carry the caller's message type.
+For secondary actions inside an interactive row, pass
+`Button { tone: .Quiet, reveal_on_hover: true }`. Each action appears on
+keyboard focus or when the pointer enters its parent. The button stays
+in the accessibility tree and keeps its place in the layout.
+
 Rows and chips are content. Attach `v.on_click` immediately after them to make them actionable.
 
 ```blood

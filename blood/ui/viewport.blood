@@ -26,6 +26,9 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
     let face = span_font(theme, line, span.tone, w.font)
     let color = theme.ink
     if line.failed { color = theme.failure }
+    else if line.review.is_some() && span.tone == .Addition { color = theme.ok }
+    else if line.review.is_some() && span.tone == .Deletion { color = theme.failure }
+    else if line.call is .Some(info) && !info.review_file && !line.expanded && span.tone == .Plain { color = theme.ink2 }
     else if line.kind == .Plan && line.passed { color = theme.ink3 }
     else if line.kind == .Code && line.passed { color = theme.ok }
     else if line.kind == .Code { color = ftll.design.code_ink(theme, span.tone) }
@@ -35,7 +38,7 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
         let width = advance(w, span.end) - advance(w, span.start)
         if span.tone == .StringLit && !selected {
             let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect { x, y, w: width, h: w.font.line_height }, fill: style.chip, radius: ftll.design.SPACE_X1
+                at: ui.Rect { x, y: y + 3.0, w: width, h: w.font.line_height - 6.0 }, fill: style.chip, radius: ftll.design.SPACE_X1
             })
         }
         if style.underline.a > 0.0 || span.tone == .Deletion {
@@ -142,7 +145,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let style = if active { ui.Style { bg: .Some(theme.text_select) } }
         else if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
         else if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture.is_some() { ui.Style {} }
-        else if line.review.is_some() || (line.call.is_some() && k > 0 && app.transcript.messages[i].reply.is_some()) || line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+        else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
     let height = if app.transcript.split && i < app.transcript.inherited { app.transcript.past_height } else { app.transcript.height }
@@ -193,7 +196,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                     restore_choice(mut v, theme, run)
                     if app.construct.details is .Some(thread) && thread.id == app.thread {
                         let paused = limit_card(app) && app.transcript.recovery is .Some(at) && app.transcript.messages[at].turn == .Some(run.clone())
-                        reply_facts(mut v, app.theme, app.construct.totals, run, paused)
+                        reply_facts(mut v, app.theme, app.construct.totals, run, paused, app.construct.active)
                     }
                 }
             }
@@ -226,7 +229,25 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             v.describe_image(line.text)
             return
         }
+        if line.review.is_some() || (line.call is .Some(info) && info.review_file) {
+            let top = w.paragraph_gap
+            let bottom = k + 1 == app.transcript.messages[i].blocks.len() || app.transcript.messages[i].blocks[k+1].hidden || (line.review.is_some() && !line.expanded)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: w.height-top }, fill: if active { theme.text_select } else { theme.well } })
+            for x in [0.0f32, w.width-1.0] {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: top, w: 1.0, h: w.height-top }, fill: theme.line })
+            }
+            if line.review.is_some() {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: 1.0 }, fill: theme.line })
+            }
+            if bottom || line.review.is_some() {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height-1.0, w: w.width, h: 1.0 }, fill: theme.line })
+            }
+        }
         for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
+        let end = w.starts[w.starts.len()-1]
+        if end + 1 < w.stops.len() {
+            let _ = v.paint_text("…", ui.PaintText { at: ui.Rect { x: w.left + w.advances[end], y: w.inset, w: w.font.size_pt, h: w.font.line_height }, font: w.font, color: theme.ink2 })
+        }
         if app.transcript.messages[i].stopped && i + 1 == app.transcript.messages.len() && stopped_after(app) is .Some(after) {
             v.row("resume", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                 ftll.design.button(mut v, theme, "continue", if theme.language == .Spanish { "Reanudar" } else { "Resume" },
@@ -234,19 +255,18 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             }
         }
         if line.call is .Some(info) {
-            if k == 0 && i + 1 < app.transcript.messages.len() && !app.transcript.messages[i+1].blocks.is_empty() &&
-               app.transcript.messages[i+1].blocks[0].call.is_some() && app.transcript.messages[i+1].turn == app.transcript.messages[i].turn {
+            if k == 0 && !line.expanded {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height - 1.0, w: w.width, h: 1.0 }, fill: theme.line })
             }
             call_icons(mut v, theme, line, info)
         }
         if line.review is .Some(run) {
-            v.row("changes", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.row("changes", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: w.paragraph_gap, left: ftll.design.SPACE_X2, right: ftll.design.SPACE_X2 } }) { mut v =>
                 if line.kind == .Disclosure { ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3) }
                 v.spacer("fill", .Fill, .Hug)
                 ftll.design.button(mut v, theme, "review", if line.kind == .Command { app.theme.word("Open diff") } else { app.theme.word("Review") }, .Navigate(Route {
                     area: .Git, place: .Panel, path: "turn/${run.value}"
-                }), ftll.design.Button { tone: .Quiet })
+                }))
             }
         }
         if line.review.is_none() && ((line.kind == .Disclosure && line.call.is_none()) || line.kind == .Thought || line.kind == .Quote || (line.kind == .Command && line.passed)) {
@@ -262,7 +282,8 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             }
         }
     }
-    v.describe_label(line.text[w.stops[w.starts[first]]..w.stops[w.starts[stop]]])
+    if line.call.is_some() && !line.expanded { v.describe_label(line.text) }
+    else { v.describe_label(line.text[w.stops[w.starts[first]]..w.stops[w.starts[stop]]]) }
     if app.transcript.messages[i].origin is .Some(origin) {
         v.on_click(.Construct(.Origin(origin.clone())))
         v.describe_click_label(line.text)
@@ -316,6 +337,9 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
                             let line = m.blocks[k]
                             k = if line.kind == .Disclosure && !line.expanded { line.until } else { k + 1 }
                         }
+                    }
+                    if !m.author && m.source_item.is_some() && app.run.is_none() {
+                        v.on_input_masked(ui.InputMask.of(.Leave), |move _| .Pass)
                     }
                 }
                 if card { thread_tail(app, mut v) }

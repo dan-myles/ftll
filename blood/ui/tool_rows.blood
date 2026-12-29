@@ -9,6 +9,7 @@ pub struct Call {
     failed: bool = false
     operation: bool = false
     completed: bool = false
+    review_file: bool = false
     paths: Vec<str> = []
     counts: Vec<(u64, u64)> = []
     added: u64 = 0
@@ -227,15 +228,20 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
     }
     if reply < end && !files.is_empty() {
         let label = if files.len() == 1 { "1 file changed" } else { "${files.len()} files changed" }
-        if added + removed > 0 { label.push("   +$added  −$removed") }
         let head = t.messages[reply].blocks.len()
-        t.messages[reply].push(Line { text: move label, kind: .Disclosure, review: .Some(run.clone()), until: head + names.len() + 2, expanded: true })
+        let summary = Line { text: move label, kind: .Disclosure, review: .Some(run.clone()), until: head + names.len() + 2, expanded: true }
+        summary.spans.push(syntax.Span { start: 0, end: summary.text.len(), tone: .Plain })
+        if added + removed > 0 {
+            append_span(mut summary, "   +$added", .Addition)
+            append_span(mut summary, "  −$removed", .Deletion)
+        }
+        t.messages[reply].push(move summary)
         for n in 0..names.len() {
             let name = names[n].clone()
             for part in names[n].split("/") { if !part.is_empty() { name = part.clone() } }
             let result = if additions[n] + deletions[n] > 0 { "+${additions[n]}  −${deletions[n]}" } else { "" }
             t.messages[reply].push(Line { text: move name, kind: .Command, call: .Some(Call {
-                glyph: ftll.design.GLYPH_FILE_TEXT, result
+                glyph: ftll.design.GLYPH_FILE_TEXT, result, review_file: true, added: additions[n], removed: deletions[n]
             }) })
         }
         let sentinel = t.messages[reply].blocks.len()
@@ -247,10 +253,13 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
 
 priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: Call) {
     let w = line.layout
-    v.row("call", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap } }) { mut v =>
+    v.row("call", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap, left: if info.review_file { 8.0 } else { 0.0 }, right: if info.review_file { 12.0 } else { 0.0 } } }) { mut v =>
         ftll.design.icon(mut v, "mark", info.glyph, t.ink2)
         v.spacer("fill", .Fill, .Hug)
-        if !info.result.is_empty() && !line.expanded {
+        if info.review_file && info.added + info.removed > 0 {
+            ftll.design.label(mut v, t, "added", "+${info.added}", ftll.design.FONT_META, t.ok)
+            ftll.design.label(mut v, t, "removed", "−${info.removed}", ftll.design.FONT_META, t.failure)
+        } else if !info.result.is_empty() && !line.expanded {
             ftll.design.label(mut v, t, "result", call_result(t, info.result), ftll.design.FONT_META_SMALL, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
         }
         if !line.detail.is_empty() || line.fold_end > 0 || line.kind == .Disclosure {

@@ -21,6 +21,7 @@ priv fn styled_text(kind: Kind) -> bool {
 }
 
 priv fn span_font(theme: ftll.design.Theme, line: Line, tone: syntax.Tone, base: ui.Font) -> ui.Font {
+    if line.call.is_some() && tone == .Keyword { return theme.font(ftll.design.TEXT_UI_STRONG) }
     if line.kind == .Code { return ftll.design.code_font(theme, tone) }
     if styled_text(line.kind) { return ftll.design.rich_style(theme, rich_role(line, tone)).font }
     base
@@ -76,6 +77,7 @@ priv fn measure(mut w: Wrap, line: Line, theme: ftll.design.Theme, host: u64, st
         }
         let _ = ui.host_field_offsets(host, std.bytes.of_str(line.text[base..at]), face.size_pt, face.face.to_u64(), stops, mut widths)
         for i in 1..stops.len() {
+            if line.marker > 0 && base + stops[i] == line.marker { offset += ftll.design.SPACE_X2 }
             w.stops.push(base + stops[i])
             w.advances.push(offset + if widths.len() == stops.len() { widths[i] } else { i.to_f32() * face.size_pt })
         }

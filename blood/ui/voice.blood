@@ -27,6 +27,7 @@ pub struct Speech {
     speed: u64 = 0
     words: u64 = 0
     spoken: f32 = 0.0
+    elapsed: f32 = 0.0
     base: f32 = 180.0
     last: u64 = 0
     effects: Vec<VoiceEffect> = []
@@ -131,12 +132,19 @@ priv fn voice_action(mut app: App, action: VoiceAction, mut cmds: ui.Cmds<Msg>) 
             let now = std.perf.now_ns()
             let seconds = (now - app.speech.last).to_f32() / 1000000000.0
             app.speech.last = now
+            app.speech.elapsed += seconds
             app.speech.spoken += seconds * app.speech.base * speech_speed(app.speech.speed) / 60.0
             app.speech.effects.push(.Check)
             cmds.after(std.time.millis(250), .Voice(.Check(app.speech.generation)))
         }
         .Dictate(field) => { cmds.focus(field); app.speech.effects.push(.Dictate) }
     }
+}
+
+priv fn speech_time(seconds: u64) -> str {
+    let m = seconds / 60
+    let s = seconds % 60
+    if s < 10 { "$m:0$s" } else { "$m:$s" }
 }
 
 priv fn transport(app: App, mut v: ui.View<Msg>) {
@@ -146,9 +154,18 @@ priv fn transport(app: App, mut v: ui.View<Msg>) {
     v.row("speech", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         icon_button(mut v, t, "play", if s.paused { ftll.design.GLYPH_INLINE_PLAY } else { ftll.design.GLYPH_INLINE_PAUSE },
             if s.paused { t.word("Resume reading") } else { t.word("Pause reading") }, .Voice(.Pause))
-        ftll.design.label(mut v, t, "label", t.word("Read aloud"), ftll.design.TEXT_UI_STRONG, t.ink)
-        ftll.design.meter(mut v, t, "progress", s.spoken / std.num.max(1, s.words).to_f32(), t.ink, t.line_strong)
-        v.spacer("gap", .Fill, .Hug)
+        let remaining = std.num.max(0.0, s.words.to_f32() - s.spoken)
+        let estimate = s.elapsed + remaining * 60.0 / (s.base * speech_speed(s.speed))
+        let lit = (26.0 * s.spoken / std.num.max(1, s.words).to_f32()).to_u64()
+        ftll.design.label(mut v, t, "elapsed", speech_time(s.elapsed.to_u64()), ftll.design.FONT_META_SMALL, t.ink3)
+        v.row("progress", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            for i in 0..26 {
+                let ink = if i < lit { t.ok } else { t.line_strong }
+                v.rect("bar-$i", ui.Box { w: .Fill, h: .Fixed(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(ink) }) })
+            }
+        }
+        v.describe_label(t.word("Read aloud"))
+        ftll.design.label(mut v, t, "total", "≈${speech_time(std.f32.ceil(estimate).to_u64())}", ftll.design.FONT_META_SMALL, t.ink3)
         let speeds = ["1×", "1.25×", "1.5×", "0.75×"]
         ftll.design.button(mut v, t, "speed", speeds[s.speed], .Voice(.Speed))
         icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, t.word("Stop reading"), .Voice(.Stop))

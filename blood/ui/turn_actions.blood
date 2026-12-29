@@ -37,7 +37,7 @@ priv fn edit_choices(app: App, mut v: ui.View<Msg>, i: u64) {
     if app.run.is_some() || !current_item(app, item) || app.construct.active { return }
     for failed in app.composer.undelivered { if failed.item == item { return } }
     let t = app.theme
-    let quiet = ftll.design.Button { tone: .Quiet }
+    let quiet = ftll.design.Button { tone: .Quiet, reveal_on_hover: true }
     v.row("edit-actions", ui.Box { h: .Fill, justify: .End, align: .Center }) { mut v =>
         ftll.design.button(mut v, t, "edit", t.word("Edit from here"), .Side(.EditReply(item.clone(), false)), quiet)
         if row.turn.is_some() {

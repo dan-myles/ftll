@@ -91,7 +91,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let key = "thread-${thread.id.value}"
     let spanish = t.language == .Spanish
     if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
-        let fill = if dragging { t.press } else if selected && e.location { t.line_strong } else if selected { t.select } else { t.row_ground }
+        let fill = if dragging { t.press } else if selected && e.location { t.line_strong } else if selected { ftll.design.code_row(t) } else { t.row_ground }
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
             fade_exit: false, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.SETTLE), clip_children: true,
             ..t.interactive(fill, .Rest) })

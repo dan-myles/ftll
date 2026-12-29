@@ -23,11 +23,18 @@ priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
     let name = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "claude" => "Claude", "" => t.word("Agent"), _ => app.backend.clone() }
     let glyph = ftll.design.provider_glyph(app.backend) ?? ftll.design.GLYPH_TERMINAL
     let y = ftll.design.SPACE_X5
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: ftll.design.SIZE_THREAD_LOCATION - ftll.design.SPACE_X2, w: app.transcript.width, h: 1.0 }, fill: t.line })
+    if app.transcript.messages[i].blocks[0].kind == .Thought {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: ftll.design.SIZE_THREAD_LOCATION - ftll.design.SPACE_X2, w: app.transcript.width, h: 1.0 }, fill: t.line })
+    }
     let _ = v.paint_text(name, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW, y, w: 150.0, h: 20.0 }, font: t.font(ftll.design.TEXT_UI_STRONG), color: t.ink })
-    let time = app.transcript.messages[i].time
+    let time = app.transcript.messages[i].time.clone()
+    if app.construct.details is .Some(thread) && thread.id == app.thread && app.transcript.messages[i].turn is .Some(run) &&
+       app.construct.totals.turns.lookup(run.value) is .Some(facts) && facts.end is .Some(end) && facts.start > 0 && end >= facts.start {
+        if !time.is_empty() { time.push("  ") }
+        time.push(elapsed_work(end - facts.start))
+    }
     if !time.is_empty() {
-        let _ = v.paint_text(time, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW + 10.0 + v.measure_text(name, t.font(ftll.design.TEXT_UI_STRONG)), y, w: 70.0, h: 20.0 }, font: t.font(ftll.design.FONT_META_SMALL), color: t.ink2 })
+        let _ = v.paint_text(time, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW + 10.0 + v.measure_text(name, t.font(ftll.design.TEXT_UI_STRONG)), y, w: 132.0, h: 20.0 }, font: t.font(ftll.design.FONT_META_SMALL), color: t.ink2 })
     }
     let _ = v.paint_text(glyph, ui.PaintText { at: ui.Rect { x: 0.0, y, w: 20.0, h: 20.0 }, font: ui.Font { face: 63, explicit_face: true, size_pt: 16.0, line_height: 20.0, trim_line_height: false }, color: t.ink })
 }
@@ -61,10 +68,16 @@ priv fn thread_status(app: App, mut v: ui.View<Msg>) {
         }
         let drift: ui.canvas.Drift = if app.headless || t.reduced_motion { .Still } else { .Slide { period_ns: 1800000000 } }
         v.canvas("sweep", ui.Size.new(118.0, 6.0)) { mut ctx, _time =>
-            let a = ui.canvas.Pt.new(0.0, 3.0)
-            let b = ui.canvas.Pt.new(118.0, 3.0)
-            ctx.line(a, b, ui.canvas.StrokeStyle { width: 2.0, ink: t.palette.sage.with_alpha(0.24), dash_period: 4.0, dash_duty: 0.5 })
-            ctx.line(a, b, ui.canvas.StrokeStyle { width: 5.0, ink: t.palette.sage, s0: 0.4, s1: 0.54, dash_period: 4.0, dash_duty: 0.5, drift })
+            for i in 0..30 {
+                let x = 1.0 + i.to_f32() * 4.0
+                ctx.line(ui.canvas.Pt.new(x, 2.5), ui.canvas.Pt.new(x, 3.5), ui.canvas.StrokeStyle { width: 1.5, ink: t.palette.sage.with_alpha(0.42) })
+            }
+            for i in 0..4 {
+                let x = 1.0 + i.to_f32() * 4.0
+                ctx.line(ui.canvas.Pt.new(x, 3.0), ui.canvas.Pt.new(x + 104.0, 3.0), ui.canvas.StrokeStyle {
+                    width: 3.0, ink: t.palette.sage, s0: 0.46, s1: 0.48, drift
+                })
+            }
         }
     }
 }

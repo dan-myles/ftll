@@ -15,6 +15,7 @@ pub struct Wrap {
 }
 
 priv fn estimate(line: Line) -> f32 {
+    if line.review.is_some() { return ftll.design.SIZE_ROW_TWO }
     if line.call.is_some() && !line.expanded && line.fold_end == 0 { return ftll.design.SIZE_ITEM }
     if line.kind == .Disclosure && line.failed { return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 }
     match line.kind {
@@ -55,6 +56,14 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     }
     let same = line.layout.width == width && line.layout.font == f && line.layout.paragraph_gap == gap
     if same && line.layout.stable == std.u64.MAX { return false }
+    if line.call is .Some(call) && !call.verb.is_empty() && line.kind == .Command {
+        line.spans.clear()
+        let verb = theme.word(call.verb)
+        if !line.expanded && line.text.starts_with(verb) {
+            line.spans.push(syntax.Span { start: 0, end: verb.len(), tone: .Keyword })
+            if line.text.len() > verb.len() { line.spans.push(syntax.Span { start: verb.len(), end: line.text.len(), tone: .Plain }) }
+        }
+    }
     let w = std.mem.replace(mut line.layout, Wrap {})
     let text = line.text
     let lo: u64 = 0
@@ -93,6 +102,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
         else { 0.0 }
     if line.kind == .Plan { w.left += ftll.design.SIZE_MARK + ftll.design.SPACE_X2 }
     if line.kind == .Code || line.kind == .CodeHeader || line.kind == .Plan { w.left += ftll.design.SPACE_X4 }
+    if line.review.is_some() || (line.call is .Some(info) && info.review_file) { w.left += ftll.design.SPACE_X2 }
     w.left += line.indent.to_f32() * ftll.design.SPACE_X4
     w.hang = if line.marker > 0 { advance(w, line.marker) } else { 0.0 }
     let trailing = if line.review.is_some() { 84.0 } else if line.call.is_some() {
@@ -101,6 +111,14 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     } else { 0.0 }
     let available = width - trailing - if bubble { pad * 2.0 } else { w.left }
     w.starts.push(lo)
+    // Keep the full grapheme index for expansion, copying and accessibility.
+    // Running commands can include a multiline preview of their output.
+    if line.call is .Some(info) && !line.expanded && line.fold_end == 0 && (info.completed || info.failed || info.review_file) &&
+       w.advances[last] > available {
+        while lo < last && w.advances[lo+1] + f.size_pt <= available { lo += 1 }
+        w.starts.push(lo)
+        lo = last
+    }
     while lo < last {
         let limit = std.num.max(f.size_pt, available - if lo == 0 { 0.0 } else { w.hang })
         let hi = lo + 1
@@ -198,7 +216,16 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         let prose = construct && t.messages[i].blocks[k].kind == .Body
         if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
         let author = !construct && k == 0 && turn_author(t, i)
-        let gap = if author { ftll.design.SIZE_THREAD_LOCATION } else if prose && k > 0 && t.messages[i].blocks[k - 1].kind == .Body { ftll.design.SPACE_X3 } else { 0.0 }
+        let gap = if author { ftll.design.SIZE_THREAD_LOCATION } else { 0.0 }
+        let line = t.messages[i].blocks[k]
+        if line.review.is_some() { gap = ftll.design.SPACE_X4 }
+        if line.kind == .Body {
+            if k > 0 && t.messages[i].blocks[k-1].kind == .Body {
+                gap = if line.marker > 0 && t.messages[i].blocks[k-1].marker > 0 { 0.0 } else { ftll.design.SPACE_X3 }
+            } else if !author && k == 0 && i > 0 && !t.messages[i-1].blocks.is_empty() && t.messages[i-1].blocks[0].call.is_some() {
+                gap = ftll.design.SPACE_X4
+            }
+        }
         if t.messages[i].blocks[k].kind == .Plan {
             if k == 0 { gap += ftll.design.SPACE_X4 }
             else if k <= t.messages[i].plan.len() && t.messages[i].plan[k - 1] == .Running { f = theme.font(ftll.design.TEXT_UI_STRONG) }
