@@ -1,0 +1,52 @@
+namespace ftll.satellite
+
+test "Archived worktrees keep shared and dirty files and recover both sides of a persisted removal" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let data = resolve_project(tmp.path())?
+        let db = ftll.store.open("$data/$DATABASE",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let dir = "$data/repo"
+        let path = "$data/worktrees/topic"
+        std.sys.Fs.make_dir_all(dir)?
+        let _ = move_git(dir,["init","-b","main"])?
+        std.sys.write_text("$dir/file","keep")?
+        let _ = move_git(dir,["add","file"])?
+        let _ = move_git(dir,["commit","-m","seed"])?
+        let _ = move_git(dir,["worktree","add","-b","topic",path.clone()])?
+        let ws = ftll.protocol.Workspace { path: path.clone(), worktree: true }
+        let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1)",[.Text(dir.clone())])?
+        let _ = db.execute("UPDATE threads SET json=json_set(json,'$.workspace',json(?1))",[.Text(std.json.encode(ws))])?
+        let id = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadPlaced { thread: id.clone(), place: ftll.protocol.Placement { shelf: .Archived } },2)?
+        let setting = std.json.decode<ftll.protocol.settings.MachineSettings>(r#"{"projects":{"p1":{"worktrees.cleanup_archived_days":1}}}"#)?
+        std.sys.Fs.make_dir_all("$data/$OPENCODE_HOME")?
+        std.sys.write_text("$data/$OPENCODE_HOME/loadout.json",std.json.encode(StoredLoadout { settings: .Some(setting.clone()) }))?
+        assert !eligible(db,id,ftll.protocol.settings.MachineSettings {},86400002)?
+        assert !eligible(db,id,setting,86400001)?
+        assert eligible(db,id,setting,86400002)?
+        let other = thread_record(db,id)?
+        other.id = ftll.protocol.ThreadId { value: "other" }
+        let _ = append_event(db,.ThreadCreated(other.clone()),3)?
+        assert !eligible(db,id,setting,86400002)?
+        let _ = append_event(db,.ThreadDeleted { thread: other.id.clone() },4)?
+        let .Some(job) = park_job(db,id,.None)? else { fail ftll.store.Error.Invalid }
+        let .Mark(branch) = park_locked(data,job)? else { fail ftll.store.Error.Invalid }
+        mark_parked(db,id,.Some(branch.clone()),5)?
+        let .Some(armed) = park_job(db,id,.None)? else { fail ftll.store.Error.Invalid }
+        std.sys.write_text("$path/later","local")?
+        assert park_locked(data,armed)? is .Clear
+        assert std.sys.Fs.read_text("$path/later")? == "local"
+        std.sys.Fs.remove("$path/later")?
+        assert park_locked(data,armed)? is .Unchanged
+        assert !std.sys.Fs.exists(path)?
+        let .Some(open) = park_job(db,id,.Some(ftll.protocol.RequestId { value: "open" }))? else { fail ftll.store.Error.Invalid }
+        assert park_locked(data,open)? is .Clear
+        assert park_locked(data,open)? is .Clear
+        assert std.sys.Fs.read_text("$path/file")? == "keep"
+        mark_parked(db,id,.None,6)?
+        assert park_job(db,id,open.request)?.is_none()
+    }
+}

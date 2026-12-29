@@ -44,6 +44,13 @@ test "group exchange rejects stale data and replays without swapping twice" {
         let unsafe_result: Option<Vec<str>> = try parkable(ws, request.projects, .Force)
         assert unsafe_result.is_none()
         std.sys.Fs.remove("$root/unowned")?
+        for member in members { std.sys.write_text("$root/${member.folder}/file", "clean")? }
+        ws.parked = .Some(parking_marker(ws,request.projects)?)
+        park_checkout(base,ws,request.projects)?
+        assert !std.sys.Fs.exists(root)?
+        reopen_checkout(base,ws,request.projects)?
+        reopen_checkout(base,ws,request.projects)?
+        assert capture_group(root,members)? == clean
         retire_group(base, ws, request.projects, .Force)?
         retire_group(base, ws, request.projects, .Force)?
         assert !std.sys.Fs.exists(root)?

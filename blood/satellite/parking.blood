@@ -1,0 +1,169 @@
+namespace ftll.satellite
+
+priv const PARK_DAYS: str = "worktrees.cleanup_archived_days"
+
+priv struct Parking {
+    next: u64 = std.u64.MAX
+    candidates: std.VecDeque<ftll.protocol.ThreadId> = std.VecDeque.new()
+    busy: Option<ftll.protocol.ThreadId> = .None
+    settings: ftll.protocol.settings.MachineSettings = ftll.protocol.settings.MachineSettings {}
+}
+
+priv struct ParkJob {
+    thread: ftll.protocol.ThreadId
+    workspace: ftll.protocol.Workspace
+    projects: Vec<str>
+    request: Option<ftll.protocol.RequestId> = .None
+}
+
+priv enum Parked { Unchanged, Mark(str), Clear, Failed }
+
+priv fn configure_parking(mut state: Parking, settings: Option<ftll.protocol.settings.MachineSettings>) {
+    state.settings = settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    state.next = std.u64.MAX
+    state.candidates = std.VecDeque.new()
+    if (state.settings.get(PARK_DAYS,.None).as_u64() ?? 0) > 0 { state.next = 0 }
+    for key in state.settings.projects.keys_view() {
+        if (state.settings.get(PARK_DAYS,.Some(ftll.protocol.ProjectId { value: key.clone() })).as_u64() ?? 0) > 0 { state.next = 0; break }
+    }
+}
+
+priv fn needs_checkout(command: ftll.protocol.Command) -> bool {
+    let .Core(action) = command else { return false }
+    match action {
+        .ThreadShelve { shelf, .. } => !(shelf is .Archived)
+        .ThreadRestore { place, .. } => !(place.shelf is .Archived)
+        .MessageSend { .. } | .ThreadResume { .. } | .SlashCommandRun { .. } |
+        .ThreadCompact { .. } | .QueueSendNow { .. } | .DeliveryRetry { .. } |
+        .GitAction { .. } | .GitSwitch { .. } | .GitBranchCreate { .. } => true
+        _ => false
+    }
+}
+
+priv fn park_job(db: ftll.store.Db, id: ftll.protocol.ThreadId, request: Option<ftll.protocol.RequestId>) -> Option<ParkJob>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let t = changing(db,id)?
+    let .Some(ws) = t.workspace else { return .None }
+    if !ws.worktree || (request.is_some() && ws.parked.is_none()) { return .None }
+    let paths: Vec<str> = []
+    if ws.repositories.is_empty() { paths.push(project_record(db,t.project)?.path.clone()) }
+    else {
+        ftll.protocol.check_layout(t.project,ws.repositories) catch { _ => fail move_conflict("The checkout layout changed") }
+        for member in ws.repositories { paths.push(project_record(db,member.project)?.path.clone()) }
+    }
+    .Some(ParkJob { thread: id.clone(), workspace: ws.clone(), projects: move paths, request: request.clone() })
+}
+
+priv fn eligible(db: ftll.store.Db, id: ftll.protocol.ThreadId, settings: ftll.protocol.settings.MachineSettings, now: i64) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let t = changing(db,id)?
+    let .Some(ws) = t.workspace else { return false }
+    if !ws.worktree || t.status.is_running() || !(t.sidebar.shelf is .Archived) { return false }
+    let days = settings.get(PARK_DAYS,.Some(t.project.clone())).as_u64() ?? 0
+    if days == 0 || days > std.i64.MAX.to_u64()/86400000 ||
+        now.saturating_sub(t.sidebar.placed_at ?? t.updated_at) < (days*86400000).to_i64() { return false }
+    db.integer("SELECT EXISTS(SELECT 1 FROM threads WHERE id<>?1 AND json->>'$.workspace.path'=?2)
+        OR EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')
+        OR EXISTS(SELECT 1 FROM queue WHERE thread=?1)",[.Text(id.value.clone()),.Text(ws.path.clone())])? == 0
+}
+
+// The writer owns the thread gate. Workers acquire all repository and file
+// stripes in the same order as Git writes and reread the persisted decision.
+priv fn park_locked(data: str, job: ParkJob)
+    -> Parked needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ftll.store.Sqlite }
+    fails { ftll.protocol.RpcError, ftll.store.Error, ftll.worktree.Error, std.os.Errno, std.sys.IoError } {
+    let ws = job.workspace
+    let projects: Vec<str> = []
+    let paths: Vec<str> = [ws.path.clone()]
+    for project in job.projects {
+        let dir = resolve_project(project)?
+        paths.push(dir.clone())
+        paths.push(ftll.worktree.repository_lock_key(dir)?)
+        projects.push(move dir)
+    }
+    let stripes: Map<str,str> = Map.new()
+    for path in paths {
+        let hash = ftll.files.hash_hex(std.bytes.of_str(path))
+        stripes.insert(hash[0..2].clone(),path.clone())
+    }
+    let keys = stripes.keys()
+    keys.sort()
+    let locks = Vec.new_linear<std.os.Fd>()
+    defer Vec.drain_with(move locks) { move fd => std.os.close_quiet(move fd) }
+    for key in keys {
+        if stripes.lookup(key) is .Some(path) { locks.push_linear(writer_lock(data,path)?) }
+    }
+    let db = ftll.store.connect("$data/$DATABASE",false)?
+    defer ftll.store.close(move db)
+    let .Some(current) = park_job(db,job.thread,job.request)? else { return .Failed }
+    if current.workspace != ws || current.projects != job.projects { return .Failed }
+    let home = std.path.join(data,WORKTREES)
+    if job.request.is_some() {
+        ftll.worktree.reopen_checkout(home,ws,projects)?
+        return .Clear
+    }
+    let exists = std.sys.Fs.exists(ws.path)?
+    if !eligible(db,job.thread,checkout_settings(data)?,std.sys.Clock.wall().ns/1000000)? {
+        return if exists && ws.parked.is_some() { .Clear } else { .Unchanged }
+    }
+    if ws.parked.is_none() { return .Mark(ftll.worktree.parking_marker(ws,projects)?) }
+    // A failed rename leaves the original tree. Once it has moved, keep
+    // the marker so the next pass can finish removing the private copy.
+    ftll.worktree.park_checkout(home,ws,projects) catch {
+        _ => { if std.sys.Fs.exists(ws.path)? { return .Clear }; return .Unchanged }
+    }
+    .Unchanged
+}
+
+priv fn scan_parking(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: u64)
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    if run.parking.next <= now {
+        run.parking.next = now+3600000000000
+        for row in db.query("SELECT id FROM threads WHERE json->>'$.workspace.worktree'=1
+            AND (json->>'$.sidebar.shelf.shelf'='archived' OR json->>'$.workspace.parked' IS NOT NULL)",[])? {
+            run.parking.candidates.push_back(ftll.protocol.ThreadId { value: row[0].text()? })
+        }
+    }
+    if run.parking.busy.is_some() || run.parking.candidates.is_empty() { return }
+    let at = std.sys.Clock.wall().ns/1000000
+    while run.parking.candidates.pop_front() is .Some(id) {
+        if run.state.inflight.contains(id) || run.capturing.contains(id) || run.delivering.contains(id) || run.draining == .Some(id.clone()) { continue }
+        let .Some(job) = park_job(db,id,.None) catch { ftll.protocol.RpcError { .. } => continue, e => fail e } else { continue }
+        if job.workspace.parked.is_none() && !(eligible(db,id,run.parking.settings,at) ?? false) { continue }
+        if queue.try_send(.Park(job.clone())) is .Ok(_) { run.parking.busy = .Some(id.clone()) }
+        else { run.parking.candidates.push_front(id.clone()) }
+        break
+    }
+}
+
+priv fn mark_parked(db: ftll.store.Db, id: ftll.protocol.ThreadId, branch: Option<str>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.begin()?
+    errdefer db.rollback()
+    let _ = append_event(db,.ThreadWorktreeParked { thread: id.clone(), branch: branch.clone() },now)?
+    db.commit()?
+}
+
+priv fn finish_parking(mut run: Scheduler, db: ftll.store.Db, listener: Listener, job: ParkJob, result: Parked, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    if job.request is .Some(request) {
+        run.active -= 1
+        if !(result is .Clear) {
+            let reason = move_conflict("Cannot reopen this worktree. Check the saved branch and the checkout folder.")
+            complete(mut run,listener,request,"{\"Err\":${std.json.encode(reason)}}")?
+            return
+        }
+        mark_parked(db,job.thread,.None,now)?
+        run.state.release(job.thread,request)
+        run.waiting.push_front(request.clone())
+        if !run.watches.active.is_empty() { run.watches.wake = 0 }
+        return
+    }
+    run.parking.busy = .None
+    if result is .Mark(saved) {
+        if (eligible(db,job.thread,run.parking.settings,now) ?? false) {
+            mark_parked(db,job.thread,.Some(saved.clone()),now)?
+            run.parking.candidates.push_front(job.thread.clone())
+        }
+    } else if result is .Clear { mark_parked(db,job.thread,.None,now)? }
+}

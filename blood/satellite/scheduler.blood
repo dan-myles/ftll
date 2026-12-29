@@ -10,6 +10,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    parking: Parking = Parking {}
     suggesting: Set<ftll.protocol.ThreadId> = Set.new()
     watch_due: u64 = 0
     resume_wake: u64 = 0
@@ -155,7 +156,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 }
             }
         }
-        if waiting_for_login(run,pending.call.command) {
+        if run.parking.busy == .Some(pending.thread.clone()) || waiting_for_login(run,pending.call.command) {
             run.waiting.push_back(move request)
             continue
         }
@@ -180,6 +181,21 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             if current != .Some(saved) {
                 let error = move_conflict("This scheduled resume has changed")
                 complete(mut run,listener,request,"{\"Err\":${std.json.encode(error)}}")?
+                continue
+            }
+        }
+        if needs_checkout(pending.call.command) && db.optional("SELECT json->>'$.workspace.parked' FROM threads WHERE id=?1 AND json->>'$.workspace.parked' IS NOT NULL",[.Text(pending.thread.value.clone())])?.is_some() {
+            let plan = park_job(db,pending.thread,.Some(request.clone())) catch {
+                ftll.protocol.RpcError { code,message } => {
+                    let err = refusal(db,pending.call,ftll.protocol.RpcError { code,message: message.clone() })?
+                    complete(mut run,listener,request,err)?
+                    continue
+                }
+                e => fail e
+            }
+            if plan is .Some(job) {
+                if queue.try_send(.Park(job.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
+                run.active += 1
                 continue
             }
         }
@@ -346,6 +362,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             let _ = save_clone(db,.Repo(.CloneList {}),report,now)?
         }
         .Sampled(thread,sample,roots) => emit_git(mut run.watches,listener,thread,sample,roots,now)?
+        .ParkingDone(job,result) => finish_parking(mut run,db,listener,job,result,now)?
         .GitChanged(roots) => {
             for sub in run.watches.active {
                 for root in sub.roots {

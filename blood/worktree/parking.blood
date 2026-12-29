@@ -1,0 +1,83 @@
+namespace ftll.worktree
+
+// The single-checkout marker is the branch. Groups keep branches in layout
+// order as JSON so either satellite can recover the other's interrupted pass.
+pub fn parking_marker(ws: ftll.protocol.Workspace, projects: [str]) -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    if !ws.worktree || projects.is_empty() { fail .Invalid }
+    if !ws.repositories.is_empty() { return std.json.encode(parkable(ws,projects,.Automatic)?) }
+    if projects.len() != 1 { fail .Invalid }
+    let item = listed(projects[0],ws.path)?
+    let .Some(branch) = removable(ws.path)? else { fail .Invalid }
+    if item.branch != .Some(branch.clone()) { fail .Invalid }
+    if !read(ws.path,["status","--porcelain","-z","--ignored","--untracked-files=normal"])?.is_empty() { fail .Invalid }
+    branch.clone()
+}
+
+pub fn park_checkout(parent: str, ws: ftll.protocol.Workspace, projects: [str])
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let .Some(saved) = ws.parked else { fail .Invalid }
+    if std.sys.Fs.exists(ws.path)? && parking_marker(ws,projects)? != saved { fail .Invalid }
+    if !ws.repositories.is_empty() { retire_group(parent,ws,projects,.Automatic)? }
+    else if std.sys.Fs.exists(ws.path)? { remove_worktree(projects[0],ws.path,false)? }
+}
+
+priv fn add_saved(project: str, path: str, branch: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let parent = std.path.parent(path) catch { _ => fail .Invalid }
+    let dir = pin_cwd(parent)?
+    defer dir.close_quiet()
+    if !std.sys.Fs.exists(path)? {
+        check_branch(project,branch)?
+        let _ = revision(project,"refs/heads/$branch^{commit}")?
+        let _ = git(project,["-c","core.hooksPath=/dev/null","worktree","add","--",path.clone(),branch.clone()],60,[])?
+    }
+    if listed(project,path)?.branch != .Some(branch.clone()) { fail .Invalid }
+}
+
+// Publish the complete group with one rename. A retry can finish either the
+// private staging tree or the Git metadata repairs following publication.
+pub fn reopen_checkout(parent: str, ws: ftll.protocol.Workspace, projects: [str])
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let .Some(saved) = ws.parked else { fail .Invalid }
+    if !ws.worktree || projects.is_empty() { fail .Invalid }
+    if ws.repositories.is_empty() {
+        if projects.len() != 1 { fail .Invalid }
+        add_saved(projects[0],ws.path,saved)?
+        return
+    }
+    let branches = std.json.decode<Vec<str>>(saved) catch { _ => fail .Invalid }
+    let tag = std.path.file_name(ws.path) catch { _ => fail .Invalid }
+    let home = "$parent/.groups"
+    if ws.path != "$home/$tag" || tag.len() != 64 || branches.len() != projects.len() ||
+        ws.repositories.len() != projects.len() || projects.len() < 2 { fail .Invalid }
+    check_oid(tag)?
+    ftll.protocol.check_layout(ws.repositories[0].project,ws.repositories) catch { _ => fail .Invalid }
+    let dir = pin_cwd(home)?
+    defer dir.close_quiet()
+    if !std.sys.Fs.exists(ws.path)? {
+        retire_group(parent,ws,projects,.Automatic)?
+        let name = ".opening-$tag"
+        mkdirs(dir,name)?
+        let staging = dir.open_dir_at_nofollow(name)?
+        defer staging.close_quiet()
+        managed(staging,"",ws.repositories)?
+        for i in 0..projects.len() {
+            check_branch(projects[i],branches[i])?
+            let _ = revision(projects[i],"refs/heads/${branches[i]}^{commit}")?
+        }
+        for i in 0..projects.len() {
+            let folder = ws.repositories[i].folder
+            let prefix = std.path.parent(folder) ?? ""
+            if !prefix.is_empty() && prefix != "." { mkdirs(staging,prefix)? }
+            add_saved(projects[i],"$home/$name/$folder",branches[i])?
+        }
+        dir.rename_at_bytes(name,dir,tag)?
+    }
+    for i in 0..projects.len() {
+        let path = "${ws.path}/${ws.repositories[i].folder}"
+        validate_workspace(projects[i],path)?
+        let _ = git(projects[i],["worktree","repair","--",path.clone()],60,[])?
+        if listed(projects[i],path)?.branch != .Some(branches[i].clone()) { fail .Invalid }
+    }
+}
