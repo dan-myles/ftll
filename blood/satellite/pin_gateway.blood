@@ -72,7 +72,7 @@ priv fn chat_lines(client: ftll.link.Stream, key: ftll.protocol.credential.Secre
     pending.push_bytes(bytes[end..bytes.len])
 }
 
-priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat)
+priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat, mut started: bool)
     needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } fails { ftll.link.LinkError } {
     let until = std.sys.Clock.now()+3600000000000
     let rx = std.bytes.Bytes.new()
@@ -99,10 +99,14 @@ priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shar
                 }
             }
         }
-        chat_error(client,if head.status >= 400 && head.status < 500 { head.status } else { 502 })
+        started = true
+        // The upstream may already have charged for this POST. A retryable
+        // status would ask OpenCode to issue the prompt again.
+        chat_error(client,if head.status == 401 || head.status == 403 { head.status } else { 400 })
         return
     }
     let mime = if chat.streaming { "text/event-stream" } else { "application/json" }
+    started = true
     client.write(std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nConnection: close\r\n\r\n"),until)?
     let pending = std.bytes.Bytes.new()
     defer pending.zeroize()
@@ -146,7 +150,7 @@ priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shar
     }
 }
 
-priv fn forward_chat(client: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat)
+priv fn forward_chat(client: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat, mut started: bool)
     needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { ftll.link.LinkError } {
     let .Some(target) = chat_url(chat.route.endpoint.base_url) else { fail .Closed }
     let url = std.url.parse(target) catch { _ => fail .Closed }
@@ -165,7 +169,7 @@ priv fn forward_chat(client: ftll.link.Stream, shared: view std.sync.Shared<std.
     defer header.zeroize()
     upstream.write(std.bytes.of_str(header),until)?
     upstream.write(std.bytes.of_str(chat.body),until)?
-    chat_response(client,upstream,shared,chat)?
+    chat_response(client,upstream,shared,chat,mut started)?
 }
 
 priv fn receive_chat(client: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>) -> Chat
@@ -234,7 +238,10 @@ priv fn chat_connection(move job: Ingress)
     defer client.close()
     let .Ok(request) = try receive_chat(client,shared) else { chat_error(client,401); return }
     // Never repeat a POST after a timeout or write another response after a partial stream.
-    forward_chat(client,shared,request) ?? ()
+    let started = false
+    forward_chat(client,shared,request,mut started) catch { _ =>
+        if !started { chat_error(client,400) }
+    }
 }
 
 priv fn serve_logins(socket: std.os.Fd, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>)

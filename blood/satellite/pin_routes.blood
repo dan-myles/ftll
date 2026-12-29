@@ -111,7 +111,7 @@ priv fn route_provider(route: PinRoute, port: u16) -> std.json.Value {
         let model = std.json.object()
         model.push("name",.Str { value: id.clone() })
         model.push("modelID",.Str { value: "${route.alias}/$id" })
-        models.push(id.clone(),model.finish())
+        models.push(id,model.finish())
     }
     let settings = std.json.object()
     settings.push("baseURL",.Str { value: "http://127.0.0.1:$port/v1" })
@@ -137,7 +137,7 @@ priv fn pin_config(config: std.json.Value, aliases: Map<str,std.json.Value>) -> 
         }
     }
     for name in aliases.keys_view() {
-        if aliases.lookup(name) is .Some(entry) { providers.push(name.clone(),entry) }
+        if aliases.lookup(name) is .Some(entry) { providers.push(name,entry) }
     }
     root.push("providers",providers.finish())
     root.finish().encode()
@@ -156,7 +156,7 @@ priv fn install_routes(mut state: Credentials, mut loadout: Loadout, accounts: V
         let reserved = for row in rows {
             if row.integration == route.alias && !row.id.starts_with("${route.alias}-") { break true }
         } else { false }
-        if reserved || loadout.aliases.contains(route.alias) { continue }
+        if reserved || loadout.aliases.contains(route.alias) { fail account_error() }
         if state.routes.get_view(id) is .Some(old) && old.choice.pin.version == account.version &&
             std.json.encode(old.endpoint) == std.json.encode(route.endpoint) {
             for row in rows {
@@ -179,7 +179,7 @@ priv fn install_routes(mut state: Credentials, mut loadout: Loadout, accounts: V
         let installed = for row in rows {
             if row.id == route.local && row.integration == route.alias && row.active && matches_token(row.value,route.token) { break true }
         } else { false }
-        if !installed && !change_account(.Create { id: route.local.clone(), integration: route.alias.clone(), label: "FTLL", value, activate: true }) { continue }
+        if !installed && !change_account(.Create { id: route.local.clone(), integration: route.alias.clone(), label: "FTLL", value, activate: true }) { fail account_error() }
         let _ = keep.insert(route.local.clone())
         state.routes.insert(id.clone(),route.clone())
     }
