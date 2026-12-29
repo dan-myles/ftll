@@ -1,0 +1,93 @@
+namespace ftll.webview
+
+@derive(Copy)
+pub enum Error { Unavailable, Invalid }
+pub linear struct Studio { priv view: u64, priv handler: u64, priv controller: u64 }
+
+priv fn serve(handler: u64,controller: u64,page: Page) -> u64 needs { WebKit } fails { Error } {
+    let state = dict()
+    let uuid = get(get(WebKit.cls(c"NSUUID"),c"UUID"),c"UUIDString")
+    let address = call(ns("$SCHEME://studio/doc/"),c"stringByAppendingString:",uuid)
+    let request = call(WebKit.cls(c"NSURLRequest"),c"requestWithURL:",call(WebKit.cls(c"NSURL"),c"URLWithString:",address))
+    if request == 0 { fail .Invalid }
+    put(state,"url",address)
+    put(state,"html",call(ns(page.html),c"dataUsingEncoding:",4))
+    put(state,"csp",ns(csp(page.cdns)))
+    put(state,"queue",get(WebKit.cls(c"NSMutableArray"),c"array"))
+    let files = dict()
+    for file in page.files {
+        if file.path.starts_with("doc/") || file.mime.contains("\r") || file.mime.contains("\n") { fail .Invalid }
+        let f = dict()
+        put(f,"mime",ns(file.mime))
+        put(f,"data",data(file.bytes))
+        put(files,"$SCHEME://studio/${file.path}",f)
+    }
+    put(state,"files",files)
+    let script = WebKit.three(get(WebKit.cls(c"WKUserScript"),c"alloc"),
+        WebKit.sel(c"initWithSource:injectionTime:forMainFrameOnly:"),ns(page.bridge),0,1)
+    if script == 0 { fail .Unavailable }
+    let _ = get(controller,c"removeAllUserScripts")
+    set(controller,c"addUserScript:",script)
+    let _ = get(script,c"release")
+    WebKit.associate(handler,WebKit.start().raw(),state,1)
+    request
+}
+
+pub fn open(parent: u64,w: f64,h: f64,page: Page) -> Studio needs { WebKit } fails { Error } {
+    if WebKit.main_thread() == 0 || parent == 0 || WebKit.cls(c"WKWebView") == 0 { fail .Unavailable }
+    let handler = delegate()
+    if handler == 0 { fail .Unavailable }
+    defer get(handler,c"release")
+    let config = get(WebKit.cls(c"WKWebViewConfiguration"),c"new")
+    defer get(config,c"release")
+    let store = get(WebKit.cls(c"WKWebsiteDataStore"),c"nonPersistentDataStore")
+    if store == 0 { fail .Unavailable }
+    set(config,c"setWebsiteDataStore:",store)
+    let _ = WebKit.two(config,WebKit.sel(c"setURLSchemeHandler:forURLScheme:"),handler,ns(SCHEME))
+    let controller = get(config,c"userContentController")
+    let _ = WebKit.two(controller,WebKit.sel(c"addScriptMessageHandler:name:"),handler,ns("ipc"))
+    let request = serve(handler,controller,page)?
+    let view = WebKit.frame(get(WebKit.cls(c"WKWebView"),c"alloc"),WebKit.sel(c"initWithFrame:configuration:"),objc.CgRect.new(0.0,0.0,w,h),config)
+    if view == 0 { fail .Unavailable }
+    set(view,c"setNavigationDelegate:",handler)
+    set(view,c"setUIDelegate:",handler)
+    set(view,c"setAutoresizingMask:",18)
+    set(parent,c"addSubview:",view)
+    set(view,c"loadRequest:",request)
+    Studio { view,handler,controller }
+}
+
+pub fn Studio.load(s: Studio,page: Page) needs { WebKit } fails { Error } {
+    if WebKit.main_thread() == 0 { fail .Unavailable }
+    let request = serve(s.handler,s.controller,page)?
+    set(s.view,c"loadRequest:",request)
+}
+
+pub fn Studio.receive(s: Studio) -> Option<str> needs { WebKit } {
+    if WebKit.main_thread() == 0 { return .None }
+    let q = lookup(state_of(s.handler),"queue")
+    let item = get(q,c"firstObject")
+    if item == 0 { return .None }
+    let text = WebKit.utf8(item,WebKit.sel(c"UTF8String"))
+    let valid = (text ?? "").len() == call(item,c"lengthOfBytesUsingEncoding:",4)
+    set(q,c"removeObjectAtIndex:",0)
+    if valid { text } else { .None }
+}
+
+pub fn Studio.post(s: Studio, value: std.json.Value) needs { WebKit } fails { Error } {
+    if WebKit.main_thread() == 0 || get(s.view,c"isLoading") != 0 { fail .Unavailable }
+    let address = get(get(s.view,c"URL"),c"absoluteString")
+    if call(lookup(state_of(s.handler),"url"),c"isEqualToString:",address) == 0 { fail .Unavailable }
+    let command = ns("window.__ftll&&window.__ftll.receive(${std.json.encode(value)})")
+    let _ = WebKit.two(s.view,WebKit.sel(c"evaluateJavaScript:completionHandler:"),command,0)
+}
+
+pub fn Studio.close(move s: Studio) needs { WebKit } {
+    set(s.view,c"setNavigationDelegate:",0)
+    set(s.view,c"setUIDelegate:",0)
+    set(s.controller,c"removeScriptMessageHandlerForName:",ns("ipc"))
+    let _ = get(s.view,c"stopLoading")
+    let _ = get(s.view,c"removeFromSuperview")
+    let _ = get(s.view,c"release")
+    let Studio { view: _, handler: _, controller: _ } = s
+}

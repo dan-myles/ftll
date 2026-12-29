@@ -1,0 +1,30 @@
+namespace ftll.webview
+
+pub const SCHEME: str = "ftll-studio"
+pub const MAX_MESSAGE: u64 = 65536
+
+pub struct File { pub path: str, pub mime: str, pub bytes: Vec<u8> }
+pub struct Page {
+    pub html: str,
+    pub bridge: str,
+    pub cdns: Vec<str> = [],
+    pub files: Vec<File> = [],
+}
+
+priv fn host(text: str) -> bool {
+    if text.len() > 253 || !text.contains(".") { return false }
+    for label in text.split(".") {
+        if label.is_empty() { return false }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) && c != 45 { return false }
+        }
+    }
+    true
+}
+
+pub fn csp(cdns: [str]) -> str {
+    let hosts = ""
+    for h in cdns { if host(h) { hosts.push(" https://$h") } }
+    "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'$hosts; style-src 'unsafe-inline'$hosts; font-src $SCHEME: data:$hosts; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'"
+}

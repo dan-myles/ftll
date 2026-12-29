@@ -108,6 +108,16 @@ Lock {
       path: "pkg/motion"
     }
     LockedDep {
+      name: "objc"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:d3a9de9d12ba8acea44d4a540dca0efdce288ccf6c318d0659f9dc7b4884f974"
+      path: "pkg/objc"
+      allow_ffi: true
+    }
+    LockedDep {
       name: "pty"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

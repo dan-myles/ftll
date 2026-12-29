@@ -1,0 +1,11 @@
+namespace ftll.webview
+
+test "only bare CDN hosts grant access and the sandbox remains opaque" {
+    let policy = csp(["cdn.example.org","*.example.com","data:","a.b:443","a.b/path","a..b","evil.com; connect-src *","a.b\r\n"])
+    assert policy == csp(["cdn.example.org"])
+    assert policy.contains("https://cdn.example.org")
+    assert policy.contains("sandbox allow-scripts allow-forms; default-src 'none'")
+    assert policy.contains("connect-src 'none'")
+    assert !policy.contains("allow-same-origin")
+    assert !csp([]).contains("https:")
+}

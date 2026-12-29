@@ -1,0 +1,9 @@
+Package {
+    name: "ftll.webview"
+    caps: [.Fs,.Stdio]
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["objc_*", "sel_registerName", "class_addMethod", "ftll_studio_*", "pthread_main_np", "memcpy", "@indirect"]
+        macos: Link { frameworks: ["WebKit","AppKit","Foundation"] }
+    }
+}

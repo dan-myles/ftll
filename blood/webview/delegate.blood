@@ -1,0 +1,102 @@
+namespace ftll.webview
+
+// WKURLSchemeTask callbacks run synchronously on WebKit's main thread.
+@c_fn("ftll_studio_start")
+pub fn start(o: u64,_cmd: u64,_view: u64,task: u64) {
+    provide { WebKit } {
+        let state = state_of(o)
+        let request = get(task,c"request")
+        let headers = dict()
+        let status: u64 = 404
+        let body: u64 = 0
+        if current(o,request) {
+            status = 200
+            body = lookup(state,"html")
+            put(headers,"Content-Type",ns("text/html; charset=utf-8"))
+            put(headers,"Content-Security-Policy",lookup(state,"csp"))
+            put(headers,"X-Content-Type-Options",ns("nosniff"))
+            put(headers,"Permissions-Policy",ns("geolocation=(), camera=(), microphone=(), display-capture=()"))
+            put(headers,"Referrer-Policy",ns("no-referrer"))
+        } else {
+            let file = call(lookup(state,"files"),c"objectForKey:",url(request))
+            if file != 0 {
+                status = 200
+                body = lookup(file,"data")
+                put(headers,"Content-Type",lookup(file,"mime"))
+                put(headers,"Access-Control-Allow-Origin",ns("*"))
+            }
+        }
+        put(headers,"Cache-Control",ns("no-store"))
+        let response = WebKit.four(get(WebKit.cls(c"NSHTTPURLResponse"),c"alloc"),
+            WebKit.sel(c"initWithURL:statusCode:HTTPVersion:headerFields:"),get(request,c"URL"),status,ns("HTTP/1.1"),headers)
+        set(task,c"didReceiveResponse:",response)
+        let _ = get(response,c"release")
+        if body != 0 { set(task,c"didReceiveData:",body) }
+        let _ = get(task,c"didFinish")
+    }
+}
+
+@c_fn("ftll_studio_stop")
+pub fn stop(_o: u64,_cmd: u64,_view: u64,_task: u64) {
+    // No outstanding asynchronous operation to cancel.
+}
+
+@c_fn("ftll_studio_message")
+pub fn message(o: u64,_cmd: u64,_controller: u64,msg: u64) {
+    provide { WebKit } {
+        let frame = get(msg,c"frameInfo")
+        let body = get(msg,c"body")
+        if get(frame,c"isMainFrame") == 0 || !current(o,get(frame,c"request")) { return }
+        if call(body,c"isKindOfClass:",WebKit.cls(c"NSString")) == 0 { return }
+        let size = call(body,c"lengthOfBytesUsingEncoding:",4)
+        if size > MAX_MESSAGE || size == 0 { return }
+        let queue = lookup(state_of(o),"queue")
+        if get(queue,c"count") < 64 { set(queue,c"addObject:",body) }
+    }
+}
+
+// Darwin's 64-bit block literal stores its invoke pointer after isa, flags and reserved.
+priv fn answer(block: u64, value: u64) needs { Decisions } {
+    if block == 0 { return }
+    let address: u64 = 0
+    let _ = Decisions.read(mut address,block+16,8)
+    Decisions.invoke(address,block,value)
+}
+
+@c_fn("ftll_studio_policy")
+pub fn policy(o: u64,_cmd: u64,_view: u64,action: u64,decision: u64) {
+    provide { std.Unsafe } {
+        provide { WebKit, Decisions } {
+            let allow = get(get(action,c"targetFrame"),c"isMainFrame") != 0
+                && current(o,get(action,c"request")) && get(action,c"shouldPerformDownload") == 0
+            answer(decision,if allow { 1 } else { 0 })
+        }
+    }
+}
+
+@c_fn("ftll_studio_deny")
+pub fn deny(_o: u64,_cmd: u64,_view: u64,_origin: u64,_frame: u64,_kind: u64,decision: u64) {
+    provide { std.Unsafe } { provide { Decisions } { answer(decision,2) } }
+}
+
+@c_fn("ftll_studio_location")
+pub fn location(_o: u64,_cmd: u64,_view: u64,_origin: u64,_frame: u64,decision: u64) {
+    provide { std.Unsafe } { provide { Decisions } { answer(decision,2) } }
+}
+
+priv fn delegate() -> u64 needs { WebKit } {
+    let name = c"FTLLStudioHandler"
+    let cls = WebKit.cls(name)
+    if cls == 0 {
+        cls = WebKit.allocate(WebKit.cls(c"NSObject"),name,0)
+        if cls == 0 { return 0 }
+        if !WebKit.add(cls,WebKit.sel(c"webView:startURLSchemeTask:"),WebKit.start().raw(),c"v@:@@")
+            || !WebKit.add(cls,WebKit.sel(c"webView:stopURLSchemeTask:"),WebKit.stop().raw(),c"v@:@@")
+            || !WebKit.add(cls,WebKit.sel(c"userContentController:didReceiveScriptMessage:"),WebKit.message().raw(),c"v@:@@")
+            || !WebKit.add(cls,WebKit.sel(c"webView:decidePolicyForNavigationAction:decisionHandler:"),WebKit.policy().raw(),c"v@:@@@?")
+            || !WebKit.add(cls,WebKit.sel(c"webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:"),WebKit.location().raw(),c"v@:@@@@?")
+            || !WebKit.add(cls,WebKit.sel(c"webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"),WebKit.deny().raw(),c"v@:@@@Q@?") { return 0 }
+        WebKit.register(cls)
+    }
+    get(cls,c"new")
+}

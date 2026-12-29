@@ -1,0 +1,54 @@
+namespace ftll.webview
+
+pub extern service WebKit {
+    priv fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    priv fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    priv fn send(obj: u64, sel: u64) -> u64 = "objc_msgSend"
+    priv fn one(obj: u64, sel: u64, a: u64) -> u64 = "objc_msgSend"
+    priv fn two(obj: u64, sel: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    priv fn three(obj: u64, sel: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
+    priv fn four(obj: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
+    priv fn data(obj: u64, sel: u64, @ptr bytes: [u8], n: u64) -> u64 = "objc_msgSend"
+    priv fn frame(obj: u64, sel: u64, move rect: objc.CgRect, config: u64) -> u64 = "objc_msgSend"
+    priv fn utf8(obj: u64, sel: u64) -> Option<str> = "objc_msgSend"
+    priv fn allocate(parent: u64, name: std.ffi.CStr, extra: u64) -> u64 = "objc_allocateClassPair"
+    priv fn add(cls: u64, sel: u64, imp: u64, encoding: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn register(cls: u64) = "objc_registerClassPair"
+    priv fn associate(obj: u64, key: u64, data: u64, policy: u64) = "objc_setAssociatedObject"
+    priv fn associated(obj: u64, key: u64) -> u64 = "objc_getAssociatedObject"
+    priv fn main_thread() -> i32 = "pthread_main_np"
+    @c_symbol("ftll_studio_start") priv fn start() -> std.ffi.CFn<fn(u64,u64,u64,u64) -> ()>
+    @c_symbol("ftll_studio_stop") priv fn stop() -> std.ffi.CFn<fn(u64,u64,u64,u64) -> ()>
+    @c_symbol("ftll_studio_message") priv fn message() -> std.ffi.CFn<fn(u64,u64,u64,u64) -> ()>
+    @c_symbol("ftll_studio_policy") priv fn policy() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64) -> ()>
+    @c_symbol("ftll_studio_location") priv fn location() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64,u64) -> ()>
+    @c_symbol("ftll_studio_deny") priv fn deny() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64,u64,u64) -> ()>
+}
+
+priv extern service Decisions {
+    fn read(mut address: u64, source: u64, bytes: u64) -> u64 = "memcpy"
+    @indirect fn invoke(address: u64, block: u64, decision: u64)
+}
+
+priv fn get(o: u64, name: std.ffi.CStr) -> u64 needs { WebKit } { WebKit.send(o,WebKit.sel(name)) }
+priv fn call(o: u64, name: std.ffi.CStr, a: u64) -> u64 needs { WebKit } { WebKit.one(o,WebKit.sel(name),a) }
+priv fn set(o: u64, name: std.ffi.CStr, a: u64) needs { WebKit } { let _ = call(o,name,a) }
+priv fn data(bytes: [u8]) -> u64 needs { WebKit } {
+    WebKit.data(WebKit.cls(c"NSData"),WebKit.sel(c"dataWithBytes:length:"),bytes,bytes.len())
+}
+priv fn ns(s: str) -> u64 needs { WebKit } {
+    let b: Vec<u8> = []
+    for i in 0..s.len() { b.push(s.byte(i)) }
+    let string = WebKit.two(get(WebKit.cls(c"NSString"),c"alloc"),WebKit.sel(c"initWithData:encoding:"),data(b),4)
+    get(string,c"autorelease")
+}
+priv fn dict() -> u64 needs { WebKit } { get(WebKit.cls(c"NSMutableDictionary"),c"dictionary") }
+priv fn put(d: u64, key: str, value: u64) needs { WebKit } {
+    let _ = WebKit.two(d,WebKit.sel(c"setObject:forKey:"),value,ns(key))
+}
+priv fn lookup(d: u64, key: str) -> u64 needs { WebKit } { call(d,c"objectForKey:",ns(key)) }
+priv fn state_of(o: u64) -> u64 needs { WebKit } { WebKit.associated(o,WebKit.start().raw()) }
+priv fn url(request: u64) -> u64 needs { WebKit } { get(get(request,c"URL"),c"absoluteString") }
+priv fn current(o: u64, request: u64) -> bool needs { WebKit } {
+    call(lookup(state_of(o),"url"),c"isEqualToString:",url(request)) != 0
+}
