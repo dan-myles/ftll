@@ -9,19 +9,7 @@ pub enum ProjectError {
 
 priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
     needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
-    let cmd = std.sys.command("git")
-    cmd.cwd = dir.clone()
-    cmd.args = args.clone()
-    cmd.timeout_ns = seconds * 1000000000
-    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file", "GIT_LFS_SKIP_SMUDGE=1", "LC_ALL=C"]
-    for (key, value) in std.sys.Env.vars() {
-        match key {
-            "GIT_CONFIG" | "GIT_DIR" | "GIT_WORK_TREE" | "GIT_INDEX_FILE" | "GIT_ALLOW_PROTOCOL" |
-            "GIT_TERMINAL_PROMPT" | "GIT_LFS_SKIP_SMUDGE" | "LC_ALL" => {},
-            _ => env.push("$key=$value"),
-        }
-    }
-    cmd.env = .Some(env)
+    let cmd = git_command(dir, args, seconds)
     let out = std.sys.run_bytes(cmd, 16777216)?
     if out.timed_out { fail .Timeout }
     if out.truncated { fail .TooLarge }
@@ -32,23 +20,31 @@ priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
     std.text.from_utf8_lossy(out.stdout)
 }
 
+priv fn git_command(dir: str, args: [str], seconds: u64) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    for arg in args { cmd.args.push(arg.clone()) }
+    cmd.timeout_ns = seconds * 1000000000
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file", "GIT_LFS_SKIP_SMUDGE=1", "LC_ALL=C"]
+    for (key, value) in std.sys.Env.vars() {
+        match key {
+            "GIT_CONFIG" | "GIT_DIR" | "GIT_WORK_TREE" | "GIT_INDEX_FILE" | "GIT_ALLOW_PROTOCOL" |
+            "GIT_TERMINAL_PROMPT" | "GIT_LFS_SKIP_SMUDGE" | "LC_ALL" => {},
+            _ => env.push("$key=$value"),
+        }
+    }
+    cmd.env = .Some(env)
+    cmd
+}
+
 pub fn clone_bundle(dir: str, bundle: Option<str>, origin: str, branch: Option<str>)
     needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
     if !ftll.protocol.clone_url_ok(origin) || origin.trim() != origin { fail .Invalid }
     let name = branch ?? ""
     if bundle is .Some(file) {
-        if !file.starts_with("/") || file.contains("\0") { fail .Invalid }
-        let args: Vec<str> = ["clone", "--progress"]
-        if ftll.protocol.branch_ok(name) {
-            args.push("--branch")
-            args.push(name.clone())
-        }
-        args.push("--")
-        args.push(file.clone())
-        args.push(".")
-        let _ = run(dir, args, 1800)?
-        let _ = run(dir, ["remote", "set-url", "origin", origin.clone()], 600)?
-        if ftll.protocol.branch_ok(name) { let _ = run(dir, ["remote", "set-head", "origin", name.clone()], 600)? }
+        let job = checkout(dir, file, origin, branch)?
+        defer job.abort()
+        while !job.poll()? {}
     } else {
         let _ = run(dir, ["init", "--quiet"], 600)?
         if ftll.protocol.branch_ok(name) { let _ = run(dir, ["symbolic-ref", "HEAD", "refs/heads/$name"], 600)? }
