@@ -7,6 +7,8 @@ pub struct WakeLoop {
     priv later: Map<str,(u64,u64)> = Map.new()
 }
 
+pub fn WakeLoop.new() -> WakeLoop { WakeLoop {} }
+
 pub struct WakePlan<A> {
     pub actions: Vec<A>
     pub next_ms: Option<i64> = .None

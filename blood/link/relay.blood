@@ -269,9 +269,13 @@ pub fn relay_socket(hint: RelayHint) -> std.os.Fd needs { std.sys.Net, std.sys.D
 }
 
 priv fn loopback_udp() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
-    let fd = std.sys.Net.socket(.V4, .Datagram)?
+    route_socket(std.sys.SocketAddr.localhost(0))?
+}
+
+priv fn route_socket(local: std.sys.SocketAddr) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.socket(local.family(), .Datagram)?
     errdefer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.bind(fd, std.sys.SocketAddr.localhost(0))?
+    std.sys.Net.bind(fd, local.with_port(0))?
     move fd
 }
 
@@ -437,6 +441,19 @@ pub fn Relay.serve_paths(r: Relay, quic_port: u16, capacity: u64, paths: Paths, 
     pump_routes(r,sockets,capacity,quic_port,"",paths,.Some(key.clone()),stop)?
 }
 
+/// Forward only to the local address the QUIC listener actually bound.
+/// For a wildcard listener the caller supplies its loopback address.
+pub fn Relay.serve_at(r: Relay, local: std.sys.SocketAddr, capacity: u64, paths: Paths, key: MachineKey, stop: std.sync.WaitFlag)
+    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
+    fails { LinkError, std.os.Errno, std.sys.IoError } {
+    if capacity == 0 || capacity > 4096 || local.port() == 0 { fail .Protocol("invalid relay listener capacity or port") }
+    let sockets: Vec<std.os.Fd> = []
+    defer close_bridges(move sockets)
+    provide { std.sys.Poll.Live } {
+        run_routes(r,sockets,capacity,local,"",paths,.Some(key.clone()),stop)?
+    }
+}
+
 pub struct RelayBridge { priv sockets: Vec<std.os.Fd> }
 
 pub fn RelayBridge.open() -> RelayBridge needs { std.sys.Net } fails { std.sys.IoError } {
@@ -547,7 +564,7 @@ priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, capacity: u64, local: std.
             .Some(index) => index,
             .None => {
                 if !fixed.is_empty() || pool.len() >= capacity { continue }
-                let .Ok(fd) = try loopback_udp() else { continue }
+                let .Ok(fd) = try route_socket(local) else { continue }
                 let index = pool.len()
                 pool.push(move fd)
                 std.sys.Net.set_nonblocking(pool[index],true)?

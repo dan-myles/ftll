@@ -56,10 +56,15 @@ priv fn run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: 
 priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: ftll.link.HostBridge, stop: std.sync.WaitFlag)
     needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl,std.sys.Dns,std.sys.Random,std.tasks.Tasks,Socket } fails { Rejected,std.sys.IoError,std.os.Errno,ftll.link.LinkError } {
     let .Some(config) = listener.config else { return }
-    if config.transport != "iroh" { return }
     let addr = bind_address(listener.bound,listener.endpoint.port)?
-    let udp = bind_udp(addr)?
+    let udp = bind_udp(addr) catch { _ => bind_udp(addr.with_port(0))? }
     defer std.sys.Net.close_quiet(move udp)
+    let port = std.sys.Net.local_port(udp)?
+    let local = match listener.bound {
+        "lan" | "0.0.0.0" => std.sys.SocketAddr.localhost(port)
+        "::" => bind_address("::1",port)?
+        _ => addr.with_port(port)
+    }
     let host = ftll.link.QuicHost.open(udp,listener.machine_key,welcome,ftll.link.BRIDGE_FIRST,.{})?
     defer ftll.link.QuicHost.close(move host)
     let paths = ftll.link.Paths.open()?
@@ -67,9 +72,10 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
     let servers = Vec.new_linear<ftll.link.RelayHost>()
     defer Vec.drain_with(move servers) { move server => ftll.link.RelayHost.close(move server) }
     let hint = start_relay(config,listener.bound,listener.endpoint,listener.machine_key,mut servers,RELAY_FIRST)?
-    let info = ftll.protocol.machine.Network { transport: "iroh", endpoint: .Some(listener.machine_key.id()?),addrs: [listener.endpoint.addr()] }
+    let info = ftll.protocol.machine.Network { transport: config.transport.clone(), endpoint: .Some(listener.machine_key.id()?),addrs: [listener.endpoint.addr()] }
     let choice = listener.bound.clone()
     let endpoint = listener.endpoint.clone()
+    endpoint.port = port
     let announce_at: u64 = 0
     if hint is .Public(url) { info.relay_url = .Some(url.clone()) }
     while !stop.is_set() {
@@ -81,16 +87,17 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
             } else { info.relay_url.clone() ?? "" }
             ftll.link.RelayHint.Commander(url)
         } else if mode == "n0" { ftll.link.RelayHint.N0 } else { ftll.link.RelayHint.parse(if mode == "off" { "off" } else { "pub:$mode" }) catch { _ => fail bad_request() } }
-        let updates = std.sync.Channel.new<bool>(16)
+        let updates = std.sync.Channel.new<RelayUpdate>(16)
         defer std.sync.Channel.release(move updates)
         let cancel = std.sync.WaitFlag.new()
         defer std.sync.WaitFlag.close(move cancel)
         let addrs = if choice == "loopback" { [] } else { paths.local_candidates()? }
         let _ = bridge.network.try_send(info.clone())
         scope {
-            let pump = fork { keep_relay(listener.machine_key,selected,listener.endpoint.port,paths,cancel,updates) }
+            let pump = fork { keep_relay(listener.machine_key,selected,local,paths,cancel,updates) }
             defer std.tasks.Task.cancel(move pump)
             defer cancel.notify_all()
+            let busy_until: u64 = 0
             while !stop.is_set() {
                 let now = std.sys.Clock.now()
                 let change = bridge.rebind.try_recv().ok()
@@ -118,7 +125,9 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
                     let _ = bridge.network.try_send(info.clone())
                     if switch { break }
                 }
-                while updates.try_recv() is .Ok(connected) {
+                while updates.try_recv() is .Ok(update) {
+                    let connected = update.connected
+                    if choice != "loopback" && !update.addrs.is_empty() { addrs = update.addrs.clone() }
                     info.relay_connected = .Some(connected)
                     info.relay_error = if connected { .None } else { .Some("Relay unavailable. Retrying.") }
                     let _ = bridge.network.try_send(info.clone())
@@ -130,10 +139,15 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
                     drained = true
                 }
                 if drained { bridge.waker.wake() }
-                if !servers.is_empty() { servers[0].tick(bridge)? }
+                if !servers.is_empty() && servers[0].tick(bridge)? { busy_until = now+100000000 }
                 host.tick(bridge)?
                 if !addrs.is_empty() { host.upgrade(paths,addrs)? }
-                let _ = std.os.term_poll(udp.borrow().raw_fd(),std.os.POLLIN,if drained { 0 } else { 3 })
+                // UDP wakes immediately. Keep short waits while forwarding
+                // relay packets or draining the broker, then back off at idle.
+                let wait: i32 = if drained { 0 } else if now < busy_until { 3 } else { 40 }
+                if std.os.term_poll(udp.borrow().raw_fd(),std.os.POLLIN,wait) > 0 || drained {
+                    busy_until = now+100000000
+                }
             }
         }
     }

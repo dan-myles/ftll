@@ -98,10 +98,10 @@ priv fn set_reach(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: L
     let error = Rejected { code: "unreachable",message: "Could not bind the requested network addresses" }
     let addr = bind_address(choice,listener.endpoint.port)?
     let next = std.sys.Net.listen(addr,.{ reuse_port: true }) catch { _ => fail error.clone() }
-    let iroh = config.transport == "iroh"
+    read_network(mut listener,bridge)
+    let iroh = config.transport == "iroh" || listener.status.is_some()
     try {
         if iroh {
-            read_network(mut listener,bridge)
             if bridge.rebind.try_send(choice.clone()).is_err() { fail error.clone() }
             let until = std.sys.Clock.now()+250000000
             loop {

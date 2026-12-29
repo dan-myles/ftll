@@ -215,8 +215,9 @@ priv fn advance_subscriber(mut sub: Subscriber,bridge: HostBridge,now: u64,mut s
     }
 }
 
-pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) -> bool needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
     let now = std.sys.Clock.now()
+    let traffic = false
     discovery_tick(mut host.qad,now)
     let i: u64 = 0
     let pending: u64 = 0
@@ -230,6 +231,7 @@ pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) needs { OpenSsl,st
         }
         if host.peers[i].phase != .Joined { pending += 1 }
         for body in move packets {
+            traffic = true
             let destination = body.slice(1,33)
             let frame = move body
             frame[0] += 2
@@ -252,6 +254,7 @@ pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) needs { OpenSsl,st
         host.next += 1
         pending += 1
     }
+    traffic || pending > 0
 }
 
 pub fn RelayHost.rebind(mut host: RelayHost,addr: std.sys.SocketAddr) needs { std.sys.Net,std.os.Libc,OpenSsl } fails { std.sys.IoError,std.os.Errno,LinkError } {

@@ -59,7 +59,6 @@ priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, co
             let preferred = if listener.config is .Some(config) { config.transport.clone() } else { "tcp" }
             let selected = transport.clone() ?? preferred.clone()
             if selected != "tcp" && selected != "iroh" { fail bad_request() }
-            if selected == "iroh" && preferred != "iroh" { fail unsupported() }
             let address = if host is .Some(h) {
                 ftll.link.Endpoint.parse("$h:${listener.endpoint.port}") catch { _ => fail bad_request() }
             } else { listener.endpoint.clone() }
