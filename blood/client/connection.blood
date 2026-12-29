@@ -57,6 +57,7 @@ pub enum Update {
     Stage(ftll.protocol.ThreadId, ftll.protocol.SceneDown)
     Ended(Watch)
     Connected(bool)
+    Disconnected
     Problem(str)
     Failed(Origin, str)
     Reply(Origin, ftll.protocol.Reply)
@@ -83,6 +84,7 @@ priv struct Pending {
 }
 
 priv struct State {
+    online: bool = false
     offline: std.VecDeque<Op> = std.VecDeque.new<Op>()
     generation: u64 = 0
     jobs: Map<ftll.protocol.RequestId, TransferJob> = Map.new()
@@ -169,6 +171,7 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
         for thread in state.watched.keys() { state.watched.insert(thread.clone(), Cursor {}) }
     }
     emit(out, .Connected(reset))?
+    state.online = true
     subscribe(mut live, stream, .Shell, state.shell)?
     for thread in state.watched.keys_view() {
         if state.watched.get_view(thread) is .Some(cursor) { subscribe(mut live, stream, .Thread(thread.clone()), cursor)? }
@@ -708,6 +711,7 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
         let start = std.sys.Clock.now()
         let result = try connect(mut state, config.dir, config.remote, mut launched, ops, out)
         if out.is_closed() { return }
+        if std.mem.replace(mut state.online, false) && out.send(.Disconnected).is_err() { return }
         match result {
             .Ok(_) => return
             .Err(.PinMismatch) => { let _ = out.send(.Problem("Construct certificate changed. Connection refused")); return }

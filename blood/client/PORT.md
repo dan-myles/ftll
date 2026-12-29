@@ -130,3 +130,7 @@ leaves. PauseConnecting pauses backoff before the first successful link.
 RetryAt carries an optional monotonic deadline in nanoseconds. Reconnect
 wakes the backoff, including when paused. Up to 64 queued operations
 survive backoff, and overflow returns a failure to the originating request.
+
+Disconnected is emitted once when a previously Connected session ends,
+before any backoff or problem notice. Initial dial errors and unrelated
+problems do not produce this update. Disable actions until Connected.
