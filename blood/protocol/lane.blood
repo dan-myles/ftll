@@ -1,0 +1,70 @@
+namespace ftll.protocol
+
+pub const DEFAULT_WINDOW: u32 = 1024 * 1024
+pub const DATA_CHUNK: u64 = 64 * 1024
+pub const MAX_BLOB: u64 = 1 << 30
+pub const TICKET_TTL_MS: u64 = 30000
+
+@derive(Copy, Eq, Ord, Hash, std.Json)
+@std.Json(transparent)
+pub struct LaneId { pub value: u64 }
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum LaneKind { Blob, Tail, Terminal, Screen, Stage }
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum LaneRoute { Link }
+
+@derive(Copy, Eq, std.Json)
+pub struct LaneTicket {
+    pub lane: LaneId,
+    pub kind: LaneKind,
+    @std.Json(omit_empty) pub size: Option<u64> = .None,
+    pub route: LaneRoute = .Link,
+}
+
+@derive(Eq, Ord, Hash)
+pub struct BlobId { priv value: str }
+
+pub fn BlobId.parse(hex: str) -> Option<BlobId> {
+    if hex.len() != 64 { return .None }
+    for c in hex.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None }
+    }
+    .Some(BlobId { value: hex.clone() })
+}
+
+pub fn BlobId.as_str(id: BlobId) -> view str { id.value }
+
+impl std.Json for BlobId {
+    fn to_json(id: Self, mut out: [u8], mut at: u64) {
+        std.Json.to_json(id.value, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let hex = std.json.get_str(bytes, mut at)?
+        let .Some(id) = BlobId.parse(hex) else {
+            fail std.json.Bad { at: start, expected: "lowercase SHA-256", found: .Str }
+        }
+        id
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "blob id", found: .Missing }
+    }
+}
+
+test "blob IDs require 64 lowercase hex digits" {
+    let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let id = decode<BlobId>(std.json.encode(hex))?
+    assert(id.as_str() == hex)
+    assert((try decode<BlobId>("\"abc\"")).is_err())
+    assert((try decode<BlobId>(std.json.encode(hex.replace("a", "A")))).is_err())
+}
