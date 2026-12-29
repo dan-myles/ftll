@@ -1,0 +1,73 @@
+namespace ftll.satellite
+
+test "Restore distinguishes earlier hand edits from the files changed by each turn" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        for kind in ["read","idle","manual","subagent","tool","shell","edit","legacy"] {
+            let tmp = std.r#test.TempDir.new()?
+            defer tmp.close_quiet()
+            let db = ftll.store.open(":memory:",[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+            std.sys.Fs.make_dir_all(dir)?
+            ftll.worktree.initialize(dir,.None)?
+            let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+            let thread = ftll.protocol.ThreadId { value: "t1" }
+            let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+            let .Git(query) = thread_git(db,thread,.Diff(.Uncommitted))? else { fail ftll.store.Error.Invalid }
+            std.sys.write_text("$dir/README","base\n")?
+            std.sys.write_text("$dir/NOTES","base\n")?
+            let first = GitCapture { thread: thread.clone(), seq: db.last_seq()? }
+            save_capture(db,first,capture_workspace(tmp.path(),first,query)?)?
+            let runs: Vec<ftll.protocol.Run> = []
+            for step in ["one","two","three"] {
+                let message = prepared(db)?
+                message.message = step.clone()
+                let run = message.run
+                let summary = step == "two" && (kind == "idle" || kind == "manual")
+                if summary { message.operation = .Some(.Compact) }
+                let _ = commit_message(db,ftll.protocol.RequestId { value: step.clone() },message,.Queue,2,.None)?
+                if !summary && kind != "legacy" && (step != "three" || kind == "edit") {
+                    capture_prompt(tmp.path(),db,message)?
+                }
+                let body: ftll.protocol.TurnItemBody = if step != "two" { .FileChange { path: "README" } } else {
+                    match kind {
+                        "idle" | "manual" => .Compaction { reason: kind.clone() }
+                        "read" => .Tool { name: "read", input: "{}" }
+                        "tool" => .Tool { name: "mcp_update", input: "{}" }
+                        "shell" => .CommandExecution { command: "sed -i s/base/formatted/ NOTES" }
+                        "subagent" => .Subagent { session: "s", agent: "child", description: "edit", prompt: "edit NOTES" }
+                        _ => .FileChange { path: "README" }
+                    }
+                }
+                upsert_item(db,thread,.Some(run.id.clone()),step,.Completed,body,.None,3)?
+                if step != "two" || kind == "edit" || kind == "legacy" { std.sys.write_text("$dir/README","$step\n")? }
+                if step == "two" && (kind == "subagent" || kind == "tool" || kind == "shell") {
+                    std.sys.write_text("$dir/NOTES","formatted\n")?
+                }
+                finish_run(db,thread,run.id,.Completed,4)?
+                let end = GitCapture { thread: thread.clone(), seq: db.last_seq()?, run: .Some(run.id.clone()) }
+                save_capture(db,end,capture_workspace(tmp.path(),end,query)?)?
+                runs.push(run.clone())
+                if step == "one" && kind != "subagent" && kind != "tool" && kind != "shell" {
+                    std.sys.write_text("$dir/NOTES","mine\n")?
+                }
+                if step == "two" {
+                    let middle = turn_range(db,thread,run.id)?
+                    let preview = restore_preview(tmp.path(),db,runs[0])?
+                    let agent = kind == "subagent" || kind == "tool" || kind == "shell"
+                    if agent { assert middle.after != .Some(middle.before.clone()) }
+                    assert preview.files.len() == 2
+                    for file in preview.files {
+                        if file.path == "NOTES" { assert file.yours == !agent }
+                        else { assert file.path == "README" && file.yours == (kind == "legacy") }
+                    }
+                }
+            }
+            let plan = restore_preview(tmp.path(),db,runs[2])?
+            assert plan.files.len() == 1 && plan.files[0].path == "README"
+            let earlier = restore_preview(tmp.path(),db,runs[0])?
+            if kind == "edit" { assert earlier.yours == 1 && earlier.files[0].path == "NOTES" }
+        }
+    }
+}

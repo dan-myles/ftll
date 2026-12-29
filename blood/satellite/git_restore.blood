@@ -7,6 +7,7 @@ pub struct RestoreJob {
     kept: str
     before: str
     last: str
+    gaps: Vec<(str,str)> = []
     later: u32 = 0
     expect: Option<str> = .None
     paths: Option<Vec<str>> = .None
@@ -54,16 +55,27 @@ priv fn restore_job(db: ftll.store.Db, call: MachineCall, thread: ftll.protocol.
         _ => fail ftll.store.Error.Invalid
     }
     let args: Vec<ftll.store.Value> = [.Text(id.clone()),.Text(run.value.clone())]
-    let rows = db.query("$CHECKPOINTS
-        SELECT (SELECT tree FROM history WHERE turn_boundary AND seq<at_seq ORDER BY seq DESC LIMIT 1),
-               (SELECT tree FROM history WHERE restore_baseline ORDER BY seq DESC LIMIT 1),
-               (SELECT count(run) FROM history WHERE turn_boundary AND seq>at_seq)
-        FROM target",args)?
-    if rows[0][0] is .Null || rows[0][1] is .Null {
+    let .Some(before) = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND seq<(SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2) ORDER BY seq DESC LIMIT 1",args)? else {
         fail ftll.protocol.RpcError { code: .NotFound, message: "No checkpoint from before this turn" }
     }
-    let job = RestoreJob { query: move query, thread: thread.clone(), run, kept,
-        before: rows[0][0].text()?, last: rows[0][1].text()?, later: rows[0][2].integer()?.to_u32() }
+    let job = RestoreJob { query: move query, thread: thread.clone(), run, kept, before: before.clone(), last: before.clone() }
+    let history = db.query("WITH snapshots AS (
+        SELECT seq,run,tree,lag(start_run) OVER w AS started,lag(tree) OVER w AS prior
+        FROM git_checkpoints WHERE thread=?1 WINDOW w AS (ORDER BY seq)
+    ), writes AS (
+        SELECT DISTINCT run FROM items WHERE thread=?1 AND run IS NOT NULL AND
+            (json->>'$.body.type' IN ('file_change','command_execution','subagent') OR
+             (json->>'$.body.type'='tool' AND json->>'$.body.name' NOT IN ('read','grep','glob','list')))
+    )
+    SELECT run,tree,prior,coalesce(started=run,0) FROM snapshots JOIN writes USING(run)
+    WHERE seq>=(SELECT min(seq) FROM snapshots WHERE run=?2) ORDER BY seq",args)?
+    for row in history {
+        if row[0].text()? != job.run.value { job.later += 1 }
+        if row[3].integer()? == 0 { continue }
+        let start = row[2].text()?
+        if start != job.last { job.gaps.push((job.last.clone(),move start)) }
+        job.last = row[1].text()?
+    }
     if call.command is .Repo(.GitRestore { expect,paths,.. }) {
         job.expect = .Some(expect.clone())
         job.paths = paths.clone()
@@ -98,7 +110,13 @@ priv fn prepare_restore(data: str, job: RestoreJob) -> Prepared
                 target = ftll.worktree.undo_tree(targets[i],now,last[i],target)?
             } else {
                 let local: Vec<str> = []
-                for row in ftll.worktree.restore_files(targets[i],now,target,last[i])? {
+                let gaps: Vec<(str,str)> = []
+                for (from_tree,to_tree) in job.gaps {
+                    let from = ftll.worktree.decode_trees(members,from_tree)?
+                    let to = ftll.worktree.decode_trees(members,to_tree)?
+                    if from[i] != to[i] { gaps.push((from[i].clone(),to[i].clone())) }
+                }
+                for row in ftll.worktree.restore_files(targets[i],now,target,last[i],gaps)? {
                     let entry = row.clone()
                     if !members[i].folder.is_empty() { entry.path = "${members[i].folder}/${row.path}" }
                     if job.paths is .Some(paths) && paths.contains(entry.path) { local.push(row.path.clone()); selected += 1 }

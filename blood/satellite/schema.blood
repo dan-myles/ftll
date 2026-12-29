@@ -18,6 +18,12 @@ pub fn satellite_subject() -> ftll.store.Subject {
     ] }
 }
 
+priv fn checkpoint_subject() -> ftll.store.Subject {
+    ftll.store.Subject { name: "git_turn_starts", legacy: [0,0,0,0,0], steps: [
+        "ALTER TABLE git_checkpoints ADD COLUMN start_run TEXT"
+    ] }
+}
+
 pub fn open_store(dir: str, move transfer: ftll.store.Subject) -> ftll.store.Db needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
-    ftll.store.open(std.path.join(dir,DATABASE),[satellite_subject(),move transfer])?
+    ftll.store.open(std.path.join(dir,DATABASE),[satellite_subject(),checkpoint_subject(),move transfer])?
 }

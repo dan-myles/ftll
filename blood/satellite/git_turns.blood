@@ -11,18 +11,15 @@ priv fn turn_range(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.
     let .Some(status) = db.optional("SELECT status FROM runs WHERE thread=?1 AND id=?2",args)? else {
         fail ftll.protocol.RpcError { code: .NotFound, message: "No such turn in this thread" }
     }
-    let rows = db.query("$CHECKPOINTS
-        SELECT (SELECT tree FROM history WHERE turn_boundary AND (at_seq IS NULL OR seq<at_seq) ORDER BY seq DESC LIMIT 1),
-               (SELECT tree FROM history WHERE turn_boundary AND seq<=at_seq ORDER BY seq DESC LIMIT 1)
-        FROM target",args)?
-    let after: Option<str> = if rows[0][1] is .Null { .None } else { .Some(rows[0][1].text()?) }
+    let after = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND run=?2 ORDER BY seq LIMIT 1",args)?
     if after.is_none() && status != "running" && db.last_run(thread.value)? != .Some(run.value.clone()) {
         fail ftll.protocol.RpcError { code: .NotFound, message: "FTLL has no checkpoint for the end of this turn" }
     }
-    if rows[0][0] is .Null {
+    let before = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND seq<coalesce((SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2),9223372036854775807) ORDER BY seq DESC LIMIT 1",args)?
+    let .Some(tree) = before else {
         fail ftll.protocol.RpcError { code: .NotFound, message: "FTLL has no checkpoint from before this turn" }
     }
-    TurnRange { before: rows[0][0].text()?, after: move after }
+    TurnRange { before: move tree, after: move after }
 }
 
 priv fn git_targets(query: GitQuery, dir: str) -> Vec<ftll.worktree.Target>

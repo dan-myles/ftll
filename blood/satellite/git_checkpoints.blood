@@ -1,22 +1,14 @@
 namespace ftll.satellite
 
 priv const SUMMARY_ONLY: str = "max(json->>'$.body.type'='compaction')=1
-    AND max(json->>'$.body.type' IN ('user_message','file_change','command_execution'))=0"
-
-priv const CHECKPOINTS: str = "WITH activity AS (
-    SELECT run, max(json->>'$.body.type'='file_change' AND status='completed') AS edited,
-        max(json->>'$.body.type'='command_execution') AS command
-    FROM items WHERE thread=?1 AND run IS NOT NULL GROUP BY run
-), history AS (
-    SELECT c.seq,c.run,c.tree,(c.run IS NULL OR a.edited) AS restore_baseline,
-        (a.run IS NULL OR a.edited OR a.command) AS turn_boundary
-    FROM git_checkpoints c LEFT JOIN activity a ON a.run=c.run WHERE c.thread=?1
-), target AS (SELECT min(seq) AS at_seq FROM history WHERE run=?2)"
+    AND max(json->>'$.body.type' IN ('user_message','file_change','command_execution','subagent','tool'))=0"
 
 priv struct GitCapture {
     thread: ftll.protocol.ThreadId
     seq: i64
     run: Option<ftll.protocol.RunId> = .None
+    start: Option<ftll.protocol.RunId> = .None
+    delivery: Option<DeliveryJob> = .None
     initial: bool = false
 }
 
@@ -87,6 +79,10 @@ priv fn schedule_captures(mut run: Scheduler, db: ftll.store.Db, queue: std.sync
     for _ in 0..run.captures.len() {
         let .Some(job) = run.captures.pop_front() else { break }
         if run.capturing.len() >= 4 || run.capturing.contains(job.thread) { run.captures.push_back(move job); continue }
+        if job.delivery is .Some(delivery) {
+            if queue.try_send(.Deliver(delivery.clone())).is_err() { run.captures.push_back(move job) }
+            continue
+        }
         if job.initial && db.integer("SELECT EXISTS(SELECT 1 FROM git_checkpoints WHERE thread=?1)",[.Text(job.thread.value.clone())])? == 1 { continue }
         let plan: Option<Preparation> = try thread_git(db,job.thread,.Diff(.Uncommitted))
         let .Some(.Git(query)) = plan else { continue }
@@ -97,6 +93,7 @@ priv fn schedule_captures(mut run: Scheduler, db: ftll.store.Db, queue: std.sync
 
 priv fn save_capture(db: ftll.store.Db, job: GitCapture, tree: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let id: ftll.store.Value = if job.run is .Some(run) { .Text(run.value.clone()) } else { .Null }
-    let _ = db.execute("INSERT OR IGNORE INTO git_checkpoints(thread,seq,run,tree) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM threads WHERE id=?1)",
-        [.Text(job.thread.value.clone()),.Integer(job.seq),move id,.Text(tree.clone())])?
+    let start: ftll.store.Value = if job.start is .Some(run) { .Text(run.value.clone()) } else { .Null }
+    let _ = db.execute("INSERT OR IGNORE INTO git_checkpoints(thread,seq,run,tree,start_run) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM threads WHERE id=?1)",
+        [.Text(job.thread.value.clone()),.Integer(job.seq),move id,.Text(tree.clone()),move start])?
 }

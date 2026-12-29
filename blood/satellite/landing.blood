@@ -50,8 +50,9 @@ priv fn landed(db: ftll.store.Db, landing: Landing, now: i64) -> ftll.protocol.R
         for i in 0..group.history.len() {
             let pair = group.history[i]
             let run: ftll.store.Value = if pair.first is .Some(id) { .Text(id.value.clone()) } else { .Null }
-            let _ = db.execute("INSERT INTO git_checkpoints(thread,seq,run,tree) VALUES(?1,?2,?3,?4)",
-                [.Text(thread.id.value.clone()),.Integer(i.to_i64()-group.history.len().to_i64()),move run,.Text(pair.second.clone())])?
+            let start: ftll.store.Value = if group.starts.lookup("$i") is .Some(id) { .Text(id.clone()) } else { .Null }
+            let _ = db.execute("INSERT INTO git_checkpoints(thread,seq,run,tree,start_run) VALUES(?1,?2,?3,?4,?5)",
+                [.Text(thread.id.value.clone()),.Integer(i.to_i64()-group.history.len().to_i64()),move run,.Text(pair.second.clone()),move start])?
         }
     }
     for file in manifest.attachments {

@@ -330,6 +330,25 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
     }
 }
 
+priv fn enqueue_delivery(mut scheduler: Scheduler, db: ftll.store.Db, move job: DeliveryJob, queue: std.sync.Channel<Work>)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    let thread = job.thread.clone()
+    if job.body is .Command(.Slash { .. }) || (job.body is .Prompt(_,prompt) && prompt.intent == .Start && !prompt.replay) {
+        let plan: Option<Preparation> = try thread_git(db,thread,.Diff(.Uncommitted))
+        if plan is .Some(.Git(query)) {
+            let seq = db.last_seq()?
+            job.start = .Some((seq,query.clone()))
+            if scheduler.capturing.contains(thread) || !scheduler.captures.is_empty() {
+                scheduler.captures.push_back(GitCapture { thread: thread.clone(), seq, delivery: .Some(move job) })
+                let _ = scheduler.delivering.insert(thread.clone())
+                return
+            }
+        }
+    }
+    if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
+    let _ = scheduler.delivering.insert(thread.clone())
+}
+
 priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: PreparedMessage, queue: std.sync.Channel<Work>)
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
     if message.operation is .Some(operation) {
@@ -337,8 +356,7 @@ priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: Prep
             [.Text(message.run.id.value.clone()),.Text(message.item.value.clone()),.Text(message.thread.id.value.clone())])? == 0 { return }
         let job = DeliveryJob { owner: message.thread.clone(), thread: message.thread.id.clone(), run: message.run.id.clone(), item: message.item.clone(),
             session: ftll.backend.SessionId { value: message.session.clone() }, body: .Command(operation.clone()) }
-        if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
-        let _ = scheduler.delivering.insert(message.thread.id.clone())
+        enqueue_delivery(mut scheduler,db,move job,queue)?
         return
     }
     let run = db.optional("SELECT i.run FROM items i JOIN outbox o ON o.item=i.id WHERE i.id=?1 AND i.thread=?2 AND o.message=?3 AND o.sent=0 AND o.failed IS NULL AND o.discarded=0 AND o.queued IS NULL AND o.stopped=0",
@@ -354,8 +372,7 @@ priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: Prep
     let job = DeliveryJob { owner: message.thread.clone(), thread: message.thread.id.clone(), run: ftll.protocol.RunId { value: id.clone() }, item: message.item.clone(),
         session: ftll.backend.SessionId { value: message.session.clone() },
         body: .Prompt(ftll.backend.MessageRef { value: message.message.clone() },row.prompt(intent,message.retry == .Some(true))) }
-    if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
-    let _ = scheduler.delivering.insert(message.thread.id.clone())
+    enqueue_delivery(mut scheduler,db,move job,queue)?
 }
 
 priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftll.backend.BackendError>, now: i64)
@@ -414,7 +431,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             }
         }
         .Captured(job,tree) => {
-            let _ = run.capturing.remove(job.thread)
+            if job.start.is_none() { let _ = run.capturing.remove(job.thread) }
             if tree is .Some(value) { save_capture(db,job,value)? }
         }
         .Staged(_,_) => fail ftll.store.Error.Invalid

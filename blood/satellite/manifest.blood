@@ -22,6 +22,7 @@ pub struct MovedGit {
 pub struct MovedGroup {
     pub parts: Vec<ftll.protocol.Pair<MovedGit,u64>>
     pub history: Vec<ftll.protocol.Pair<Option<ftll.protocol.RunId>,str>>
+    @std.Json(omit_empty) pub starts: Map<str,str> = Map.new()
 }
 
 @derive(std.Json)
@@ -119,7 +120,7 @@ pub fn exported_manifest(db: ftll.store.Db, id: ftll.protocol.ThreadId, transfer
             SELECT run FROM items WHERE thread=?1 AND run IS NOT NULL GROUP BY run HAVING $SUMMARY_ONLY
         ) ORDER BY rowid DESC LIMIT 1",[.Text(id.value.clone())])?
         let ready = latest.is_none()
-        for row in db.query("SELECT run,tree FROM git_checkpoints WHERE thread=?1 ORDER BY seq LIMIT 2049",[.Text(id.value.clone())])? {
+        for row in db.query("SELECT run,tree,start_run FROM git_checkpoints WHERE thread=?1 ORDER BY seq LIMIT 2049",[.Text(id.value.clone())])? {
             if group.history.len() == 2048 { fail move_conflict("Too many checkpoints to move together") }
             let run: Option<ftll.protocol.RunId> = .None
             if !(row[0] is .Null) {
@@ -127,6 +128,7 @@ pub fn exported_manifest(db: ftll.store.Db, id: ftll.protocol.ThreadId, transfer
                 if latest == .Some(key.clone()) { ready = true }
                 run = .Some(ftll.protocol.RunId { value: key })
             }
+            if !(row[2] is .Null) { group.starts.insert("${group.history.len()}",row[2].text()?) }
             group.history.push(ftll.protocol.Pair { first: run, second: row[1].text()? })
         }
         if !ready { fail move_conflict("Wait for the last turn's checkpoint before moving this thread") }

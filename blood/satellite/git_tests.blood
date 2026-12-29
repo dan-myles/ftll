@@ -4,7 +4,7 @@ test "Turn diffs stop at their own checkpoint and reject runs from another threa
     provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
         let root = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move root) ?? () }
-        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        let db = ftll.store.open(":memory:",[satellite_subject(),checkpoint_subject()])?
         defer ftll.store.close(move db)
         let dir = std.path.join(root.path(),"repo")
         std.sys.Fs.make_dir_all(dir)?

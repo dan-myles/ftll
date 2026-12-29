@@ -82,10 +82,13 @@ pub fn pin_restore(checkout: Target, kept: str, now: str, target: str)
     }
 }
 
-pub fn restore_files(checkout: Target, current: str, before: str, last: str) -> Vec<ftll.protocol.RestoreFile>
+pub fn restore_files(checkout: Target, current: str, before: str, last: str, gaps: Vec<(str,str)>) -> Vec<ftll.protocol.RestoreFile>
     needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let personal = Set.new<str>()
     for row in changes(checkout.dir,last,current)? { let _ = personal.insert(row.path.clone()) }
+    for (from_tree,to_tree) in gaps {
+        for row in changes(checkout.dir,from_tree,to_tree)? { let _ = personal.insert(row.path.clone()) }
+    }
     let rows = changes(checkout.dir,current,before)?
     for i in 0..rows.len() { rows[i].yours = personal.contains(rows[i].path) }
     move rows

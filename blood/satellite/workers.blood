@@ -12,6 +12,15 @@ priv struct DeliveryJob {
     item: ftll.protocol.TurnItemId
     session: ftll.backend.SessionId
     body: DeliveryBody
+    start: Option<(i64,GitQuery)> = .None
+}
+
+priv fn start_checkpoint(data: str, delivery: DeliveryJob) -> Option<Completion>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } {
+    let .Some((seq,query)) = delivery.start else { return .None }
+    let start = GitCapture { thread: delivery.thread.clone(), seq, start: .Some(delivery.run.clone()) }
+    let tree: Option<str> = try capture_workspace(data,start,query)
+    .Some(.Captured(move start,move tree))
 }
 
 priv enum Work {
@@ -437,6 +446,9 @@ priv fn work_loop(worker: Worker)
                 }
             }
             continue
+        }
+        if job is .Deliver(delivery) && start_checkpoint(worker.data,delivery) is .Some(done) {
+            if worker.sender.send(.Done(done.clone())).is_err() { return }
         }
         if perform(mut leases,worker.rpc,worker.data,job,worker.limit) is .Some(done) {
             if job is .Prepare(_,.Machine(call)) && call.command is .Credentials(.Apply { .. }) &&

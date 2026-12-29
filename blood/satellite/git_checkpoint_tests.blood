@@ -1,5 +1,22 @@
 namespace ftll.satellite
 
+priv fn capture_prompt(data: str, db: ftll.store.Db, message: PreparedMessage)
+    needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc }
+    fails { ftll.store.Error, ftll.link.LinkError } {
+    let scheduler = Scheduler { state: Orchestrator {} }
+    let queue = std.sync.Channel.new<Work>(1)
+    defer std.sync.Channel.release(move queue)
+    let _ = scheduler.capturing.insert(message.thread.id.clone())
+    dispatch_send(mut scheduler,db,message,queue)?
+    schedule_captures(mut scheduler,db,queue)?
+    if queue.try_recv().is_ok() { fail ftll.store.Error.Invalid }
+    let _ = scheduler.capturing.remove(message.thread.id)
+    schedule_captures(mut scheduler,db,queue)?
+    let .Ok(.Deliver(job)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
+    let .Some(.Captured(start,.Some(tree))) = start_checkpoint(data,job) else { fail ftll.store.Error.Invalid }
+    save_capture(db,start,tree)?
+}
+
 priv fn restore_preview(data: str, db: ftll.store.Db, run: ftll.protocol.Run) -> ftll.protocol.RestorePlan
     needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc }
     fails { ftll.store.Error, ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
@@ -24,7 +41,7 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
         let thread = ftll.protocol.ThreadId { value: "t1" }
         let run = new_run(thread,2)?
         {
-            let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+            let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
             defer ftll.store.close(move db)
             seed_thread(db)?
             let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
@@ -39,6 +56,7 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
             let edit = prepared(db)?
             edit.run = run.clone()
             let _ = commit_message(db,ftll.protocol.RequestId { value: "edit" },edit,.Queue,2,.None)?
+            capture_prompt(tmp.path(),db,edit)?
             let owner: Option<ftll.protocol.RunId> = .Some(edit.run.id.clone())
             upsert_item(db,thread,owner,"approval",.Completed,.ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "a" }, action: "edit", resources: ["README"], decision: .Some(.Once) },.None,3)?
             std.sys.write_text("$dir/README","base\nagent\n")?
@@ -63,6 +81,7 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
                 if kind != "read" { next.operation = .Some(.Compact) }
                 if kind == "idle" { next.idle = .Some(edit.run.id.clone()) }
                 let _ = commit_message(db,ftll.protocol.RequestId { value: kind.clone() },next,.Steer,7,.None)?
+                if kind == "read" { capture_prompt(tmp.path(),db,next)? }
                 let body: ftll.protocol.TurnItemBody = if kind == "read" { .Tool { name: "read", input: "{}", output: .Some("contents") } }
                     else { .Compaction { reason: kind.clone(), summary: .Some("short") } }
                 upsert_item(db,thread,.Some(next.run.id.clone()),kind,.Completed,body,.None,8)?
@@ -85,10 +104,12 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
                 let old = restore_preview(tmp.path(),db,edit.run)?
                 assert old.files[0].yours && old.yours == 1 && old.later_turns == 0
                 let read = turn_range(db,thread,next.run.id)?
-                assert read.before == agent.now && read.after == .Some(agent.now.clone())
+                if kind == "idle" { assert read.before == agent.now }
+                else { assert read.before == hand.now }
+                assert read.after == .Some(hand.now.clone())
             }
         }
-        let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+        let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
         defer ftll.store.close(move db)
         let reopened = restore_preview(tmp.path(),db,run)?
         assert reopened.files[0].yours && reopened.yours == 1 && reopened.later_turns == 0
@@ -97,6 +118,7 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
         let last = prepared(db)?
         last.message = "another"
         let _ = commit_message(db,ftll.protocol.RequestId { value: "another" },last,.Queue,10,.None)?
+        capture_prompt(tmp.path(),db,last)?
         upsert_item(db,thread,.Some(last.run.id.clone()),"auto",.Completed,.Compaction { reason: "auto" },.None,11)?
         upsert_item(db,thread,.Some(last.run.id.clone()),"write",.Completed,.FileChange { path: "README" },.None,12)?
         std.sys.write_text("$dir/README","new\n")?
@@ -106,17 +128,18 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
         let .Some(job) = scheduler.captures.pop_front() else { fail ftll.store.Error.Invalid }
         save_capture(db,job,capture_workspace(tmp.path(),job,query)?)?
         let range = turn_range(db,thread,last.run.id)?
-        let prior = turn_range(db,thread,run.id)?
-        assert prior.after == .Some(range.before.clone()) && range.after.is_some()
+        assert reopened.now == range.before && range.after.is_some()
         let .Restore(target) = plan_call(db,MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "later" },
             command: .Repo(.GitRestorePlan { thread: thread.clone(), run: last.run.id.clone() }) })? else { fail ftll.store.Error.Invalid }
         assert target.before == range.before
         assert restore_preview(tmp.path(),db,run)?.later_turns == 1
+        assert restore_preview(tmp.path(),db,run)?.files[0].yours
         assert !restore_preview(tmp.path(),db,last.run)?.files[0].yours
         std.sys.write_text("$dir/README","new\nmine\n")?
         let shell = prepared(db)?
         shell.message = "inspect"
         let _ = commit_message(db,ftll.protocol.RequestId { value: "inspect" },shell,.Queue,14,.None)?
+        capture_prompt(tmp.path(),db,shell)?
         upsert_item(db,thread,.Some(shell.run.id.clone()),"inspect",.Completed,.CommandExecution { command: "cat README" },.None,15)?
         finish_run(db,thread,shell.run.id,.Completed,16)?
         let command = GitCapture { thread: thread.clone(), seq: db.last_seq()?, run: .Some(shell.run.id.clone()) }
@@ -127,7 +150,7 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
 
 test "A multi-repo move waits for the user checkpoint but not the summary after it" {
     provide { std.sys.Host, ftll.store.Sqlite } {
-        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        let db = ftll.store.open(":memory:",[satellite_subject(),checkpoint_subject(),transfer_subject()])?
         defer ftll.store.close(move db)
         seed_thread(db)?
         let thread = ftll.protocol.ThreadId { value: "t1" }
@@ -140,6 +163,7 @@ test "A multi-repo move waits for the user checkpoint but not the summary after 
         let _ = db.execute("UPDATE threads SET json=json_set(json,'$.workspace',json(?1))",[.Text(std.json.encode(ws))])?
         let edit = new_run(thread,2)?
         let _ = append_event(db,.RunStarted(edit.clone()),2)?
+        save_capture(db,GitCapture { thread: thread.clone(), seq: db.last_seq()?, start: .Some(edit.id.clone()) },"before")?
         upsert_item(db,thread,.Some(edit.id.clone()),"write",.Completed,.FileChange { path: "app/README" },.None,3)?
         finish_run(db,thread,edit.id,.Completed,4)?
         let seq = db.last_seq()?
@@ -151,8 +175,46 @@ test "A multi-repo move waits for the user checkpoint but not the summary after 
         let pending: Option<MoveInput> = try exported_manifest(db,thread,"m")
         assert pending.is_none()
         save_capture(db,GitCapture { thread: thread.clone(), seq, run: .Some(edit.id.clone()) },"trees")?
-        let .Export(snapshot,_,_,_) = exported_manifest(db,thread,"m")? else { fail ftll.store.Error.Invalid }
+        let .Export(snapshot,project,_,members) = exported_manifest(db,thread,"m")? else { fail ftll.store.Error.Invalid }
         let .Some(group) = snapshot.group else { fail ftll.store.Error.Invalid }
-        assert group.history.len() == 1 && group.history[0].first == .Some(edit.id.clone())
+        assert group.history.len() == 2 && group.history[1].first == .Some(edit.id.clone())
+        let dst = ftll.store.open(":memory:",[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+        defer ftll.store.close(move dst)
+        for member in members { let _ = append_event(dst,.ProjectAdded(member.clone()),1)? }
+        let manifest = std.json.decode<MoveManifest>(std.json.encode(snapshot))?
+        let session = ftll.backend.ImportedSession { session: ftll.backend.SessionId { value: "s" }, carried: .Session, kept_ids: true, note: .None }
+        let _ = landed(dst,Landing { manifest, project, session, backend: "opencode", members },9)?
+        let .Restore(job) = plan_call(dst,MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "check" },
+            command: .Repo(.GitRestorePlan { thread, run: edit.id.clone() }) })? else { fail ftll.store.Error.Invalid }
+        assert job.before == "before" && job.last == "trees" && job.gaps.is_empty()
+    }
+}
+
+test "Opening checkpoint history with the previous satellite keeps start markers and old trees" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = std.path.join(tmp.path(),DATABASE)
+        {
+            let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            db.batch("INSERT INTO git_checkpoints(thread,seq,run,tree) VALUES ('t1',1,NULL,'base'),('t1',2,'old','old-tree')")?
+        }
+        {
+            let db = open_store(tmp.path(),transfer_subject())?
+            defer ftll.store.close(move db)
+            assert db.integer("SELECT count(*) FROM git_checkpoints WHERE start_run IS NULL",[])? == 2
+            db.batch("INSERT INTO git_checkpoints(thread,seq,start_run,tree) VALUES ('t1',3,'new','start-tree')")?
+        }
+        {
+            let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            db.batch("INSERT INTO git_checkpoints(thread,seq,run,tree) VALUES ('t1',4,'new','end-tree')")?
+        }
+        let db = open_store(tmp.path(),transfer_subject())?
+        defer ftll.store.close(move db)
+        assert db.optional("SELECT tree FROM git_checkpoints WHERE start_run='new'",[])? == .Some("start-tree")
+        assert db.optional("SELECT tree FROM git_checkpoints WHERE run='old'",[])? == .Some("old-tree")
     }
 }
