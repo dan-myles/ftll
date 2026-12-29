@@ -1,0 +1,104 @@
+namespace ftll.satellite
+
+priv fn receive_skill(move client: ConstructRpc, dir: str, id: ftll.protocol.BlobId, size: u64) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let slot = current_slot(client)
+    provide { BlobLink(move client,slot) } {
+        let blobs = ftll.blobs.Blobs { dir: dir.clone() }
+        let done: Option<()> = try blobs.fetch_from(id,size)
+        done.is_some()
+    }
+}
+
+priv fn send_skill(stream: ftll.link.Stream, bytes: [u8]) needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError } {
+    let limit = ftll.protocol.MAX_FRAME
+    let link = ftll.link.Link.new(false,limit,limit)?
+    let .Request(id,_,_) = link.next_frame(stream)? else { fail .InvalidHandshake }
+    let ticket = link.lanes.offer(.Blob,.Some(bytes.len),std.sys.Clock.now()/1000000)
+    let lane = ticket.lane.value
+    let reply = ftll.protocol.Reply.Core(.Blob { ticket, size: bytes.len })
+    link.answer(stream,id,std.bytes.of_str(std.json.encode(reply)),false)?
+    let .LaneAccept(_,_) = link.next_frame(stream)? else { fail .InvalidHandshake }
+    let at: u64 = 0
+    while at < bytes.len {
+        if link.lanes.send(lane,bytes[at..bytes.len])? is .Some(frame) {
+            link.write(stream,frame)?
+            at += std.num.min(ftll.protocol.DATA_CHUNK,bytes.len-at)
+        } else {
+            let more = link.next_frame(stream)?
+            if !(more is .LaneCredit(_,_) || more is .LaneEnd(_)) { fail .Closed }
+        }
+    }
+    if link.lanes.end(lane,false)? is .Some(frame) { link.write(stream,frame)? }
+}
+
+test "a loadout crosses a lane window and becomes visible only after digest verification" {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let info = registration(db,ftll.protocol.MachineId { value: "test" },"test")?
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        defer std.sys.Net.close_quiet(move socket)
+        let target = ConstructTarget { route: .Local(std.sys.SocketAddr.localhost(std.sys.Net.local_port(socket)?)), credential: .Local("fixture") }
+        let host = uplink(dir.path(),.Some(move target),move info)?
+        defer { let _ = Listener.close(move host) }
+        let fd = std.sys.Net.accept(socket)?
+        defer std.sys.Net.close_quiet(move fd)
+        let stream = ftll.link.Stream.socket(fd)?
+        defer stream.close()
+        let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: "test" }
+        let _ = stream.accept(welcome,{ _ => .None })?
+        let until = std.sys.Clock.now()+60000000000
+        let .Request(id,_,_) = stream.read_frame(ftll.protocol.MAX_FRAME,until)? else { fail ftll.link.LinkError.InvalidHandshake }
+        stream.send(answer(id,.Core(.Accepted)),ftll.protocol.MAX_FRAME,until)?
+        let .Ok(.Open(_,_,_)) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+        let size = ftll.protocol.DEFAULT_WINDOW.to_u64()+7
+        let bytes = Vec.filled<u8>(size,65)
+        let .Some(blob) = ftll.protocol.BlobId.parse(std.enc.hex_32(std.crypto.sha256(bytes))) else { fail ftll.store.Error.Invalid }
+        let path = dir.path().clone()
+        let task = match std.sys.Thread.spawn((host.rpc(),path.clone(),blob.clone(),size),{ move job =>
+            let (rpc,root,key,count) = move job
+            receive_skill(move rpc,root,key,count)
+        }) {
+            .Ok(thread) => move thread
+            .Err(e) => { let (rpc,_,_,_) = move e.arg; ConstructRpc.release(move rpc); fail e.error }
+        }
+        let sent = try send_skill(stream,bytes)
+        let received = std.sys.Thread.join(move task)
+        assert sent.is_ok() && received
+        let blobs = ftll.blobs.Blobs { dir: path.clone() }
+        assert blobs.has(blob)
+
+        // The construct can acknowledge an existing digest without accepting the lane.
+        std.sys.Fs.write_durable("$path/report","known",.Stable)?
+        let upload = match std.sys.Thread.spawn((host.rpc(),path.clone()),{ move job =>
+            let (rpc,base) = move job
+            defer ConstructRpc.release(move rpc)
+                let root = FileRoot { path: base.clone(), worktree: false }
+                (try upload_file(rpc,root,"report")) is .Ok(record) && record.size == 5
+        }) {
+            .Ok(thread) => move thread
+            .Err(e) => { let (rpc,_) = move e.arg; ConstructRpc.release(move rpc); fail e.error }
+        }
+        let acknowledged = try acknowledge_existing(stream,until)
+        let uploaded = std.sys.Thread.join(move upload)
+        assert acknowledged.is_ok() && uploaded
+    }
+}
+
+priv fn acknowledge_existing(stream: ftll.link.Stream, until: u64)
+    needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    loop {
+        let frame = stream.read_frame(ftll.protocol.MAX_FRAME,until)?
+        if frame is .Request(id,_,data) {
+            let .Ok(.ArtifactBlob { ticket, .. }) = try std.json.decode_bytes<ftll.protocol.machine.Request>(data)
+                else { fail ftll.link.LinkError.InvalidHandshake }
+            stream.send(.LaneReset(ticket.lane.value,"Already present"),ftll.protocol.MAX_FRAME,until)?
+            stream.send(answer(id,.Core(.Accepted)),ftll.protocol.MAX_FRAME,until)?
+            return
+        }
+    }
+}

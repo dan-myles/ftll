@@ -1,0 +1,160 @@
+namespace ftll.satellite
+
+priv enum LaneResult {
+    Done
+    Offered(u64)
+    Data(Vec<u8>)
+    End
+}
+
+priv enum LaneAction {
+    Offer(ftll.protocol.LaneKind,Option<u64>)
+    Accept(ftll.protocol.LaneTicket)
+    Send(u64,Vec<u8>)
+    Receive(u64)
+    Finish(u64)
+    Reset(u64)
+    Answer(ftll.link.Frame)
+}
+
+priv struct LaneBuffer {
+    chunks: std.VecDeque<Vec<u8>> = std.VecDeque.new()
+    ready: bool = false
+    ended: bool = false
+    finished: bool = false
+}
+
+priv struct Bridge {
+    buffers: Map<u64,LaneBuffer> = Map.new()
+}
+
+priv fn lane_event(mut bridge: Bridge, frame: ftll.link.Frame) {
+    let id = match frame {
+        .LaneAccept(id,_) | .LaneCredit(id,_) | .LaneEnd(id) | .LaneData(id,_) => id
+        .LaneReset(id,_) => { let _ = bridge.buffers.remove(id); return }
+        _ => return
+    }
+    let .Some(buffer) = bridge.buffers.remove(id) else { return }
+    match frame {
+        .LaneAccept(_,_) | .LaneCredit(_,_) => buffer.ready = true
+        .LaneEnd(_) => buffer.ended = true
+        .LaneData(_,bytes) => if !bytes.is_empty() { buffer.chunks.push_back(bytes.clone()) }
+        _ => ()
+    }
+    bridge.buffers.insert(id,move buffer)
+}
+
+priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Link, stream: ftll.link.Stream)
+    -> Option<LaneResult> needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let now = std.sys.Clock.now()/1000000
+    match action {
+        .Offer(kind,size) => {
+            if bridge.buffers.len() >= 64 { fail .LaneReset("Too many lanes") }
+            let ticket = link.lanes.offer(kind,size,now)
+            bridge.buffers.insert(ticket.lane.value,LaneBuffer {})
+            return .Some(.Offered(ticket.lane.value))
+        }
+        .Accept(ticket) => {
+            if bridge.buffers.len() >= 64 { fail .LaneReset("Too many lanes") }
+            let accept = link.lanes.accept(ticket,now)?
+            bridge.buffers.insert(ticket.lane.value,LaneBuffer {})
+            link.write(stream,accept)?
+        }
+        .Answer(frame) => write_reply(mut link,stream,frame) catch {
+            ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout => fail ftll.link.LinkError.LaneReset("Request closed")
+            e => fail e
+        }
+        .Reset(id) => {
+            if bridge.buffers.remove(id).is_some() {
+                link.lanes.reset(id)
+                link.write(stream,.LaneReset(id,"Transfer closed"))?
+            }
+        }
+        .Send(id,bytes) => {
+            if !bridge.buffers.contains(id) { fail .LaneReset("Lane closed") }
+            let .Some(chunk) = link.lanes.send(id,bytes)? else { return .None }
+            link.write(stream,chunk)?
+        }
+        .Receive(id) => {
+            let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }
+            if buffer.chunks.pop_front() is .Some(bytes) {
+                if link.lanes.consume(id,bytes.len())? is .Some(grant) { link.write(stream,grant)? }
+                bridge.buffers.insert(id,move buffer)
+                return .Some(.Data(move bytes))
+            }
+            if buffer.ended {
+                if !buffer.finished { bridge.buffers.insert(id,move buffer) }
+                return .Some(.End)
+            }
+            bridge.buffers.insert(id,move buffer)
+            return .None
+        }
+        .Finish(id) => {
+            let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }
+            let ready = buffer.ready
+            if ready { buffer.finished = true }
+            bridge.buffers.insert(id,move buffer)
+            if !ready { return .None }
+            if link.lanes.end(id,false)? is .Some(frame) { link.write(stream,frame)? }
+        }
+    }
+    .Some(.Done)
+}
+
+priv linear struct LaneJob {
+    action: LaneAction
+    until: u64
+    answer: std.sync.Sink<LaneResult>
+}
+
+priv fn close_lane_jobs(move jobs: Vec<LaneJob>) {
+    Vec.drain_with(move jobs) { move job =>
+        let LaneJob { answer, .. } = move job
+        end_lane_job(move answer)
+    }
+}
+
+priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge: Bridge, mut link: ftll.link.Link, stream: ftll.link.Stream)
+    needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let jobs = std.sync.Shared.with_mutex(calls) { mut state => std.mem.replace(mut state.lanes,Vec.new_linear<LaneJob>()) }
+    defer close_lane_jobs(move jobs)
+    jobs.reverse()
+    while !jobs.is_empty_linear() {
+        let job = jobs.pop_linear() catch { _ => fail ftll.link.LinkError.Closed }
+        let LaneJob { action, until, answer } = move job
+        if std.sys.Clock.now() >= until { end_lane_job(move answer); continue }
+        let step = lane_step(mut bridge,action,mut link,stream) catch {
+            ftll.link.LinkError.LaneReset(_) => { end_lane_job(move answer); continue }
+            e => { end_lane_job(move answer); fail e }
+        }
+        if step is .Some(frame) {
+            let _ = answer.try_send(frame.clone())
+            end_lane_job(move answer)
+        } else {
+            std.sync.Shared.with_mutex(calls) { mut state => state.lanes.push_linear(LaneJob { action: action.clone(), until, answer: answer.share() }) }
+            std.sync.Sink.release(move answer)
+        }
+    }
+}
+
+priv fn lane_call(rpc: ConstructRpc, slot: u64, action: LaneAction, until: u64) -> LaneResult
+    needs { std.sys.Clock } fails { ftll.blobs.Error } {
+    let now = std.sys.Clock.now()
+    if now >= until { fail .TimedOut }
+    let reply = std.sync.Channel.new<LaneResult>(1)
+    defer std.sync.Channel.release(move reply)
+    let ok = std.sync.Shared.with_mutex(rpc.calls) { mut state =>
+        if slot == 0 || state.slot != slot || state.lanes.len_linear() >= 128 { return false }
+        state.lanes.push_linear(LaneJob { action: action.clone(), until, answer: reply.sink() })
+        true
+    }
+    if !ok { fail .Closed }
+    rpc.wake.wake()
+    let .Ok(frame) = reply.recv_timeout(until-now) else { fail .Closed }
+    move frame
+}
+
+priv fn end_lane_job(move answer: std.sync.Sink<LaneResult>) {
+    answer.close()
+    std.sync.Sink.release(move answer)
+}

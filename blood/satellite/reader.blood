@@ -16,6 +16,7 @@ priv enum ReadJob {
 }
 
 pub enum ReadResult {
+    Blob(u64,u64,ftll.protocol.PlainRequest)
     Frames(u64, Vec<ftll.link.Frame>, bool)
     Command(u64, u64, MachineCall)
     Stop(u64)
@@ -39,6 +40,9 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
     let envelope = client_request(bytes)?
     match envelope.request {
         .Plain(request) => {
+            if conn.peer == .Commander && (request is .BlobGet { .. } || request is .BlobPut { .. }) {
+                return .Blob(slot,id,request.clone())
+            }
             let frames = conn.subscribe(db,id,envelope.id,request)?
             .Frames(slot,move frames,true)
         }

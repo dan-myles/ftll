@@ -1,0 +1,62 @@
+namespace ftll.satellite
+
+priv fn begin_artifact(rpc: ConstructRpc, slot: u64, blob: ftll.protocol.BlobId, size: u64, ticket: ftll.protocol.LaneTicket,
+    deadline: u64, reply: std.sync.Channel<ftll.link.Frame>) fails { ftll.blobs.Error } {
+    if size > ftll.protocol.hub.artifact.MAX_UPLOAD || ticket.kind != .Blob || ticket.size != .Some(size) { fail .TooLarge }
+    let request = ftll.protocol.machine.Request.ArtifactBlob { blob: blob.clone(), size, ticket }
+    let body = std.bytes.of_str(std.json.encode(request))
+    let queued = std.sync.Shared.with_mutex(rpc.calls) { mut state =>
+        if slot == 0 || state.slot != slot || state.waiting.len_linear() >= 128 { return false }
+        state.waiting.push_linear(Outgoing { body: body.clone(), deadline, answer: reply.sink() })
+        true
+    }
+    if !queued { fail .Closed }
+    rpc.wake.wake()
+}
+
+priv fn artifact_saved(reply: std.sync.Channel<ftll.link.Frame>, deadline: u64) -> bool
+    needs { std.sys.Clock } fails { ftll.blobs.Error } {
+    let now = std.sys.Clock.now()
+    if deadline <= now { fail .TimedOut }
+    let .Ok(.Reply(_,data)) = reply.recv_timeout(deadline-now) else { return false }
+    (try std.json.decode_bytes<ftll.protocol.Reply>(data)) is .Ok(.Core(.Accepted))
+}
+
+pub fn publish_upload(rpc: ConstructRpc, root: FileRoot, mut call: ftll.protocol.ToolCall)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl } fails { ftll.protocol.RpcError } {
+    call.upload = .None
+    if call.tool != "project_artifact" { return }
+    let args = std.json.Value.parse(call.arguments) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid artifact arguments") }
+    if args.get_view("action") is .Some(action) && action.as_str() == .Some("publish") {
+        let .Some(field) = args.get_view("path") else { return }
+        let .Some(path) = field.as_str() else { fail ftll.protocol.RpcError.bad_request("Invalid artifact path") }
+        call.upload = .Some(upload_file(rpc,root,path)?)
+    }
+}
+
+pub fn upload_file(rpc: ConstructRpc, root: FileRoot, path: str) -> ftll.protocol.Upload
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl } fails { ftll.protocol.RpcError } {
+    let invalid = ftll.protocol.RpcError.bad_request("Expected a regular file within the checkout and the upload size limit")
+    let dir = root.canonical()?
+    let folder = std.os.DirFd.open_dir_nofollow(dir) catch { _ => fail invalid.clone() }
+    defer folder.close_quiet()
+    let bytes = ftll.files.read_capped(folder,path,ftll.protocol.hub.artifact.MAX_UPLOAD) catch { _ => fail invalid.clone() }
+    let size = bytes.len()
+    let digest = ftll.link.sha256(bytes) catch { _ => fail invalid.clone() }
+    let .Some(blob) = ftll.protocol.BlobId.parse(std.enc.hex_str(digest)) else { fail invalid.clone() }
+    let slot = current_slot(rpc)
+    let deadline = std.sys.Clock.now()+(30+size/1000000)*1000000000
+    let error = ftll.protocol.RpcError { code: .Unreachable, message: "The construct did not confirm the artifact upload" }
+    let response = std.sync.Channel.new<ftll.link.Frame>(1)
+    defer std.sync.Channel.release(move response)
+    let ticket = offer_lane(rpc,slot,.Blob,.Some(size)) catch { _ => fail error.clone() }
+    defer { let _ = lane_call(rpc,slot,.Reset(ticket.lane.value),lane_limit()) ?? .End }
+    begin_artifact(rpc,slot,blob,size,ticket,deadline,response) catch { _ => fail error.clone() }
+    // The construct may already have the content. Its reply decides even if
+    // it reset the lane before asking for a single byte.
+    if (try lane_write(rpc,slot,ticket.lane.value,bytes,deadline)).is_ok() {
+        let _ = lane_call(rpc,slot,.Finish(ticket.lane.value),deadline) ?? .End
+    }
+    if !(artifact_saved(response,deadline) ?? false) { fail error.clone() }
+    ftll.protocol.Upload { blob, size, path: path.clone() }
+}

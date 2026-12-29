@@ -10,10 +10,10 @@
 | trust.rs | trust.blood resolves pinned, paired QUIC and numeric loopback targets and constructs the authenticated hello. Missing host connection. ftll.link needs a MachineKey constructor for a 32-byte keychain seed. |
 | settings.rs, manage.rs, manage/ | manage.blood commits project trust, runtime mode, grant revocation, titles, placement, unread markers and groups. Missing title propagation, fork, deletion, relocation and settings hooks. |
 | update.rs | update.blood handles binary fetch, digest verification, signed release staging, update admission, startup markers, backup and launch. update_watch.blood runs the PID-checked watchdog and rollback. Missing CLI argument dispatch, host integration, handoff and release staging cleanup. |
-| build | build_tree.blood handles local blob snapshots, bundles, placement, mirror queries and direct private commands. Build replies bypass receipts and duplicate sharing. build_host.blood claims run folders, checks build inputs, locks mirrors and slots, runs commands, publishes artifacts and status, records cancellation and detects interrupted claims. private_build.blood requests build secrets over the authenticated link, aborts PrivateRun on all exits and writes only scrubbed output. Missing log lanes, update gate integration and live blob exchange. Eight workers can hold build slots at once. |
+| build | build_tree.blood handles local blob snapshots, bundles, placement, mirror queries and direct private commands. Build replies bypass receipts and duplicate sharing. build_host.blood claims run folders, checks build inputs, locks mirrors and slots, runs commands, publishes artifacts and status, records cancellation and detects interrupted claims. private_build.blood requests build secrets over the authenticated link, aborts PrivateRun on all exits and writes only scrubbed output. Missing log lanes and update gate integration. Eight workers can hold build slots at once. |
 | fleet.rs | fleet.blood detects on a worker, sends changed labels to the construct and refreshes on reconnect, tool setup and ten-minute expiry. |
 | devices, baku | device_worker.blood routes construct-only catalog, lease, renewal, run, release and held queries to Simlock. Setup uses private atomic token files, system curl over HTTPS and the pinned Baku digest. Missing screen and input lanes, automatic Baku installation, tool notices and scene supervision. No live simulator or installation check yet. |
-| artifacts, visuals | Missing publication and rendering. |
+| artifacts, visuals | Upload helper below. Missing rendering. |
 
 Use one UpdateGate on the state owner. Call enter before admitting work and
 leave when it becomes visible in runs or builds. Call begin before preparing
@@ -44,3 +44,11 @@ when the construct returns a different JSON type. Clone handles with
 rpc.share() and release each owned handle with ConstructRpc.release(move rpc).
 Call only on a worker. Registration opens the queue. Pending calls fail on
 disconnect and never cross connections. A timeout can mean the action ran.
+
+blob_worker.blood and lane_bridge.blood accept construct blob_get and
+blob_put, and fetch missing loadout skills through config.blob. Lane
+operations carry the connection slot and use the link's credit window.
+The local client listener still lacks lanes. artifacts.blood prepares
+project_artifact publish uploads. Call publish_upload on the tool worker
+with the caller's FileRoot before forwarding the tool. Tool host wiring
+and live construct verification remain.

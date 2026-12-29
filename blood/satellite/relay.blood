@@ -84,7 +84,8 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
         let InFlight { answer, .. } = move flight
         disconnect_answer(move answer)
     }
-    std.sync.Shared.with_mutex(relay.calls) { mut state => state.online = true }
+    let bridge = Bridge {}
+    std.sync.Shared.with_mutex(relay.calls) { mut state => state.slot = slot }
     defer disconnect_calls(relay.calls)
     if relay.jobs.try_send(.Open(slot,.Commander,peer.max_frame)) is .Err(_) { fail ftll.link.LinkError.Closed }
     let next = std.sys.Clock.now()+HEARTBEAT_NS
@@ -100,13 +101,14 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
                 }
                 .Stop(owner) => if owner == slot { fail ftll.link.LinkError.Closed }
                 .Failed => fail ftll.link.LinkError.Closed
-                .Command(_,_,_) => fail ftll.link.LinkError.Protocol("Unexpected command result")
+                .Blob(_,_,_) | .Command(_,_,_) => fail ftll.link.LinkError.Protocol("Unexpected command result")
             }
         }
         if std.sys.Clock.now() >= next {
             if relay.jobs.try_send(.Heartbeat(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
             next = std.sys.Clock.now()+HEARTBEAT_NS
         }
+        lane_jobs(relay.calls,mut bridge,mut link,stream)?
         issue_calls(relay.calls,mut live,mut link,stream)?
         let frame = link.poll_frame(stream)?
         let write = link.flush_ready(stream)?
@@ -118,6 +120,7 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
             .Ready(.Reply(id,bytes)) => resolve_call(mut live,id,.Reply(id,bytes.clone()))?
             .Ready(.Error(id,bytes)) => resolve_call(mut live,id,.Error(id,bytes.clone()))?
             .Ready(.Cancel(_)) => ()
+            .Ready(event) if event is .LaneAccept(_,_) || event is .LaneCredit(_,_) || event is .LaneData(_,_) || event is .LaneEnd(_) || event is .LaneReset(_,_) => lane_event(mut bridge,event)
             .Ready(_) => fail ftll.link.LinkError.Protocol("Unexpected frame on construct link")
         }
     }

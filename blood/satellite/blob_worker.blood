@@ -1,0 +1,111 @@
+namespace ftll.satellite
+
+priv fn lane_limit() -> u64 needs { std.sys.Clock } { std.sys.Clock.now()+30000000000 }
+
+priv fn current_slot(rpc: ConstructRpc) -> u64 {
+    std.sync.Shared.with_mutex(rpc.calls) { mut state => state.slot }
+}
+
+priv fn offer_lane(rpc: ConstructRpc, slot: u64, kind: ftll.protocol.LaneKind, size: Option<u64>)
+    -> ftll.protocol.LaneTicket needs { std.sys.Clock } fails { ftll.blobs.Error } {
+    let .Offered(id) = lane_call(rpc,slot,.Offer(kind,size),lane_limit())? else { fail ftll.blobs.Error.Closed }
+    ftll.protocol.LaneTicket { lane: ftll.protocol.LaneId { value: id }, kind, size }
+}
+
+priv fn lane_write(rpc: ConstructRpc, slot: u64, id: u64, bytes: [u8], deadline: u64)
+    needs { std.sys.Clock } fails { ftll.blobs.Error } {
+    let offset: u64 = 0
+    while offset < bytes.len {
+        let end = std.num.min(offset+ftll.protocol.DATA_CHUNK,bytes.len)
+        let data = std.bytes.Bytes.with_capacity(end-offset)
+        data.push_bytes(bytes[offset..end])
+        let _ = lane_call(rpc,slot,.Send(id,std.bytes.Bytes.into_vec(move data)),deadline)?
+        offset = end
+    }
+}
+
+priv fn upload_channel() -> std.sync.Channel<ftll.link.Frame> { std.sync.Channel.new<ftll.link.Frame>(1) }
+
+priv fn close_uploads(move channel: std.sync.Channel<ftll.link.Frame>) { std.sync.Channel.release(move channel) }
+
+priv layer BlobLink(move rpc: ConstructRpc, slot: u64): ftll.blobs.Transfer needs { std.sys.Clock } {
+    let uploads: std.sync.Channel<ftll.link.Frame> = upload_channel()
+    defer close_uploads(move uploads)
+    let client: ConstructRpc = move rpc
+    defer ConstructRpc.release(move client)
+    fn accept(ticket: ftll.protocol.LaneTicket) fails { ftll.blobs.Error } {
+        let _ = lane_call(client,slot,.Accept(ticket),lane_limit())?
+    }
+    fn offer(size: u64) -> ftll.protocol.LaneTicket fails { ftll.blobs.Error } {
+        offer_lane(client,slot,.Blob,.Some(size))?
+    }
+    fn receive(lane: ftll.protocol.LaneId, deadline: u64) -> Option<Vec<u8>> fails { ftll.blobs.Error } {
+        match lane_call(client,slot,.Receive(lane.value),deadline)? {
+            .Data(bytes) => .Some(move bytes)
+            .End => .None
+            _ => fail ftll.blobs.Error.Closed
+        }
+    }
+    fn send(lane: ftll.protocol.LaneId, data: [u8], deadline: u64) fails { ftll.blobs.Error } {
+        lane_write(client,slot,lane.value,data,deadline)?
+    }
+    fn finish(lane: ftll.protocol.LaneId) fails { ftll.blobs.Error } {
+        let _ = lane_call(client,slot,.Finish(lane.value),lane_limit())?
+    }
+    fn reset(lane: ftll.protocol.LaneId) {
+        let _ = lane_call(client,slot,.Reset(lane.value),lane_limit()) ?? .End
+    }
+    fn get(blob: ftll.protocol.BlobId, deadline: u64) -> ftll.protocol.CoreReply fails { ftll.blobs.Error } {
+        let now = std.sys.Clock.now()
+        if deadline <= now || current_slot(client) != slot { fail ftll.blobs.Error.Closed }
+        let result = client.call(.Request(.ConfigBlob { blob: blob.clone() }),((deadline-now)/1000000).to_u32()) catch { _ => fail ftll.blobs.Error.Closed }
+        let .Core(reply) = result else { fail ftll.blobs.Error.Invalid }
+        move reply
+    }
+    fn reply(id: u64, response: ftll.protocol.CoreReply) fails { ftll.blobs.Error } {
+        let _ = lane_call(client,slot,.Answer(answer(id,.Core(response.clone()))),lane_limit())?
+    }
+    fn put(blob: ftll.protocol.BlobId, size: u64, ticket: ftll.protocol.LaneTicket, deadline: u64) -> u64 fails { ftll.blobs.Error } {
+        begin_artifact(client,slot,blob,size,ticket,deadline,uploads)?
+        ticket.lane.value
+    }
+    fn accepted(id: u64, deadline: u64) -> bool fails { ftll.blobs.Error } {
+        artifact_saved(uploads,deadline)?
+    }
+}
+
+priv fn blob_job(worker: Worker, slot: u64, request: u64, command: ftll.protocol.PlainRequest)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let .Some(rpc) = worker.rpc else { return }
+    let blobs = ftll.blobs.Blobs { dir: "${worker.data}/$BLOBS" }
+    provide { BlobLink(rpc.share(),slot) } {
+        match command {
+            .BlobGet { blob } => {
+                if blobs.has(blob) {
+                    // A failed stream after the reply is signalled by reset.
+                    let served: Option<()> = try blobs.get(request,blob)
+                    if served.is_some() { return }
+                }
+            }
+            .BlobPut { blob, ticket, size } => {
+                if ticket.size.is_none() || ticket.size == .Some(size) {
+                    let completed: Option<()> = try blobs.put(request,ticket,blob,size)
+                    if completed.is_some() { return }
+                }
+            }
+            _ => return
+        }
+        let error = if command is .BlobGet { .. } { ftll.protocol.RpcError { code: .NotFound, message: "Missing blob" } }
+            else { ftll.protocol.RpcError.bad_request("The blob did not arrive with its declared size and digest") }
+        let _ = lane_call(rpc,slot,.Answer(failure(request,error)),lane_limit()) ?? .End
+    }
+}
+
+priv fn fetch_skills(worker: Worker, bundle: ftll.protocol.config.Bundle)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { ftll.protocol.RpcError } {
+    let .Some(rpc) = worker.rpc else { fail unsupported_feature("Loadout transfer unavailable") }
+    let loadout = Loadout { dir: "${worker.data}/$OPENCODE_HOME", blobs: ftll.blobs.Blobs { dir: "${worker.data}/$BLOBS" } }
+    provide { BlobLink(rpc.share(),current_slot(rpc)) } {
+        loadout.fetch(bundle) catch { _ => fail move_conflict("Cannot fetch the skills in this loadout") }
+    }
+}

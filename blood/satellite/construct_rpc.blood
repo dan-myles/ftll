@@ -7,7 +7,8 @@ priv linear struct Outgoing {
 }
 
 priv linear struct Calls {
-    online: bool = false
+    slot: u64 = 0
+    lanes: Vec<LaneJob>
     waiting: Vec<Outgoing>
 }
 
@@ -23,7 +24,7 @@ pub linear struct ConstructRpc {
 }
 
 priv fn new_calls() -> std.sync.Shared<std.sync.Mutex<Calls>> {
-    std.sync.Shared.new_mutex(Calls { waiting: Vec.new_linear<Outgoing>() })
+    std.sync.Shared.new_mutex(Calls { waiting: Vec.new_linear<Outgoing>(), lanes: Vec.new_linear<LaneJob>() })
 }
 
 priv fn disconnect_answer(move answer: std.sync.Sink<ftll.link.Frame>) {
@@ -40,7 +41,8 @@ priv fn discard_calls(move calls: Vec<Outgoing>) {
 
 priv fn release_calls(move calls: std.sync.Shared<std.sync.Mutex<Calls>>) {
     std.sync.Shared.release_mutex_with(move calls) { move state =>
-        let Calls { waiting, .. } = move state
+        let Calls { waiting, lanes, .. } = move state
+        close_lane_jobs(move lanes)
         discard_calls(move waiting)
     }
 }
@@ -74,7 +76,7 @@ pub fn ConstructRpc.request<T: std.Json>(rpc: ConstructRpc, message: ftll.protoc
     defer std.sync.Channel.release(move reply)
     let deadline = std.sys.Clock.now()+timeout_ms.to_u64()*1000000
     let queued = std.sync.Shared.with_mutex(rpc.calls) { mut state =>
-        if !state.online || state.waiting.len_linear() >= 128 { return false }
+        if state.slot == 0 || state.waiting.len_linear() >= 128 { return false }
         state.waiting.push_linear(Outgoing { body: body.clone(), deadline, answer: reply.sink() })
         true
     }
@@ -93,10 +95,11 @@ pub fn ConstructRpc.request<T: std.Json>(rpc: ConstructRpc, message: ftll.protoc
 }
 
 priv fn disconnect_calls(calls: view std.sync.Shared<std.sync.Mutex<Calls>>) {
-    let pending = std.sync.Shared.with_mutex(calls) { mut state =>
-        state.online = false
-        std.mem.replace(mut state.waiting,Vec.new_linear<Outgoing>())
+    let (pending,lanes) = std.sync.Shared.with_mutex(calls) { mut state =>
+        state.slot = 0
+        (std.mem.replace(mut state.waiting,Vec.new_linear<Outgoing>()),std.mem.replace(mut state.lanes,Vec.new_linear<LaneJob>()))
     }
+    close_lane_jobs(move lanes)
     discard_calls(move pending)
 }
 

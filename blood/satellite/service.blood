@@ -41,7 +41,11 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
         }
         .Heartbeat(slot) | .Request(slot,_,_) | .Refresh(slot) => route_read(lanes,slot,job.clone())?
         .Read(output) => {
-            if output is .Command(slot,rpc,call) {
+            if output is .Blob(slot,rpc,request) {
+                if run.fleet.commander == .Some(slot) && queue.try_send(.Blob(slot,rpc,request.clone())) is .Err(_) {
+                    listener.deliver(.Frames(slot,[failure(rpc,move_conflict("Blob workers are busy"))],false))?
+                }
+            } else if output is .Command(slot,rpc,call) {
                 if run.clients.contains(slot) && submit(mut run,slot,rpc,call) is .Some(reply) { listener.deliver(move reply)? }
             } else { listener.deliver(output.clone())? }
         }

@@ -10,6 +10,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    Blob(u64,u64,ftll.protocol.PlainRequest)
     ReportAccounts
     Detect
     Drain(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Preparation)
@@ -33,7 +34,7 @@ priv enum Completion {
 priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
-        .ReportAccounts => .None
+        .Blob(_,_,_) | .ReportAccounts => .None
         .Detect => .Some(.Detected(ftll.devices.detect(data)))
         .Drain(thread,id,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
@@ -94,6 +95,13 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Blob(slot,request,command) { blob_job(worker,slot,request,command); continue }
+        if job is .Prepare(request,.Machine(call)) && call.command is .Config(.Apply { bundle }) {
+            if (try fetch_skills(worker,bundle)) is .Err(error) {
+                if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move error)))).is_err() { return }
+                continue
+            }
+        }
         if job is .ReportAccounts {
             report_accounts(worker)
             if worker.sender.send(.Done(.AccountsReported)).is_err() { return }
