@@ -12,6 +12,8 @@ from pathlib import Path
 
 
 def stop(child):
+    if child.poll() is not None:
+        return
     try:
         os.killpg(child.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -96,7 +98,7 @@ def live_turn(client, stream, project):
             return
 
 
-def run(binary, opencode, satellite_binary):
+def run(binary, opencode, satellite_binary, up):
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
         data = Path(home) / "data"
@@ -115,8 +117,10 @@ def run(binary, opencode, satellite_binary):
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         host, port = listener.getsockname()
-        construct = launch("construct", "--listen", "loopback", "--transport", "tcp",
-                           "--relay", "off", "--port", str(port), stdin=listener,
+        backend = ["--opencode-bin", opencode] if opencode else ["--no-opencode"]
+        role = ["up", *backend, "--name", "worker"] if up else ["construct"]
+        construct = launch(*role, "--listen", "loopback", "--transport", "tcp",
+                           "--relay", "off", "--port", "0", stdin=listener,
                            FTLL_LISTEN_ON_STDIN="1")
         listener.close()
         client = stack.enter_context(socket.create_connection((host, port), timeout=60))
@@ -138,9 +142,8 @@ def run(binary, opencode, satellite_binary):
         print("Construct accepted local client", flush=True)
         send(client, struct.pack(">BQI", 2, 1, 60000),
              dict(id="probe", request=dict(kind="subscribe_fleet")))
-        backend = ["--opencode-bin", opencode] if opencode else ["--no-opencode"]
-        satellite = launch("satellite", *backend, "--name", "worker",
-                           "--commander", f"{host}:{port}")
+        satellite = construct if up else launch(
+            "satellite", *backend, "--port", "0", "--name", "worker", "--commander", f"{host}:{port}")
         while True:
             kind, payload = receive(stream)
             if kind == 3:
@@ -162,8 +165,10 @@ def run(binary, opencode, satellite_binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--satellite", type=Path, help="alternate binary for interoperability checks")
+    roles = parser.add_mutually_exclusive_group()
+    roles.add_argument("--up", action="store_true", help="start both roles with ftll up")
+    roles.add_argument("--satellite", type=Path, help="alternate binary for interoperability checks")
     parser.add_argument("--opencode", type=Path, help="enable a live turn with this OpenCode binary")
     args = parser.parse_args()
     run(args.binary.resolve(), args.opencode.resolve() if args.opencode else None,
-        (args.satellite or args.binary).resolve())
+        (args.satellite or args.binary).resolve(), args.up)

@@ -76,7 +76,8 @@ Start **Blood Linux** manually in GitHub Actions to run both architectures
 on Ubuntu 24.04. It installs the CLI into an empty home, starts Construct
 and a satellite with `--no-opencode`, and checks the fleet subscription for
 the online machine. It adds a project through Construct and retries the same
-request to verify receipt replay. A separate step runs a live `opencode/big-pickle` session through
+request to verify receipt replay. It repeats these checks with `ftll up`.
+A separate step runs a live `opencode/big-pickle` session through
 the OpenCode driver in a fresh home, without repository credentials.
 
 The optional `live_cli` check also sends a prompt through the installed

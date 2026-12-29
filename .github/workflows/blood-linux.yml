@@ -58,6 +58,7 @@ jobs:
           scripts/blood-linux.sh build ftll.cli.main --dev -o "$RUNNER_TEMP/ftll"
           install -Dm755 "$RUNNER_TEMP/ftll" "$HOME/.local/bin/ftll"
           timeout 120 python3 scripts/blood-linux-smoke.py "$HOME/.local/bin/ftll"
+          timeout 120 python3 scripts/blood-linux-smoke.py "$HOME/.local/bin/ftll" --up
       - name: Build the OpenCode session driver
         if: ${{ !cancelled() }}
         run: blood build ftll.opencode_smoke.main -o "$RUNNER_TEMP/opencode-smoke"
