@@ -30,8 +30,53 @@ priv fn github_key(dir: str) -> str needs { Host } fails { ftll.construct.Reject
     std.text.from_utf8(raw) catch { _ => fail reject("Invalid GitHub credential.") }
 }
 
+// Ask only for github.com, even when gh also has an enterprise login.
+// Keep both streams private and disable prompts on the worker.
+priv fn from_cli() -> str needs { std.sys.Env,std.sys.Process } {
+    let cmd = std.sys.command("gh")
+    cmd.args = ["auth","token","--hostname","github.com"]
+    cmd.timeout_ns = 5000000000
+    let env: Vec<str> = ["GH_PROMPT_DISABLED=1"]
+    for (key,value) in std.sys.Env.vars() {
+        if key != "GH_PROMPT_DISABLED" { env.push("$key=$value") }
+    }
+    cmd.env = .Some(env)
+    let .Ok(output) = try std.sys.run_bytes(cmd,8192) else { return "" }
+    defer { output.stdout.zeroize(); output.stderr.zeroize() }
+    if output.timed_out || output.truncated || output.status != (.Code { code: 0 }) { return "" }
+    let .Ok(text) = try std.text.from_utf8(output.stdout) else { return "" }
+    defer text.zeroize()
+    for c in text.trim().chars() { if c < 33 || c > 126 { return "" } }
+    text.trim().clone()
+}
+
 pub fn account(dir: str) -> GitHubAccount needs { Host } fails { ftll.construct.Rejected } {
-    let token = github_key(dir)?
+    let key = github_key(dir)?
+    defer key.zeroize()
+    if key.trim().is_empty() { return identify(from_cli())? }
+    identify(key.trim().clone())?
+}
+
+pub fn session_account(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str) -> GitHubAccount
+    needs { Host } fails { ftll.construct.Rejected } {
+    let key = github_key(dir)?
+    defer key.zeroize()
+    if !key.trim().is_empty() { return identify(key.trim().clone())? }
+    let now = std.sys.Clock.now()
+    let cached: Option<str> = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.cli_until > now { .Some(s.cli_key.clone()) } else { .None }
+    }
+    if move cached is .Some(token) { return identify(move token)? }
+    let token = from_cli()
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.cli_key.zeroize()
+        s.cli_key = token.clone()
+        s.cli_until = now+600000000000
+    }
+    identify(move token)?
+}
+
+priv fn identify(move token: str) -> GitHubAccount needs { ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
     errdefer token.zeroize()
     let bytes = std.bytes.of_str(BASE)
     defer bytes.zeroize()
@@ -80,7 +125,7 @@ pub layer Http(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, u
         }
         let resource = if path == "/graphql" { Resource.Graphql } else { Resource.Core }
         if user.token.is_empty() && method != "GET" { fail reject("Set github.token on the Construct to use GitHub.") }
-        let class = if method == "GET" || (path == "/graphql" && is_query(body)) { Class.Interactive } else { Class.Action }
+        let class = classify(method,path,body)
         let key = std.enc.hex_str(user.scope)
         let now = now_ms()
         let admission = std.sync.Shared.with_mutex(state) { mut s =>
@@ -126,4 +171,16 @@ pub layer Http(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, u
             result
         }
     }
+}
+
+priv fn classify(method: str, path: str, body: str) -> Class {
+    if method == "GET" {
+        if path.starts_with("/notifications?") || path.contains("/issues/events?") { return .Watch }
+        return .Interactive
+    }
+    if path != "/graphql" || !is_query(body) { return .Action }
+    let .Ok(payload) = try std.json.Value.parse(body) else { return .Action }
+    let doc = field(payload,"query").as_str() ?? ""
+    if doc.starts_with("query Watch(") || doc.contains("fragment AutopilotFields on PullRequest") { return .Watch }
+    .Interactive
 }

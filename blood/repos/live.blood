@@ -5,6 +5,8 @@ pub struct Session {
     priv fetched: Map<str,FetchState>
     priv clones: Vec<Clone>
     priv policy: Map<str,Policy>
+    priv cli_key: str = ""
+    priv cli_until: u64 = 0
     priv scan_at: i64 = 0
 }
 
@@ -12,7 +14,9 @@ pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> {
     std.sync.Shared.new_mutex(Session { locked: Set.new(),fetched: Map.new(),clones: [],policy: Map.new() })
 }
 
-pub fn close(move state: std.sync.Shared<std.sync.Mutex<Session>>) { std.sync.Shared.release_mutex(move state) }
+pub fn close(move state: std.sync.Shared<std.sync.Mutex<Session>>) {
+    std.sync.Shared.release_mutex_with(move state) { move s => s.cli_key.zeroize() }
+}
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns()/1000000 }
 
@@ -161,7 +165,12 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
             if failed { fail reject("Some repository mirrors could not refresh.") }
             return ""
         }
-        let user = account(dir)?
+        // A clone uses Git's own credentials. Do not unlock the GitHub vault
+        // or run gh merely to send a repository to another machine.
+        if work is .Command { request,json,.. } && (try std.json.decode<ftll.protocol.placement.Command>(json)) is .Ok(.RepoAdd { url,machine,destination }) {
+            return add(request,url.trim(),machine,destination)?
+        }
+        let user = session_account(state,dir)?
         defer release(move user)
         provide { Http(state,dir,user),CachedGitHub } { handle(work)? }
     }

@@ -37,14 +37,18 @@ before issuing a new request. Claims currently remain on disk.
 Tests exercise a local Git round trip with ftll.worktree, URL rewriting,
 changed approvals, duplicate use, concurrent upstream moves, changed PR heads,
 repository replacement, visibility, cache invalidation and offline receipt
-replay. GitHub responses were fixtures. Live GitHub verification, fallback to GitHub CLI credentials, satellite
+replay. GitHub responses were fixtures. Live GitHub verification, satellite
 clone cancellation, stale mirror fallback, Autopilot callbacks, and
 the full construct forwarding path still need work.
 
 
 Call open_github(dir) at startup. Keep session() for the listener lifetime and
 route repository work to serve(state,config,work,live). Account reads use
-the Construct vault’s unscoped github.token and the gateway’s verified TLS. CachedGitHub scopes REST and
+the Construct vault’s unscoped github.token and the gateway’s verified TLS.
+When the key is absent, session_account asks gh for github.com with prompts
+disabled and reuses the result for ten minutes. A local gh fixture checked
+the hostname and prompt settings. Background Watch and Autopilot reads use
+the watch quota floor. CachedGitHub scopes REST and
 GraphQL reads to one credential. Read-only pages can reuse an hour-old
 entry on transport failure or rate limits. Fresh checks, mutations, diffs,
 permission errors and invalid replies do not use this fallback. The host
