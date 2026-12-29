@@ -1,0 +1,58 @@
+namespace ftll.tools
+
+priv const UNREADABLE: str = "Could not read this reference. Check the 1Password CLI on the construct and unlock the vault."
+
+priv service Reference {
+    fn read(reference: str) -> ftll.secrets.Secret fails { ftll.construct.Rejected }
+}
+
+priv layer NoReference: Reference {
+    fn read(_reference: str) -> ftll.secrets.Secret fails { ftll.construct.Rejected } { fail invalid(UNREADABLE) }
+}
+
+pub fn op_available() -> bool needs { std.sys.Fs,std.sys.Env } { program().is_some() }
+
+priv fn program() -> Option<str> needs { std.sys.Fs,std.sys.Env } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(":") {
+        if !dir.starts_with("/") { continue }
+        let exe = "$dir/op"
+        let .Ok(stat) = try std.sys.Fs.stat(exe) else { continue }
+        if stat.kind==.File && (stat.mode & 0o111)!=0 { return .Some(move exe) }
+    }
+    .None
+}
+
+priv fn valid_reference(reference: str) -> bool {
+    if reference.len()>2048 || !reference.starts_with("op://") { return false }
+    for c in reference.chars() { if c<32 || (c>=127 && c<160) { return false } }
+    let path = reference[5..reference.len()].clone()
+    let parts = path.split("/")
+    if parts.len()<3 || parts.len()>4 { return false }
+    for part in parts { if part.trim().is_empty() { return false } }
+    true
+}
+
+priv layer OnePassword: Reference needs { std.sys.Fs,std.sys.Env,std.sys.Process } {
+    fn read(reference: str) -> ftll.secrets.Secret fails { ftll.construct.Rejected } {
+        if !valid_reference(reference) { fail invalid("Use op://vault/item/field or op://vault/item/section/field.") }
+        let .Some(exe) = program() else { fail invalid(UNREADABLE) }
+        let cmd = std.sys.command(exe)
+        cmd.args = ["read","--no-newline",reference.clone()]
+        defer cmd.args[2].zeroize()
+        cmd.timeout_ns = 30000000000
+        let result = std.sys.run_bytes(cmd,ftll.protocol.config.MAX_SECRET+1) catch { _ => fail invalid(UNREADABLE) }
+        defer result.stderr.zeroize()
+        let bytes = move result.stdout
+        if result.timed_out || result.truncated || result.status!=(.Code { code: 0 }) {
+            bytes.zeroize()
+            fail invalid(UNREADABLE)
+        }
+        ftll.secrets.secret(move bytes) catch { _ => fail invalid(UNREADABLE) }
+    }
+}
+
+pub fn private_answer_with_env(db: ftll.store.Db,dir: str,move work: ftll.construct.Work,now: i64) -> str
+    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Clock,std.sys.Fs,std.sys.Random,std.sys.Env,std.sys.Process } fails { ftll.store.Error,ftll.construct.Rejected } {
+    provide { OnePassword } { save_private(db,dir,move work,now)? }
+}

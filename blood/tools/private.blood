@@ -35,34 +35,56 @@ priv fn request_secret(db: ftll.store.Db,t: ftll.protocol.Thread,call: Call) -> 
 
 pub fn private_answer(db: ftll.store.Db,dir: str,move work: ftll.construct.Work,now: i64) -> str
     needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Clock,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
-    let .Command { request: original,device,json } = move work else { fail invalid("Expected a private answer.") }
-    defer std.text.zeroize(mut json)
+    provide { NoReference } { save_private(db,dir,move work,now)? }
+}
+
+priv fn administrator(db: ftll.store.Db,device: Option<str>) needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
     let .Outside { link,.. } = outside(db,device)? else { fail refused("An administrator must supply this answer.") }
     if link is .Device { scopes,.. } && !scopes.contains("admin") { fail refused("An administrator must supply this answer.") }
-    let .Ok(.SecretAnswer { question,value,one_password }) = try std.json.decode<ftll.protocol.ToolCommand>(json) else { fail invalid("Invalid private answer.") }
-    defer std.text.zeroize(mut value.value)
-    if !question.value.starts_with("secret:") || value.value.is_empty() || value.value.len()>ftll.protocol.config.MAX_SECRET { fail invalid("Invalid private answer.") }
-    if one_password { fail invalid("1Password references are unavailable on this construct.") }
-    let vault = ftll.secrets.open(dir) catch { _ => fail refused("Could not open the FTLL vault.") }
-    defer ftll.secrets.close(move vault)
-    db.batch("BEGIN IMMEDIATE")?
-    errdefer db.rollback()
-    let id = question.value
-    let request = "private:$id:$original"
+}
+
+priv fn pending_secret(db: ftll.store.Db,id: str,request: str) -> Option<ftll.protocol.ToolQuestion>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
     let .Some(raw) = db.optional("SELECT json FROM questions WHERE id=?1",[.Text(id.clone())])? else { fail invalid("This request is gone.") }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(raw) catch { _ => fail .Invalid }
     let .Some(name) = q.secret_name else { fail invalid("This question does not take a secret.") }
     let known = db.optional("SELECT reply FROM config_receipts WHERE request=?1",[.Text(request.clone())])?
     if q.answer.is_some() || known.is_some() {
         if q.answer!=.Some(SAVED) || known.is_none() { fail refused("This request has already been answered.") }
-        db.commit()?
-        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+        return .None
     }
     let check = "SELECT EXISTS(SELECT 1 FROM config_secrets WHERE name=?1 UNION ALL SELECT 1 FROM secret_refs WHERE name=?1)"
     if db.integer(check,[.Text(name.clone())])?!=0 { fail refused("This secret already exists. Nothing was replaced.") }
     if db.integer("SELECT count(*) FROM config_secrets",[])?.to_u64()>=ftll.protocol.config.MAX_SECRETS { fail refused("The configuration secret limit has been reached.") }
-    let secret = ftll.secrets.secret(std.bytes.of_str(value.expose())) catch { _ => fail invalid("Invalid private answer.") }
+    .Some(move q)
+}
+
+priv fn save_private(db: ftll.store.Db,dir: str,move work: ftll.construct.Work,now: i64) -> str
+    needs { Reference,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Clock,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Command { request: original,device,json } = move work else { fail invalid("Expected a private answer.") }
+    defer std.text.zeroize(mut json)
+    administrator(db,device)?
+    let .Ok(.SecretAnswer { question,value,one_password }) = try std.json.decode<ftll.protocol.ToolCommand>(json) else { fail invalid("Invalid private answer.") }
+    defer std.text.zeroize(mut value.value)
+    if !question.value.starts_with("secret:") || value.value.is_empty() || value.value.len()>ftll.protocol.config.MAX_SECRET { fail invalid("Invalid private answer.") }
+    let id = question.value
+    let request = "private:$id:$original"
+    let .Some(before) = pending_secret(db,id,request)? else { return std.json.encode(ftll.protocol.CoreReply.Accepted) }
+    let secret = if one_password { Reference.read(value.expose())? } else {
+        ftll.secrets.secret(std.bytes.of_str(value.expose())) catch { _ => fail invalid("Invalid private answer.") }
+    }
     defer ftll.secrets.wipe(move secret)
+    let vault = ftll.secrets.open(dir) catch { _ => fail refused("Could not open the FTLL vault.") }
+    defer ftll.secrets.close(move vault)
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    administrator(db,device)?
+    let .Some(q) = pending_secret(db,id,request)? else {
+        db.commit()?
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
+    if q.secret_name!=before.secret_name || q.thread!=before.thread || q.project!=before.project { fail refused("The request changed.") }
+    let .Some(name) = q.secret_name else { fail .Invalid }
     let reference = vault.put(name,secret,ftll.secrets.Metadata { owner: "loadout" }) catch { _ => fail refused("Could not save the secret on the construct.") }
     let rev = ftll.protocol.config.Rev { value: ftll.vaults.revision(db)?+1 }
     let _ = db.execute("INSERT INTO secret_refs(scheme,name,reference) VALUES('vault',?1,?2)",[.Text(name.clone()),.Text(std.json.encode(reference))])?

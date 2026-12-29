@@ -267,6 +267,8 @@ test "private questions accept only administrator input and disclose only the ou
         defer std.text.zeroize(mut value)
         let cmd = ftll.protocol.ToolCommand.SecretAnswer { question: ftll.protocol.QuestionId { value: "secret:new" }, value: ftll.protocol.config.SecretValue { value: value.clone() },one_password: false }
         let work = ftll.construct.Work.Command { request: "save",device: .Some("d"),json: std.json.encode(cmd) }
+        assert valid_reference("op://vault/item/section/field")
+        assert !valid_reference("op://vault/item/") && !valid_reference("op://vault/item/field\n")
         let unauthorized: Option<str> = try private_answer(db,tmp.path(),work.clone(),2)
         assert unauthorized.is_none()
         let ordinary: Option<str> = try answer(db,"secret:new","ordinary answer",2)
