@@ -241,9 +241,18 @@ the first two upgrades without a service manager. The test normally caps its sof
 process limit at 1024 and allows extra room on a busy host. Blood 0.0.26
 budgets a quarter of that for OS threads and reserves two. A limit of 1024
 reproduces the 254 carrier slots available on machines with up to 16 cores.
-A smaller `BLOOD_THREADS` changes how many tasks may
-run at once but leaves this ceiling unchanged. Use `--also-foreground` to
+The same test sets `BLOOD_THREADS=2` for FTLL. This limits how many tasks
+can run at once and leaves the carrier ceiling unchanged. Use `--also-foreground` to
 run both checks from one set of builds.
+
+The [Linux comparison](https://github.com/dan-myles/ftll/actions/runs/52508611545)
+caught a failure after the gateway added 48 idle workers. OpenCode had
+stored the answer and marked the session idle. The satellite still had a
+running turn, so the updater was still waiting 90 seconds later. The fix starts handlers
+on demand. The [service and foreground run](https://github.com/dan-myles/ftll/actions/runs/52511670436)
+on both Linux architectures also covers stopping a failed service before
+restoring the previous executable. It checks the ready PID against the
+service manager again after reconnecting.
 
 ## Restart with an existing thread
 

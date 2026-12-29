@@ -111,6 +111,7 @@ def exercise(stack, home, builds, case):
     ready = data / "update-ready"
     if foreground:
         stack.callback(stop_restarted, home)
+        env["BLOOD_THREADS"] = "2"
         child = subprocess.Popen([exe, "up", *args], cwd=home, env=env, start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         stack.callback(wire["stop"], child)
