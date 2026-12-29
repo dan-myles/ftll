@@ -13,23 +13,14 @@ export const Route = createRootRoute({
       { content: "width=device-width, initial-scale=1", name: "viewport" },
       { title: TITLE },
       ...pageMeta(),
-      {
-        content: "#f7f6f1",
-        media: "(prefers-color-scheme: light)",
-        name: "theme-color",
-      },
-      {
-        content: "#171816",
-        media: "(prefers-color-scheme: dark)",
-        name: "theme-color",
-      },
-      { content: "light dark", name: "color-scheme" },
+      { content: "#000000", name: "theme-color" },
+      { content: "dark", name: "color-scheme" },
     ],
     links: [
       {
         as: "font",
         crossOrigin: "anonymous",
-        href: "/fonts/space-grotesk.woff2",
+        href: "/fonts/geist.woff2",
         rel: "preload",
         type: "font/woff2",
       },
