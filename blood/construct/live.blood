@@ -40,6 +40,7 @@ priv linear struct LiveCall {
 }
 
 priv linear struct Waiting {
+    collection: Option<Collection> = .None
     slot: u64
     generation: u64
     machine: str
@@ -143,6 +144,7 @@ priv fn still_active(db: ftll.store.Db, state: Broker, slot: u64) -> bool needs 
 
 priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mut tails: Vec<LiveCall>, mut waiting: Vec<Waiting>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
     let now = std.sys.Clock.now()
+    finish_collections(db,mut waiting,mut state,mut host,mut transport,now)
     let i = waiting.len()
     while i > 0 {
         i -= 1
@@ -155,7 +157,7 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
     for _ in 0..128 {
         let .Ok(call) = live.calls.try_recv() else { break }
         if call.tail.is_some() { tails.push(move call); continue }
-        if !(call.io is .Rpc | .Pin) { tails.push(move call); continue }
+        if !(call.io is .Rpc | .Pin | .Collect(_)) { tails.push(move call); continue }
         let .Some(machine) = call.machine else {
             let machines: Vec<str> = []
             let labels: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new()
@@ -193,20 +195,42 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
         feed.next += 1
         session.feed = .Some(move feed)
         state.sessions.insert(slot, move session)
+        let collection: Option<Collection> = .None
+        if call.io is .Collect(limit) {
+            let .Ok(request) = try std.json.decode_bytes<ftll.protocol.ClientRequest>(call.payload) else { refuse_live(move call); continue }
+            let duplicate = for w in waiting {
+                if w.slot == slot && w.collection is .Some(other) && other.name == request.id { break true }
+            } else { false }
+            if duplicate { refuse_live(move call); continue }
+            let grep = request.request is .Plain(.SubscribeGrep { .. })
+            collection = .Some(Collection { name: request.id.clone(), grep, limit })
+        }
         let target = machine.clone()
         let LiveCall { payload, answer, deadline, .. } = move call
         let timeout = ((deadline - now + 999999) / 1000000).to_u32()
         let frame = ftll.link.Frame.Request(wire, timeout, move payload)
         send_peer(mut host, mut transport, slot, frame)
         erase_input(.Frame(move frame))
-        waiting.push(Waiting { slot, generation, machine: target, wire, deadline, answer })
+        waiting.push(Waiting { collection, slot, generation, machine: target, wire, deadline, answer })
     }
 }
 
 priv fn live_reply(db: ftll.store.Db, mut waiting: Vec<Waiting>, state: Broker, slot: u64, input: Input) -> bool needs { ftll.store.Sqlite, std.sys.Clock } {
+    if input is .Frame(.Notify(bytes)) { return collect_item(mut waiting,slot,bytes) }
     let wire = match input { .Frame(.Reply(id, _) | .Error(id, _)) => id, _ => return false }
     for i in 0..waiting.len() {
         if waiting[i].slot != slot || waiting[i].wire != wire { continue }
+        if waiting[i].collection is .Some(c) {
+            if c.active || c.error.is_some() { return true }
+            let .Some(changed) = waiting[i].collection.take() else { return false }
+            if input is .Frame(.Reply(_,bytes)) && (try std.json.decode_bytes<ftll.protocol.CoreReply>(bytes)) is .Ok(.Subscribed) {
+                changed.active = true
+            } else if input is .Frame(.Error(_,bytes)) {
+                changed.error = .Some(std.json.decode_bytes<Rejected>(bytes) ?? bad_request())
+            } else { changed.error = .Some(bad_request()) }
+            waiting[i].collection = .Some(move changed)
+            return true
+        }
         let .Some(waiter) = waiting.try_remove(i) else { return false }
         if !still_active(db, state, slot) || waiter.deadline <= std.sys.Clock.now() || state.feeds.links.lookup(waiter.machine) != .Some(waiter.generation) {
             reject_waiter(move waiter)

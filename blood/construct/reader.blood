@@ -16,6 +16,7 @@ priv struct PortKey {
 @derive(Copy)
 priv enum LaneOp {
     Rpc
+    Collect(u64)
     Pin
     Accept(PortKey,ftll.protocol.LaneTicket)
     Offer(PortKey,u64)
@@ -29,6 +30,7 @@ priv struct Port {
     serial: u64
     lane: u64
     upload: bool
+    terminal: bool
     expires: u64
     ready: bool = false
     incoming: Direction = Direction {}
@@ -100,8 +102,9 @@ priv fn port_step(mut session: Session, target: PortKey, op: LaneOp, data: Vec<u
             _ => fail .LaneReset("Invalid stream")
         }
         session.serial += 1
-        let port = Port { serial: session.serial, lane, upload, expires: now + ftll.protocol.TICKET_TTL_MS }
-        port.outgoing.end = !upload
+        let terminal = op is .Accept(_,ticket) && ticket.kind == .Terminal
+        let port = Port { serial: session.serial, lane, upload, terminal, expires: now + ftll.protocol.TICKET_TTL_MS }
+        port.outgoing.end = !upload && !terminal
         session.ports.push(move port)
         return .Some(std.bytes.of_str(std.json.encode(PortKey { slot: target.slot, generation: target.generation, serial: session.serial, lane })))
     }
@@ -118,8 +121,10 @@ priv fn port_step(mut session: Session, target: PortKey, op: LaneOp, data: Vec<u
                     return .Some(move bytes)
                 }
                 if !session.ports[i].incoming.end { return if wait { .None } else { .Some([0]) } }
+                if session.ports[i].terminal && session.lanes.end(lane,false)? is .Some(frame) { frames.push(frame.clone()) }
             }
             .Send(_) => {
+                if !session.ports[i].terminal && !session.ports[i].upload { fail .LaneReset("Read-only stream") }
                 if !session.ports[i].ready { return .None }
                 let .Some(frame) = session.lanes.send(lane,data)? else { return .None }
                 frames.push(move frame)

@@ -127,7 +127,10 @@ priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, 
     let pending: Map<(u64, u64), (u64, u64)> = Map.new()
     let running: Map<(str, str), u64> = Map.new()
     loop {
-        let events = host.wait(socket, listener.identity, welcome, if watchers.is_empty() { refresh } else { std.num.min(refresh, sample) }) { raw => peek_byte(raw) }?
+        let until = if watchers.is_empty() { refresh } else { std.num.min(refresh, sample) }
+        for waiter in waiting { until = std.num.min(until,waiter.deadline) }
+        for call in tails { until = std.num.min(until,call.deadline) }
+        let events = host.wait(socket, listener.identity, welcome, until) { raw => peek_byte(raw) }?
         bridge_events(mut transport, bridge, mut events) { key, token, relay =>
             network_allowed(db, listener, key, token, relay)
         }

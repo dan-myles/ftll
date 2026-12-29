@@ -1,0 +1,105 @@
+namespace ftll.construct
+
+pub fn Live.attach_terminal(live: Live, machine: str, move payload: Vec<u8>, timeout_ms: u32) -> (ftll.protocol.CoreReply,Reader) needs { std.sys.Clock } fails { Rejected } {
+    let pin = pin_feed(live,machine)?
+    let bytes = exchange(live,.None,.Rpc,.Some(pin.generation),.Some(machine.clone()),move payload,timeout_ms)?
+    let reply = std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail bad_request() }
+    let .TerminalAttached { ticket, .. } = reply else { fail bad_request() }
+    if ticket.kind != .Terminal { fail bad_request() }
+    let key = open_port(live,.Accept(pin,ticket))?
+    (move reply,Reader { key })
+}
+
+pub fn Live.write_terminal(live: Live, reader: Reader, move bytes: Vec<u8>, timeout_ms: u32) needs { std.sys.Clock } fails { Rejected } {
+    defer bytes.zeroize()
+    let deadline = std.sys.Clock.now() + timeout_ms.to_u64()*1000000
+    let offset: u64 = 0
+    while offset < bytes.len() {
+        let end = std.num.min(offset+ftll.protocol.DATA_CHUNK,bytes.len())
+        let _ = port_call(live,.Send(reader.key),bytes.slice(offset,end),time_left(deadline)?)?
+        offset = end
+    }
+}
+
+priv struct Collection {
+    name: ftll.protocol.RequestId
+    grep: bool
+    limit: u64
+    active: bool = false
+    error: Option<Rejected> = .None
+    done: bool = false
+    lines: u64 = 0
+    size: u64 = 0
+    items: Vec<ftll.protocol.StreamItem> = []
+}
+
+pub fn Live.collect(live: Live, machine: str, id: str, request: ftll.protocol.PlainRequest, timeout_ms: u32, limit: u64) -> Vec<ftll.protocol.StreamItem> needs { std.sys.Clock } fails { Rejected } {
+    if !(request is .SubscribeLive { .. } | .SubscribeGrep { .. }) { fail bad_request() }
+    let pin = pin_feed(live,machine)?
+    let name = ftll.protocol.RequestId { value: "agent:$id:${pin.generation}" }
+    let payload = std.bytes.of_str(std.json.encode(ftll.protocol.ClientRequest.new(move name,.Plain(request.clone()))))
+    let answers = std.sync.Channel.new<Result<Vec<u8>, Rejected>>(1)
+    defer std.sync.Channel.close_drain(move answers) { move reply =>
+        match move reply { .Ok(bytes) => bytes.zeroize(), _ => () }
+    }
+    let timeout = timeout_ms.to_u64()*1000000
+    submit_live(live,.None,.Collect(limit),.Some(pin.generation),.Some(machine.clone()),move payload,std.sys.Clock.now()+timeout,answers)?
+    // The owner returns partial results at the deadline, after unsubscribing.
+    let bytes = receive_live(answers,timeout+2000000000)?
+    std.json.decode_bytes<Vec<ftll.protocol.StreamItem>>(bytes) catch { _ => fail bad_request() }
+}
+
+priv fn collect_item(mut waiting: Vec<Waiting>, slot: u64, bytes: Vec<u8>) -> bool {
+    let any = for w in waiting { if w.slot == slot && w.collection.is_some() { break true } } else { false }
+    if !any { return false }
+    let .Ok(.Stream { subscription,item }) = try std.json.decode_bytes<ftll.protocol.Notification>(bytes) else { return false }
+    for i in 0..waiting.len() {
+        if waiting[i].slot != slot { continue }
+        let .Some(c) = waiting[i].collection else { continue }
+        if c.name != subscription { continue }
+        if c.done || c.error.is_some() { return true }
+        let .Some(next) = waiting[i].collection.take() else { return false }
+        match item {
+            .Plain(.Git { .. }) if !next.grep => next.done = true
+            .Plain(.Grep { value }) if next.grep => {
+                for file in value.files { next.lines += file.matches.len() }
+                next.done = value.done.is_some() || next.lines >= next.limit
+            }
+            _ => { waiting[i].collection = .Some(move next); return true }
+        }
+        next.size += bytes.len()
+        if next.size > ftll.protocol.MAX_FRAME_BYTES { next.error = .Some(bad_request()) }
+        else { next.items.push(item.clone()) }
+        waiting[i].collection = .Some(move next)
+        return true
+    }
+    false
+}
+
+priv fn finish_collections(db: ftll.store.Db, mut waiting: Vec<Waiting>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport, now: u64) needs { std.sys.Clock, std.sys.Poll, ftll.store.Sqlite } {
+    let i = waiting.len()
+    while i > 0 {
+        i -= 1
+        let .Some(c) = waiting[i].collection else { continue }
+        if state.feeds.links.lookup(waiting[i].machine) != .Some(waiting[i].generation) { continue }
+        if now < waiting[i].deadline && !(c.done && c.active) && c.error.is_none() { continue }
+        let .Some(waiter) = waiting.try_remove(i) else { continue }
+        let slot = waiter.slot
+        if !still_active(db,state,slot) { reject_waiter(move waiter); continue }
+        let Waiting { answer, collection, .. } = move waiter
+        let .Some(result) = collection else { finish_live(move answer,.Err(offline())); continue }
+        if state.sessions.remove(slot) is .Some(session) {
+            if session.feed is .Some(current) {
+                let feed = current.clone()
+                let stop = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "stop:${result.name.value}" },.Plain(.Unsubscribe { subscription: result.name.clone() }))
+                send_peer(mut host,mut transport,slot,.Request(feed.next,ftll.link.REQUEST_MS,std.bytes.of_str(std.json.encode(stop))))
+                feed.next += 1
+                session.feed = .Some(move feed)
+            }
+            state.sessions.insert(slot,move session)
+        }
+        if result.error is .Some(error) { finish_live(move answer,.Err(error.clone())) }
+        else if !result.active { finish_live(move answer,.Err(offline())) }
+        else { finish_live(move answer,.Ok(std.bytes.of_str(std.json.encode(result.items)))) }
+    }
+}

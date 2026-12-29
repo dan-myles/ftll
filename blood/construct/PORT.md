@@ -65,7 +65,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `release/fleet.rs` |  | Missing |
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
-| `server/agents.rs` |  | Missing |
+| `server/agents.rs` | [agents.blood](agents.blood) | One-shot Git and grep subscriptions with generation checks, deadlines, result limits and unsubscribe. Terminal attachment supports bidirectional IO. |
 | `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. [file_lanes.blood](file_lanes.blood) handles blob uploads, downloads and admin backup downloads. Terminal and screen relays in [relay_lanes.blood](relay_lanes.blood). |
 | `server/files.rs` | [streams.blood](streams.blood) | Search by thread or checkout, cancellation and lost batches. |
 | `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility, software, activity, leases, busy counts and recent moves. Rent, SSH jobs, device capacity, scene counts and loadout state remain. |

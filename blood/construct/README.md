@@ -110,7 +110,7 @@ Provide a layer of `ftll.construct.Contributions` around `run`. The default
 The listener calls `recover` after local recovery and before serving clients.
 `fleet` enriches a hub subscription, and `entries` adds decisions before
 the queue applies policy and pagination. `answer` owns its transaction for
-`chief:`, `choice:`, `ask:` and `idea:` decisions, including history. `on_return` runs inside the transaction
+`chief:`, `choice:`, `ask:`, `autopilot:`, `cleanup:` and `idea:` decisions, including history. `on_return` runs inside the transaction
 that stores a new return brief. These operations borrow the owner's
 connection and must finish without waiting on a network call.
 
@@ -143,3 +143,16 @@ store, `live.send_blob(dir, target, blob, size)?` to upload from it, and
 data directory and machine IDs. These methods also need `std.sys.Fs`,
 `std.sys.Random` and `ftll.link.OpenSsl`. They verify size and SHA-256
 before publication and require the target to acknowledge the upload.
+
+## Agent subscriptions and terminals
+
+Check the tool caller's reach before invoking these methods. Terminal creation
+or input requires operate access. Use `live.attach_terminal(machine, move payload,
+timeout_ms)?` for the reply and a reader. Use `live.read_tail(reader)?`,
+`live.write_terminal(reader, move bytes, timeout_ms)?` and
+`live.close_tail(reader)?` on this connection.
+
+`live.collect(machine, id, request, timeout_ms, limit)?` takes a
+`SubscribeLive` or `SubscribeGrep` plain request. It unsubscribes after the
+first Git status, a final grep batch, the grep line limit or the deadline.
+It returns complete batches, so trim the final batch at the tool's limit.
