@@ -12,7 +12,7 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 | hub/memory.rs, hub/memory | hub_memory.blood | Partial. File creation and sections, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Missing full multiline editor. |
 | hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_activity.blood, hub_dream.blood | Partial. Snapshot wakes, sessions, metrics, dream scheduling and model settings, run review, linked proposals, start, stop and confirmed revert. Fifteen-minute chart of recorded runs and events, tool filter and paged history. Limited to recent loaded thread data, no tool outcome yet. |
 | hub/outbox.rs | hub_inbox.blood, decision_view.blood, area_files.blood | Partial. Filters tickets by project and uses shared decision controls. |
-| hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Missing edit, scheduling and webhooks. |
+| hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Edit names and instructions while keeping the configured action and trigger. Interval, weekly and one-off schedules, previews and thread creation. Missing webhook management and batch creation. |
 | hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood | Partial. Paged agents and shared thread navigation. |
 | hub/notify.rs, hub/turn.rs | | Missing |
 

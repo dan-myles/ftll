@@ -276,7 +276,9 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.board.page = .Some(value.clone())
         }
         .Feed(id, .Plain(.Automations { value })) => if id == app.hub.rules.feed {
-            app.hub.rules.entries = value.automations.clone()
+            app.hub.rules.timezone = value.timezone.clone()
+            app.hub.rules.entries.clear()
+            for rule in value.automations { if rule.project == app.hub.project { app.hub.rules.entries.push(rule.clone()) } }
         }
         .FeedStopped(id, reason) => {
             if id == app.hub.rules.feed { app.hub.rules.feed = 0; app.hub.problem = reason.clone() }
@@ -284,6 +286,10 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             if id == app.hub.board.feed { app.hub.board.feed = 0; app.hub.problem = reason.clone() }
         }
         .Reply(serial, .Memory(reply)) => memory_reply(mut app, serial, reply)
+        .Reply(serial, .Automation(.Preview { preview })) => if serial == app.hub.rules.pending {
+            app.hub.rules.pending = 0
+            app.hub.rules.preview = .Some(preview.clone())
+        }
         .Reply(serial, .Automation(.Created { .. })) => if serial == app.hub.rules.pending {
             app.hub.rules.pending = 0
             app.hub.rules.creating = false
@@ -300,7 +306,11 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(serial, .Core(.Accepted)) => {
             if serial == app.hub.dream.request { app.hub.dream.request = 0; app.hub.dream.editing = false }
-            if serial == app.hub.rules.pending { app.hub.rules.pending = 0 }
+            if serial == app.hub.rules.pending {
+                app.hub.rules.pending = 0
+                app.hub.rules.creating = false
+                app.hub.rules.editing = .None
+            }
             if serial == app.hub.memory.request { app.hub.memory.request = 0; memory_update(mut app, .List) }
             if serial != app.hub.board.pending { return }
             app.hub.board.pending = 0

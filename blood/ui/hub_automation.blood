@@ -7,11 +7,34 @@ priv struct ProjectRules {
     name: str = ""
     hint: str = ""
     trigger: u64 = 0
+    timezone: str = ""
+    editing: Option<ftll.protocol.automation.Automation> = .None
+    preview: Option<ftll.protocol.automation.Preview> = .None
+    form: RuleForm = RuleForm {}
     delete: str = ""
     pending: u64 = 0
 }
 
+priv struct RuleForm {
+    schedule: u64 = 0
+    minutes: str = "60"
+    date: str = ""
+    time: str = "09:00"
+    zone: str = ""
+    weekdays: Vec<ftll.protocol.automation.Weekday> = []
+    thread: bool = false
+}
+
 pub enum RuleAction {
+    Edit(ftll.protocol.automation.AutomationId)
+    Schedule(u64)
+    Preview
+    Minutes(str)
+    Time(str)
+    Date(str)
+    Zone(str)
+    Weekday(ftll.protocol.automation.Weekday)
+    Target(bool)
     Create
     Name(str)
     Hint(str)
@@ -26,20 +49,54 @@ priv fn rule_update(mut app: App, move action: RuleAction) {
     let rules = app.hub.rules
     if rules.pending != 0 { return }
     let cmd: ftll.protocol.automation.Command = match move action {
-        .Create => { app.hub.rules.creating = !rules.creating; return }
+        .Create => {
+            let opening = !rules.creating
+            let zone = rules.timezone.clone()
+            app.hub.rules.creating = opening
+            app.hub.rules.editing = .None
+            app.hub.rules.preview = .None
+            app.hub.rules.form = RuleForm { zone }
+            app.hub.rules.name = ""
+            app.hub.rules.hint = ""
+            app.hub.rules.trigger = 0
+            return
+        }
+        .Edit(id) => {
+            let old = for rule in rules.entries {
+                if rule.id == id && rule.project == app.hub.project { break rule.clone() }
+            } else { return }
+            app.hub.rules.name = old.name.clone()
+            app.hub.rules.hint = rule_text(old.action)
+            app.hub.rules.editing = .Some(move old)
+            app.hub.rules.creating = true
+            app.hub.rules.preview = .None
+            return
+        }
         .Name(text) => { app.hub.rules.name = move text; return }
         .Hint(text) => { app.hub.rules.hint = move text; return }
-        .Trigger(i) => { app.hub.rules.trigger = i; return }
+        .Target(thread) => { app.hub.rules.form.thread = thread; return }
+        .Trigger(i) => { app.hub.rules.trigger = i; app.hub.rules.preview = .None; return }
+        .Schedule(i) => { app.hub.rules.form.schedule = i; app.hub.rules.preview = .None; return }
+        .Minutes(text) => { app.hub.rules.form.minutes = move text; app.hub.rules.preview = .None; return }
+        .Date(text) => { app.hub.rules.form.date = move text; app.hub.rules.preview = .None; return }
+        .Time(text) => { app.hub.rules.form.time = move text; app.hub.rules.preview = .None; return }
+        .Zone(text) => { app.hub.rules.form.zone = move text; app.hub.rules.preview = .None; return }
+        .Weekday(day) => {
+            if rules.form.weekdays.contains(day) { app.hub.rules.form.weekdays.retain { d => d != day } }
+            else { app.hub.rules.form.weekdays.push(day) }
+            app.hub.rules.preview = .None
+            return
+        }
+        .Preview => {
+            let schedule = rule_schedule(rules.form)
+            schedule.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = move message; return } }
+            .Preview { schedule: move schedule }
+        }
         .Save => {
-            if rules.name.trim().is_empty() { app.hub.problem = "Name the automation"; return }
-            let trigger: ftll.protocol.automation.Trigger = match rules.trigger {
-                0 => .TaskChanged {}
-                1 => .IssueFiled
-                2 => .PrChanged {}
-                _ => .ThreadFinished {}
-            }
-            let draft = ftll.protocol.automation.Draft { name: rules.name.clone(), trigger: move trigger, action: .WakeSwarm { hint: rules.hint.clone() } }
-            .Create { project: app.hub.project.clone(), draft: move draft }
+            let draft = rule_draft(rules)
+            draft.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = move message; return } }
+            if rules.editing is .Some(old) { .Update { automation: old.id.clone(), draft: move draft } }
+            else { .Create { project: app.hub.project.clone(), draft: move draft } }
         }
         .Pause(id, paused) => if paused { .Pause { automation: move id } } else { .Resume { automation: move id } }
         .Run(id) => .Run { automation: move id }
@@ -63,10 +120,20 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
     }
     if rules.creating {
         ftll.design.field(mut v, t, "name", "Automation name", rules.name, |move s| .Hub(.Rule(.Name(move s))))
-        ftll.design.label(mut v, t, "when", "Wake the swarm when", ftll.design.FONT_BODY, t.ink)
-        ftll.design.segmented(mut v, t, "trigger", ["Task changes", "Issue filed", "PR changes", "Thread ends"], rules.trigger, 460.0) { i => .Hub(.Rule(.Trigger(i))) }
-        ftll.design.field(mut v, t, "message", "Instructions for the swarm", rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
-        ftll.design.button(mut v, t, "save", "Create automation", .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
+        v.key(.Escape, ui.Mods {}, .Hub(.Rule(.Create)))
+        if rules.editing is .Some(old) {
+            ftll.design.paragraph(mut v, t, "details", old.words, t.ink2)
+        } else {
+            ftll.design.segmented(mut v, t, "target", ["Wake swarm", "Start thread"], if rules.form.thread { 1 } else { 0 }, 270.0) { i => .Hub(.Rule(.Target(i == 1))) }
+            ftll.design.segmented(mut v, t, "trigger", ["Task", "Issue", "PR", "Thread", "Schedule"], rules.trigger, 370.0) { i => .Hub(.Rule(.Trigger(i))) }
+            if rules.trigger == 4 { rule_schedule_view(app, mut v) }
+            else {
+                let events = ["When a task changes", "When an issue is filed", "When a pull request changes", "When a thread finishes"]
+                ftll.design.label(mut v, t, "event", events[rules.trigger], ftll.design.TEXT_UI, t.ink2)
+            }
+        }
+        ftll.design.field(mut v, t, "message", "Instructions", rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
+        ftll.design.button(mut v, t, "save", if rules.editing.is_some() { "Save changes" } else { "Create automation" }, .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
         return
     }
     for rule in rules.entries {
@@ -80,10 +147,92 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
                 if fire.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
             }
             v.row("controls", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Rule(.Edit(rule.id.clone()))))
                 ftll.design.button(mut v, t, "pause", if rule.paused { "Resume" } else { "Pause" }, .Hub(.Rule(.Pause(rule.id.clone(), !rule.paused))))
                 ftll.design.button(mut v, t, "run", "Run now", .Hub(.Rule(.Run(rule.id.clone()))))
                 ftll.design.button(mut v, t, "delete", if rules.delete == rule.id.value { "Confirm delete" } else { "Delete" }, .Hub(.Rule(.Delete(rule.id.clone()))))
             }
+        }
+    }
+}
+
+priv fn rule_text(action: ftll.protocol.automation.Action) -> str {
+    match action {
+        .WakeSwarm { hint, .. } => hint.clone()
+        .StartThread { template } => template.brief.clone()
+        .ContinueThread { message, .. } => message.clone()
+        .LaunchSwarm { value } => value.brief.clone()
+    }
+}
+
+priv fn rule_schedule(form: RuleForm) -> ftll.protocol.automation.Schedule {
+    if form.schedule == 0 {
+        let minutes = std.num.min(std.num.parse_u64(form.minutes) ?? 0, 527041)
+        return .Interval { every_ms: minutes * 60000 }
+    }
+    if form.schedule == 1 { return .FixedTime { time: form.time.clone(), timezone: form.zone.clone(), weekdays: form.weekdays.clone() } }
+    .Once { date: form.date.clone(), time: form.time.clone(), timezone: form.zone.clone() }
+}
+
+priv fn rule_draft(rules: ProjectRules) -> ftll.protocol.automation.Draft {
+    let trigger: ftll.protocol.automation.Trigger = if rules.editing is .Some(old) { old.trigger.clone() } else {
+        match rules.trigger {
+            0 => .TaskChanged {}
+            1 => .IssueFiled
+            2 => .PrChanged {}
+            3 => .ThreadFinished {}
+            _ => .Schedule { schedule: rule_schedule(rules.form) }
+        }
+    }
+    let action: ftll.protocol.automation.Action = if rules.editing is .Some(old) {
+        match old.action {
+            .WakeSwarm { captain, .. } => .WakeSwarm { hint: rules.hint.clone(), captain: captain.clone() }
+            .StartThread { template } => {
+                let next = template.clone()
+                next.brief = rules.hint.clone()
+                .StartThread { template: move next }
+            }
+            .ContinueThread { thread, .. } => .ContinueThread { thread: thread.clone(), message: rules.hint.clone() }
+            .LaunchSwarm { value } => {
+                let next = value.clone()
+                next.brief = rules.hint.clone()
+                .LaunchSwarm { value: move next }
+            }
+        }
+    } else if rules.form.thread { .StartThread { template: ftll.protocol.automation.Template { brief: rules.hint.clone() } } }
+    else { .WakeSwarm { hint: rules.hint.clone() } }
+    ftll.protocol.automation.Draft { name: rules.name.clone(), trigger: move trigger, action: move action }
+}
+
+priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let form = app.hub.rules.form
+    v.col("schedule", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.segmented(mut v, t, "type", ["Interval", "Weekly", "Once"], form.schedule, 285.0) { i => .Hub(.Rule(.Schedule(i))) }
+        if form.schedule == 0 {
+            ftll.design.label(mut v, t, "minutes", "Repeat every (minutes)", ftll.design.TEXT_UI, t.ink)
+            ftll.design.field(mut v, t, "every", "Minutes", form.minutes, |move s| .Hub(.Rule(.Minutes(move s))))
+        } else {
+            if form.schedule == 2 {
+                ftll.design.field(mut v, t, "date", "YYYY-MM-DD", form.date, |move s| .Hub(.Rule(.Date(move s))))
+            } else {
+                v.row("days", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    for day in ftll.protocol.automation.Weekday.all() {
+                        let selected = form.weekdays.contains(day)
+                        ftll.design.chip(mut v, t, day.short(), day.short(), if selected { .Focus } else { .Rest })
+                        v.on_click(.Hub(.Rule(.Weekday(day))))
+                        v.describe_click_label("${day.short()} selected $selected")
+                    }
+                }
+                if form.weekdays.is_empty() { ftll.design.label(mut v, t, "daily", "Every day", ftll.design.TEXT_UI, t.ink2) }
+            }
+            ftll.design.field(mut v, t, "time", "HH:MM", form.time, |move s| .Hub(.Rule(.Time(move s))))
+            ftll.design.field(mut v, t, "zone", "Time zone", form.zone, |move s| .Hub(.Rule(.Zone(move s))))
+        }
+        ftll.design.button(mut v, t, "preview", "Preview schedule", .Hub(.Rule(.Preview)))
+        if app.hub.rules.preview is .Some(preview) {
+            ftll.design.paragraph(mut v, t, "words", preview.words, t.ink)
+            for i in 0..preview.next.len() { ftll.design.label(mut v, t, "run-$i", preview.next[i], ftll.design.TEXT_UI, t.ink2) }
         }
     }
 }
