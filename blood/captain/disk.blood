@@ -69,16 +69,21 @@ pub struct DriveCursor {
 pub fn reconcile(db: ftll.store.Db, dir: str, cursor: DriveCursor) -> DriveCursor needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
     let last = db.integer("SELECT coalesce(max(id),0) FROM captain_drive", [])?
     let ids_key = db.optional("SELECT coalesce(group_concat(id),'') FROM (SELECT id FROM captains ORDER BY id)", [])? ?? ""
+    let blocked = false
     if ids_key != cursor.captains {
         let ids: Set<str> = Set.new()
         for id in db.strings("SELECT id FROM captains", [])? { let _ = ids.insert(id.clone()) }
-        sweep(dir, ids)?
+        if (try sweep(dir, ids)) is .Err(_) { blocked = true }
     }
     if cursor.through < last {
         for row in db.query("SELECT captain,path,revision,text,hex(randomblob(16)) FROM captain_drive d WHERE id>?1 AND id<=?2 AND revision=(SELECT max(revision) FROM captain_drive WHERE captain=d.captain AND path=d.path)", [.Integer(cursor.through), .Integer(last)])? {
-            copy_file(dir, row[0].text()?, File { path: row[1].text()?, revision: row[2].integer()?.to_u64(), text: row[3].text()? }, row[4].text()?)?
+            let id = row[0].text()?
+            let file = File { path: row[1].text()?, revision: row[2].integer()?.to_u64(), text: row[3].text()? }
+            let nonce = row[4].text()?
+            copy_file(dir, id, file, nonce) catch { std.sys.IoError { .. } | ftll.construct.Rejected { .. } => { blocked = true } }
         }
     }
+    if blocked { fail reject("conflict", "Could not restore every Drive file") }
     DriveCursor { through: last, captains: ids_key }
 }
 

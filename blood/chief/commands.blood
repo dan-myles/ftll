@@ -66,11 +66,13 @@ priv fn undo(db: ftll.store.Db, request: str, idea: u64, now: i64) needs { ftll.
 }
 
 pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    db.batch("BEGIN IMMEDIATE")?
-    errdefer db.rollback()
-    due(db, now)?
-    if db.integer("SELECT count(*) FROM chief WHERE project IS NULL", [])? != 0 { open_chief(db, dir, now)? }
-    db.commit()?
+    if db.integer("SELECT EXISTS(SELECT 1 FROM chief WHERE project IS NULL OR (paused=1 AND resume_at<=?1)) OR EXISTS(SELECT 1 FROM chief_followups WHERE state='open' AND check_at<=?1)", [.Integer(now)])? != 0 {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        due(db, now)?
+        if db.integer("SELECT count(*) FROM chief WHERE project IS NULL", [])? != 0 { open_chief(db, dir, now)? }
+        db.commit()?
+    }
     for id in db.strings("SELECT id FROM chief_errands WHERE settled IS NULL ORDER BY at", [])? {
         db.batch("BEGIN IMMEDIATE")?
         errdefer db.rollback()

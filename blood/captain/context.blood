@@ -1,13 +1,17 @@
 namespace ftll.captain
 
 pub fn crew(db: ftll.store.Db, dir: str, id: str) -> Vec<ftll.protocol.hub.project.Worker> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    crew_limit(db, dir, id, 50)?
+}
+
+pub fn crew_limit(db: ftll.store.Db, dir: str, id: str, limit: u32) -> Vec<ftll.protocol.hub.project.Worker> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let sql = "SELECT thread,at FROM captain_crew WHERE captain=?1 AND member=1"
     if db.integer("SELECT count(*) FROM sqlite_master WHERE name='tool_children'", [])? != 0 {
         sql.push(" UNION ALL SELECT c.thread,c.at FROM tool_children c JOIN captain_sessions s ON s.thread=c.parent WHERE s.captain=?1 AND NOT EXISTS(SELECT 1 FROM captain_crew k WHERE k.thread=c.thread)")
     }
-    sql.push(" ORDER BY at DESC LIMIT 50")
+    sql.push(" ORDER BY at DESC LIMIT ?2")
     let list: Vec<ftll.protocol.hub.project.Worker> = []
-    for row in db.query(sql, [.Text(id.clone())])? {
+    for row in db.query(sql, [.Text(id.clone()), .Integer(limit.to_i64())])? {
         let .Some(found) = locate(db, dir, row[0].text()?)? else { continue }
         list.push(ftll.protocol.hub.project.Worker { thread: found.thread.id.clone(), title: found.thread.title.clone(), status: found.thread.status, machine: .Some(ftll.protocol.MachineId { value: found.machine.clone() }) })
     }

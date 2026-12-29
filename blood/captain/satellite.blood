@@ -118,3 +118,18 @@ pub fn create_at(db: ftll.store.Db, dir: str, request: str, machine: str, create
     let .Core(resolved) = cmd else { fail .Invalid }
     dispatch(db, request, machine, resolved, now)?
 }
+
+// A transport or backend refusal can arrive after a command was accepted.
+// Preserve the satellite request id and command until its outcome is known.
+pub fn retry_delivery(db: ftll.store.Db, request: str, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT sent,finished_at,expires_at,json_extract(outcome,'$.error.code') FROM outbox WHERE request=?1 AND state='delivered'
+        AND json_extract(outcome,'$.error.code') IN ('backend','internal','unreachable')", [.Text(request.clone())])?
+    if rows.is_empty() { return false }
+    let row = rows[0]
+    if row[3].text()? != "unreachable" && now >= row[2].integer()? { return false }
+    let wait = std.num.min(60, std.num.max(1, row[0].integer()?)) * 1000
+    if now - row[1].integer()? >= wait {
+        let _ = db.execute("UPDATE outbox SET state='queued',finished_at=NULL,outcome=NULL WHERE request=?1 AND state='delivered'", [.Text(request.clone())])?
+    }
+    true
+}

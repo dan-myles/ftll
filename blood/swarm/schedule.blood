@@ -89,7 +89,7 @@ priv fn retire(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite,
             continue
         }
         if state is .Some(.Queued { .. }) { continue }
-        if retry_delivery(db, request, now)? { continue }
+        if ftll.captain.retry_delivery(db, request, now)? { continue }
         if state is .Some(.Delivered(.Ok { reply })) {
             let response = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
             let .Thread { thread } = response else { fail .Invalid }
@@ -115,6 +115,7 @@ pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, st
         step(db, dir, id, now)?
         db.commit()?
     }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM swarm_sent) OR EXISTS(SELECT 1 FROM swarm_threads WHERE retired>=?1)", [.Integer(now - 600000)])? == 0 { return }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     retire(db, dir, now)?

@@ -67,6 +67,7 @@ pub service Approved {
 }
 
 pub fn execute_approved(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, ftll.link.OpenSsl, Approved } fails { ftll.store.Error } {
+    if db.integer("SELECT EXISTS(SELECT 1 FROM chief_decisions WHERE state='approved')", [])? == 0 { return }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     let rows = db.query("SELECT id,name,command,digest FROM chief_decisions WHERE state='approved' AND NOT EXISTS(SELECT 1 FROM chief WHERE paused=1) ORDER BY id LIMIT 1", [])?

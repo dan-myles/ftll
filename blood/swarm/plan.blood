@@ -58,21 +58,6 @@ priv fn complete(db: ftll.store.Db, item: Attempt, spec: ftll.protocol.swarm.Lau
     let _ = db.execute("INSERT INTO swarm_items(batch,idx,key,model,brief,state,project) VALUES(?1,?2,substr(?3,1,?7),?4,?5,'queued',?6)", [.Text(item.batch.clone()), .Integer(item.idx + offset), .Text(key), ftll.captain.nullable(item.model), .Text(brief), .Text(item.project.clone()), .Integer(ftll.protocol.swarm.MAX_KEY.to_i64())])?
 }
 
-// A transport or backend refusal can arrive after a create was accepted.
-// Preserve the satellite request id and command until its outcome is known.
-priv fn retry_delivery(db: ftll.store.Db, request: str, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    let rows = db.query("SELECT sent,finished_at,expires_at FROM outbox WHERE request=?1 AND state='delivered'
-        AND json_extract(outcome,'$.error.code') IN ('backend','internal','unreachable')", [.Text(request.clone())])?
-    if rows.is_empty() { return false }
-    let row = rows[0]
-    if now >= row[2].integer()? { return false }
-    let wait = std.num.min(60, std.num.max(1, row[0].integer()?)) * 1000
-    if now - row[1].integer()? >= wait {
-        let _ = db.execute("UPDATE outbox SET state='queued',finished_at=NULL,outcome=NULL WHERE request=?1 AND state='delivered'", [.Text(request.clone())])?
-    }
-    true
-}
-
 priv fn create(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol.swarm.Launch, worktree: bool, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let request = item.key_for("create")
     let title = item.key.clone()
@@ -88,7 +73,7 @@ priv fn create(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol.s
     args.push(.Integer(now))
     let _ = db.execute("INSERT OR IGNORE INTO swarm_sent(request,batch,idx,attempt,machine,at) VALUES(?4,?1,?2,?3,?5,?6)", args)?
     let result = ftll.captain.create_at(db, dir, request, item.machine, cmd, now)?
-    if result is .Pending || (result is .Failed && retry_delivery(db, request, now)?) { return }
+    if result is .Pending || (result is .Failed && ftll.captain.retry_delivery(db, request, now)?) { return }
     let _ = db.execute("DELETE FROM swarm_sent WHERE request=?1", [.Text(request.clone())])?
     let .Reply(.Thread { thread }) = result else { give_up(db, item, "Thread creation failed", false, now)?; return }
     let valid = thread.project.value == item.project
@@ -145,8 +130,8 @@ priv fn progress(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol
             }
             _ => {
                 let key = item.key_for("brief")
-                if retry_delivery(db, key, now)? { return }
-                let missing = db.optional("SELECT json_extract(outcome,'$.error.code') FROM outbox WHERE request=?1", [.Text(key)])? == .Some("not_found")
+                if ftll.captain.retry_delivery(db, key, now)? { return }
+                let missing = db.optional("SELECT coalesce(json_extract(outcome,'$.error.code'),'') FROM outbox WHERE request=?1", [.Text(key)])? == .Some("not_found")
                 give_up(db, item, "Brief refused", retry && missing, now)?
             }
         }

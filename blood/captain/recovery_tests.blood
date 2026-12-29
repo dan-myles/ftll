@@ -26,6 +26,13 @@ test "Drive retries survive rotation and crew cannot read or overwrite the plan"
         std.sys.Fs.remove(path)?
         let _ = reconcile(db, dir, DriveCursor {})?
         assert std.sys.Fs.read(path)? == std.bytes.of_str("plan\n")
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.create_dir_mode(path, 448)?
+        assert tool(db, "second", "p", "d", r#"{"action":"append","path":"CREW.md","text":"report"}"#, 6)?.error.is_none()
+        let restored: Option<DriveCursor> = try reconcile(db, dir, DriveCursor {})
+        assert restored.is_none()
+        assert std.sys.Fs.read("$dir/captains/c/CREW.md")? == std.bytes.of_str("report\n")
+        assert read(db, "c", "NOTES.md", .None)?.text == "plan\n"
     }
 }
 
@@ -48,6 +55,14 @@ test "replaying a claimed wake after dispatch joins one satellite request" {
         assert send(db, "c", "pm", "m", 5)?
         assert send(db, "c", "pm", "m", 6)?
         assert ftll.construct.outbox_waiting(db, "m")? == 1
+        let .Some(first) = ftll.construct.outbox_next(db, "m", 6)? else { fail ftll.store.Error.Invalid }
+        let error = std.json.Value.parse(r#"{"code":"unreachable","message":"lost reply"}"#)?
+        assert ftll.construct.delivered(db, first.request, .Err { error }, 6)?
+        assert send(db, "c", "pm", "m", 7)?
+        assert ftll.construct.outbox_waiting(db, "m")? == 0
+        assert send(db, "c", "pm", "m", 1006)?
+        let .Some(replay) = ftll.construct.outbox_next(db, "m", 1006)? else { fail ftll.store.Error.Invalid }
+        assert replay.request == first.request && replay.command == first.command
         let reply = ftll.protocol.CoreReply.MessageSent { run: ftll.protocol.RunId { value: "r" }, item: ftll.protocol.TurnItemId { value: "i" } }
         assert ftll.construct.delivered(db, "captain/c/wake/1/0", .Ok { reply: std.json.Value.parse(std.json.encode(reply))? }, 7)?
         assert send(db, "c", "pm", "m", 8)?

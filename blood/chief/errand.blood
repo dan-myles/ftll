@@ -9,12 +9,7 @@ priv fn admit(db: ftll.store.Db, dir: str, id: str, spec: ftll.protocol.chief.Er
     let machine = rows[0][1].text()?
     let roles = ftll.protocol.fleet.roles(ftll.construct.settings(db)?, ftll.protocol.MachineId { value: machine.clone() })
     if !roles.threads || roles.cordon == .Some(true) { fail ftll.captain.reject("conflict", "This machine is not taking threads") }
-    let dreams = db.integer("SELECT count(*) FROM dream_runs d JOIN chief c ON c.project=d.project WHERE d.state IN ('starting','running')", [])?
-    let running = (active + dreams).to_u32()
-    for worker in ftll.captain.crew(db, dir, "chief")? {
-        if worker.status == .Running && db.integer("SELECT count(*) FROM chief_errands WHERE settled IS NULL AND thread=?1", [.Text(worker.thread.value.clone())])? == 0 { running += 1 }
-    }
-    reserve(db, "chief/errand/$id/reserve", .Threads(1), running, now)?
+    reserve_thread(db, dir, "chief/errand/$id/reserve", now)?
     let _ = db.execute("INSERT INTO chief_errands(id,parent,machine,brief,output,state,at,deadline,turns,model) VALUES(?1,?2,?3,?4,?5,'starting',?6,?7,?8,?9)", [.Text(id.clone()), rows[0][0].clone(), .Text(machine), .Text(spec.brief.clone()), ftll.captain.nullable(spec.output), .Integer(now), .Integer(now + spec.minutes.to_i64() * 60000), .Integer(spec.turns.to_i64()), rows[0][2].clone()])?
 }
 

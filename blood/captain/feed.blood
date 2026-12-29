@@ -56,6 +56,7 @@ pub fn feed(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, now: i64) ne
     let log = mirror.log()?
     let last = mirror.last_seq()?
     let args: Vec<ftll.store.Value> = [.Text(log.clone())]
+    if db.integer("SELECT EXISTS(SELECT 1 FROM captain_feeds WHERE log=?1 AND fed>=?2)", [.Text(log.clone()), .Integer(last)])? != 0 { return }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     let rows = db.query("SELECT fed FROM captain_feeds WHERE log=?1", args)?

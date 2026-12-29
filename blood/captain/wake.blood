@@ -15,6 +15,7 @@ priv fn create(db: ftll.store.Db, dir: str, id: str, placing: Placing, now: i64)
             emit(db, now, std.json.encode(ftll.protocol.captain.Event.Started { captain: ftll.protocol.captain.CaptainId { value: id.clone() }, thread: thread.id.clone(), machine: placing.machine.clone(), reason: placing.reason.clone() }))?
         }
         .Failed => {
+            if retry_delivery(db, placing.request, now)? { return }
             let next = placing.clone()
             let attempt = (placing.attempt ?? 0) + 1
             next.attempt = .Some(attempt)
@@ -40,6 +41,7 @@ priv fn send(db: ftll.store.Db, id: str, pm: str, machine: str, now: i64) -> boo
                 let _ = db.execute("UPDATE captain_wakes SET state='sent' WHERE id=?1", [.Integer(wake)])?
             }
             .Failed => {
+                if retry_delivery(db, request, now)? { return true }
                 let _ = db.execute("UPDATE captain_wakes SET attempt=attempt+1 WHERE id=?1", [.Integer(wake)])?
             }
             _ => fail .Invalid
