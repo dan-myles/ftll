@@ -1,0 +1,28 @@
+namespace ftll.construct
+
+test "only a permitted approval is claimed and delayed replies cannot finish a later attempt" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(":memory:", "log_a", true)?
+        defer ftll.store.close(move mirror)
+        mirror.batch("INSERT INTO projects VALUES('p','/work','{}'); INSERT INTO threads VALUES('t','p',0,'{}');")?
+        let item = r#"{"id":"i","thread":"t","ordinal":1,"status":"running","body":{"type":"approval_request","approval":"a","action":"edit","resources":["file"],"always":[]}}"#
+        let _ = mirror.execute("INSERT INTO items VALUES('i','t',NULL,1,'running',?1)", [.Text(item)])?
+        let key = "approval:t:a"
+        let denied = try { let _ = claim_answer(db, mirror, key, .Approval(.Always), 1)?; false } catch {
+            Rejected { code: "bad_request", .. } => true
+            _ => ?
+        }
+        assert denied
+        assert claim_answer(db, mirror, key, .Approval(.Once), 2)?
+        assert !claim_answer(db, mirror, key, .Approval(.Once), 3)?
+        assert pending_answers(db)?[0].request == "queue/approval:t:a/0"
+        assert !finish_answer(db, key, 0, .Ok(std.json.Value.parse(r#"{"reply":"queued"}"#)?), 4)?
+        assert finish_answer(db, key, 0, .Err(std.json.Value.parse(r#"{"code":"conflict","message":"busy"}"#)?), 5)?
+        assert claim_answer(db, mirror, key, .Approval(.Reject), 6)?
+        assert finish_answer(db, key, 0, .Ok(std.json.Value.parse(r#"{"reply":"accepted"}"#)?), 7)?
+        assert pending_answers(db)?[0].attempt == 1
+        assert db.last_seq()? == 2
+    }
+}

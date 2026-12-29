@@ -1,0 +1,141 @@
+namespace ftll.construct
+
+@derive(std.Json)
+pub struct DecisionRoute {
+    pub thread: ftll.protocol.ThreadId
+    pub command: ftll.protocol.CoreCommand
+}
+
+pub struct PendingAnswer {
+    pub request: str
+    pub entry: str
+    pub attempt: i64
+    pub route: DecisionRoute
+}
+
+priv fn question_answers(questions: Vec<ftll.protocol.Question>, answer: ftll.protocol.QueueAnswer) -> Option<Map<str, Vec<str>>> fails { Rejected } {
+    match answer {
+        .Dismiss => .None
+        .Approval { .. } => fail bad_request()
+        .Answers { answers } => {
+            for key in answers.keys_view() {
+                let found = for q in questions { if q.key == key { break true } } else { false }
+                if !found { fail bad_request() }
+            }
+            .Some(answers.clone())
+        }
+        .Text { text } => {
+            if questions.len() != 1 || questions[0].multiple { fail bad_request() }
+            let q = questions[0]
+            let value = for option in q.options {
+                if option.value == text || option.label == text { break option.value.clone() }
+            } else {
+                if !q.custom { fail bad_request() }
+                text.clone()
+            }
+            let map: Map<str, Vec<str>> = Map.new()
+            map.insert(q.key.clone(), [move value])
+            .Some(move map)
+        }
+    }
+}
+
+priv fn decision_command(item: ftll.protocol.TurnItem, answer: ftll.protocol.QueueAnswer) -> (str, ftll.protocol.CoreCommand) fails { Rejected } {
+    let thread = item.thread.clone()
+    match item.body {
+        .ApprovalRequest { approval, action, always, resources, .. } => {
+            let .Approval { decision } = answer else { fail bad_request() }
+            if decision == .Always && always.is_empty() {
+                fail Rejected { code: "bad_request", message: "This request can't be always allowed" }
+            }
+            let title = resources.get_cloned(0) ?? action.clone()
+            (move title, ftll.protocol.CoreCommand.ApprovalRespond { thread, approval: approval.clone(), decision })
+        }
+        .UserInputRequest { request, questions, title, .. } => {
+            let answers = question_answers(questions, answer)?
+            let name = if questions.is_empty() { title.clone() } else { questions[0].question.clone() }
+            (move name, ftll.protocol.CoreCommand.QuestionRespond { thread, request: request.clone(), answers })
+        }
+        _ => fail bad_request()
+    }
+}
+
+pub fn claim_answer(db: ftll.store.Db, mirror: ftll.store.Db, key: str, answer: ftll.protocol.QueueAnswer, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if key.len() > 512 { fail bad_request() }
+    let parts = key.split(":")
+    if parts.len() != 3 || (parts[0] != "approval" && parts[0] != "input") { fail bad_request() }
+    let choice = if answer is .Text { text } {
+        if text.len() > ftll.protocol.MAX_ANSWER || text.trim().is_empty() { fail bad_request() }
+        ftll.protocol.QueueAnswer.Text { text: text.trim() }
+    } else { answer.clone() }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT answer,attempt,state FROM queue_answers WHERE entry=?1", [.Text(key.clone())])?
+    let attempt: i64 = 0
+    if !rows.is_empty() {
+        let held = std.json.decode<ftll.protocol.QueueAnswer>(rows[0][0].text()?) catch { _ => fail .Invalid }
+        if rows[0][2].text()? != "failed" {
+            if held != choice { fail Rejected { code: "conflict", message: "Already answered: ${held.words()}" } }
+            db.commit()?
+            return false
+        }
+        attempt = rows[0][1].integer()? + 1
+    }
+    if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(parts[1].clone())])? is .Some(log) {
+        if log != mirror.log()? { fail .WrongLog }
+    }
+    let .Some(json) = mirror.request_item(parts[1], parts[2])? else {
+        fail Rejected { code: "conflict", message: "The agent stopped waiting" }
+    }
+    let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+    if item.status != .Running || item.thread.value != parts[1] { fail Rejected { code: "conflict", message: "The request is no longer open" } }
+    let (title, command) = decision_command(item, choice)?
+    let route = DecisionRoute { thread: item.thread.clone(), command }
+    let encoded = std.json.encode(choice)
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,route,at)
+        VALUES(?1,?2,?3,?4,'sending',?5,?6)
+        ON CONFLICT(entry) DO UPDATE SET title=excluded.title,answer=excluded.answer,attempt=excluded.attempt,
+        state='sending',route=excluded.route,error=NULL,at=excluded.at,done_at=NULL WHERE state='failed'",
+        [.Text(key.clone()), .Text(title), .Text(encoded.clone()), .Integer(attempt), .Text(std.json.encode(route)), .Integer(now)])?
+    append_event(db, now, "{\"event\":\"queue.answered\",\"entry\":${std.json.encode(key)},\"answer\":$encoded}")?
+    db.commit()?
+    true
+}
+
+pub fn pending_answers(db: ftll.store.Db) -> Vec<PendingAnswer> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let pending: Vec<PendingAnswer> = []
+    for row in db.query("SELECT entry,attempt,route FROM queue_answers WHERE state='sending' ORDER BY at,entry", [])? {
+        let entry = row[0].text()?
+        let attempt = row[1].integer()?
+        let route = std.json.decode<DecisionRoute>(row[2].text()?) catch { _ => fail .Invalid }
+        pending.push(PendingAnswer { request: "queue/$entry/$attempt", entry, attempt, route })
+    }
+    pending
+}
+
+pub fn finish_answer(db: ftll.store.Db, entry: str, attempt: i64, outcome: Outcome, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let args: Vec<ftll.store.Value> = [.Text(entry.clone()), .Integer(attempt)]
+    if db.integer("SELECT count(*) FROM queue_answers WHERE entry=?1 AND attempt=?2 AND state='sending'", args)? == 0 {
+        db.commit()?
+        return true
+    }
+    let state = "done"
+    let error_text: ftll.store.Value = .Null
+    match outcome {
+        .Ok { reply } => {
+            if field(reply, "reply")? == "queued" { db.commit()?; return false }
+        }
+        .Err { error } => {
+            let code = field(error, "code")?
+            if code == "unreachable" || code == "internal" { db.commit()?; return false }
+            state = "failed"
+            error_text = .Text(field(error, "message")?)
+        }
+    }
+    let _ = db.execute("UPDATE queue_answers SET state=?3,error=?4,done_at=?5 WHERE entry=?1 AND attempt=?2",
+        [.Text(entry.clone()), .Integer(attempt), .Text(state), move error_text, .Integer(now)])?
+    db.commit()?
+    true
+}
