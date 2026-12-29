@@ -24,15 +24,15 @@
 | src/coalesce.rs | coalesce.blood | Per-session delta batches, flushed at chunk boundaries or after 33 ms of processing |
 | src/config.rs | config.blood, config_tests.blood | Loadouts, settings, custom models and endpoints, vault substitution and Deadbolt commands |
 | src/credentials/usage.rs | usage.blood, probe.blood, usage_tests.blood | Account allowances, budget and rate headers. Absolute reset dates and relative h, m, s and ms values |
-| src/held.rs | routes.blood | Bounded queues, per-event, per-session and total byte caps. Body retention for late card changes pending |
+| src/held.rs | routes.blood, claims.blood | Bounded queues and retained item bodies including text and shell deltas |
 | src/image_size.rs | attachments.blood | Bounded PNG, GIF, JPEG and WebP header reads |
-| src/mapper/cards.rs | cards.blood, mapper.blood, pump.blood | Child cards and standby parents. Successive calls to the same child still need late-event attribution |
-| src/mapper/claims.rs | mapper.blood, routes.blood | Exact child claims in checkpoints. Reparenting earlier items after late claims pending |
+| src/mapper/cards.rs | cards.blood, mapper.blood, pump.blood | Child calls by delivery, period and item key. Stored prompt matching and ordered background results |
+| src/mapper/claims.rs | claims.blood, mapper.blood | Five-second claim window, fallback cards, reparenting, checkpoint claims |
 | src/mcp.rs | config.blood | Remote FTLL server and executor config |
-| src/routes.rs | routes.blood | Ordered ancestry lookups, bounded depth. Lookups run serially |
-| src/server/handoff.rs | handoff.blood | Private atomic file, PID and start time, config digest, adoption. Blood includes isolation paths in its digest. Rust handoff compatibility unverified |
-| src/session.rs | backend.blood, mapper.blood, pump.blood, recovery.blood | Dispatch, pending requests, sequence brackets, run boundaries, child read-back and checkpoints. See limits below |
-| src/shell_output.rs | shell_output.blood | Shell cursor reads, retries and per-run cleanup |
+| src/routes.rs | routes.blood | Two lookup tasks per stream. Ordered child queues, 64 hops, one second per request and four seconds per chain |
+| src/server/handoff.rs | handoff.blood | Private atomic file, PID and start time, config digest, adoption. Blood includes isolation paths in its digest. Only ftll.blood records are adopted. A Rust handoff is ignored and left in place when starting a fresh server |
+| src/session.rs | backend.blood, periods.blood, mapper.blood, pump.blood, recovery.blood | Dispatch, requests, sequence brackets, independent executions before prompt delivery, stop deadline, child read-back and checkpoints |
+| src/shell_output.rs | shell_output.blood | Shell cursor reads, retries, claim expiry and per-run cleanup |
 | src/watchdog.rs | watchdog.blood, watchdog_tests.blood | Parent pipe, process group cleanup and authenticated loopback takeover |
 | tests/it/main.rs | dropped | Blood discovers package tests directly |
 | tests/it/supervise.rs | supervise_tests.blood, smoke.blood | Version refusal and retry use a TCP stand-in. Real process kill and takeover run separately in the live check |
@@ -45,27 +45,50 @@ servers. Capture `inherited()` before starting worker tasks. Call `launch_server
 with that environment in each supervisor task. Keep the initial clients in a
 shared mutex around `State`. Restore each session and its last checkpoint with
 `State.know`. Provide `ftll.backend.Events` and `OpenCode` with a shared handle.
-Run `supervise` and `shell_output` for each server in the satellite task scope.
+Provide `std.tasks.PoolTasks` for `pump` and `supervise`. Run `supervise` and
+`shell_output` for each server in the satellite task scope. The shell task also
+expires unclaimed child queues.
 The supervisor consumes its Server and closes it on exit. A caller taking over
 server management can use `hold_server`, `take_server` and `Adopted.close`.
 
-## Limits
+## Recovery and credentials
 
-The live check covers an interrupted root, pending root and child read permissions,
+The live check covers an interrupted root, unanswered root and child read permissions,
 supervisor replacement and watchdog adoption. It also places a prompt in the
 inbox with resume disabled, restores the tracker after a kill and checks that
 the original message ID appears exactly once in history. The running supervisor
 retains prompt bodies only until delivery or withdrawal. After a daemon restart
 call State.restore_send for each outstanding send after State.know and before supervise.
 
-An unanswered interrupt blocks dispatch until replacement. The pump requests
-replacement after other tracked work settles. This race and competing child
-calls still need verification. The mapper does not yet separate independent
-OpenCode work that starts before a pending prompt is taken. Keep those paths
-on the Rust implementation until their behavior matches.
+After an unanswered Stop, a new send waits up to 25 seconds for replacement,
+then reports the unresolved Stop. No stop outcome is inferred from a timeout.
+The supervisor retires that server once it can do so without disrupting other work.
+
 Managed keys are mirrored on credential writes. Call sync_keys at startup and after replacement before accepting restricted sessions.
 Provider checks use HTTPS with redirects disabled. The live check uses no
 personal provider credentials. No private keys are needed to run it.
+
+## Test correspondence
+
+| Rust test or subprocess entry | Blood counterpart |
+|---|---|
+| integrations_models_and_credentials_become_providers | providers_tests.blood · integrations models and credentials become providers |
+| allowances_need_complete_measurements_and_the_right_workspace | usage_tests.blood · allowances need complete measurements and the right workspace |
+| restricted_sessions_are_known_to_their_own_server | mapper.blood · restricted sessions are known to their own server |
+| a_held_server_goes_only_to_the_connection_with_the_token | watchdog_tests.blood · a held server goes only to the connection with the token |
+| local_servers_using_deadbolt_start_under_deadbolt_run | config_tests.blood · local servers using deadbolt start under deadbolt run |
+| the_file_variable_replaces_one_the_user_set | config_tests.blood · the file variable replaces one the user set |
+| a_web_request_that_may_change_something_is_named_apart | approvals.blood · a web request that may change something is named apart |
+| a_restart_runs_only_the_audited_opencode_version | supervise_tests.blood · a restart runs only the audited OpenCode version, plus smoke.blood automatic |
+| watchdog_entry | smoke.blood main dispatches --watchdog to watchdog.blood |
+| stand_in_opencode_server | supervise_tests.blood stand_in |
+
+The replay_tests.blood table compares ordered event summaries recorded from
+the reference Session and Mapper. It repeats the durable prefix at every cut,
+including the duplicate upserts before a child has a read floor. It checks
+checkpoint order across completed, active and lost periods with the user send
+queued or delivered.
+The live check separately breaks the real stream and kills the server.
 
 ## Live check
 

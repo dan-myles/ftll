@@ -59,6 +59,51 @@ priv fn has_prompt(items: Vec<std.json.Value>, prompt: str) -> bool {
     false
 }
 
+// A wake-up may finish while our prompt is still in the inbox. Only replay
+// whole periods since the checkpoint, keeping the outstanding send intact.
+priv fn before_prompt(mut t: Tracker, root: Snapshot, mark: Mark) needs { ftll.backend.EventSink } {
+    let .Some(prompt) = t.prompt.clone() else { return }
+    if t.delivered { t.period = .None }
+    if t.mark is .None { return }
+    let start = root.history.len()
+    let end = root.history.len()
+    for i in 0..root.history.len() {
+        let msg = root.history[i]
+        if !mark.cursor.is_empty() && string(msg, "id") == mark.cursor { start = i; break }
+        if string(msg, "id") == prompt { end = root.history.len(); continue }
+        if end == root.history.len() && string(msg, "type") == "idle" { end = i }
+    }
+    if start <= end { return }
+    let user = t.run.clone()
+    let delivered = t.delivered
+    t.prompt = .None
+    t.run = .None
+    let skip = mark.markers
+    for i in 0..(start - end) {
+        let msg = root.history[start - 1 - i]
+        let kind = string(msg, "type")
+        if skip > 0 {
+            if kind == "idle" { skip -= 1 }
+            continue
+        }
+        if t.run is .None {
+            if t.period is .Some(period) && period.announced {
+                t.run = .Some(ftll.protocol.RunId { value: period.id.clone() })
+            } else {
+                t.run = .Some(ftll.protocol.RunId { value: "opencode:${string(msg, "id")}" })
+                emit(t, .RunRecovered)
+            }
+            t.period = .None
+        }
+        if kind == "assistant" { replay_part(mut t, root.id, msg, false) }
+        if kind == "idle" { live_end(mut t, marker_outcome(msg)) }
+    }
+    t.run = user
+    t.prompt = .Some(prompt)
+    t.delivered = delivered
+    if !delivered && skip == 0 { save_mark(mut t, string(root.history[end], "id"), 0) }
+}
+
 priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend.EventSink } {
     let .Some(root) = snapshots.get_view(0) else { return }
     let mark = mark_of(t)
@@ -71,6 +116,8 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
         if !queued { let _ = t.queued.remove(id) }
         missing = !queued && !t.delivered
     }
+    before_prompt(mut t, root, mark)
+    if queued && t.mark is .Some(_) { open_before_prompt(mut t, root) }
     let steers = t.steers.clone()
     for id in steers.items_view() {
         if has_prompt(root.inbox, id) { continue }
@@ -89,8 +136,8 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
         if snap.id != root.id {
             if !t.children.contains(snap.id) { t.children.insert(snap.id.clone(), snap.title.clone()) }
             if !unchanged && !t.cards.contains(snap.id) {
-                item(mut t, root.id, "unclaimed:${snap.id}", if snap.active { .Running } else { .Completed },
-                    .Subagent { session: snap.id.clone(), agent: snap.title.clone(), description: snap.title.clone(), prompt: "" })
+                fallback_card(mut t, snap.id, .None)
+                drain_claim(mut t, snap.id)
             }
         }
         let start = snap.history.len()
@@ -102,7 +149,16 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
                 if t.mark is .None && t.run is .None && string(msg, "type") == "idle" { start = i; break }
             }
             if queued || missing { start = 0 }
-        } else if unchanged { start = 0 }
+            if !snap.active && t.delivered && start < snap.history.len() {
+                let ended = for i in 0..start {
+                    if string(snap.history[i], "type") == "idle" { break true }
+                } else { false }
+                if !ended { lost(mut t, snap.history, start + 1) }
+            }
+        } else {
+            start = 0
+            if !unchanged { child_read(mut t, snap, root.active) }
+        }
         for i in 0..start {
             let msg = snap.history[start - i - 1]
             let kind = string(msg, "type")
@@ -113,7 +169,7 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
                 }
                 if kind == "idle" {
                     if i + 1 == start { idle = true }
-                    else { finish(mut t, marker_outcome(msg)) }
+                    else { live_end(mut t, marker_outcome(msg)) }
                     continue
                 }
                 if t.run is .None {
@@ -123,7 +179,6 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
             }
             if kind == "assistant" { replay_part(mut t, snap.id, msg, snap.active) }
         }
-        if snap.id != root.id { child_read(mut t, snap) }
         for entry in snap.inbox { background_result(mut t, entry) }
         for permission in snap.permissions {
             let _ = pending.insert(string(permission, "id"))
@@ -137,16 +192,16 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
     for key in t.open.keys() {
         if !pending.contains(key) { settle(mut t, key, .Null, .Failed) }
     }
-    if !root.title.is_empty() { emit(t, .Renamed { title: root.title.clone() }) }
+    rename(mut t, root.title)
     if queued || root.active { return }
     if missing && t.prompt is .Some(id) {
         emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
             error: "OpenCode did not receive the message", withdrawn: false })
         finish(mut t, .Failed { message: "OpenCode stopped before taking the message." })
     } else if idle {
-        finish(mut t, marker_outcome(root.history[0]))
+        live_end(mut t, marker_outcome(root.history[0]))
     } else if t.run is .Some(_) {
-        finish(mut t, .Failed { message: "OpenCode stopped before this run finished." })
+        dead_end(mut t)
     }
     if root.history.get_view(0) is .Some(last) {
         let key = string(last, "id")

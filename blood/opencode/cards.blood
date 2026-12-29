@@ -12,6 +12,7 @@ priv struct Card {
 priv struct ChildCalls {
     pub next: Option<str> = .None,
     pub upcoming: Vec<str> = [],
+    pub placements: Map<str, str> = Map.new(),
     pub admitted: Map<str, str> = Map.new(),
     pub active: Vec<str> = [],
     pub ended: std.VecDeque<Vec<Card>> = std.VecDeque.new(),
@@ -83,6 +84,7 @@ priv fn child_lifecycle(mut t: Tracker, child: str, kind: str, data: std.json.Va
         "session.inbox.delivered" => {
             let key = calls.admitted.remove(inbox) ?? (calls.upcoming.get(0) ?? "")
             if !key.is_empty() {
+                calls.placements.insert(inbox.clone(), key.clone())
                 t.cards.insert(child.clone(), key.clone())
                 if calls.next == .Some(key.clone()) { calls.next = .None }
                 for i in 0..calls.upcoming.len() {
@@ -121,26 +123,63 @@ priv fn background_result(mut t: Tracker, entry: std.json.Value) needs { ftll.ba
     }
 }
 
-priv fn child_read(mut t: Tracker, snap: Snapshot) needs { ftll.backend.EventSink } {
-    if snap.active || !snap.inbox.is_empty() || !t.calls.contains(snap.id) { return }
-    let .Some(last) = snap.history.get_view(0) else { return }
-    if string(last, "type") != "idle" { return }
-    let status: ftll.protocol.ItemStatus = if string(last, "outcome") == "succeeded" { .Completed } else { .Failed }
-    let result: Option<str> = .None
-    for i in 1..snap.history.len() {
-        let message = snap.history[i]
-        if string(message, "type") == "idle" { break }
-        if string(message, "type") != "assistant" { continue }
-        for part in rows(message, "content") {
-            if string(part, "type") == "text" { result = field(part, "text").as_str() }
+// Walk oldest first. Stored prompts place calls even if their delivery and
+// terminal events both fell in the gap. A later read can repeat the same IDs.
+priv fn child_read(mut t: Tracker, snap: Snapshot, parent_busy: bool) needs { ftll.backend.EventSink } {
+    let child = snap.id.clone()
+    let calls = t.calls.remove(child) ?? ChildCalls {}
+    let active = std.mem.take(mut calls.active)
+    for i in 0..snap.history.len() {
+        let msg = snap.history[snap.history.len() - 1 - i]
+        let id = string(msg, "id")
+        match string(msg, "type") {
+            "user" => {
+                let key = calls.placements.lookup(id) ?? (calls.admitted.remove(id) ?? "")
+                if key.is_empty() {
+                    let text = string(msg, "text")
+                    for k in calls.upcoming {
+                        if !text.is_empty() && t.background.get_view(k) is .Some(card) && card.prompt == text {
+                            key = k.clone()
+                            break
+                        }
+                    }
+                }
+                if key.is_empty() { continue }
+                calls.placements.insert(id.clone(), key.clone())
+                t.cards.insert(child.clone(), key.clone())
+                if calls.next == .Some(key.clone()) { calls.next = .None }
+                for j in 0..calls.upcoming.len() {
+                    if calls.upcoming[j] == key { let _ = calls.upcoming.remove(j) catch { NotFound { .. } => break }; break }
+                }
+                if t.background.contains(key) { calls.active.push(move key) }
+            },
+            "assistant" => {
+                for part in rows(msg, "content") {
+                    if string(part, "type") == "text" { calls.last = field(part, "text").as_str() }
+                }
+                replay_part(mut t, child, msg, snap.active)
+            },
+            "idle" => {
+                if i + 1 == snap.history.len() && !snap.active && snap.inbox.is_empty() {
+                    for key in active { calls.active.push(key.clone()) }
+                    if !parent_busy {
+                        for key in calls.upcoming { calls.active.push(key.clone()) }
+                        calls.upcoming.clear()
+                        calls.next = .None
+                    }
+                }
+                let status: ftll.protocol.ItemStatus = if string(msg, "outcome") == "succeeded" { .Completed } else { .Failed }
+                close_calls(mut t, child, mut calls, status)
+            },
+            _ => (),
         }
-        if result is .Some(_) { break }
     }
-    if t.calls.remove(snap.id) is .Some(calls) {
-        calls.last = result
-        for key in calls.upcoming { calls.active.push(key.clone()) }
-        calls.upcoming.clear()
-        close_calls(mut t, snap.id, mut calls, status)
-        t.calls.insert(snap.id.clone(), move calls)
+    for key in active {
+        if t.background.contains(key) && !calls.active.contains(key) { calls.active.push(key.clone()) }
     }
+    calls.running = snap.active
+    if !snap.active && snap.inbox.is_empty() && !calls.active.is_empty() {
+        close_calls(mut t, child, mut calls, .Failed)
+    }
+    t.calls.insert(move child, move calls)
 }

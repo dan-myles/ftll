@@ -36,6 +36,8 @@ pub struct Tracker {
     pub mark: Option<str> = .None,
     pub run: Option<ftll.protocol.RunId> = .None,
     pub prompt: Option<str> = .None,
+    priv title: str = "",
+    priv parents: Map<str, str> = Map.new(),
     priv period: Option<Period> = .None,
     priv queued: Map<str, str> = Map.new(),
     priv restart_pending: bool = false,
@@ -85,7 +87,18 @@ priv fn item(mut t: Tracker, id: str, key: str, status: ftll.protocol.ItemStatus
     needs { ftll.backend.EventSink } {
     let child = id != t.root
     if child { keep_body(mut t, id, "$id/$key", status, body) }
-    let parent: Option<str> = if child { .Some(t.cards.lookup(id) ?? "unclaimed:$id") } else { .None }
+    let parent: Option<str> = .None
+    if child {
+        let full = "$id/$key"
+        parent = t.parents.lookup(full)
+        if parent is .None {
+            parent = t.cards.lookup(id)
+            if parent is .Some(card) {
+                if t.parents.len() >= 8192 { let oldest = t.parents.keys_view()[0].clone(); let _ = t.parents.shift_remove(oldest) }
+                t.parents.insert(move full, card.clone())
+            } else { parent = .Some("unclaimed:$id") }
+        }
+    }
     emit(t, .Item {
         key: if child { "$id/$key" } else { key.clone() }, status, body: move body, parent,
     })
@@ -166,6 +179,8 @@ priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.
     let meta = field(data, "metadata")
     let status = if reported == .Completed && (tool.name == "task" || tool.name == "subagent") &&
         string(meta, "status") == "running" { ftll.protocol.ItemStatus.Running } else { reported }
+    if status == .Running && (tool.name == "task" || tool.name == "subagent") &&
+        t.closed_cards.contains(if id == t.root { key.clone() } else { "$id/$key" }) { return }
     let body: ftll.protocol.TurnItemBody = match tool.name {
         "shell" | "bash" => .CommandExecution {
             command: string(input, "command"), output,
@@ -262,7 +277,7 @@ priv fn map_event(mut t: Tracker, event: std.json.Value) needs { ftll.backend.Ev
             inbox_event(mut t, string(data, "inboxID"), kind == "session.inbox.cancelled"),
         "permission.asked" => ask(mut t, id, data, false, false),
         "form.created" => ask(mut t, id, form, true, false),
-        "session.renamed" if id == t.root => emit(t, .Renamed { title: string(data, "title") }),
+        "session.renamed" if id == t.root => rename(mut t, string(data, "title")),
         "session.execution.succeeded" if id == t.root => live_end(mut t, .Completed),
         "session.execution.failed" if id == t.root => live_end(mut t, .Failed { message: "OpenCode execution failed" }),
         "session.execution.interrupted" if id == t.root => live_end(mut t, .Interrupted { reason: "user" }),
@@ -374,4 +389,11 @@ priv fn inbox_event(mut t: Tracker, id: str, cancelled: bool) needs { ftll.backe
     emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
         error: "Not sent: stopped before the agent took the message", withdrawn: true })
     if primary { finish(mut t, .Interrupted { reason: "user" }) }
+}
+
+
+priv fn rename(mut t: Tracker, title: str) needs { ftll.backend.EventSink } {
+    if title == t.title || title.is_empty() { return }
+    t.title = title.clone()
+    emit(t, .Renamed { title: title.clone() })
 }

@@ -21,7 +21,11 @@ priv fn decide(mut t: Tracker, ours: bool) needs { ftll.backend.EventSink } {
     }
     if queue.dropped > 0 { let root = t.root.clone(); missed_items(mut t, root, queue.dropped) }
     while queue.events.pop_front() is .Some(raw) {
-        map_event(mut t, std.json.Value.parse(raw) ?? .Null)
+        let value = std.json.Value.parse(raw) ?? .Null
+        if string(value, "type") == "assistant" {
+            let root = t.root.clone()
+            replay_part(mut t, root, value, true)
+        } else { map_event(mut t, value) }
     }
     t.run = current
 }
@@ -30,6 +34,10 @@ priv fn period_event(mut t: Tracker, event: std.json.Value, kind: str) needs { f
     if t.prompt is .Some(_) && !t.delivered && t.period is .None && kind == "session.execution.started" {
         t.period = .Some(Period { id: "opencode:${string(event, "id")}" })
         return
+    }
+    if t.period is .None && t.prompt is .Some(_) && !t.delivered &&
+        (kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted") {
+        t.period = .Some(Period { id: "opencode:${string(event, "id")}" })
     }
     if t.period is .None { map_event(mut t, event); return }
     let data = field(event, "data")
@@ -82,4 +90,76 @@ priv fn enqueue(mut q: Queue, move text: str) {
 
 priv fn missed_items(mut t: Tracker, id: str, count: u64) needs { ftll.backend.EventSink } {
     item(mut t, id, "missed:$count", .Failed, .SystemNotice { message: "Missed $count events while waiting for the subagent." })
+}
+
+// The sequence floor covers the open messages too. Keep them until either
+// delivery or an execution boundary establishes who owns them.
+priv fn open_before_prompt(mut t: Tracker, root: Snapshot) needs { ftll.backend.EventSink } {
+    let mark = mark_of(t)
+    let count: u64 = 0
+    for msg in root.history {
+        if string(msg, "type") == "idle" || string(msg, "id") == mark.cursor { break }
+        count += 1
+    }
+    if count == 0 { return }
+    let first = string(root.history[count - 1], "id")
+    let period = std.mem.replace(mut t.period, .None) ?? Period { id: "opencode:$first" }
+    if !root.active || period.announced {
+        let user = t.run.clone()
+        let prompt = t.prompt.clone()
+        t.run = .Some(ftll.protocol.RunId { value: period.id.clone() })
+        t.prompt = .None
+        if !root.active && !period.announced {
+            lost(mut t, root.history, count)
+            emit(t, .RunRecovered)
+        }
+        for i in 0..count {
+            let msg = root.history[count - 1 - i]
+            if string(msg, "type") == "assistant" { replay_part(mut t, root.id, msg, root.active) }
+        }
+        if !root.active {
+            dead_end(mut t)
+            save_mark(mut t, string(root.history[0], "id"), 0)
+        } else { t.period = .Some(move period) }
+        t.run = user
+        t.prompt = prompt
+        return
+    }
+    period.held = Queue {}
+    for i in 0..count {
+        let msg = root.history[count - 1 - i]
+        if string(msg, "type") == "assistant" { enqueue(mut period.held, msg.encode()) }
+    }
+    t.period = .Some(move period)
+    if !root.permissions.is_empty() || !root.forms.is_empty() { decide(mut t, false) }
+}
+
+priv fn lost(mut t: Tracker, history: Vec<std.json.Value>, count: u64) needs { ftll.backend.EventSink } {
+    let messages: Vec<str> = []
+    let keys: Vec<str> = []
+    for i in 0..count {
+        let msg = history[i]
+        let id = string(msg, "id")
+        if string(msg, "type") == "user" { messages.push(id.clone()) }
+        if string(msg, "type") != "assistant" { continue }
+        let texts: u64 = 0
+        let thoughts: u64 = 0
+        for part in rows(msg, "content") {
+            match string(part, "type") {
+                "text" => { keys.push("text:$id:$texts"); texts += 1 },
+                "reasoning" => { keys.push("reasoning:$id:$thoughts"); thoughts += 1 },
+                "tool" => keys.push("tool:${string(part, "id")}"),
+                _ => (),
+            }
+        }
+    }
+    emit(t, .PeriodLost { messages, keys })
+}
+
+priv fn dead_end(mut t: Tracker) needs { ftll.backend.EventSink } {
+    let .Some(run) = t.run else { return }
+    let root = t.root.clone()
+    let message = "OpenCode stopped before this run finished."
+    item(mut t, root, "error:backend:${run.value}", .Failed, .Error { message: message.clone() })
+    finish(mut t, .Failed { message })
 }

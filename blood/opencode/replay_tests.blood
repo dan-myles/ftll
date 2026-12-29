@@ -51,6 +51,9 @@ priv fn trace_event(event: ftll.backend.BackendEvent) -> str {
     let run = if event.run is .Some(r) { if r.value == "user" { "u" } else { "a" } } else { "_" }
     let tag = match event.kind {
         .RunStarted => "+",
+        .RunRecovered => "R",
+        .PeriodLost { messages, keys } if messages.is_empty() && keys == ["text:other:0"] => "L",
+        .RunFinished { outcome: .Failed { message } } if message == "OpenCode stopped before this run finished." => "F",
         .RunFinished { outcome: .Completed } => "-",
         .RunFinished { outcome: .Interrupted { reason } } if reason == "user" => "!",
         .Checkpoint { mark } => {
@@ -60,6 +63,7 @@ priv fn trace_event(event: ftll.backend.BackendEvent) -> str {
         .Item { key, parent, status, body } => {
             let under = if parent is .Some(p) { "@$p" } else { "" }
             match body {
+                .Error { message } if status == .Failed && message == "OpenCode stopped before this run finished." => "E",
                 .AssistantMessage { text, streaming: false } if status == .Completed => "$key=$text$under",
                 .Subagent { session, agent, description, prompt, result } if status == .Running =>
                     "$key=$session/$agent/$description/$prompt$under",
@@ -100,6 +104,33 @@ priv fn trace_cut(tokens: Vec<str>, cut: u64) -> str fails { Error } {
     result
 }
 
+priv fn trace_snapshot(taken: bool, state: str) -> str fails { Error } {
+    let t = Tracker { root: "root", restricted: false, mark: .Some(""),
+        run: .Some(ftll.protocol.RunId { value: "user" }), prompt: .Some("mine") }
+    let snap = Snapshot { id: "root", title: "", seq: .None, parent: .None,
+        active: state == "open", history: [], inbox: [], forms: [], permissions: [] }
+    if taken && state == "idle" {
+        snap.history.push(raw(r#"{"type":"idle","id":"i2","outcome":"succeeded"}"#)?)
+        snap.history.push(raw(r#"{"type":"assistant","id":"ours","content":[{"type":"text","text":"ours"}]}"#)?)
+        snap.history.push(raw(r#"{"type":"user","id":"mine"}"#)?)
+    } else { snap.inbox.push(raw(r#"{"id":"mine"}"#)?) }
+    if state == "idle" { snap.history.push(raw(r#"{"type":"idle","id":"i1","outcome":"succeeded"}"#)?) }
+    snap.history.push(raw(r#"{"type":"assistant","id":"other","time":{"completed":2},"content":[{"type":"text","text":"other"}]}"#)?)
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } {
+        reconcile(mut t, [snap])
+        if state != "idle" {
+            if taken { apply_at(mut t, fixture_event("take", 6)?, 0); apply_at(mut t, fixture_event("ours", 7)?, 0) }
+            apply_at(mut t, fixture_event("-", 8)?, 0)
+        }
+    }
+    let result = ""
+    while events.try_recv() is .Ok(event) { result.push(" "); result.push(trace_event(event)) }
+    result
+}
+
 test "OpenCode run ownership and call attribution at every durable replay cut" {
     let a = "atool:a=/// atool:a=/test/a/a atool:a=child/test/a/a"
     let b = "atool:b=/// atool:b=/test/b/b atool:b=child/test/b/b"
@@ -111,8 +142,8 @@ test "OpenCode run ownership and call attribution at every durable replay cut" {
         ("prompt + take stop alive !", "utext:alive:0=alive _#1 u!"),
         ("+ c.early i:a x:a p:a", "a+ $a $early"),
         ("+ c.early expire i:a x:a p:a c.late", "a+ aunclaimed:child=child//Unclaimed subagent/ $loose $a $early amoved achild/text:late:0=late@tool:a"),
-        ("+ i:a x:a p:a c.+ c.one i:b x:b p:b c.still c.- c.+ c.two",
-            "a+ $a achild/text:one:0=one@tool:a $b achild/text:still:0=still@tool:a achild/text:two:0=two@tool:b"),
+        ("+ i:a x:a p:a c.+ c.one i:b x:b p:b c.still c.- c.+ c.two c.one",
+            "a+ $a achild/text:one:0=one@tool:a $b achild/text:still:0=still@tool:a achild/text:two:0=two@tool:b achild/text:one:0=one@tool:a"),
     ]
     for (source, expected) in cases {
         let tokens: Vec<str> = []
@@ -126,6 +157,13 @@ test "OpenCode run ownership and call attribution at every durable replay cut" {
             else { assert got == expected }
         }
     }
+    let prior = " aR atext:other:0=other _#1 a-"
+    assert trace_snapshot(false, "idle")? == "$prior _#0i1"
+    assert trace_snapshot(true, "idle")? == "$prior utext:ours:0=ours _#2 u- _#0i2"
+    assert trace_snapshot(false, "open")? == " a+ atext:other:0=other _#1 a-"
+    assert trace_snapshot(true, "open")? == " utext:other:0=other utext:ours:0=ours _#1 u-"
+    assert trace_snapshot(true, "dead")? == " aL aR atext:other:0=other aE aF _#0other utext:ours:0=ours _#1other u-"
+    assert trace_snapshot(false, "dead")? == " aL aR atext:other:0=other aE aF _#0other a+ _#1other a-"
     stop_deadline(WAIT_NS - 1, WAIT_NS)?
     assert (try stop_deadline(WAIT_NS, WAIT_NS)) is .Err(.Other(_))
 }

@@ -17,7 +17,10 @@ pub fn State.know(mut s: State, session: ftll.backend.SessionId, mark: Option<st
     let t = Tracker { root, restricted, mark: mark.clone() }
     for claim in mark_of(t).children {
         if t.cards.len() >= 64 { break }
-        if is_segment(claim.child) && !claim.card.is_empty() { t.cards.insert(claim.child.clone(), claim.card.clone()) }
+        if is_segment(claim.child) && !claim.card.is_empty() {
+            t.cards.insert(claim.child.clone(), claim.card.clone())
+            t.children.insert(claim.child.clone(), "")
+        }
     }
     s.tracked.insert(session.value.clone(), move t)
 }
