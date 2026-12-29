@@ -148,3 +148,13 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
         }
     }
 }
+
+pub fn files_composer_enter(app: App) -> Msg {
+    if !files_waiting(app) || app.connection != "Connected" || !app.draft.is_empty() || !app.attachments.is_empty()
+        || !app.quote.is_empty() || app.editing.is_some() || app.palette.open || app.review.is_some()
+        || app.models.picker != .Closed || app.find.open || app.nav.sheet.is_some() || app.nav.page.is_some() || app.nav.panel.is_some() { return .Submit }
+    let .Some(i) = decision_current(app.files.inline) else { return .Submit }
+    let row = app.files.inline.rows[i]
+    if row.ask is .Permit { return respond(false, row.revision, .Permit(.Once)) }
+    respond(false, row.revision, .Submit)
+}

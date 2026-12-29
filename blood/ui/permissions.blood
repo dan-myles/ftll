@@ -1,0 +1,80 @@
+namespace ftll.ui
+
+priv struct ThreadPermissions {
+    grants: Vec<ftll.protocol.PermissionGrant> = []
+    pending: Option<u64> = .None
+    error: str = ""
+}
+
+pub enum PermissionAction {
+    Mode(ftll.protocol.RuntimeMode)
+    Revoke(ftll.protocol.PermissionGrant)
+}
+
+priv fn permissions_apply(mut app: App, event: ftll.protocol.Event) {
+    match event {
+        .Core(.ThreadPermissionsGranted { thread, grants }) if thread == app.thread => {
+            for grant in grants {
+                if !app.files.permissions.grants.contains(grant) { app.files.permissions.grants.push(grant.clone()) }
+            }
+        }
+        .Core(.ThreadPermissionRevoked { thread, grant }) if thread == app.thread => {
+            let grants = std.mem.replace(mut app.files.permissions.grants, [])
+            for held in move grants { if held != grant { app.files.permissions.grants.push(move held) } }
+        }
+        _ => ()
+    }
+}
+
+priv fn set_permission(mut app: App, thread: str, action: PermissionAction) {
+    if thread.is_empty() || thread != app.thread.value || app.files.thread != thread || app.files.permissions.pending.is_some() { return }
+    let command: ftll.protocol.CoreCommand = match action {
+        .Mode(mode) => .ThreadRuntimeModeSet { thread: app.thread.clone(), mode }
+        .Revoke(grant) => {
+            if !app.files.permissions.grants.contains(grant) { return }
+            .ThreadGrantRevoke { thread: app.thread.clone(), grant: grant.clone() }
+        }
+    }
+    let id = area_request(mut app, .Files, .Core(move command))
+    app.files.permissions.pending = .Some(id)
+    app.files.permissions.error = ""
+}
+
+priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let state = app.files.permissions
+    let thread = app.thread.value
+    v.col("permissions", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            ftll.design.heading(mut v, t, "title", "Thread permissions")
+            v.spacer("fill", .Fill, .Hug)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(.Sheet))
+        }
+        if thread.is_empty() || app.files.thread != thread { ftll.design.heading(mut v, t, "empty", "Select a thread first"); return }
+        if !state.error.is_empty() { ftll.design.paragraph(mut v, t, "error", state.error, t.failure) }
+        let modes: Vec<ftll.protocol.RuntimeMode> = [.ApprovalRequired, .AutoAcceptEdits, .Auto, .FullAccess]
+        let labels = ["Ask before changes", "Auto-accept edits", "Automatic", "Full access"]
+        let details = ["Approve each command and edit", "Ask before running commands", "OpenCode asks before each change", "Only ask before publishing an artifact"]
+        for n in 0..modes.len() {
+            ftll.design.row(mut v, t, "mode-$n", labels[n], ftll.design.Row {
+                selected: app.runtime_mode == modes[n], detail: details[n].clone(), meta: "${n + 1}", height: ftll.design.SIZE_THREAD_TWO
+            })
+            if state.pending.is_none() {
+                v.on_click(.Files(.Permission(thread.clone(), .Mode(modes[n]))))
+                v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods {}, .Files(.Permission(thread.clone(), .Mode(modes[n]))))
+            }
+        }
+        if !state.grants.is_empty() {
+            ftll.design.heading(mut v, t, "grants", "Allowed in this thread")
+            v.scroll("granted", ui.Box { max_h: ftll.design.SIZE_MACHINE }) { mut v =>
+                for n in 0..state.grants.len() {
+                    let grant = state.grants[n]
+                    v.row_ix(n, ui.Box { align: .Center }) { mut v =>
+                        ftll.design.paragraph(mut v, t, "scope", "${grant.action} · ${grant.pattern}", t.ink, ftll.design.TEXT_CODE)
+                        ftll.design.button(mut v, t, "revoke", "Revoke", .Files(.Permission(thread.clone(), .Revoke(grant.clone()))))
+                    }
+                }
+            }
+        }
+    }
+}

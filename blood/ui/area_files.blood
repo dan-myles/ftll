@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct FilesArea {
+    permissions: ThreadPermissions = ThreadPermissions {}
+    feedback: FeedbackPanel = FeedbackPanel {}
+    scripts: ScriptPanel = ScriptPanel {}
     lookup: ThreadLookup = ThreadLookup {}
     browser: Browser = Browser {}
     revision: u64 = 0
@@ -16,13 +19,20 @@ pub enum FilesMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Permission(str, PermissionAction)
+    Feedback(FeedbackAction)
+    Script(u64, ScriptAction)
     Browse(FileAction)
     Lookup(LookupAction)
     Answer(bool, u64, DecisionAction)
 }
 
 priv fn files_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "thread.permissions", title: "Thread permissions", command: .Area(.Files, 9), chord: 'a', shift: true, shortcut: "⇧⌘A" })
     entries.push(CommandEntry { id: "search.threads", title: "Search threads and messages", command: .Area(.Files, 5) })
+    entries.push(CommandEntry { id: "feedback.open", title: "Feedback", command: .Area(.Files, 8) })
+    entries.push(CommandEntry { id: "repo.scripts", title: "Project scripts", command: .Area(.Files, 6) })
+    entries.push(CommandEntry { id: "repo.clone", title: "Clone repository", command: .Area(.Files, 7) })
     entries.push(CommandEntry { id: "files.tree", title: "Show files", command: .Area(.Files, 2) })
     entries.push(CommandEntry { id: "files.goto", title: "Go to file", command: .Area(.Files, 3), chord: 'p', shortcut: "⌘P" })
     entries.push(CommandEntry { id: "files.grep", title: "Search in files", command: .Area(.Files, 4), chord: 'f', shift: true, shortcut: "⇧⌘F" })
@@ -61,12 +71,33 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
 
 priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Command(9) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
+        .Permission(thread, action) => set_permission(mut app, thread, action)
+        .Command(8) => cmds.send(.Navigate(Route { area: .Files, path: "feedback" }))
+        .Feedback(action) => feedback_update(mut app, action)
+        .Command(6) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "scripts" }))
+        .Command(7) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "clone" }))
+        .Script(rev, action) => script_action(mut app, rev, action, mut cmds)
         .Command(5) => cmds.send(.Navigate(Route { area: .Files, path: "search" }))
         .Lookup(action) => lookup_update(mut app, move action, mut cmds)
         .Command(code) if code >= 2 => cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: if code == 3 { "goto" } else if code == 4 { "grep" } else { "files" } }))
         .Browse(action) => browse(mut app, move action, mut cmds)
         .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
         .Open(route) => {
+            if route.path == "permissions" { return }
+            if route.path == "feedback" {
+                if app.files.feedback.request.is_none() { feedback_list(mut app, 0) }
+                return
+            }
+            if route.path == "scripts" || route.path == "clone" {
+                let rev = app.files.scripts.revision + 1
+                let run: Option<ftll.protocol.RunId> = if app.files.thread == app.thread.value { app.files.scripts.run.clone() } else { .None }
+                let kept = if app.files.scripts.thread == app.thread.value { app.files.scripts.kept.clone() } else { "" }
+                app.files.scripts = ScriptPanel { thread: app.thread.value.clone(), revision: rev, cloning: route.path == "clone", run, kept }
+                script_action(mut app, rev, .Refresh, mut cmds)
+                cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
+                return
+            }
             if route.path == "search" { return }
             if route.path == "inbox" { follow_inbox(mut app) }
             else if route.path == "goto" { browse(mut app, .Find, mut cmds) }
@@ -82,6 +113,9 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
 }
 
 priv fn files_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
+    if place == .Page && app.nav.page is .Some(page) && page.path == "feedback" { feedback_view(app, mut v); return }
+    if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "permissions" { permissions_view(app, mut v); return }
+    if place == .Sheet { script_view(app, mut v); return }
     if place == .Page && app.nav.page is .Some(page) && page.path == "search" { thread_lookup_view(app, mut v); return }
     if place == .Page { inbox_view(app, mut v) } else { browser_view(app, mut v, place) }
 }
@@ -104,6 +138,10 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         .Shell(_) => follow_inbox(mut app)
         .Thread(snapshot) => {
             if snapshot.thread.id != app.thread { return }
+            if app.files.thread != app.thread.value { app.files.permissions = ThreadPermissions {} }
+            app.files.permissions.grants = snapshot.thread.grants.clone()
+            app.files.scripts.run = .None
+            for run in snapshot.runs { app.files.scripts.run = .Some(run.id.clone()) }
             reveal_hit(mut app)
             let agent = snapshot.thread.backend.clone()
             if snapshot.thread.machine is .Some(machine) { agent.push(" · ${machine.value}") }
@@ -136,11 +174,26 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.inbox = Requests { notice: reason.clone() }
         }
         .Failed(id, reason) => {
+            if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = reason.clone(); return }
+            if app.files.feedback.request == .Some(id) {
+                app.files.feedback.request = .None
+                app.files.feedback.sent = .None
+                app.files.feedback.note = reason.clone()
+                return
+            }
+            if app.files.scripts.pending == .Some(id) { app.files.scripts.pending = .None; app.files.scripts.note = reason.clone(); return }
             if app.files.lookup.request == .Some(id) { app.files.lookup.request = .None; app.files.lookup.note = reason.clone(); return }
             file_result(mut app, id, .None, reason)
             finish_request(mut app, id, reason)
         }
         .Reply(id, reply) => {
+            if app.files.permissions.pending == .Some(id) {
+                app.files.permissions.pending = .None
+                if !(reply is .Core(.Accepted)) { app.files.permissions.error = "Could not confirm the permission change" }
+                return
+            }
+            feedback_reply(mut app, id, reply)
+            script_reply(mut app, id, reply)
             lookup_reply(mut app.files.lookup, id, reply)
             file_result(mut app, id, .Some(reply), "")
             finish_request(mut app, id, if reply is .Core(.Accepted) { "" } else { "Could not confirm the answer." })
@@ -150,6 +203,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
 }
 
 priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
+    permissions_apply(mut app, event)
     expire_requests(mut app.files.inline, event)
     expire_requests(mut app.files.inbox, event)
     match event {
@@ -161,6 +215,7 @@ priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
             }
             thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
         }
+        .Core(.RunStarted { run }) if run.thread == app.thread => app.files.scripts.run = .Some(run.id.clone())
         .Queue(.Answered { entry, .. }) => {
             for i in 0..app.files.inbox.rows.len() {
                 if app.files.inbox.rows[i].source == entry {

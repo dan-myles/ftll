@@ -1,6 +1,16 @@
 namespace ftll.ui
 
 priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "permissions" {
+        let app = operations_scene("scripts-menu", dark)
+        app.files.thread = app.thread.value.clone()
+        app.files.permissions.grants = [ftll.protocol.PermissionGrant { action: "bash", pattern: "cargo test *" }]
+        app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "permissions" })
+        return .Some(move app)
+    }
+    if name == "scripts-menu" || name == "script-running" || name == "clone-dialog" || name == "restore-confirm" || name == "feedback" || name == "feedback-issue" {
+        return .Some(operations_scene(name, dark))
+    }
     if name == "search-hits" || name == "search-message" || name == "search-pull" {
         let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Search", connection: "Connected" }
         app.nav.page = .Some(Route { area: .Files, path: "search" })
@@ -101,4 +111,53 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
         }
     } else { return .None }
     .Some(move app)
+}
+
+priv fn operations_scene(name: str, dark: bool) -> App {
+    let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Event log in SQLite",
+        thread: ftll.protocol.ThreadId { value: "thread" }, connection: "Connected" }
+    if name.starts_with("feedback") {
+        app.nav.page = .Some(Route { area: .Files, path: "feedback" })
+        let summary = ftll.protocol.feedback.Summary {
+            seq: 14, title: "Show the file that changed during a save", status: .Todo, priority: 1, tags: ["files"],
+            reporter: "OpenCode", reports: 2, comments: 0, has_workaround: true, created: 0, updated: 0,
+            project: ftll.protocol.ProjectId { value: "ftll" }, automatic_cleanup: false
+        }
+        app.files.feedback.request = .Some(1)
+        if name == "feedback-issue" {
+            app.files.feedback.target = .Some(14)
+            feedback_reply(mut app, 1, .Feedback(.Issue { value: ftll.protocol.feedback.Issue {
+                summary, intent: "Keep edits when an agent writes to the same file.", details: "Compare both versions before retrying.",
+                workaround: .Some("Copy the draft before reopening the file."), filed: [], discussion: []
+            } }))
+        } else {
+            feedback_reply(mut app, 1, .Feedback(.Page { value: ftll.protocol.feedback.Page {
+                query: ftll.protocol.feedback.Query { limit: 40 }, issues: [summary], total: 1, stats: ftll.protocol.feedback.Stats {
+                    open: 1, closed: 0, statuses: Map.new(), by_machine: [], by_model: [], reports: 2, with_workaround: 1,
+                    priorities: ftll.protocol.feedback.Priorities { counts: [0, 1, 0, 0] }, tags: []
+                }
+            } }))
+        }
+        return move app
+    }
+    let clone = name == "clone-dialog"
+    app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: if clone { "clone" } else { "scripts" } })
+    let suite = ftll.protocol.RepoScript { id: "test", name: "Run tests", command: "cargo test --workspace" }
+    let runs: Vec<ftll.protocol.ScriptRun> = []
+    if name == "script-running" {
+        runs.push(ftll.protocol.ScriptRun { script: suite.id.clone(), name: suite.name.clone(), terminal: suite.terminal(), status: .Running, why: .User, started_at: 0 })
+    }
+    app.files.scripts = ScriptPanel { thread: "thread", cloning: clone, run: .Some(ftll.protocol.RunId { value: "run" }), pending: .Some(1) }
+    script_reply(mut app, 1, .Repo(.Scripts { scripts: ftll.protocol.Scripts { trusted: true, runs,
+        config: .Some(ftll.protocol.RepoConfig { file: "ftll.json", scripts: [suite, ftll.protocol.RepoScript { id: "check", name: "Check workspace", command: "scripts/check.sh" }] })
+    } }))
+    if name == "restore-confirm" {
+        app.files.scripts.pending = .Some(2)
+        script_reply(mut app, 2, .Repo(.RestorePlan { plan: ftll.protocol.RestorePlan {
+            run: ftll.protocol.RunId { value: "run" }, now: "expected", more: 0, yours: 1, later_turns: 0,
+            files: [ftll.protocol.RestoreFile { path: "src/store.rs", change: .Modified, yours: true },
+                ftll.protocol.RestoreFile { path: "src/queue.rs", change: .Modified, yours: false }]
+        } }))
+    }
+    move app
 }

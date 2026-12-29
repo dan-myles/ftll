@@ -1,0 +1,215 @@
+namespace ftll.ui
+
+priv struct FeedbackPanel {
+    query: ftll.protocol.feedback.Query = ftll.protocol.feedback.Query { limit: 40 }
+    page: Option<ftll.protocol.feedback.Page> = .None
+    issue: Option<ftll.protocol.feedback.Issue> = .None
+    request: Option<u64> = .None
+    target: Option<u64> = .None
+    sent: Option<str> = .None
+    drafts: Map<u64, str> = Map.new()
+    workaround: bool = false
+    tags: str = ""
+    merge: str = ""
+    note: str = ""
+}
+
+pub enum FeedbackAction {
+    Query(str)
+    Page(u32)
+    Scope(ftll.protocol.feedback.Scope)
+    Sort
+    Filter
+    Read(u64)
+    Back
+    Text(u64, str)
+    Tags(u64, str)
+    MergeInto(u64, str)
+    Workaround(u64)
+    Submit(u64)
+    Priority(u64, u8)
+    Status(u64, ftll.protocol.feedback.Status)
+    SaveTags(u64)
+    Merge(u64, u64)
+    Task(u64)
+    Cleanup(u64, bool)
+}
+
+priv fn feedback_send(mut app: App, move cmd: ftll.protocol.feedback.Command) {
+    cmd.validate() catch { ftll.protocol.feedback.Invalid { message } => { app.files.feedback.note = move message; return } }
+    let id = area_request(mut app, .Files, .Feedback(move cmd))
+    app.files.feedback.request = .Some(id)
+    app.files.feedback.note = ""
+}
+
+priv fn feedback_list(mut app: App, offset: u32) {
+    app.files.feedback.query.offset = offset
+    let query = app.files.feedback.query.clone()
+    app.files.feedback.target = .None
+    app.files.feedback.issue = .None
+    feedback_send(mut app, .List { query })
+}
+
+priv fn feedback_update(mut app: App, action: FeedbackAction) {
+    let seq = app.files.feedback.target ?? 0
+    if action is .Text(id, text) && id == seq { app.files.feedback.drafts.insert(id, text.clone()); return }
+    if action is .Query(text) { app.files.feedback.query.text = text.clone(); return }
+    if app.files.feedback.request.is_some() { return }
+    match action {
+        .Page(offset) => feedback_list(mut app, offset)
+        .Scope(scope) => { app.files.feedback.query.scope = scope; feedback_list(mut app, 0) }
+        .Filter => { app.files.feedback.query.workarounds = !app.files.feedback.query.workarounds; feedback_list(mut app, 0) }
+        .Sort => {
+            app.files.feedback.query.sort = if app.files.feedback.query.sort == .Newest { .Priority } else { .Newest }
+            feedback_list(mut app, 0)
+        }
+        .Read(id) => {
+            app.files.feedback.target = .Some(id)
+            app.files.feedback.workaround = false
+            app.files.feedback.merge = ""
+            feedback_send(mut app, .Get { seq: id })
+        }
+        .Back => { let offset = app.files.feedback.query.offset; feedback_list(mut app, offset) }
+        .Tags(id, tags) if id == seq => app.files.feedback.tags = tags.clone()
+        .MergeInto(id, target) if id == seq => app.files.feedback.merge = target.clone()
+        .Workaround(id) if id == seq => app.files.feedback.workaround = !app.files.feedback.workaround
+        .Submit(id) if id == seq => {
+            let body = app.files.feedback.drafts.lookup(seq) ?? ""
+            let workaround = app.files.feedback.workaround
+            app.files.feedback.sent = .Some(body.clone())
+            feedback_send(mut app, .Comment { seq, body, workaround })
+            if app.files.feedback.request.is_none() { app.files.feedback.sent = .None }
+        }
+        .Priority(id, priority) if id == seq => feedback_send(mut app, .Triage { seq, triage: ftll.protocol.feedback.Triage { priority: .Some(priority) } })
+        .Status(id, status) if id == seq => feedback_send(mut app, .Triage { seq, triage: ftll.protocol.feedback.Triage { status: .Some(status) } })
+        .SaveTags(id) if id == seq => {
+            let tags = app.files.feedback.tags.split(",")
+            feedback_send(mut app, .Triage { seq, triage: ftll.protocol.feedback.Triage { tags: .Some(tags) } })
+        }
+        .Merge(id, into) if id == seq && into > 0 => {
+            if into == (std.num.parse_u64(app.files.feedback.merge) ?? 0) { feedback_send(mut app, .Merge { seq, into }) }
+        }
+        .Task(id) if id == seq => {
+            let .Some(issue) = app.files.feedback.issue else { return }
+            let project = issue.summary.project.clone()
+            feedback_send(mut app, .Task { seq, project })
+        }
+        .Cleanup(id, enabled) if id == seq => {
+            let .Some(issue) = app.files.feedback.issue else { return }
+            let project = issue.summary.project.clone()
+            feedback_send(mut app, .Cleanup { project, enabled })
+        }
+        _ => ()
+    }
+}
+
+priv fn feedback_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
+    if app.files.feedback.request != .Some(id) { return }
+    app.files.feedback.request = .None
+    let sent = std.mem.replace(mut app.files.feedback.sent, .None)
+    match reply {
+        .Feedback(.Page { value }) if app.files.feedback.target.is_none() => app.files.feedback.page = .Some(value.clone())
+        .Feedback(.Issue { value }) if app.files.feedback.target == .Some(value.summary.seq) => {
+            let seq = value.summary.seq
+            app.files.feedback.tags = std.text.join(value.summary.tags, ", ")
+            if sent.is_some() && sent == app.files.feedback.drafts.lookup(seq) { let _ = app.files.feedback.drafts.remove(seq) }
+            app.files.feedback.issue = .Some(value.clone())
+        }
+        .Core(.Accepted) => {
+            if app.files.feedback.target is .Some(seq) { feedback_send(mut app, .Get { seq }) }
+        }
+        _ => app.files.feedback.note = "Unexpected feedback reply"
+    }
+}
+
+priv fn feedback_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, move action: FeedbackAction, active: bool = false) {
+    ftll.design.button(mut v, t, key, title, .Files(.Feedback(move action)), ftll.design.Button { tone: if active { .Primary } else { .Secondary } })
+}
+
+priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let f = app.files.feedback
+    v.col("feedback", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
+        v.row("bar", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            if f.issue.is_some() { icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "All feedback", .Files(.Feedback(.Back))) }
+            ftll.design.heading(mut v, t, "heading", "Feedback", if f.request.is_some() { "Loading…" } else { "" })
+            v.spacer("fill", .Fill, .Hug)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close feedback", .CloseArea(.Page))
+        }
+        if !f.note.is_empty() { ftll.design.paragraph(mut v, t, "notice", f.note, t.failure) }
+        if f.issue is .Some(issue) { issue_view(mut v, t, f, issue); return }
+        ftll.design.field(mut v, t, "query", "Search feedback", f.query.text, |move s| .Files(.Feedback(.Query(move s))))
+        v.on_key(.Enter, ui.Mods {}, .Files(.Feedback(.Page(0))))
+        v.row("filters", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            feedback_button(mut v, t, "open", "Open", .Scope(.Open), f.query.scope == .Open)
+            feedback_button(mut v, t, "closed", "Closed", .Scope(.Closed), f.query.scope == .Closed)
+            feedback_button(mut v, t, "all", "All", .Scope(.All), f.query.scope == .All)
+            feedback_button(mut v, t, "work", "Workarounds", .Filter, f.query.workarounds)
+            feedback_button(mut v, t, "sort", if f.query.sort == .Priority { "Priority" } else { "Newest" }, .Sort)
+        }
+        if f.page is .Some(page) {
+            ftll.design.heading(mut v, t, "stats", "${page.total} issues", "${page.stats.open} open · ${page.stats.closed} closed")
+            v.scroll("results-${page.query.offset}", ui.Box { h: .Fill }) { mut v =>
+                for issue in page.issues {
+                    ftll.design.row(mut v, t, "issue-${issue.seq}", issue.title, ftll.design.Row {
+                        meta: "P${issue.priority} · ${issue.status.name()}",
+                        detail: "#${issue.seq} · ${issue.reporter} · ${issue.reports} reports · ${issue.comments} comments",
+                        height: ftll.design.SIZE_THREAD_TWO
+                    })
+                    v.on_click(.Files(.Feedback(.Read(issue.seq))))
+                }
+            }
+            v.row("paging", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                if page.query.offset >= page.query.limit { feedback_button(mut v, t, "previous", "Previous", .Page(page.query.offset - page.query.limit)) }
+                if page.query.offset + page.query.limit < page.total { feedback_button(mut v, t, "next", "Next", .Page(page.query.offset + page.query.limit)) }
+            }
+        }
+    }
+}
+
+priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, issue: ftll.protocol.feedback.Issue) {
+    let info = issue.summary
+    let id = info.seq
+    v.scroll("issue-$id", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.paragraph(mut v, t, "title", "#$id  ${info.title}", t.ink, ftll.design.TEXT_TITLE)
+        ftll.design.paragraph(mut v, t, "intent", issue.intent, t.ink)
+        ftll.design.paragraph(mut v, t, "details", issue.details, t.ink2)
+        if issue.workaround is .Some(text) { ftll.design.paragraph(mut v, t, "workaround", text, t.ink) }
+        for i in 0..issue.filed.len() {
+            let report = issue.filed[i]
+            ftll.design.button(mut v, t, "report-$i", report.who(), .WatchThread(report.thread.clone()))
+        }
+        v.row("status", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            for status in ftll.protocol.feedback.Status.all() {
+                feedback_button(mut v, t, status.name(), std.text.replace(status.name(), "_", " "), .Status(id, status), status == info.status)
+            }
+        }
+        v.row("priority", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            for n in 0..4 { feedback_button(mut v, t, "priority-$n", "P$n", .Priority(id, n.to_u8()), n == info.priority.to_u64()) }
+        }
+        v.row("tags", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.field(mut v, t, "tags", "Comma-separated tags", f.tags, |move s| .Files(.Feedback(.Tags(id, move s))))
+            feedback_button(mut v, t, "save", "Save tags", .SaveTags(id))
+        }
+        v.row("task", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            if info.task.is_none() { feedback_button(mut v, t, "create", "Create task", .Task(id)) }
+            feedback_button(mut v, t, "cleanup", if info.automatic_cleanup { "Disable automatic cleanup" } else { "Enable automatic cleanup" }, .Cleanup(id, !info.automatic_cleanup))
+        }
+        ftll.design.heading(mut v, t, "discussion", "Discussion")
+        for n in 0..issue.discussion.len() {
+            let comment = issue.discussion[n]
+            ftll.design.paragraph(mut v, t, "comment-$n", "${comment.author} · ${comment.body}", t.ink2)
+        }
+        let draft = f.drafts.lookup(id) ?? ""
+        ftll.design.field(mut v, t, "comment", "Add a comment", draft, |move s| .Files(.Feedback(.Text(id, move s))))
+        v.row("send", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            feedback_button(mut v, t, "workaround", "Workaround", .Workaround(id), f.workaround)
+            feedback_button(mut v, t, "submit", "Comment", .Submit(id), true)
+        }
+        v.row("merge", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.field(mut v, t, "target", "Duplicate of issue number", f.merge, |move s| .Files(.Feedback(.MergeInto(id, move s))))
+            let target = std.num.parse_u64(f.merge) ?? 0
+            if target > 0 && target != id { feedback_button(mut v, t, "confirm", "Merge #$id into #$target", .Merge(id, target)) }
+        }
+    }
+}
