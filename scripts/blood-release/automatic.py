@@ -28,14 +28,19 @@ class Model(Handler):
         if not self.server.finish.wait(120):
             self.send_error(504)
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
+        body = bytearray()
         for delta, reason in [(dict(role="assistant", content="ORCHID"), None), ({}, "stop")]:
             chunk = dict(id="test", object="chat.completion.chunk", model="local", created=1,
                          choices=[dict(index=0, delta=delta, finish_reason=reason)])
-            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
-        self.wfile.write(b"data: [DONE]\n\n")
+            body.extend(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+        body.extend(b"data: [DONE]\n\n")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+        print("Delivered model response", flush=True)
 
 
 def build(home, missing=False):
@@ -155,7 +160,16 @@ def exercise(stack, home, builds, missing=False):
             except FileNotFoundError:
                 return None
             return new if new and new != pid else None
-        new = wait_for("Automatic restart", restarted)
+        try:
+            new = wait_for("Automatic restart", restarted)
+        except TimeoutError:
+            if busy:
+                uri = (data.parent / "satellite/ftlld.sqlite").as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(uri, uri=True)) as db:
+                    print("Run status", db.execute("SELECT status FROM runs WHERE id=?", (run,)).fetchone())
+                    print("Last events", db.execute("SELECT json_extract(json,'$.event') FROM events ORDER BY seq DESC LIMIT 10").fetchall())
+                print("Updater phase", call("update.status")["status"]["phase"]["phase"])
+            raise
         server.visible = False
         if f"pid {new}" not in service("status"):
             raise RuntimeError("Ready PID does not match service")
