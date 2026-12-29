@@ -6,7 +6,7 @@ release programs with Rune’s `tooling` feature for `--snap` and makes five
 runs, alternating which implementation goes first. Omit `--window` to keep
 the apps headless. Use `--blood-only` without the Rust workspace.
 The first JSON line identifies the revision and options.
-Individual samples include system load. The last lines give the median and
+Individual samples include system load and Unix time in seconds. The last lines give the median and
 range for each metric. Compare like phases on the same Mac. Prefer CPU time,
 instructions and counts over elapsed time under load.
 
@@ -38,7 +38,13 @@ Use `--only` to repeat one part and `--runs 1` for a quick investigation.
   projects round-robin across three local satellites with separate stores. The provider supplies deterministic
   text without remote inference. The command checks receipt of each word and
   completion of every turn. Use `--turns 1` for isolated latency or
-  `--turns 0` to skip generation.
+  `--turns 0` to skip generation. Use `--repeat` for two more bursts on
+  the same threads and model sessions. Compare first and repeat bursts
+  separately. In provider-to-subscriber rows, `wall_ms` starts when the
+  local provider prepares its first word and `from_send_ms` starts just
+  before the client sends that thread’s command. Both end at the same
+  subscriber observation. A burst shares queues, so compare whole runs
+  before treating the individual words as independent measurements.
 
 With `--window`, the command also times the Blood desktop from launch to
 the first draw with all 50 projects and 400 threads, without encoding a PNG.
@@ -47,6 +53,9 @@ containing the last rename and times one provider word through the first
 runner turn displaying it. This includes scheduling the Python reader.
 The screen's physical presentation time and a second Mac are outside the
 measurement. Keep the window visible and avoid interacting with it.
+The profiler reports whether macOS considers the window hidden at each
+activity sample and at both ends of idle. A hidden window can time out
+waiting for a draw. The fd wake counter includes callbacks without a draw.
 Use the headless mode for comparisons of server costs with equal client counts.
 
 The idle interval starts five seconds after the burst or swarm. It includes
@@ -65,12 +74,15 @@ For active use, add `--activity 10800 --turns 1` and reduce `--idle` to
 30 seconds. The same three processes stay up for three hours, followed by
 the idle interval. The driver renames a thread every minute and sends
 another local turn on the open thread every five minutes. Use the activity
-rows for absolute memory in MiB. Only the deltas in the burst, swarm and
-idle rows are relative to the start of that phase.
+rows for absolute memory in MiB. The footprint summary skips startup and
+compares medians of the first and last 15 readings, using shorter windows
+on short runs so they never overlap. Cumulative samples stay out of
+the aggregate counters. Activity turns are separate from the initial burst.
+The burst, swarm, soak and idle deltas are relative to the start of each phase.
 
 This is a developer measurement, separate from the workspace gate. Retain
 the JSON locally and pass `--baseline speed.jsonl` on the next run with the
-same window, machine, turn, activity and idle options. The summaries include median changes.
+same window, machine, turn, repeat, activity and idle options. The summaries include median changes.
 The command flags CPU, instruction, p95, interrupt wakeup and draw counts
 when every sample exceeds the previous range. Investigate these warnings
 with repeated runs before drawing conclusions.

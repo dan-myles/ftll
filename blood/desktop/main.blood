@@ -419,6 +419,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         }
         if desk.woken && wake is .Some(fd) {
             wakes += 1
+            if profiling { std.sys.Stdio.eprintln("profile wakes=$wakes") }
             desk.woken = false
             let bytes: [u8; 512] = [0; 512]
             if (try fd.read(mut bytes)) is .Ok(0) { desk.wake = .None }
@@ -443,6 +444,9 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             for i in 0..desk.pages.len() {
                 let id = desk.pages[i].id
                 let hidden = window_hidden(r.window_handle(id))
+                if profiling && i == 0 && hidden != desk.pages[i].hidden {
+                    std.sys.Stdio.eprintln("profile hidden=$hidden")
+                }
                 if !hidden && desk.pages[i].hidden { r.invalidate(id); changed = true }
                 desk.pages[i].hidden = hidden
             }

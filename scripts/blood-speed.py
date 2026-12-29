@@ -34,8 +34,10 @@ if lib.mach_timebase_info(ctypes.byref(scale)):
 tick_ms = scale[0] / scale[1] / 1e6
 
 
-def record(side, phase, **values):
-    print(json.dumps(dict(side=side, phase=phase, load=os.getloadavg()[0], **values)), flush=True)
+def record(side, phase, *, summarize=True, **values):
+    print(json.dumps(dict(side=side, phase=phase, unix_s=time.time(), load=os.getloadavg()[0], **values)), flush=True)
+    if not summarize:
+        return
     for key, value in values.items():
         samples[side, phase, key].append(value)
 
@@ -63,10 +65,20 @@ def window_sample(stack, desktop, env):
     changed = threading.Condition()
     latest = None
     word = []
+    wakes = 0
+    hidden = False
 
     def read_draws():
-        nonlocal latest
+        nonlocal latest, wakes, hidden
         for line in child.stderr:
+            if line.startswith("profile wakes="):
+                with changed:
+                    wakes = int(line.split("=")[1])
+                continue
+            if line.startswith("profile hidden="):
+                with changed:
+                    hidden = line.strip().endswith("true")
+                continue
             if line == "profile word drawn\n":
                 with changed:
                     word.append(time.monotonic_ns())
@@ -74,7 +86,8 @@ def window_sample(stack, desktop, env):
             match = re.fullmatch(r"shell seq=(\d+) projects=50 threads=400 draws=(\d+) wakes=(\d+)\n", line)
             if match:
                 with changed:
-                    latest = tuple(map(int, match.groups()))
+                    seq, draws, wakes = map(int, match.groups())
+                    latest = (seq, draws)
                     changed.notify_all()
         with changed:
             latest = ()
@@ -83,10 +96,10 @@ def window_sample(stack, desktop, env):
     def rendered(sequence):
         with changed:
             if not changed.wait_for(lambda: latest == () or (latest and latest[0] >= sequence), timeout=60):
-                raise TimeoutError("desktop did not draw the expected shell")
+                raise TimeoutError(f"desktop did not draw the expected shell (hidden={hidden})")
             if not latest:
                 raise RuntimeError("desktop closed before rendering the shell")
-            return latest
+            return (*latest, wakes, hidden)
 
     threading.Thread(target=read_draws, daemon=True).start()
     rendered(0)
@@ -96,7 +109,7 @@ def window_sample(stack, desktop, env):
     def first_word():
         with changed:
             if not changed.wait_for(lambda: word, timeout=60):
-                raise TimeoutError("desktop did not draw provider word")
+                raise TimeoutError(f"desktop did not draw provider word (hidden={hidden})")
             return word[0]
 
     return child, rendered, first_word
@@ -127,7 +140,11 @@ def local_model(opencode):
                 self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
             self.wfile.write(b"data: [DONE]\n\n")
 
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Reply) as server, tempfile.TemporaryDirectory() as tmp:
+    class Provider(http.server.ThreadingHTTPServer):
+        # Admit the whole burst even when the provider thread is descheduled.
+        request_queue_size = 64
+
+    with Provider(("127.0.0.1", 0), Reply) as server, tempfile.TemporaryDirectory() as tmp:
         provider = dict(name="Speed", package="@ai-sdk/openai-compatible",
                         settings=dict(baseURL=f"http://127.0.0.1:{server.server_port}/v1", apiKey="local"),
                         models={"local": dict(name="Local")})
@@ -148,17 +165,26 @@ os.execv({opencode!r}, ["opencode", *sys.argv[1:]])
 
 
 def swarm(side, client, stream, threads, sent, roles, cycle=0):
+    # Cycles 1 and 2 repeat the full swarm. Activity sends start at minute 5.
+    if not cycle:
+        phase, latency = "swarm", "provider to subscriber"
+    elif cycle <= 2:
+        phase, latency = "repeat swarm", "repeat provider to subscriber"
+    else:
+        phase, latency = "activity turn", "activity provider to subscriber"
     if not cycle:
         for i, thread in enumerate(threads):
             wire["request"](client, stream, 2000 + i, f"watch-{i}", kind="subscribe_thread", thread=thread)
     before = {k: usage(p) for k, p in roles.items()}
-    started = time.monotonic()
+    started = time.monotonic_ns()
+    submitted = {}
     pending = set()
     for i, thread in enumerate(threads):
         request_number = 3000 + cycle * 100 + i
         pending.add(request_number)
         request = dict(kind="command", command="message.send", thread=thread,
                        text="Reply with a single word. Use no tools.", attachments=[], delivery="queue")
+        submitted[f"watch-{i}"] = time.monotonic_ns()
         wire["send"](client, struct.pack(">BQI", 2, request_number, 60000),
                      dict(id=f"send-{cycle}-{i}", request=request))
     finished = set()
@@ -192,14 +218,16 @@ def swarm(side, client, stream, threads, sent, roles, cycle=0):
         words = text.split()
         if words and sub not in seen and words[0] in sent:
             seen[sub] = sent[words[0]]
-            record(side, "provider to subscriber", wall_ms=(time.monotonic_ns() - seen[sub]) / 1e6)
-    record(side, "swarm", wall_ms=1000 * (time.monotonic() - started), turns=len(finished))
+            received = time.monotonic_ns()
+            record(side, latency,
+                   wall_ms=(received - seen[sub]) / 1e6, from_send_ms=(received - submitted[sub]) / 1e6)
+    record(side, phase, wall_ms=(time.monotonic_ns() - started) / 1e6, turns=len(finished))
     for name, child in roles.items():
-        record(side, name + " swarm", **delta(before[name], usage(child)))
+        record(side, name + " " + phase, **delta(before[name], usage(child)))
     return seen["watch-0"]
 
 
-def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activity=0):
+def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activity=0, repeat=False):
     def exercise(client, stream, home, machine, construct, satellite, stack):
         roles = {"construct": construct, "satellite": satellite}
         number = 10
@@ -297,7 +325,7 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
         before = {k: usage(p) for k, p in roles.items()}
         started = time.monotonic()
         if "desktop" in roles:
-            _, initial_draws, initial_wakes = rendered(0)
+            _, initial_draws, initial_wakes, _ = rendered(0)
         pending = set()
         last = 0
         expected = {}
@@ -323,27 +351,35 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
                 raise RuntimeError(f"rename failed, frame {kind}")
         record(side, "40 mirrored renames", wall_ms=1000 * (time.monotonic() - started))
         if "desktop" in roles:
-            _, draws, wakes = rendered(last)
+            _, draws, wakes, hidden = rendered(last)
             record(side, "through sidebar draw", wall_ms=1000 * (time.monotonic() - started),
-                   draws=draws - initial_draws, fd_wakes=wakes - initial_wakes)
+                   draws=draws - initial_draws, fd_wakes=wakes - initial_wakes, hidden=int(hidden))
         for name, child in roles.items():
             record(side, name + " burst", **delta(before[name], usage(child)))
         if turns:
             sent_at = swarm(side, client, stream, threads[1:1 + turns], sent, roles)
             if "desktop" in roles:
                 record(side, "provider to draw", wall_ms=(first_word() - sent_at) / 1e6)
+            if repeat:
+                # Reuse all the original subscriptions and model sessions.
+                for batch in (1, 2):
+                    swarm(side, client, stream, threads[1:1 + turns], sent, roles, cycle=batch)
         if activity:
             # Keep the same processes and subscriptions. Pings bound the wait
             # without timing out a buffered socket that we need to read again.
             start = time.monotonic()
             minute = 0
+            footprints = defaultdict(list)
             while True:
                 elapsed = time.monotonic() - start
                 for name, child in roles.items():
-                    record(side, name + " activity", elapsed_s=elapsed, **usage(child))
+                    current = usage(child)
+                    footprints[name].append(current["footprint_mib"])
+                    record(side, name + " activity", summarize=False, elapsed_s=elapsed, **current)
                 if "desktop" in roles:
-                    _, draws, wakes = rendered(0)
-                    record(side, "window activity", elapsed_s=elapsed, draws=draws, fd_wakes=wakes)
+                    _, draws, wakes, hidden = rendered(0)
+                    record(side, "window activity", summarize=False, elapsed_s=elapsed, draws=draws,
+                           fd_wakes=wakes, hidden=int(hidden))
                 if elapsed >= activity:
                     break
                 if minute:
@@ -355,10 +391,18 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
                     kind, _ = wire["receive"](client, stream, include_ping=True)
                     if kind not in (5, 7):
                         raise RuntimeError("unexpected frame during activity")
+            for name, readings in footprints.items():
+                # Skip startup. Compare non-overlapping windows of up to 15 minutes.
+                size = min(15, (len(readings) - 1) // 2)
+                if size:
+                    first = statistics.median(readings[1:1 + size])
+                    last = statistics.median(readings[-size:])
+                    record(side, name + " footprint", samples_per_window=size,
+                           first_mib=first, last_mib=last, growth_mib=last - first)
         # Allow queued work to finish. Drain heartbeats before long measurements.
         time.sleep(5)
         if "desktop" in roles:
-            _, draws, wakes = rendered(last)
+            _, draws, wakes, hidden = rendered(last)
         before = {k: usage(p) for k, p in roles.items()}
         start = time.monotonic()
         end = start + idle
@@ -366,7 +410,8 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
         while (left := end - time.monotonic()) > 0:
             if time.monotonic() >= checkpoint:
                 for name, child in roles.items():
-                    record(side, name + " soak", elapsed_s=time.monotonic() - start, **delta(before[name], usage(child)))
+                    record(side, name + " soak", summarize=False, elapsed_s=time.monotonic() - start,
+                           **delta(before[name], usage(child)))
                 checkpoint += 60
             client.settimeout(left)
             try:
@@ -376,8 +421,9 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
             except socket.timeout:
                 break
         if "desktop" in roles:
-            _, final_draws, final_wakes = rendered(last)
-            record(side, "window idle", draws=final_draws - draws, fd_wakes=final_wakes - wakes)
+            _, final_draws, final_wakes, final_hidden = rendered(last)
+            record(side, "window idle", draws=final_draws - draws, fd_wakes=final_wakes - wakes,
+                   hidden_start=int(hidden), hidden_end=int(final_hidden))
         for name, child in roles.items():
             after = usage(child)
             record(side, name + " idle", **delta(before[name], after), end_mib=after["footprint_mib"])
@@ -486,6 +532,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--idle", type=int, default=10, help="idle seconds per role sample")
+    parser.add_argument("--repeat", action="store_true", help="send two more bursts on the same threads")
     parser.add_argument("--activity", type=int, default=0, help="seconds of periodic renames and local turns before idle")
     parser.add_argument("--turns", type=int, choices=range(41), default=40, metavar="0..40")
     parser.add_argument("--machines", type=int, choices=range(1, 6), default=1,
@@ -495,6 +542,8 @@ def main():
     parser.add_argument("--baseline", help="include median changes against an earlier JSONL run")
     parser.add_argument("--only", choices=["fleet", "scenes", "edit", "profile"])
     args = parser.parse_args()
+    if args.repeat and not args.turns:
+        parser.error("repeat requires at least one turn")
     if args.activity < 0 or (args.activity and not args.turns):
         parser.error("activity requires a positive duration and at least one turn")
     if args.runs < 1 or args.idle < 1:
@@ -505,7 +554,7 @@ def main():
     if args.baseline:
         with open(args.baseline) as source:
             header = json.loads(next(source))
-            for option in ("idle", "turns", "window", "machines", "activity"):
+            for option in ("idle", "turns", "window", "machines", "activity", "repeat"):
                 if header["options"].get(option, 0) != getattr(args, option):
                     parser.error(f"baseline used a different --{option}")
             for line in source:
@@ -538,7 +587,7 @@ def main():
         for i in range(args.runs):
             for side in (sides if i % 2 == 0 else reversed(sides)):
                 if args.only in (None, "fleet"):
-                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns, args.machines, args.activity)
+                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns, args.machines, args.activity, args.repeat)
                 if args.only in (None, "scenes"):
                     for scene in ["demo", "sidebar", "board", "git-diff-large"]:
                         snap(side, bins[side] / "ftll-desktop", scene)
