@@ -172,7 +172,7 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
 // Keep a shadowed default visible in Settings so the user can resolve it.
 // Dispatch still uses the last matching rule for the chord.
 priv fn shortcut_conflicts(app: App, mut entries: Vec<CommandEntry>) -> Map<str,str> {
-    let claimed: Map<Chord,str> = Map.new()
+    let claimed: Map<Chord,Vec<ShortcutClaim>> = Map.new()
     let conflicts: Map<str,str> = Map.new()
     let cleared: Set<str> = Set.new()
     let disabled: Set<(str,Chord)> = Set.new()
@@ -186,19 +186,63 @@ priv fn shortcut_conflicts(app: App, mut entries: Vec<CommandEntry>) -> Map<str,
         let id = entry.id.clone()
         if entry.chord == 0 || cleared.contains(id) { continue }
         let key = Chord { key: entry_key(entry), mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
-        if !disabled.contains((id.clone(),key)) { claimed.insert(key,id.clone()) }
+        if !disabled.contains((id.clone(),key)) { claimed.insert(key,[ShortcutClaim { id }]) }
     }
     for rule in app.keymap.rules {
-        if rule.remove || !holds(app,rule.condition) { continue }
+        if rule.remove { continue }
         let .Some(key) = rule.chord else { continue }
-        if claimed.lookup(key) is .Some(other) && other != rule.id {
-            conflicts.insert(rule.id.clone(),other.clone())
-            conflicts.insert(other.clone(),rule.id.clone())
+        let previous = claimed.remove(key) ?? []
+        let limits = required_flags(rule.condition)
+        for claim in previous {
+            if claim.id == rule.id || (claim.limits.on & limits.off) != 0 || (claim.limits.off & limits.on) != 0 { continue }
+            conflicts.insert(rule.id.clone(),claim.id.clone())
+            conflicts.insert(claim.id.clone(),rule.id.clone())
             for i in 0..entries.len() {
-                if entries[i].id == other && entries[i].shortcut.is_empty() { entries[i].shortcut = rule.label.clone() }
+                if (entries[i].id == claim.id || entries[i].id == rule.id) && entries[i].shortcut.is_empty() {
+                    entries[i].shortcut = rule.label.clone()
+                }
             }
         }
-        claimed.insert(key,rule.id.clone())
+        previous.push(ShortcutClaim { id: rule.id.clone(), limits })
+        claimed.insert(key,move previous)
     }
     move conflicts
+}
+
+@derive(Copy)
+priv struct RequiredFlags { on: u32 = 0, off: u32 = 0 }
+priv struct ShortcutClaim { id: str, limits: RequiredFlags = RequiredFlags {} }
+
+// Settings stays open while editing. Check whether the clauses can hold
+// together, independent of today's focus. Only common facts survive an OR.
+priv fn required_flags(code: Vec<Predicate>) -> RequiredFlags {
+    let stack: Vec<RequiredFlags> = []
+    let literal = false
+    for op in code {
+        let next = match op {
+            .Not => {
+                let a = stack.pop() ?? RequiredFlags {}
+                if literal { RequiredFlags { on: a.off, off: a.on } } else { RequiredFlags {} }
+            }
+            .And | .Or => {
+                literal = false
+                let a = stack.pop() ?? RequiredFlags {}
+                let b = stack.pop() ?? RequiredFlags {}
+                if op is .And { RequiredFlags { on: a.on | b.on, off: a.off | b.off } }
+                else { RequiredFlags { on: a.on & b.on, off: a.off & b.off } }
+            }
+            _ => {
+                literal = true
+                let bit: u32 = match op {
+                    .Thread => 1, .Running => 2, .Waiting => 4, .Side => 8, .Palette => 16, .Settings => 32,
+                    .Machines => 64, .Connected => 128, .Ready => 256, .Mac => 512, .Swarm => 1024,
+                    .On => 2048, .Paused => 4096, .Startable => 8192, .Batch => 16384, .Update => 32768,
+                    _ => 0
+                }
+                RequiredFlags { on: bit }
+            }
+        }
+        stack.push(next)
+    }
+    stack.pop() ?? RequiredFlags {}
 }

@@ -104,3 +104,54 @@ priv fn find_bar(app: App, mut v: ui.View<Msg>, progress: f32) {
         v.describe_label(t.word("Close find"))
     }
 }
+
+// Search advances by item. Paint every occurrence in its rendered text,
+// splitting a match at the same grapheme boundaries as selection.
+priv fn find_marks(mut v: ui.View<Msg>, app: App, line: Line, row: u64, first: u64, stop: u64) {
+    let f = app.find
+    if !f.open || f.query != f.searched || f.revision != app.transcript.revision || first >= stop { return }
+    let .Some(active) = current(f) else { return }
+    let needle = std.text.lower(f.query.trim())
+    if needle.is_empty() { return }
+    let w = line.layout
+    let left = w.stops[w.starts[first]]
+    let right = w.stops[w.starts[stop]]
+    let extra = needle.len()*4
+    let base = line.text.floor_char_boundary(left - std.num.min(left,extra))
+    let end = line.text.floor_char_boundary(std.num.min(line.text.len(),right+extra))
+    let raw = line.text[base..end]
+    let hay = std.text.lower(raw)
+    let offsets: Vec<u64> = []
+    if hay.len() != raw.len() {
+        let i: u64 = 0
+        while i < raw.len() {
+            let ch = std.text.decode_char(raw,i)
+            for _ in 0..std.text.lower(raw[i..i+ch.len]).len() { offsets.push(i) }
+            i += ch.len
+        }
+        offsets.push(raw.len())
+    }
+    let color = app.theme.palette.chart_3.with_alpha(if active.row == row { 0.48 } else { 0.24 })
+    let pos: u64 = 0
+    let n = first
+    while pos < hay.len() && n < stop {
+        let .Ok(hit) = try std.text.find_from(hay,needle,pos) else { break }
+        pos = hit+needle.len()
+        if !offsets.is_empty() && pos >= offsets.len() { break }
+        let a = base + (if offsets.is_empty() { hit } else { offsets[hit] })
+        let b = base + (if offsets.is_empty() { pos } else { offsets[pos] })
+        while n < stop {
+            let from = w.stops[w.starts[n]]
+            let to = w.stops[w.starts[n+1]]
+            if from >= b { break }
+            if to > a {
+                let x = advance(w,std.num.max(a,from))
+                let origin = w.left + (if n == 0 { 0.0 } else { w.hang }) - w.advances[w.starts[n]]
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: origin+x, y: w.inset+n.to_f32()*w.font.line_height,
+                    w: advance(w,std.num.min(b,to))-x, h: w.font.line_height }, fill: color })
+            }
+            if to >= b { break }
+            n += 1
+        }
+    }
+}

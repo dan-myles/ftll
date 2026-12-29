@@ -178,7 +178,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                 if kind == .Body && raw.len() <= 8192 && std.bytes.find_byte(raw,0,raw.len(),36) < raw.len() {
                     let words = std.text.from_utf8_slice(raw) ?? ""
                     let trimmed = words.trim()
-                    if trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4 {
+                    if trimmed.starts_with(r#"$$"#) && trimmed.ends_with(r#"$$"#) && trimmed.len() > 4 {
                         let tex = trimmed[2..trimmed.len()-2].trim()
                         place(mut m,mut at,Line { text: "math",kind: .CodeHeader,source,indent,
                             figures: [ftll.figure.Request { kind: .Formula,source: tex.clone() }] })

@@ -140,10 +140,8 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         return
     }
     let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
-    let active = current(app.find) == .Some(Point { row: i, block: k }) && app.find.query == app.find.searched && app.find.revision == app.transcript.revision
     let quoted = line.kind == .Quote && app.transcript.messages[i].quoted_prompt.is_some()
-    let style = if active { ui.Style { bg: .Some(theme.text_select) } }
-        else if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
+    let style = if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
         else if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture.is_some() { ui.Style {} }
         else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
@@ -163,7 +161,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if line.kind == .Plan {
             let steps = app.transcript.messages[i].plan
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.paragraph_gap, w: w.width, h: w.height - w.paragraph_gap }, fill: theme.raised })
-            if k > 0 { for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) } }
+            if k > 0 { find_marks(mut v,app,line,i,first,stop); for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) } }
             v.row("plan", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets {
                 top: w.paragraph_gap, left: ftll.design.SPACE_X4, right: ftll.design.SPACE_X4
             } }) { mut v =>
@@ -236,7 +234,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if line.review.is_some() || (line.call is .Some(info) && info.review_file) {
             let top = w.paragraph_gap
             let bottom = k + 1 == app.transcript.messages[i].blocks.len() || app.transcript.messages[i].blocks[k+1].hidden || (line.review.is_some() && !line.expanded)
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: w.height-top }, fill: if active { theme.text_select } else { theme.well } })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: w.height-top }, fill: theme.well })
             for x in [0.0f32, w.width-1.0] {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: top, w: 1.0, h: w.height-top }, fill: theme.line })
             }
@@ -247,6 +245,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height-1.0, w: w.width, h: 1.0 }, fill: theme.line })
             }
         }
+        find_marks(mut v,app,line,i,first,stop)
         for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
         let end = w.starts[w.starts.len()-1]
         if end + 1 < w.stops.len() {

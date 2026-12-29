@@ -56,3 +56,42 @@ pub fn toggle_detail(mut t: Transcript, p: Point) {
     t.messages[p.row].blocks[p.block].expanded = expanded
     t.messages[p.row].blocks[p.block].layout = Wrap {}
 }
+
+// Anchor the actions to the first selected grapheme. A stack keeps the
+// selection and scroll position fixed when the mouse is released.
+priv fn selection_actions(app: App, mut v: ui.View<Msg>, history: bool) {
+    let t = app.transcript
+    if t.dragging || t.head == t.anchor { return }
+    let (a,_) = ordered(t)
+    if history != (t.split && a.row < t.inherited) || a.row >= t.messages.len() { return }
+    let m = t.messages[a.row]
+    if a.block >= m.blocks.len() || hidden_message(t.tools,m) { return }
+    let w = m.blocks[a.block].layout
+    if w.starts.len() < 2 { return }
+    let n: u64 = 0
+    while n+2 < w.starts.len() && w.stops[w.starts[n+1]] <= a.byte { n += 1 }
+    let x = w.left + (if n == 0 { 0.0 } else { w.hang }) + advance(w,a.byte)-w.advances[w.starts[n]]
+    let scroll = if history { t.past_scroll } else { t.scroll }
+    let height = if history { t.past_height } else { t.height }
+    let y = ui.engine.points(t.heights.top(a.row)+m.heights.top(a.block)-scroll)+w.inset+n.to_f32()*w.font.line_height
+    let theme = app.theme
+    let h = ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X2
+    if y > height || height < h { return }
+    let top = if y >= h+4.0 { y-h-4.0 } else { y+w.font.line_height+4.0 }
+    let full = w.width >= 290.0 * theme.text_scale
+    let width = (if full { 290.0 } else { 160.0 }) * theme.text_scale
+    let pad = ui.Insets { left: x.clamp(0.0,(w.width-width).max(0.0)), top: top.clamp(0.0,height-h) }
+    v.col("selection-anchor",ui.Box { pad }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(theme.raised), border: .Some(theme.line_strong),
+            border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CONTROL })
+        v.row("selection",ui.Box { w: .Hug, h: .Fixed(h), style, align: .Center, pad: ui.Insets.xy(4.0,0.0), gap: 4.0 }) { mut v =>
+            ftll.design.button(mut v,theme,"quote",theme.word("Quote"),.Quote)
+            if full { ftll.design.button(mut v,theme,"copy",theme.word("Copy"),.Copy) }
+            else { icon_button(mut v,theme,"copy",ftll.design.GLYPH_COPY,theme.word("Copy"),.Copy) }
+            if can_branch(app) {
+                if full { ftll.design.button(mut v,theme,"side-quote",theme.word("Side chat"),.SideQuote) }
+                else { icon_button(mut v,theme,"side-quote",ftll.design.GLYPH_GIT_FORK,theme.word("Side chat"),.SideQuote) }
+            }
+        }
+    }
+}

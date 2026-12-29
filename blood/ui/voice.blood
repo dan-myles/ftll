@@ -58,7 +58,41 @@ priv fn stop_voice(mut app: App) {
     app.speech.effects.push(.Stop)
 }
 
-priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
+priv fn spoken_block(block: Line, spanish: bool) -> str {
+    if block.kind == .CodeHeader {
+        if !block.figures.is_empty() && block.figures[0].kind == .Formula {
+            return if spanish { "Una fórmula." } else { "A formula." }
+        }
+        return if spanish { "Un bloque de código en ${block.text}." } else { "A code block in ${block.text}." }
+    }
+    if block.figures.is_empty() { return block.text.clone() }
+    let out = ""
+    let at: u64 = 0
+    for math in block.figures {
+        if math.kind != .Inline { continue }
+        out.push(block.text[at..math.start])
+        let tex = math.source
+        let i: u64 = 0
+        while i < tex.len() {
+            let ch = std.text.decode_char(tex,i)
+            i += ch.len
+            if ch.c == 92 {
+                let start = i
+                while i < tex.len() {
+                    let b = tex.byte(i)
+                    if !(b >= 'a' && b <= 'z') && !(b >= 'A' && b <= 'Z') { break }
+                    i += 1
+                }
+                if i == start && i < tex.len() { i += std.text.decode_char(tex,i).len; out.push(" ") }
+            } else if ch.c != '{' && ch.c != '}' { std.text.push_char(mut out,ch.c) }
+        }
+        at = math.end
+    }
+    out.push(block.text[at..block.text.len()])
+    std.text.join(std.text.split_whitespace(out)," ")
+}
+
+priv fn reply_text(t: Transcript, row: u64, speak: bool, spanish: bool = false) -> str {
     if row >= t.messages.len() { return "" }
     let run = t.messages[row].reply
     let text = ""
@@ -79,7 +113,9 @@ priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
         for block in t.messages[index].blocks {
             if block.call.is_some() || block.kind == .Footer || block.kind == .Rule || block.kind == .Disclosure { continue }
             if block.kind == .Code || block.hidden { continue }
-            let words = if block.kind == .CodeHeader { "A code block in ${block.text}." } else { block.text.clone() }
+            let words = spoken_block(block,spanish)
+            if words.is_empty() { continue }
+            if !text.is_empty() && count < 20000 { text.push(" "); count += 1 }
             for c in words.chars() {
                 if count == 20000 {
                     if last > 0 { return text[0..last].clone() }
@@ -89,7 +125,6 @@ priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
                 if c == 46 || c == 33 || c == 63 { last = text.len() }
                 count += 1
             }
-            text.push(" ")
         }
     }
     if speak { text.trim().clone() } else { move text }
@@ -104,7 +139,7 @@ priv fn voice_action(mut app: App, action: VoiceAction, mut cmds: ui.Cmds<Msg>) 
         }
         .Read(row) => {
             if app.speech.reading == .Some(row) { stop_voice(mut app); return }
-            let words = reply_text(app.transcript, row, true)
+            let words = reply_text(app.transcript, row, true, app.theme.language == .Spanish)
             if words.is_empty() { return }
             app.speech = Speech { generation: app.speech.generation + 1, reading: .Some(row), last: std.perf.now_ns() }
             let space = true

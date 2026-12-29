@@ -23,7 +23,7 @@ priv struct KeyRule {
 @derive(Copy)
 priv enum Predicate {
     Thread, Running, Waiting, Side, Palette, Settings, Machines, Connected, Ready, Mac, Swarm,
-    Not, And, Or
+    On, Paused, Startable, Batch, Update, Not, And, Or
 }
 
 priv struct Clause {
@@ -61,6 +61,11 @@ priv fn Clause.expr(mut c: Clause, precedence: u64, depth: u64) -> bool {
             "shellReady" => .Ready
             "isMac" => .Mac
             "swarmOpen" => .Swarm
+            "swarmOn" => .On
+            "swarmPaused" => .Paused
+            "swarmStartable" => .Startable
+            "batchStartable" => .Batch
+            "appUpdatable" => .Update
             _ => return false
         }
         c.code.push(move predicate)
@@ -80,6 +85,7 @@ priv fn holds(app: App, code: Vec<Predicate>) -> bool {
     if code.is_empty() { return true }
     let stack: Vec<bool> = []
     let thread = !app.thread.value.is_empty() && app.nav.page.is_none()
+    let project = if app.nav.page is .Some(p) && p.area == .Hub { app.hub.project.clone() } else { app.project_id.clone() }
     for op in code {
         let value = match op {
             .Thread => thread
@@ -93,6 +99,17 @@ priv fn holds(app: App, code: Vec<Predicate>) -> bool {
             .Ready => app.side.loaded
             .Mac => true
             .Swarm => app.nav.page is .Some(p) && p.area == .Construct && p.path.starts_with("swarms")
+            .Update => app.preferences.connection.offer is .Some(offer) && offer.build.is_some() && !app.preferences.connection.updating
+            .Batch => {
+                let enabled = for hub in app.hub.snapshot.hubs { if hub.enabled { break true } } else { false }
+                enabled || (for c in app.hub.snapshot.captains { if !(c.archived ?? false) { break true } } else { false })
+            }
+            .On | .Paused | .Startable => {
+                for hub in app.hub.snapshot.hubs {
+                    if hub.project != project || !hub.enabled { continue }
+                    break op is .On || (op is .Paused && (hub.paused || (hub.alert is .Some(a) && a.kind.stops())))
+                } else { op is .Startable && !project.value.is_empty() && app.machines.fleet.is_some() }
+            }
             .Not => !(stack.pop() ?? false)
             .And | .Or => {
                 let b = stack.pop() ?? false

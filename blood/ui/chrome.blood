@@ -271,7 +271,10 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>) {
         if pane > 0.0 {
             v.row("split", ui.Box { h: .Fill }) { mut v =>
                 v.col("past", ui.Box { w: .Fixed(pane), h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X6, ftll.design.SPACE_X3) }) { mut v =>
-                    transcript_view(app, mut v, true)
+                    v.stack("past-history",ui.Box { h: .Fill }) { mut v =>
+                        transcript_view(app, mut v, true)
+                        selection_actions(app,mut v,true)
+                    }
                     ftll.design.label(mut v, t, "frozen", t.word("At the time of the fork"), ftll.design.TEXT_UI, t.ink3)
                 }
                 v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) })
@@ -334,13 +337,7 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                     ftll.design.button(mut v,t,"latest",t.word("Jump to latest"),.Latest)
                 }
             }
-        }
-        if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
-            v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "copy", t.word("Copy"), .Copy)
-                ftll.design.button(mut v, t, "quote", t.word("Quote"), .Quote)
-                if can_branch(app) { ftll.design.button(mut v, t, "side-quote", t.word("Side chat"), .SideQuote) }
-            }
+            selection_actions(app,mut v,false)
         }
         running_script(app, mut v)
         queue_view(app, mut v)
