@@ -1,0 +1,26 @@
+namespace ftll.construct
+
+test "an offline home gets only explicitly queued commands from authorized callers" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let event = std.json.decode<ftll.protocol.machine.Event>(r#"{"event":"machine.registered","machine":{"id":"home","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":8}}"#)?
+        record_machine(db, event, 8)?
+        recover_registry(db, 10)?
+        assert machines(db)?[0].status == .Offline
+        let payload = r#"{"id":"request","request":{"kind":"command","command":"project.add","path":"/work"},"delivery":{"delivery":"when_online","ttl":100}}"#
+        let reader: Caller = .Device { id: "reader", scopes: ["read"] }
+        let denied = try { let _ = route(db, reader, payload, 20)?; false } catch {
+            Rejected { code: "forbidden", .. } => true
+            _ => ?
+        }
+        assert denied
+        assert outbox_waiting(db, "home")? == 0
+        let first = route(db, .Owner, payload, 20)?
+        assert first == r#"{"reply":"queued","machine":"home","expires_at":120}"#
+        assert route(db, .Owner, payload, 30)? == first
+        assert outbox_waiting(db, "home")? == 1
+        let .Some(entry) = outbox_next(db, "home", 40)? else { fail ftll.store.Error.Invalid }
+        assert entry.command == r#"{"command":"project.add","path":"/work"}"#
+    }
+}

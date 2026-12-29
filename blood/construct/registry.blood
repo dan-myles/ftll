@@ -1,0 +1,53 @@
+namespace ftll.construct
+
+pub fn recover_registry(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    for machine in machines(db)? {
+        if machine.status == .Online {
+            let event = ftll.protocol.machine.Event.Offline { machine: machine.id.clone(), last_seen: machine.last_seen }
+            apply_machine(db, event, now)?
+        }
+    }
+    db.commit()?
+}
+
+priv fn apply_machine(db: ftll.store.Db, event: ftll.protocol.machine.Event, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    append_event(db, now, std.json.encode(event))?
+    let id = match event {
+        .Registered { machine } => machine.id.value.clone()
+        .Online { machine, .. } | .Offline { machine, .. } | .Renamed { machine, .. }
+        | .Diverged { machine, .. } | .Remirrored { machine } => machine.value.clone()
+    }
+    let machine = if event is .Registered { machine: registered } {
+        registered.clone()
+    } else {
+        let .Some(json) = db.optional("SELECT json FROM machines WHERE id=?1", [.Text(id.clone())])? else { return }
+        std.json.decode<ftll.protocol.machine.Machine>(json) catch { _ => fail .Invalid }
+    }
+    match event {
+        .Registered { .. } => ()
+        .Online { load, .. } => { machine.status = .Online; machine.last_seen = now; machine.load = .Some(load) }
+        .Offline { last_seen, .. } => { machine.status = .Offline; machine.last_seen = last_seen; machine.load = .None }
+        .Renamed { label, .. } => { machine.label = label.clone() }
+        .Diverged { diverged, .. } => { machine.diverged = .Some(diverged.clone()) }
+        .Remirrored { .. } => { machine.diverged = .None }
+    }
+    let _ = db.execute("INSERT OR REPLACE INTO machines(id,json) VALUES(?1,?2)", [.Text(id), .Text(std.json.encode(machine))])?
+}
+
+pub fn record_machine(db: ftll.store.Db, event: ftll.protocol.machine.Event, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    apply_machine(db, event, now)?
+    db.commit()?
+}
+
+pub fn home_machine(list: Vec<ftll.protocol.machine.Machine>, home: Option<str>) -> str fails { Rejected } {
+    if home is .Some(id) { return id.clone() }
+    if list.is_empty() { fail Rejected { code: "unreachable", message: "No machine has joined this construct yet" } }
+    if list.len() == 1 { return list[0].id.value.clone() }
+    let online = list.filter { m => m.status == .Online }
+    if online.len() == 1 { return online[0].id.value.clone() }
+    fail Rejected { code: "bad_request", message: "Name a machine with placement.project_add" }
+}

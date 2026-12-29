@@ -1,0 +1,92 @@
+namespace ftll.construct
+
+priv fn unsupported() -> Rejected {
+    Rejected { code: "unsupported", message: "This construct does not support that request yet" }
+}
+
+priv fn bad_request() -> Rejected {
+    Rejected { code: "bad_request", message: "Invalid client request" }
+}
+
+priv fn answer(state: State) -> str fails { Rejected } {
+    match state {
+        .Queued { machine, expires_at } => "{\"reply\":\"queued\",\"machine\":${std.json.encode(machine)},\"expires_at\":$expires_at}"
+        .Expired { machine } => fail Rejected { code: "unreachable", message: "$machine was not back in time, so this was never sent" }
+        .Delivered(.Ok { reply }) => reply.encode()
+        .Delivered(.Err { error }) => fail Rejected { code: field(error, "code")?, message: field(error, "message")? }
+    }
+}
+
+pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
+    let id = field(envelope, "id")?
+    let .Some(request) = envelope.get_view("request") else { fail bad_request() }
+    caller.allow(request)?
+    if field(request, "kind")? != "command" { fail unsupported() }
+    let tag = field(request, "command")?
+    if tag == "machine.list" {
+        return "{\"reply\":\"machines\",\"machines\":${std.json.encode(machines(db)?)} }"
+    }
+    if tag != "project.add" && tag != "scratch.create" { fail unsupported() }
+    if outbox_state(db, id)? is .Some(state) { return answer(state)? }
+    let list = machines(db)?
+    let target = home_machine(list, .None)?
+    for machine in list {
+        if machine.id.value == target && machine.status == .Online { fail unsupported() }
+    }
+    if tag == "project.add" { let _ = field(request, "path")? }
+    if envelope.get_view("delivery") is .Some(delivery) {
+        let mode = field(delivery, "delivery")?
+        if mode == "when_online" {
+            let .Some(ttl) = delivery.get_view("ttl") else { fail bad_request() }
+            let .Some(ms) = ttl.as_i64() else { fail bad_request() }
+            let .Some(json) = db.optional("SELECT json_remove(?1,'$.kind')", [.Text(request.encode())])? else { fail .Invalid }
+            let command = std.json.Value.parse(json) catch { _ => fail bad_request() }
+            return answer(enqueue(db, id, target, command, .None, ms, now)?)?
+        }
+        if mode != "now" { fail bad_request() }
+    }
+    fail Rejected { code: "unreachable", message: "$target is offline." }
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1000000
+}
+
+priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>) -> ftll.link.Frame needs { ftll.store.Sqlite, std.sys.Clock } {
+    try {
+        let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
+        let reply = route(db, caller, text, now_ms())?
+        ftll.link.Frame.Reply(id, std.bytes.of_str(reply))
+    } catch {
+        Rejected { code, message } => ftll.link.Frame.Error(id, std.bytes.of_str(std.json.encode(Rejected { code, message })))
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => ftll.link.Frame.Error(id, std.bytes.of_str(r#"{"code":"internal","message":"Database error"}"#))
+    }
+}
+
+pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, local: str, name: str) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.os.Libc } fails { ftll.link.LinkError, ftll.store.Error } {
+    let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: name.clone(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
+    let caller: Option<Caller> = .None
+    let hello = stream.accept(welcome) { h =>
+        if h.role != .Client { return .Some(ftll.protocol.Refusal { code: .Role, reason: "Expected a client" }) }
+        let identity = admit(db, h, peer, local, now_ms()) catch {
+            Rejected { code, message } => return .Some(ftll.protocol.Refusal { code: if code == "pending" { .Pending } else { .Auth }, reason: message.clone() })
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Some(ftll.protocol.Refusal { code: .Auth, reason: "Authentication unavailable" })
+        }
+        caller = .Some(move identity)
+        .None
+    }?
+    let .Some(identity) = caller else { fail .InvalidHandshake }
+    let limit = if hello.max_frame < welcome.max_frame { hello.max_frame } else { welcome.max_frame }
+    loop {
+        let until = std.sys.Clock.now() + 60000000000
+        let frame = stream.read_frame(limit, until) catch { ftll.link.LinkError.Closed => return, _ => ? }
+        match frame {
+            .Goodbye(_) => return
+            .Ping(id) => stream.send(.Pong(id), limit, until)?
+            .Request(id, _, bytes) => stream.send(respond(db, identity, id, bytes), limit, until)?
+            .Cancel(_) | .Pong(_) | .Unknown(_) => ()
+            _ => fail ftll.link.LinkError.Protocol("Unexpected client frame")
+        }
+    }
+}
