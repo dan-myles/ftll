@@ -50,6 +50,21 @@ priv fn hub_wakes(db: ftll.store.Db, project: str) -> Vec<ftll.protocol.hub.inbo
     wakes
 }
 
+priv fn project_workers(db: ftll.store.Db, dir: str, project: str, limit: i64) -> Vec<ftll.protocol.hub.project.Worker> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let workers: Vec<ftll.protocol.hub.project.Worker> = []
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_children'", [])? != 0 {
+        for id in db.strings("SELECT c.thread FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent WHERE s.project=?1 ORDER BY c.at DESC,c.thread LIMIT ?2", [.Text(project.clone()), .Integer(limit)])? {
+            let .Some(target) = holder(db, dir, id)? else { continue }
+            let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+            defer ftll.store.close(move mirror)
+            let .Some(json) = mirror.thread(id)? else { continue }
+            let t = match try std.json.decode<ftll.protocol.Thread>(json) { .Ok(decoded) => decoded, _ => fail .Invalid }
+            workers.push(ftll.protocol.hub.project.Worker { thread: t.id, title: t.title, machine: .Some(ftll.protocol.MachineId { value: target.machine.clone() }), status: t.status })
+        }
+    }
+    workers
+}
+
 priv fn hub_activity(db: ftll.store.Db, dir: str, mut hub: ftll.protocol.hub.project.Hub) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let active = false
     if hub.pm is .Some(pm) {
@@ -65,17 +80,8 @@ priv fn hub_activity(db: ftll.store.Db, dir: str, mut hub: ftll.protocol.hub.pro
             }
         }
     }
-    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_children'", [])? != 0 {
-        for id in db.strings("SELECT c.thread FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent WHERE s.project=?1 ORDER BY c.at DESC,c.thread LIMIT 50", [.Text(hub.project.value.clone())])? {
-            let .Some(target) = holder(db, dir, id)? else { continue }
-            let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
-            defer ftll.store.close(move mirror)
-            let .Some(json) = mirror.thread(id)? else { continue }
-            let t = match try std.json.decode<ftll.protocol.Thread>(json) { .Ok(decoded) => decoded, _ => fail .Invalid }
-            active = active || t.status.is_running()
-            hub.workers.push(ftll.protocol.hub.project.Worker { thread: t.id, title: t.title, machine: .Some(ftll.protocol.MachineId { value: target.machine.clone() }), status: t.status })
-        }
-    }
+    hub.workers = project_workers(db, dir, hub.project.value, 50)?
+    for worker in hub.workers { active = active || worker.status.is_running() }
     for wake in hub.wakes {
         if wake.state == .Sending || wake.state == .Sent { return true }
     }

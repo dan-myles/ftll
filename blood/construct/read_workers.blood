@@ -1,0 +1,114 @@
+namespace ftll.construct
+
+@derive(Copy, Eq)
+priv enum Worker { Subject, Read, Backup }
+
+priv fn worker_for(tag: str) -> Worker {
+    match tag {
+        "thread.search" | "settings.usage" | "project.list" | "settings.get" | "machine.list"
+        | "dream.list" | "memory.history" | "memory.diff" | "memory.read" => .Read
+        "backup.now" | "backup.export" | "backup.list" => .Backup
+        _ => .Subject
+    }
+}
+
+priv fn project_list(db: ftll.store.Db, dir: str) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let projects: Vec<ftll.protocol.Project> = []
+    for json in db.projects()? {
+        let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+        projects.push(move project)
+    }
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, row[0].text()?)?, row[0].text()?, false)?
+        defer ftll.store.close(move mirror)
+        let machine = ftll.protocol.MachineId { value: row[1].text()? }
+        for json in mirror.projects()? {
+            let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+            merge_project(mut projects, move project, machine)
+        }
+    }
+    std.json.encode(ftll.protocol.CoreReply.Projects { projects })
+}
+
+priv fn worker_read(db: ftll.store.Db, dir: str, work: Work, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } fails { ftll.store.Error, Rejected } {
+    if work is .Uplink { machine, json, tag: "hub.context", .. } {
+        let uplink = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail bad_request() }
+        let .HubContext { thread } = uplink else { fail bad_request() }
+        let context = hub_context(db, dir, machine, thread.value, now)?
+        return std.json.encode(ftll.protocol.CoreReply.HubContext { context: .Some(move context) })
+    }
+    let .Command { request: id, json, .. } = work else { fail bad_request() }
+    let raw = std.json.Value.parse(json) catch { _ => fail bad_request() }
+    let tag = field(raw, "command")?
+    if tag == "project.list" { return project_list(db, dir)? }
+    if tag == "machine.list" { return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? }) }
+    if tag == "thread.search" {
+        let cmd = std.json.decode<ftll.protocol.CoreCommand>(json) catch { _ => fail bad_request() }
+        let .ThreadSearch { query, limit, .. } = cmd else { fail bad_request() }
+        let hits = search(db, dir, query, limit)?
+        return std.json.encode(ftll.protocol.CoreReply.SearchResults { query: query.clone(), hits })
+    }
+    if tag == "settings.get" || tag == "settings.usage" {
+        let cmd = std.json.decode<ftll.protocol.settings.Command>(json) catch { _ => fail bad_request() }
+        if cmd is .Usage { days } { return std.json.encode(usage(db, dir, days, now)?) }
+        if cmd is .Get { return settings_reply(settings(db)?) }
+        fail bad_request()
+    }
+    if worker_for(tag) == .Backup {
+        let cmd = std.json.decode<ftll.protocol.backup.Command>(json) catch { _ => fail bad_request() }
+        return backup_request(db, dir, id, cmd) catch {
+            std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not read or write the backup folder" }
+            _ => ?
+        }
+    }
+    let project = ftll.protocol.ProjectId { value: field(raw, "project")? }
+    if !mirror_project_exists(db, dir, project.value)? { fail Rejected { code: "not_found", message: "no such project ${project.value}" } }
+    if tag == "dream.list" {
+        let summary = dream_summary(db, project.value)?
+        let runs = dream_runs(db, project.value, ftll.protocol.hub.dream.LISTED)?
+        return std.json.encode(ftll.protocol.hub.dream.Reply.Runs { project, config: summary.config, runs })
+    }
+    let command = std.json.decode<ftll.protocol.hub.memory.Command>(json) catch { _ => fail bad_request() }
+    if command.changes() || command is .List { .. } { fail bad_request() }
+    std.json.encode(memory_request(db, command, now)?)
+}
+
+priv fn read_loop(dir: str, backup: bool, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    // The backup connection keeps the last 32 replies in its TEMP schema.
+    // Each reader has its own WAL connection and never borrows the registry.
+    let .Ok(connected) = try ftll.store.connect("$dir/commander.sqlite", false) else {
+        reject_reads(jobs, results, wake)
+        return
+    }
+    defer ftll.store.close(move connected)
+    if !backup && (try connected.batch("PRAGMA query_only=ON")).is_err() {
+        reject_reads(jobs, results, wake)
+        return
+    }
+    loop {
+        let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        defer erase_task(move task)
+        let frame = try {
+            let text = worker_read(connected, dir, task.work, now_ms())?
+            ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
+        } catch {
+            Rejected { code, message } => error_frame(task.id, code, message)
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => error_frame(task.id, "internal", "Database error")
+        }
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, frame, notice: false, blob: .None, refresh: backup }
+        if results.send(move done) is .Err(_) { return }
+        wake.wake()
+    }
+}
+
+priv fn reject_reads(jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) {
+    jobs.close()
+    loop {
+        let .Ok(task) = jobs.try_recv() else { return }
+        defer erase_task(move task)
+        let frame = error_frame(task.id, "internal", "Could not open the construct database")
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, frame, notice: false, blob: .None, refresh: false }
+        if results.send(move done).is_err() { return }
+        wake.wake()
+    }
+}

@@ -42,8 +42,8 @@ The listener accepts up to 4,096 active connections and 64 simultaneous
 handshakes. A handshake has five seconds. Registered commands can occupy up to
 128 workers, with 16 in flight per authenticated device across all its
 connections. Owner links share a single allowance. Cancelled requests hold
-their slot until the handler returns. Each result wakes the listener through `std.sys.Waker`. Built-in
-SQLite reads and backup work still run on the registry owner.
+their slot until the handler returns. Each result wakes the listener through `std.sys.Waker`. Four readers and one backup worker each own a separate SQLite connection.
+Subscription refresh currently runs on the registry owner.
 
 For another role, create an `ftll.link.Host` with `Host.open(socket, limits)`.
 Call `host.wait(socket, identity, welcome, deadline)` with a first-byte peek
@@ -94,3 +94,9 @@ ticket. No file path is sent to the satellite. Subscribe to `config.applied`
 for configuration notices and `machine.ready` to send a full snapshot after
 registration. Multiple subjects can register `machine.ready`. Both hooks
 return an empty string.
+
+The built-in `hub.context` uplink returns project context from the current
+thread holder. A host composing captain context may register this tag and
+call `ftll.construct.hub_context(db, dir, machine, thread, now)?` for the
+project block. Check the requesting machine against the current thread
+holder before adding any private captain material.

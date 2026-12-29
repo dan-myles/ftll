@@ -4,11 +4,6 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 
 L1 owns network, relay, reach, wake, push and remaining listener work.
 
-Worker dependency on ftll.store: declare the stateless Sqlite extern service
-shareable. SQLite is already compiled with SQLITE_THREADSAFE=1. Blood rejects
-opening even a new connection on a worker while that service is unshareable.
-The registry connection must remain on its owner.
-
 | Reference | Blood files | Coverage |
 | --- | --- | --- |
 | `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. Accurate revoke counts and iroh remain. |
@@ -36,7 +31,7 @@ The registry connection must remain on its owner.
 | `hub/board/view.rs` | [board_view.blood](board_view.blood), [subscriptions.blood](subscriptions.blood) | Task and post subscriptions, counts, label facets, paging, detail and dependencies. Query optimization remains. |
 | `hub/bootstrap.rs` |  | Missing |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
-| `hub/context.rs` |  | Missing |
+| `hub/context.rs` | [hub_context.blood](hub_context.blood) | Authenticated project context, role, fleet hints, board, memory, artifacts and worker summaries. Captain merge requires host integration. |
 | `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | Configuration, coverage, list command, history and steps. Execution and mutations remain. |
 | `hub/dream/drift.rs` |  | Missing |
 | `hub/dream/queue.rs` |  | Missing |
@@ -74,7 +69,7 @@ The registry connection must remain on its owner.
 | `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. [file_lanes.blood](file_lanes.blood) handles blob uploads, downloads and admin backup downloads. Terminal and screen relays in [relay_lanes.blood](relay_lanes.blood). |
 | `server/files.rs` | [streams.blood](streams.blood) | Search by thread or checkout, cancellation and lost batches. |
 | `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh. Subject contributions remain. |
-| `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Readiness-driven [connection host](../link/host.blood) and concurrent extension handlers. Heavy built-in reads still run on the owner. |
+| `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Readiness-driven [connection host](../link/host.blood) and concurrent extension handlers. [Worker connections](read_workers.blood) handle search, usage, project and machine lists, settings reads, context, dream history and memory reads. A separate worker serializes backups. Subscriptions still run on the owner. |
 | `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | [forward.blood](forward.blood) forwards core and file commands by thread, project and home. Includes online replies and offline delivery. Multi-machine reorder, thread moves, repo integration and mirror waits remain. |
 | `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription, outbox delivery and generation-bound [live worker calls](live.blood). [Authenticated uplinks](uplinks.blood), machine.ready, config.applied and authorized config.blob lanes. Build offers, remaining notices and relays remain. |
 | `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |

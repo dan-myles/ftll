@@ -1,0 +1,154 @@
+namespace ftll.construct
+
+priv const ISSUE_LINE: str = "Issues: when something outside your task gets in your way (a failing tool, a missing permission, a stale shim, a flaky command, an FTLL bug), report it once with ftll_issue, with the workaround if you found one, then carry on with your task."
+priv const CHARTER: str = "Delegation charter: 1. Put each piece of work on the Board first (project_board create_task), small enough for one worker. 2. Launch one worker per task with ftll_thread launch, worktree: true, its brief naming the task (#seq); it claims the task and completes it with its branch and head. 3. Review with a worker launched with purpose: review, then land or reopen the task. Never edit files yourself.\n"
+
+priv fn fleet_line(db: ftll.store.Db, machine: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let values = settings(db)?
+    let builds: Vec<str> = []
+    let devices: Vec<str> = []
+    for other in machines(db)? {
+        if other.id.value == machine || other.status != .Online { continue }
+        let roles = ftll.protocol.fleet.roles(values, other.id)
+        if roles.build { builds.push(other.name.clone()) }
+        if roles.devices { devices.push(other.name.clone()) }
+    }
+    let parts: Vec<str> = []
+    if !builds.is_empty() { parts.push("builds and test suites with ftll_build (on ${std.text.join(builds, ", ")})") }
+    if !devices.is_empty() { parts.push("simulators and emulators with ftll_device (on ${std.text.join(devices, ", ")})") }
+    if parts.is_empty() { return ISSUE_LINE }
+    "Fleet: run ${std.text.join(parts, ", and ")} instead of in your own shell, so this machine keeps its compute for agents. Quick checks stay local: formatting, lint, type checks, one focused test.\n$ISSUE_LINE"
+}
+
+priv fn memory_preview(db: ftll.store.Db, project: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let out = ""
+    for path in [ftll.protocol.hub.memory.RULES, ftll.protocol.hub.memory.NOTES] {
+        let (revision, raw) = read_memory(db, project, path, .None)?
+        let text = raw.trim()
+        if text.is_empty() { continue }
+        let name = if path == ftll.protocol.hub.memory.RULES { "Rules" } else { "Notes" }
+        let preview = board_cut(text, 900)
+        out.push("$name ($path, revision $revision):\n$preview\n")
+        if preview != text { out.push("… cut: project_memory read path=$path for the rest.\n") }
+    }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let filter = "FROM memory_habits WHERE project=?1 AND state IN ('kept','probation')"
+    let n = db.integer("SELECT count(*) $filter", args)?
+    if n > 0 {
+        out.push("Habits (proposed, not yet rules):\n")
+        for row in db.query("SELECT text,state $filter ORDER BY id LIMIT 5", args)? {
+            let word = if row[1].text()? == "kept" { "kept" } else { "on probation" }
+            out.push("- ${row[0].text()?.trim()} ($word)\n")
+        }
+        if n > 5 { out.push("- and ${n - 5} more: project_memory list.\n") }
+    }
+    if out.is_empty() { return "Memory: empty so far. Keep what the project should remember with project_memory.\n" }
+    out
+}
+
+priv fn board_preview(db: ftll.store.Db, project: str, thread: str, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let counts: Map<str, i64> = Map.new()
+    for row in db.query("SELECT status,count(*) FROM board_tasks WHERE project=?1 GROUP BY status", [.Text(project.clone())])? {
+        counts.insert(row[0].text()?, row[1].integer()?)
+    }
+    if counts.len() == 0 { return "Board: no tasks yet; add them with project_board (create_task).\n" }
+    let out = "Board: ${counts.lookup("todo") ?? 0} to do, ${counts.lookup("in_progress") ?? 0} in progress, ${counts.lookup("in_review") ?? 0} in review, ${counts.lookup("done") ?? 0} done."
+    for row in db.query("SELECT seq,title,lease_until FROM board_tasks WHERE project=?1 AND lease_thread=?2 ORDER BY seq LIMIT 5", [.Text(project.clone()), .Text(thread.clone())])? {
+        let left = std.num.max(0, row[2].integer()? - now) / 60000
+        out.push(" You hold #${row[0].integer()?} \"${row[1].text()?}\" ($left min left on its lease).")
+    }
+    out.push(" Read it with project_board (list_tasks).\n")
+    out
+}
+
+priv fn artifact_preview(db: ftll.store.Db, project: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let count = db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND archived=0", args)?
+    if count == 0 { return "Artifacts: none yet.\n" }
+    let pins: Vec<str> = []
+    for row in db.query("SELECT slug,title FROM artifacts WHERE project=?1 AND archived=0 AND pinned=1 ORDER BY updated DESC,slug LIMIT 5", args)? {
+        pins.push("`${row[0].text()?}` (${row[1].text()?})")
+    }
+    let out = "Artifacts: $count (project_artifact list)."
+    if !pins.is_empty() { out.push(" Pinned: ${std.text.join(pins, ", ")}.") }
+    out.push("\n")
+    out
+}
+
+priv fn context_tail(config: ftll.protocol.hub.project.Settings) -> str {
+    let tail = ""
+    if config.worker_models is .Some(models) && !models.is_empty() { tail.push("Preferred worker models: ${std.text.join(models, ", ")}\n") }
+    if config.worker_model(.Implementation) is .Some(model) { tail.push("Workers launched for implementation run on $model unless you name a model.\n") }
+    if config.worker_model(.Review) is .Some(model) { tail.push("Workers launched for review run on $model unless you name a model.\n") }
+    tail
+}
+
+priv fn with_workers(head: str, config: ftll.protocol.hub.project.Settings, workers: Vec<ftll.protocol.hub.project.Worker>, thread: str) -> str {
+    let lines: Vec<str> = []
+    let count: u64 = 0
+    for worker in workers {
+        if worker.thread.value == thread { continue }
+        count += 1
+        if count <= 20 {
+            let where_ = if worker.machine is .Some(m) { " on ${m.value}" } else { "" }
+            lines.push("- ${worker.thread.value} \"${worker.title}\"$where_: ${status_word(worker.status)}\n")
+        }
+    }
+    let tail = context_tail(config)
+    let cap = ftll.protocol.hub.project.CONTEXT_CAP
+    loop {
+        let text = head.clone()
+        if count == 0 { text.push("Workers: none yet.\n") }
+        else {
+            text.push("Workers ($count):\n")
+            for line in lines { text.push(line) }
+            if count > lines.len() { text.push("- and ${count - lines.len()} more: call ftll_thread (list).\n") }
+        }
+        text.push(tail)
+        if text.len() <= cap || board_cut(text, cap) == text { return text }
+        if lines.is_empty() { return "${board_cut(text, cap - 1)}…" }
+        let _ = lines.pop() ?? ""
+        if lines.is_empty() { tail = "" }
+    }
+}
+
+pub fn hub_context(db: ftll.store.Db, dir: str, machine: str, thread: str, now: i64) -> ftll.protocol.hub.project.Context needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let context = ftll.protocol.hub.project.Context { role: .Member, text: fleet_line(db, machine)? }
+    let .Some(target) = holder(db, dir, thread)? else { return context }
+    if target.machine != machine { return context }
+    let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+    defer ftll.store.close(move mirror)
+    let .Some(project) = mirror.optional("SELECT project FROM threads WHERE id=?1", [.Text(thread.clone())])? else { return context }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(thread.clone())]
+    let dream = db.integer("SELECT count(*) FROM dream_runs WHERE project=?1 AND thread=?2", args)? != 0
+    if dream && db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief'", [])? > 0 && db.integer("SELECT count(*) FROM chief WHERE id=1 AND project=?1", [.Text(project.clone())])? != 0 {
+        context.role = .Dream
+        context.text.push("\n${ftll.protocol.hub.dream.DREAM_LINE}")
+        return context
+    }
+    let rows = db.query("SELECT pm,settings FROM hubs WHERE project=?1 AND enabled=1", [.Text(project.clone())])?
+    if rows.is_empty() { return context }
+    let pm = hub_text(rows[0][0]) ?? "not started yet"
+    let config = std.json.decode<ftll.protocol.hub.project.Settings>(rows[0][1].text()?) catch { _ => fail .Invalid }
+    let goal = (config.goal.clone() ?? "").trim()
+    let head = "FTLL project hub for \"${project_name(db, dir, project)?}\", current as of this turn.\n"
+    head.push(if goal.is_empty() { "Goal: none set yet.\n" } else { "Goal: $goal\n" })
+    let tools = db.integer("SELECT count(*) FROM sqlite_master WHERE name='tool_children'", [])? > 0
+    if db.integer("SELECT count(*) FROM hub_sessions WHERE project=?1 AND thread=?2", args)? > 0 {
+        context.role = .Pm
+        head.push("${ftll.protocol.hub.project.PLANNER_LINE}\nYou plan and delegate: launch workers with ftll_thread (launch), follow them with wait and read. Each worker that finishes wakes you with a batch naming it.\n$CHARTER")
+    } else if dream {
+        context.role = .Dream
+        head.push("${ftll.protocol.hub.dream.DREAM_LINE}\nYou consolidate this swarm's memory, as your brief says: read with dream_inputs, write facts and topics with project_memory, end with dream_finish.\n")
+    } else if tools && db.integer("SELECT count(*) FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent WHERE s.project=?1 AND c.thread=?2", args)? > 0 {
+        context.role = .Worker
+        head.push("Role: worker, launched by this project's orchestrator ($pm). Do the task in your brief; your last message is your report.\n")
+    } else { head.push("Role: a thread in this project. Its orchestrator is thread $pm.\n") }
+    head.push(memory_preview(db, project)?)
+    head.push(board_preview(db, project, thread, now)?)
+    head.push(artifact_preview(db, project)?)
+    let workers = project_workers(db, dir, project, 200)?
+    context.text.push("\n")
+    context.text.push(with_workers(head, config, workers, thread))
+    context
+}

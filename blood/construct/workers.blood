@@ -22,6 +22,7 @@ priv struct Task {
     stamp: u64
     subject: str
     work: Work
+    worker: Worker = .Subject
     notice: bool = false
     blob: Option<ftll.protocol.BlobId> = .None
 }
@@ -32,6 +33,7 @@ priv struct Done {
     stamp: u64
     frame: ftll.link.Frame
     notice: bool
+    refresh: bool = true
     blob: Option<ftll.protocol.BlobId>
 }
 
@@ -58,13 +60,14 @@ priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, byte
     session.caller.allow(request)?
     let tag = field(request, "command")?
     let sensitive = live_only(envelope, tag)?
-    let .Some(subject) = listener.subjects.owner(tag) else {
+    let worker = worker_for(tag)
+    let .Some(subject) = (if worker == .Subject { listener.subjects.owner(tag) } else { Option.Some("") }) else {
         if sensitive { fail unsupported() }
         return .None
     }
     let device: Option<str> = match session.caller { .Owner => .None, .Device { id: name, .. } => .Some(name.clone()) }
     let work = Work.Command { request: field(envelope, "id")?, device, json: request.encode() }
-    .Some(Task { slot: session.slot, id, stamp, subject, work })
+    .Some(Task { slot: session.slot, id, stamp, subject, work, worker })
 }
 
 priv fn disconnect_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64) {
@@ -98,7 +101,7 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
     let waiting: Vec<Waiting> = []
     defer Vec.drain_with(move waiting) { move waiter => reject_waiter(move waiter) }
@@ -157,7 +160,13 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
                     }
                     if task.is_some() {
                         let .Some(job) = move task else { continue }
-                        if submit(jobs, mut charges, account_of(session), move job) {
+                        let account = account_of(session)
+                        let submitted = match job.worker {
+                            .Read => submit(reads, mut charges, move account, move job)
+                            .Backup => submit(backups, mut charges, move account, move job)
+                            .Subject => submit(jobs, mut charges, move account, move job)
+                        }
+                        if submitted {
                             pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
                         } else {
                             send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
@@ -191,8 +200,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             let .Ok(done) = results.try_recv() else { break }
             defer erase_input(.Frame(move done.frame))
             let _ = charges.remove(done.stamp)
-            state.fleet = .None
-            state.revision += 1
+            if done.refresh { state.fleet = .None; state.revision += 1 }
             if done.notice { continue }
             let key = (done.slot, done.id)
             let .Some((serial, expires)) = pending.lookup(key) else { continue }
@@ -254,13 +262,24 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
     defer ftll.link.HostBridge.release(move bridge)
     let jobs = std.sync.Channel.new<Task>(1024)
     defer std.sync.Channel.close_drain(move jobs) { move task => erase_task(move task) }
+    let reads = std.sync.Channel.new<Task>(128)
+    defer std.sync.Channel.close_drain(move reads) { move task => erase_task(move task) }
+    let backups = std.sync.Channel.new<Task>(32)
+    defer std.sync.Channel.close_drain(move backups) { move task => erase_task(move task) }
     let results = std.sync.Channel.new<Done>(1024)
     defer std.sync.Channel.close_drain(move results) { move done => erase_input(.Frame(move done.frame)) }
     let live = Live { calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
     defer shutdown_live(move live)
     let stop = std.sync.WaitFlag.new()
     defer std.sync.WaitFlag.close(move stop)
+    let dir = listener.dir.clone()
     scope {
+        let archive = fork { read_loop(dir, true, backups, results, wake) }
+        defer std.tasks.Task.cancel(move archive)
+        let readers = fork {
+            std.tasks.for_n_bounded(4, 4) { _ => read_loop(dir, false, reads, results, wake) }
+        }
+        defer std.tasks.Task.cancel(move readers)
         let network = fork { run_network(listener, welcome, bridge, stop) }
         defer std.tasks.Task.cancel(move network)
         let task = fork {
@@ -271,6 +290,8 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
             stop.notify_all()
             bridge.stop()
             live.calls.close()
+            reads.close()
+            backups.close()
             jobs.close()
             results.close()
             loop {
@@ -279,6 +300,6 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
             }
         }
         let current = listener.clone()
-        drive(live, mut host, mut socket, bridge, welcome, mut current, db, jobs, results)?
+        drive(live, mut host, mut socket, bridge, welcome, mut current, db, jobs, reads, backups, results)?
     }
 }

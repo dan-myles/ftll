@@ -11,6 +11,11 @@ priv fn incoming(subjects: Subjects, session: Session, feed: Feed, id: u64, stam
     let tag = field(raw, "uplink")?
     if tag == "config.applied" { fail bad_request() }
     if tag == "machine.register" { fail Rejected { code: "conflict", message: "this link is already registered" } }
+    if tag == "hub.context" && uplink_owner(subjects, tag).is_none() {
+        let task = uplink_task(session, feed, "", tag, raw.encode(), id, stamp, false)
+        task.worker = .Read
+        return .Some(move task)
+    }
     let .Some(name) = uplink_owner(subjects, tag) else { return .None }
     let task = uplink_task(session, feed, move name, tag, raw.encode(), id, stamp, false)
     if tag == "config.blob" {
