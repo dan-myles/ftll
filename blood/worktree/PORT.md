@@ -1,0 +1,37 @@
+# Git services
+
+Run on blocking workers with a trusted repository directory. A path comparison before launching Git cannot pin its working directory. Do not accept arbitrary client working directories. Satellite core: own workspace locks, resolve projects, persist approvals and call authorize before combined actions.
+
+| Rust satellite source | Blood and remaining work |
+| --- | --- |
+| git/mod.rs | run.blood and status.blood expose repository operations. Satellite core: dispatch and subscriptions. |
+| git/run.rs | run.blood launches Git with bounded output and deadlines. Missing descriptor-pinned cwd. |
+| git/ops.rs | status.blood, refs.blood, history.blood and changes.blood provide status, refs, commits, branch creation and switching, worktrees and tree diffs. Missing full comparison selection and blob fallback. |
+| git/parse.rs | status.blood, refs.blood, diff.blood and history.blood parse Git output. |
+| git/checkpoint.rs | changes.blood captures a private index and history.blood pins a tree. Satellite core: checkpoints by event and run. |
+| git/selection.rs | selection.blood and changes.blood check literal paths and construct selected trees. Satellite core: validate selections against a current plan. |
+| git/restore.rs | changes.blood restores tracked paths. Missing staging, untracked removal, atomic exchange and undo. Satellite core: journal and recovery. |
+| git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
+| git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
+| git/workspace.rs | run.blood checks canonical paths and common repositories. Missing managed creation and removal. |
+| git/group.rs | Missing grouped checkpoint identity and multi-repository worktrees. Satellite core: ordered locks and ownership. |
+| git/cleanup.rs | Missing archive eligibility checks. Satellite core: scheduling and archive metadata. |
+| git/retire.rs | Missing atomic retirement and administrative cleanup. |
+| git/watch.rs | Missing status watcher. Satellite core: subscription fanout and lifecycle. |
+| git/create.rs | Missing first-publication preflight. |
+| git/preview.rs | Missing outgoing range preview. |
+| git/publish.rs | Missing push bundle preparation and tracking ref updates. Satellite core: Construct transfer. |
+| git/pull.rs | Missing pull and initialization flow. |
+| git/upstream.rs | Missing upstream resolution. Satellite core: Construct routing. |
+| git/forge.rs | Missing forge commands and response parsing. |
+| git/gitlab.rs | Missing pinned GitLab project API. |
+| git/issues.rs | Missing issue commands. Satellite core: thread links. |
+| git/pr.rs | Missing pull request conversion. Satellite core: linking, watch and state. |
+| git/review.rs | Missing review parsing. Satellite core: guide orchestration. |
+| git/review/details.rs | Missing optional page details. |
+| git/review/source.rs | Missing GitHub record conversion. |
+| git/review/guide.rs | Satellite core: backend guide generation. Missing prompt formatting. |
+| git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. Missing candidate preparation. |
+| git/autopilot/checks.rs | Missing trusted isolated checks. |
+| git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. |
+| repos.rs | Missing repository heads and bundle exchange. Satellite core: blob ownership, locks, registration and migration. |
