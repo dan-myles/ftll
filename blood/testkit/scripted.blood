@@ -1,6 +1,9 @@
 namespace ftll.testkit
 
 pub struct Script {
+    priv generating: Option<Gate> = .None,
+    priv writing: Option<Gate> = .None,
+    priv scanning: Option<Gate> = .None,
     pub tools: Option<Tools> = .None,
     pub abilities: bool = true,
     pub delay_ms: i64 = 0,
@@ -162,14 +165,19 @@ priv fn Script.session(mut s: Script) -> ftll.backend.SessionId {
     id
 }
 
-priv fn release(move handle: std.sync.Shared<std.sync.Mutex<Script>>) {
-    std.sync.Shared.release_mutex(move handle)
+pub fn release_script(move handle: std.sync.Shared<std.sync.Mutex<Script>>) {
+    std.sync.Shared.release_mutex_with(move handle) { move s =>
+        let Script { generating, writing, scanning, .. } = move s
+        close_gate(move generating)
+        close_gate(move writing)
+        close_gate(move scanning)
+    }
 }
 
 pub layer Scripted(move handle: std.sync.Shared<std.sync.Mutex<Script>>): ftll.backend.Backend
-    needs { ftll.backend.EventSink, ToolIO } {
+    needs { ftll.backend.EventSink, ToolIO, std.tasks.Tasks } {
     let state: std.sync.Shared<std.sync.Mutex<Script>> = move handle
-    defer release(move state)
+    defer release_script(move state)
     fn id() -> str { "scripted" }
     fn version() -> str { "scripted 1" }
     fn capabilities() -> ftll.backend.Capabilities {
@@ -297,16 +305,18 @@ pub layer Scripted(move handle: std.sync.Shared<std.sync.Mutex<Script>>): ftll.b
         ftll.backend.Forked { session: ftll.backend.SessionId { value: "${session.value}-fork$n" }, messages: copies }
     }
     fn set_title(session: ftll.backend.SessionId, title: str) fails { ftll.backend.BackendError } {
+        rendezvous(state, .WriteTitle)?
+        pause(std.sync.Shared.with_mutex(state) { mut s => s.title_delay })
         let failed = std.sync.Shared.with_mutex(state) { mut s =>
             s.titles.insert(session.value.clone(), title.clone())
             if s.title_failures == 0 { return false }
             s.title_failures -= 1
             true
         }
-        pause(std.sync.Shared.with_mutex(state) { mut s => s.title_delay })
         if failed { fail .Other("the scripted title write failed") }
     }
     fn generate_title(_session: ftll.backend.SessionId) -> str fails { ftll.backend.BackendError } {
+        rendezvous(state, .GenerateTitle)?
         let error = std.sync.Shared.with_mutex(state) { mut s => s.generation_error.clone() }
         if error is .Some(reason) { fail .Refused(reason) }
         "A generated title"
@@ -380,6 +390,7 @@ pub layer Scripted(move handle: std.sync.Shared<std.sync.Mutex<Script>>): ftll.b
         if !error.is_empty() { fail .Refused(error) }
     }
     fn credentials(op: ftll.backend.CredentialOp) -> ftll.backend.CredentialAnswer fails { ftll.backend.BackendError } {
+        if op is .Problems { .. } { rendezvous(state, .Problems)? }
         std.sync.Shared.with_mutex(state) { mut s => try credential(mut s, op) }?
     }
     fn providers() -> ftll.backend.Providers {
