@@ -1,0 +1,202 @@
+namespace ftll.ui
+
+fn git_machine(app: App) -> Option<ftll.protocol.MachineId> {
+    let i = app.side.list.index.lookup(app.thread)?
+    app.side.list.rows[i].data.machine.clone()
+}
+
+@derive(Copy)
+pub struct RepositoryCount {
+    files: u64 = 0
+    added: u64 = 0
+    removed: u64 = 0
+}
+
+pub struct RepositoryPage {
+    totals: Option<u64> = .None
+    trees: Option<u64> = .None
+    stale: bool = false
+    counts: Vec<RepositoryCount> = []
+    others: Vec<ftll.protocol.WorktreeInfo> = []
+}
+
+fn git_grouped(g: GitArea) -> bool {
+    g.workspace.checkout is .Some(w) && !w.repositories.is_empty()
+}
+
+fn repository_totals(mut app: App) {
+    if app.git.repositories.totals.is_some() { app.git.repositories.stale = true; return }
+    let thread = app.thread.clone()
+    let id = area_request(mut app, .Git, .Core(.GitDiff { thread, diff: .Uncommitted }))
+    app.git.repositories.totals = .Some(id)
+    app.git.repositories.stale = false
+}
+
+fn repositories_open(mut app: App) {
+    app.git.screen = .Repositories
+    app.git.repositories = RepositoryPage {}
+    app.git.created = .None
+    app.git.error = ""
+    app.git.result = ""
+    repository_totals(mut app)
+    if !git_grouped(app.git) {
+        let project = app.project_id.clone()
+        let thread = app.thread.clone()
+        let id = area_request(mut app, .Git, .Core(.GitWorktrees { project, thread: .Some(thread) }))
+        app.git.repositories.trees = .Some(id)
+        return
+    }
+    let machine = git_machine(app)
+    let seen: Set<str> = Set.new()
+    for row in app.side.list.rows {
+        if row.archived || row.deleted || row.data.machine != machine || row.data.project != app.project_id { continue }
+        let .Some(w) = row.data.workspace else { continue }
+        if !w.worktree || w.parked.is_some() || !w.repositories.is_empty() || seen.contains(w.path) { continue }
+        seen.insert(w.path.clone())
+        app.git.repositories.others.push(ftll.protocol.WorktreeInfo { path: w.path.clone(), main: false, ours: false })
+    }
+}
+
+fn repository_choose(mut app: App, path: str, mut cmds: ui.Cmds<Msg>) {
+    if app.git.screen != .Repositories { return }
+    let .Some(status) = app.git.workspace.status else { return }
+    if status.workspace == path || path.is_empty() || (app.git.workspace.checkout is .Some(w) && w.path == path) { return }
+    let machine = git_machine(app)
+    let grouped = git_grouped(app.git)
+    for tree in app.git.repositories.others {
+        if tree.path != path { continue }
+        for row in app.side.list.rows {
+            let thread = row.data
+            if row.archived || row.deleted || thread.id == app.thread || thread.project != app.project_id || thread.machine != machine { continue }
+            if thread.workspace is .Some(w) {
+                if w.parked.is_some() || !w.repositories.is_empty() || w.path != path || (grouped && !w.worktree) { continue }
+            } else if !tree.main || grouped { continue }
+            cmds.send(.WatchThread(thread.id.clone()))
+            return
+        }
+        if grouped { app.git.error = "This worktree no longer has an active thread."; return }
+        let workspace: ftll.protocol.WorkspaceChoice = if tree.main { .Local } else { .Worktree { path: path.clone() } }
+        let project = app.project_id.clone()
+        let command: ftll.protocol.Command = if machine is .Some(id) {
+            .Placement(.ThreadCreate { project, workspace, on_: .Machine { machine: id.clone() } })
+        } else { .Core(.ThreadCreate { project, workspace }) }
+        app.git.replacement = .None
+        let name = side_machine_name(app, machine)
+        git_propose(mut app.git, "New thread", "Start a thread in $path on $name.", move command)
+        return
+    }
+}
+
+fn repository_counts(mut g: GitArea, files: [ftll.protocol.DiffFile]) {
+    let counts: Vec<RepositoryCount> = []
+    let prefixes: Vec<str> = []
+    if g.workspace.checkout is .Some(w) {
+        for repo in w.repositories { prefixes.push("${repo.folder}/") }
+    }
+    if prefixes.is_empty() { prefixes.push("") }
+    for prefix in prefixes {
+        let count = RepositoryCount {}
+        for file in files {
+            if !file.path.starts_with(prefix) { continue }
+            count.files += 1
+            count.added += file.additions.to_u64()
+            count.removed += file.deletions.to_u64()
+        }
+        counts.push(move count)
+    }
+    g.repositories.counts = move counts
+}
+
+priv fn repository_tree(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, path: str, branch: str, current: bool) {
+    ftll.design.rule(mut v, t, "line-$key")
+    v.row(key, ui.Box { min_h: 67.0, gap: 12.0, align: .Center }) { mut v =>
+        v.col("checkout", ui.Box { gap: 4.0 }) { mut v =>
+            ftll.design.label(mut v, t, "branch", branch, ftll.design.TEXT_UI_STRONG, t.ink)
+            git_copy(mut v, t, "path", path)
+        }
+        if current { ftll.design.label(mut v, t, "here", "Current", ftll.design.TEXT_CODE, t.ink3) }
+        else { ftll.design.button(mut v, t, "open", "Open", .Git(.Checkout(path.clone()))) }
+    }
+}
+
+priv fn repository_row(app: App, mut v: ui.View<Msg>, i: u64, project: ftll.protocol.ProjectId, folder: str, compact: bool) {
+    let t = app.theme
+    let page = app.git.repositories
+    let name = if app.side.list.project_index.lookup(project) is .Some(p) { app.side.list.projects[p].name.clone() }
+        else if project == app.project_id { app.project.clone() } else { project.value.clone() }
+    let branch = "…"
+    if app.git.workspace.status is .Some(s) {
+        if folder.is_empty() && s.repo { branch = s.branch.clone() ?? s.head.clone() ?? "…" }
+        for c in s.checkouts { if c.folder == folder && c.repo { branch = c.branch.clone() ?? c.head.clone() ?? "…" } }
+    }
+    let machine = side_machine_name(app, git_machine(app))
+    ftll.design.rule(mut v, t, "line-$i")
+    v.row("repo-$i", ui.Box { min_h: 59.0, align: .Center, gap: 15.0 }) { mut v =>
+        v.col("project", ui.Box { gap: 4.0 }) { mut v =>
+            ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_UI_STRONG, t.ink)
+            if compact { git_copy(mut v, t, "detail", "$branch · $machine") }
+        }
+        if !compact {
+            v.col("branch", ui.Box { w: .Fixed(210.0) }) { mut v => ftll.design.label(mut v, t, "ref", branch, ftll.design.TEXT_CODE, t.ink) }
+        }
+        v.row("changes", ui.Box { w: .Fixed(if compact { 106.0 } else { 132.0 }), gap: 8.0 }) { mut v =>
+            if i >= page.counts.len() { git_copy(mut v, t, "missing", if page.totals.is_some() { "…" } else { "Not available" }) }
+            else {
+                let count = page.counts[i]
+                if count.files == 0 { git_copy(mut v, t, "clean", "Clean") }
+                else if count.added == 0 && count.removed == 0 { git_copy(mut v, t, "files", "${count.files} changed") }
+                else {
+                    ftll.design.label(mut v, t, "add", "+${count.added}", ftll.design.TEXT_UI, t.ok)
+                    ftll.design.label(mut v, t, "del", "−${count.removed}", ftll.design.TEXT_UI, t.failure)
+                }
+            }
+        }
+        if !compact { v.col("host", ui.Box { w: .Fixed(115.0) }) { mut v => git_copy(mut v, t, "machine", machine) } }
+    }
+}
+
+fn repositories_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let g = app.git
+    if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
+    bar(app, mut v)
+    let compact = v.width() < 690.0
+    v.scroll("repositories", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 50.0) }) { mut v =>
+        v.col("body", ui.Box { max_w: 836.0 }) { mut v =>
+            v.row("heading", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                v.col("title", ui.Box { gap: 8.0 }) { mut v =>
+                    ftll.design.label(mut v, t, "name", "Repositories", ftll.design.BRAND_PAGE_TITLE, t.ink)
+                    git_copy(mut v, t, "about", "Checkouts used by this thread")
+                }
+                if !compact { ftll.design.button(mut v, t, "add", "Add repository", .Git(.AddRepository)) }
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(.Page))
+            }
+            if compact { ftll.design.button(mut v, t, "add", "Add repository", .Git(.AddRepository)) }
+            v.spacer("space", .Hug, .Fixed(24.0))
+            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
+            if g.pending.is_some() { git_copy(mut v, t, "pending", "Waiting for the machine…") }
+            if g.created is .Some(id) { ftll.design.button(mut v, t, "created", "Open new thread", .WatchThread(id.clone())) }
+            if !compact {
+                v.row("labels", ui.Box { h: .Fixed(42.0), align: .Center, gap: 15.0 }) { mut v =>
+                    v.col("name", ui.Box {}) { mut v => git_copy(mut v, t, "label", "Repository") }
+                    v.col("ref", ui.Box { w: .Fixed(210.0) }) { mut v => git_copy(mut v, t, "label", "Branch") }
+                    v.col("diff", ui.Box { w: .Fixed(132.0) }) { mut v => git_copy(mut v, t, "label", "Changes") }
+                    v.col("host", ui.Box { w: .Fixed(115.0) }) { mut v => git_copy(mut v, t, "label", "Machine") }
+                }
+            }
+            if g.workspace.checkout is .Some(w) && !w.repositories.is_empty() {
+                for i in 0..w.repositories.len() { repository_row(app, mut v, i, w.repositories[i].project, w.repositories[i].folder, compact) }
+            } else { repository_row(app, mut v, 0, app.project_id, "", compact) }
+            v.spacer("before", .Hug, .Fixed(24.0))
+            ftll.design.label(mut v, t, "trees", "Worktrees", ftll.design.TEXT_READ_STRONG, t.ink)
+            v.spacer("after", .Hug, .Fixed(12.0))
+            if g.workspace.status is .Some(s) {
+                if s.checkouts.is_empty() { repository_tree(mut v, t, "current", s.workspace, s.branch.clone() ?? s.head.clone() ?? "…", true) }
+                for c in s.checkouts { repository_tree(mut v, t, c.folder, "${s.workspace}/${c.folder}", c.branch.clone() ?? c.head.clone() ?? "…", true) }
+                for tree in g.repositories.others {
+                    if tree.path != s.workspace { repository_tree(mut v, t, tree.path, tree.path, tree.branch.clone() ?? tree.head.clone() ?? tree.path.clone(), false) }
+                }
+            } else { git_copy(mut v, t, "missing", "Waiting for checkout status…") }
+        }
+    }
+}

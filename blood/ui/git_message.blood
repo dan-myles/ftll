@@ -70,3 +70,62 @@ priv fn git_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, f: GitForm, field:
         }
     }
 }
+
+// Each field can still be regenerated until the author edits it.
+pub struct GitDraft {
+    request: Option<u64> = .None
+    problem: str = ""
+    subject: str = ""
+    body: str = ""
+    title: str = ""
+    description: str = ""
+}
+
+priv fn git_fill(mut last: str, current: str, suggestion: str) -> bool {
+    if suggestion.is_empty() || current != last { return false }
+    last = suggestion.clone()
+    true
+}
+
+fn git_generated(mut f: GitForm, message: ftll.protocol.GitMessage) {
+    f.generated.request = .None
+    if message.commit is .Some(c) {
+        let current = commit_message(f.message.doc.to_str())
+        let subject = git_fill(mut f.generated.subject, current.subject, c.subject)
+        let body = git_fill(mut f.generated.body, current.body, c.body)
+        if subject || body {
+            let title = if subject { c.subject.clone() } else { current.subject.clone() }
+            let detail = if body { c.body.clone() } else { current.body.clone() }
+            f.message = git_document(if detail.is_empty() { move title } else { "$title\n\n$detail" })
+        }
+    }
+    if message.pr is .Some(p) {
+        if git_fill(mut f.generated.title, f.title, p.title) { f.title = p.title.clone() }
+        if git_fill(mut f.generated.description, f.description.doc.to_str(), p.body) { f.description = git_document(p.body.clone()) }
+    }
+}
+
+fn git_draft_problem(mut app: App, reason: str) {
+    app.git.form.generated.request = .None
+    app.git.form.generated.problem = if reason.contains("ModelNotFoundError") || reason.contains("HTTP 404") {
+        let model = git_text_model(app, git_model_level(app))
+        let name = if model.is_empty() { "This model" } else { move model }
+        "$name can’t write drafts. Pick a text model, or finish this one by hand."
+    } else { reason.clone() }
+}
+
+fn git_model_level(app: App) -> ftll.protocol.settings.Level {
+    if git_machine(app) is .Some(id) { return .Machine { machine: move id } }
+    .Global
+}
+
+fn git_text_model(app: App, level: ftll.protocol.settings.Level) -> str {
+    let values = app.preferences.synced
+    let value = values.get("models.text", level) ?? values.get("models.text", .Global) ?? .Null
+    value.as_str() ?? ""
+}
+
+fn git_recoverable(app: App) -> bool {
+    app.nav.sheet is .Some(s) && s.area == .Git && (s.path == "commit" || s.path == "pr") &&
+        !app.git.form.generated.problem.is_empty() && app.git.thread == app.thread.value
+}

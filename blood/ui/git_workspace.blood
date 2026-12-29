@@ -61,6 +61,7 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     git_option(mut v, t, "linked", "Pull request", if w.linked is .Some(pr) { "#${pr.number}" } else { "Link or create" }, .Show(.Linked))
     git_option(mut v, t, "branches", "Branches", w.current, .Show(.Branches))
     git_option(mut v, t, "trees", "Worktrees", "", .Show(.Worktrees))
+    git_option(mut v, t, "repositories", "Repositories", "", .Command(7))
     if app.side.list.project_index.lookup(app.project_id) is .Some(i) {
         ftll.design.button(mut v, t, "group", "Choose workspace…", .Side(.Show(.Workspace(i))), ftll.design.Button { tone: .Quiet })
     }

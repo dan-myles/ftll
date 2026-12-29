@@ -137,6 +137,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
     }
     if p.page == .Providers {
         ftll.design.paragraph(mut v, t, "about", "Configure OpenCode on each machine.", t.ink2)
+        if git_recoverable(app) { ftll.design.button(mut v, t, "draft", "Back to draft", .Git(.BackToDraft)) }
         providers_view(p, t, mut v)
         return
     }

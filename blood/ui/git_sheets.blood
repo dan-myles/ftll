@@ -170,6 +170,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         "comments" => 400.0
         _ => 356.0 + git_editor_height(g.form, .Commit)
     }
+    if git_recoverable(app) { height += 48.0 }
     let combined = path == "pr" && g.form.action.commits() && g.proposal.is_none()
     if g.proposal.is_some() { height = if path == "remove" { 340.0 } else { 440.0 } }
     v.col("git-sheet", ui.Box { h: .Fixed(std.num.min(v.height(), height)), pad: ui.Insets.xy(28.0, if combined { 22.0 } else { 28.0 }), gap: if combined { ftll.design.SPACE_X3 } else { ftll.design.SPACE_X4 } }) { mut v =>
@@ -202,9 +203,15 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if git_recoverable(app) {
+            v.row("recovery", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                ftll.design.paragraph(mut v, t, "problem", g.form.generated.problem, t.ink)
+                ftll.design.button(mut v, t, "model", "Text model", .Git(.TextModel))
+            }
+        }
         ftll.design.rule(mut v, t, "divider")
         v.row("buttons", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            if path == "pr" { git_button(mut v, t, "write", if g.form.title.is_empty() { "Write message" } else { "Write again" }, .Edit(.Generate)) }
+            if path == "pr" { git_button(mut v, t, "write", if g.form.title.is_empty() && !git_recoverable(app) { "Write message" } else { "Write again" }, .Edit(.Generate)) }
             if path == "hooks" { git_button(mut v, t, "skip", "Push without hooks", .Edit(.Review(.Some(.Skip)))) }
             v.spacer("gap", .Fill, .Hug)
             if path == "dirty" && g.error.is_empty() && !g.reader.files.is_empty() {

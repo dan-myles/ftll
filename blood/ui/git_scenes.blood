@@ -94,8 +94,9 @@ priv fn git_action_scene(mut app: App, name: str) {
         "git-draft-unavailable" => {
             app.git.form.action = .CommitPushPr
             app.git.form.message = git_document("Deliver answers through the outbox")
+            app.git.form.base = "main"
             git_present(mut app, "pr")
-            app.git.error = "No text model is available."
+            git_draft_problem(mut app, "opencode/big-pickle can’t write drafts. Pick a text model, or finish this one by hand.")
         }
         "git-plan" => {
             app.git.screen = .Plan
@@ -216,7 +217,7 @@ priv fn workspace_sample(name: str, dark: bool) -> Option<App> {
     let checkout = ftll.protocol.Workspace { path: status.workspace.clone(), worktree: grouped }
     if grouped {
         checkout.repositories = [ftll.protocol.Repository { project: app.project_id.clone(), folder: "crates/ftll" },
-            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p-site" }, folder: "apps/website" }]
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p-website" }, folder: "apps/website" }]
         status.checkouts = [ftll.protocol.CheckoutStatus { folder: "crates/ftll", branch: .Some("ftll/diff-view"), repo: true, changed: 1 },
             ftll.protocol.CheckoutStatus { folder: "apps/website", branch: .Some("main"), repo: true, changed: 0 }]
         app.nav.panel = .None

@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct GitForm {
     action: ftll.protocol.GitAction = .Commit
+    generated: GitDraft = GitDraft {}
     details: bool = false
     loading_files: bool = false
     message: PromptEditor = PromptEditor {}
@@ -220,7 +221,11 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         }
         .Details => app.git.form.details = !app.git.form.details
         .PushAfter(push) => app.git.form.action = if push { .CommitPush } else { .Commit }
-        .Generate => git_send(mut app, .Core(.GitMessage { thread, action }))
+        .Generate => {
+            git_send(mut app, .Core(.GitMessage { thread, action }))
+            app.git.form.generated.request = app.git.pending
+            app.git.form.generated.problem = ""
+        }
         .Draft => app.git.form.draft = !app.git.form.draft
         .Toggle(path) => {
             if !app.git.form.excluded.remove(path) { let _ = app.git.form.excluded.insert(move path) }
@@ -344,12 +349,8 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Core(.Worktrees { worktrees }) => app.git.workspace.trees = worktrees.clone()
         .Core(.GitPushPreview { preview }) => app.git.form.preview = .Some(preview.clone())
         .Core(.GitMessage { message }) => {
-            if message.commit is .Some(c) {
-                let text = if c.body.is_empty() { c.subject.clone() } else { "${c.subject}\n\n${c.body}" }
-                app.git.form.message = git_document(move text)
-            }
-            if message.pr is .Some(p) { app.git.form.title = p.title.clone(); app.git.form.description = git_document(p.body.clone()) }
-            if message.unwritten is .Some(reason) { app.git.error = reason.clone() }
+            git_generated(mut app.git.form, message)
+            if message.unwritten is .Some(reason) { git_draft_problem(mut app, reason) }
         }
         .Core(.PushHooks { hooks }) if sent is .Some(.Core(.GitAction { .. })) => {
             if hooks.project != app.project_id || hooks.thread != .Some(app.thread.clone()) {

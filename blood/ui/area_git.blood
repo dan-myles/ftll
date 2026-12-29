@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 @derive(Copy, Eq)
-pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Menu, Restore, Linked, Pulls }
+pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Menu, Repositories, Restore, Linked, Pulls }
 
 pub struct GitArea {
     pub pull_views: Vec<PullView> = []
@@ -18,6 +18,7 @@ pub struct GitArea {
     push_due: Option<bool> = .None
     opening_tab: Option<ReviewTab> = .None
     lookup: PrLookup = PrLookup {}
+    repositories: RepositoryPage = RepositoryPage {}
     workspace: GitWorkspace = GitWorkspace {}
     form: GitForm = GitForm {}
     proposal: Option<GitProposal> = .None
@@ -44,6 +45,10 @@ pub enum GitMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Checkout(str)
+    AddRepository
+    TextModel
+    BackToDraft
     Actions(bool)
     Show(GitScreen)
     Linked(LinkedMsg)
@@ -100,6 +105,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
     git_bind(mut app)
     app.git.actions_open = false
     match move msg {
+        .Command(7) => cmds.send(.Navigate(Route { area: .Git, path: "repositories" }))
         .Command(5) => cmds.send(.Navigate(Route { area: .Git, place: .Panel, path: "linked" }))
         .Command(6) => if app.git.pending.is_none() && app.git.proposal.is_none() && app.nav.sheet.is_none() && app.nav.page.is_none() {
             linked_update(mut app, .Work)
@@ -119,6 +125,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
         }
         .Close(_) => {
+            app.git.repositories = RepositoryPage {}
             app.git.opening_tab = .None
             pilot_leave(mut app)
             app.git.reader.dragging = false
@@ -149,6 +156,32 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             review_confirm(mut app, move proposal.command)
         }
         _ if app.git.proposal.is_some() => ()
+        .Checkout(path) => repository_choose(mut app, path, mut cmds)
+        .AddRepository => if app.git.screen == .Repositories {
+            let level = ftll.protocol.settings.Level.Project { project: app.project_id.clone() }
+            let key = ftll.protocol.settings.REPOSITORIES
+            let existing = app.preferences.synced.get(key, level) ?? .Null
+            cmds.send(.Preferences(.Page(.Worktrees)))
+            cmds.send(.Preferences(.Target(move level)))
+            cmds.send(.Preferences(.Catalog(.Open(key.clone()))))
+            if existing.len() == 0 {
+                let folder = ftll.protocol.project_slug(app.project) ?? ""
+                cmds.send(.Preferences(.Catalog(.Change(0, 0, app.project_id.value.clone()))))
+                cmds.send(.Preferences(.Catalog(.Change(0, 1, move folder))))
+            }
+            cmds.send(.Preferences(.Catalog(.Add)))
+        }
+        .TextModel => if git_recoverable(app) {
+            let level = git_model_level(app)
+            let model = git_text_model(app, level)
+            cmds.send(.Preferences(.Page(.Providers)))
+            cmds.send(.Preferences(.Target(move level)))
+            cmds.send(.Preferences(.Edit("models.text", move model)))
+        }
+        .BackToDraft => if git_recoverable(app) {
+            app.preferences.select(.Providers)
+            app.preferences.open = false
+        }
         .Actions(open) => app.git.actions_open = open
         .Summary(value) => {
             if value != app.git.summary { app.machines.after_move = .None }
@@ -174,7 +207,8 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             git_load(mut app, .Turn { run: ftll.protocol.RunId { value: move id } })
         }
         .Open(route) if route.path == "plan" => cmds.send(.Git(.Show(.Plan)))
-        .Open(route) if route.path == "linked" => cmds.send(.Git(.Show(.Linked)))
+        .Open(route) if route.path == "repositories" => repositories_open(mut app)
+        .Open(route) if route.path == "linked" || (route.place == .Panel && route.path == "pulls") => cmds.send(.Git(.Show(.Linked)))
         .Open(route) if route.path == "worktrees" => cmds.send(.Git(.Show(.Worktrees)))
         .Open(route) if route.path == "branches" => cmds.send(.Git(.Show(.Branches)))
         .Open(route) if route.path == "pulls" || route.path == "issues" => {
@@ -234,6 +268,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         else { git_sheet(app, mut v) }
         return
     }
+    if app.git.screen == .Repositories { repositories_view(app, mut v); return }
     if app.git.screen == .Pulls { reviews_view(app, mut v, place); return }
     let t = app.theme
     let g = app.git
@@ -297,6 +332,7 @@ priv fn git_area_commands(app: App, mut entries: Vec<CommandEntry>) {
         entries.push(CommandEntry { id: "git.publish", title: "Commit, push and open PR", command: .Area(.Git, 4) })
     }
     if !app.thread.value.is_empty() {
+        entries.push(CommandEntry { id: "git.repositories", title: "Repositories", command: .Area(.Git, 7) })
         entries.push(CommandEntry { id: "git.linked", title: "Linked pull request", command: .Area(.Git, 5) })
         if app.nav.sheet.is_none() && app.nav.page.is_none() && app.git.pending.is_none() {
             entries.push(CommandEntry { id: "git.work-pr", title: "Work on a pull request", command: .Area(.Git, 6) })
@@ -308,6 +344,22 @@ priv fn git_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 }
 
 priv fn git_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "git-repositories" {
+        let app = workspace_sample("git-grouped", dark)?
+        app.nav.page = .Some(Route { area: .Git, path: "repositories" })
+        app.git.screen = .Repositories
+        if app.side.list.index.lookup(app.thread) is .Some(i) { app.side.list.rows[i].data.machine = .Some(ftll.protocol.MachineId { value: "studio" }) }
+        app.git.repositories.counts = [RepositoryCount { files: 1, added: 38, removed: 12 }, RepositoryCount {}]
+        app.git.repositories.others = [ftll.protocol.WorktreeInfo { path: "/Users/you/ftll/worktrees/ftll/relay", branch: .Some("ftll/relay"), main: false, ours: false }]
+        return .Some(move app)
+    }
+    if name == "draft-text-model" {
+        let app = git_scene("git-draft-unavailable", dark)?
+        app.preferences = preferences_scene("settings-providers-text", dark)?.preferences
+        app.preferences.draft = "opencode/big-pickle"
+        app.preferences.synced.put("models.text", .Global, .Some(.Str { value: "opencode/big-pickle" }))
+        return .Some(move app)
+    }
     if linked_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if review_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     git_scene(name, dark)
@@ -361,6 +413,27 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             if app.git.workspace.status.is_none() { app.git.push_due = .None }
             app.git.workspace.current = status.branch.clone() ?? "Detached HEAD"
             app.git.workspace.status = .Some(status.clone())
+            if app.git.screen == .Repositories && app.nav.page is .Some(page) && page.area == .Git { repository_totals(mut app) }
+        }
+        .Reply(id, reply) if app.git.repositories.totals == .Some(id) => {
+            app.git.repositories.totals = .None
+            if app.git.repositories.stale { repository_totals(mut app) }
+            else if reply is .Core(.Diff { diff }) && diff.kind == .Uncommitted { repository_counts(mut app.git, diff.files) }
+            else { app.git.repositories.counts.clear(); app.git.error = "Changes unavailable" }
+        }
+        .Reply(id, reply) if app.git.repositories.trees == .Some(id) => {
+            app.git.repositories.trees = .None
+            if reply is .Core(.Worktrees { worktrees }) { app.git.repositories.others = worktrees.clone() }
+            else { app.git.error = "Worktrees unavailable" }
+        }
+        .Failed(id, reason) if app.git.repositories.trees == .Some(id) || app.git.repositories.totals == .Some(id) => {
+            if app.git.repositories.trees == .Some(id) { app.git.repositories.trees = .None }
+            else {
+                app.git.repositories.totals = .None
+                app.git.repositories.counts.clear()
+                if app.git.repositories.stale { repository_totals(mut app); return }
+            }
+            app.git.error = reason.clone()
         }
         .Thread(snapshot) if snapshot.thread.id == app.thread => {
             git_finish_move(mut app, snapshot.thread)
@@ -403,6 +476,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                 app.git.form.hooks = .None
                 if app.nav.sheet is .Some(route) && route.area == .Git && route.path == "hooks" { git_dismiss(mut app) }
             }
+            if app.git.form.generated.request == .Some(id) { git_draft_problem(mut app, reason); return }
             app.git.error = reason.clone()
             if (app.nav.sheet is .Some(route) && route.area == .Git && route.path == "branches") || (app.nav.sheet.is_none() && app.git.screen == .Worktrees) {
                 if sent is .Some(.Core(.GitSwitch { branch, .. })) && reason.contains(ftll.protocol.DIRTY_SWITCH) {
@@ -486,6 +560,7 @@ priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
 
 priv fn git_area_prepare(mut app: App, host: u64, width: f32, _height: f32) -> bool needs { ui.WindowHost } {
     if git_modal(app) && (width > ftll.design.SIZE_PANEL || width == app.transcript.width) { return git_prepare_editors(mut app, host, width) }
+    if app.git.screen == .Repositories { return false }
     let review = app.git.screen == .Pulls
     let space = if review { width - review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) - ftll.design.SPACE_X8 - 1.0 } else if app.nav.page is .Some(page) && page.area == .Git { width } else { std.num.min(width, ftll.design.SIZE_PANEL) }
     let font = ftll.design.code_font(app.theme, .Plain)
