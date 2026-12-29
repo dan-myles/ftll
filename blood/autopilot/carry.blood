@@ -75,9 +75,16 @@ pub layer Linked(live: ftll.construct.Live): Carry needs { Git, Host, ftll.repos
 pub fn serve(live: ftll.construct.Live, work: ftll.construct.Work) -> str
     needs { Git, ftll.store.Sqlite, std.sys.Clock, ftll.repos.Checkouts, ftll.repos.GitHub } fails { ftll.construct.Rejected } {
     let dir = ftll.repos.Checkouts.root()
+    if !(work is .Job { name: "autopilot" }) { return serve_work(dir,work,.Some(live))? }
     provide { Mirrors(dir.clone()) } {
         provide { Linked(live) } {
-            provide { GitHub(dir.clone()) } { handle(work)? }
+            provide { GitHub(dir.clone()) } {
+                drive(dir) catch {
+                    ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail conflict("Autopilot storage failed")
+                    _ => ?
+                }
+                ""
+            }
         }
     }
 }

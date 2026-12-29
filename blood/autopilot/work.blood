@@ -244,27 +244,36 @@ pub fn tick(db: ftll.store.Db, now: i64) needs { Host, Remote, ftll.store.Sqlite
     }
 }
 
-priv fn process(work: ftll.construct.Work) -> str needs { Host, Remote, ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn local(dir: str, work: ftll.construct.Work) -> str needs { Host, Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Command { request, json, .. } = work else { fail conflict("Autopilot jobs require repository transport") }
     let db = ftll.store.connect(Host.path(),false)?
     defer ftll.store.close(move db)
     db.busy_timeout(5000)?
-    let now = std.time.wall_ns() / 1000000
-    match work {
-        .Command { request, json, .. } => {
-            let cmd = std.json.decode<ftll.protocol.autopilot.Command>(json) catch { _ => fail conflict("Invalid Autopilot command") }
-            if cmd is .Candidate { thread, entry } { return preview(db,thread,entry)? }
-            control(db,request,cmd,false,now)?
+    let cmd = std.json.decode<ftll.protocol.autopilot.Command>(json) catch { _ => fail conflict("Invalid Autopilot command") }
+    if cmd is .Candidate { thread, entry } { return preview(db,dir,thread,entry)? }
+    control(db,request,cmd,false,std.time.wall_ns()/1000000)?
+}
+
+pub fn serve_work(dir: str, work: ftll.construct.Work, _live: Option<view ftll.construct.Live>) -> str
+    needs { Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.construct.Rejected } {
+    provide { Mirrors(dir.clone()) } {
+        local(dir,work) catch {
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail conflict("Autopilot storage failed")
+            _ => ?
         }
-        .Job { name } if name == "autopilot" => { tick(db,now)?; "" }
-        _ => fail conflict("Unknown Autopilot work")
     }
 }
 
-pub fn handle(work: ftll.construct.Work) -> str needs { Host, Remote, ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.construct.Rejected } {
-    process(work) catch {
-        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail conflict("Autopilot storage failed")
-        _ => ?
-    }
+priv fn drive(dir: str) needs { Host, Remote, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let guard = std.sys.Fs.lock_path("$dir/autopilot-driver") catch { _ => fail conflict("Cannot lock the Autopilot driver") }
+    defer std.sys.Fs.Lock.release(move guard)
+    let db = ftll.store.connect(Host.path(),false)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000)?
+    // The driver settles every claim before returning. Anything still here
+    // comes from a crash or an interrupted database operation.
+    recover(db,std.time.wall_ns()/1000000)?
+    tick(db,std.time.wall_ns()/1000000)?
 }
 
 priv fn after_push(db: ftll.store.Db, w: Work, id: str) -> Option<Observation> needs { Host, Remote, ftll.store.Sqlite } fails { ftll.store.Error } {

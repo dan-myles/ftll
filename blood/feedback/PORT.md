@@ -1,6 +1,6 @@
 # Issues
 
-Register after scheduler, chief, captain and swarm. Provide Mirrors(dir,caller) using the linked thread for tools and None for owner commands and jobs. Provide LocalVault(dir) and Workers(dir).
+Use serve_work(dir,work,live) for owner commands and jobs. Provide Mirrors(dir,caller) using the linked thread for tools and None for owner commands and jobs. Provide LocalVault(dir) and Workers(dir).
 
 - feedback/mod.rs → file.blood, command.blood and read.blood. The original tables and receipts are used. New issue notifications include only the issue number. Reports and comments go through scrub.blood (scrub.rs). registry.blood resolves project, machine and reporter from mirrors. Legacy, locked or unsupported secret stores fail closed.
 - feedback/command.rs → command.blood. Board task bodies quote private fields as untrusted JSON. The title uses only the issue number. Missing repair of legacy separate Board receipts.

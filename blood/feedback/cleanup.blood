@@ -156,3 +156,9 @@ pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Regis
         _ => ?
     }
 }
+
+pub fn serve_work(dir: str, work: ftll.construct.Work, _live: Option<view ftll.construct.Live>) -> str needs { Secrets } fails { ftll.construct.Rejected } {
+    provide { Mirrors(dir.clone(),.None), LocalVault(dir.clone()), Workers(dir.clone()) } {
+        handle(work)?
+    }
+}

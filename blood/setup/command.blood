@@ -29,6 +29,8 @@ priv fn sources(input: Vec<ftll.protocol.setup.Source>) -> Vec<ftll.protocol.set
 priv fn apply(db: ftll.store.Db, dir: str, request: str, selected: Vec<ftll.protocol.setup.Source>, wanted: Vec<str>, now: i64) -> str
     needs { Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock } fails { ftll.store.Error,ftll.construct.Rejected } {
     if wanted.is_empty() { fail bad("Name at least one item to import") }
+    let guard = std.sys.Fs.lock_path("$dir/setup-import") catch { _ => fail bad("Could not lock setup imports") }
+    defer std.sys.Fs.Lock.release(move guard)
     let receipt = "setup/import/$request"
     if db.optional("SELECT reply FROM receipts WHERE request=?",[.Text(receipt.clone())])? is .Some(reply) { return reply.clone() }
     let scan = Import.scan(selected)?

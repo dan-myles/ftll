@@ -2,7 +2,7 @@ namespace ftll.slack
 
 // Reuse ftll.link's OpenSSL client with system roots, hostname verification and SNI.
 // The relay flag that disables public root verification is always zero here.
-pub extern service Tls {
+pub shareable extern service Tls {
     priv fn client(fd: i32, name: [u8], pinned: i32, mut no_roots: i32) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_relay"
     priv fn free(p: std.ffi.MutPtr<u8>) = "ftll_ssl_free"
     priv fn step(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_step"

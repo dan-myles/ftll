@@ -72,7 +72,7 @@ pub fn tool_at(db: ftll.store.Db, thread: str, request: str, args: str, now: i64
     ftll.protocol.ToolResult.ok(result)
 }
 
-priv fn preview(db: ftll.store.Db, thread: ftll.protocol.ThreadId, key: str) -> str needs { Host, Remote, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn preview(db: ftll.store.Db, dir: str, thread: ftll.protocol.ThreadId, key: str) -> str needs { Host, Git, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let stale = conflict("This candidate has expired. Wait for a fresh check.")
     let .Some(raw) = db.optional("SELECT job FROM autopilot JOIN autopilot_questions USING(repo,number) WHERE key=? AND active=1 AND thread=?",[.Text(key.clone()),.Text(thread.value.clone())])? else { fail stale }
     let j = std.json.decode<Job>(raw) catch { _ => fail .Invalid }
@@ -83,7 +83,7 @@ priv fn preview(db: ftll.store.Db, thread: ftll.protocol.ThreadId, key: str) -> 
         let .Some(r) = j.reviews.get_cloned(d.cause) else { fail stale }
         if j.paused || blocked(db)? || Host.resolve(thread)? != j.binding || confirmed(db,j)? != .Some(r.epoch) { fail stale }
         let parent = if r.candidate.rewrite { v.base.clone() } else { v.head.clone() }
-        let .Some(c) = Remote.inspect(j.binding,parent,r.candidate.oid,scope) else { fail stale }
+        let .Ok(c) = try check_object(dir,j.binding,parent,r.candidate.oid,scope) else { fail stale }
         if c.oid != r.candidate.oid || !permitted(c,scope,parent) || confirmed(db,j)? != .Some(r.epoch) { fail stale }
         return std.json.encode(ftll.protocol.autopilot.Reply.Candidate { entry: key.clone(), oid: c.oid.clone(), diff: c.changes.clone() })
     }
@@ -110,4 +110,9 @@ pub fn snapshot(db: ftll.store.Db) -> Vec<ftll.protocol.autopilot.Status> needs 
         out.push(status)
     }
     out
+}
+
+pub fn answer_at(db: ftll.store.Db, dir: str, key: str, choice: ftll.protocol.QueueAnswer, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    provide { Mirrors(dir.clone()) } { answer(db,key,choice,now)? }
 }

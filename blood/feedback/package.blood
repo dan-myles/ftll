@@ -1,4 +1,5 @@
 Package {
+    ffi: Ffi {}
     name: "ftll.feedback"
     deps: [
         Dep { name: "ftll.captain", allow_ffi: true }
