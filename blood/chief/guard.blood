@@ -11,6 +11,7 @@ pub fn is_chief(db: ftll.store.Db, thread: str) -> bool needs { ftll.store.Sqlit
     db.integer("SELECT count(*) FROM captain_sessions WHERE captain='chief' AND thread=?1", [.Text(thread.clone())])? == 1
 }
 
+@derive(Copy)
 pub struct Tokens { pub spent: i64, pub held: i64 }
 
 pub fn tokens(db: ftll.store.Db, now: i64) -> Tokens needs { ftll.store.Sqlite } fails { ftll.store.Error } {
@@ -20,6 +21,7 @@ pub fn tokens(db: ftll.store.Db, now: i64) -> Tokens needs { ftll.store.Sqlite }
     Tokens { spent, held }
 }
 
+@derive(Copy)
 pub enum Launch { Threads(u32), Batch(u32) }
 
 // Run under the same write transaction as the launch. Accepted errands

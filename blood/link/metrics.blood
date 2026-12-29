@@ -14,6 +14,7 @@ priv fn measured(route: ftll.protocol.machine.Route,us: Option<u64>) -> SlotMetr
     SlotMetrics { route,rtt_us: us,rtt_ms: .Some(std.num.clamp(sample/1000,1,4294967295).to_u32()) }
 }
 
+@derive(Copy)
 priv struct RoundTrip {
     sent: u64 = 0
     us: Option<u64> = .None

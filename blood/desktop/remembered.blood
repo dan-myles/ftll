@@ -145,10 +145,9 @@ priv fn window_turn(mut desk: Desktop, saves: std.sync.Channel<ftll.client.Save>
     if !desk.window.root.is_object() { return redraw }
     let moved = desk.window.due != 0 && now >= desk.window.due
     if !moved {
-        let dirty = false
-        for page in desk.pages {
-            if ftll.ui.window_dirty(page.state) { dirty = true; break }
-        }
+        let dirty = for page in desk.pages {
+            if ftll.ui.window_dirty(page.state) { break true }
+        } else { false }
         if !dirty { return redraw }
     }
     desk.window.proposed = desk.window.root.clone()

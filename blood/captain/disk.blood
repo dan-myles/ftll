@@ -66,7 +66,7 @@ pub struct DriveCursor {
     pub captains: str = "-"
 }
 
-pub fn reconcile(db: ftll.store.Db, dir: str, cursor: DriveCursor) -> DriveCursor needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
+pub fn reconcile(db: ftll.store.Db, dir: str, cursor: DriveCursor) -> DriveCursor needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected } {
     let last = db.integer("SELECT coalesce(max(id),0) FROM captain_drive", [])?
     let ids_key = db.optional("SELECT coalesce(group_concat(id),'') FROM (SELECT id FROM captains ORDER BY id)", [])? ?? ""
     let blocked = false

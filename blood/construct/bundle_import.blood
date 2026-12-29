@@ -57,7 +57,7 @@ priv fn vacant(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, Rejected 
     }
 }
 
-pub fn import_bundle(file: str, dir: str, passphrase: str) -> BundleResult needs { BundleHost } fails { Rejected, std.sys.IoError, ftll.store.Error, std.Malformed, std.json.Bad } {
+pub fn import_bundle(file: str, dir: str, passphrase: str) -> BundleResult needs { BundleHost } fails { Rejected, std.sys.IoError, ftll.store.Error } {
     vacant(dir)?
     let parent = bundle_parent(dir)
     std.sys.Fs.make_dir_all(parent)?

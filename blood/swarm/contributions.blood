@@ -25,7 +25,7 @@ priv fn restore(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.
         let _ = ftll.captain.reconcile(db, dir, ftll.captain.DriveCursor {})?
         true
     } catch {
-        std.sys.IoError { .. } | ftll.construct.Rejected { .. } => false
+        ftll.construct.Rejected { .. } => false
         _ => ?
     }
     if !restored {

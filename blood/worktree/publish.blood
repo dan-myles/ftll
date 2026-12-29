@@ -103,7 +103,7 @@ pub fn check_origin(dir: str, expected: str) -> ftll.protocol.RepoKey
 }
 
 pub fn verify_publication(dir: str, publication: Publication, repo: ftll.protocol.RepoKey)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
     let .Some(head) = publication.head else { fail .Invalid }
     let hooks = publication.plan.hooks
     let current = inspect(dir, hooks.project, hooks.thread, hooks.destination)?

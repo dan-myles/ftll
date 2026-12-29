@@ -28,10 +28,9 @@ pub fn today(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.chief.Today
         for row in mirror.query("SELECT coalesce(json_extract(p.json,'$.name'),t.project),count(*) FROM threads t LEFT JOIN projects p ON p.id=t.project WHERE json_extract(t.json,'$.status')='running' AND t.project!=?1 GROUP BY 1", [.Text(home.clone())])? {
             let name = row[0].text()?
             let count = row[1].integer()?.to_u32()
-            let merged = false
-            for i in 0..t.running.len() {
-                if t.running[i].first == name { t.running[i].second += count; merged = true; break }
-            }
+            let merged = for i in 0..t.running.len() {
+                if t.running[i].first == name { t.running[i].second += count; break true }
+            } else { false }
             if !merged { t.running.push(ftll.protocol.Pair { first: name, second: count }) }
         }
     }

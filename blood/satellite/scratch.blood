@@ -24,7 +24,8 @@ priv fn restore_scratch(db: ftll.store.Db, data: str) needs { ftll.store.Sqlite,
     for path in db.strings("SELECT path FROM projects p WHERE json_extract(json,'$.sidebar.scratch') AND EXISTS(SELECT 1 FROM threads WHERE project=p.id)",[])? {
         if (std.path.parent(path) ?? "") != root || path.ends_with("/.") || path.ends_with("/..") || path.ends_with("/") { continue }
         if (try std.sys.Fs.lstat(path)) is .Err(std.sys.IoError { kind: .NotFound, .. }) {
-            let _ = try std.sys.Fs.create_dir_mode(path,448)
+            // Keep other projects accessible if this folder cannot be restored.
+            std.sys.Fs.create_dir_mode(path,448) catch { std.sys.IoError { .. } => continue }
         }
     }
 }

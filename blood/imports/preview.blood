@@ -14,7 +14,7 @@ pub fn previews() -> std.sync.Shared<std.sync.Mutex<Option<Preview>>> {
     std.sync.Shared.new_mutex<Option<Preview>>(.None)
 }
 
-@derive(Eq)
+@derive(Copy,Eq)
 priv struct Stamp {
     modified: i64
     bytes: u64
@@ -45,10 +45,9 @@ priv fn cached_preview(cache: std.sync.Shared<std.sync.Mutex<Option<Preview>>>, 
     // Never hold the shared lock across filesystem calls.
     let prior = std.sync.Shared.with_mutex(cache) { mut slot => slot.take() }
     if move prior is .Some(old) && old.home == home && old.machine == machine && old.sources == sources {
-        let fresh = true
-        for file in old.inputs {
-            if stamp(file.path) != file.stamp { fresh = false; break }
-        }
+        let fresh = for file in old.inputs {
+            if stamp(file.path) != file.stamp { break false }
+        } else { true }
         if fresh {
             let shown = old.shown.clone()
             std.sync.Shared.with_mutex(cache) { mut slot => slot = .Some(move old) }
