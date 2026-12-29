@@ -1,0 +1,120 @@
+namespace ftll.satellite
+
+priv fn checkout_settings(data: str) -> ftll.protocol.settings.MachineSettings
+    needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let stored = load_loadout("$data/$OPENCODE_HOME") catch { _ => fail move_conflict("Cannot read checkout settings") }
+    stored.settings ?? ftll.protocol.settings.MachineSettings {}
+}
+
+priv fn branch_prefix(data: str, project: ftll.protocol.ProjectId) -> str
+    needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let value = checkout_settings(data)?.get("git.branch_prefix",.Some(project.clone()))
+    let .Some(definition) = ftll.protocol.settings.def("git.branch_prefix") else { fail move_conflict("Unknown branch prefix setting") }
+    definition.check(value) catch { _ => fail move_conflict("Invalid branch prefix") }
+    value.as_str() ?? "ftll/"
+}
+
+priv fn pulls_enabled(data: str, project: ftll.protocol.ProjectId) -> bool needs { std.sys.Fs } {
+    let .Ok(settings) = try checkout_settings(data) else { return false }
+    settings.get("git.auto_pull",.Some(project.clone())).as_bool() ?? false
+}
+
+priv fn idle_checkout(data: str, project: ftll.protocol.Project) -> bool needs { std.sys.Fs, ftll.store.Sqlite } {
+    if !pulls_enabled(data,project.id) { return false }
+    let .Ok(db) = try ftll.store.connect("$data/$DATABASE",false) else { return false }
+    defer ftll.store.close(move db)
+    let .Ok(.Some(raw)) = try db.project(project.id.value) else { return false }
+    let .Ok(current) = try std.json.decode<ftll.protocol.Project>(raw) else { return false }
+    if current.path != project.path || current.trust != project.trust || current.remote != project.remote { return false }
+    let .Ok(count) = try db.integer("SELECT count(*) FROM threads t WHERE json_extract(t.json,'$.project')=?1 AND json_extract(t.json,'$.workspace') IS NULL AND (json_extract(t.json,'$.status') IN ('running','needs_approval','needs_input') OR EXISTS(SELECT 1 FROM runs r WHERE r.thread=t.id AND r.status='running') OR EXISTS(SELECT 1 FROM transfer_out x WHERE x.thread=t.id))",[.Text(project.id.value.clone())]) else { return false }
+    count == 0
+}
+
+priv fn on_default(dir: str, branch: str) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc } {
+    if (try move_git(dir,["symbolic-ref","--quiet","--short","refs/remotes/origin/HEAD"])) is .Ok(remote) {
+        return remote == "origin/$branch"
+    }
+    for name in ["main","master"] {
+        let tip: Option<str> = try ftll.worktree.revision(dir,"refs/remotes/origin/$name")
+        if tip.is_some() { return name == branch }
+    }
+    false
+}
+
+// Fetch outside the writer lock. A linked fetch may need this same machine
+// to receive its bundle. Validate the branch, upstream and tip again inside.
+priv fn auto_pull(worker: Worker, project: ftll.protocol.Project)
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, ftll.store.Sqlite }
+    fails { ftll.protocol.RpcError, std.sys.IoError, std.os.Errno, ftll.worktree.Error } {
+    if !idle_checkout(worker.data,project) { return }
+    let dir = resolve_project(project.path)?
+    if dir != project.path { return }
+    let common = ftll.worktree.repository_lock_key(dir)?
+    let initial = ftll.worktree.status(dir,false,0)
+    let before = ftll.worktree.revision(dir,"HEAD")?
+    let .Some(branch) = initial.branch else { return }
+    if !on_default(dir,branch) || initial.upstream.is_none() { return }
+    let managed = common.starts_with("${worker.data}/repos/")
+    let tip = if ftll.worktree.upstream(dir,managed)? {
+        let .Some(rpc) = worker.rpc else { return }
+        let .Some(url) = project.remote else { return }
+        let _ = ftll.worktree.check_origin(dir,url)?
+        let name = std.text.strip_prefix(initial.upstream ?? "","origin/") ?? ""
+        if !ftll.protocol.branch_ok(name) { return }
+        rpc.request<str>(.Request(.RepoFetch { project: project.id.clone(), reference: .Branch(name), refresh: true }),600000)?
+    } else {
+        let _ = move_git(dir,["fetch","--quiet","--no-tags"])?
+        ftll.worktree.revision(dir,"@{u}")?
+    }
+    let guard = writer_lock(worker.data,common)?
+    defer std.os.close_quiet(move guard)
+    let current = ftll.worktree.status(dir,false,0)
+    if current.branch != initial.branch || current.upstream != initial.upstream || ftll.worktree.revision(dir,"HEAD")? != before ||
+        current.behind == 0 || current.ahead != 0 || current.staged != 0 || current.unstaged != 0 || current.conflicted != 0 ||
+        !on_default(dir,branch) || ftll.worktree.revision(dir,"@{u}")? != tip || !idle_checkout(worker.data,project) { return }
+    checked_oid(tip)?
+    let _ = move_git(dir,["merge","--ff-only","--quiet",tip.clone()])?
+}
+
+priv fn pull_projects(worker: Worker)
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, ftll.store.Sqlite } {
+    let .Ok(db) = try ftll.store.connect("${worker.data}/$DATABASE",false) else { return }
+    defer ftll.store.close(move db)
+    let .Ok(rows) = try db.projects() else { return }
+    for raw in rows {
+        if worker.receiver.is_closed() { return }
+        let .Ok(project) = try std.json.decode<ftll.protocol.Project>(raw) else { continue }
+        let attempt: Option<()> = try auto_pull(worker,project)
+        if attempt.is_none() { continue }
+    }
+}
+
+priv fn want_pull(mut run: Scheduler, settings: Option<ftll.protocol.settings.MachineSettings>, queue: std.sync.Channel<Work>) {
+    if run.pulled { return }
+    let .Some(snapshot) = settings else { return }
+    let wanted = snapshot.get("git.auto_pull",.None).as_bool() ?? false
+    for project in snapshot.projects.keys_view() {
+        if snapshot.get("git.auto_pull",.Some(ftll.protocol.ProjectId { value: project.clone() })).as_bool() == .Some(true) {
+            wanted = true
+            break
+        }
+    }
+    if wanted { run.pulled = queue.try_send(.PullProjects).is_ok() }
+}
+
+priv fn before_checkout(worker: Worker, project: ftll.protocol.Project)
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, ftll.store.Sqlite }
+    fails { ftll.protocol.RpcError } {
+    let _ = session_config(project) catch {
+        std.sys.IoError { .. } => fail move_conflict("Cannot check the project configuration")
+        e => fail e
+    }
+    setup_allowed(project.path,project) catch {
+        std.os.Errno { .. } => fail move_conflict("Cannot check worktree setup scripts")
+        e => fail e
+    }
+    // Automatic refresh is optional. Checkout repeats the trust checks after
+    // a fast-forward because the newly fetched tree can add configuration.
+    let refreshed: Option<()> = try auto_pull(worker,project)
+    if refreshed.is_none() { return }
+}

@@ -1,0 +1,36 @@
+namespace ftll.satellite
+
+priv fn set_shelf_delay(mut run: Scheduler, settings: Option<ftll.protocol.settings.MachineSettings>) {
+    run.shelf_wake = 0
+    run.settle_seconds = if run.state.config is .Some(config) { config.settle_after } else { .Some(604800) }
+    if settings is .Some(snapshot) && snapshot.values.get_view("threads.settle_days") is .Some(value) && value.as_u64() is .Some(days) {
+        if days == 0 { run.settle_seconds = .None }
+        else if days <= std.u64.MAX/86400 { run.settle_seconds = .Some(days*86400) }
+    }
+}
+
+// Only materialize the IDs that change shelves. A placement counts as a
+// touch even though the thread's last message time stays the same.
+priv fn tidy_shelves(db: ftll.store.Db, delay: Option<u64>, now: i64) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let cutoff = if delay is .Some(seconds) && seconds <= std.i64.MAX.to_u64()/1000 {
+        now.saturating_sub((seconds*1000).to_i64())
+    } else { std.i64.MIN }
+    let rows = db.query("SELECT id,coalesce(json->>'$.sidebar.shelf.shelf','active') FROM threads t
+        WHERE NOT EXISTS(SELECT 1 FROM transfer_out WHERE thread=t.id) AND (
+            (json->>'$.sidebar.shelf.shelf'='snoozed' AND json->>'$.sidebar.shelf.until'<=?1)
+            OR (coalesce(json->>'$.sidebar.shelf.shelf','active')='active' AND updated_at<?2
+                AND coalesce(json->>'$.sidebar.placed_at',updated_at)<?2
+                AND json->>'$.status' NOT IN ('running','needs_approval','needs_input')))",
+        [.Integer(now),.Integer(cutoff)])?
+    if rows.is_empty() { return false }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    for row in rows {
+        let thread = ftll.protocol.ThreadId { value: row[0].text()? }
+        let shelf: ftll.protocol.Shelf = if row[1].text()? == "snoozed" { .Active } else { .Settled }
+        let _ = append_event(db,.ThreadPlaced { thread, place: ftll.protocol.Placement { shelf } },now)?
+    }
+    db.commit()?
+    true
+}

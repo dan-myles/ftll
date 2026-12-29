@@ -160,11 +160,19 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     defer { listener.jobs.close(); close_shells(move shells) }
     let run = Scheduler { state: move state, agents: backend.is_some() }
     configure_idle(mut run.idle,persisted.settings)
+    set_shelf_delay(mut run,persisted.settings)
+    want_pull(mut run,persisted.settings,queue)
     let before = db.last_seq()?
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
     observe_commits(mut run,db,before,std.sys.Clock.now())?
     loop {
         let now = std.sys.Clock.now()
+        if now >= run.shelf_wake {
+            run.shelf_wake = now+30000000000
+            if tidy_shelves(db,run.settle_seconds,std.sys.Clock.wall().ns/1000000)? {
+                for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
+            }
+        }
         if publish_activity(mut run.activity,db,now,std.sys.Clock.wall().ns/1000000)? {
             for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
         }
@@ -185,6 +193,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         }
         let wake = std.num.min(std.num.min(ports,run.idle.wake),std.num.min(run.activity.wake,run.busy.wake))
         wake = std.num.min(wake,run.watches.wake)
+        wake = std.num.min(wake,run.shelf_wake)
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
         }

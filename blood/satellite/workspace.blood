@@ -66,14 +66,15 @@ priv fn prepare_workspace(data: str, plan: WorkspacePlan, project: ftll.protocol
     }
     std.sys.Fs.make_dir_all(parent)?
     let home = resolve_project(parent)?
+    let prefix = branch_prefix(data,project.id)?
     if plan.choice is .Repositories { members } {
-        let options = ftll.worktree.GroupRequest { request: plan.request.clone(), branch_prefix: "ftll/", members: members.clone(), projects: move paths }
+        let options = ftll.worktree.GroupRequest { request: plan.request.clone(), branch_prefix: prefix.clone(), members: members.clone(), projects: move paths }
         let group = ftll.worktree.prepare_group(home,options) catch { _ => fail ftll.protocol.RpcError.bad_request("Could not prepare the repository group") }
         return .Some(move group)
     }
     let .NewWorktree { base } = plan.choice else { fail unsupported_feature("Unknown workspace choice") }
     setup_allowed(dir,project)?
-    let options = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: title.clone() ?? "", branch_prefix: "ftll/", base: base.clone(), request: plan.request.clone() }
+    let options = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: title.clone() ?? "", branch_prefix: prefix.clone(), base: base.clone(), request: plan.request.clone() }
     let workspace = ftll.worktree.create_worktree(dir,home,options) catch { _ => fail ftll.protocol.RpcError.bad_request("Could not create the selected worktree") }
     .Some(move workspace)
 }

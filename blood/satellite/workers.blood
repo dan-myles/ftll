@@ -17,6 +17,7 @@ priv struct DeliveryJob {
 priv enum Work {
     SetTitle(TitleWrite)
     Search(GrepJob)
+    PullProjects
     InstallTools
     LookScenes(bool)
     Upkeep(Upkeep)
@@ -82,7 +83,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             .Some(.Captured(job.clone(),move tree))
         }
         .RestorePilot(guard) => .Some(.RestoredPilot(guard.clone(),restore_pilot(data,guard)))
-        .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -186,6 +187,13 @@ priv fn work_loop(worker: Worker)
             let ok = worker.rpc is .Some(client) && look_scenes(worker,client,adopt)
             if worker.sender.send(.Done(.ScenesChecked(ok))).is_err() { return }
             continue
+        }
+        if job is .PullProjects { pull_projects(worker); continue }
+        if job is .Prepare(request,.Create(plan,project,_,_,_,_)) && plan.choice is .NewWorktree { base: .None } {
+            if (try before_checkout(worker,project)) is .Err(error) {
+                if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move error)))).is_err() { return }
+                continue
+            }
         }
         if job is .InstallTools {
             let _installed: Option<ftll.protocol.fleet.Reply> = try prepare_scene_tool(worker,true)

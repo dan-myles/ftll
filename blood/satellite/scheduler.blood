@@ -9,6 +9,9 @@ priv struct WaitingCall {
 
 priv struct Scheduler {
     idle: Idle = Idle {}
+    shelf_wake: u64 = 0
+    settle_seconds: Option<u64> = .None
+    pulled: bool = false
     writing_title: bool = false
     title_due: i64 = 0
     stopping: Map<ftll.protocol.RequestId,u64> = Map.new()
@@ -345,6 +348,8 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 if run.pending.get_view(request) is .Some(applied) && applied.call.command is .Config(.Apply { bundle }) {
                     configure_idle(mut run.idle,bundle.settings)
                     run.state.limit = thread_limit(bundle.settings)
+                    set_shelf_delay(mut run,bundle.settings)
+                    want_pull(mut run,bundle.settings,queue)
                     let _ = queue.try_send(.InstallTools)
                 }
                 .Some(applied_config(mut run,db,machine.reply,now)?)
