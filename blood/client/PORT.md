@@ -18,7 +18,7 @@ rows block cutover.
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and a local Construct relay verified, public n0 unverified |
-| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. No relay-to-direct path upgrade yet |
+| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. Authenticated relay upgrade and path changes. Public n0 and live path migration unverified |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
@@ -112,9 +112,9 @@ trust root and server are not part of the shipped workspace.
 Installation.Prepare stages a local release without consent. A matching
 fleet offer adopts that stage. Op.Reconnect requests a fresh connection.
 Update.Link reports the welcome name, software, initial QUIC route and
-measured ping latency. A raw-frame API that preserves the first buffered
-frame is needed for the optional path upgrade.
-needs ftll.link: expose polling for raw control frames after Paths.upgrade.
+measured ping latency. Link.take_partial preserves the first ordinary
+frame on relays that do not negotiate a path. The relay-only Rust probe
+passed again with negotiation enabled. No route change was required.
 
 On the rebuilt desktop the first --run-here snapshot showed Connected
 with the saved project and thread. A saved TLS launch and a saved QUIC

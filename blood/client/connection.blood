@@ -450,8 +450,8 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
-    let readers = Readers {}
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    let readers = Readers { control }
     let pipes = Vec.new_linear<Pipe>()
     defer close_pipes(move pipes)
     let saves = Vec.new_linear<SaveFile>()
@@ -467,6 +467,14 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     while !out.is_closed() {
         let now = std.sys.Clock.now()
         if now >= idle { fail .Timeout }
+        if paths is .Some(tracker) && tracker.change() is .Some(path) {
+            let next = route_of(path)
+            if info.route != .Some(next) {
+                info.route = .Some(next)
+                info.rtt_ms = if path.rtt_us is .Some(us) { .Some(us / 1000) } else { .None }
+                emit(out, .Link(info.clone()))?
+            }
+        }
         if now >= ping {
             write(stream, live.limit, .Ping(now))?
             sent = .Some(now)
@@ -578,11 +586,23 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     let stream = if remote is .Some(peer) {
         greeting.auth = .Some("token:${peer.token}")
         if peer.quic is .Some(route) {
-            route.target.run_paths(route.key, .None) { conn, _, _, path =>
+            route.target.run_paths(route.key, .None) { conn, paths, candidates, path =>
                 let io = conn.stream(false) catch { e => return .Err(move e) }
                 defer io.close()
                 let welcome = io.dial(greeting) catch { e => return .Err(move e) }
-                try serve(mut state, io, welcome, true, .Some(conn), .Some(route_of(path)), ops, out)
+                let control = Packet {}
+                if path.direct.is_none() && !candidates.is_empty() {
+                    // A reference peer may send its first ordinary frame
+                    // during negotiation. Keep even a partial length prefix.
+                    let link = ftll.link.Link.new(true, ftll.protocol.MAX_FRAME, welcome.max_frame) catch { e => return .Err(move e) }
+                    let _ = paths.upgrade(io, mut link, candidates) catch {
+                        std.os.Errno { code } => return .Err(.Io(code))
+                        e => return .Err(move e)
+                    }
+                    let (prefix, bytes, used) = link.take_partial()
+                    control = Packet { prefix, bytes, used }
+                }
+                try serve(mut state, io, welcome, true, .Some(conn), .Some(route_of(path)), .Some(paths), move control, ops, out)
             } catch {
                 std.os.Errno { code } => fail .Io(code)
                 std.sys.IoError { .. } => fail .Closed
@@ -605,7 +625,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     defer stream.close()
     let welcome = stream.dial(greeting)?
     launched = false
-    serve(mut state, stream, welcome, remote.is_some(), .None, .None, ops, out)?
+    serve(mut state, stream, welcome, remote.is_some(), .None, .None, .None, Packet {}, ops, out)?
 }
 
 pub struct Launch {
