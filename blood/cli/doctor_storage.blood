@@ -1,0 +1,102 @@
+namespace ftll.cli
+
+priv fn writable(dir: str) -> bool needs { std.sys.Fs,std.sys.Random } {
+    let .Ok(id) = try std.Uuid.v4() else { return false }
+    let path = "$dir/.ftll-doctor-${id.text()}"
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.ReadWriteCreateNew,0o600) else { return false }
+    defer { std.sys.Fs.remove(path) ?? () }
+    defer std.sys.Fs.close_quiet(move fd)
+    (try std.sys.Fs.write_all(fd,"ftll")).is_ok()
+}
+
+priv fn folder_check(dir: str) -> ftll.protocol.machine.Finding needs { std.sys.Fs,std.sys.Random } {
+    if !(std.sys.Fs.exists(dir) ?? true) {
+        let parent = std.path.parent(dir) ?? ""
+        while !parent.is_empty() {
+            if std.sys.Fs.exists(parent) ?? false {
+                if writable(parent) { return finding(.Ok,"The data folder $dir doesn't exist yet; FTLL will create it.") }
+                break
+            }
+            let next = std.path.parent(parent) ?? ""
+            if parent == next { break }
+            parent = move next
+        }
+        return finding(.Fail,"The data folder $dir doesn't exist and FTLL can't create it.")
+    }
+    if (try std.sys.Fs.stat(dir)) is .Ok(info) && info.kind != .Dir { return finding(.Fail,"The data folder $dir is a file, not a folder.") }
+    if writable(dir) { return finding(.Ok,"The data folder $dir is writable.") }
+    finding(.Fail,"FTLL can't write to its data folder $dir.")
+}
+
+priv fn store_checks(root: str, mut findings: Vec<ftll.protocol.machine.Finding>) needs { ServiceHost } {
+    let deadline = std.sys.Clock.now()+5000000000
+    let paths: Vec<str> = ["$root/commander/commander.sqlite","$root/satellite/ftlld.sqlite","$root/ftlld.sqlite"]
+    let mirrors = "$root/commander/mirrors"
+    if (try std.sys.Fs.list(mirrors)) is .Ok(entries) {
+        for entry in entries {
+            if entry.kind == .File && entry.name.ends_with(".sqlite") { paths.push("$mirrors/${entry.name}") }
+            if paths.len() > 259 { break }
+        }
+    }
+    let count: u64 = 0
+    for path in paths {
+        if !(std.sys.Fs.exists(path) ?? true) { continue }
+        let now = std.sys.Clock.now()
+        let limit = count >= 256 || now >= deadline
+        let result = if limit { finding(.Note,"The store check reached its limit before checking every database.") }
+            else { check_database(path,deadline-now) }
+        result.area = .Some(.Store)
+        findings.push(move result)
+        if limit { break }
+        count += 1
+    }
+}
+
+priv fn check_database(path: str, budget: u64) -> ftll.protocol.machine.Finding needs { std.sys.Process } {
+    let sql = "BEGIN; SELECT length(value)>0 FROM meta WHERE key='log'; SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('events','projects','threads','runs','items','receipts'); PRAGMA quick_check(1); ROLLBACK;"
+    let cmd = std.sys.command("sqlite3")
+    cmd.args = ["-batch","-init","/dev/null","-readonly",path.clone(),move sql]
+    cmd.timeout_ns = budget
+    let .Ok(out) = try std.sys.Process.run_status(cmd) else { return finding(.Note,"Couldn't verify the store at $path. sqlite3 is unavailable.") }
+    if out.timed_out || out.stderr.contains("locked") || out.stderr.contains("busy") { return finding(.Note,"The check of $path didn't finish. Run checks again.") }
+    if !(out.status is .Code { code: 0 }) { return finding(.Fail,"Couldn't verify the store at $path. ${out.stderr.trim()}") }
+    if out.stdout.trim() == "1\n6\nok" { return finding(.Ok,"Store integrity passed for $path.") }
+    finding(.Fail,"The store at $path failed its integrity check.")
+}
+
+priv fn octal(mode: u16) -> str { "${mode/64%8}${mode/8%8}${mode%8}" }
+
+priv fn owner_id(path: str) -> str needs { std.sys.Process } {
+    let args: Vec<str> = if std.os.macos() { ["-f","%u",path.clone()] } else { ["-c","%u",path.clone()] }
+    if probe("stat",args) is .Some(out) && out.status is .Code { code: 0 } { return out.stdout.trim() }
+    ""
+}
+
+priv fn privacy(dir: str,mut findings: Vec<ftll.protocol.machine.Finding>) needs { ServiceHost } {
+    let uid = if probe("id",["-u"]) is .Some(out) { out.stdout.trim() } else { "" }
+    for folder in [dir.clone(),"$dir/commander"] {
+        let .Ok(info) = try std.sys.Fs.stat(folder) else { continue }
+        if info.kind != .Dir { continue }
+        let owner = owner_id(folder)
+        let mode = octal(info.mode)
+        if !owner.is_empty() && !uid.is_empty() && uid != owner {
+            findings.push(finding(.Fail,"$folder belongs to another user (uid $owner)."))
+        } else if (info.mode & 0o022) != 0 {
+            findings.push(finding(.Fail,"Other users can write to $folder (mode $mode). Run: chmod go-w $folder"))
+        } else if (info.mode & 0o077) != 0 {
+            findings.push(finding(.Note,"Other users on this machine can read $folder (mode $mode). `chmod 700 $folder` keeps threads private."))
+        }
+    }
+    let token = "$dir/commander/local.token"
+    let info = std.sys.Fs.lstat(token) catch {
+        std.sys.IoError { kind: .NotFound,.. } => { findings.push(finding(.Ok,"There is no local token at $token yet; `ftll up` makes one only you can read.")); return }
+        std.sys.IoError { .. } => { findings.push(finding(.Fail,"Could not read the local token $token.")); return }
+    }
+    let mode = octal(info.mode)
+    let owner = owner_id(token)
+    if info.kind != .File { findings.push(finding(.Fail,"The local token $token is not a plain file.")) }
+    else if !owner.is_empty() && !uid.is_empty() && owner != uid { findings.push(finding(.Fail,"The local token $token belongs to another user (uid $owner).")) }
+    else if (info.mode & 0o077) != 0 { findings.push(finding(.Fail,"Other users can read the local token $token (mode $mode), and with it drive FTLL. Run: chmod 600 $token")) }
+    else if (ftll.link.read_local_token(token) ?? .None).is_none() { findings.push(finding(.Note,"The local token $token is damaged; FTLL makes a new one when it next starts.")) }
+    else { findings.push(finding(.Ok,"The local token $token is readable only by you (mode $mode).")) }
+}

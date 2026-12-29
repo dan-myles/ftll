@@ -1,0 +1,139 @@
+namespace ftll.cli
+
+priv const DOCTOR_USAGE: str = "usage: ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH] [--json]"
+
+priv struct Doctor {
+    root: str
+    port: u16
+    binary: Option<str> = .None
+    label: Option<str> = .None
+    app: Option<str> = .None
+    json: bool = false
+}
+
+priv fn doctor_args(args: [str]) -> Doctor needs { std.sys.Env } fails { Usage } {
+    let config = ftll.satellite.Config.from_args([]) catch { e => fail Usage { message: e.message.clone() } }
+    let port = if config.listen is .Port(n) { n } else { ftll.satellite.DEFAULT_PORT }
+    let opts = Doctor { root: config.data_dir.clone(), port, label: std.sys.Env.var("FTLL_DOCTOR_LABEL") }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--json" { opts.json = true; continue }
+        if flag != "--port" && flag != "--label" && flag != "--data-dir" && flag != "--app" && flag != "--opencode-bin" {
+            fail Usage { message: "unknown argument $flag" }
+        }
+        if i == args.len() {
+            let name = if flag == "--port" { "number" } else if flag == "--label" { "label" } else { "path" }
+            fail Usage { message: "$flag needs a $name" }
+        }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--port" => opts.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
+            "--label" => opts.label = .Some(value.clone())
+            "--app" => opts.app = .Some(value.clone())
+            "--opencode-bin" => opts.binary = .Some(value.clone())
+            _ => opts.root = value.clone()
+        }
+    }
+    if opts.label is .Some(label) && !valid_label(label) {
+        fail Usage { message: "the label ${std.json.encode(label)} must be letters, digits, dots, dashes and underscores, such as dev.ftll.up" }
+    }
+    move opts
+}
+
+priv fn finding(verdict: ftll.protocol.setup.Verdict, move sentence: str) -> ftll.protocol.machine.Finding {
+    ftll.protocol.machine.Finding { verdict, sentence: move sentence }
+}
+
+priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost } {
+    let opts = doctor_args(args) catch { e => { std.sys.Stdio.eprintln("ftll doctor: ${e.message}\n$DOCTOR_USAGE"); return 2 } }
+    let findings: Vec<ftll.protocol.machine.Finding> = [agent_check(opts.binary),github_check()]
+    let running = service_checks(opts.label,mut findings)
+    findings.push(folder_check(opts.root))
+    store_checks(opts.root,mut findings)
+    for path in ["${opts.root}/update-broken","${opts.root}/satellite/update-broken"] {
+        let reason = std.sys.Fs.read_text(path) ?? ""
+        if !reason.is_empty() { findings.push(finding(.Fail,reason.trim())); break }
+    }
+    privacy(opts.root,mut findings)
+    if opts.port != 0 { connection_checks(opts,running,mut findings) }
+    app_checks(opts.app,mut findings)
+    findings.push(deadbolt_check())
+    let dir = ftll.construct.default_data_dir() ?? "${opts.root}/commander"
+    let port = std.num.parse_u16(std.sys.Env.var("FTLL_PORT") ?? "7420") ?? 7420
+    findings.push(executor_check(Local { dir: move dir,port }))
+    let failed = false
+    let lines: Vec<str> = []
+    for check in findings {
+        if check.verdict == .Fail { failed = true }
+        let mark = match check.verdict { .Ok => "ok  ", .Note => "note", .Fail => "FAIL" }
+        lines.push("$mark  ${check.sentence}")
+    }
+    let printed = print_line(if opts.json { std.json.encode(findings) } else { std.text.join(lines,"\n") })
+    if failed { 1 } else { printed }
+}
+
+priv fn find_program(name: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    for dir in path.split(":") {
+        let file = std.path.join(dir,name)
+        if (try std.sys.Fs.stat(file)) is .Ok(info) && info.kind == .File { return .Some(move file) }
+    }
+    .None
+}
+
+priv fn on_path(name: str) -> Option<str> needs { std.sys.Env,std.sys.Fs } {
+    find_program(name,std.sys.Env.var("PATH") ?? "")
+}
+
+priv fn probe(program: str, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.timeout_ns = 5000000000
+    cmd.args = args.clone()
+    try std.sys.Process.run_status(cmd)
+}
+
+priv fn binary_version(output: str) -> Option<str> {
+    for word in std.text.split_whitespace(output) {
+        let value = if word.starts_with("v") { word[1..word.len()].clone() } else { word.clone() }
+        if value.split(".").len() >= 3 && value.byte(0) >= 48 && value.byte(0) <= 57 { return .Some(move value) }
+    }
+    .None
+}
+
+priv fn agent_check(binary: Option<str>) -> ftll.protocol.machine.Finding needs { ServiceHost } {
+    let want = ftll.opencode.OPENCODE_VERSION
+    let result = finding(.Fail,"OpenCode is not on PATH. FTLL needs OpenCode $want to run agents.")
+    if binary.is_none() { result.fix = .Some(.InstallOpencode { version: want.clone() }) }
+    let path = binary.clone() ?? (on_path("opencode") ?? "")
+    if path.is_empty() { return move result }
+    let place = if binary.is_some() { "at $path" } else { "on PATH at $path" }
+    if probe(path,["--version"]) is .Some(out) {
+        if out.timed_out { result.sentence = "OpenCode $place did not report its version: it did not answer within 5s." }
+        else if binary_version(out.stdout) is .Some(v) {
+            if v == want { return finding(.Ok,"OpenCode $v is $place.") }
+            result.sentence = "OpenCode $place is version $v, but FTLL needs $want."
+        } else { result.sentence = "OpenCode $place printed no version FTLL can read: ${std.json.encode(out.stdout.trim())}." }
+    } else { result.sentence = "OpenCode $place did not report its version: No such file or directory (os error 2)." }
+    move result
+}
+
+priv fn github_check() -> ftll.protocol.machine.Finding needs { ServiceHost } {
+    let .Some(path) = on_path("gh") else { return finding(.Note,"The GitHub CLI (gh) is not on PATH. Pull requests need it: install gh, then run gh auth login.") }
+    if probe(path,["auth","status"]) is .Some(out) && out.status is .Code { code: 0 } {
+        return finding(.Ok,"The GitHub CLI at $path is signed in, so pull requests work.")
+    }
+    finding(.Note,"The GitHub CLI at $path is not signed in. Run gh auth login for pull requests.")
+}
+
+priv fn deadbolt_check() -> ftll.protocol.machine.Finding needs { ServiceHost } {
+    let .Some(path) = on_path("deadbolt") else {
+        return finding(.Note,"deadbolt isn't installed: loadouts' secret: references work; deadbolt:// ones need deadbolt on each machine that uses them")
+    }
+    if probe(path,["status"]) is .Some(out) {
+        if out.stdout.contains("unlocked") { return finding(.Ok,"deadbolt is installed and unlocked: loadouts' deadbolt:// references resolve here") }
+        if out.stdout.contains("locked") { return finding(.Note,"deadbolt is installed but locked: loadouts' deadbolt:// references fail here until `deadbolt unlock` (or DEADBOLT_PASSPHRASE for an unattended machine)") }
+    }
+    finding(.Note,"Could not determine whether deadbolt is unlocked.")
+}

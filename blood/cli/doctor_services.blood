@@ -1,0 +1,77 @@
+namespace ftll.cli
+
+priv fn service_checks(label: Option<str>,mut findings: Vec<ftll.protocol.machine.Finding>) -> Map<u32,str> needs { ServiceHost } {
+    let labels: Vec<str> = []
+    if label is .Some(name) { labels.push(name.clone()) } else {
+        labels = ["dev.ftll.up","dev.ftll.commander","dev.ftll.satellite"]
+        let others = service_labels() ?? []
+        for other in others { if !labels.contains(other) { labels.push(other.clone()) } }
+    }
+    let running: Map<u32,str> = Map.new()
+    let start = findings.len()
+    for name in labels {
+        let .Ok(m) = try manager(name) else { findings.push(finding(.Note,"Could not check the FTLL service.")); break }
+        let status = query_job(m) catch { e => { findings.push(finding(.Note,"Could not check the FTLL service: ${e.message}.")); break } }
+        if !(std.sys.Fs.exists(m.file) ?? false) {
+            if status.loaded { findings.push(finding(.Fail,"The service $name is loaded, but ${m.file} is gone. `ftll service uninstall --label $name` unloads it.")) }
+            continue
+        }
+        if status.pid == 0 {
+            findings.push(finding(.Fail,"The service $name is installed but not running (${describe(status)}). `ftll service logs --label $name` shows why."))
+        } else {
+            let last = if status.last.is_empty() { "" } else { "; it last stopped with ${status.last}" }
+            findings.push(finding(.Ok,"The service $name is running (pid ${status.pid}$last)."))
+            running.insert(status.pid,name.clone())
+        }
+        let .Some(service) = installed_service(m) else { findings.push(finding(.Fail,"Could not read the service file ${m.file}.")); continue }
+        let binary = service.binary
+        if !(std.sys.Fs.exists(binary) ?? false) {
+            findings.push(finding(.Fail,"The service $name runs $binary, which doesn't exist. Reinstall it with `ftll service install`."))
+        } else if probe(binary,["--version"]) is .Some(out) && binary_version(out.stdout) is .Some(v) {
+            if v != ftll.link.VERSION { findings.push(finding(.Note,"The service $name runs ftll $v from $binary; this is ftll ${ftll.link.VERSION}.")) }
+        } else { findings.push(finding(.Fail,"The service $name runs $binary, which did not report its version.")) }
+        let text = std.sys.Fs.read_text(m.file) ?? ""
+        let spec = if m.uid.is_empty() { ftll.release.parse_unit(text) } else { ftll.release.parse_plist(text) }
+        if spec is .Some(s) && service.role != "commander" && !s.argv.contains("--no-opencode") && !s.argv.contains("--opencode-bin") && find_program("opencode",s.path.clone() ?? "").is_none() {
+            findings.push(finding(.Fail,"The service $name runs with a PATH that has no opencode, so it can't start agents. Reinstall it from a shell where `opencode` works."))
+        }
+    }
+    if findings.len() == start {
+        findings.push(finding(.Note,if label is .Some(name) { "The service $name is not installed." } else { "No FTLL service is installed. The app starts `ftll up` when it opens; `ftll service install` keeps it running from login instead." }))
+    }
+    move running
+}
+
+priv fn app_checks(app: Option<str>,mut findings: Vec<ftll.protocol.machine.Finding>) needs { ServiceHost } {
+    if !std.os.macos() {
+        if app.is_some() { findings.push(finding(.Fail,"FTLL.app is a macOS bundle; this isn't macOS.")) }
+        return
+    }
+    let candidates: Vec<str> = []
+    if app is .Some(path) { candidates.push(path.clone()) }
+    let home = std.sys.Env.var("HOME") ?? ""
+    for path in ["/Applications/FTLL.app","$home/Applications/FTLL.app"] {
+        if (std.sys.Fs.exists(path) ?? false) && !candidates.contains(path) { candidates.push(path.clone()) }
+    }
+    if candidates.is_empty() { findings.push(finding(.Note,"No FTLL.app in /Applications or ~/Applications (scripts/bundle-macos.sh builds one).")) }
+    for path in candidates { findings.push(bundle_check(path)) }
+}
+
+priv fn bundle_check(path: str) -> ftll.protocol.machine.Finding needs { ServiceHost } {
+    if !(std.sys.Fs.exists(path) ?? false) { return finding(.Fail,"There is no app bundle at $path.") }
+    for file in ["ftll-desktop","ftll"] {
+        if !(std.sys.Fs.exists("$path/Contents/MacOS/$file") ?? false) { return finding(.Fail,"$path has no Contents/MacOS/$file.") }
+    }
+    let .Some(result) = probe("codesign",["--verify","--strict",path.clone()]) else { return finding(.Note,"Could not check $path's signature.") }
+    if !(result.status is .Code { code: 0 }) { return finding(.Fail,"$path's signature doesn't hold, so macOS may refuse to open it: ${result.stderr.trim()}") }
+    let .Some(version) = probe("$path/Contents/MacOS/ftll",["--version"]) else { return finding(.Fail,"The ftll in $path did not report its version.") }
+    let .Some(v) = binary_version(version.stdout) else { return finding(.Fail,"The ftll in $path did not report its version.") }
+    let info = probe("plutil",["-extract","CFBundleShortVersionString","raw","$path/Contents/Info.plist"])
+    if info is .Some(plist) && plist.status is .Code { code: 0 } {
+        let declared = plist.stdout.trim()
+        if v != declared { return finding(.Fail,"$path says it is version $declared, but its embedded ftll is $v. Rebuild it with scripts/bundle-macos.sh.") }
+        if v != ftll.link.VERSION { return finding(.Note,"$path is version $v and its embedded ftll matches; this ftll is ${ftll.link.VERSION}.") }
+        return finding(.Ok,"$path is version $v, and its embedded ftll matches.")
+    }
+    finding(.Fail,"$path's Info.plist has no CFBundleShortVersionString.")
+}

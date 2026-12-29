@@ -1,0 +1,133 @@
+namespace ftll.cli
+
+priv fn listener_pid(port: u16) -> u32 needs { std.sys.Process } {
+    let .Some(out) = probe("lsof",["-nP","-iTCP:$port","-sTCP:LISTEN","-t"]) else { return 0 }
+    for line in out.stdout.lines() {
+        let pid = std.num.parse_u32(line.trim()) ?? 0
+        if pid > 0 { return pid }
+    }
+    0
+}
+
+priv fn process_name(pid: u32) -> str needs { std.sys.Process } {
+    let .Some(out) = probe("ps",["-o","comm=","-p","$pid"]) else { return "" }
+    let components = out.stdout.trim().split("/")
+    if components.is_empty() { "" } else { components[components.len()-1].clone() }
+}
+
+priv fn handshake(local: Local) -> Option<str> needs { Client } {
+    let .Ok(fd) = try ftll.link.connect(std.sys.SocketAddr.localhost(local.port)) else { return .None }
+    let .Ok(stream) = try ftll.link.Stream.take(move fd) else { return .None }
+    defer stream.close()
+    let greeting = ftll.protocol.Hello { name: "ftll doctor",role: .Client,protocol: ftll.protocol.PROTOCOL_VERSION }
+    if (ftll.link.read_local_token("${local.dir}/local.token") ?? .None) is .Some(token) { greeting.auth = .Some("local:$token") }
+    let welcome = match (try stream.dial(greeting)) {
+        .Ok(w) => w.clone()
+        .Err(.Refused(r)) => return .Some("a version that says: ${r.reason}.")
+        _ => return .None
+    }
+    let machine = if welcome.machine is .Some(id) { id.value.clone() } else { welcome.name.clone() }
+    let software = welcome.software.clone() ?? "FTLL"
+    let extra = if welcome.software.is_some() && software != "ftll ${ftll.link.VERSION}" { " It runs $software; this is ftll ${ftll.link.VERSION}." } else { "" }
+    .Some("$software on machine $machine.$extra")
+}
+
+priv fn connection_checks(opts: Doctor, running: Map<u32,str>,mut findings: Vec<ftll.protocol.machine.Finding>) needs { Client, ServiceHost } {
+    let port = opts.port
+    let first = running.keys()
+    let other = if first.is_empty() { "" } else { running.get_cloned(first[0]) ?? "" }
+    if (try std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{})) is .Ok(fd) {
+        std.sys.Net.close_quiet(move fd)
+        if other.is_empty() { findings.push(finding(.Ok,"Port $port is free.")) }
+        else { findings.push(finding(.Note,"Port $port is free, though the service $other is running; it may still be starting, or listen elsewhere.")) }
+        return
+    }
+    let pid = listener_pid(port)
+    let who = if pid == 0 { "a process this user can't see" } else { "pid $pid" }
+    if pid != 0 {
+        let name = process_name(pid)
+        if !name.is_empty() { who.push(", $name") }
+    }
+    let dir = if std.sys.Fs.exists("${opts.root}/local.token") ?? false { opts.root.clone() } else { "${opts.root}/commander" }
+    let local = Local { dir: move dir,port }
+    let .Some(answer) = handshake(local) else {
+        findings.push(finding(.Fail,"Port $port is held by something that isn't FTLL ($who). Free it, or run FTLL with --port."))
+        return
+    }
+    if running.get_view(pid) is .Some(label) { findings.push(finding(.Ok,"Port $port is held by the service $label ($who): $answer")) }
+    else if !other.is_empty() { findings.push(finding(.Fail,"Port $port is held by FTLL ($who), not by the service $other, so the service can't take it. Stop that FTLL and the service will.")) }
+    else { findings.push(finding(.Note,"Port $port is held by FTLL ($who, started by the app or a terminal): $answer")) }
+    if (try rpc(local,"ftll doctor",.Machine(.Network))) is .Ok(.Network { network }) { network_findings(network,mut findings) }
+    let .Ok(bytes) = try request(local,"ftll doctor",.Account(.List)) else { return }
+    defer bytes.zeroize()
+    let .Ok(.Accounts { accounts }) = try std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) else { return }
+    if accounts.is_empty() {
+        findings.push(finding(.Ok,"The construct keeps no provider accounts; agents use what each machine's OpenCode has. Add one with `ftll accounts add-key PROVIDER`."))
+    }
+    for a in accounts {
+        let kind = if a.kind == .Endpoint { "endpoint" } else { "${ftll.protocol.credential.provider_name(a.integration)} account" }
+        let active = if a.active == .Some(true) { " (in use)" } else { "" }
+        let name = "The $kind ${a.label}$active"
+        let failed: Vec<str> = []
+        for m in a.machines { if m.applied is .Failed { .. } { failed.push(m.machine.value.clone()) } }
+        let plural = if a.machines.len() == 1 { "" } else { "s" }
+        findings.push(match a.state {
+            .NeedsSignIn { reason } => finding(.Note,"$name needs signing in again: $reason.")
+            .Rejected { reason } => finding(.Note,"$name was refused: $reason.")
+            .Expiring => finding(.Note,"$name expires soon; sign in again before it does.")
+            .Ok if !failed.is_empty() => finding(.Note,"$name is fine, but didn't reach ${std.text.join(failed,", ")}.")
+            .Ok => finding(.Ok,"$name is fine, on ${a.machines.len()} machine$plural.")
+        })
+    }
+}
+
+priv fn network_findings(n: ftll.protocol.machine.Network,mut findings: Vec<ftll.protocol.machine.Finding>) {
+    if n.endpoint is .Some(key) {
+        let over = if n.transport == "iroh" { "pairing links name it" } else { "pairing links still name TCP (`--transport tcp`)" }
+        findings.push(finding(.Ok,"The construct's iroh key is $key; $over."))
+        let mode = n.relay.clone() ?? "off"
+        let url = n.relay_url.clone() ?? ""
+        if mode == "off" { findings.push(finding(.Note,"Relay mode off: other machines reach this construct only by its address or on the LAN.")) }
+        else if n.relay_connected == .Some(true) {
+            let kind = if mode == "commander" { "its own relay" } else { "a relay you run" }
+            findings.push(finding(.Ok,"Relay mode: $kind, at $url; the construct is connected to it."))
+        } else if n.relay_connected == .Some(false) {
+            let why = if n.relay_error is .Some(error) { " ($error)" } else { "" }
+            findings.push(finding(.Fail,"Relay mode: the construct can't reach its relay at $url$why."))
+        } else { findings.push(finding(.Note,"Relay mode: $mode, at $url; not connected yet.")) }
+    } else { findings.push(finding(.Note,"Other machines link to this construct over TCP and TLS (`--transport tcp`); iroh is off.")) }
+    if n.warning is .Some(message) {
+        let warning = message.replace("only this machine","Only this machine")
+        findings.push(finding(.Note,if warning.ends_with(".") { warning.clone() } else { "$warning." }))
+    }
+    for link in n.links {
+        let kind = if link.role == .Satellite { "satellite" } else { "app" }
+        let route = if link.route is .Some(r) { r.name() } else { "on an unknown path" }
+        findings.push(finding(.Ok,"The $kind ${link.name} links over ${link.transport}, $route."))
+    }
+}
+
+priv fn executor_summary(status: ftll.protocol.executor.Status) -> str {
+    let mode = match status.mode { .Off => "off", .Managed => "run by FTLL", .Attach { url,.. } => "the one at $url", .Cloud { .. } => "Executor Cloud" }
+    let state = match status.state { .Off => "off", .NotInstalled => "not installed", .Starting => "starting", .Running => "running", .Unreachable => "not reachable" }
+    let text = "Executor ($mode): $state"
+    if status.version is .Some(v) { text.push(", $v") }
+    if status.state == .Running && status.url is .Some(url) { text.push(" at $url") }
+    move text
+}
+
+priv fn executor_check(local: Local) -> ftll.protocol.machine.Finding needs { Client } {
+    if (try request(local,"ftll doctor",.Executor(.Status))) is .Ok(bytes) {
+        if (try std.json.decode_bytes<ftll.protocol.executor.Reply>(bytes)) is .Ok(.Status { status }) {
+            let line = executor_summary(status)
+            if status.state == .Running { return finding(.Ok,"$line. Agents reach it as the one `executor` MCP server on machines given the built-in loadout (`ftll loadout assign executor --global`)") }
+            if status.next is .Some(next) { return finding(.Note,"$line. FTLL recommends Executor as the one MCP server every machine gets: credentials stay on the construct and agents load tools on demand. Next: `$next`") }
+            return finding(.Note,if status.detail is .Some(detail) { "$line: $detail" } else { line.clone() })
+        }
+    }
+    let pinned = ftll.protocol.executor.PINNED
+    if std.sys.Fs.exists("${local.dir}/executor/npm/node_modules/.bin/executor") ?? false {
+        return finding(.Ok,"Executor $pinned is installed for the construct on this machine, which runs it once it starts")
+    }
+    finding(.Note,"Executor isn't installed for the construct on this machine. FTLL recommends it as the one MCP server every machine gets: credentials stay on the construct and agents load tools on demand. Next: `ftll mcp executor install` with the construct running (it installs Executor $pinned into the construct's own folder)")
+}

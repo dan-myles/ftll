@@ -104,7 +104,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
 }
 
 priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
-    needs { std.sys.Process, std.sys.TlsRoots, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
+    needs { std.sys.Process, std.sys.TlsRoots, pty.PtySys, ftll.terminals.JobControl, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
         ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
         Workers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
         std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
@@ -121,6 +121,12 @@ priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Co
         if port == 0 { std.sys.Process.exit(1) }
         let local = args.clone()
         local.commander = .Some("127.0.0.1:$port")
+        if (try std.sys.Process.self_path()) is .Ok(program) {
+            let root = std.path.parent(local.data_dir) ?? "."
+            let flags: Vec<str> = ["--data-dir",root.clone()]
+            if local.opencode is .Some(path) && path != "opencode" { flags.push("--opencode-bin"); flags.push(path.clone()) }
+            local.doctor = .Some(ftll.satellite.DiagnosisCommand { program: program.clone(),args: move flags,port })
+        }
         std.sys.Process.exit(ftll.satellite.run_config(move local))
     }
     1

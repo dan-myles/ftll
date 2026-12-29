@@ -13,7 +13,7 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   pages.blood routes nearby HTTP requests for MCP, hooks, visuals and artifacts.
 - up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Missing service
-  ownership, log rotation, doctor, and update hooks.
+  ownership and log rotation.
 - trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
   satellite and client links over TCP/TLS and iroh. Missing QR output,
   approval without a code, fleet roles and agents. fleet.blood handles devices,
@@ -29,12 +29,18 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
   startup. Verified launchd on a disposable label. Linux systemd is pending
-  live verification. Missing --replace, rotation and doctor/.
+  live verification. Missing --replace and rotation.
 - update.rs and release.rs, update.blood handles local binary and Blood checkout
   updates, channel checks and signed installs. Local binary rollback and fresh
-  readiness were verified with launchd. Signed installs need a live drill.
+  readiness were verified with launchd. R1 verified signed installs, invalid signatures
+  and rollback on failed readiness with a disposable launchd service.
   Background host updates and apply-staged are missing.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status
   and uninstall with a login shell PATH check, marked profile entries and
   a shim. OpenCode discovery through this PATH is still missing.
+- doctor/, doctor*.blood checks local services, data permissions, SQLite
+  integrity, the listening process, network, accounts, Executor, OpenCode,
+  GitHub CLI and app signing. SQLite checks need the sqlite3 command.
+  Missing trace, Simlock, Baku and some relay diagnostics. JSON and exit
+  codes matched Rust on a fresh folder and an isolated running up.
