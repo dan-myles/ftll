@@ -61,8 +61,8 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay in [fleet.blood](fleet.blood). |
 | `relay.rs` | [relay.blood](relay.blood), [relay_host.blood](../link/relay_host.blood) | Authenticated private relay, address discovery, n0 selection and publication. Tested 20 concurrent Rust peers and a 100 MiB upload and download via private relay. WAN failover remains unverified. |
 | `release.rs` | [updates.blood](updates.blood), [update_driver.blood](update_driver.blood) | Signed intake, version and channel checks, staged install, idle window, durable restart intent. Host service admission and restart belong to the CLI. |
-| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Scheduled by the updates subject. Isolated probe recovered a restarting Construct. A real signed install remains untested. |
-| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Scheduled by the updates subject. Isolated probe recovered a restarting Construct. A real signed install remains untested. |
+| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Scheduled by the updates subject. Isolated probe recovered a restarting Construct. A live signed app rollout remains untested. |
+| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Scheduled by the updates subject. Isolated probe recovered a restarting Construct. R1 verified Rust to Blood handoff and a late satellite with an aged journal on throwaway machines. |
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
 | `server/agents.rs` | [agents.blood](agents.blood) | One-shot Git and grep subscriptions with generation checks, deadlines, result limits and unsubscribe. Terminal attachment supports bidirectional IO. |
@@ -80,7 +80,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |
 | `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |
 | `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | [Atomic pin and switch](transfer.blood), [restartable driver](transfer_driver.blood), verified blob lanes and durable release or rollback. Automatic repository checkout and retargeting live Git streams remain. |
-| `update.rs` | [update_commands.blood](update_commands.blood) | Status, check, now, fleet, logs, retry and signed satellite updates. App archive comes from the signed release. No unsigned local build offers. OpenCode forwarded to the satellite. CLI dispatch is wired. Self-install stays disabled until the host verifies service ownership and provides restart recovery. |
+| `update.rs` | [update_commands.blood](update_commands.blood) | Status, check, now, fleet, logs, retry and signed satellite updates. The signed app archive must contain the same executable digest as this Construct. No unsigned local build offers. OpenCode forwarded to the satellite. CLI dispatch is wired. Self-install stays disabled until the host verifies service ownership and provides restart recovery. |
 | `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. A standalone probe verified duplicate suppression and retry delay. Feature schedulers still run independently. |
 
 

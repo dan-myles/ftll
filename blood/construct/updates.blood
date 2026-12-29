@@ -30,6 +30,7 @@ priv struct ReleaseState {
     available: Option<ftll.protocol.UpdateAvailable> = .None
     staged: Option<ftll.release.Staged> = .None
     forced: bool = false
+    failed: Option<str> = .None
     rollout: Option<Rollout> = .None
     channel: str = ""
 }

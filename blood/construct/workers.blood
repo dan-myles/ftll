@@ -129,6 +129,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
     let advertised = listener.endpoint.host.clone()
+    Pages.advertise(listener.endpoint)
     let drift = FleetDrift {}
     let stamp: u64 = 0
     // Charge a job until the worker returns. A timeout, cancellation or new
@@ -190,6 +191,10 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
                         continue
                     }
                     if !session.satellite && reach_request(mut host,mut socket,mut listener,bridge,session.caller,id,bytes) is .Some(response) {
+                        if listener.endpoint.host != advertised {
+                            advertised = listener.endpoint.host.clone()
+                            Pages.advertise(listener.endpoint)
+                        }
                         send_peer(mut host,mut transport,slot,response)
                         continue
                     }

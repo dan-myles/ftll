@@ -11,6 +11,8 @@ priv fn app_bundle(dir: str) -> str needs { ftll.release.Verify,std.sys.Process,
     let build = ftll.link.file_digest(exe) catch { _ => fail unsupported() }
     let release = ftll.release.release(ftll.release.github(),"v${ftll.link.VERSION}") catch { _ => fail unsupported() }
     let bytes = release.fetch(ftll.release.APP_ASSET) catch { _ => fail update_error("Could not verify the app archive.") }
+    let embedded = ftll.release.app_digest(bytes,dir) catch { _ => fail update_error("Could not check the app's embedded build.") }
+    if embedded != build { fail board_conflict("The signed app does not match this Construct's build.") }
     let blob = blobs(dir).store(bytes) catch { _ => fail update_error("Could not store the app archive.") }
     std.json.encode(ftll.protocol.CoreReply.AppBundle { blob,size: bytes.len(),build })
 }
@@ -39,6 +41,7 @@ priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
             if data.rollout is .Some(fleet) && fleet.rows[0].participant.progress is .Failed { .. } && data.available is .Some(v) && v.version == fleet.version {
                 fail board_conflict("Retry the failed Construct update.")
             }
+            data.failed = .None
             data.forced = true
         }
         .Fleet { version } => {
@@ -71,7 +74,7 @@ priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
                 retry_target(mut fleet,target,attempt,now)?
                 checkpoint(dir,fleet)?
                 data.rollout = .Some(move fleet)
-                if target is .Construct { data.next_check = 0 }
+                if target is .Construct { data.next_check = 0; data.failed = .None }
             } else { return std.json.encode(ftll.protocol.UpdateReply.Logs { entries: fleet.rows[i].history.clone() }) }
         }
         .Machine { machine } => {

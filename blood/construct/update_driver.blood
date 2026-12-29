@@ -28,7 +28,7 @@ priv fn in_window(status: ftll.protocol.UpdateStatus,now: i64) -> bool needs { s
 
 priv fn construct_phase(mut data: ReleaseState,dir: str,phase: ftll.protocol.UpdatePhase,progress: ftll.protocol.UpdateProgress)
     needs { std.sys.Fs,std.sys.Random,std.sys.Clock } fails { Rejected } {
-    if data.rollout is .Some(r) && pending_release(r) {
+    if data.rollout is .Some(r) && pending_release(r) && r.rows[0].participant.progress != progress {
         let fleet = r.clone()
         transition_update(mut fleet.rows[0],progress,now_ms())
         checkpoint(dir,fleet)?
@@ -41,7 +41,7 @@ priv fn apply_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut d
     needs { ReleaseHost } fails { Rejected } {
     let .Some(available) = data.available else { return }
     let version = available.version.clone()
-    if data.staged.is_none() || !newer(version,status.current) || status.channel != data.channel || data.phase is .Applying { .. } | .Failed { .. } { return }
+    if data.failed == .Some(version.clone()) || data.staged.is_none() || !newer(version,status.current) || status.channel != data.channel || data.phase is .Applying { .. } | .Failed { .. } { return }
     let explicit = data.rollout is .Some(r) && pending_release(r)
     if data.rollout is .Some(r) {
         if explicit && r.version != version { return }
@@ -64,6 +64,7 @@ priv fn apply_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut d
     std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
     UpdateHost.install(staged,version) catch {
         Rejected { message,.. } => {
+            data.failed = .Some(version.clone())
             construct_phase(mut data,dir,.Failed { error: message.clone() },.Failed { reason: board_cut(message,1024) })?
             data.forced = false
         }
@@ -199,6 +200,7 @@ priv fn update_tick(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut dat
     if data.phase is .Applying { .. } {
         if data.handover > 0 && now >= data.handover {
             let reason = "The service did not restart the Construct."
+            if data.phase is .Applying { version } { data.failed = .Some(version.clone()) }
             construct_phase(mut data,config.data_dir,.Failed { error: reason.clone() },.Failed { reason })?
         }
         return
@@ -208,7 +210,8 @@ priv fn update_tick(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut dat
     if (now >= data.next_check || (!data.channel.is_empty() && data.channel != status.channel) || (pinned && data.channel.is_empty())) && !data.forced {
         refresh_release(state,mut data,config.data_dir,status)?
     }
-    apply_release(state,mut data,config,db,status)?
+    // A download can outlive changes to the channel or automatic update window.
+    if data.staged.is_some() { apply_release(state,mut data,config,db,update_policy(db)?)? }
     let apps = app_list(live)?
     follow_release(state,mut data,config,db,live,apps,release_status(db,apps,data)?)?
 }
