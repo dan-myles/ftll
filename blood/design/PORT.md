@@ -89,6 +89,10 @@ The following differences remain.
 - Fields, switches, menu and select rows, focus outlines, tooltip positioning and
   caret rendering follow Blood's native widgets. The grouped palette uses
   the same sample groups and counts. Highlight ranges and keycap spacing differ.
+  Buttons use a 5 pt corner and frame the shortcut to match the chat controls.
+  Rune uses square secondary buttons in the controls gallery. Inactive tabs and
+  board counts use the quieter metadata colour. Its light contrast is 6.56 to 1
+  on the base and 6.11 to 1 on the panel, with 7.19 and 6.78 to 1 in dark.
   The Rust menu uses a different inset for its disabled and nested entries.
 - Window buttons in pictures are stand-ins. The live host controls native title
   bar placement. Pane borders and floating shadows use the available ui style
@@ -138,8 +142,8 @@ excluding scene preparation, image encoding and display latency.
 
 | Theme | Mean CPU per step | Mean elapsed per step | Idle draws |
 | --- | ---: | ---: | ---: |
-| Dark | 1.81 ms | 3.57 ms | 0 |
-| Light | 1.75 ms | 3.75 ms | 0 |
+| Dark | 1.56 ms | 3.32 ms | 0 |
+| Light | 1.55 ms | 3.49 ms | 0 |
 
 ```sh
 blood run ftll.gallery.main -- --measure --scene gallery/busy --theme dark --size 1440x900

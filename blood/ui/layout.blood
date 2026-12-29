@@ -245,6 +245,9 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         let author = !construct && k == 0 && turn_author(t, i)
         let gap = if author { ftll.design.SIZE_ROW_TWO } else { 0.0 }
         let line = t.messages[i].blocks[k]
+        if line.kind == .Footer && !construct && closed_work(t,i) {
+            gap = ftll.design.SIZE_ROW_TWO + ftll.design.SIZE_ROW + ftll.design.SPACE_X6
+        }
         if k > 0 && (line.kind == .CodeHeader || (line.kind == .Body && t.messages[i].blocks[k-1].code_last)) { gap = ftll.design.SPACE_X3 }
         if line.review.is_some() { gap = ftll.design.SPACE_X4 }
         if line.kind == .CodeHeader && k > 0 && t.messages[i].blocks[k-1].call.is_some() { gap = ftll.design.SPACE_X2 }

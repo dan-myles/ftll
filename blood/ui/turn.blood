@@ -13,6 +13,12 @@ priv fn turn_time(ms: i64, offset: i64) -> str {
     "$hh:$mm"
 }
 
+// Folding the intermediate messages also hides their first author row.
+// Reserve it with the disclosure so the reply keeps its original attribution.
+priv fn closed_work(t: Transcript, i: u64) -> bool {
+    t.messages[i].work_end > i + 1 && t.messages[i].work_end < t.messages.len() && t.messages[i+1].work_owner == .Some(i)
+}
+
 priv fn turn_author(t: Transcript, i: u64) -> bool {
     let message = t.messages[i]
     message.author && (i == 0 || !t.messages[i - 1].author || t.messages[i - 1].turn != message.turn)

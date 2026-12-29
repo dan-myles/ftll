@@ -33,8 +33,8 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
     // Use the same fixture on both sides of a language switch. The original
-    // approval and settings aliases have special setup below.
-    if name.starts_with("es-") && name != "es-approval" && name != "es-settings" {
+    // approval, rate limit and settings aliases have special setup below.
+    if name.starts_with("es-") && name != "es-approval" && name != "es-settings" && name != "es-limited" {
         let app = sample_language(name[3..name.len()].clone(), dark)?
         app.theme.language = .Spanish
         palette_refresh(mut app)

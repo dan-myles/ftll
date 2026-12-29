@@ -59,6 +59,7 @@ priv fn restore_hill(mut app: App, start: i64, name: str) {
     hill_message(mut snap, 401000, 401600, .Tool { name: "grep", input: r#"{"pattern":"fn icon","path":"rune/src"}"# })
     hill_message(mut snap, 402000, 402000, .AssistantMessage { streaming: true, text: "Once per size and colour. `rune::icon` draws through the same atlas as glyphs, so after the first frame an icon is one textured quad and" })
     restore(mut app, snap)
+    if !app.feed.name.is_empty() { area_receive(mut app,.Thread(move snap)) }
     side_area_receive(mut app, .Shell(move shell))
     for i in [0u64, 1, 2, 9, 3, 11] {
         let id = ftll.protocol.ThreadId { value: "t-${ids[i]}" }

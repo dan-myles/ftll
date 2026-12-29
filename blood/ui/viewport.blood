@@ -198,12 +198,24 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if line.kind == .Footer {
             if !app.transcript.messages[i].author {
                 let m = app.transcript.messages[i]
-                if m.work_end > i + 1 {
-                    v.row("work",ui.Box { h: .Fill, align: .Center }) { mut v =>
-                        let closed = app.transcript.messages[i+1].work_owner.is_some()
+                if m.work_end > i + 1 && m.work_end < app.transcript.messages.len() {
+                    let closed = closed_work(app.transcript,i)
+                    if closed && !app.construct.active {
+                        v.spacer("before-author",.Hug,.Fixed(ftll.design.SIZE_ROW))
+                        v.col("work-author",ui.Box { h: .Fixed(ftll.design.SIZE_ROW_TWO) }) { mut v =>
+                            paint_author(app,mut v,i+1)
+                        }
+                    }
+                    v.row("work",ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
                         let glyph = if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }
                         let duration = elapsed_work(m.work_ms)
                         let label = if theme.language == .Spanish { "Trabajó durante $duration" } else { "Worked for $duration" }
+                        if closed {
+                            let count = m.work_end - i - 1
+                            let steps = if theme.language == .Spanish { if count == 1 { "paso" } else { "pasos" } }
+                                else if count == 1 { "step" } else { "steps" }
+                            label.push(" · $count $steps")
+                        }
                         ftll.design.button(mut v,theme,"toggle",label,.ToggleWork(i,app.transcript.revision),ftll.design.Button { tone: .Quiet, glyph })
                         edit_choices(app, mut v, i)
                     }

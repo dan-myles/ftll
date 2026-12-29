@@ -8,7 +8,7 @@ priv fn hub_playback(name: str, dark: bool) -> Option<App> {
         "motion-artifacts-retry" => { times = [400,1000,1400,1800]; "hub-artifacts-empty" }
         "motion-studio" => { times = [350,1000,1700]; "hub-artifacts-studio" }
         "motion-home" => { times = [400,1100,1800,2500,3200,3900]; "home-review" }
-        "motion-recent" => { times = [400,1100,1700,1800]; "composer-idle" }
+        "motion-recent" => { times = [400,1100,1700,1800]; "new-thread" }
         "motion-dream" | "motion-dream-progress" => { times = [600,1400,2200,3000,3800,4300]; "dreaming" }
         "motion-memory-compare" => { times = [400,1100,1800,2500,3200,3900,4600,5300,6000]; "hub-memory-edit" }
         _ => return .None
@@ -16,7 +16,6 @@ priv fn hub_playback(name: str, dark: bool) -> Option<App> {
     let app = scene(base, dark)?
     app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
     match name {
-        "motion-recent" => { reset_thread(mut app); app.sample_header = false }
         "motion-home" => if app.side.list.rows.len() > 1 {
             let id = app.side.list.rows[1].data.id.value.clone()
             feed_status(mut app,id,.Idle)
@@ -151,11 +150,7 @@ priv fn home_beat(mut app: App, step: u64) {
         return
     }
     if recent {
-        let project = app.project_id.clone()
-        let now = app.now_ms
-        feed_record(mut app,.ThreadCreated { thread: ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-hill" },
-            project, title: "Hill-climb the app against the reference", status: .Idle, backend: "opencode",
-            created_at: now, updated_at: now, sidebar: ftll.protocol.ThreadSidebar { unread: true, finished: 1 } } })
+        feed_status(mut app,"t-hill",.Idle)
         return
     }
     if step == 0 { app.files.inbox.rows.truncate(1) }

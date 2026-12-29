@@ -272,7 +272,8 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
 
 priv fn side_rows(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
-    let scroll = std.num.min(s.scroll, std.num.max(0.0, side_extent(s) - ftll.design.SIZE_THREAD))
+    let extent = side_extent(s)
+    let scroll = std.num.min(s.scroll, std.num.max(0.0, extent - ftll.design.SIZE_THREAD))
     let offset: f32 = 0.0
     let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: 0.0, sticky: .None }
     v.stack("threads", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -313,7 +314,9 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if side_extent(s) > scroll + v.height() {
+        // The view reports window height. The gradient sits on the actual
+        // clipped list and the final project already includes trailing space.
+        if extent > 0.0 {
             v.col("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
                 ftll.design.sheet_fade(mut v,"fade",app.theme.palette.sidebar)
             }

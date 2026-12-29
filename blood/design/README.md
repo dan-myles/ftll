@@ -419,6 +419,13 @@ Use `contact(t, .Float)` on a tightly fitted outer container for the short
 shadow and `surface(t, .Float)` on its content for the long shadow and frost.
 See `dialog` in overlays.blood. A nested menu uses an opaque inner fill.
 
+Use a stable key for a growing input. The height tracks the measured
+target with the control spring and updates immediately with reduced motion.
+
+```blood
+let height = ftll.design.control_height(mut v, t, "draft-height", measured)
+```
+
 For a streamed phrase, set `RichRun.age` to seconds since arrival. Stop
 requesting frames after `MOTION_REVEAL` seconds. For custom painting,
 `reveal(t, age)` returns the same opacity. See `perf/thread-streaming`.

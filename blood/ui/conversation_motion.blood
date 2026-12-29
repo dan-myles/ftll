@@ -10,7 +10,7 @@ priv fn conversation_playback(name: str, dark: bool) -> Option<App> {
         "motion-image-retry" => { times = [400,1100,1800]; "sent-image-loading" }
         "motion-images" => { times = [400,1100,1800,2500,3200,3900,4600]; "sent-images" }
         "motion-inbox" => { times = [300,1400]; "inbox-queue" }
-        "motion-prompt-link" => { times = [300,650,950,1250,1450,1550]; "hill" }
+        "motion-prompt-link" => { times = [300,650,950,1250,1450,1550]; "machines-picker" }
         "motion-queue-changes" => { times = [400,1100,1800,2500,3200,3900,4000,4020,4100,4120,4800,5500]; "composer-queue-paused" }
         "motion-reading" => { times = [400,1600,2200,3400,4000,4600,5200,5900,6600,7300]; "" }
         "motion-retry-limit" => { times = [400,1100]; "composer-limits" }
@@ -22,12 +22,8 @@ priv fn conversation_playback(name: str, dark: bool) -> Option<App> {
     app.feed = SceneFeed { name: name.clone(), thread: app.thread.value.clone(), times: move times }
     match name {
         "motion-prompt-link" => {
-            for i in 0..app.side.list.projects.len() {
-                if app.side.list.projects[i].id.value != "p-site" { continue }
-                for machine in ["Iris","studio"] {
-                    app.side.list.projects[i].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: machine.clone() }, path: "/src/website" })
-                }
-            }
+            app.side.menu = .None
+            app.side.setup = SideSetup {}
         }
         "motion-frame" => {
             app.hub.snapshot.captains.clear()
@@ -153,10 +149,11 @@ priv fn image_beat(mut app: App, step: u64) {
 }
 
 priv fn prompt_beat(mut app: App, step: u64) {
-    let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-linked" }, project: ftll.protocol.ProjectId { value: "p-site" },
+    let project = for p in app.side.list.projects { if p.name == "website" { break p.id.clone() } } else { return }
+    let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-linked" }, project: project.clone(),
         title: "New thread", backend: "opencode", status: .Idle, created_at: 0, updated_at: 0 }
     match step {
-        0 => follow_link(mut app,"ftll://new?project=p-site&prompt=Check+the+home+page+on+a+narrow+screen.")
+        0 => follow_link(mut app,"ftll://new?project=${project.value}&prompt=Check+the+home+page+on+a+narrow+screen.")
         1 => { let _ = prompt_placement(mut app) }
         2 => if app.side.menu is .Workspace && std.mem.replace(mut app.side.setup.linked,.None) is .Some(draft) {
             app.side.menu = .None
@@ -166,6 +163,7 @@ priv fn prompt_beat(mut app: App, step: u64) {
         3 => feed_record(mut app,.ThreadCreated { thread })
         4 => {
             app.sample_header = false
+            app.nav.page = .None
             side_area_receive(mut app,.Reply(1,.Core(.Thread { thread })))
             if std.mem.replace(mut app.watch,.None) is .Some(id) {
                 switch_thread(mut app, move id)
@@ -173,7 +171,11 @@ priv fn prompt_beat(mut app: App, step: u64) {
                 app.feed.thread = app.thread.value.clone()
             }
         }
-        _ => restore(mut app,ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 10 }, thread, runs: [], items: [] })
+        _ => {
+            let snapshot = ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 10 }, thread, runs: [], items: [] }
+            restore(mut app,snapshot)
+            area_receive(mut app,.Thread(move snapshot))
+        }
     }
 }
 
