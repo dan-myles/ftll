@@ -1,0 +1,147 @@
+namespace ftll.satellite
+
+priv struct LocalScene {
+    owner: ftll.protocol.ThreadId
+    scene: ftll.devices.Scene
+    workspace: FileRoot
+    touched: u64
+    busy: Option<str> = .None
+    open: bool = false
+}
+
+@derive(std.Json)
+priv struct SceneAction {
+    action: str
+    path: Option<str> = .None
+    fresh: bool = false
+    width: Option<u32> = .None
+    height: Option<u32> = .None
+    fps: Option<u32> = .None
+    name: Option<str> = .None
+    steps: Option<i64> = .None
+    code: Option<str> = .None
+    timeout_ms: Option<u64> = .None
+    command: Option<str> = .None
+    topic: Option<str> = .None
+}
+
+priv fn scene_options(args: std.json.Value, keys: Vec<str>) -> std.json.Value {
+    let obj = std.json.object()
+    for key in keys {
+        if args.get_view(key) is .Some(value) { obj.push(key,value) }
+    }
+    if args.get_view("options") is .Some(.Object { keys: extra, values }) {
+        for i in 0..extra.len() {
+            if !keys.contains(extra[i]) || args.get_view(extra[i]).is_none() { obj.push(extra[i],values[i]) }
+        }
+    }
+    obj.finish()
+}
+
+priv fn scene_action(mut scene: ftll.devices.Scene, data: str, root: std.os.DirFd, action: SceneAction, raw: str, now: i64)
+    -> std.json.Value needs { ftll.devices.SceneHost, std.sys.Random }
+    fails { std.os.Errno, std.sys.IoError, ftll.devices.SceneError } {
+    let args = std.json.Value.parse(raw) catch { _ => fail ftll.devices.SceneError.Invalid }
+    match action.action {
+        "open" => scene.start(root,action.path,action.fresh,action.width,action.height,action.fps,now)?
+        "describe" => ftll.devices.describe_scene(data,action.command,action.topic)?
+        "inspect" => scene.inspect(scene_options(args,[]))?
+        "run" => {
+            let .Some(code) = action.code else { fail ftll.devices.SceneError.Invalid }
+            scene.run(root,code,scene_options(args,["params","post"]),action.timeout_ms,now)?
+        }
+        "render" => scene.render(root,action.path,scene_options(args,["preset","engine","width","height","samples","frame"]))?
+        "snapshot" => {
+            let .Some(name) = action.name else { fail ftll.devices.SceneError.Invalid }
+            scene.snapshot(name)?
+        }
+        "restore" => {
+            if action.name is .Some(name) { return scene.restore(.Named(name.clone()),now)? }
+            let .Some(count) = action.steps else { fail ftll.devices.SceneError.Invalid }
+            scene.restore(.Steps(count),now)?
+        }
+        "close" => scene.close(root,action.path.clone() ?? "scene.blend")?
+        _ => fail ftll.devices.SceneError.Invalid
+    }
+}
+
+priv fn scene_enabled(data: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let saved: Option<StoredLoadout> = try load_loadout("$data/$OPENCODE_HOME")
+    saved is .Some(loadout) && scenes_enabled(loadout.settings) && ftll.devices.baku_program(data).is_some()
+}
+
+priv fn scene_guard(data: str, session: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = ftll.files.hash_hex(std.bytes.of_str(session))
+    host_lock("$data/.scene-$file")?
+}
+
+priv fn local_scene(rpc: ConstructRpc, data: str, workspace: FileRoot, call: ftll.protocol.ToolCall)
+    -> ftll.protocol.ToolResult needs { ftll.devices.SceneHost, std.sys.Clock, std.sys.Random, ftll.link.OpenSsl } {
+    let .Ok(action) = try std.json.decode<SceneAction>(call.arguments) else { return tool_error("Invalid 3D action") }
+    if !scene_enabled(data) { return tool_error("3D is off or Baku is unavailable") }
+    let session = ftll.devices.session_name(call.caller)
+    let .Ok(guard) = try scene_guard(data,session) else { return tool_error("This scene is busy. Retry after the current operation finishes.") }
+    defer std.sys.Fs.close_quiet(move guard)
+    let .Ok(dir) = try workspace.canonical() else { return tool_error("Cannot find the thread checkout") }
+    let .Ok(root) = try std.os.DirFd.open_dir_nofollow(dir) else { return tool_error("Cannot open the thread checkout") }
+    defer root.close_quiet()
+    let prior = std.sync.Shared.with_mutex(rpc.calls) { mut state => state.scenes.lookup(session) }
+    let record = if prior is .Some(old) {
+        if old.owner != call.caller || old.workspace.path != workspace.path { return tool_error("The scene belongs to a different checkout") }
+        old.clone()
+    } else {
+        let sessions: Option<Vec<str>> = try ftll.devices.listed_scenes(data)
+        let adopted = sessions is .Some(names) && names.contains(session)
+        LocalScene { owner: call.caller.clone(), scene: ftll.devices.Scene.new(data,call.caller,adopted,ftll.devices.installed(data)),
+            workspace: workspace.clone(), touched: std.sys.Clock.now(), open: adopted }
+    }
+    record.busy = .Some(action.action.clone())
+    std.sync.Shared.with_mutex(rpc.calls) { mut state => state.scenes.insert(session.clone(),record.clone()) }
+    defer {
+        record.busy = .None
+        record.touched = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(rpc.calls) { mut state =>
+            if record.open { state.scenes.insert(session.clone(),record.clone()) }
+            else { let _ = state.scenes.remove(session) }
+        }
+    }
+    let stage = record.scene.stage(.None)
+    let value = scene_action(mut record.scene,data,root,action,call.arguments,std.sys.Clock.wall().ns/1000000) catch {
+        ftll.devices.SceneError.Closed => return tool_error("Open the scene first")
+        ftll.devices.SceneError.Invalid => return tool_error("Invalid scene arguments or file path")
+        ftll.devices.SceneError.Timeout => return tool_error("Baku timed out")
+        ftll.devices.SceneError.Missing | ftll.devices.SceneError.TooLarge | ftll.devices.SceneError.Refused(_) |
+        std.sys.IoError { .. } | std.os.Errno { .. } => return tool_error("Baku could not complete this operation")
+    }
+    if action.action == "open" { record.open = true }
+    if action.action == "close" {
+        record.open = false
+        if !publish_scene(rpc,record,stage,value) {
+            return ftll.protocol.ToolResult.ok("${value.encode()}\nThe files were saved but publication was not confirmed.")
+        }
+    }
+    ftll.protocol.ToolResult.ok(value.encode())
+}
+
+priv fn publish_scene(rpc: ConstructRpc, record: LocalScene, stage: ftll.protocol.SceneStage, value: std.json.Value) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl } {
+    let session = ftll.devices.session_name(record.owner)
+    let slug = "3d-${session[5..session.len()]}"
+    let take = if stage.takes.is_empty() { 0 } else { stage.takes[stage.takes.len()-1].n }
+    for part in ["blend","render"] {
+        let image = part == "render"
+        let key = if image { "render" } else { "saved" }
+        let .Some(name) = (value.get(key) ?? std.json.Value.Null).as_str() else { return image }
+        let args = std.json.object()
+        args.push("action",.Str { value: "publish" })
+        args.push("slug",.Str { value: if image { "$slug-render" } else { slug.clone() } })
+        args.push("title",.Str { value: if image { "3D model, rendered" } else { "3D model" } })
+        args.push("kind",.Str { value: if image { "image" } else { "file_ref" } })
+        args.push(if image { "path" } else { "ref_path" },.Str { value: name.clone() })
+        let call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "baku:$slug:$take:$part" },
+            caller: record.owner.clone(), tool: "project_artifact", arguments: args.finish().encode() }
+        if image && (try publish_upload(rpc,record.workspace,mut call)).is_err() { return false }
+        if forward_tool(rpc,call).error == .Some(true) { return false }
+    }
+    true
+}

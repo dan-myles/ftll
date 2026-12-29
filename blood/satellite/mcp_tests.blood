@@ -38,9 +38,18 @@ test "the MCP worker rejects an unowned session before forwarding over the link"
         let root = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move root) ?? () }
         let path = std.path.join(root.path(),DATABASE)
-        let db = ftll.store.open(path,[satellite_subject()])?
+        let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
         defer ftll.store.close(move db)
         let machine = ftll.protocol.MachineId { value: "test" }
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "root", backend: "opencode", fresh: true },1)?
+        let scene = ftll.mcp.Call { session: .Some("root"), tool: "3d", arguments: r#"{"action":"run","code":"test"}"# }
+        let allowed: Option<AuthorizedTool> = try authorize_tool(path,machine,scene,.None)
+        assert allowed.is_none()
+        let _ = append_event(db,.ProjectTrustSet { project: ftll.protocol.ProjectId { value: "p1" }, trust: .Trusted },2)?
+        let trusted = authorize_tool(path,machine,scene,.None)?
+        assert trusted.call.caller == thread
         let local = welcome(machine,ftll.protocol.LogId { value: db.log()? },"test")
         let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
         let host = listen(move socket,ftll.link.ServerIdentity.generate()?,move local)?

@@ -41,9 +41,21 @@ priv fn authorize_tool(path: str, machine: ftll.protocol.MachineId, call: ftll.m
     defer ftll.store.close(move db)
     db.batch("PRAGMA query_only=ON")?
     let tool = agent_tool(db,machine,call,limit)?
-    if tool.tool == "3d" { fail unsupported_feature("3D is unavailable on this machine") }
+    if tool.tool == "3d" {
+        let thread = thread_record(db,tool.caller)?
+        refuse_moving(db,tool.caller)?
+        let project = project_record(db,thread.project)?
+        check_prompt(project,thread,limit) catch {
+            std.sys.IoError { .. } => fail move_conflict("Cannot check project trust")
+            e => fail e
+        }
+        let args = std.json.decode<SceneAction>(tool.arguments) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid scene arguments") }
+        if args.action == "run" && project.trust != .Trusted {
+            fail ftll.protocol.RpcError { code: .Untrusted, message: "Trust the project before running scene scripts" }
+        }
+    }
     let upload: Option<FileRoot> = .None
-    if tool.tool == "project_artifact" { upload = .Some(file_root(db,.Thread(tool.caller.clone()))?) }
+    if tool.tool == "project_artifact" || tool.tool == "3d" { upload = .Some(file_root(db,.Thread(tool.caller.clone()))?) }
     if tool.tool == "issue" {
         let scope: Option<FileRoot> = try file_root(db,.Thread(tool.caller.clone()))
         if scope is .Some(root) && (try root.canonical()) is .Ok(dir) {
@@ -113,7 +125,7 @@ priv fn lookup_worker(queue: std.sync.Channel<ToolJob>) -> std.sys.Thread<()>
 // Release the lookup worker before waiting for a remote tool response.
 priv layer AgentHost(move path: str, move machine: ftll.protocol.MachineId, limit: Option<ftll.protocol.RuntimeMode>,
     move rpc: std.sync.Shared<std.sync.Mutex<ConstructRpc>>, move environment: std.sys.EnvMap, move sink: std.sync.Sink<ToolJob>): ftll.mcp.Host
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } {
     let database: str = move path
     let local: ftll.protocol.MachineId = move machine
     let policy: Option<ftll.protocol.RuntimeMode> = limit
@@ -139,6 +151,10 @@ priv layer AgentHost(move path: str, move machine: ftll.protocol.MachineId, limi
                 defer ConstructRpc.release(move handle)
                 let AuthorizedTool { call: outgoing, root } = move tool
                 if root is .Some(workspace) {
+                    if outgoing.tool == "3d" {
+                        let .Ok(data) = try std.path.parent(database) else { return tool_error("Cannot locate Baku") }
+                        provide { std.sys.Env.Fixed(env.clone()) } { return local_scene(handle,data,workspace,outgoing) }
+                    }
                     publish_upload(handle,workspace,mut outgoing) catch { e => return tool_error(e.message) }
                 }
                 forward_tool(handle,outgoing)

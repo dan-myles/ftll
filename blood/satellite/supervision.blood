@@ -134,11 +134,12 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     let environment = std.sys.Env.snapshot()
     let tunnel = rpc.share()
     defer release_tool_client(move tunnel)
+    let baku = scene_enabled(config.data_dir)
     let todo = lookups.sink()
     provide { http.DnsLookup, BackendEvents(move events), AgentHost(move database,move machine,state.max_mode,move rpc,move environment,move todo) } {
         scope {
             let executor_task = fork { serve_executor(executor_socket,executor,tunnel,config.data_dir) }
-            let tools = fork { ftll.mcp.serve(socket,endpoint,false) }
+            let tools = fork { ftll.mcp.serve(socket,endpoint,baku) }
             let normal = fork { run_server(shared,native,runtime,ready,jobs,config.data_dir,context) }
             let limited = fork { run_server(shared,restricted,runtime,ready,jobs,config.data_dir,context) }
             let shell = fork { ftll.opencode.shell_output(shared,false) }
