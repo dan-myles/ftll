@@ -1,0 +1,97 @@
+namespace ftll.loadouts
+
+pub bundle Host = { ftll.vaults.Host,ftll.link.OpenSsl }
+
+priv fn canonical(value: std.json.Value) -> str {
+    match value {
+        .Object { keys,values } => {
+            let indices: Vec<u64> = []
+            for i in 0..keys.len() { indices.push(i) }
+            indices.sort_by { a,b => std.text.cmp(keys[a],keys[b]) }
+            let out = "{"
+            for i in indices {
+                if out.len() > 1 { out.push(",") }
+                out.push(std.json.encode(keys[i]))
+                out.push(":")
+                out.push(canonical(values[i]))
+            }
+            out.push("}")
+            move out
+        }
+        .List { items } => {
+            let out = "["
+            for i in 0..items.len() {
+                if out.len() > 1 { out.push(",") }
+                out.push(canonical(items[i]))
+            }
+            out.push("]")
+            move out
+        }
+        _ => value.encode()
+    }
+}
+
+@derive(std.Json)
+priv struct Material {
+    items: Vec<ftll.protocol.config.Item>
+    secrets: Map<str,Option<u64>>
+    @std.Json(omit_empty) settings: Option<ftll.protocol.settings.MachineSettings> = .None
+}
+
+priv struct Plan {
+    bundle: ftll.protocol.config.Bundle
+    names: Vec<str>
+    missing: Vec<str>
+}
+
+priv fn plan(db: ftll.store.Db, dir: str, machine: ftll.protocol.MachineId) -> Plan
+    needs { ftll.store.Sqlite,std.sys.Random,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let projects = projects_on(db,dir,machine)?
+    let effective = resolve(db,.Some(machine.clone()),projects)?
+    let ids: Vec<ftll.protocol.ProjectId> = []
+    for project in projects { ids.push(ftll.protocol.ProjectId { value: project.clone() }) }
+    let settings = ftll.construct.settings(db)?.for_machine(machine,ids)
+    let names: Vec<str> = []
+    let password = settings.text("opencode.password",.None)
+    if settings.text("opencode.server",.None) == "external" && !password.is_empty() { names.push(password.clone()) }
+    let material = Material { items: [],secrets: Map.new() }
+    for row in effective.items {
+        for reference in row.item.secrets() {
+            if reference is .Ftll { name } && !names.contains(name) { names.push(name.clone()) }
+        }
+        material.items.push(row.item.clone())
+    }
+    names.sort()
+    for name in names {
+        let version = db.integer("SELECT coalesce(max(version),0) FROM config_secrets WHERE name=?1",[.Text(name.clone())])?
+        material.secrets.insert(name.clone(),if version == 0 { .None } else { .Some(version.to_u64()) })
+    }
+    if !settings.is_empty() { material.settings = .Some(settings.clone()) }
+    let tree = std.json.Value.parse(std.json.encode(material)) catch { _ => fail ftll.store.Error.Invalid }
+    let digest = ftll.link.sha256(canonical(tree)) catch { _ => fail invalid("Could not hash loadout") }
+    let rev = ftll.protocol.config.Rev { value: ftll.vaults.revision(db)? }
+    let bundle = ftll.protocol.config.Bundle { rev,hash: std.enc.hex_str(digest),items: material.items.clone(),force: .None,settings: material.settings.clone() }
+    Plan { bundle: move bundle,names: move names,missing: effective.missing_secrets.clone() }
+}
+
+priv fn status(db: ftll.store.Db, dir: str) -> ftll.protocol.config.Reply needs { Host } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let result: Vec<ftll.protocol.config.MachineState> = []
+    for machine in ftll.construct.machines(db)? {
+        let wanted = plan(db,dir,machine.id)?
+        let counts: Map<str,u32> = Map.new()
+        for item in wanted.bundle.items {
+            let kind = item.kind().name()
+            let count = counts.lookup(kind) ?? 0
+            counts.insert(kind.clone(),count+1)
+        }
+        let known = db.optional("SELECT json_object('applied',applied_rev,'applied_hash',applied_hash,'applied_at',applied_at,'took',json(took),'deadbolt',deadbolt,'error',CASE WHEN error_hash=?2 THEN error END,'error_at',CASE WHEN error_hash=?2 THEN error_at END) FROM config_machines WHERE machine=?1",
+            [.Text(machine.id.value.clone()),.Text(wanted.bundle.hash.clone())])? ?? "{}"
+        let wire = db.optional("SELECT json_set(?1,'$.machine',?2,'$.online',json(?3),'$.wanted',?4,'$.wanted_hash',?5,'$.in_sync',json('false'),'$.items',json(?6))",
+            [.Text(known.clone()),.Text(machine.id.value.clone()),.Text(std.json.encode(machine.status == .Online)),.Integer(wanted.bundle.rev.value.to_i64()),.Text(wanted.bundle.hash.clone()),.Text(std.json.encode(counts))])? ?? "{}"
+        let state = std.json.decode<ftll.protocol.config.MachineState>(wire) catch { _ => fail ftll.store.Error.Invalid }
+        state.in_sync = state.applied_hash == .Some(state.wanted_hash.clone())
+        if !wanted.missing.is_empty() { state.error = .Some("Missing secrets: ${std.text.join(wanted.missing,", ")}") }
+        result.push(move state)
+    }
+    .Status { rev: ftll.protocol.config.Rev { value: ftll.vaults.revision(db)? },machines: move result }
+}

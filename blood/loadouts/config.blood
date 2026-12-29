@@ -50,6 +50,7 @@ pub fn subject() -> ftll.construct.Subject {
     CREATE INDEX config_receipts_by_age ON config_receipts (at);
     "#, r#"ALTER TABLE config_secrets ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;"#],
         commands: ["config.loadout_list", "config.loadout_get", "config.loadout_put", "config.loadout_delete", "config.assign", "config.unassign", "config.resolve", "config.status", "config.sync", "config.secret_set", "config.secret_list", "config.secret_remove", "config.mcp_list", "config.mcp_get", "config.mcp_put", "config.mcp_delete"],
+        uplinks: ["machine.ready","config.blob","config.applied"],
         events: [], jobs: []
     }
 }

@@ -1,0 +1,63 @@
+namespace ftll.loadouts
+
+priv fn hook(db: ftll.store.Db, dir: str, link: Option<view ftll.construct.Live>, machine: str, tag: str, json: str)
+    -> str needs { Host } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let id = ftll.protocol.MachineId { value: machine.clone() }
+    match tag {
+        "machine.ready" => {
+            let .Some(live) = link else { fail failed() }
+            deliver(db,dir,live,id,false)?
+        }
+        "config.blob" => {
+            let request = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail invalid("Invalid blob request") }
+            let .ConfigBlob { blob } = request else { fail invalid("Expected config blob") }
+            if !names_blob(db,blob)? { fail missing("No loadout names this blob") }
+            let store = ftll.blobs.Blobs { dir: "$dir/blobs" }
+            return store.path(blob)
+        }
+        "config.applied" => {
+            let notice = std.json.decode<ftll.protocol.machine.UplinkNotice>(json) catch { _ => fail invalid("Invalid notice") }
+            let .ConfigApplied { rev,hash,took } = notice else { fail invalid("Expected config notice") }
+            if db.integer("SELECT count(*) FROM config_machines WHERE machine=?1 AND applied_rev=?2 AND applied_hash=?3",[.Text(machine.clone()),.Integer(rev.value.to_i64()),.Text(hash.clone())])? != 1 { fail conflict("Unexpected restart receipt") }
+            applied(db,id,rev,hash,took)?
+        }
+        _ => fail invalid("Unknown loadout request")
+    }
+    ""
+}
+
+priv fn route(db: ftll.store.Db, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+    -> str needs { Host } fails { ftll.store.Error,ftll.construct.Rejected } {
+    match move work {
+        .Uplink { machine,tag,json, .. } => {
+            defer json.zeroize()
+            hook(db,dir,link,machine,tag,json)?
+        }
+        .Command { request,json, .. } => {
+            defer json.zeroize()
+            let cmd = std.json.decode<ftll.protocol.config.Command>(json) catch { _ => fail invalid("Invalid config request") }
+            if cmd is .Status { return std.json.encode(status(db,dir)?) }
+            if cmd is .Sync { machine } {
+                let .Some(live) = link else { fail failed() }
+                return std.json.encode(sync(db,dir,live,machine,true)?)
+            }
+            let changed = cmd.changes()
+            let reply = command(db,dir,request,move cmd,std.sys.Clock.wall().ns/1000000)?
+            if link is .Some(live) && changed {
+                let _ = sync(db,dir,live,.None,false)?
+            }
+            move reply
+        }
+        _ => fail invalid("Unsupported loadout request")
+    }
+}
+
+pub fn serve(dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    route(db,dir,move work,link) catch {
+        ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
+        _ => fail failed()
+    }
+}

@@ -72,3 +72,13 @@ pub fn policy(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str) -> ftll.p
     let wire = ftll.protocol.secret.Scope { projects: scope.projects.clone(),machines: scope.machines.clone(),kinds: scope.kinds.clone() }
     .Policy { name: name.clone(),revision: .Some(revision.to_u64()),scope: .Some(move wire),recent: move recent }
 }
+
+pub fn service_value(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str, machine: str, action: str) -> ftll.secrets.Secret
+    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Clock } fails { ftll.store.Error,ftll.secrets.Error } {
+    let who = ftll.protocol.secret.Use { at_: std.sys.Clock.wall().ns/1000000,machine: machine.clone(),kind: "service",action: action.clone() }
+    let (_,scope,value) = current(db,vault,name)?
+    errdefer ftll.secrets.wipe(move value)
+    if !allows(scope,who) { fail ftll.secrets.Error.Denied }
+    let _ = db.execute("INSERT INTO secret_uses(name,details) VALUES(?1,?2)",[.Text(name.clone()),.Text(std.json.encode(who))])?
+    move value
+}

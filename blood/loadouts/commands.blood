@@ -45,22 +45,10 @@ pub fn command(db: ftll.store.Db, dir: str, request: str, move cmd: ftll.protoco
     }
 }
 
-pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str
-    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock }
-    fails { ftll.construct.Rejected } {
-    let .Command { request,json, .. } = move work else { fail invalid("Expected a config command") }
-    defer json.zeroize()
-    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Config database unavailable") }
-    defer ftll.store.close(move db)
-    let cmd = std.json.decode<ftll.protocol.config.Command>(json) catch { _ => fail invalid("Invalid config command") }
-    command(db,dir,request,move cmd,std.sys.Clock.wall().ns/1000000) catch {
-        ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
-        _ => fail ftll.construct.Rejected { code: "internal",message: "Config database error" }
-    }
+pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
+    serve(dir,move work,.None)?
 }
 
-pub fn handle(move work: ftll.construct.Work) -> str
-    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env }
-    fails { ftll.construct.Rejected } {
+pub fn handle(move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
     handle_at(ftll.construct.default_data_dir()?,move work)?
 }

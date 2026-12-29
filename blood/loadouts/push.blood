@@ -1,0 +1,98 @@
+namespace ftll.loadouts
+
+priv fn failed() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "internal",message: "Loadout operation failed" }
+}
+
+priv fn clear(move bundle: ftll.protocol.config.Bundle) {
+    for name in bundle.secrets.value.keys() {
+        if bundle.secrets.value.remove(name) is .Some(secret) { secret.value.zeroize() }
+    }
+}
+
+priv fn payload(db: ftll.store.Db, dir: str, machine: ftll.protocol.MachineId, planned: Plan, force: bool)
+    -> Vec<u8> needs { Host } fails { ftll.construct.Rejected } {
+    let bundle = planned.bundle.clone()
+    defer clear(move bundle)
+    if force { bundle.force = .Some(true) }
+    if !planned.names.is_empty() {
+        let vault = ftll.secrets.open(dir) catch { _ => fail failed() }
+        defer ftll.secrets.close(move vault)
+        for name in planned.names {
+            let value = ftll.vaults.service_value(db,vault,name,machine.value,"loadout") catch {
+                ftll.secrets.Error.Denied | ftll.secrets.Error.NotFound => continue
+                _ => fail failed()
+            }
+            defer ftll.secrets.wipe(move value)
+            let raw = std.text.from_utf8_slice(value.expose()) catch { _ => fail failed() }
+            bundle.secrets.value.insert(name.clone(),ftll.protocol.config.SecretValue { value: move raw })
+        }
+    }
+    let json = std.json.encode(bundle)
+    defer json.zeroize()
+    let random = std.sys.Random.bytes(16) catch { _ => fail failed() }
+    let out = std.bytes.of_str("{\"id\":\"config:${std.enc.hex_str(random)}\",\"request\":{\"kind\":\"command\",\"command\":\"config.apply\",\"bundle\":")
+    out.push_bytes(json)
+    out.push_bytes("}}")
+    move out
+}
+
+priv fn applied(db: ftll.store.Db, machine: ftll.protocol.MachineId, rev: ftll.protocol.config.Rev, hash: str, took: ftll.protocol.config.Took)
+    needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.store.Error } {
+    let now = std.sys.Clock.wall().ns/1000000
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let changed = db.execute("INSERT INTO config_machines(machine,applied_rev,applied_hash,applied_at,took) VALUES(?1,?2,?3,?4,?5)
+        ON CONFLICT(machine) DO UPDATE SET applied_rev=?2,applied_hash=?3,applied_at=?4,took=?5,error=NULL,error_hash=NULL,error_at=NULL
+        WHERE applied_rev IS NULL OR applied_rev<?2 OR (applied_rev=?2 AND (applied_hash IS NOT ?3 OR took IS NOT ?5 OR error IS NOT NULL))",
+        [.Text(machine.value.clone()),.Integer(rev.value.to_i64()),.Text(hash.clone()),.Integer(now),.Text(std.json.encode(took))])?
+    if changed > 0 {
+        let event = ftll.protocol.config.Event.Applied { machine: machine.clone(),rev,hash: hash.clone(),took,deadbolt: .None }
+        let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(event))])?
+    }
+    db.commit()?
+}
+
+pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: ftll.protocol.MachineId, force: bool)
+    needs { Host } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let (hash,rev,bytes) = {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        let planned = plan(db,dir,machine)?
+        let hash = planned.bundle.hash.clone()
+        if !force && db.integer("SELECT count(*) FROM config_machines WHERE machine=?1 AND applied_hash=?2 AND json_extract(took,'$.state')<>'restart_waiting'",[.Text(machine.value.clone()),.Text(hash.clone())])? > 0 {
+            db.rollback()
+            return
+        }
+        let bytes = payload(db,dir,machine,planned,force)?
+        errdefer bytes.zeroize()
+        db.commit()?
+        (move hash,planned.bundle.rev,move bytes)
+    }
+    let raw = live.request(machine.value,move bytes,120000) catch { _ => {
+        let _ = db.execute("INSERT INTO config_machines(machine,error,error_hash,error_at) VALUES(?1,'Loadout delivery failed',?2,?3)
+            ON CONFLICT(machine) DO UPDATE SET error=excluded.error,error_hash=?2,error_at=?3",
+            [.Text(machine.value.clone()),.Text(hash.clone()),.Integer(std.sys.Clock.wall().ns/1000000)])?
+        fail failed()
+    } }
+    defer raw.zeroize()
+    let reply = std.json.decode_bytes<ftll.protocol.config.Reply>(raw) catch { _ => fail failed() }
+    let .Applied { rev: received,hash: digest,took, .. } = reply else { fail failed() }
+    if received.value != rev.value || digest != hash { fail failed() }
+    applied(db,machine,rev,hash,took)?
+}
+
+pub fn sync(db: ftll.store.Db, dir: str, live: ftll.construct.Live, target: Option<ftll.protocol.MachineId>, force: bool)
+    -> ftll.protocol.config.Reply needs { Host } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let online = live.online()?
+    let pushed: Vec<ftll.protocol.MachineId> = []
+    let offline: Vec<ftll.protocol.MachineId> = []
+    for machine in ftll.construct.machines(db)? {
+        if target is .Some(id) && id != machine.id { continue }
+        if !online.contains(machine.id.value) { offline.push(machine.id.clone()); continue }
+        deliver(db,dir,live,machine.id,force)?
+        pushed.push(machine.id.clone())
+    }
+    if target.is_some() && offline.is_empty() && pushed.is_empty() { fail missing("Unknown machine") }
+    .Synced { pushed: move pushed,offline: move offline }
+}
