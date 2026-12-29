@@ -1,0 +1,53 @@
+{
+  "format": "blood-design",
+  "format_version": 1,
+  "id": "doc_c9a1c7c5b8f9",
+  "name": "Legacy - Code mode",
+  "folder_name": "Legacy",
+  "peer_id": 1,
+  "next_seq": 4370,
+  "next_local_id": 202,
+  "color_space": "srgb",
+  "pages": [
+    {
+      "id": "n_1:800",
+      "name": "Legacy - Code mode",
+      "order_key": "a0Q0v",
+      "file": "pages/01-legacy-code-mode.jsonl"
+    }
+  ],
+  "active_modes": [],
+  "assets": {
+    "3075d7d01053386bb1daee30127f52d992f2e7122dbc9ad3d6e3a13584562b29": {
+      "hash": "3075d7d01053386bb1daee30127f52d992f2e7122dbc9ad3d6e3a13584562b29",
+      "name": "picture.webp",
+      "width": 236,
+      "height": 12,
+      "bytes_len": 66
+    },
+    "599ec07f21fc7a3a1ce239f174131b5cfd45e3dc43908210d64da5b38465253c": {
+      "hash": "599ec07f21fc7a3a1ce239f174131b5cfd45e3dc43908210d64da5b38465253c",
+      "name": "picture.webp",
+      "width": 82,
+      "height": 850,
+      "bytes_len": 3160
+    },
+    "bc01cdcdcb5b6ca4cee7140979d5ad269f11d9c35f58620ccac8a14abf4c4e40": {
+      "hash": "bc01cdcdcb5b6ca4cee7140979d5ad269f11d9c35f58620ccac8a14abf4c4e40",
+      "name": "picture.webp",
+      "width": 32,
+      "height": 32,
+      "bytes_len": 286
+    },
+    "f9d2e16b92912b9b7688dfd373b40b7f33705e5cd00d4a8a4a7eed31dc3e7fe0": {
+      "hash": "f9d2e16b92912b9b7688dfd373b40b7f33705e5cd00d4a8a4a7eed31dc3e7fe0",
+      "name": "picture.webp",
+      "width": 82,
+      "height": 730,
+      "bytes_len": 2546
+    }
+  },
+  "snapshots": [],
+  "created_ms": 1798566274942,
+  "updated_ms": 1798570631515
+}
