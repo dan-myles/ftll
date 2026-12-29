@@ -26,6 +26,19 @@ priv fn subjects() -> ftll.construct.Subjects fails { ftll.construct.Rejected } 
     all.register(ftll.tools.subject())?
     all.register(ftll.tools.visual_subject())?
     all.register(ftll.vaults.subject())?
+    // Jobs with in-memory retries and file-backed state stay unconditional.
+    all.job_when("tools","device_leases","EXISTS(SELECT 1 FROM device_leases)")?
+    all.job_when("issues","cleanup","EXISTS(SELECT 1 FROM issues)")?
+    all.job_when("build","place","EXISTS(SELECT 1 FROM builds WHERE state IN ('queued','syncing','running')) OR EXISTS(SELECT 1 FROM build_tails)")?
+    all.job_when("provision","reconcile","EXISTS(SELECT 1 FROM provision_providers WHERE name='boat' AND secret IS NOT NULL)")?
+    all.job_when("autopilot","autopilot","EXISTS(SELECT 1 FROM autopilot WHERE active=1) OR EXISTS(SELECT 1 FROM autopilot_work) OR EXISTS(SELECT 1 FROM autopilot_delivery WHERE due IS NOT NULL)")?
+    all.job_when("scheduler","automations","EXISTS(SELECT 1 FROM automations) OR EXISTS(SELECT 1 FROM automation_fires)")?
+    all.job_when("swarm","swarm","EXISTS(SELECT 1 FROM swarm_batches WHERE state='running') OR EXISTS(SELECT 1 FROM swarm_sent) OR EXISTS(SELECT 1 FROM swarm_threads WHERE retired IS NOT NULL)")?
+    all.job_when("captain","captain","EXISTS(SELECT 1 FROM captains WHERE archived=0) OR EXISTS(SELECT 1 FROM captain_deleting) OR EXISTS(SELECT 1 FROM mirrors m LEFT JOIN captain_feeds c ON c.log=m.log WHERE c.fed IS NULL OR c.fed<m.relayed)")?
+    all.job_when("chief","chief","EXISTS(SELECT 1 FROM chief WHERE project IS NULL OR (paused=1 AND resume_at IS NOT NULL)) OR EXISTS(SELECT 1 FROM chief_decisions WHERE state='approved') OR EXISTS(SELECT 1 FROM chief_followups WHERE state='open') OR EXISTS(SELECT 1 FROM chief_errands WHERE settled IS NULL)")?
+    for name in ["slack","slack_home"] {
+        all.job_when("slack",name,"EXISTS(SELECT 1 FROM settings_values WHERE key='slack.enabled' AND value='true')")?
+    }
     move all
 }
 
@@ -46,6 +59,12 @@ test "all construct migrations can share one registry and reopen it" {
         seeded?
         let reopened = ftll.construct.open(path,registry)?
         defer ftll.store.close(move reopened)
+        let idle = registry.ready_jobs(reopened)?
+        assert !registry.job_due(idle,"tools","device_leases")
+        assert registry.job_due(idle,"ssh","connect")
+        reopened.batch("BEGIN IMMEDIATE; INSERT INTO device_leases(id,thread,host,ask,phase,asked_at) VALUES('d','t','m','{}','releasing',1)")?
+        assert registry.job_due(registry.ready_jobs(reopened)?, "tools", "device_leases")
+        reopened.rollback()
         assert reopened.integer("SELECT version FROM schema_versions WHERE subject='build'",[])? == 1
         assert reopened.integer("SELECT version FROM schema_versions WHERE subject='provision'",[])? == 3
         assert reopened.integer("SELECT due FROM provision_poll WHERE generation=7 AND delay=30",[])? == 800

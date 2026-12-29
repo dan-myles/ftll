@@ -28,6 +28,8 @@ pub shareable service Handlers default Handlers.Unavailable {
 
 pub struct Subjects {
     priv entries: Vec<Subject>
+    priv checks: Map<(str,str),u64> = Map.new()
+    priv query: str = ""
 }
 
 pub fn Subjects.new() -> Subjects {
@@ -120,11 +122,42 @@ pub fn Subjects.run_job(subjects: Subjects, subject: str, job: str) needs { Hand
     fail unsupported()
 }
 
-priv fn schedule_jobs(subjects: Subjects, jobs: std.sync.Channel<Task>, mut running: Map<(str,str),u64>, mut charges: Map<u64,str>, mut stamp: u64) {
+// Conditions are SQL constants supplied by the host at registration. Read
+// them together once per tick, before opening any worker connections.
+pub fn Subjects.job_when(mut subjects: Subjects, subject: str, job: str, condition: str) fails { Rejected } {
+    let key = (subject.clone(),job.clone())
+    for entry in subjects.entries {
+        if entry.name != subject || !entry.jobs.contains(job) { continue }
+        if subjects.checks.contains(key) { fail bad_request() }
+        let column = subjects.checks.len()
+        subjects.checks.insert(move key,column)
+        subjects.query.push(if column == 0 { "SELECT " } else { "," })
+        subjects.query.push("CASE WHEN ($condition) THEN 1 ELSE 0 END")
+        return
+    }
+    fail bad_request()
+}
+
+pub fn Subjects.ready_jobs(subjects: Subjects, db: ftll.store.Db) -> Vec<ftll.store.Value> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if subjects.query.is_empty() { return [] }
+    let rows = db.query(subjects.query,[])?
+    if rows.len() != 1 || rows[0].len() != subjects.checks.len() { fail .Invalid }
+    rows[0].clone()
+}
+
+pub fn Subjects.job_due(subjects: Subjects, ready: Vec<ftll.store.Value>, subject: str, name: str) -> bool {
+    let .Some(index) = subjects.checks.lookup((subject.clone(),name.clone())) else { return true }
+    // If a check failed, let the normal handler decide. A scheduling hint
+    // cannot prevent recovery or stand in for a transactional claim.
+    index >= ready.len() || !(ready[index] is .Integer(0))
+}
+
+priv fn schedule_jobs(db: ftll.store.Db, subjects: Subjects, jobs: std.sync.Channel<Task>, mut running: Map<(str,str),u64>, mut charges: Map<u64,str>, mut stamp: u64) needs { ftll.store.Sqlite } {
+    let ready = subjects.ready_jobs(db) ?? []
     for subject in subjects.all() {
         for name in subject.jobs {
             let key = (subject.name.clone(), name.clone())
-            if running.contains(key) { continue }
+            if running.contains(key) || !subjects.job_due(ready,subject.name,name) { continue }
             stamp += 1
             let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Job { name: name.clone() }, notice: true }
             if submit(jobs, mut charges, "background", move task) { running.insert(move key, stamp) }

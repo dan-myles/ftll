@@ -231,3 +231,41 @@ priv fn recover_devices(db: ftll.store.Db,dir: str,now: i64)
         recover_device(db,dir,row,now) catch { ftll.construct.Rejected { .. } => continue, _ => ? }
     }
 }
+
+// The client has already passed the fleet command scope check. An agent
+// releasing its own device still goes through the thread-bound device tool.
+priv fn fleet_command(db: ftll.store.Db, request: str, action: ftll.protocol.fleet.Command) -> str
+    needs { ftll.store.Sqlite,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    match action {
+        .Release { lease } => {
+            if db.optional("SELECT thread FROM device_leases WHERE id=?1",[.Text(lease.clone())])? is .Some(thread) {
+                let owner = ftll.protocol.ThreadId { value: thread.clone() }
+                if device_row(db,owner)? is .Some(row) && row.id == lease {
+                    // release_device also checks the id in its atomic phase change.
+                    release_device(db,row)?
+                }
+            }
+            std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+        .Setup { machine,tool } => {
+            let id = machine.value
+            let labels = Router.labels()?.lookup(id) ?? []
+            let host = ftll.construct.reported_host(ftll.construct.settings(db)?,machine,labels)
+            if tool == .Simlock && !host.roles.devices {
+                fail invalid("turn on Devices for $id before setting Simlock up there")
+            }
+            if tool == .Baku {
+                let os = ""
+                let arch = ""
+                for label in host.labels {
+                    if label.key == "os" { os = label.value.clone() ?? "" }
+                    if label.key == "arch" { arch = label.value.clone() ?? "" }
+                }
+                if !os.is_empty() && !arch.is_empty() && !(os == "macos" && arch == "arm64") && !(os == "linux" && arch == "x86_64") {
+                    fail ftll.construct.Rejected { code: "unsupported", message: "Baku runs on Linux x86_64 and on Macs with Apple silicon, and $id is $os $arch" }
+                }
+            }
+            Router.satellite(id,request,.Command(.Device(.Setup { tool })))?
+        }
+    }
+}

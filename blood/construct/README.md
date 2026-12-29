@@ -23,7 +23,11 @@ names. This keeps construct independent of the feature packages.
   gets Work.Event with source log, sequence and encoded event. Deduplicate
   durable effects by source log and sequence.
 - List background tasks in `jobs`. The listener offers each Work.Job once
-  per second. It skips a tick if the same subject and job are still running.
+  per second. The host can register a fixed SQL condition with
+  `subjects.job_when(subject, job, condition)?` to skip empty queues. Use
+  a condition that includes every recovery state. The listener checks these
+  together and still dispatches on query failure. Workers must recheck and
+  claim work themselves. The listener skips a tick if the same subject and job are still running.
   Run recovery before starting the listener. Jobs share the bounded handler
   pool and receive Live. Event and job results carry no reply body.
   Keep database claims atomic and network waits outside write transactions.

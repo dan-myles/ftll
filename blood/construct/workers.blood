@@ -372,7 +372,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             check_loadouts(mut drift,listener.subjects,state,jobs,mut charges,mut stamp,now)
             schedule_transfers(db,jobs,mut running,mut charges,mut stamp)?
             schedule_events(db,listener.subjects,jobs,mut running,mut charges,mut stamp)?
-            schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)
+            schedule_jobs(db,listener.subjects, jobs, mut running, mut charges, mut stamp)
             reload_listener(mut host, mut socket, mut listener, bridge)
             if listener.endpoint.host != advertised {
                 advertised = listener.endpoint.host.clone()

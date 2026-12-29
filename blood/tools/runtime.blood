@@ -92,6 +92,12 @@ priv fn key_for(db: ftll.store.Db, dir: str, work: ftll.construct.Work) -> Optio
 
 priv fn join_work(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
     needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if work is .Command { request,json,.. } && (try std.json.decode<ftll.protocol.fleet.Command>(json)) is .Ok(action) {
+        return fleet_command(db,request,action) catch {
+            ftll.construct.Rejected { code, message } => fail ftll.construct.Rejected { code, message }
+            _ => fail ftll.construct.Rejected { code: "internal", message: "Could not read or update device leases." }
+        }
+    }
     if work is .Job { name: "device_leases" } {
         let due = std.sync.Shared.with_mutex(state) { mut current =>
             if current.checked==0 || now<current.checked || now-current.checked>=60000 { current.checked = now; true } else { false }
