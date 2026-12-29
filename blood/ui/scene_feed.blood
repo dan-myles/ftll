@@ -129,6 +129,7 @@ priv fn feed_side(mut app: App, ms: i64) {
 
 priv fn feed_event(mut app: App, step: u64) {
     match app.feed.name {
+        "motion-fleet-map" => fleet_event(mut app.machines,step)
         "motion-approval" => {
             apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "decision" },
                 thread: app.thread.clone(), ordinal: 2, status: .Completed, body: .ApprovalRequest {
@@ -176,6 +177,10 @@ priv fn feed_event(mut app: App, step: u64) {
 
 priv fn feed_step(mut app: App, index: u64, mut cmds: ui.Cmds<Msg>) {
     if app.headless || app.feed.thread != app.thread.value || index > app.feed.times.len() { return }
+    if index == 0 && app.feed.name == "motion-fleet-map" {
+        app.machines.sampled = std.perf.now_ns()
+        start_fleet_scene(mut app.machines)
+    }
     if index > 0 { feed_event(mut app, index - 1) }
     if index < app.feed.times.len() {
         let previous = if index == 0 { 0 } else { app.feed.times[index - 1] }
@@ -185,10 +190,14 @@ priv fn feed_step(mut app: App, index: u64, mut cmds: ui.Cmds<Msg>) {
 
 pub fn scene_at(mut app: App, ms: i64) -> bool {
     if ms < 0 || app.feed.times.is_empty() { return false }
+    let fleet = app.feed.name == "motion-fleet-map"
+    if fleet { start_fleet_scene(mut app.machines) }
     for i in 0..app.feed.times.len() {
         if app.feed.times[i] > ms { break }
+        if fleet { app.machines.tick = app.feed.times[i].to_u64()*30/1000 }
         feed_event(mut app, i)
     }
+    if fleet && app.machines.moving { app.machines.tick = ms.to_u64()*30/1000 }
     true
 }
 

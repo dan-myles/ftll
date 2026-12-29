@@ -201,7 +201,7 @@ priv fn pending_machines(f: ftll.protocol.machine.Fleet, t: ftll.design.Theme, m
     }
 }
 
-priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, host: ftll.protocol.fleet.Host, admin: bool, mut v: ui.View<Msg>) {
+priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, host: ftll.protocol.fleet.Host, admin: bool, mut v: ui.View<Msg>, narrow: bool = false) {
     let r = host.roles
     let names = [t.word("Threads"), t.word("Builds"), t.word("Devices"), "3D", t.word("Drain")]
     let compact = ["Hilos", "Comp.", "Disp.", "3D", "Pausa"]
@@ -218,7 +218,7 @@ priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, ho
                     _ => on.clone()
                 }
             }
-            v.col_ix(i, ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0 }) }) { mut v =>
+            v.col_ix(i, ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(if narrow { 3.0 } else { ftll.design.SPACE_X2 },ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0 }) }) { mut v =>
                 ftll.design.label(mut v, t, "name", if t.language == .Spanish { compact[i] } else { names[i] }, ftll.design.TEXT_CAPTION, t.ink2)
                 ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_FIGURE, if enabled[i] && m.status == .Online { t.live } else { t.ink3 })
             }

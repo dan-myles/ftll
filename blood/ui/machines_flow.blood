@@ -1,0 +1,185 @@
+namespace ftll.ui
+
+// The six inks are the fleet legend, in FlowKind.all order.
+priv fn flow_ink(t: ftll.design.Theme, i: u64) -> ui.Color {
+    let dark: [u32;6] = [0xdedede,0x85ca98,0x929292,0x76c8c7,0x79b8ed,0xc59fe1]
+    let light: [u32;6] = [0x2e2e2e,0x2d7b48,0x717171,0x007979,0x0f68a2,0x784d96]
+    ui.Color.from_rgb(if t.dark { dark[i] } else { light[i] },1.0)
+}
+
+priv fn flow_kind(kind: ftll.protocol.flows.FlowKind) -> u64 {
+    match kind { .Turns => 0, .Files => 1, .Logs => 2, .Terminals => 3, .Devices => 4, .Scenes => 5 }
+}
+
+priv fn stroke_link(mut batch: Vec<ui.engine.TriInst>, a: ui.canvas.Pt, b: ui.canvas.Pt, width: f32, ink: ui.Color) {
+    let x = b.x-a.x
+    let y = b.y-a.y
+    let length = std.f32.sqrt(x*x+y*y)
+    if length < 0.01 { return }
+    let u = -y*width*0.5/length
+    let v = x*width*0.5/length
+    batch.push(ui.engine.tri_solid(a.x+u,a.y+v,a.x-u,a.y-v,b.x-u,b.y-v,ink,1.0,ui.engine.NO_CLIP,0))
+    batch.push(ui.engine.tri_solid(a.x+u,a.y+v,b.x-u,b.y-v,b.x+u,b.y+v,ink,1.0,ui.engine.NO_CLIP,0))
+}
+
+priv fn bead(mut batch: Vec<ui.engine.TriInst>, p: ui.canvas.Pt, ink: ui.Color) {
+    // Twelve sides at a radius of two points. Reuse the unit circle for every bead.
+    let x: [f32;13] = [2.1,1.819,1.05,0.0,-1.05,-1.819,-2.1,-1.819,-1.05,0.0,1.05,1.819,2.1]
+    for i in 0..12 {
+        batch.push(ui.engine.tri_solid(p.x,p.y,p.x+x[i],p.y+x[(i+9)%12],p.x+x[i+1],p.y+x[(i+10)%12],ink,1.0,ui.engine.NO_CLIP,0))
+    }
+}
+
+priv struct LinkCurve {
+    points: Vec<ui.canvas.Pt> = []
+    lengths: Vec<f32> = []
+    length: f32 = 0.0
+    dashed: bool
+    dotted: bool
+}
+
+// Cut the curve at the art, then measure it once. Dashes, labels, heads and
+// trails all use distance along this same path, even on a relayed link.
+priv fn link_curve(center: ui.canvas.Pt, to: ui.canvas.Pt, hub: f32, node: FleetNode) -> Option<LinkCurve> {
+    let route = if node.link is .Some(link) && link.route.is_some() { link.route } else { node.route }
+    let dashed = node.online && (route is .Some(.Relayed) || route is .Some(.RelayedCommander))
+    let dotted = !node.online || route.is_none() || route is .Some(.RelayedN0)
+    let x = to.x-center.x
+    let y = to.y-center.y
+    let length = std.f32.sqrt(x*x+y*y)
+    if length <= hub+26.0 { return .None }
+    let a = ui.canvas.Pt.new(center.x+x*hub/length,center.y+y*hub/length)
+    let b = ui.canvas.Pt.new(to.x-x*26.0/length,to.y-y*26.0/length)
+    let arm = ftll.design.fit_arm(a,b,dashed)
+    let path = LinkCurve { dashed,dotted }
+    let previous = a
+    for i in 0..33 {
+        let p = arm.point(i.to_f32()/32.0)
+        let dx = p.x-previous.x
+        let dy = p.y-previous.y
+        path.length += std.f32.sqrt(dx*dx+dy*dy)
+        path.points.push(p)
+        path.lengths.push(path.length)
+        previous = p
+    }
+    if path.length < 0.01 { return .None }
+    .Some(move path)
+}
+
+priv fn curve_at(path: LinkCurve, distance: f32, lane: f32 = 0.0) -> ui.canvas.Pt {
+    let d = distance.clamp(0.0,path.length)
+    let lo = 0u64
+    let hi = 32u64
+    while hi > lo+1 {
+        let mid = (lo+hi)/2
+        if path.lengths[mid] < d { lo = mid } else { hi = mid }
+    }
+    let p = path.points[lo]
+    let q = path.points[hi]
+    let dx = q.x-p.x
+    let dy = q.y-p.y
+    let length = (path.lengths[hi]-path.lengths[lo]).max(0.001)
+    let f = (d-path.lengths[lo])/length
+    ui.canvas.Pt.new(p.x+dx*f-dy*lane/length,p.y+dy*f+dx*lane/length)
+}
+
+@derive(Copy)
+pub struct FlowTravel {
+    start: u64
+    phase: f32
+    steps: u64
+    count: u64
+}
+
+priv fn FlowTravel.position(travel: FlowTravel, tick: u64) -> f32 {
+    let elapsed = if tick >= travel.start { tick-travel.start } else { 0u64 }
+    // Reduce before conversion. The monotonic clock can be months old.
+    (travel.phase+((elapsed%1584)*travel.steps%1584).to_f32()/1584.0).fract()
+}
+
+// Keep the current position when throughput changes. Increasing the bead
+// count fills gaps between existing beads without shifting the old ones.
+priv fn sample_travel(mut s: MachinesArea, nodes: Vec<FleetNode>) {
+    let next: Map<str,FlowTravel> = Map.new()
+    for node in nodes {
+        let .Some(link) = node.link else { continue }
+        for rate in link.rates {
+            let kind = flow_kind(rate.kind)
+            for direction in 0..2 {
+                let bytes = if direction == 0 { rate.out_bytes } else { rate.in_bytes }
+                if bytes == 0 { continue }
+                let key = "${node.key}:$kind:$direction"
+                let phase = if s.travel.lookup(key) is .Some(old) { old.position(s.tick) } else { kind.to_f32()/6.0 }
+                let power = 0u64
+                while power < 16 && bytes >= (4096u64 << power) { power += 1 }
+                next.insert(move key,FlowTravel { start: s.tick,phase,steps: 8+power,count: 1+power*11/10 })
+            }
+        }
+    }
+    s.moving = !next.is_empty()
+    s.travel = move next
+}
+
+priv fn traffic_beads(mut batch: Vec<ui.engine.TriInst>, path: LinkCurve, node: FleetNode, s: MachinesArea, t: ftll.design.Theme, mut budget: u64) {
+    let .Some(link) = node.link else { return }
+    if t.reduced_motion { return }
+    for rate in link.rates {
+        let kind = flow_kind(rate.kind)
+        let ink = flow_ink(t,kind)
+        for direction in 0..2 {
+            let .Some(travel) = s.travel.lookup("${node.key}:$kind:$direction") else { continue }
+            let phase = travel.position(s.tick)
+            let side = if direction == 0 { 5.0 } else { -5.0 }
+            let count = std.num.min(budget,travel.count)
+            budget -= count
+            for j in 0..count {
+                let offset: f32 = 0.0
+                let bit: f32 = 0.5
+                let index = j
+                while index > 0 {
+                    if index%2 == 1 { offset += bit }
+                    index /= 2
+                    bit *= 0.5
+                }
+                let distance = (phase+offset).fract()*path.length
+                let tail = (distance-14.0).max(0.0)
+                let a = curve_at(path,if direction == 0 { tail } else { path.length-tail },side)
+                let b = curve_at(path,if direction == 0 { distance } else { path.length-distance },side)
+                let opacity = (std.num.min(distance,path.length-distance)/5.0).clamp(0.0,1.0)
+                stroke_link(mut batch,a,b,1.7,ink.with_alpha(0.30*opacity))
+                bead(mut batch,b,ink.with_alpha(opacity))
+            }
+        }
+    }
+}
+
+priv fn draw_route(mut batch: Vec<ui.engine.TriInst>, path: LinkCurve, t: ftll.design.Theme, active: bool) {
+    let ink = if path.dotted { t.ink2.with_alpha(0.62) } else if path.dashed { t.palette.chart_3 } else { t.palette.live }
+    let step = if path.dotted { 5.6 } else if path.dashed { 8.0 } else { path.length/32.0 }
+    let length = if path.dotted { 2.0 } else if path.dashed { 4.2 } else { step }
+    let count = std.num.min(512,(path.length/step).ceil().to_u64())
+    for i in 0..count {
+        let start = i.to_f32()*step
+        let end = std.num.min(path.length,start+length)
+        stroke_link(mut batch,curve_at(path,start),curve_at(path,end),if path.dotted { 0.95 } else { 1.1 },ink)
+        if active && !path.dotted {
+            for lane in [-2.0f32,2.0] {
+                stroke_link(mut batch,curve_at(path,start,lane),curve_at(path,end,lane),0.65,ink.with_alpha(0.36))
+            }
+        }
+    }
+}
+
+// Keep the grain anchored to the artwork. Stagger the fade across the field
+// so a busy hub shimmers without obscuring either lane of a transfer.
+priv fn fleet_grain(mut batch: Vec<ui.engine.TriInst>, center: ui.canvas.Pt, hub: f32, tick: u64, t: ftll.design.Theme) {
+    for i in 0..192 {
+        let x = ((i*113)%193).to_f32()-96.0
+        let y = ((i*i*71+43*i)%193).to_f32()-96.0
+        let phase = ((tick+i*37)%90).to_f32()/45.0
+        let alpha = (1.0-std.f32.abs(1.0-phase))*(1.0-(x*x+y*y)/9216.0)
+        if alpha < 0.03 { continue }
+        let p = ui.canvas.Pt.new(center.x+x*hub/54.0,center.y+y*hub/54.0)
+        stroke_link(mut batch,p,ui.canvas.Pt.new(p.x+1.4,p.y),1.4,t.palette.chart_3.with_alpha(alpha*0.44))
+    }
+}

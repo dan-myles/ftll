@@ -22,9 +22,11 @@ pub struct MachinesArea {
     credentials: Map<str, Vec<ftll.protocol.credential.Local>> = Map.new()
     art: Vec<ftll.design.Art> = []
     tick: u64 = 0
+    travel: Map<str,FlowTravel> = Map.new()
     dismissed: str = ""
     after_move: Option<MovePrompt> = .None
     moving: bool = false
+    slot_span: u64 = 0
     slots: Map<str, u64> = Map.new()
     zoom: f32 = 1.0
     zoom_target: f32 = 1.0

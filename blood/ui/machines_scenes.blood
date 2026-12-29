@@ -9,8 +9,18 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "motion-baku" { return machines_area_scene("fleet-baku-installing",dark) }
-    if name == "motion-builds" { return machines_area_scene("fleet-builds",dark) }
-    if name == "motion-ssh" { return machines_area_scene("machines-ssh-progress",dark) }
+    if name == "motion-builds" {
+        let app = machines_area_scene("fleet-thread-builds",dark)?
+        if app.machines.fleet is .Some(f) && f.activity is .Some(a) {
+            let fleet = f.clone()
+            let activity = a.clone()
+            activity.builds[1].state = .Cancelled
+            fleet.activity = .Some(move activity)
+            app.machines.fleet = .Some(move fleet)
+        }
+        return .Some(move app)
+    }
+    if name == "motion-ssh" { return machines_area_scene("machines-ssh-joined",dark) }
     let names: Vec<str> = [
         "machines-connect", "machines-connect-nearby", "machines-connect-link", "machines-connect-asking",
         "machines", "machines-map", "machines-map-quiet", "machines-satellite",
@@ -77,18 +87,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "machines-ssh-joined" { labels.push("forge") }
     for label in labels {
         if name == "state-no-machines" { break }
-        let local = label == "Iris"
-        let online = label != "pi" && label != "boat-71be04" && label != "boat-c02d55"
-        let id = std.text.lower(label)
-        let m = ftll.protocol.machine.Machine {
-            id: ftll.protocol.MachineId { value: id.clone() }, name: label.clone(), os: if local { "macOS" } else { "Linux" },
-            arch: if label == "studio" { "x86_64" } else { "aarch64" }, software: "ftll 0.1.0", log: ftll.protocol.LogId { value: id.clone() },
-            last_seen: 0, status: if online { .Online } else { .Offline }, route: if local { .Some(.Local) } else if label == "studio" { .Some(.RelayedCommander) } else if online { .Some(.Direct) } else { .None }
-        }
-        let roles = ftll.protocol.fleet.Roles { build: (name == "fleet-builds" && local) || !local && label != "pi", build_slots: 4, devices: !local && label != "pi" }
-        let tags: Vec<ftll.protocol.fleet.Label> = []
-        if label.starts_with("boat-") { tags.push(ftll.protocol.fleet.Label { key: "provider", value: .Some("boat"), detected: .Some(true) }) }
-        f.machines.push(ftll.protocol.machine.FleetMachine { machine: move m, host: .Some(ftll.protocol.fleet.Host { roles, labels: tags, device_capacity: 6 }) })
+        f.machines.push(fixture_machine(label,name == "fleet-builds"))
     }
     if name == "machines-satellite" || name == "machines-actions" || name == "machines-threads" || name == "machines-config" {
         app.machines.selected = "studio"
@@ -122,13 +121,18 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         app.machines.inspect_node = true
         app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" }))
     }
-    if name == "motion-fleet-map" { app.machines.tick = 17; app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" })) }
+    if name == "motion-fleet-map" {
+        app.feed = SceneFeed { name: name.clone(), times: [350,1000,1400,2700,3650,4600], thread: app.thread.value.clone() }
+        app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" }))
+    }
     if app.machines.page == .Map && name != "machines-map-quiet" && name != "machines-map-local" {
-        let rate = ftll.protocol.flows.Rate { kind: .Files, out_bytes: 2600000, in_bytes: 0, out_messages: 1, in_messages: 0 }
         app.machines.flows = .Some(ftll.protocol.flows.Flows { at_: 0, links: [
-            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "studio" }), route: .Some(.RelayedCommander), rtt_ms: .Some(38), rates: [rate] },
-            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "boat-3f9a2c" }), route: .Some(.Direct), rtt_ms: .Some(61), rates: [ftll.protocol.flows.Rate { kind: .Turns, out_bytes: 900000, in_bytes: 0, out_messages: 1, in_messages: 0 }] },
-            ftll.protocol.flows.LinkFlow { peer: .Viewer, route: .Some(.Direct), rtt_ms: .Some(4), rates: [ftll.protocol.flows.Rate { kind: .Devices, out_bytes: 0, in_bytes: 4200000, out_messages: 0, in_messages: 40 }] }
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "studio" }), route: .Some(.RelayedCommander), rtt_ms: .Some(38),
+                rates: [sample_rate(.Turns,3200,6400),sample_rate(.Files,2400000,180000),sample_rate(.Logs,0,24000),sample_rate(.Devices,1200,1600000)] },
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "boat-3f9a2c" }), route: .Some(.Direct), rtt_ms: .Some(61),
+                rates: [sample_rate(.Turns,2100,2600),sample_rate(.Scenes,800,900000)] },
+            ftll.protocol.flows.LinkFlow { peer: .Viewer, route: .Some(.Lan), rtt_ms: .Some(4),
+                rates: [sample_rate(.Turns,14000,1800),sample_rate(.Devices,1600000,2400),sample_rate(.Scenes,900000,600)] }
         ] })
     }
     let thread = ftll.protocol.ThreadId { value: "thread" }
@@ -345,4 +349,54 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "boat-review" { review_rental(mut app.machines) }
     machine_sheet(mut app)
     .Some(move app)
+}
+
+priv fn sample_rate(kind: ftll.protocol.flows.FlowKind, sent: u64, received: u64) -> ftll.protocol.flows.Rate {
+    ftll.protocol.flows.Rate { kind,out_bytes: sent,in_bytes: received,
+        out_messages: if sent == 0 { 0 } else { std.num.max(1,sent/16000).to_u32() },
+        in_messages: if received == 0 { 0 } else { std.num.max(1,received/16000).to_u32() } }
+}
+
+priv fn fixture_machine(label: str, builds: bool) -> ftll.protocol.machine.FleetMachine {
+    let local = label == "Iris"
+    let online = label != "pi" && label != "boat-71be04" && label != "boat-c02d55"
+    let id = std.text.lower(label)
+    let m = ftll.protocol.machine.Machine {
+        id: ftll.protocol.MachineId { value: id.clone() }, name: label.clone(), os: if local { "macOS" } else { "Linux" },
+        arch: if label == "studio" { "x86_64" } else { "aarch64" }, software: "ftll 0.1.0", log: ftll.protocol.LogId { value: id.clone() },
+        last_seen: 0, status: if online { .Online } else { .Offline }, route: if local { .Some(.Local) } else if label == "studio" { .Some(.RelayedCommander) } else if online { .Some(.Direct) } else { .None }
+    }
+    let roles = ftll.protocol.fleet.Roles { build: (builds && local) || !local && label != "pi", build_slots: 4, devices: !local && label != "pi" }
+    let tags: Vec<ftll.protocol.fleet.Label> = []
+    if label.starts_with("boat-") { tags.push(ftll.protocol.fleet.Label { key: "provider", value: .Some("boat"), detected: .Some(true) }) }
+    ftll.protocol.machine.FleetMachine { machine: move m, host: .Some(ftll.protocol.fleet.Host { roles, labels: tags, device_capacity: 6 }) }
+}
+
+priv fn start_fleet_scene(mut s: MachinesArea) {
+    s.tick = 0
+    s.travel.clear()
+    s.inspect = .None
+    fleet_event(mut s,4)
+}
+
+priv fn fleet_event(mut s: MachinesArea, step: u64) {
+    if step == 2 { s.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" })); return }
+    if step == 3 { s.inspect = .None; return }
+    if step == 0 || step == 4 {
+        let .Some(f) = std.mem.replace(mut s.fleet,.None) else { return }
+        if step == 0 { f.machines.push(fixture_machine("pi",false)) }
+        else { f.machines.retain { e => e.machine.id.value != "pi" } }
+        s.fleet = .Some(move f)
+    } else {
+        let .Some(flows) = std.mem.replace(mut s.flows,.None) else { return }
+        if step == 1 {
+            flows.at_ = 1000
+            flows.links[0].rates[1] = sample_rate(.Files,24000000,180000)
+        } else {
+            flows.at_ = 4600
+            for i in 0..flows.links.len() { flows.links[i].rates.clear() }
+        }
+        s.flows = .Some(move flows)
+    }
+    refresh_motion(mut s)
 }
