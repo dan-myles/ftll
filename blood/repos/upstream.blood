@@ -74,6 +74,9 @@ pub fn Creation.run(mut pending: Creation, generation: u64, machine: ftll.protoc
     } else { fail reject("Missing project.") }
     let owns = for c in project.checkouts { if c.machine == machine { break true } } else { false }
     if !owns { fail reject("This machine no longer holds the project.") }
+    if !GitHub.budget().authenticated {
+        fail ftll.construct.Rejected { code: "unsupported",message: "Sign in to GitHub on the Construct or set github.token in Settings." }
+    }
     match step {
         .Create { origin } => {
             if pending.claimed { fail reject("Creation was already requested.") }

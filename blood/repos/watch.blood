@@ -5,6 +5,7 @@ namespace ftll.repos
 pub struct PullFeed {
     priv changed: Map<u64,i64>
     priv fingerprints: Map<u64,str>
+    priv targets: Map<str,Vec<str>> = Map.new()
     priv checked: Map<u64,i64>
     priv repo: ftll.protocol.RepoKey
 }

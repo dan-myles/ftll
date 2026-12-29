@@ -94,11 +94,21 @@ priv fn poll_linked(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ft
             if !notified && (try GitHub.request("GET","/repos/${key.short()}/issues/events?per_page=100","",false)) is .Ok(events) {
                 if (try feed.observe(events,false,now_ms())).is_err() { feed.changed = Map.new() }
             }
+            // A new consumer needs its first delivery even if the same
+            // pull was already delivered to another thread.
+            let targets: Map<str,Vec<str>> = Map.new()
             let due: Vec<u64> = []
             for row in rows {
                 let n = row.pr.number
+                let target: Vec<str> = [row.machine.value.clone(),row.project.value.clone(),std.json.encode(n),std.json.encode(row.pr.watch)]
+                if feed.targets.get_cloned(row.thread.value) != .Some(target.clone()) {
+                    let _ = feed.fingerprints.remove(n)
+                    let _ = feed.checked.remove(n)
+                }
+                targets.insert(row.thread.value.clone(),move target)
                 if !due.contains(n) && feed.due(n,now) { due.push(n) }
             }
+            feed.targets = move targets
             let first: u64 = 0
             while first < due.len() {
                 let end = std.num.min(first+32,due.len())
