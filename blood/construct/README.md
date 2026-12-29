@@ -156,3 +156,7 @@ timeout_ms)?` for the reply and a reader. Use `live.read_tail(reader)?`,
 `SubscribeLive` or `SubscribeGrep` plain request. It unsubscribes after the
 first Git status, a final grep batch, the grep line limit or the deadline.
 It returns complete batches, so trim the final batch at the tool's limit.
+
+Provide `Startup.recover(db, dir)` for host migrations that must run just
+after the database opens. It runs under the directory lock before core
+recovery and network binding. A rejection aborts startup.

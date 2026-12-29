@@ -111,6 +111,14 @@ pub fn lock(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError,
     move fd
 }
 
+pub service Startup default Startup.Silent {
+    fn recover(db: ftll.store.Db, dir: str) fails { Rejected }
+}
+
+pub layer Startup.Silent: Startup {
+    fn recover(_db: ftll.store.Db, _dir: str) fails { Rejected } {}
+}
+
 pub service Ready default Ready.Silent {
     fn bound(port: u16)
 }
@@ -119,7 +127,7 @@ pub layer Ready.Silent: Ready {
     fn bound(_port: u16) {}
 }
 
-pub fn run_with_chief(config: Config, move subjects: Subjects) needs { Ready, std.sys.Process, DreamChief, DreamCalendar, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
+pub fn run_with_chief(config: Config, move subjects: Subjects) needs { Startup, Ready, std.sys.Process, DreamChief, DreamCalendar, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
     let dir = config.data_dir
     let guard = lock(dir)?
     defer std.sys.Fs.close_quiet(move guard)
@@ -129,6 +137,7 @@ pub fn run_with_chief(config: Config, move subjects: Subjects) needs { Ready, st
     check_start(dir, config.override_moved)?
     let db = open("$dir/commander.sqlite", subjects)?
     defer ftll.store.close(move db)
+    Startup.recover(db, dir)?
     recover(db, dir, now_ms())?
     reconcile_memory(db, dir)?
     Contributions.recover(db, dir)?
@@ -160,6 +169,6 @@ pub fn run_with_chief(config: Config, move subjects: Subjects) needs { Ready, st
     server.listen(db, mut socket)?
 }
 
-pub fn run(config: Config, move subjects: Subjects) needs { Ready, std.sys.Process, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
+pub fn run(config: Config, move subjects: Subjects) needs { Startup, Ready, std.sys.Process, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
     provide { DreamChief.Unavailable, DreamCalendar.Local } { run_with_chief(config, move subjects)? }
 }
