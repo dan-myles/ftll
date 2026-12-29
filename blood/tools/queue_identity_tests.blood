@@ -33,6 +33,8 @@ test "queue answers cannot follow an edited task, a new publication or a differe
         mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}');
             INSERT INTO threads VALUES('t','p',0,'{"status":"needs_approval"}');
             INSERT INTO runs VALUES('stopped','t','running','{}');
+            INSERT INTO items VALUES('child','t','stopped',4,'running','{"id":"child","thread":"t","run":"stopped","parent":"agent","ordinal":4,"status":"running","body":{"type":"approval_request","approval":"child","action":"edit","resources":["file"],"always":[]}}');
+            INSERT INTO items VALUES('side','t','stopped',5,'running','{"id":"side","thread":"t","run":"stopped","ordinal":5,"status":"running","body":{"type":"user_input_request","request":"side","subagent":"review","title":"Which?","questions":[]}}');
             INSERT INTO items VALUES('late','t','stopped',3,'running','{"id":"late","thread":"t","run":"stopped","ordinal":3,"status":"running","body":{"type":"approval_request","approval":"late","action":"edit","resources":["file"],"always":[]}}');
             INSERT INTO items VALUES('a','t',NULL,1,'running','{"id":"a","thread":"t","ordinal":1,"status":"running","body":{"type":"approval_request","approval":"a","action":"edit","resources":["file"],"always":[]}}');
             INSERT INTO items VALUES('q','t',NULL,2,'running','{"id":"q","thread":"t","ordinal":2,"status":"running","body":{"type":"user_input_request","request":"q","title":"Which?","questions":[]}}');"#)?
@@ -74,7 +76,7 @@ test "queue answers cannot follow an edited task, a new publication or a differe
             false
         } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? }
         assert expired
-        for key in ["approval:t:a","input:t:q","board:post:p:1","notice:n","choice:1","chief:1","ask:q","autopilot:a","cleanup:activate:1","alert:offline:m:1"] {
+        for key in ["approval:t:child","input:t:side","approval:t:a","input:t:q","board:post:p:1","notice:n","choice:1","chief:1","ask:q","autopilot:a","cleanup:activate:1","alert:offline:m:1"] {
             assert before.contains(key) && after.contains(key)
         }
         assert after.contains("board:grant:p:1:2.1") && after.contains("artifact:p:1.2") && after.contains("cleanup:1:2")

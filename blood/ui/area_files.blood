@@ -265,7 +265,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             let missing: Vec<u64> = []
             for ticket in app.files.inline.rows {
                 if ticket.item is .Some(old) {
-                    let found = for item in snapshot.items { if item.id == old.id && !(item.run is .Some(run) && interrupted.contains(run)) { break true } } else { false }
+                    let found = for item in snapshot.items { if item.id == old.id && !(item.root_request_run() is .Some(run) && interrupted.contains(run)) { break true } } else { false }
                     if !found { missing.push(ticket.revision) }
                 }
             }
@@ -273,7 +273,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
                 if decision_index(app.files.inline, rev) is .Some(i) { decision_retire(mut app.files.inline, i, "Answered elsewhere or expired.") }
             }
             for item in snapshot.items {
-                if item.run is .Some(run) && interrupted.contains(run) { continue }
+                if item.root_request_run() is .Some(run) && interrupted.contains(run) { continue }
                 if item.body is .ApprovalRequest || item.body is .UserInputRequest {
                     thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
                 }
@@ -453,10 +453,8 @@ priv fn expire_requests(mut r: Requests, event: ftll.protocol.Event) {
         i -= 1
         let .Some(old) = r.rows[i].item else { continue }
         let expired = match event {
-            .Core(.RunFinished { thread, run, outcome_ }) => {
-                let child = old.body is .ApprovalRequest { subagent: .Some(_), .. } || old.body is .UserInputRequest { subagent: .Some(_), .. }
-                old.thread == thread && old.run == .Some(run.clone()) && (!child || outcome_ is .Interrupted)
-            }
+            .Core(.RunFinished { thread, run, outcome_: .Interrupted { .. } }) =>
+                old.thread == thread && old.root_request_run() == .Some(run.clone())
             .Core(.ItemsRemoved { thread, ordinal }) => old.thread == thread && old.ordinal >= ordinal
             .Core(.ItemWithdrawn { thread, item }) => old.thread == thread && old.id == item
             .Core(.ThreadDeleted { thread }) => old.thread == thread

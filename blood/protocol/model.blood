@@ -247,6 +247,16 @@ pub fn RunOutcome.status(outcome: RunOutcome) -> RunStatus {
     }
 }
 
+// A child can still be waiting when its parent's run stops. Older
+// satellites identify the child by the parent item or the subagent name.
+pub fn TurnItem.root_request_run(item: TurnItem) -> Option<RunId> {
+    if item.parent.is_some() { return .None }
+    match item.body {
+        .ApprovalRequest { subagent: .None, .. } | .UserInputRequest { subagent: .None, .. } => item.run.clone()
+        _ => .None
+    }
+}
+
 pub fn TurnItemBody.request(body: TurnItemBody) -> Option<ApprovalId> {
     match body {
         .ApprovalRequest { approval, .. } => .Some(ApprovalId { value: approval.value.clone() }),
