@@ -106,7 +106,12 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
             .Rule => place(mut m, mut at, Line { text: "", kind: .Rule, source, indent })
             .Code { info, text } => {
                 let language = std.text.from_utf8_slice(info.slice(batch.text)) ?? ""
-                let lexer = syntax.start(language.trim())
+                let name = language.trim()
+                let lexer = syntax.start(name)
+                place(mut m, mut at, Line {
+                    text: if name.is_empty() { "text" } else { name.clone() },
+                    kind: .CodeHeader, source, indent
+                })
                 let pos = text.start
                 while pos < text.end {
                     let nl = std.bytes.find_byte(batch.text, pos, text.end, 10)
@@ -121,7 +126,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                 }
                 marker = ""
             }
-            .Raw { text } => place(mut m, mut at, Line { text: std.text.from_utf8_slice(text.slice(batch.text)) ?? "", source, indent })
+            .Raw { text } => place(mut m, mut at, Line { kind: .Raw, text: std.text.from_utf8_slice(text.slice(batch.text)) ?? "", source, indent })
             .Table { text, layout } => {
                 let table = text.slice(batch.text)
                 let header = Line { text: "", kind: .Table, source, indent }
@@ -188,6 +193,7 @@ pub fn Message.finish(mut m: Message) {
     let at = pending.closed
     pending.parser.finish { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
     resize_blocks(mut m, at)
+    disclosures(mut m)
 }
 
 pub fn markdown(source: str, streaming: bool = false) -> Message {
@@ -199,6 +205,7 @@ pub fn markdown(source: str, streaming: bool = false) -> Message {
         parser.feed(source) { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
         parser.finish { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
         resize_blocks(mut m, at)
+        disclosures(mut m)
     }
     move m
 }

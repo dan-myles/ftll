@@ -16,6 +16,7 @@ priv fn estimate(line: Line) -> f32 {
     match line.kind {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
         .Image => ftll.design.SIZE_EMPTY_SYMBOL
+        .CodeHeader => ftll.design.SIZE_ROW
         .Command => ftll.design.SIZE_BAR
         .Rule => ftll.design.SPACE_X2
         .Code => ftll.design.BRAND_CODE.line_height
@@ -26,7 +27,8 @@ priv fn estimate(line: Line) -> f32 {
 priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     theme.font(match line.kind {
         .Code | .Table | .Command => ftll.design.BRAND_CODE
-        .Heading | .Thought => ftll.design.FONT_LABEL
+        .CodeHeader => ftll.design.TEXT_CAPTION
+        .Disclosure | .Heading | .Thought => ftll.design.FONT_LABEL
         _ => ftll.design.TEXT_REPLY
     })
 }
@@ -86,8 +88,9 @@ priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs {
     let bubble = line.kind == .User
     let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
     w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
-        else if line.kind == .Writing || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
+        else if line.kind == .Disclosure || line.kind == .Writing || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
         else { 0.0 }
+    if line.kind == .Code || line.kind == .CodeHeader { w.left += ftll.design.SPACE_X4 }
     w.left += line.indent.to_f32() * ftll.design.SPACE_X4
     let limit = std.num.max(f.size_pt, width - if bubble { pad * 2.0 } else { w.left })
     w.starts.push(lo)
@@ -120,9 +123,10 @@ pub fn Transcript.scroll_by(mut t: Transcript, dy: f32) {
 }
 
 pub fn Transcript.locate(t: Transcript, y: i64) -> (u64, u64, i64) {
-    let i = t.heights.seek(y)
+    let pos = std.num.clamp(y, 0, t.heights.total() - 1)
+    let i = t.heights.seek(pos)
     let top = t.heights.top(i)
-    let k = t.messages[i].heights.seek(y - top)
+    let k = t.messages[i].heights.seek(pos - top)
     (i, k, top + t.messages[i].heights.top(k))
 }
 

@@ -46,6 +46,13 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         app.status = "Markdown showcase"
         item(mut app, .UserMessage { text: "Where do streamed deltas get joined, and how should I read the code?" })
         item(mut app, .AssistantMessage { text: "## Where deltas are joined\n\nStreaming text is joined in **`crates/ftll-opencode/src/coalesce.rs`** before it reaches the daemon, so the UI sees *at most one* append per item every 33 ms. See [the pump](crates/ftll-opencode/src/pump.rs#L35) and [OpenCode's docs](https://opencode.ai/docs).\n\n- [x] Join deltas for the same item\n- [x] Keep order across items\n- [ ] Flush on idle\n\n| Stage | Owner | Cost per delta |\n| --- | --- | --- |\n| Mapper | `ftll-opencode` | O(1) |\n| Coalescer | `ftll-opencode` | O(1) |\n| Fold | `ftll-client` | O(1) |\n\n> The UI never re-parses a whole reply: only the last block grows.\n\n```rust\npub fn push(&mut self, event: BackendEvent) -> Vec<BackendEvent> {\n    match (&mut self.held, &event.kind) {\n        (Some(held), BackendEventKind::TextDelta { key, text }) if held.key == *key => {\n            held.text.push_str(text);\n            Vec::new()\n        }\n        _ => self.held.replace(event).into_iter().collect(),\n    }\n}\n```\n\n1. Open `src/main.rs:12` for the entry point.\n2. Run `cargo test -p ftll-opencode`.\n\n<details>\n<summary>Full test output</summary>\n\n```\nrunning 4 tests\ntest coalesce::tests::a_delta_for_another_item_releases_the_first ... ok\ntest result: ok. 4 passed\n```\n</details>\n\n<details>\n<summary>Why 33 ms</summary>\n\nTwo frames at 60 Hz.\n</details>\n", streaming: false })
+        for i in 0..app.transcript.messages[1].blocks.len() {
+            if app.transcript.messages[1].blocks[i].kind == .Disclosure {
+                disclose(mut app.transcript.messages[1], i)
+                sync_height(mut app.transcript, 1)
+                break
+            }
+        }
         return .Some(move app)
     }
     if name != "demo" && name != "streaming" && name != "terminal-prompt" && name != "terminal-tests" {

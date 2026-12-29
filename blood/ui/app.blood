@@ -37,6 +37,7 @@ pub enum Msg {
     Scroll { dy: f32, height: f32 }
     All
     Copy
+    CopyCode(Point)
     Middle
     Context
     Edit(str)
@@ -81,7 +82,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                 for link in line.links {
                     if p.byte >= link.start && p.byte < link.end { app.url = .Some(link.url.clone()) }
                 }
-                if !line.detail.is_empty() { toggle_detail(mut app.transcript, p); refresh(mut app) }
+                if line.kind == .Disclosure {
+                    disclose(mut app.transcript.messages[p.row], p.block)
+                    sync_height(mut app.transcript, p.row)
+                    refresh(mut app)
+                } else if !line.detail.is_empty() { toggle_detail(mut app.transcript, p); refresh(mut app) }
             }
             app.transcript.dragging = false
             app.transcript.edge = 0.0
@@ -93,6 +98,17 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             refresh(mut app)
         }
         .All => app.transcript.select_all()
+        .CopyCode(p) => {
+            if p.row >= app.transcript.messages.len() { return }
+            let blocks = app.transcript.messages[p.row].blocks
+            let text = ""
+            for i in (p.block + 1)..blocks.len() {
+                if blocks[i].kind != .Code { break }
+                text.push(blocks[i].text)
+                text.push("\n")
+            }
+            if !text.is_empty() { app.clipboard = .Some(move text) }
+        }
         .Copy => {
             app.context = false
             let text = app.transcript.selected_text()

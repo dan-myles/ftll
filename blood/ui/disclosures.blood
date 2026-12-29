@@ -1,0 +1,44 @@
+namespace ftll.ui
+
+// Only raw HTML events can open a disclosure. Literal tags in code are text.
+priv fn disclosures(mut m: Message) {
+    let open: Vec<u64> = []
+    for i in 0..m.blocks.len() {
+        if m.blocks[i].kind != .Raw { continue }
+        let raw = m.blocks[i].text.trim()
+        if raw.starts_with("<details>") || raw.starts_with("<details ") {
+            open.push(i)
+        } else if raw == "</details>" {
+            let .Some(start) = (try open.pop()).ok() else { continue }
+            let value = m.blocks[start].text
+            let label = "Details"
+            if (try value.find("<summary>")).ok() is .Some(a) {
+                if (try value.find("</summary>")).ok() is .Some(b) && b >= a + 9 {
+                    label = value[a + 9..b].trim().clone()
+                }
+            }
+            m.blocks[start].kind = .Disclosure
+            m.blocks[start].text = move label
+            m.blocks[start].layout = Wrap {}
+            m.blocks[start].until = i + 1
+            m.blocks[start].expanded = true
+            m.heights.set(start, ui.engine.height_units(estimate(m.blocks[start])))
+            disclose(mut m, start)
+        }
+    }
+}
+
+priv fn disclose(mut m: Message, start: u64) {
+    let end = m.blocks[start].until
+    let show = !m.blocks[start].expanded
+    m.blocks[start].expanded = show
+    let i = start + 1
+    while i < end {
+        let hidden = !show || i == end - 1
+        m.blocks[i].hidden = hidden
+        let h = if hidden { 0 } else { ui.engine.height_units(std.num.max(estimate(m.blocks[i]), m.blocks[i].layout.height)) }
+        m.heights.set(i, h)
+        let line = m.blocks[i]
+        i = if line.kind == .Disclosure && !line.expanded { line.until } else { i + 1 }
+    }
+}

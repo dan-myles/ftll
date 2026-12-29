@@ -87,16 +87,25 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
 priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let line = app.transcript.messages[i].blocks[k]
     let w = line.layout
-    if w.starts.len() < 2 { return }
+    if line.hidden || w.starts.len() < 2 { return }
     let (lo, hi) = bounds(app.transcript, i, k)
     let theme = app.theme
-    let style = if line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+    let style = if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else if line.kind == .User { ui.Style { bg: .Some(theme.bubble), radius: ftll.design.RADIUS_BUBBLE } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
     let count = (app.transcript.height / w.font.line_height).to_u64() + 2
     let stop = std.num.min(w.starts.len() - 1, first + count)
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
+        if line.kind == .CodeHeader {
+            v.row("head", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+                ftll.design.label(mut v, theme, "language", line.text, ftll.design.TEXT_CAPTION, theme.ink2)
+                v.spacer("fill", .Fill, .Hug)
+                icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, "Copy code", .CopyCode(Point { row: i, block: k }))
+            }
+            ftll.design.rule(mut v, theme, "separator")
+            return
+        }
         if line.kind == .Rule { ftll.design.rule(mut v, theme, "divider"); return }
         if line.image is .Some(image) {
             v.image("image", ui.Size.new(ftll.design.SIZE_EMPTY_SYMBOL, ftll.design.SIZE_EMPTY_SYMBOL), image)
@@ -104,9 +113,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             return
         }
         for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
-        if line.kind == .Thought || line.kind == .Quote || line.kind == .Writing || (line.kind == .Command && line.passed) {
+        if line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || line.kind == .Writing || (line.kind == .Command && line.passed) {
             v.row("status", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                if line.kind == .Thought {
+                if line.kind == .Disclosure || line.kind == .Thought {
                     ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)
                 } else if line.kind == .Writing { ftll.design.mark(mut v, theme, "writing", .Running) }
                 else if line.kind == .Quote {
@@ -136,9 +145,12 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
                     let a = if i == first { start } else { 0 }
                     let b = if i == last { finish + 1 } else { m.blocks.len() }
                     v.col_ix(i, ui.Box {}) { mut v =>
-                        for k in a..b {
+                        let k = a
+                        while k < b {
                             let y = ui.engine.points(t.heights.top(i) + m.heights.top(k) - t.scroll)
                             block_view(app, mut v, i, k, y)
+                            let line = m.blocks[k]
+                            k = if line.kind == .Disclosure && !line.expanded { line.until } else { k + 1 }
                         }
                     }
                 }
