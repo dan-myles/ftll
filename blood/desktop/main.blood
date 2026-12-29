@@ -421,6 +421,8 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                 let .Ok(event) = events.try_recv() else { break }
                 if device_event(mut desk, move event) { changed = true }
             }
+            if desk.updater.done { break }
+            if update_turn(mut desk, ops, installs) { changed = true }
             if save_preferences(mut desk, requests) { changed = true }
             while !desk.abandoned.is_empty() {
                 let key = desk.abandoned[desk.abandoned.len() - 1]
@@ -433,7 +435,14 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                     final_drafts(desk, checkpoints)
                     desk.drafts = DraftStore { epoch: desk.drafts.epoch }
                 }
-                if update is .Restarted { return 0 }
+                if update is .Restarted { desk.updater.done = true; break }
+                if update_reply(mut desk, update, ops) { changed = true; continue }
+                if update is .Bytes(origin, _) && desk.updater.pending is .Fetching(id, _, _) && origin == id {
+                    let .Bytes(source, bytes) = move update else { continue }
+                    install_download(mut desk, source, move bytes, requests)
+                    changed = true
+                    continue
+                }
                 if update is .StageOffer(offer) {
                     if installs.try_send(.Stage(offer.clone())).is_err() {
                         let _ = ops.try_send(.Progress(offer.clone(), .Failed { reason: "Updater is busy" }))

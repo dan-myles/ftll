@@ -198,6 +198,7 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
             }
             let status = sample_updates(name != "settings-updates" && name != "settings-updates-no-clock")
             if name == "settings-update-app" {
+                p.connection.phase = .Upgrade { version: "0.3.2", host: false, installing: false }
                 status.current = "0.3.2"
                 status.phase = .Idle
                 status.available = .None

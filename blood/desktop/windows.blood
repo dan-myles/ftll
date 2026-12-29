@@ -16,6 +16,7 @@ priv struct Page {
 }
 
 priv struct Desktop {
+    updater: AppUpdater = AppUpdater {}
     badge: Option<u64> = .None
     drafts: DraftStore = DraftStore {}
     discard_files: bool = false
@@ -130,6 +131,8 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 }
                 desk.pages[i].peer = info.name.clone()
                 desk.pages[i].state.preferences.connection.software = info.software.clone()
+                let offer = app_offer(desk.updater.build,desk.pages[i].state.preferences.connection)
+                desk.pages[i].state.preferences.connection.offer = move offer
                 if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
                     ftll.ui.preference_result(mut desk.pages[i].state, serial, .Connected(info.name.clone()))
                 }
@@ -151,6 +154,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 state.preferences.connection.route = page.state.preferences.connection.route
                 state.preferences.connection.visible = page.state.preferences.connection.visible
                 state.preferences.connection.software = page.state.preferences.connection.software.clone()
+                state.preferences.connection.offer = page.state.preferences.connection.offer.clone()
                 state.preferences.connection.round_trip = page.state.preferences.connection.round_trip
                 if !page.state.thread.value.is_empty() && desk.store.seq.is_some() { state.watch = .Some(page.state.thread.clone()) }
                 if desk.store.seq is .Some(seq) {

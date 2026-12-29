@@ -1,0 +1,103 @@
+namespace ftll.desktop
+
+priv enum PendingApp {
+    Idle
+    Preparing(str)
+    Asking(ftll.client.Origin, str)
+    Fetching(ftll.client.Origin, str, u64)
+    Installing(ftll.client.Origin)
+}
+
+priv struct AppUpdater {
+    build: Option<str> = .None
+    serial: u64 = 0
+    pending: PendingApp = .Idle
+    done: bool = false
+}
+
+priv fn app_offer(local: Option<str>, connection: ftll.ui.Connection) -> Option<ftll.ui.AppOffer> {
+    let .Some(ours) = local else { return .None }
+    let .Some(software) = connection.software else { return .None }
+    let .Some(version) = ftll.client.newer_app(software) else { return .None }
+    let build = ftll.protocol.build_of(software)
+    if build is .Some(theirs) && (theirs == ours || theirs.len() != 12) { build = .None }
+    .Some(ftll.ui.AppOffer { version,build })
+}
+
+priv fn update_failed(mut desk: Desktop, move reason: str) {
+    desk.updater.pending = .Idle
+    for i in 0..desk.pages.len() {
+        desk.pages[i].state.preferences.error = reason.clone()
+        desk.pages[i].state.preferences.connection.updating = false
+    }
+}
+
+priv fn update_turn(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, installs: std.sync.Channel<ftll.client.Installation>) -> bool {
+    let changed = false
+    for i in 0..desk.pages.len() {
+        let .Some(request) = std.mem.replace(mut desk.pages[i].state.preferences.connection.requested,.None) else { continue }
+        if !(desk.updater.pending is .Idle) || !desk.pages[i].linked { continue }
+        let .Some(offer) = app_offer(desk.updater.build,desk.pages[i].state.preferences.connection) else { continue }
+        match move request {
+            .Download(version) => {
+                if version != offer.version { continue }
+                if installs.try_send(.Prepare(version.clone())).is_err() { update_failed(mut desk,"Updater is busy"); return true }
+                desk.updater.pending = .Preparing(move version)
+            }
+            .Restart(build) => {
+                if offer.build != .Some(build.clone()) { continue }
+                desk.updater.serial += 1
+                let origin = ftll.client.Origin { window: 0, serial: desk.updater.serial, thread: ftll.protocol.ThreadId { value: "" } }
+                if ops.try_send(.Command(origin.clone(),.Update(.App))).is_err() { update_failed(mut desk,"Client busy. Try again."); return true }
+                desk.updater.pending = .Asking(move origin, move build)
+            }
+        }
+        changed = true
+    }
+    let busy = !(desk.updater.pending is .Idle)
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.preferences.connection.updating != busy {
+            desk.pages[i].state.preferences.connection.updating = busy
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn update_reply(mut desk: Desktop, update: ftll.client.Update, ops: std.sync.Channel<ftll.client.Op>) -> bool {
+    match desk.updater.pending {
+        .Preparing(version) => {
+            if update is .Upgrade(.App(ready)) && ready == version { desk.updater.pending = .Idle }
+            else if update is .InstallFailed(failed) && failed == version {
+                update_failed(mut desk,"Could not download and verify this release.")
+                return true
+            }
+        }
+        .Asking(id, expected) | .Fetching(id, expected, _) => {
+            if update is .Disconnected || update is .Upgrade {
+                update_failed(mut desk,"The connection changed. Review the app update again.")
+                return false
+            }
+            if update is .Failed(origin, reason) && origin == id { update_failed(mut desk,reason.clone()); return true }
+            if update is .Reply(origin, reply) && origin == id {
+                if desk.updater.pending is .Asking && reply is .Core(.AppBundle { blob, size, build }) &&
+                    build.len() == 64 && build.starts_with(expected) && size > 0 && size <= ftll.release.MAX_ASSET &&
+                    ops.try_send(.Transfer(origin.clone(),.Get(blob.clone()))).is_ok() {
+                    desk.updater.pending = .Fetching(origin.clone(),build.clone(),size)
+                } else { update_failed(mut desk,"Could not confirm the Construct’s app build.") }
+                return true
+            }
+        }
+        _ => ()
+    }
+    false
+}
+
+priv fn install_download(mut desk: Desktop, source: ftll.client.Origin, move bytes: Vec<u8>, requests: std.sync.Channel<ftll.client.DeviceRequest>) {
+    let .Fetching(id,build,size) = desk.updater.pending else { return }
+    if source != id || size != bytes.len() || requests.try_send(.InstallBundle(source.clone(),move bytes,build.clone())).is_err() {
+        update_failed(mut desk,"Could not install the downloaded app.")
+        return
+    }
+    desk.updater.pending = .Installing(source.clone())
+}

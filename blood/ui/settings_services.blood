@@ -107,7 +107,7 @@ priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
     match p.page {
         .Usage => usage_view(p.services, t, mut v)
         .Updates => {
-            if p.services.update is .Some(status) { updates_view(status, t, mut v) }
+            if p.services.update is .Some(status) { updates_view(p.connection, status, t, mut v) }
         }
         .Tools => tools_view(p, t, mut v)
         _ => return false
@@ -174,7 +174,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
     }
 }
 
-priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn updates_view(connection: Connection, status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let line = match status.phase {
         .Idle => if status.available.is_some() { "Update available" } else if status.checked.is_some() { "Up to date" } else { "Not checked yet" }
         .Checking => "Checking for updates"
@@ -190,6 +190,24 @@ priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, m
             ftll.design.button(mut v, t, "now", "Update now", .Preferences(.Service(.Update(.Now))))
         } else if status.phase is .Idle || status.phase is .Failed {
             ftll.design.button(mut v, t, "check", "Check now", .Preferences(.Service(.Update(.Check))))
+        }
+    }
+    if connection.phase is .Upgrade { version,host: false,installing } {
+        v.row("app-ready", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.row(mut v, t, "app-version", "FTLL $version for this Mac",
+                ftll.design.Row { detail: if installing { "Installing…" } else { "Restart FTLL to finish updating." } })
+            if !installing { ftll.design.button(mut v, t, "restart", "Restart to update", link_msg(.Upgrade)) }
+        }
+    } else if connection.updating {
+        ftll.design.paragraph(mut v, t, "app-busy", "Downloading and verifying the app…", t.ink2)
+    } else if connection.offer is .Some(offer) && (connection.phase is .Connected || connection.phase is .Back) {
+        v.row("app", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.row(mut v, t, "app-version", "FTLL ${offer.version} for this Mac",
+                ftll.design.Row { detail: "Choose Download to keep working until you’re ready to restart." })
+            ftll.design.button(mut v, t, "app-download", "Download", link_msg(.MatchApp(false)))
+            if offer.build.is_some() {
+                ftll.design.button(mut v, t, "app-restart", "Restart to update", link_msg(.MatchApp(true)))
+            }
         }
     }
     if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.ink2) }

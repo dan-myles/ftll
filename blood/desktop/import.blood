@@ -28,7 +28,19 @@ priv fn choose_session(mut app: ftll.ui.App, id: u64, requests: std.sync.Channel
 
 priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> bool {
     match move event {
-        .Ready(prefs, _, _) => { load_preferences(mut desk, prefs); true }
+        .Ready(prefs, build, _) => {
+            desk.updater.build = move build
+            for i in 0..desk.pages.len() {
+                let offer = app_offer(desk.updater.build,desk.pages[i].state.preferences.connection)
+                desk.pages[i].state.preferences.connection.offer = move offer
+            }
+            load_preferences(mut desk, prefs)
+            true
+        }
+        .AppInstalled(origin) => {
+            if desk.updater.pending is .Installing(id) && id == origin { desk.updater.done = true }
+            true
+        }
         .Saved(origin) => saved_preferences(mut desk, origin, true)
         .Settings(origin, values) => local_reply(mut desk, origin, .Device(move values))
         .Installed(origin, _) => local_reply(mut desk, origin, .Completed)
@@ -38,11 +50,11 @@ priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> 
             area_result(mut desk, origin, .Import(origin.serial, .Some(move local)))
         }
         .Failed(origin, reason) => {
+            if desk.updater.pending is .Installing(id) && id == origin { update_failed(mut desk,move reason); return true }
             if saved_preferences(mut desk, origin, false) { return true }
             if local_failed(mut desk, origin, reason.clone()) { return true }
             area_result(mut desk, origin, .Failed(origin.serial, move reason))
         }
         .File(origin, attachment) => area_result(mut desk, origin, .AnswerFile(origin.serial, .Some(move attachment)))
-        _ => false
     }
 }

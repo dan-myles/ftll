@@ -22,7 +22,22 @@ pub struct UnsentMessage {
     machine: str
 }
 
+@derive(Eq)
+pub enum AppAction {
+    Download(str)
+    Restart(str)
+}
+
+@derive(Eq)
+pub struct AppOffer {
+    version: str
+    build: Option<str>
+}
+
 pub struct Connection {
+    offer: Option<AppOffer> = .None
+    requested: Option<AppAction> = .None
+    updating: bool = false
     software: Option<str> = .None
     since: str = ""
     fingerprint: str = ""
@@ -52,6 +67,7 @@ pub enum ConnectionAction {
     Retry
     Pause
     Expire(u64)
+    MatchApp(bool)
     Upgrade
     SendLater
     Settings(ftll.protocol.settings.Page)
@@ -160,6 +176,14 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
             let route = p.connection.route
             let rtt = p.connection.round_trip
             connection_ready(mut p, move name, route, rtt, mut cmds)
+        }
+        .MatchApp(restart) => {
+            if !p.connection.updating && (p.connection.phase is .Connected || p.connection.phase is .Back) {
+                let .Some(offer) = p.connection.offer else { return }
+                if restart {
+                    if offer.build is .Some(build) { p.connection.requested = .Some(.Restart(build.clone())) }
+                } else { p.connection.requested = .Some(.Download(offer.version.clone())) }
+            }
         }
         .Upgrade => {
             let .Upgrade { version, host: false, installing: false } = p.connection.phase else { return }

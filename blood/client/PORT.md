@@ -23,12 +23,12 @@ rows block cutover.
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
 | terminal.rs | terminal.blood, connection.blood | Attach, output via ftll.protocol.TerminalDecoder, input, resize and reconnect. List and close requests. Multiple terminals per thread via Pane |
-| device.rs | device.blood | Per-draft attachment budgets, preferences and command install. Scoped device worker and zone lookup. Host integration incomplete |
+| device.rs | device.blood | Per-draft attachment budgets, preferences and command install. Scoped device worker and zone lookup. Desktop routes device events in import.blood and saves preferences through remembered.blood |
 | session_file.rs | session_file.blood | Selected file import and format allowlists |
-| userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Two-second save_now available for host shutdown, wiring pending |
+| userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Desktop drains save_now on normal shutdown. Two launches retained the scaled window frame and unrelated Rust settings |
 | userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
-| app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Missing host wiring for this path. Signed fake server exercised separately |
-| this_mac.rs | this_mac.blood | Survey, stop, role change and removal. Removal not exercised |
+| app_update.rs | app_update.blood | Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Desktop Settings offers Download or Restart to update for newer versions. Construct requires its verified release. Same-version replacements are refused. Signed staging checked separately from the settings snapshot, live rollout unverified |
+| this_mac.rs | this_mac.blood | Survey, stop, role change and removal. A disposable data directory and preferences were removed with a sibling retained. No active service or shim in that check |
 | stage.rs | media.blood | Stage frames, orbit and view replay |
 | screen.rs | media.blood | Device screen bytes and input |
 

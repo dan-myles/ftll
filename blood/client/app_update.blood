@@ -3,6 +3,13 @@ namespace ftll.client
 @derive(Eq)
 pub enum Skew { App(str), Construct(str) }
 
+pub fn newer_app(software: str) -> Option<str> {
+    let .Ok(current) = try semver.Version.parse(ftll.link.VERSION) else { return .None }
+    let .Ok(peer) = try ftll.release.version_of(software) else { return .None }
+    if peer.cmp_precedence(current) == .Greater { return .Some(peer.to_str()) }
+    .None
+}
+
 pub fn skew(refusal: ftll.protocol.Refusal) -> Option<Skew> {
     if refusal.code != .Version { return .None }
     let .Ok(current) = try semver.Version.parse(ftll.link.VERSION) else { return .None }
