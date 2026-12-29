@@ -73,9 +73,10 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
         v.row(key, ui.Box { h: .Fixed(h), align: .Center, style, pad: ui.Insets { right: ftll.design.SPACE_X3 } }) { mut v =>
             v.rect("selection", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(if selected { t.palette.copper } else { ui.Color.clear() }) }) })
             v.spacer("indent", .Fixed(ftll.design.SIZE_LIST_INSET), .Hug)
+            if e.root != e.slot { ftll.design.icon(mut v, "side-chat", ftll.design.GLYPH_GIT_BRANCH, t.ink3, 14.0) }
             v.col("body", ui.Box { justify: .Center }) { mut v =>
                 v.row("line", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-                    side_title(mut v, t, thread.title, selected || thread.sidebar.unread, if e.pinned { 132.0 } else { 166.0 })
+                    side_title(mut v, t, thread.title, selected || thread.sidebar.unread, if e.root != e.slot { 146.0 } else if e.pinned { 132.0 } else { 166.0 })
                     side_status(mut v, t, thread, age)
                 }
                 if e.tall {

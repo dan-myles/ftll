@@ -9,6 +9,8 @@ pub enum SideOrder { Project, Time }
 @derive(Copy, Eq)
 pub struct SideEntry {
     slot: u64
+    root: u64
+    child_at: i64
     pinned: bool
     rank: u64
     at: i64
@@ -43,6 +45,7 @@ pub struct SideList {
     now: i64 = 0
     projects: Vec<ftll.protocol.Project> = []
     project_index: Map<ftll.protocol.ProjectId, u64> = Map.new()
+    children: Map<ftll.protocol.ThreadId, Vec<u64>> = Map.new()
     rows: Vec<SideThread> = []
     index: Map<ftll.protocol.ThreadId, u64> = Map.new()
     groups: Vec<SideSection> = []
@@ -69,6 +72,9 @@ priv fn side_before(a: SideEntry, b: SideEntry) -> bool {
     if a.pinned != b.pinned { return a.pinned }
     if a.rank != b.rank { return a.rank < b.rank }
     if a.at != b.at { return a.at > b.at }
+    if a.root != b.root { return a.root < b.root }
+    if a.slot == a.root || b.slot == b.root { return a.slot == a.root && b.slot != b.root }
+    if a.child_at != b.child_at { return a.child_at > b.child_at }
     a.slot < b.slot
 }
 
@@ -142,19 +148,63 @@ priv fn side_destination(s: SideList, i: u64) -> Option<(str, str)> {
     .Some(("project-$p", project.name.clone()))
 }
 
+pub fn SideList.register_child(mut s: SideList, i: u64) {
+    let .Some(origin) = s.rows[i].data.forked_from else { return }
+    if !origin.side_chat { return }
+    let key = origin.thread.clone()
+    let slots = s.children.remove(key) ?? []
+    if !slots.contains(i) { slots.push(i) }
+    s.children.insert(move key, move slots)
+}
+
+priv fn side_root(s: SideList, i: u64) -> u64 {
+    if s.page != .Threads || s.order != .Project || !s.query.is_empty() || s.rows[i].deleted { return i }
+    let root = i
+    for _ in 0..s.children.len() {
+        let row = s.rows[root].data
+        if row.group.is_some() || !(row.sidebar.shelf is .Active) { break }
+        let .Some(origin) = row.forked_from else { break }
+        if !origin.side_chat { break }
+        let .Some(parent) = s.index.lookup(origin.thread) else { break }
+        let source = s.rows[parent].data
+        if !source.sidebar.shelf.is_open() || source.project != row.project { break }
+        if parent == i { return i }
+        root = parent
+    }
+    root
+}
+
 pub fn SideList.relocate(mut s: SideList, i: u64) {
     if s.held { s.pending.insert(i, true); return }
-    let target = side_destination(s, i)
+    s.place_one(i)
+    if !s.children.contains(s.rows[i].data.id) { return }
+    let queue: Vec<u64> = [i]
+    let at: u64 = 0
+    while at < queue.len() {
+        let id = s.rows[queue[at]].data.id
+        if s.children.get_view(id) is .Some(children) {
+            for slot in children { if !queue.contains(slot) { queue.push(slot) } }
+        }
+        if at > 0 { s.place_one(queue[at]) }
+        at += 1
+    }
+}
+
+priv fn SideList.place_one(mut s: SideList, i: u64) {
+    if s.held { s.pending.insert(i, true); return }
+    let root = side_root(s, i)
+    let target = side_destination(s, root)
     let section: Option<u64> = .None
     if target is .Some((key, name)) {
         section = .Some(s.section(key, name, .None, key == "snoozed" || key == "settled"))
     }
     let t = s.rows[i].data
+    let parent = s.rows[root].data
     let ranked = s.page == .Threads && s.order == .Project && t.sidebar.shelf.is_open()
     let entry = SideEntry {
-        slot: i, pinned: ranked && t.sidebar.shelf is .Pinned,
-        rank: if ranked && t.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
-        at: t.updated_at, tall: t.status is .Failed || t.pr.is_some() || s.page != .Threads
+        slot: i, root, child_at: t.updated_at, pinned: ranked && parent.sidebar.shelf is .Pinned,
+        rank: if ranked && parent.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
+        at: parent.updated_at, tall: t.status is .Failed || t.pr.is_some() || s.page != .Threads
     }
     if s.rows[i].section == section && s.rows[i].entry == .Some(entry) { return }
     if s.rows[i].section is .Some(old) && s.rows[i].entry is .Some(prev) {
@@ -166,6 +216,7 @@ pub fn SideList.relocate(mut s: SideList, i: u64) {
             let _ = s.groups[old].tall.remove_copy(j) ?? prev
         }
     }
+    s.rows[i].revision = s.revision
     s.rows[i].section = section
     s.rows[i].entry = .Some(entry)
     if section is .Some(g) {
@@ -239,7 +290,7 @@ pub fn SideList.layout(mut s: SideList) {
         s.rows[i].archived = false
         s.rows[i].revision = s.revision
         s.attention(i)
-        s.relocate(i)
+        s.place_one(i)
     }
     s.held = held
 }
@@ -251,17 +302,55 @@ pub fn SideList.release_order(mut s: SideList) {
     for i in pending.keys_view() { s.relocate(i) }
 }
 
+// A reconnect may replace every row. Keep the current slot coordinates until
+// pointer leave, but take status, unread counts and deletions immediately.
+priv fn SideList.refresh_held(mut s: SideList, shell: ftll.protocol.ShellSnapshot) {
+    s.seq = shell.seq.value
+    s.revision += 1
+    s.rebuild = true
+    for p in 0..s.projects.len() { s.projects[p].sidebar.archived = true }
+    for project in shell.projects {
+        if s.project_index.lookup(project.id) is .Some(p) { s.projects[p] = project.clone() }
+        else {
+            s.project_index.insert(project.id.clone(), s.projects.len())
+            s.projects.push(project.clone())
+        }
+    }
+    s.children.clear()
+    for i in 0..s.rows.len() { s.rows[i].deleted = true }
+    for t in shell.threads {
+        let i = s.index.lookup(t.id) ?? s.rows.len()
+        if i == s.rows.len() {
+            s.index.insert(t.id.clone(), i)
+            s.rows.push(SideThread { data: t.clone() })
+        } else {
+            s.rows[i].deleted = false
+            s.rows[i].runs.clear()
+            s.rows[i].data = t.clone()
+        }
+        s.register_child(i)
+    }
+    for i in 0..s.rows.len() {
+        s.rows[i].revision = s.revision
+        if s.rows[i].deleted { let _ = s.index.remove(s.rows[i].data.id) }
+        s.attention(i)
+    }
+}
+
 pub fn SideList.load(mut s: SideList, shell: ftll.protocol.ShellSnapshot) {
+    if s.held { s.refresh_held(shell); return }
     s.seq = shell.seq.value
     s.projects = shell.projects.clone()
     s.project_index.clear()
     for p in 0..s.projects.len() { s.project_index.insert(s.projects[p].id.clone(), p) }
+    s.children.clear()
     s.rows.clear()
     s.index.clear()
     for t in shell.threads {
         s.now = std.num.max(s.now, t.updated_at)
         s.index.insert(t.id.clone(), s.rows.len())
         s.rows.push(SideThread { data: t.clone() })
+        s.register_child(s.rows.len() - 1)
     }
     s.layout()
 }

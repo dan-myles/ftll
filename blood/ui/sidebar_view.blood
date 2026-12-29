@@ -103,7 +103,9 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         side_link(mut v, t, "inbox", "Inbox", .Page(.Inbox), ftll.design.GLYPH_INBOX, if s.waiting == 0 { "" } else { "${s.waiting}" }, true)
         v.spacer("gap", .Hug, .Fixed(ftll.design.SPACE_X3))
         ftll.design.rule(mut v, t, "divider")
-        side_swarms(app, mut v)
+        if !app.hub.snapshot.hubs.is_empty() || !app.hub.snapshot.captains.is_empty() {
+            v.scroll("swarms", ui.Box { max_h: v.height() * 0.25 }) { mut v => side_swarms(app, mut v) }
+        }
         v.row("projects", ui.Box { h: .Fixed(58.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
             ftll.design.label(mut v, t, "title", if s.order == .Project { "Projects" } else { "Threads" }, ftll.design.TEXT_SECTION, t.ink2)
             v.spacer("fill", .Fill, .Hug)

@@ -67,6 +67,7 @@ priv fn side_drop(mut app: App, y: f32, mut cmds: ui.Cmds<Msg>) {
     }
     if s.page != .Threads || s.order != .Project || !s.query.is_empty() || !row.data.sidebar.shelf.is_open() { return }
     let .Some(g) = row.section else { return }
+    if row.entry is .Some(entry) && entry.slot != entry.root { return }
     let threads: Vec<ftll.protocol.ThreadId> = []
     let sizes: Vec<f32> = []
     let from: u64 = 0

@@ -117,7 +117,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         .Shell(shell) => {
             app.side.loaded = true
             app.side.list.now = app.now_ms
-            app.side.list.held = false
+            if app.side.menu != .None { app.side.list.held = false }
             app.side.list.selected.clear()
             app.side.list.load(shell)
             app.side.menu = .None

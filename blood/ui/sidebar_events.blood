@@ -20,6 +20,7 @@ pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
             if i == s.rows.len() {
                 s.index.insert(thread.id.clone(), i)
                 s.rows.push(SideThread { data: thread.clone() })
+                s.register_child(i)
             } else { s.rows[i].data = thread.clone() }
             s.rows[i].revision = s.revision
             s.attention(i)
