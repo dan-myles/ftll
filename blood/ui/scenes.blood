@@ -31,6 +31,7 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if name == "transcript" { return .Some(transcript_scene(dark)) }
     if name == "markdown-cases" {
         let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Markdown", model: "Construct" }

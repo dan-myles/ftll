@@ -1,0 +1,42 @@
+namespace ftll.ui
+
+priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
+    match request {
+        .Device { key, value } => {
+            let values = state.device.clone()
+            values.put(key, .Global, value)
+            values.rev += 1
+            .Device(move values)
+        }
+        .Settings(.Get) => .Settings(.Values { values: state.synced.clone() })
+        .Settings(.Set { key, level, value, expect }) => {
+            let values = state.synced.clone()
+            if expect != .Some(values.rev) { fail Unavailable { reason: "Settings changed on another device." } }
+            values.put(key, level, value)
+            values.rev += 1
+            .Settings(.Values { values: move values })
+        }
+        _ => fail Unavailable { reason: "This action is unavailable in the scripted client." }
+    }
+}
+
+priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
+    if !name.starts_with("settings-") { return .None }
+    let .Some(app) = scene("streaming", dark) else { return .None }
+    let p = Preferences { open: true, construct: "Iris", local: true }
+    p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "Iris" } })
+    p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "forge" } })
+    p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "ftll" } })
+    p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "website" } })
+    if name == "settings-search" { p.searching = true; p.query = "worktree" }
+    else if name == "settings-directory" { p.directory = true }
+    else {
+        let found = for page in ftll.protocol.settings.pages() {
+            if name == "settings-${page.slug()}" { p.page = page; break true }
+        } else { false }
+        if !found { return .None }
+    }
+    p.refresh_rows()
+    app.preferences = move p
+    .Some(move app)
+}

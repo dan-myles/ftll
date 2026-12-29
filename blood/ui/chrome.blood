@@ -27,6 +27,7 @@ priv fn navigation(app: App, mut v: ui.View<Msg>) {
                 ftll.design.icon(mut v, "swarms", ftll.design.GLYPH_RAIL_SWARMS, t.ink3, ftll.design.ICON_RAIL)
                 ftll.design.icon(mut v, "machines", ftll.design.GLYPH_RAIL_MACHINES, t.ink3, ftll.design.ICON_RAIL)
                 ftll.design.icon(mut v, "settings", ftll.design.GLYPH_RAIL_SETTINGS, t.ink3, ftll.design.ICON_RAIL)
+                v.on_click(.Preferences(.Open))
             }
             v.col("projects", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
                 v.row("brand", ui.Box { align: .Center }) { mut v =>

@@ -1,0 +1,128 @@
+namespace ftll.ui
+
+pub struct Preferences {
+    open: bool = false
+    page: ftll.protocol.settings.Page = .General
+    directory: bool = false
+    searching: bool = false
+    query: str = ""
+    rows: Vec<ftll.protocol.settings.Def> = []
+    menu: str = ""
+    editing: str = ""
+    draft: str = ""
+    error: str = ""
+    device: ftll.protocol.settings.Values = ftll.protocol.settings.Values { rev: 0 }
+    synced: ftll.protocol.settings.Values = ftll.protocol.settings.Values { rev: 0 }
+    targets: Vec<ftll.protocol.settings.Level> = [.Global]
+    level: ftll.protocol.settings.Level = .Global
+    construct: str = ""
+    local: bool = false
+}
+
+pub enum PreferenceRequest {
+    Settings(ftll.protocol.settings.Command)
+    Device { key: str, value: Option<std.json.Value> }
+}
+
+pub enum PreferenceReply {
+    Settings(ftll.protocol.settings.Reply)
+    Device(ftll.protocol.settings.Values)
+}
+
+pub enum PreferenceAction {
+    Open
+    Close
+    Directory
+    Search
+    Query(str)
+    Page(ftll.protocol.settings.Page)
+    Target(ftll.protocol.settings.Level)
+    Menu(str)
+    Edit(str, str)
+    Save(str)
+    Set(str, Option<std.json.Value>)
+}
+
+pub fn Preferences.refresh_rows(mut p: Preferences) {
+    p.menu = ""
+    p.editing = ""
+    p.draft = ""
+    p.error = ""
+    p.rows = if p.searching && !p.query.trim().is_empty() { ftll.protocol.settings.search(p.query) }
+        else { ftll.protocol.settings.on_page(p.page) }
+}
+
+priv fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page) {
+    p.page = page
+    p.directory = false
+    p.searching = false
+    p.query = ""
+    p.level = .Global
+    p.refresh_rows()
+}
+
+priv fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value>) needs { Client } {
+    p.menu = ""
+    p.editing = ""
+    p.draft = ""
+    let .Some(d) = ftll.protocol.settings.def(key) else { p.error = "Unknown setting"; return }
+    let request: PreferenceRequest = if d.scope == .Device {
+        if value is .Some(v) {
+            d.check(v) catch { ftll.protocol.settings.Invalid { message } => { p.error = move message; return } }
+        }
+        .Device { key: key.clone(), value: value.clone() }
+    } else {
+        let _ = ftll.protocol.settings.check_set(key, p.level, value) catch {
+            ftll.protocol.settings.Invalid { message } => { p.error = move message; return }
+        }
+        .Settings(.Set { key: key.clone(), level: p.level.clone(), value: value.clone(), expect: .Some(p.synced.rev) })
+    }
+    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    p.error = ""
+    match move reply {
+        .Settings(.Values { values }) if d.scope == .Commander && values.rev >= p.synced.rev => p.synced = move values
+        .Device(values) if d.scope == .Device && values.rev >= p.device.rev => p.device = move values
+        _ => p.error = "The change was not confirmed. Try again."
+    }
+}
+
+priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
+    if p.editing != key { return }
+    let .Some(d) = ftll.protocol.settings.def(key) else { return }
+    let value: std.json.Value = match d.control {
+        .Number { .. } | .Providers | .Models | .Repositories | .Prices =>
+            std.json.decode<std.json.Value>(p.draft.trim()) catch {
+                std.json.Bad { .. } => { p.error = "Check the value and try again."; return }
+            }
+        _ => .Str { value: p.draft.trim() }
+    }
+    p.submit(key, .Some(move value))
+}
+
+priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    let p = std.mem.replace(mut app.preferences, Preferences {})
+    match move action {
+        .Open => { p.open = true; let page = p.page; p.select(page) }
+        .Close => {
+            if !p.menu.is_empty() { p.menu = "" }
+            else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }
+            else if p.directory || p.searching { let page = p.page; p.select(page) }
+            else { p.open = false }
+        }
+        .Page(page) => p.select(page)
+        .Directory => { let page = p.page; p.select(page); p.directory = true }
+        .Search => {
+            p.searching = true
+            p.directory = false
+            p.refresh_rows()
+            cmds.focus(ui.key("page").child("preferences").child("settings").child("search"))
+        }
+        .Query(q) => { p.query = move q; p.refresh_rows() }
+        .Target(level) => { p.level = move level; p.refresh_rows() }
+        .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
+        .Edit(key, text) => { p.editing = move key; p.draft = move text; p.error = "" }
+        .Save(key) => p.save(key)
+        .Set(key, value) => p.submit(key, value)
+    }
+    app.preferences = move p
+}

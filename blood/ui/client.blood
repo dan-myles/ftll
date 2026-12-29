@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub service Client {
+    fn preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable }
     fn dispatch(command: ftll.protocol.CoreCommand, context: RequestContext) -> Vec<ftll.protocol.Event> fails { Unavailable }
 }
 
@@ -21,6 +22,7 @@ priv fn submitted(thread: ftll.protocol.ThreadId, ctx: RequestContext, text: str
 }
 
 pub layer Scripted: Client {
+    fn preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } { scripted_preferences(request, state)? }
     fn dispatch(command: ftll.protocol.CoreCommand, context: RequestContext) -> Vec<ftll.protocol.Event> fails { Unavailable } {
         match command {
             .MessageSend { thread, text, attachments, delivery } => {

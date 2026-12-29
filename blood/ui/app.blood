@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct App {
+    preferences: Preferences = Preferences {}
     thread: ftll.protocol.ThreadId = ftll.protocol.ThreadId { value: "" }
     run: Option<ftll.protocol.RunId> = .None
     open_items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
@@ -37,6 +38,7 @@ pub struct App {
 }
 
 pub enum Msg {
+    Preferences(PreferenceAction)
     Start { point: Point, clicks: u32 }
     Extend { point: Point, x: f32, edge: f32 }
     Edge
@@ -77,6 +79,7 @@ pub enum Msg {
 
 pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
     match move msg {
+        .Preferences(action) => preferences_update(mut app, move action, mut cmds)
         .Start { point, clicks } => {
             app.context = false
             start_selection(mut app.transcript, point, clicks)
@@ -212,6 +215,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
 }
 
 pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
+    if preferences_draw(app, mut v) { return }
     v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .All)
     if app.transcript.anchor != app.transcript.head {
         v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)

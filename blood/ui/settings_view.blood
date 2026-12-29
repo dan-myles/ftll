@@ -1,0 +1,180 @@
+namespace ftll.ui
+
+priv fn setting_groups() -> Vec<Vec<ftll.protocol.settings.Page>> {
+    [
+        [.General, .Chat, .Threads, .Notifications, .Keybindings, .Appearance],
+        [.Accounts, .Secrets, .Usage, .Providers, .Tools],
+        [.SourceControl, .Diffs, .Worktrees, .Swarms],
+        [.ThisMac, .Machines, .WorkerTools, .Updates, .Backups, .Diagnostics]
+    ]
+}
+
+priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
+    let p = app.preferences
+    if !p.open { return false }
+    let t = app.theme
+    v.key(.Escape, ui.Mods {}, .Preferences(.Close))
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    let side = app.sidebar && ftll.design.room(v.width()).sidebar
+    v.row("preferences", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
+        if side { navigation(app, mut v) }
+        v.col("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X8, 0.0) }) { mut v =>
+            v.row("title", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "label", t.word("Settings"), ftll.design.TEXT_BAR_TITLE, t.ink)
+                v.spacer("space", .Fill, .Hug)
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close settings", .Preferences(.Close))
+            }
+            ftll.design.rule(mut v, t, "title-rule")
+            if p.searching || p.directory {
+                ftll.design.field(mut v, t, "search", "Search settings", p.query, |move q| .Preferences(.Query(move q)))
+            } else {
+                v.row("pages", ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                    ftll.design.button(mut v, t, "all", "All settings", .Preferences(.Directory), ftll.design.Button { tone: .Quiet })
+                    for group in setting_groups() {
+                        if !group.contains(p.page) { continue }
+                        let labels = [page.title() for page in group]
+                        for i in 0..group.len() {
+                            if group[i] == p.page && v.width() >= ftll.design.SIZE_SIDEBAR_FROM {
+                                ftll.design.tabs(mut v, t, "tabs", labels, i, |index| .Preferences(.Page(group[index])))
+                            }
+                        }
+                    }
+                    v.spacer("space", .Fill, .Hug)
+                    icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Search settings", .Preferences(.Search))
+                }
+            }
+            ftll.design.rule(mut v, t, "tabs-rule")
+            if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+            v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>
+                v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
+                    if p.directory { settings_directory(p, t, mut v) }
+                    else { settings_page(p, t, mut v) }
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn settings_directory(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    ftll.design.label(mut v, t, "title", "All settings", ftll.design.BRAND_PAGE_TITLE, t.ink)
+    let query = std.text.lower(p.query.trim())
+    for group in setting_groups() {
+        for page in group {
+            if !std.text.lower("${page.title()} ${page.about()}").contains(query) { continue }
+            ftll.design.row(mut v, t, page.slug(), page.title(), ftll.design.Row { selected: page == p.page })
+            v.on_click(.Preferences(.Page(page)))
+            v.describe_click_label(page.title())
+        }
+        ftll.design.rule(mut v, t, "after-${group[0].slug()}")
+    }
+}
+
+priv fn target_name(level: ftll.protocol.settings.Level) -> str {
+    match level {
+        .Global => "Everywhere"
+        .Machine { machine } => "Machine · ${machine.value}"
+        .Project { project } => "Project · ${project.value}"
+    }
+}
+
+priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let results = p.searching && !p.query.trim().is_empty()
+    let title = if results { "Search results" } else { p.page.title() }
+    ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
+    v.describe_heading()
+    if !results {
+        ftll.design.paragraph(mut v, t, "about", p.page.about(), t.ink2)
+        if p.page == .General && !p.construct.is_empty() {
+            v.row("connection", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+                ftll.design.pixel_mark(mut v, t, "mark", ftll.design.SIZE_MARK)
+                v.col("machine", ui.Box {}) { mut v =>
+                    ftll.design.label(mut v, t, "name", p.construct, ftll.design.TEXT_CONTACT, t.ink)
+                    ftll.design.label(mut v, t, "role", if p.local { "This Mac runs your construct" } else { "Connected to your construct" }, ftll.design.TEXT_UI, t.ink2)
+                }
+                ftll.design.button(mut v, t, "manage", "This Mac", .Preferences(.Page(.ThisMac)))
+            }
+        }
+    }
+    if p.rows.is_empty() {
+        ftll.design.paragraph(mut v, t, "empty", if results { "No matching settings" } else { "This page is unavailable." }, t.ink2)
+        return
+    }
+    let levels: Vec<ftll.protocol.settings.Level> = []
+    for target in p.targets {
+        for d in p.rows {
+            if d.scope == .Commander && d.levels.allows(target) { levels.push(target.clone()); break }
+        }
+    }
+    if levels.len() > 1 {
+        v.row("scope", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            for level in levels {
+                let name = target_name(level)
+                ftll.design.button(mut v, t, name, name, .Preferences(.Target(level.clone())),
+                    ftll.design.Button { tone: if level == p.level { .Secondary } else { .Quiet } })
+            }
+        }
+    }
+    let section = ""
+    for d in p.rows {
+        if !(p.level is .Global) && (d.scope == .Device || !d.levels.allows(p.level)) { continue }
+        let heading = if results { "${d.page.title()} · ${d.section}" } else { d.section.clone() }
+        if heading != section {
+            section = move heading
+            ftll.design.label(mut v, t, "section-${d.key}", section, ftll.design.FONT_BODY_STRONG, t.ink)
+            v.describe_heading()
+        }
+        ftll.design.rule(mut v, t, "rule-${d.key}")
+        setting_row(p, d, t, mut v)
+    }
+    if p.page == .General && !results {
+        ftll.design.label(mut v, t, "storage", "Where settings live", ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.rule(mut v, t, "storage-rule")
+        ftll.design.row(mut v, t, "device", "This device", ftll.design.Row { meta: "Local" })
+        ftll.design.paragraph(mut v, t, "local", "Appearance, shortcuts and editor preferences.", t.ink2)
+        ftll.design.rule(mut v, t, "construct-rule")
+        ftll.design.row(mut v, t, "construct", "Construct", ftll.design.Row { meta: p.construct.clone() })
+        ftll.design.paragraph(mut v, t, "remote", "Accounts, projects and the fleet.", t.ink2)
+    }
+}
+
+priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let current = if d.scope == .Device { p.device.get(d.key, .Global) } else { p.synced.get(d.key, p.level) }
+    let changed = current.is_some()
+    let value = current ?? p.synced.get(d.key, .Global) ?? d.default_value.clone()
+    v.row(d.key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v, t, "title", d.title, ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.paragraph(mut v, t, "help", d.about, t.ink2, ftll.design.FONT_UI)
+        }
+        if changed {
+            ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
+            v.describe_click_label("Reset ${d.title}")
+        }
+        if d.control is .Toggle {
+            let checked = value.as_bool() ?? false
+            ftll.design.switch(mut v, t, "toggle", d.title, checked, .Preferences(.Set(d.key.clone(), .Some(.Bool { value: !checked }))))
+        } else {
+            v.col("control", ui.Box { w: .Fixed(ftll.design.SIZE_MENU) }) { mut v =>
+                if d.control is .Choice(options) {
+                    let labels = [option.label.clone() for option in options]
+                    let selected: Option<u64> = .None
+                    for i in 0..options.len() {
+                        if value.as_str() == .Some(options[i].value.clone()) { selected = .Some(i) }
+                    }
+                    ftll.design.select(mut v, t, "list", d.title, labels, selected, p.menu == d.key, .Preferences(.Menu(d.key.clone())),
+                        |i| .Preferences(.Set(d.key.clone(), .Some(.Str { value: options[i].value.clone() }))))
+                } else {
+                    let text = if p.editing == d.key { p.draft.clone() } else { value.as_str() ?? value.encode() }
+                    let hint = match d.control { .Text { placeholder } => placeholder.clone(), .Secret => "Secret name", _ => d.title.clone() }
+                    ftll.design.field(mut v, t, "value", hint, text, |move s| .Preferences(.Edit(d.key.clone(), move s)))
+                    v.describe_label(d.title)
+                    v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
+                    if p.editing == d.key { ftll.design.button(mut v, t, "save", "Save", .Preferences(.Save(d.key.clone()))) }
+                }
+            }
+        }
+    }
+}
