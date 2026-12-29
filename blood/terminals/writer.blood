@@ -3,6 +3,8 @@ namespace ftll.terminals
 // Attach can require a redraw even when the size has not changed. Query
 // the controlling terminal each time since shell jobs change foreground group.
 pub shareable extern service JobControl {
+    priv fn session_of(pid: i32) -> i32 fails { std.os.Errno } = "getsid"
+    priv fn signal(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill"
     priv fn foreground(fd: i32) -> i32 fails { std.os.Errno } = "tcgetpgrp"
     priv fn signal_group(group: i32, signal: i32) -> i32 fails { std.os.Errno } = "killpg"
 }

@@ -16,3 +16,42 @@ test "repeated attachment does not spend another terminal slot" {
     assert slots.reserve(thread, extra)?
     assert (try slots.reserve(thread, first)).is_err()
 }
+
+test "closing a terminal stops background jobs that ignore hangup" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, JobControl } {
+        let tmp = std.r#test.TempDir.with_prefix("ftll-stop")?
+        defer tmp.close_quiet()
+        let .Some(id) = ftll.protocol.TerminalId.parse("cleanup") else { assert false; return }
+        let info = ftll.protocol.TerminalInfo { thread: ftll.protocol.ThreadId { value: "test" }, id,
+            cwd: tmp.path().clone(), label: "sh", size: ftll.protocol.TerminalSize { cols: 80, rows: 24 },
+            status: .Running, created_at: 0 }
+        let script = r#"mkfifo waiting; (trap '' HUP; echo ready; exec cat < waiting) & echo $!; wait"#
+        let session = start(info, "/bin/sh", ["-c", script])?
+        let sid = session.shell.process_id().raw().to_i32()
+        let until = std.perf.now_ns() + 60000000000
+        let output = ""
+        while std.perf.now_ns() < until {
+            let _ = session.pump() catch { std.sys.IoError { .. } => break }
+            if session.frame(.Some(0)) is .Some(.Output(bytes)) {
+                output = std.text.from_utf8_lossy(bytes)
+                if output.contains("ready") && output.lines().len() >= 2 { break }
+            }
+        }
+        let _ = session.close()
+        assert output.contains("ready")
+        let child: i32 = 0
+        for line in output.lines() {
+            child = std.num.parse_i32(line.trim()) ?? child
+        }
+        assert child > 1
+        defer { if (JobControl.session_of(child) ?? 0) == sid { let _ = JobControl.signal(child, std.sys.SIGKILL) ?? 0 } }
+        while std.perf.now_ns() < until {
+            if (JobControl.session_of(child) ?? 0) == 0 { return }
+            let cmd = std.sys.command("/bin/ps")
+            cmd.args = ["-o", "stat=", "-p", "$child"]
+            cmd.timeout_ns = 2000000000
+            if std.text.from_utf8_lossy(std.sys.run_bytes(cmd, 1024)?.stdout).trim().starts_with("Z") { return }
+        }
+        assert false
+    }
+}

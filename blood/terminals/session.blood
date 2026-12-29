@@ -77,6 +77,37 @@ pub fn Session.frame(session: Session, after: Option<u64>) -> Option<ftll.protoc
     .None
 }
 
-pub fn Session.close(move session: Session) -> pty.ExitStatus needs { pty.PtySys, std.os.Libc } {
-    session.shell.kill_and_close()
+// The PTY library sweeps process groups while the session leader is alive.
+// A shell that exits before the grace period can leave a detached job in
+// its session. Recheck membership after enumeration, including PID reuse.
+priv fn sweep(sid: i32) needs { std.sys.Process, JobControl } {
+    if sid <= 1 || (JobControl.session_of(0) ?? sid) == sid { return }
+    // Darwin pgrep has no -s. List PIDs only and use getsid on both hosts.
+    let cmd = std.sys.command("/bin/ps")
+    cmd.args = ["-axo", "pid="]
+    cmd.timeout_ns = 2000000000
+    let out = std.sys.run_bytes(cmd, 1048576) catch { std.sys.IoError { .. } => return }
+    if out.truncated || out.timed_out || out.status != (.Code { code: 0 }) { return }
+    if (JobControl.session_of(sid) ?? 0) != 0 { return }
+    for line in std.text.from_utf8_lossy(out.stdout).lines() {
+        let pid = std.num.parse_i32(line.trim()) ?? 0
+        if pid <= 1 || pid == sid { continue }
+        if (JobControl.session_of(pid) ?? 0) == sid && (JobControl.session_of(sid) ?? 0) == 0 {
+            let _ = JobControl.signal(pid, std.sys.SIGKILL) ?? 0
+        }
+    }
+}
+
+pub fn Session.close(move session: Session) -> pty.ExitStatus needs { pty.PtySys, std.os.Libc, std.sys.Process, JobControl } {
+    let sid = session.shell.process_id().raw().to_i32()
+    if session.info.status is .Running && sid > 1 && (JobControl.session_of(sid) ?? 0) == sid {
+        let foreground = if session.shell.wait_handle().as_raw_fd() is .Some(fd) { JobControl.foreground(fd) ?? 0 } else { 0 }
+        for sig in [std.os.SIGHUP, std.os.SIGCONT] {
+            let _ = JobControl.signal_group(sid, sig) ?? 0
+            if foreground > 1 && foreground != sid { let _ = JobControl.signal_group(foreground, sig) ?? 0 }
+        }
+    }
+    let status = session.shell.close()
+    sweep(sid)
+    status
 }

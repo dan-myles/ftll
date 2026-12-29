@@ -5,5 +5,5 @@ Package {
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "vt", source: .Blood }
     ]
-    ffi: Ffi { symbols: ["tcgetpgrp", "killpg"] }
+    ffi: Ffi { symbols: ["tcgetpgrp", "killpg", "getsid", "kill"] }
 }
