@@ -32,7 +32,7 @@ test "relay membership requires a known endpoint or an open pairing code, and re
         let code = issue(db,.Owner,.Client,[],60,now,.None)?
         let token = ftll.link.relay_token(code)?
         assert network_allowed(db,listener,peer,.Some(token.clone()),true)
-        let hello = client("code:$code:${fresh(32)?}")
+        let hello = ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION, name: "phone", role: .Client, auth: .Some("code:$code:${fresh(32)?}") }
         let _ = admit(db,hello,Peer { remote: true,secure: true,endpoint: .Some(peer.clone()) },"",now)?
         assert network_allowed(db,listener,peer,.None,true)
         assert !network_allowed(db,listener,other,.Some(token.clone()),true)
