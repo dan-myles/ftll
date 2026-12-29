@@ -88,7 +88,8 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                 else { ftll.design.lamp(mut v, t, "status", if thread.status is .Running { .Live } else { .Offline }, 7.0) }
                 v.col("body", ui.Box { gap: ftll.design.SPACE_X1, justify: .Center }) { mut v =>
                     side_title(mut v, t, thread.title, true, 157.0)
-                    v.text_box("location", "$project · $machine", .Fill, .Fixed(17.0),
+                    let detail = if row.moving is .Some(progress) && !progress.step.is_over() { side_transfer_text(progress) } else { "$project · $machine" }
+                    v.text_box("location", detail, .Fill, .Fixed(17.0),
                         v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
                 }
                 if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
@@ -105,7 +106,9 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                     }
                     if e.tall {
                         let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
-                        side_detail(mut v, t, thread, age, name)
+                        if row.moving is .Some(progress) && progress.step != .Done {
+                            ftll.design.label(mut v, t, "transfer", side_transfer_text(progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink2 })
+                        } else { side_detail(mut v, t, thread, age, name) }
                     }
                 }
             }
@@ -119,6 +122,8 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
             .Down { button: .Right, .. } => .Send(.Side(.Menu(e.slot, ev.x + ev.rect.x, y)))
             .Down { button: .Left, .. } => .Send(.Side(.Press(e.slot, y, ev.mods.cmd, ev.mods.shift)))
             .Move if app.side.drag.is_some() => .Send(.Side(.Drag(y)))
+            .Move if app.side.hover != .Some(e.slot) => .Send(.Side(.Hover(e.slot, ev.rect.y)))
+            .Leave => .Send(.Side(.Leave(e.slot)))
             .Up { button: .Left } => .Send(.Side(.Drop(y)))
             .Cancel => .Send(.Side(.Cancel))
             _ => .Pass

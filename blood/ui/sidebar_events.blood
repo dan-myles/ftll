@@ -4,6 +4,7 @@ pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
     if record.seq.value <= s.seq { return }
     s.seq = record.seq.value
     s.now = std.num.max(s.now, record.at)
+    if record.event is .Transfer(.Progress { transfer }) { s.transfer(transfer); return }
     let .Core(event) = record.event else { return }
     s.revision += 1
     match event {
@@ -126,4 +127,25 @@ pub fn side_hubs(mut side: SideArea, hubs: ftll.protocol.hub.project.Hubs) {
     }
     if !changed.is_empty() { side.list.revision += 1 }
     for slot in changed { side.list.relocate(slot) }
+}
+
+pub fn SideList.transfer(mut s: SideList, transfer: ftll.protocol.TransferMove) {
+    let .Some(i) = s.index.lookup(transfer.thread) else { return }
+    if s.rows[i].moving is .Some(old) {
+        if old.started_at > transfer.started_at || (old.id == transfer.id &&
+            (old.step.is_over() || old.updated_at > transfer.updated_at || old == transfer)) { return }
+    }
+    s.revision += 1
+    s.rows[i].revision = s.revision
+    if transfer.step.switched() { s.rows[i].data.machine = .Some(transfer.to.clone()) }
+    s.rows[i].moving = .Some(transfer.clone())
+    s.relocate(i)
+}
+
+priv fn side_transfer_text(transfer: ftll.protocol.TransferMove) -> str {
+    let stage = match transfer.step {
+        .Freezing => "Pausing", .Exporting => "Exporting", .Carrying => "Copying", .Importing => "Importing",
+        .Switching => "Switching", .CleaningUp => "Cleaning up", .Done => "Moved", .Failed => "Move failed"
+    }
+    if transfer.step.is_over() { stage.clone() } else { "$stage · ${transfer.step.number()}/6" }
 }

@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["sidebar", "projects-index", "projects-filter", "sidebar-swarms", "sidebar-tabs", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
+    let names: Vec<str> = ["sidebar", "sidebar-preview", "sidebar-github", "sidebar-transfer", "sidebar-snooze", "sidebar-matches", "projects-index", "projects-filter", "sidebar-swarms", "sidebar-tabs", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
         "sidebar-working", "sidebar-groups", "sidebar-confirm", "sidebar-rename", "sidebar-grouped", "sidebar-toast"]
     if !names.contains(name) { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
@@ -33,7 +33,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     side_area_receive(mut app, .Shell(move shell))
     app.headless = true
     if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false); app.side.list.scroll = ftll.design.SIZE_THREAD * 3.0 }
-    if name == "sidebar-search" {
+    if name == "sidebar-search" || name == "sidebar-matches" {
         app.side.list.page = .Search
         app.side.list.query = "event"
         app.side.searched = true
@@ -46,10 +46,29 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
                 title: "Tighten the landing page copy", item: .Some(ftll.protocol.TurnItemId { value: "i9" }), snippet: .Some("…the launch event is on the 12th, so the hero says…") }
         ]
     }
+    if name == "sidebar-matches" {
+        app.side.hits[0].title_marks.push(ftll.protocol.Pair<u32, u32> { first: 12, second: 17 })
+        app.side.hits[1].snippet = .Some("The event was recorded.")
+        app.side.hits[1].marks.push(ftll.protocol.Pair<u32, u32> { first: 4, second: 9 })
+    }
     if name == "sidebar-archived" { app.side.list.page = .Archive }
     if name == "sidebar-filter" { app.side.filter = true; app.side.list.query = "protocol" }
     app.side.menu = match name { "sidebar-menu" | "sidebar-menu-before-forks" => .Thread, "sidebar-confirm" => .Confirm, "sidebar-rename" => .Rename, _ => .None }
     if app.side.menu != .None { app.side.list.selected.insert(app.thread.clone(), true); app.side.edit = app.status.clone() }
+    if name == "sidebar-preview" { app.side.preview = .Some((1, 310.0)) }
+    if name == "sidebar-transfer" {
+        app.side.list.transfer(ftll.protocol.TransferMove { id: "job", thread: app.thread.clone(),
+            from_: ftll.protocol.MachineId { value: "Iris" }, to: ftll.protocol.MachineId { value: "forge" },
+            step: .Carrying, started_at: 10, updated_at: 12 })
+    }
+    if name == "sidebar-github" {
+        app.side.menu = .GitHub
+        app.side.setup.repos = [
+            ftll.protocol.HostRepo { name: "example/website", url: "https://github.com/example/website.git", private: true, default_branch: .Some("main") },
+            ftll.protocol.HostRepo { name: "example/docs", url: "https://github.com/example/docs.git", private: false }
+        ]
+    }
+    if name == "sidebar-snooze" { app.side.menu = .Snooze; app.side.edit = "Friday at 5pm" }
     if name == "sidebar-create" { app.side.menu = .Create }
     if name == "sidebar-publish" { app.side.menu = .Publish(0); app.side.publish.accounts.push("example"); app.side.edit = "ftll" }
     if name == "import-conversation" {
@@ -77,7 +96,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
             SideLocation { project: 0, machine: .None, name: "Local", path: "/src/ftll", branch: "main", threads: 11, latest: app.now_ms }
         ] }
     }
-    if name == "sidebar-toast" { app.side.undo.push(SideUndo { thread: app.thread.clone(), before: ftll.protocol.Placement {}, revision: 1 }) }
+    if name == "sidebar-toast" { app.side.toast_message = "Thread archived"; app.side.toast_title = "Hero image variants"; app.side.undo.push(SideUndo { thread: app.thread.clone(), before: ftll.protocol.Placement {}, revision: 1 }) }
     app.side.filter_text = app.side.list.query.clone()
     app.side.list.layout()
     .Some(move app)

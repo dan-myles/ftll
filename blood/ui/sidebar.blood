@@ -31,6 +31,7 @@ pub struct SideSection {
 
 pub struct SideThread {
     data: ftll.protocol.Thread
+    moving: Option<ftll.protocol.TransferMove> = .None
     runs: Vec<ftll.protocol.RunId> = []
     away: Option<u64> = .None
     section: Option<u64> = .None
@@ -217,7 +218,7 @@ priv fn SideList.place_one(mut s: SideList, i: u64) {
     let entry = SideEntry {
         slot: i, root, location, child_at: t.updated_at, pinned: ranked && parent.sidebar.shelf is .Pinned,
         rank: if ranked && parent.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
-        at: parent.updated_at, tall: t.status is .Failed || t.pr.is_some() || s.page != .Threads
+        at: parent.updated_at, tall: (s.rows[i].moving is .Some(progress) && progress.step != .Done) || t.status is .Failed || t.pr.is_some() || s.page != .Threads
     }
     if s.rows[i].section == section && s.rows[i].entry == .Some(entry) { return }
     if s.rows[i].section is .Some(old) && s.rows[i].entry is .Some(prev) {

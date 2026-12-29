@@ -1,6 +1,10 @@
 namespace ftll.ui
 
 pub struct SideArea {
+    civil: bool = false
+    hover: Option<u64> = .None
+    hover_generation: u64 = 0
+    preview: Option<(u64, f32)> = .None
     settings_rev: Option<u64> = .None
     texture: Option<ftll.design.Art> = .None
     relocate: Option<SideMove> = .None
@@ -26,6 +30,10 @@ pub struct SideArea {
     anchor: Option<ftll.protocol.ThreadId> = .None
     drag: Option<SideDrag> = .None
     undo: Vec<SideUndo> = []
+    toast: u64 = 0
+    toast_message: str = ""
+    toast_title: str = ""
+    undo_requested: Map<u64, ftll.protocol.ThreadId> = Map.new()
     placing: Map<u64, ftll.protocol.ThreadId> = Map.new()
     opening: Option<u64> = .None
     filter_text: str = ""
@@ -61,7 +69,7 @@ pub struct SideDrag {
 
 @derive(Copy, Eq)
 pub enum SideMenu {
-    None, Thread, Copy, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Attach(u64), Publish(u64), Import, Move, MoveReview
+    None, Thread, Copy, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, GitHub, Jobs, Workspace(u64), Attach(u64), Publish(u64), Import, Move, MoveReview
 }
 
 pub enum SideMsg {
@@ -109,6 +117,12 @@ pub enum SideMsg {
     Parent(str)
     Machine(Option<ftll.protocol.MachineId>)
     Jobs
+    Repository(u64, u64)
+    Expire(u64)
+    Civil(Option<i64>)
+    Hover(u64, f32)
+    Leave(u64)
+    Peek(u64, u64, f32)
     StopClone(u64)
     Member(u64)
     Workspace(u64, bool)
@@ -141,6 +155,9 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 priv fn side_area_receive(mut app: App, input: AreaInput) {
     match input {
         .Shell(shell) => {
+            app.side.hover = .None
+            app.side.preview = .None
+            app.side.civil = false
             app.side.relocate = .None
             app.side.session = SideImport {}
             app.side.loaded = true
@@ -190,6 +207,9 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                 return
             }
             side_import_reply(mut app, serial, reply)
+            if app.side.undo_requested.remove(serial) is .Some(id) && reply is .Core(.Placed { before, revision, .. }) {
+                let _ = area_request(mut app, .Side, .Core(.ThreadRestore { thread: move id, place: before, revision }))
+            }
             if app.side.placing.remove(serial) is .Some(id) && reply is .Core(.Placed { before, revision, .. }) {
                 app.side.undo.push(SideUndo { thread: move id, before, revision })
             }
@@ -218,6 +238,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.publish.sending == .Some(serial) { app.side.publish.sending = .None; app.side.publish.hooks = .None }
             if app.side.setup.pending == .Some(serial) { app.side.setup.pending = .None }
             let _ = app.side.placing.remove(serial)
+            let _ = app.side.undo_requested.remove(serial)
             if app.side.opening == .Some(serial) { app.side.opening = .None }
             if app.side.search == .Some(serial) { app.side.search = .None }
             app.problem = reason.clone()
@@ -226,7 +247,9 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
     }
 }
 
-priv fn side_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
+priv fn side_area_apply(mut app: App, event: ftll.protocol.Event) {
+    if event is .Transfer(.Progress { transfer }) { app.side.list.transfer(transfer) }
+}
 priv fn side_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
 priv fn side_device_view(mut side: SideArea, values: ftll.protocol.settings.Values) -> bool {
     if side.settings_rev == .Some(values.rev) { return false }
@@ -292,6 +315,8 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
                     ftll.design.lamp(mut v, t, "lamp", if app.connection == "Connected" { .Live } else { .Offline }, 7.0)
                     ftll.design.label(mut v, t, "text", app.connection, ftll.design.TEXT_UI, t.ink2)
                 }
+                v.on_click(.Preferences(.Connection(.Card)))
+                v.describe_click_label("Connection details")
             }
         }
     }

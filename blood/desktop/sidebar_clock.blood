@@ -1,0 +1,15 @@
+namespace ftll.desktop
+
+priv fn side_clock(input: str, now: i64) -> Option<i64> needs { std.sys.Clock } {
+    let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1000000 }) catch { std.sys.IoError { .. } => return .None }
+    let .Some(local) = ftll.ui.side_local_time(input, now / 1000 + offset) else { return .None }
+    if local < now / 1000 - 86400 || local > now / 1000 + 367 * 86400 { return .None }
+    // Re-evaluate at the destination. A skipped clock time has no fixed point.
+    let target = local - offset
+    for _ in 0..3 {
+        let actual = std.sys.Clock.zone_offset(std.time.Timestamp { ns: target * 1000000000 }) catch { std.sys.IoError { .. } => return .None }
+        if target + actual == local { return .Some(target * 1000) }
+        target = local - actual
+    }
+    .None
+}

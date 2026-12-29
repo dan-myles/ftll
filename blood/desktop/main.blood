@@ -256,6 +256,11 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             for i in 0..desk.pages.len() {
                 desk.pages[i].state.now_ms = now
                 desk.pages[i].state.tomorrow_nine_ms = tomorrow
+                if desk.pages[i].state.side.civil {
+                    let id = desk.pages[i].id
+                    let at = side_clock(desk.pages[i].state.side.edit, now)
+                    let _ = r.send(mut desk, id, .Page { id, msg: .Side(.Civil(at)) }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+                }
             }
             for _ in 0..8 {
                 let .Ok(reply) = replies.try_recv() else { break }

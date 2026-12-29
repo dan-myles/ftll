@@ -107,11 +107,34 @@ priv fn side_drop(mut app: App, y: f32, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>) {
+    let previous = app.serial
+    if !(msg is .Hover | .Peek | .Leave | .Hold) {
+        app.side.hover = .None
+        app.side.preview = .None
+    }
     match move msg {
         .Open(route) => {
             if route.path == "search" { side_search_page(mut app, mut cmds) }
             if route.path == "projects" { side_index_sync(mut app) }
         }
+        .Civil(at) => if app.side.civil { side_clock_result(mut app, at) }
+        .Hover(slot, y) => {
+            if app.side.hover == .Some(slot) || app.side.drag.is_some() || app.side.menu != .None { return }
+            if !app.side.list.held {
+                app.side.list.held_swarms = app.side.list.swarm_count
+                app.side.list.held = true
+            }
+            app.side.hover = .Some(slot)
+            app.side.hover_generation += 1
+            app.side.preview = .None
+            cmds.after(std.time.millis(600), .Side(.Peek(app.side.hover_generation, slot, y)))
+        }
+        .Peek(generation, slot, y) => {
+            if generation == app.side.hover_generation && app.side.hover == .Some(slot) && app.side.drag.is_none() && app.side.menu == .None {
+                app.side.preview = .Some((slot, y))
+            }
+        }
+        .Leave(slot) => if app.side.hover == .Some(slot) { app.side.hover = .None; app.side.preview = .None }
         .Projects => cmds.send(.Navigate(Route { area: .Side, path: "projects" }))
         .ProjectsQuery(text) => app.side.projects.query = move text
         .Checkout(i) => {
@@ -245,7 +268,11 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 if !app.side.list.held { app.side.list.held_swarms = app.side.list.swarm_count }
                 app.side.list.held = true
             }
-            else if app.side.drag.is_none() && app.side.menu == .None { app.side.list.release_order() }
+            else if app.side.drag.is_none() && app.side.menu == .None {
+                app.side.hover = .None
+                app.side.preview = .None
+                app.side.list.release_order()
+            }
         }
         .Press(i, y, toggle, extend) => {
             if i >= app.side.list.rows.len() || app.side.list.rows[i].deleted { return }
@@ -305,6 +332,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             if menu == .Add || menu is .Workspace || menu is .Attach || menu == .Create { app.side.setup = SideSetup {} }
             app.side.menu = menu
             app.side.edit = ""
+            if menu == .GitHub {
+                let serial = area_request(mut app, .Side, .Placement(.GitHubRepos))
+                app.side.setup.pending = .Some(serial)
+                app.side.setup.catalog = serial
+                app.side.setup.repos.clear()
+                app.side.setup.note = ""
+            }
             if menu is .Publish(p) { side_publish_open(mut app, p) }
             if menu is .EditProject(p) {
                 app.side.edit = app.side.list.projects[p].name.clone()
@@ -329,6 +363,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Include => app.side.session.include = !app.side.session.include
         .Parent(text) => app.side.setup.parent = move text
         .Machine(machine) => app.side.setup.machine = move machine
+        .Repository(serial, n) => {
+            if app.side.menu != .GitHub || serial != app.side.setup.catalog { return }
+            let .Some(repo) = app.side.setup.repos.get_view(n) else { return }
+            if !ftll.protocol.clone_url_ok(repo.url) { app.problem = "Invalid repository URL"; return }
+            app.side.edit = repo.url.clone()
+            app.side.menu = .Clone
+        }
         .Jobs => side_jobs(mut app, .None)
         .StopClone(n) => side_jobs(mut app, .Some(n))
         .Member(p) => {
@@ -339,7 +380,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             if app.side.menu == .MoveReview { side_move_submit(mut app) }
             else if app.side.menu == .Snooze {
                 let .Some(at) = side_when(app.side.edit, app.now_ms, app.tomorrow_nine_ms) else {
-                    app.problem = "Enter a duration of up to a year, such as 2h or 90 minutes"
+                    app.side.civil = true
                     return
                 }
                 side_organize(mut app, .Shelve(.Snoozed { until: .Some(at) }))
@@ -355,13 +396,27 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.menu = .None
             app.side.list.release_order()
         }
+        .Expire(serial) => {
+            if serial == app.side.toast {
+                app.side.undo.clear()
+                app.side.placing.clear()
+            }
+        }
         .Undo => {
+            let waiting = std.mem.replace(mut app.side.placing, Map.new())
+            for serial in waiting.keys_view() {
+                if waiting.lookup(serial) is .Some(id) { app.side.undo_requested.insert(serial, move id) }
+            }
             let changes = std.mem.replace(mut app.side.undo, [])
             for change in changes {
                 let _ = area_request(mut app, .Side, .Core(.ThreadRestore { thread: change.thread.clone(), place: change.before, revision: change.revision }))
             }
         }
         other => side_organize(mut app, other)
+    }
+    if previous != app.serial && app.side.placing.contains(app.serial) {
+        app.side.toast = app.serial
+        cmds.after(std.time.millis(5000), .Side(.Expire(app.serial)))
     }
 }
 
@@ -396,6 +451,8 @@ priv fn side_organize(mut app: App, action: SideMsg) {
         }
         let restores = std.mem.replace(mut app.side.restores, [])
         let destination = ftll.protocol.Placement { shelf: app.side.restore_shelf }
+        app.side.toast_message = "Threads moved"
+        app.side.toast_title = ""
         app.side.undo.clear()
         app.side.placing.clear()
         for target in restores {
@@ -413,7 +470,17 @@ priv fn side_organize(mut app: App, action: SideMsg) {
         return
     }
     if action is .Submit && menu != .Group && menu != .Confirm && name.is_empty() { app.problem = "Enter a name or folder path"; return }
-    if action is .Shelve { app.side.undo.clear(); app.side.placing.clear() }
+    if action is .Shelve(destination) {
+        app.side.undo.clear()
+        app.side.placing.clear()
+        app.side.toast_message = match destination {
+            .Settled => "Thread settled", .Active => "Thread reopened", .Pinned => "Thread pinned",
+            .Snoozed => "Thread snoozed", .Archived => "Thread archived"
+        }
+        let ids = app.side.list.selected.keys_view()
+        if ids.len() == 1 && app.side.list.index.lookup(ids[0]) is .Some(i) { app.side.toast_title = app.side.list.rows[i].data.title.clone() }
+        else { app.side.toast_message = "Threads moved"; app.side.toast_title = "${ids.len()} threads" }
+    }
     if action is .Submit && menu is .EditProject(p) {
         let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
         let project = app.side.list.projects[p].id.clone()

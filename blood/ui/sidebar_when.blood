@@ -35,3 +35,108 @@ priv fn side_when(input: str, now: i64, tomorrow: Option<i64>) -> Option<i64> {
     if minutes == 0 { return .None }
     .Some(now + minutes.to_i64() * 60000)
 }
+
+priv fn side_time(text: str) -> Option<i64> {
+    match text {
+        "noon" | "midday" | "mediodia" => return .Some(720)
+        "midnight" | "medianoche" => return .Some(0)
+        "morning" => return .Some(540)
+        "tonight" | "evening" => return .Some(1140)
+        _ => ()
+    }
+    let pm = text.ends_with("pm")
+    let half = pm || text.ends_with("am")
+    let clock = if half { text[0..text.len() - 2].clone() } else { text.clone() }
+    let parts = clock.replace(".", ":").split(":")
+    if parts.is_empty() || parts.len() > 2 || parts[0].len() > 2 { return .None }
+    let hour = std.num.parse_u64(parts[0]) ?? 99
+    let minute = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 99 } else { 0 }
+    if hour > 23 || minute > 59 || (parts.len() == 2 && parts[1].len() != 2) { return .None }
+    if half {
+        if hour == 0 || hour > 12 { return .None }
+        hour = hour % 12 + (if pm { 12 } else { 0 })
+    }
+    .Some((hour * 60 + minute).to_i64())
+}
+
+priv fn side_month(name: str) -> u64 {
+    match name {
+        "jan" | "january" | "ene" | "enero" => 1
+        "feb" | "february" | "febrero" => 2
+        "mar" | "march" | "marzo" => 3
+        "apr" | "april" | "abr" | "abril" => 4
+        "may" | "mayo" => 5
+        "jun" | "june" | "junio" => 6
+        "jul" | "july" | "julio" => 7
+        "aug" | "august" | "ago" | "agosto" => 8
+        "sep" | "sept" | "september" | "septiembre" | "setiembre" => 9
+        "oct" | "october" | "octubre" => 10
+        "nov" | "november" | "noviembre" => 11
+        "dec" | "december" | "dic" | "diciembre" => 12
+        _ => 0
+    }
+}
+
+priv fn side_day(words: [str], today: i64) -> Option<i64> {
+    if words.is_empty() || words.len() > 2 { return .None }
+    let last = words[words.len() - 1]
+    if words.len() == 1 {
+        if last == "today" || last == "hoy" || last == "tonight" { return .Some(today) }
+        if last == "tomorrow" || last == "tmr" || last == "tmrw" || last == "mañana" { return .Some(today + 1) }
+        if last.len() == 10 && (try std.time.parse_date(last)) is .Ok(d) { return .Some(std.time.days_from_civil(d)) }
+    } else if words[0] != "next" && words[0] != "proximo" && words[0] != "proxima" {
+        let first = side_month(words[0])
+        let month = if first == 0 { side_month(last) } else { first }
+        let day = std.num.parse_u64(if first == 0 { words[0] } else { last }) ?? 0
+        if month == 0 || day == 0 || day > 31 { return .None }
+        let year = std.time.civil_from_days(today).year
+        for _ in 0..2 {
+            let m = if month < 10 { "0$month" } else { "$month" }
+            let d = if day < 10 { "0$day" } else { "$day" }
+            if (try std.time.parse_date("$year-$m-$d")) is .Ok(date) {
+                let number = std.time.days_from_civil(date)
+                if number >= today { return .Some(number) }
+            }
+            year += 1
+        }
+        return .None
+    }
+    let weekday: i64 = match last {
+        "mon" | "monday" | "lunes" => 0
+        "week" | "semana" if words.len() == 2 => 0
+        "tue" | "tues" | "tuesday" | "martes" => 1
+        "wed" | "wednesday" | "miercoles" => 2
+        "thu" | "thur" | "thurs" | "thursday" | "jueves" => 3
+        "fri" | "friday" | "viernes" => 4
+        "sat" | "saturday" | "sabado" => 5
+        "sun" | "sunday" | "domingo" => 6
+        _ => return .None
+    }
+    .Some(today + 1 + (weekday + 6 - (today + 3) % 7) % 7)
+}
+
+// Seconds on the local calendar. Only the desktop may resolve the zone offset.
+pub fn side_local_time(input: str, local: i64) -> Option<i64> {
+    if local <= 0 || input.len() > 120 { return .None }
+    let lower = std.text.lower(input.trim()).replace("í", "i").replace("é", "e").replace("á", "a").replace("ó", "o")
+    let words = std.text.split_whitespace(lower.replace(" at ", " ").replace(" a las ", " ").replace(" am", "am").replace(" pm", "pm"))
+    if words.is_empty() { return .None }
+    let today = local / 86400
+    let last = words.len() - 1
+    if side_day(words, today) is .Some(date) && lower != "tonight" { return .Some(date * 86400 + 32400) }
+    let .Some(time) = side_time(words[last]) else { return .None }
+    if last == 0 {
+        let at = today * 86400 + time * 60
+        return .Some(if at <= local { at + 86400 } else { at })
+    }
+    let .Some(date) = side_day(words[0..last], today) else { return .None }
+    .Some(date * 86400 + time * 60)
+}
+
+pub fn side_clock_result(mut app: App, until: Option<i64>) {
+    app.side.civil = false
+    if app.side.menu != .Snooze { return }
+    if until is .Some(at) && at > app.now_ms && at - app.now_ms <= 31622400000 {
+        side_organize(mut app, .Shelve(.Snoozed { until: .Some(at) }))
+    } else { app.problem = "Enter a future local time within a year, such as Fri 5pm or Dec 24" }
+}

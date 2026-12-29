@@ -4,6 +4,9 @@ pub struct SideSetup {
     machine: Option<ftll.protocol.MachineId> = .None
     parent: str = ""
     pending: Option<u64> = .None
+    catalog: u64 = 0
+    repos: Vec<ftll.protocol.HostRepo> = []
+    note: str = ""
     jobs: Vec<ftll.protocol.CloneJob> = []
     members: Map<u64, bool> = Map.new()
 }
@@ -13,6 +16,7 @@ priv fn side_can_move(s: SideList, p: u64) -> bool {
     let .Some(i) = s.index.lookup(s.selected.keys_view()[0]) else { return false }
     let thread = s.rows[i].data
     let project = s.projects[p]
+    if s.rows[i].moving is .Some(move_state) && !move_state.step.is_over() { return false }
     if thread.status.is_running() || project.id == thread.project || project.sidebar.archived || project.sidebar.scratch { return false }
     let .Some(machine) = thread.machine else { return true }
     for checkout in project.checkouts { if checkout.machine == machine { return true } }
@@ -124,6 +128,13 @@ priv fn side_jobs(mut app: App, cancel: Option<u64>) {
 priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) {
     if app.side.setup.pending != .Some(serial) { return }
     app.side.setup.pending = .None
+    if app.side.menu == .GitHub {
+        if reply is .Repos(.GitHub { repos, why, .. }) && app.side.setup.catalog == serial {
+            app.side.setup.repos = repos.clone()
+            app.side.setup.note = why.clone() ?? ""
+        } else { app.problem = "Unexpected repository response" }
+        return
+    }
     if app.side.menu != .Create && app.side.menu != .Add && app.side.menu != .Clone && app.side.menu != .Jobs && !(app.side.menu is .Attach) { return }
     match reply {
         .Repo(.Clones { jobs }) => app.side.setup.jobs = jobs.clone()
@@ -159,4 +170,29 @@ priv fn side_clone_menu(app: App, mut v: ui.View<Msg>) {
         ftll.design.row(mut v, t, "clone-$i", job.path, ftll.design.Row { detail: state.clone() })
         if !job.state.ended() { side_link(mut v, t, "cancel-$i", "Cancel clone", .StopClone(i), ftll.design.GLYPH_X, "") }
     }
+}
+
+priv fn side_github(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let setup = app.side.setup
+    ftll.design.field(mut v, t, "find", "Filter repositories", app.side.edit, { move text => .Side(.Edit(move text)) })
+    if setup.pending.is_some() {
+        ftll.design.label(mut v, t, "loading", "Loading repositories…", ftll.design.TEXT_UI, t.ink2)
+        return
+    }
+    if !setup.note.is_empty() { ftll.design.paragraph(mut v, t, "note", setup.note, t.ink2) }
+    let query = std.text.lower(app.side.edit.trim())
+    let count: u64 = 0
+    for i in 0..setup.repos.len() {
+        let repo = setup.repos[i]
+        if !query.is_empty() && !std.text.lower(repo.name).contains(query) && !std.text.lower(repo.description).contains(query) { continue }
+        count += 1
+        let visibility = if repo.private { "Private" } else { "Public" }
+        let detail = if repo.default_branch is .Some(branch) { "$visibility · $branch" } else { visibility.clone() }
+        ftll.design.row(mut v, t, "repo-$i", repo.name, ftll.design.Row { detail: move detail })
+        v.on_click(.Side(.Repository(setup.catalog, i)))
+    }
+    if count == 0 && setup.note.is_empty() { ftll.design.label(mut v, t, "none", "No matching repositories", ftll.design.TEXT_UI, t.ink2) }
+    side_option(mut v, t, "Refresh", .Show(.GitHub))
+    side_option(mut v, t, "Enter a repository URL", .Show(.Clone))
 }

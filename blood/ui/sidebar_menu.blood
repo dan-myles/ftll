@@ -69,6 +69,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Add => "Add project"
         .Create => "Create project"
         .Clone => "Clone repository"
+        .GitHub => "GitHub repositories"
         .Jobs => "Clones"
         .Import => "Import conversation"
         .Publish => "Publish to GitHub"
@@ -94,6 +95,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             .Import => ()
             .Publish(p) => side_publish_view(app, mut v, p)
             .Workspace(p) => side_workspace_menu(app, mut v, p)
+            .GitHub => side_github(app, mut v)
             .Jobs => side_clone_menu(app, mut v)
             .Project(p) => {
                 let project = s.projects[p]
@@ -128,9 +130,9 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, "Until I wake it", .Shelve(.Snoozed {}))
                 if app.now_ms > 0 {
                     ftll.design.rule(mut v, t, "custom")
-                    ftll.design.field(mut v, t, "duration", "2h or 90 minutes", app.side.edit, { move text => .Side(.Edit(move text)) })
+                    ftll.design.field(mut v, t, "duration", "2h, Fri 5pm or Dec 24", app.side.edit, { move text => .Side(.Edit(move text)) })
                     v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
-                    side_option(mut v, t, "Snooze for this long", .Submit)
+                    side_option(mut v, t, "Snooze until then", .Submit)
                 }
             }
             .Archive | .Restore | .Confirm => {
@@ -164,6 +166,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
                 if menu == .Add {
                     side_option(mut v, t, "Create a new project", .Show(.Create))
+                    side_option(mut v, t, "Browse GitHub", .Show(.GitHub))
                     side_option(mut v, t, "Clone repository", .Show(.Clone))
                     side_option(mut v, t, "View clones", .Jobs)
                 }
@@ -175,6 +178,10 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
 priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
     let menu = app.side.menu
     if menu == .None {
+        if !app.side.undo.is_empty() || !app.side.placing.is_empty() { side_toast(app, mut v) }
+        if app.side.preview is .Some((slot, y)) && app.side.drag.is_none() && app.sidebar && !app.palette.open {
+            side_preview(app, mut v, slot, y)
+        }
         if app.side.drag is .Some(drag) && (drag.delta <= -4.0 || drag.delta >= 4.0) {
             let .Some(row) = app.side.list.rows.get_view(drag.slot) else { return }
             if row.deleted { return }
@@ -226,6 +233,62 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
             v.col("menu", ui.Box { w: .Fixed(width), max_h: v.height() - top, style: bg }) { mut v =>
                 side_menu(app, mut v)
             }
+        }
+    }
+}
+
+priv fn side_preview(app: App, mut v: ui.View<Msg>, slot: u64, y: f32) {
+    let s = app.side.list
+    let .Some(row) = s.rows.get_view(slot) else { return }
+    if row.deleted || row.section.is_none() { return }
+    let t = app.theme
+    let thread = row.data
+    let .Some(p) = s.project_index.lookup(thread.project) else { return }
+    let machine = side_machine_name(app, thread.machine)
+    let left = ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR + ftll.design.SPACE_X2
+    if v.width() < left + 320.0 { return }
+    let top = std.num.clamp(y, 0.0, std.num.max(0.0, v.height() - 290.0))
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("peek", ui.Box { h: .Fill, style: layer, pad: ui.Insets { top, left } }) { mut v =>
+        let card = v.style(ui.Style { blocks_input: false, fade_enter: !t.reduced_motion, clip_children: true, ..ftll.design.surface(t, .Float) })
+        v.col("details", ui.Box { w: .Fixed(310.0), max_h: 280.0, style: card, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", thread.title, t.ink, ftll.design.TEXT_UI_STRONG)
+            ftll.design.label(mut v, t, "location", "${s.projects[p].name} · $machine", ftll.design.TEXT_UI, t.ink2)
+            let status = match thread.status {
+                .Running => "Running", .NeedsApproval => "Needs approval", .NeedsInput => "Needs input",
+                .Failed => "Failed", .Interrupted => "Interrupted", .Idle => "Idle"
+            }
+            ftll.design.label(mut v, t, "status", "$status · ${thread.backend} · ${side_age(app.now_ms, thread.updated_at)}", ftll.design.TEXT_UI, if row.waiting { t.signal } else { t.ink2 })
+            if thread.activity is .Some(text) { ftll.design.paragraph(mut v, t, "activity", text, t.ink2) }
+            if row.moving is .Some(m) {
+                ftll.design.paragraph(mut v, t, "progress", "${side_transfer_text(m)} · ${m.from_.value} → ${m.to.value}", t.ink2)
+                if m.error is .Some(problem) { ftll.design.paragraph(mut v, t, "problem", problem, t.failure) }
+            }
+            if thread.pr is .Some(pr) { ftll.design.paragraph(mut v, t, "pr", "#${pr.number} ${pr.title}", t.ink) }
+            if thread.issue is .Some(issue) { ftll.design.paragraph(mut v, t, "issue", "#${issue.number} ${issue.title}", t.ink) }
+            if thread.workspace is .Some(work) { ftll.design.paragraph(mut v, t, "workspace", work.path, t.ink3) }
+        }
+    }
+}
+
+priv fn side_toast(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let inset = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 }
+    let width = std.num.min(464.0, v.width() - inset - ftll.design.SPACE_X4)
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("toast-layer", ui.Box { h: .Fill, align: .Center, justify: .End, style: layer,
+        pad: ui.Insets { left: inset, bottom: ftll.design.SPACE_X6 } }) { mut v =>
+        let style = v.style(ui.Style { fade_enter: !t.reduced_motion, fade_exit: !t.reduced_motion,
+            enter_dy: if t.reduced_motion { 0.0 } else { ftll.design.SPACE_X3 }, ..ftll.design.surface(t, .Float) })
+        v.row("message", ui.Box { w: .Fixed(width), h: .Fixed(68.0), style, align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            let confirmed = app.side.placing.is_empty()
+            if confirmed { ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.live) }
+            else { ftll.design.activity(mut v, t, "saving") }
+            v.col("body", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "status", if confirmed { app.side.toast_message } else { "Moving threads…" }, ftll.design.TEXT_UI_STRONG, t.ink)
+                if !app.side.toast_title.is_empty() { side_title(mut v, t, app.side.toast_title, false, std.num.max(64.0, width - 136.0)) }
+            }
+            ftll.design.button(mut v, t, "undo", "Undo", .Side(.Undo))
         }
     }
 }

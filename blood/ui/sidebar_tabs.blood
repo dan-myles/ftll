@@ -44,6 +44,13 @@ priv fn side_tabs(app: App, mut v: ui.View<Msg>) {
         }
         v.on_click(.WatchThread(id.clone()))
         v.describe_click_label(thread.title)
+        v.on_input { move ev =>
+            if ev.kind is .Wheel { dx, .. } {
+                if dx > 0.0 && start + capacity < s.tabs.len() { return .Send(.Side(.Tabs(start + 1))) }
+                if dx < 0.0 && start > 0 { return .Send(.Side(.Tabs(start - 1))) }
+            }
+            .Pass
+        }
     }
     for i in 0..s.tabs.len() {
         if s.tabs[i] == app.thread { v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Side(.CloseTab(i))); break }
