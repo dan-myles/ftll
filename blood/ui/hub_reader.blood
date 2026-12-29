@@ -178,7 +178,7 @@ priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
             through = std.num.max(through, comment.id)
         }
         if count != 0 {
-            ftll.design.switch(mut v, t, "include", "Include review comments ($count)", details.include, .Hub(.Reader(.IncludeComments(!details.include))))
+            side_toggle(mut v, t, "include", "Include review comments ($count)", details.include, .Hub(.Reader(.IncludeComments(!details.include))))
             if details.include {
                 for comment in reader.comments {
                     if comment.version != reader.version { continue }
