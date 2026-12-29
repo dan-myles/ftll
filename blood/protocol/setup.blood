@@ -1,0 +1,151 @@
+namespace ftll.protocol.setup
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Step {
+    Welcome,
+    Commander,
+    Agent,
+    Accounts,
+    Import,
+    Tools,
+    Project,
+    Machines,
+    Done,
+}
+
+@derive(std.Json)
+pub struct Fact {
+    pub step: Step,
+    pub text: str,
+}
+
+@derive(std.Json)
+pub struct Progress {
+    pub step: Step,
+    pub finished: bool,
+    @std.Json(omit_empty) pub facts: Vec<Fact> = [],
+    @std.Json(omit_empty) pub saved: Option<i64> = .None,
+    @std.Json(omit_empty) pub folder: Option<str> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Verdict {
+    Ok,
+    Note,
+    Fail,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Fix {
+    InstallOpenCode,
+    RestartOpenCode,
+}
+
+@derive(std.Json)
+pub struct Check {
+    pub id: str,
+    pub verdict: Verdict,
+    pub sentence: str,
+    @std.Json(omit_empty) pub next: Option<str> = .None,
+    @std.Json(omit_empty) pub fix: Option<Fix> = .None,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub machine: ftll.protocol.MachineId,
+    pub checks: Vec<Check>,
+    @std.Json(omit_empty) pub harness: Option<str> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Source {
+    Claude,
+    OpenCode,
+    Codex,
+    Cursor,
+}
+
+@derive(std.Json)
+pub struct FoundSecret {
+    pub name: str,
+    pub what: str,
+    pub has_value: bool,
+}
+
+@derive(std.Json)
+pub struct Found {
+    pub source: Source,
+    pub item: str,
+    @std.Json(rename: "from") pub from_: str,
+    pub detail: str,
+    @std.Json(omit_empty) pub secrets: Vec<FoundSecret> = [],
+}
+
+@derive(std.Json)
+pub struct Scan {
+    pub machine: str,
+    pub found: Vec<Found>,
+    @std.Json(omit_empty) pub notes: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct Imported {
+    pub loadout: str,
+    pub items: Vec<str>,
+    @std.Json(omit_empty) pub stored: Vec<str> = [],
+    @std.Json(omit_empty) pub unset: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "setup.state")
+    State,
+    @std.Json(rename: "setup.save")
+    Save {
+        progress: Progress,
+    },
+    @std.Json(rename: "setup.doctor")
+    Doctor {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId> = .None,
+    },
+    @std.Json(rename: "setup.fix")
+    Fix {
+        fix: Fix,
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId> = .None,
+    },
+    @std.Json(rename: "setup.import_scan")
+    ImportScan {
+        sources: Vec<Source>,
+    },
+    @std.Json(rename: "setup.import_apply")
+    ImportApply {
+        sources: Vec<Source>,
+        items: Vec<str>,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "setup.progress")
+    Progress {
+        progress: Progress,
+    },
+    @std.Json(rename: "setup.report")
+    Report {
+        report: Report,
+    },
+    @std.Json(rename: "setup.scan")
+    Scan {
+        scan: Scan,
+    },
+    @std.Json(rename: "setup.imported")
+    Imported {
+        imported: Imported,
+    },
+}

@@ -1,0 +1,29 @@
+namespace ftll.protocol.setup
+
+test "serde setup Command" {
+    for line in [
+        r#"{"command":"setup.state"}"#,
+        r#"{"command":"setup.save","progress":{"step":"welcome","finished":true}}"#,
+        r#"{"command":"setup.doctor"}"#,
+        r#"{"command":"setup.fix","fix":"install_open_code"}"#,
+        r#"{"command":"setup.import_scan","sources":[]}"#,
+        r#"{"command":"setup.import_apply","sources":[],"items":[]}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde setup Reply" {
+    for line in [
+        r#"{"reply":"setup.progress","progress":{"step":"welcome","finished":true}}"#,
+        r#"{"reply":"setup.report","report":{"machine":"sample","checks":[]}}"#,
+        r#"{"reply":"setup.scan","scan":{"machine":"example","found":[]}}"#,
+        r#"{"reply":"setup.imported","imported":{"loadout":"example","items":[]}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
