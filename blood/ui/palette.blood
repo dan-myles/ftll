@@ -3,6 +3,7 @@ namespace ftll.ui
 @derive(Copy, Eq)
 pub enum Command {
     New
+    CopyPrompt
     Find
     Stop
     Sidebar
@@ -36,6 +37,7 @@ priv fn commands(app: App) -> Vec<CommandEntry> {
     ]
     if !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
+        entries.push(CommandEntry { id: "composer.copyPromptLink", title: "Copy prompt link", command: .CopyPrompt })
         entries.push(CommandEntry { id: "thread.find", title: "Find in thread", command: .Find, chord: 'f', shortcut: "⌘F" })
     }
     if app.run.is_some() {
@@ -75,6 +77,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = root.child("shell").child("thread")
     match command {
         .New => .Reset
+        .CopyPrompt => .CopyPrompt
         .Stop => .Stop
         .Sidebar => .Sidebar
         .Find => .FindOpen(thread.child("body").child("find").child("query"))

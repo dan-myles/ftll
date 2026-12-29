@@ -28,7 +28,8 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
         .Close => state.depth -= 1
         .Link { dest, safe, .. } => {
             state.start = line.text.len()
-            if safe { state.url = std.text.from_utf8_slice(dest) ?? "" }
+            let url = std.text.from_utf8_slice(dest) ?? ""
+            if safe || std.text.lower(url).starts_with("ftll://") { state.url = move url }
         }
         .EndLink => {
             if !state.url.is_empty() {

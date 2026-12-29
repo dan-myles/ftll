@@ -27,6 +27,10 @@ pub layer Scripted: Client {
     fn preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } { scripted_preferences(request, state)? }
     fn dispatch(command: ftll.protocol.CoreCommand, context: RequestContext) -> Vec<ftll.protocol.Event> fails { Unavailable } {
         match command {
+            .ThreadCreate { project, .. } => [.Core(.ThreadCreated { thread: ftll.protocol.Thread {
+                id: ftll.protocol.ThreadId { value: "local-thread-${context.serial}" }, project: project.clone(),
+                title: "New thread", backend: "scripted", status: .Idle, created_at: 0, updated_at: 0
+            } })]
             .MessageSend { thread, text, attachments, delivery } => {
                 let metadata: Vec<ftll.protocol.AttachmentMeta> = []
                 for file in attachments {

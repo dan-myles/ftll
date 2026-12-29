@@ -1,0 +1,139 @@
+namespace ftll.ui
+
+pub struct DraftLink { prompt: str, project: str = "" }
+pub enum Destination { Thread(ftll.protocol.ThreadId), Draft(DraftLink) }
+pub struct InvalidLink { reason: str }
+
+priv fn control(c: u32) -> bool { c < 32 || (c >= 127 && c <= 159) }
+
+priv fn draft_link(query: str) -> DraftLink fails { InvalidLink } {
+    let prompt: Option<str> = .None
+    let project: Option<str> = .None
+    for part in query.split("&") {
+        let split = part.find("=") ?? part.len()
+        let key = part[0..split]
+        let value = ""
+        if split < part.len() {
+            std.url.decode_component(part[split + 1..part.len()], mut value) catch {
+                std.Malformed {} => fail InvalidLink { reason: "That prompt link isn't encoded properly." }
+            }
+        }
+        if (key == "prompt" && prompt.is_some()) || (key == "project" && project.is_some()) {
+            fail InvalidLink { reason: "This link repeats a prompt or project." }
+        }
+        if key == "prompt" { prompt = .Some(move value) }
+        else if key == "project" { project = .Some(move value) }
+    }
+    let text = prompt ?? ""
+    if text.trim().is_empty() { fail InvalidLink { reason: "That prompt link has no prompt." } }
+    let count: u64 = 0
+    for c in text.chars() {
+        count += 1
+        if control(c) && c != 10 && c != 9 { fail InvalidLink { reason: "This prompt contains unsupported control characters." } }
+    }
+    if count > ftll.protocol.MAX_PROMPT_CHARS { fail InvalidLink { reason: "This prompt is too long." } }
+    let name = (project ?? "").trim()
+    if name.len() > 256 { fail InvalidLink { reason: "This link has an invalid project name." } }
+    for c in name.chars() {
+        if control(c) { fail InvalidLink { reason: "This link has an invalid project name." } }
+    }
+    DraftLink { prompt: move text, project: name.clone() }
+}
+
+pub fn destination(url: str) -> Destination fails { InvalidLink } {
+    let value = url.trim()
+    if value.len() > 4096 { fail InvalidLink { reason: "That link is too long to be an FTLL link." } }
+    if !std.text.lower(value).starts_with("ftll://") { fail InvalidLink { reason: "That isn't an ftll:// link." } }
+    let rest = value[7..value.len()]
+    if rest.starts_with("thread/") {
+        let end = rest.len()
+        while end > 7 && rest.byte(end - 1) == '/' { end -= 1 }
+        let id = rest[7..end]
+        let valid = !id.is_empty() && id.len() <= 128
+        for i in 0..id.len() {
+            if !std.text.is_ascii_alnum(id.byte(i)) && id.byte(i) != '_' && id.byte(i) != '-' { valid = false; break }
+        }
+        if !valid { fail InvalidLink { reason: "That thread link is not one FTLL wrote." } }
+        return .Thread(ftll.protocol.ThreadId { value: id.clone() })
+    }
+    if rest.starts_with("new?") { return .Draft(draft_link(rest[4..rest.len()])?) }
+    if rest.starts_with("new/?") { return .Draft(draft_link(rest[5..rest.len()])?) }
+    fail InvalidLink { reason: "This link cannot be opened here." }
+}
+
+pub fn follow_link(mut app: App, url: str) {
+    let target = destination(url) catch { InvalidLink { reason } => { app.problem = move reason; return } }
+    match move target {
+        .Thread(id) => {
+            if id != app.thread { app.problem = "This thread isn't loaded." }
+            else { app.transcript.follow = true }
+        }
+        .Draft(draft) => {
+            if app.project_id.value.is_empty() || (!draft.project.is_empty() && draft.project != app.project_id.value &&
+                std.text.lower(draft.project) != std.text.lower(app.project)) {
+                app.problem = "This project isn't loaded."
+                return
+            }
+            app.review = .Some(move draft)
+        }
+    }
+}
+
+priv fn copy_prompt_link(mut app: App) {
+    if app.project_id.value.is_empty() || app.draft.trim().is_empty() { app.problem = "Write a prompt first, then copy its link"; return }
+    if app.draft.len() > 4096 { app.problem = "This draft is too long for a link"; return }
+    let url = "ftll://new?project="
+    std.url.encode_component(mut url, app.project_id.value)
+    url.push("&prompt=")
+    std.url.encode_component(mut url, app.draft)
+    let _ = destination(url) catch { InvalidLink { reason } => { app.problem = move reason; return } }
+    app.clipboard = .Some(move url)
+}
+
+priv fn review_prompt(app: App, mut v: ui.View<Msg>, draft: DraftLink) {
+    let t = app.theme
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    v.stack("review", ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CancelPrompt)
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.CancelPrompt)
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+            v.col("sheet", ui.Box { style: panel, max_w: ftll.design.SIZE_DIALOG, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+                ftll.design.label(mut v, t, "title", "Open this prompt?", ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.label(mut v, t, "destination", "${app.project} / New thread", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "label", "Message", ftll.design.TEXT_UI_STRONG, t.ink)
+                v.scroll("preview", ui.Box { max_h: ftll.design.SIZE_SIDEBAR, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
+                    v.text_box("text", draft.prompt, .Fill, .Hug, v.style(ui.Style { font: t.font(ftll.design.TEXT_READ), color: .Some(t.ink) }))
+                }
+                ftll.design.label(mut v, t, "review", "Review the message before sending it to an agent.", ftll.design.TEXT_UI, t.ink2)
+                v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "cancel", "Cancel", .CancelPrompt, ftll.design.Button { tone: .Quiet })
+                    ftll.design.button(mut v, t, "open", "Open draft", .OpenPrompt, ftll.design.Button { tone: .Primary })
+                }
+            }
+            v.describe_dialog()
+        }
+    }
+}
+
+// Only a creation event returned by this request can take the reviewed draft.
+priv fn open_prompt(mut app: App) needs { Client } {
+    if app.review.is_none() { return }
+    app.serial += 1
+    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone() }
+    let events = Client.dispatch(command, RequestContext { running: false, serial: app.serial, ordinal: 0 }) catch {
+        Unavailable { reason } => { app.problem = move reason; return }
+    }
+    for event in events {
+        if event is .Core(.ThreadCreated { thread }) && thread.project == app.project_id {
+            let .Some(draft) = std.mem.replace(mut app.review, .None) else { return }
+            reset_thread(mut app)
+            app.thread = thread.id.clone()
+            app.draft = draft.prompt
+            for response in events { apply(mut app, response) }
+            return
+        }
+    }
+    app.problem = "The new thread hasn't opened yet."
+}

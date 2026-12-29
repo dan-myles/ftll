@@ -47,8 +47,16 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
     }
     let app = App {
         thread: ftll.protocol.ThreadId { value: "t-stream" }, theme: ftll.design.theme(dark),
-        status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
+        project_id: ftll.protocol.ProjectId { value: "p-ftll" }, status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
+    }
+    if name == "prompt-review" || name == "prompt-link" {
+        composer_scene(mut app, "composer-idle")
+        if name == "prompt-link" {
+            app.draft = "Check that the event log can replay a thread after a restart."
+            palette_search(mut app, ">copy prompt")
+        } else { follow_link(mut app, "ftll://new?project=p-ftll&prompt=Explain+how+the+diff+panel+keeps+the+cursor+visible.") }
+        return .Some(move app)
     }
     if name == "composer-idle" || name == "composer-queue" {
         composer_scene(mut app, name)

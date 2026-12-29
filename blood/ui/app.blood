@@ -20,6 +20,8 @@ pub struct App {
     context: bool = false
     find: Find = Find {}
     palette: Palette = Palette {}
+    review: Option<DraftLink> = .None
+    project_id: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     project: str = ""
     model: str = ""
     age: str = ""
@@ -81,9 +83,30 @@ pub enum Msg {
     MovePalette(bool)
     Pick(u64, ui.Id)
     Query(str)
+    CopyPrompt
+    CancelPrompt
+    OpenPrompt
     Reset
     Quit
     ClearQuit
+}
+
+priv fn reset_thread(mut app: App) {
+    app.find = Find {}
+    app.transcript = Transcript {}
+    app.composer = ftll.protocol.ComposerState {}
+    app.clearing.clear()
+    app.editing = .None
+    app.saved_draft = ""
+    app.quote = ""
+    app.problem = ""
+    app.ordinals.clear()
+    app.items.clear()
+    app.open_items.clear()
+    app.status = "New thread"
+    app.run = .None
+    app.draft = ""
+    app.attachments.clear()
 }
 
 pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
@@ -113,7 +136,14 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if p == app.transcript.anchor && p == app.transcript.head && !app.transcript.messages.is_empty() {
                 let line = app.transcript.messages[p.row].blocks[p.block]
                 for link in line.links {
-                    if p.byte >= link.start && p.byte < link.end { app.url = .Some(link.url.clone()) }
+                    if p.byte >= link.start && p.byte < link.end {
+                        let url = link.url.clone()
+                        app.transcript.dragging = false
+                        app.transcript.edge = 0.0
+                        if std.text.lower(url).starts_with("ftll://") { follow_link(mut app, url) }
+                        else { app.url = .Some(move url) }
+                        return
+                    }
                 }
                 if line.kind == .Disclosure {
                     disclose(mut app.transcript.messages[p.row], p.block)
@@ -211,23 +241,10 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .Pick(i, root) => palette_pick(mut app, i, root, mut cmds)
         .Query(text) => palette_search(mut app, text)
-        .Reset => {
-            app.find = Find {}
-            app.transcript = Transcript {}
-            app.composer = ftll.protocol.ComposerState {}
-            app.clearing.clear()
-            app.editing = .None
-            app.saved_draft = ""
-            app.quote = ""
-            app.problem = ""
-            app.ordinals.clear()
-            app.items.clear()
-            app.open_items.clear()
-            app.status = "New thread"
-            app.run = .None
-            app.draft = ""
-            app.attachments.clear()
-        }
+        .Reset => reset_thread(mut app)
+        .CopyPrompt => copy_prompt_link(mut app)
+        .CancelPrompt => app.review = .None
+        .OpenPrompt => open_prompt(mut app)
         .Terminal(id) => {
             toggle_terminal(mut app)
             if !app.terminal_hidden { cmds.focus(id) }
@@ -251,7 +268,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
         v.stack("layers", ui.Box.fill()) { mut v =>
             let root = v.scope_id()
             v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
-            if !app.palette.open {
+            if !app.palette.open && app.review.is_none() {
                 for entry in commands(app) {
                     if entry.chord != 0 && entry.command != .Settings {
                         v.key(.Char { ch: entry.chord }, ui.Mods { cmd: true }, command_message(entry.command, root))
@@ -265,7 +282,8 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
                 }
             }
             shell_view(app, mut v)
-            if app.palette.open { palette_view(app, mut v, root) }
+            if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
+            else if app.palette.open { palette_view(app, mut v, root) }
         }
         return
     }

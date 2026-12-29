@@ -71,3 +71,7 @@ The command palette uses commands(app) for the available actions and the
 default shortcuts. Add the stable action ID, title and Command there, and
 route it through command_message. Palette search runs on edits. Find in thread
 searches once per revision on Return and moves through matching items.
+
+Use follow_link for FTLL links in loaded projects. The review sheet only
+creates a draft after an explicit click. Pairing links, opening other
+projects, native URL dispatch and asynchronous thread creation are pending.
