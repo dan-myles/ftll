@@ -1,0 +1,180 @@
+namespace ftll.protocol
+
+@derive(Eq, std.Json)
+@std.Json(tag: "command")
+pub enum UpdateCommand {
+    @std.Json(rename: "update.machine") Machine {
+        machine: MachineId,
+    },
+    @std.Json(rename: "update.apply") Apply {
+        blob: BlobId,
+        size: u64,
+    },
+    @std.Json(rename: "update.opencode") Opencode {
+        machine: MachineId,
+        version: str,
+    },
+    @std.Json(rename: "update.app") App,
+    @std.Json(rename: "update.status") Status,
+    @std.Json(rename: "update.check") Check,
+    @std.Json(rename: "update.now") Now,
+    @std.Json(rename: "update.fleet") Fleet {
+        version: str,
+    },
+    @std.Json(rename: "update.retry") Retry {
+        version: str,
+        target: UpdateTarget,
+        attempt: u32,
+    },
+    @std.Json(rename: "update.logs") Logs {
+        version: str,
+        target: UpdateTarget,
+    },
+    @std.Json(rename: "update.release") Release {
+        tag: str,
+        source: str,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "phase", rename_all: "snake_case")
+pub enum UpdatePhase {
+    Idle,
+    Checking,
+    Downloading {
+        version: str,
+    },
+    Ready {
+        version: str,
+    },
+    Waiting {
+        version: str,
+        running: u32,
+        builds: u32 = 0,
+    },
+    Applying {
+        version: str,
+    },
+    Failed {
+        error: str,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct UpdateAvailable {
+    pub version: str,
+    pub tag: str,
+    pub notes: str,
+    @std.Json(omit_empty) pub published: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Checked {
+    pub at: i64,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct MachineVersion {
+    pub machine: MachineId,
+    pub name: str,
+    @std.Json(omit_empty) pub version: Option<str> = .None,
+    pub online: bool,
+    pub updating: bool = false,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "role", rename_all: "snake_case")
+pub enum UpdateTarget {
+    Construct,
+    Satellite {
+        machine: MachineId,
+    },
+    Client {
+        device: ftll.protocol.machine.DeviceId,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum UpdateProgress {
+    Queued,
+    Offline,
+    Waiting {
+        threads: u32,
+        builds: u32,
+    },
+    Downloading {
+        percent: Option<u8> = .None,
+    },
+    AwaitingConsent,
+    Restarting,
+    Current,
+    Failed {
+        reason: str,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct StageApp {
+    pub version: str,
+    pub attempt: u32,
+}
+
+@derive(Eq, std.Json)
+pub struct UpdateParticipant {
+    pub target: UpdateTarget,
+    pub name: str,
+    pub current: Option<str> = .None,
+    pub attempt: u32,
+    pub progress: UpdateProgress,
+}
+
+@derive(Eq, std.Json)
+pub struct Fleet {
+    pub version: str,
+    pub participants: Vec<UpdateParticipant>,
+}
+
+@derive(Eq, std.Json)
+pub struct UpdateTransition {
+    pub at: i64,
+    pub attempt: u32,
+    pub progress: UpdateProgress,
+}
+
+@derive(Eq, std.Json)
+pub struct UpdateStatus {
+    pub channel: str,
+    pub auto: bool,
+    pub window: str,
+    pub current: str,
+    @std.Json(omit_empty) pub available: Option<UpdateAvailable> = .None,
+    @std.Json(omit_empty) pub checked: Option<Checked> = .None,
+    pub phase: UpdatePhase = .Idle,
+    pub machines: Vec<MachineVersion> = [],
+    @std.Json(omit_empty) pub clients: Vec<UpdateParticipant> = [],
+    @std.Json(omit_empty) pub fleet: Option<Fleet> = .None,
+    @std.Json(omit_empty) pub unsupported: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "reply")
+pub enum UpdateReply {
+    @std.Json(rename: "update.status") Status {
+        status: UpdateStatus,
+    },
+    @std.Json(rename: "update.logs") Logs {
+        entries: Vec<UpdateTransition>,
+    },
+}
+
+pub const ROLLBACK_SECS: u64 = 60
+pub const CHECK_EVERY_SECS: u64 = 6 * 60 * 60
+
+pub fn build_of(software: str) -> Option<str> {
+    let .Ok(start) = try software.find("(build ") else { return .None }
+    if !software.ends_with(")") { return .None }
+    .Some(software[start + 7..software.len() - 1].clone())
+}

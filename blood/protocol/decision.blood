@@ -1,0 +1,97 @@
+namespace ftll.protocol
+
+@derive(Eq, std.Json)
+pub struct Decision {
+    pub question: str = "",
+    pub context: str,
+    pub links: Vec<Evidence>,
+    pub options: Vec<OptionChange>,
+    @std.Json(omit_empty) pub recommendation: Option<str> = .None,
+    pub why_human: str,
+}
+
+@derive(Eq, std.Json)
+pub struct OptionChange {
+    pub label: str,
+    pub consequence: str,
+    @std.Json(omit_empty) pub diagram: Option<Diagram> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+pub enum Diagram {
+    Mermaid {
+        source: str,
+    },
+    Chart {
+        title: str,
+        @std.Json(raw) spec: str,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Evidence {
+    Source {
+        label: str,
+    },
+    Thread {
+        label: str,
+        thread: ThreadId,
+    },
+    Web {
+        label: str,
+        url: str,
+    },
+}
+
+pub fn Evidence.label(link: Evidence) -> view str {
+    match link {
+        .Source { label } => label,
+        .Thread { label, .. } => label,
+        .Web { label, .. } => label,
+    }
+}
+
+priv fn decision_words(text: str) -> bool { text.len() <= 1024 && !text.trim().is_empty() }
+
+priv fn Evidence.valid(link: Evidence) -> bool {
+    if !decision_words(link.label()) || link.label().len() > 160 { return false }
+    match link {
+        .Source { .. } => true,
+        .Thread { thread, .. } => decision_words(thread.value),
+        .Web { url, .. } => url.starts_with("https://") && url.len() > 8 && !has_control(url)
+            && std.text.join(std.text.split_whitespace(url), "") == url,
+    }
+}
+
+pub struct InvalidDecision { pub message: str }
+
+pub fn Decision.check(mut card: Decision, title: Option<str>, labels: Vec<str>) fails { InvalidDecision } {
+    if title is .Some(text) {
+        if !card.question.is_empty() && card.question != text {
+            fail InvalidDecision { message: "Use the same question in the decision and its title." }
+        }
+        card.question = text.clone()
+    }
+    let valid = decision_words(card.question) && decision_words(card.context) && decision_words(card.why_human)
+    if !valid || (card.recommendation is .Some(r) && !decision_words(r)) {
+        fail InvalidDecision { message: "Fill in question, context and why_human. Each field takes 1 to 1024 bytes." }
+    }
+    let ordered = labels.len() == card.options.len()
+    for i in 0..labels.len() {
+        if !ordered || card.options[i].label != labels[i] || !decision_words(card.options[i].consequence) {
+            ordered = false
+            break
+        }
+    }
+    if !ordered {
+        fail InvalidDecision { message: "Give a consequence for each option in order, with these exact labels: ${std.json.encode(labels)}." }
+    }
+    if card.links.is_empty() || card.links.len() > 8 || (card.links.any { link => !link.valid() }) {
+        fail InvalidDecision { message: "Link the supporting threads, PRs, issues or measurements in links. Give 1 to 8 labelled sources. Web links must use HTTPS." }
+    }
+    if encoded_len(card) > 8192 {
+        fail InvalidDecision { message: "Shorten the decision to 8192 bytes, including diagrams." }
+    }
+}

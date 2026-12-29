@@ -1,0 +1,132 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum QueueKind {
+    Approval,
+    Question,
+    Notice,
+    Alert,
+}
+
+@derive(std.Json)
+pub struct QueueEntry {
+    pub key: str,
+    pub kind: QueueKind,
+    @std.Json(omit_empty) pub urgent: Option<bool> = .None,
+    pub at: i64,
+    pub title: str,
+    @std.Json(omit_empty) pub detail: str = "",
+    @std.Json(omit_empty) pub project: Option<ProjectId> = .None,
+    @std.Json(omit_empty) pub thread: Option<ThreadId> = .None,
+    @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
+    @std.Json(omit_empty) pub swarm: Option<bool> = .None,
+    @std.Json(omit_empty) pub options: Vec<str> = [],
+    @std.Json(omit_empty) pub decision_card: Option<Decision> = .None,
+    @std.Json(omit_empty) pub recommended: Option<u32> = .None,
+    @std.Json(omit_empty) pub other: Option<bool> = .None,
+    @std.Json(omit_empty) pub in_thread: Option<bool> = .None,
+    @std.Json(omit_empty) pub push_hooks: Option<PushHooks> = .None,
+    @std.Json(omit_empty) pub secret_name: Option<str> = .None,
+    @std.Json(omit_empty) pub approval: Option<ApprovalId> = .None,
+    @std.Json(omit_empty) pub notify: Option<bool> = .None,
+    @std.Json(omit_empty) pub failed: Option<str> = .None,
+    @std.Json(omit_empty) pub item: Option<TurnItem> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "answer", rename_all: "snake_case")
+pub enum QueueAnswer {
+    Approval {
+        decision: ApprovalDecision,
+    },
+    Text {
+        text: str,
+    },
+    Answers {
+        answers: Map<str, Vec<str>>,
+    },
+    Dismiss,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct QueueLine {
+    pub text: str,
+    @std.Json(omit_empty) pub thread: Option<ThreadId> = .None,
+    @std.Json(omit_empty) pub project: Option<ProjectId> = .None,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct QueueBrief {
+    @std.Json(rename: "from") pub from_: i64,
+    pub to: i64,
+    @std.Json(omit_empty) pub dnd: Option<bool> = .None,
+    @std.Json(omit_empty) pub completed: Vec<QueueLine> = [],
+    @std.Json(omit_empty) pub blocked: Vec<QueueLine> = [],
+    @std.Json(omit_empty) pub failed: Vec<QueueLine> = [],
+    @std.Json(omit_empty) pub unread: Vec<QueueLine> = [],
+    @std.Json(omit_empty) pub decisions: Vec<QueueLine> = [],
+    @std.Json(omit_empty) pub merged: Vec<QueueLine> = [],
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct QueueDigest {
+    pub id: str,
+    pub count: u32,
+    pub titles: Vec<str>,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum QueueCommand {
+    @std.Json(rename: "queue.answer") Answer {
+        entry: str,
+        answer: QueueAnswer,
+    },
+    @std.Json(rename: "queue.pause") Pause {
+        until: Option<i64> = .None,
+    },
+    @std.Json(rename: "queue.seen") Seen,
+    @std.Json(rename: "queue.brief_dismiss") BriefDismiss,
+}
+
+pub const MAX_QUEUE_ENTRIES: u64 = 500
+pub const MAX_ANSWER: u64 = 4096
+pub const MAX_QUEUE_BRIEF: u64 = 20
+
+pub fn QueueEntry.order(a: QueueEntry, b: QueueEntry) -> Ordering {
+    let urgent = a.urgent ?? false
+    if urgent != (b.urgent ?? false) { return if urgent { .Less } else { .Greater } }
+    if a.at < b.at { return .Less }
+    if a.at > b.at { return .Greater }
+    std.text.cmp(a.key, b.key)
+}
+
+pub fn QueueAnswer.words(answer: QueueAnswer) -> str {
+    match answer {
+        .Approval { decision } => match decision {
+            .Once => "Allowed once",
+            .Always => "Always allowed",
+            .Reject => "Denied",
+        },
+        .Text { text } => text.clone(),
+        .Answers { answers } => {
+            let keys: Vec<str> = []
+            for key in answers.keys_view() { keys.push(key.clone()) }
+            keys.sort()
+            let groups: Vec<str> = []
+            for key in keys {
+                if answers.get_view(key) is .Some(values) { groups.push(std.text.join(values, ", ")) }
+            }
+            std.text.join(groups, "; ")
+        },
+        .Dismiss => "Dismissed",
+    }
+}
+
+pub fn QueueBrief.is_empty(brief: QueueBrief) -> bool {
+    brief.completed.is_empty() && brief.blocked.is_empty() && brief.failed.is_empty()
+        && brief.unread.is_empty() && brief.decisions.is_empty() && brief.merged.is_empty()
+}
+
+pub fn QueueCommand.changes(command: QueueCommand) -> bool { !(command is .Seen) }

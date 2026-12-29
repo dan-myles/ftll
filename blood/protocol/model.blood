@@ -286,3 +286,39 @@ test "legacy approvals default to other with no remembered permissions" {
     assert(body is .ApprovalRequest { kind: .Other, diff: .None, .. })
     assert(std.json.encode(body).contains("\"always\":[]"))
 }
+
+@derive(std.Json)
+pub struct Run {
+    @std.Json(omit_empty) pub login: Option<ftll.protocol.credential.Pin> = .None,
+    pub id: RunId,
+    pub thread: ThreadId,
+    pub status: RunStatus,
+    pub started_at: i64,
+    pub ended_at: Option<i64> = .None,
+}
+
+@derive(std.Json)
+pub struct Thread {
+    pub id: ThreadId,
+    pub project: ProjectId,
+    pub title: str,
+    pub backend: str,
+    pub model: Option<str> = .None,
+    pub variant: Option<str> = .None,
+    pub status: ThreadStatus,
+    @std.Json(omit_empty) pub activity: Option<str> = .None,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub sidebar: ThreadSidebar = ThreadSidebar {},
+    @std.Json(omit_empty) pub workspace: Option<Workspace> = .None,
+    @std.Json(omit_empty) pub pr: Option<ThreadPr> = .None,
+    @std.Json(omit_empty) pub issue: Option<ThreadIssue> = .None,
+    @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
+    pub runtime_mode: RuntimeMode = .ApprovalRequired,
+    pub grants: Vec<PermissionGrant> = [],
+    pub project_config: bool = true,
+    @std.Json(omit_empty) pub forked_from: Option<ForkOrigin> = .None,
+    @std.Json(omit_empty) pub resume_at: Option<ResumeAt> = .None,
+    @std.Json(omit_empty) pub login: Option<ftll.protocol.credential.ThreadLogin> = .None,
+    @std.Json(omit_empty) pub group: Option<str> = .None,
+}

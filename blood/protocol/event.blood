@@ -3,9 +3,15 @@ namespace ftll.protocol
 @derive(std.Json)
 @std.Json(tag: "event")
 pub enum CoreEvent {
+    @std.Json(rename: "thread.created") ThreadCreated {
+        thread: Thread,
+    },
     @std.Json(rename: "thread.renamed") ThreadRenamed {
         thread: ThreadId,
         title: str,
+    },
+    @std.Json(rename: "run.started") RunStarted {
+        run: Run,
     },
     @std.Json(rename: "run.finished") RunFinished {
         thread: ThreadId,
@@ -81,6 +87,10 @@ pub enum CoreEvent {
         thread: ThreadId,
         branch: Option<str> = .None,
     },
+    @std.Json(rename: "thread.issue_set") ThreadIssueSet {
+        thread: ThreadId,
+        issue: Option<ThreadIssue> = .None,
+    },
     @std.Json(rename: "thread.resume_set") ThreadResumeSet {
         thread: ThreadId,
         resume: Option<ResumeAt> = .None,
@@ -88,6 +98,10 @@ pub enum CoreEvent {
     @std.Json(rename: "thread.slot_wait") ThreadSlotWait {
         thread: ThreadId,
         waiting: bool,
+    },
+    @std.Json(rename: "thread.login_changed") ThreadLoginChanged {
+        thread: ThreadId,
+        login: ftll.protocol.credential.ThreadLogin,
     },
     @std.Json(rename: "thread.configured") ThreadConfigured {
         thread: ThreadId,
@@ -101,6 +115,10 @@ pub enum CoreEvent {
     @std.Json(rename: "items.removed") ItemsRemoved {
         thread: ThreadId,
         ordinal: u64,
+    },
+    @std.Json(rename: "queue.added") QueueAdded {
+        thread: ThreadId,
+        message: QueuedMessage,
     },
     @std.Json(rename: "queue.updated") QueueUpdated {
         thread: ThreadId,
@@ -119,6 +137,10 @@ pub enum CoreEvent {
         thread: ThreadId,
         id: QueuedId,
         to: u32,
+    },
+    @std.Json(rename: "queue.returned") QueueReturned {
+        thread: ThreadId,
+        message: QueuedMessage,
     },
     @std.Json(rename: "item.withdrawn") ItemWithdrawn {
         thread: ThreadId,
@@ -166,6 +188,11 @@ pub enum CoreEvent {
         thread: ThreadId,
         item: TurnItemId,
     },
+    @std.Json(rename: "thread.imported") ThreadImported {
+        thread: Thread,
+        runs: Vec<Run>,
+        items: Vec<TurnItem>,
+    },
     @std.Json(rename: "thread.launched") ThreadLaunched {
         thread: ThreadId,
     },
@@ -180,6 +207,7 @@ pub enum Event {
     Board(ftll.protocol.hub.board.Event),
     Captain(ftll.protocol.captain.Event),
     Swarm(ftll.protocol.swarm.Event),
+    Tool(ToolEvent),
     Executor(ftll.protocol.executor.Event),
     Catalog(ftll.protocol.catalog.Event),
     Transfer(TransferEvent),
@@ -196,6 +224,7 @@ impl std.Json for Event {
             .Board(value) => std.Json.to_json(value, mut out, mut at),
             .Captain(value) => std.Json.to_json(value, mut out, mut at),
             .Swarm(value) => std.Json.to_json(value, mut out, mut at),
+            .Tool(value) => std.Json.to_json(value, mut out, mut at),
             .Executor(value) => std.Json.to_json(value, mut out, mut at),
             .Catalog(value) => std.Json.to_json(value, mut out, mut at),
             .Transfer(value) => std.Json.to_json(value, mut out, mut at),
@@ -214,6 +243,7 @@ impl std.Json for Event {
         if read_variant<ftll.protocol.hub.board.Event>(bytes, mut at, depth) is .Some(value) { return .Board(move value) }
         if read_variant<ftll.protocol.captain.Event>(bytes, mut at, depth) is .Some(value) { return .Captain(move value) }
         if read_variant<ftll.protocol.swarm.Event>(bytes, mut at, depth) is .Some(value) { return .Swarm(move value) }
+        if read_variant<ToolEvent>(bytes, mut at, depth) is .Some(value) { return .Tool(move value) }
         if read_variant<ftll.protocol.executor.Event>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
         if read_variant<ftll.protocol.catalog.Event>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
         if read_variant<TransferEvent>(bytes, mut at, depth) is .Some(value) { return .Transfer(move value) }
@@ -229,7 +259,9 @@ pub fn Event.thread(event: Event) -> Option<view ThreadId> {
     if event is .Transfer(.Progress { transfer }) { return .Some(transfer.thread) }
     let .Core(core) = event else { return .None }
     match core {
+        .ThreadCreated { thread, .. } => .Some(thread.id),
         .ThreadRenamed { thread, .. } => .Some(thread),
+        .RunStarted { run } => .Some(run.thread),
         .RunFinished { thread, .. } => .Some(thread),
         .ItemUpserted { item } => .Some(item.thread),
         .ItemTextAppended { thread, .. } => .Some(thread),
@@ -246,15 +278,19 @@ pub fn Event.thread(event: Event) -> Option<view ThreadId> {
         .ThreadPrUpdated { thread, .. } => .Some(thread),
         .ThreadPrUnlinked { thread, .. } => .Some(thread),
         .ThreadWorktreeParked { thread, .. } => .Some(thread),
+        .ThreadIssueSet { thread, .. } => .Some(thread),
         .ThreadResumeSet { thread, .. } => .Some(thread),
         .ThreadSlotWait { thread, .. } => .Some(thread),
+        .ThreadLoginChanged { thread, .. } => .Some(thread),
         .ThreadConfigured { thread, .. } => .Some(thread),
         .ThreadUsage { thread, .. } => .Some(thread),
         .ItemsRemoved { thread, .. } => .Some(thread),
+        .QueueAdded { thread, .. } => .Some(thread),
         .QueueUpdated { thread, .. } => .Some(thread),
         .QueueRemoved { thread, .. } => .Some(thread),
         .QueueWaiting { thread, .. } => .Some(thread),
         .QueueMoved { thread, .. } => .Some(thread),
+        .QueueReturned { thread, .. } => .Some(thread),
         .ItemWithdrawn { thread, .. } => .Some(thread),
         .QueueFailed { thread, .. } => .Some(thread),
         .ThreadSessionStarted { thread, .. } => .Some(thread),
@@ -265,6 +301,7 @@ pub fn Event.thread(event: Event) -> Option<view ThreadId> {
         .DeliveryRetrying { thread, .. } => .Some(thread),
         .DeliveryDiscarded { thread, .. } => .Some(thread),
         .DeliveryCleared { thread, .. } => .Some(thread),
+        .ThreadImported { thread, .. } => .Some(thread.id),
         _ => .None,
     }
 }
@@ -278,10 +315,12 @@ pub fn Event.in_shell(event: Event) -> bool {
         .ItemTextAppended { .. } => false,
         .ThreadUsage { .. } => false,
         .ItemsRemoved { .. } => false,
+        .QueueAdded { .. } => false,
         .QueueUpdated { .. } => false,
         .QueueRemoved { .. } => false,
         .QueueWaiting { .. } => false,
         .QueueMoved { .. } => false,
+        .QueueReturned { .. } => false,
         .ItemWithdrawn { .. } => false,
         .QueueFailed { .. } => false,
         .ThreadSessionStarted { .. } => false,

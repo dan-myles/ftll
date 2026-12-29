@@ -1,0 +1,184 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum IssuesFilter {
+    Open,
+    Assigned,
+    Created,
+    Closed,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum IssueState {
+    Open,
+    Completed,
+    NotPlanned,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct IssuesRow {
+    pub number: u64,
+    pub title: str,
+    pub author: Option<str> = .None,
+    pub state: IssueState,
+    pub updated: i64,
+    pub labels: Vec<PullsLabel> = [],
+    pub assignees: Vec<str> = [],
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct IssuesComment {
+    pub id: str,
+    pub author: Option<str> = .None,
+    pub body: str,
+    pub at: i64,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct IssuesView {
+    pub row: IssuesRow,
+    pub url: str,
+    pub body: str,
+    pub comments: Vec<IssuesComment> = [],
+    pub me: Option<str> = .None,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct ThreadIssue {
+    pub number: u64,
+    pub url: str,
+    pub title: str,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum IssuesReason {
+    Completed,
+    NotPlanned,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "act", rename_all: "snake_case")
+pub enum IssuesAct {
+    Comment {
+        body: str,
+    },
+    Close {
+        reason: IssuesReason = .Completed,
+    },
+    Reopen,
+    Labels {
+        add: Vec<str> = [],
+        remove: Vec<str> = [],
+    },
+    Assignees {
+        add: Vec<str> = [],
+        remove: Vec<str> = [],
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "command")
+pub enum IssuesRequest {
+    @std.Json(rename: "issue.list") List {
+        project: ProjectId,
+        filter: IssuesFilter = .Open,
+        query: str = "",
+        limit: u32,
+    },
+    @std.Json(rename: "issue.view") View {
+        project: ProjectId,
+        number: u64,
+    },
+    @std.Json(rename: "issue.act") Act {
+        project: ProjectId,
+        number: u64,
+    },
+    @std.Json(rename: "issue.link") Link {
+        thread: ThreadId,
+        number: Option<u64> = .None,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "reply")
+pub enum IssuesReply {
+    @std.Json(rename: "issue.list") List {
+        rows: Vec<IssuesRow>,
+        me: Option<str> = .None,
+    },
+    @std.Json(rename: "issue.view") View {
+        @std.Json(rename: "view") view_: IssuesView,
+    },
+}
+
+pub const MAX_ISSUES: u32 = 100
+pub const MAX_COMMENTS: u64 = 200
+
+pub fn IssuesFilter.name(filter: IssuesFilter) -> str {
+    match filter {
+        .Open => "Open",
+        .Assigned => "Assigned to me",
+        .Created => "Mine",
+        .Closed => "Closed",
+    }
+}
+
+pub fn IssueState.is_open(state: IssueState) -> bool { state is .Open }
+
+pub fn IssuesAct.invalid(act: IssuesAct) -> Option<str> {
+    match act {
+        .Comment { body } => invalid_comment(body),
+        .Labels { add, remove } => invalid_names(add, remove),
+        .Assignees { add, remove } => invalid_names(add, remove),
+        _ => .None,
+    }
+}
+
+pub fn IssuesCommand.changes(command: IssuesCommand) -> bool {
+    command is .Act { .. } || command is .Plain(.Link { .. })
+}
+
+pub enum IssuesCommand {
+    Plain(IssuesRequest),
+    Act { project: ProjectId, number: u64, act: IssuesAct },
+}
+
+impl std.Json for IssuesCommand {
+    fn to_json(command: Self, mut out: [u8], mut at: u64) {
+        match command {
+            .Plain(request) => std.Json.to_json(request, mut out, mut at),
+            .Act { project, number, act } => {
+                std.json.put(mut out, mut at, r#"{"command":"issue.act","project":"#)
+                std.Json.to_json(project, mut out, mut at)
+                std.json.put(mut out, mut at, r#","number":"#)
+                std.Json.to_json(number, mut out, mut at)
+                std.json.put(mut out, mut at, ",")
+                put_flattened(act, mut out, mut at)
+            },
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let cursor = at
+        let request: IssuesRequest = std.Json.from_json_at(bytes, mut at, depth)?
+        match request {
+            .Act { project, number } => .Act {
+                project: ProjectId { value: project.value.clone() },
+                number: number,
+                act: std.Json.from_json_at(bytes, mut cursor, depth)?,
+            },
+            _ => .Plain(move request),
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "issue command", found: .Missing }
+    }
+}

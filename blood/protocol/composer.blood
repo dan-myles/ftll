@@ -54,6 +54,20 @@ pub enum QueuedCommand {
     },
 }
 
+@derive(std.Json)
+pub struct QueuedMessage {
+    @std.Json(omit_empty) pub login: Option<ftll.protocol.credential.Pin> = .None,
+    pub id: QueuedId,
+    @std.Json(omit_empty) pub waiting_for_slot: Option<bool> = .None,
+    @std.Json(omit_empty) pub command: Option<QueuedCommand> = .None,
+    pub text: str,
+    pub attachments: Vec<AttachmentMeta> = [],
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+    @std.Json(omit_empty) pub returned: Option<bool> = .None,
+    @std.Json(omit_empty) pub item: Option<TurnItemId> = .None,
+    @std.Json(omit_empty) pub maybe_received: Option<bool> = .None,
+}
+
 @derive(Eq, std.Json)
 pub struct ModelInfo {
     pub id: str,
@@ -115,6 +129,14 @@ pub struct AttachmentBytes {
 pub struct Usage {
     pub context_tokens: u64,
     pub context_window: Option<u64> = .None,
+}
+
+@derive(std.Json)
+pub struct ComposerState {
+    pub queue: Vec<QueuedMessage> = [],
+    pub usage: Option<Usage> = .None,
+    pub session_from: Option<u64> = .None,
+    pub undelivered: Vec<Undelivered> = [],
 }
 
 pub const MAX_PROMPT_CHARS: u64 = 120000

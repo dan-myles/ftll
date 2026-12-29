@@ -1,0 +1,383 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PullsFilter {
+    Open,
+    ReviewRequested,
+    Mine,
+    Closed,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PullsLabel {
+    pub name: str,
+    pub color: str = "",
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PullsRow {
+    pub number: u64,
+    pub title: str,
+    pub author: Option<str> = .None,
+    pub state: PrState,
+    pub head: str,
+    pub base: str,
+    pub updated: i64,
+    pub checks: PrChecks,
+    pub review: PrReview,
+    pub labels: Vec<PullsLabel> = [],
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PullsCheck {
+    @std.Json(omit_empty) pub started: Option<i64> = .None,
+    @std.Json(omit_empty) pub completed: Option<i64> = .None,
+    @std.Json(omit_empty) pub summary: Option<str> = .None,
+    pub name: str,
+    @std.Json(rename: "outcome") pub outcome_: CheckOutcome,
+    pub url: Option<str> = .None,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Remark {
+    pub id: str,
+    pub author: Option<str> = .None,
+    pub body: str,
+    pub verdict: Option<Verdict> = .None,
+    pub at: i64,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PullsFile {
+    pub path: str,
+    pub change: FileChange,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Mergeable {
+    Clean,
+    Conflicting,
+    Blocked,
+    Behind,
+    Unknown,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Stack {
+    pub number: u64,
+    pub base: str,
+    pub layers: Vec<Layer>,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Layer {
+    @std.Json(omit_empty) pub title: Option<str> = .None,
+    @std.Json(omit_empty) pub base: Option<str> = .None,
+    pub number: u64,
+    pub head: str,
+    pub state: PrState,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "UPPERCASE")
+pub enum PullsSide {
+    Left,
+    Right,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct LineComment {
+    pub id: u64,
+    pub at: i64,
+    pub parent: Option<u64> = .None,
+    pub author: Option<str> = .None,
+    pub path: str,
+    pub side: PullsSide,
+    pub line: Option<u32> = .None,
+    pub body: str,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PullsView {
+    pub row: PullsRow,
+    pub stack: Option<Stack> = .None,
+    pub inline: Vec<LineComment> = [],
+    pub notes: Vec<str> = [],
+    pub url: str,
+    pub body: str,
+    pub head_oid: str,
+    pub mergeable: Mergeable,
+    pub requested: Vec<str> = [],
+    pub checks: Vec<PullsCheck> = [],
+    pub remarks: Vec<Remark> = [],
+    pub files: Vec<PullsFile> = [],
+    pub me: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Patch {
+    pub path: str,
+    pub patch: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Verdict {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PullsMethod {
+    Squash,
+    Merge,
+    Rebase,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "act", rename_all: "snake_case")
+pub enum PullsAct {
+    LineReply {
+        parent: u64,
+        body: str,
+    },
+    LineComment {
+        head: str,
+        path: str,
+        side: PullsSide,
+        line: u32,
+        start: Option<u32> = .None,
+        body: str,
+    },
+    Comment {
+        body: str,
+    },
+    Review {
+        verdict: Verdict,
+        body: str = "",
+    },
+    Merge {
+        method: PullsMethod,
+        head: str,
+        delete_branch: bool = false,
+    },
+    Labels {
+        add: Vec<str> = [],
+        remove: Vec<str> = [],
+    },
+    Reviewers {
+        add: Vec<str> = [],
+        remove: Vec<str> = [],
+    },
+    Close,
+    Reopen,
+    Ready,
+}
+
+@derive(Eq, std.Json)
+pub struct PullsStop {
+    pub path: str,
+    pub title: str,
+    pub note: str,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "command")
+pub enum PullsRequest {
+    @std.Json(rename: "pr.list") List {
+        project: ProjectId,
+        filter: PullsFilter = .Open,
+        @std.Json(omit_empty) captain: Option<ftll.protocol.captain.CaptainId> = .None,
+        query: str = "",
+        limit: u32,
+    },
+    @std.Json(rename: "pr.view") View {
+        project: ProjectId,
+        number: u64,
+    },
+    @std.Json(rename: "pr.diff") Diff {
+        project: ProjectId,
+        number: u64,
+        head: Option<str> = .None,
+    },
+    @std.Json(rename: "pr.guide") Guide {
+        project: ProjectId,
+        number: u64,
+        thread: ThreadId,
+        head: str,
+    },
+    @std.Json(rename: "pr.act") Act {
+        project: ProjectId,
+        number: u64,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "reply")
+pub enum PullsReply {
+    @std.Json(rename: "pr.list") List {
+        rows: Vec<PullsRow>,
+        me: Option<str> = .None,
+    },
+    @std.Json(rename: "pr.view") View {
+        @std.Json(rename: "view") view_: PullsView,
+    },
+    @std.Json(rename: "pr.guide") Guide {
+        head: str,
+        stops: Vec<PullsStop>,
+    },
+    @std.Json(rename: "pr.diff") Diff {
+        files: Vec<Patch>,
+        @std.Json(omit_empty) cut: Option<bool> = .None,
+    },
+}
+
+pub const MAX_PULLS: u32 = 100
+pub const MAX_PULL_QUERY: u64 = 256
+pub const MAX_PULL_BODY: u64 = 65536
+pub const MAX_NAMES: u64 = 20
+pub const MAX_GITHUB_NAME: u64 = 100
+pub const MAX_REMARKS: u64 = 200
+pub const MAX_PULL_FILES: u64 = 3000
+pub const DIFF_INLINE: u64 = 2 * 1024 * 1024
+
+pub fn PullsFilter.name(filter: PullsFilter) -> str {
+    match filter {
+        .Open => "Open",
+        .ReviewRequested => "Needs my review",
+        .Mine => "Mine",
+        .Closed => "Closed",
+    }
+}
+
+pub fn PullsMethod.name(method: PullsMethod) -> str {
+    match method {
+        .Squash => "Squash and merge",
+        .Merge => "Merge commit",
+        .Rebase => "Rebase and merge",
+    }
+}
+
+priv fn invalid_name(names: Vec<str>) -> Option<str> {
+    for name in names {
+        if name.trim().is_empty() || name.len() > MAX_GITHUB_NAME || name.starts_with("-")
+            || has_control(name) || name.contains(",") {
+            return .Some("“$name” isn't a name GitHub takes")
+        }
+    }
+    .None
+}
+
+priv fn invalid_names(add: Vec<str>, remove: Vec<str>) -> Option<str> {
+    if add.is_empty() && remove.is_empty() { return .Some("Nothing to add or remove") }
+    if add.len() + remove.len() > MAX_NAMES { return .Some("At most $MAX_NAMES at once") }
+    if invalid_name(add) is .Some(error) { return .Some(move error) }
+    invalid_name(remove)
+}
+
+priv fn valid_head(head: str) -> bool {
+    if head.len() < 7 || head.len() > 64 { return false }
+    for i in 0..head.len() {
+        if !std.text.is_ascii_hexdigit(head.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn invalid_comment(body: str) -> Option<str> {
+    if body.trim().is_empty() { return .Some("The comment is empty") }
+    if body.len() > MAX_PULL_BODY { return .Some("Over $MAX_PULL_BODY characters") }
+    .None
+}
+
+pub fn PullsAct.invalid(act: PullsAct) -> Option<str> {
+    match act {
+        .LineComment { head, path, line, start, body, .. } => {
+            if !valid_head(head) || path.is_empty() || path.len() > 4096 || has_control(path)
+                || line == 0 || (start is .Some(n) && (n == 0 || n >= line)) {
+                return .Some("Choose lines in the reviewed diff.")
+            }
+            invalid_comment(body)
+        },
+        .LineReply { parent, body } => {
+            if parent == 0 { return .Some("Choose a review thread.") }
+            invalid_comment(body)
+        },
+        .Comment { body } => invalid_comment(body),
+        .Review { verdict, body } => {
+            if body.len() > MAX_PULL_BODY { return .Some("Over $MAX_PULL_BODY characters") }
+            if !(verdict is .Approve) && body.trim().is_empty() { return .Some("Say what to change") }
+            .None
+        },
+        .Merge { head, .. } if !valid_head(head) => .Some("The merge must name the head commit it was reviewed at"),
+        .Labels { add, remove } => invalid_names(add, remove),
+        .Reviewers { add, remove } => invalid_names(add, remove),
+        _ => .None,
+    }
+}
+
+pub fn PullsCommand.project(command: PullsCommand) -> view ProjectId {
+    match command {
+        .Act { project, .. } => project,
+        .Plain(request) => match request {
+            .List { project, .. } => project,
+            .View { project, .. } => project,
+            .Diff { project, .. } => project,
+            .Guide { project, .. } => project,
+            .Act { project, .. } => project,
+        },
+    }
+}
+
+pub fn PullsCommand.changes(command: PullsCommand) -> bool {
+    command is .Act { .. } || command is .Plain(.Guide { .. })
+}
+
+pub enum PullsCommand {
+    Plain(PullsRequest),
+    Act { project: ProjectId, number: u64, act: PullsAct },
+}
+
+impl std.Json for PullsCommand {
+    fn to_json(command: Self, mut out: [u8], mut at: u64) {
+        match command {
+            .Plain(request) => std.Json.to_json(request, mut out, mut at),
+            .Act { project, number, act } => {
+                std.json.put(mut out, mut at, r#"{"command":"pr.act","project":"#)
+                std.Json.to_json(project, mut out, mut at)
+                std.json.put(mut out, mut at, r#","number":"#)
+                std.Json.to_json(number, mut out, mut at)
+                std.json.put(mut out, mut at, ",")
+                put_flattened(act, mut out, mut at)
+            },
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let cursor = at
+        let request: PullsRequest = std.Json.from_json_at(bytes, mut at, depth)?
+        match request {
+            .Act { project, number } => .Act {
+                project: ProjectId { value: project.value.clone() },
+                number: number,
+                act: std.Json.from_json_at(bytes, mut cursor, depth)?,
+            },
+            _ => .Plain(move request),
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "pr command", found: .Missing }
+    }
+}

@@ -2,8 +2,12 @@ namespace ftll.protocol
 
 test "Rust Event fixtures round trip" {
     for line in [
+        r#"{"event":"tool.asked","question":{"id":"sample","thread":"sample","machine":"sample","project":"sample","text":"sample","asked_at":1}}"#,
+        r#"{"event":"tool.answered","question":"sample","answer":"sample"}"#,
         r#"{"event":"transfer.progress","transfer":{"id":"sample","thread":"sample","from":"sample","to":"sample","step":"freezing","started_at":1,"updated_at":1}}"#,
+        r#"{"event":"thread.created","thread":{"id":"sample","project":"sample","title":"sample","backend":"sample","model":null,"variant":null,"status":"idle","created_at":1,"updated_at":1,"sidebar":{"shelf":{"shelf":"active"},"rank":null,"unread":false,"finished":0,"placed_at":null,"title_revision":0,"title_source":"auto","placement_revision":0,"can":{"generate_title":false,"fork":false,"predates_forks":false}},"runtime_mode":"approval_required","grants":[],"project_config":true}}"#,
         r#"{"event":"thread.renamed","thread":"sample","title":"sample"}"#,
+        r#"{"event":"run.started","run":{"id":"sample","thread":"sample","status":"running","started_at":1,"ended_at":null}}"#,
         r#"{"event":"run.finished","thread":"sample","run":"sample","outcome":{"status":"completed"}}"#,
         r#"{"event":"item.upserted","item":{"id":"sample","thread":"sample","run":null,"ordinal":1,"status":"running","body":{"type":"user_message","text":"sample"}}}"#,
         r#"{"event":"item.text_appended","thread":"sample","item":"sample","text":"sample"}"#,
@@ -23,15 +27,18 @@ test "Rust Event fixtures round trip" {
         r#"{"event":"thread.pr_updated","thread":"sample","pr":{"number":1,"url":"sample","state":"open","checks":"pending","review":"approved","title":"","head":"","base":"","watch":false}}"#,
         r#"{"event":"thread.pr_unlinked","thread":"sample"}"#,
         r#"{"event":"thread.worktree_parked","thread":"sample","branch":null}"#,
+        r#"{"event":"thread.issue_set","thread":"sample","issue":null}"#,
         r#"{"event":"thread.resume_set","thread":"sample","resume":null}"#,
         r#"{"event":"thread.slot_wait","thread":"sample","waiting":true}"#,
         r#"{"event":"thread.configured","thread":"sample","model":null,"variant":null}"#,
         r#"{"event":"thread.usage","thread":"sample","usage":{"context_tokens":1,"context_window":null}}"#,
         r#"{"event":"items.removed","thread":"sample","ordinal":1}"#,
+        r#"{"event":"queue.added","thread":"sample","message":{"id":"sample","text":"sample","attachments":[]}}"#,
         r#"{"event":"queue.updated","thread":"sample","id":"sample","text":"sample"}"#,
         r#"{"event":"queue.removed","thread":"sample","id":"sample"}"#,
         r#"{"event":"queue.waiting","thread":"sample","id":"sample"}"#,
         r#"{"event":"queue.moved","thread":"sample","id":"sample","to":1}"#,
+        r#"{"event":"queue.returned","thread":"sample","message":{"id":"sample","text":"sample","attachments":[]}}"#,
         r#"{"event":"item.withdrawn","thread":"sample","item":"sample"}"#,
         r#"{"event":"queue.failed","thread":"sample","id":"sample","message":"sample"}"#,
         r#"{"event":"thread.session_started","thread":"sample","ordinal":1}"#,
@@ -42,7 +49,9 @@ test "Rust Event fixtures round trip" {
         r#"{"event":"delivery.retrying","thread":"sample","item":"sample"}"#,
         r#"{"event":"delivery.discarded","thread":"sample","item":"sample"}"#,
         r#"{"event":"delivery.cleared","thread":"sample","item":"sample"}"#,
+        r#"{"event":"thread.imported","thread":{"id":"sample","project":"sample","title":"sample","backend":"sample","model":null,"variant":null,"status":"idle","created_at":1,"updated_at":1,"sidebar":{"shelf":{"shelf":"active"},"rank":null,"unread":false,"finished":0,"placed_at":null,"title_revision":0,"title_source":"auto","placement_revision":0,"can":{"generate_title":false,"fork":false,"predates_forks":false}},"runtime_mode":"approval_required","grants":[],"project_config":true},"runs":[],"items":[]}"#,
         r#"{"event":"thread.launched","thread":"sample"}"#,
+        r#"{"event":"thread.login_changed","thread":"sample","login":{"revision":1,"pin":null}}"#,
     ] {
         let message = decode<Event>(line)?
         assert(std.json.encode(message) == line)

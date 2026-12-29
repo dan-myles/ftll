@@ -185,7 +185,7 @@ pub enum GrepStop {
     Lost,
 }
 
-@derive(Eq, std.Json)
+@derive(Copy, Eq, std.Json)
 pub struct GrepDone {
     pub searched: u32,
     pub skipped: u32,

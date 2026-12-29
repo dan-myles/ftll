@@ -6,8 +6,8 @@
 | src/ids.rs | ids.blood | Typed scalar IDs, Seq and is_plain. Read the value field directly. |
 | src/link.rs | link.blood | Handshake, version refusals, frame limits and KIND_ constants. |
 | src/lane.rs | lane.blood | Lane tickets, transfer limits and validated blob IDs. |
-| src/model.rs | model.blood | Turn items, approvals, permissions, outcomes and statuses. Project, Thread and Run await related records. |
-| src/composer.rs | composer.blood | Attachment codecs, delivery, model and usage records. Queue state pending. |
+| src/model.rs | model.blood | Turn items, approvals, permissions, outcomes and statuses. Thread and Run included. Project awaits checkout records. |
+| src/composer.rs | composer.blood | Attachment codecs, delivery, model and usage records. Queue records included. Event folding pending. |
 | src/event.rs | event.blood | Event records and routing for available core and machine events. More subjects pending. |
 | src/command.rs | command.blood | Core tags with available payloads, settings and provider dispatch. Further variants pending. |
 | src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, additional subscriptions and snapshots pending. |
@@ -20,3 +20,10 @@
 | src/usage.rs | usage.blood | Price validation, daily usage, spend and cost calculation. |
 | src/visual.rs | visual.blood | Visual sources, limits, commands and replies. |
 | src/transfer.rs | transfer.blood | Moves, progress, commands, replies and events. |
+| src/thread.rs | thread.blood | Thread snapshot and legacy approval defaults. |
+| src/queue/decision.rs | decision.blood | Decision cards, evidence and validation. |
+| src/queue.rs | queue.blood | Queue entries, briefs, answers and commands. Outbox notifications pending. |
+| src/tool.rs | tool.blood | Tool calls, uploads, questions, results and events. |
+| src/update.rs | update.blood | Release targets, progress, retries, logs and rollback limits. |
+| src/pulls.rs | pulls.blood, git.blood | Pull requests, flattened actions and validation. |
+| src/issues.rs | issues.blood | Issue views, flattened actions and validation. |

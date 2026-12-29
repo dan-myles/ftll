@@ -1,0 +1,20 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+pub struct ThreadSnapshot {
+    pub seq: Seq,
+    pub thread: Thread,
+    pub runs: Vec<Run>,
+    pub items: Vec<TurnItem>,
+    @std.Json(omit_empty) pub log: Option<LogId> = .None,
+    pub queue: Vec<QueuedMessage> = [],
+    pub usage: Option<Usage> = .None,
+    pub session_from: Option<u64> = .None,
+    pub undelivered: Vec<Undelivered> = [],
+}
+
+test "threads written before approvals default to approval required" {
+    let thread = decode<Thread>(r#"{"id":"t1","project":"p1","title":"x","backend":"opencode","model":null,"status":"idle","created_at":0,"updated_at":0}"#)?
+    assert(thread.runtime_mode == .ApprovalRequired)
+    assert(thread.activity.is_none())
+}

@@ -1,0 +1,94 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+pub struct ToolCall {
+    pub request: RequestId,
+    pub caller: ThreadId,
+    @std.Json(omit_empty) pub run: Option<RunId> = .None,
+    pub tool: str,
+    @std.Json(raw) pub arguments: str,
+    @std.Json(omit_empty) pub upload: Option<Upload> = .None,
+    @std.Json(omit_empty) pub checkout: Option<ftll.protocol.feedback.Checkout> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Upload {
+    pub blob: BlobId,
+    pub size: u64,
+    pub path: str,
+}
+
+@derive(Eq, std.Json)
+pub struct ToolResult {
+    pub text: str,
+    @std.Json(omit_empty) pub error: Option<bool> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct ToolQuestion {
+    pub id: QuestionId,
+    pub thread: ThreadId,
+    pub machine: MachineId,
+    pub project: ProjectId,
+    pub text: str,
+    @std.Json(omit_empty) pub options: Vec<str> = [],
+    @std.Json(omit_empty) pub decision_card: Option<Decision> = .None,
+    pub asked_at: i64,
+    @std.Json(omit_empty) pub answer: Option<str> = .None,
+    @std.Json(omit_empty) pub answered_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub push_hooks: Option<PushHooks> = .None,
+    @std.Json(omit_empty) pub secret_name: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum ToolCommand {
+    @std.Json(rename: "tool.questions") Questions,
+    @std.Json(rename: "tool.answer") Answer {
+        question: QuestionId,
+        answer: str,
+    },
+    @std.Json(rename: "tool.secret_answer") SecretAnswer {
+        question: QuestionId,
+        value: ftll.protocol.config.SecretValue,
+        one_password: bool,
+    },
+    @std.Json(rename: "tool.call") Call {
+        tool: str,
+        @std.Json(raw) arguments: str = "null",
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum ToolEvent {
+    @std.Json(rename: "tool.asked") Asked {
+        question: ToolQuestion,
+    },
+    @std.Json(rename: "tool.answered") Answered {
+        question: QuestionId,
+        answer: str,
+    },
+}
+
+pub const MAX_ARGUMENTS: u64 = 64 * 1024
+pub const MAX_RESULT: u64 = 64 * 1024
+pub const MAX_QUESTION: u64 = 4 * 1024
+pub const MAX_OPTIONS: u64 = 8
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct QuestionId { pub value: str }
+
+priv fn cut_result(text: str) -> str {
+    if text.len() <= MAX_RESULT { return text.clone() }
+    let result = text[0..text.floor_char_boundary(MAX_RESULT - 64)].clone()
+    result.push("\n… (cut: the result was too long)")
+    result
+}
+
+pub fn ToolResult.ok(text: str) -> ToolResult { ToolResult { text: cut_result(text), error: .None } }
+
+pub fn ToolResult.error(text: str) -> ToolResult { ToolResult { text: cut_result(text), error: .Some(true) } }
+
+pub fn ToolResult.json<T: std.Json>(value: T) -> ToolResult { ToolResult.ok(std.json.encode_pretty(value)) }
