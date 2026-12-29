@@ -44,14 +44,14 @@ def download(root):
 def check_item(login, account=None):
     default = subprocess.check_output(["security", "default-keychain", "-d", "user"], text=True)
     if Path(default.strip().strip('"')) != login:
-        raise RuntimeError("Expected the runner's login keychain")
+        raise RuntimeError("Unexpected default keychain")
     args = ["security", "find-generic-password", "-s", "dev.ftll"]
     if account:
         args.extend(["-a", account])
     # Metadata lookup only. Exit 44 is errSecItemNotFound.
     status = subprocess.run([*args, login], timeout=10, **QUIET).returncode
     if status != (0 if account else 44):
-        raise RuntimeError(f"Unexpected login keychain item status {status}")
+        raise RuntimeError(f"Unexpected keychain item status {status}")
 
 
 def observe(root):
@@ -108,10 +108,13 @@ def drill(stack, root, home, successor):
     pairing = request(client, stream, 11, "pair", command="device.pair", role="satellite",
                       host="127.0.0.1", transport="tcp")["pairing"]
     folder = peer / "data"
-    remote = dict(env, HOME=str(peer), FTLL_DATA_DIR=str(folder))
+    # On the disposable runner use the real login session's home. A
+    # redirected HOME can itself trigger a keychain creation prompt.
+    remote = dict(env, HOME=str(Path.home()), FTLL_DATA_DIR=str(folder))
     del remote["FTLL_KEYCHAIN"]
     opts = dict(env=remote, cwd=peer)
     name = "probe-" + secrets.token_hex(5)
+
     def join_once(limit):
         try:
             with subprocess.Popen([exe, "join", pairing["link"], "--name", name], stdout=subprocess.PIPE,
@@ -134,9 +137,12 @@ def drill(stack, root, home, successor):
         except subprocess.SubprocessError:
             raise RuntimeError("Join did not complete") from None
 
+    actual = subprocess.check_output(["security", "default-keychain", "-d", "user"], text=True, **opts)
+    if Path(actual.strip().strip('"')) != login:
+        raise RuntimeError("Satellite uses a different default keychain")
     joined = join_once(15)
-    if not joined and locked:
-        # Leave the runner's locked login keychain intact. Give the same user
+    if not joined:
+        # Leave the runner's login keychain intact. Give the same user
         # a fresh file keychain with the default item access policy.
         print("Testing a separate unlocked default keychain")
         wait_for("Dismissal after join exit", lambda: not observe(root))

@@ -48,7 +48,7 @@ This does not exercise a production signature on Blood.
 Dispatch **Mac login keychain rehearsal** on GitHub. Each job gets a fresh
 GitHub-hosted Apple silicon Mac. A verified Rust nightly pairs a satellite
 with a local Construct. Only that satellite uses the runner's login keychain.
-If it starts locked and Rust cannot pair, the job reports that result and
+If Rust cannot pair there, the job reports that result and
 uses a new unlocked default macOS keychain for the upgrade comparison.
 It never unlocks the runner's original keychain or changes an item's ACL.
 The test checks the item's presence without asking security for its value.
