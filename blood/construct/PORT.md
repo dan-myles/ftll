@@ -33,7 +33,7 @@ The registry connection must remain on its owner.
 | `hub/board/mod.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | Waiting items and counts. Task and post commands remain. |
 | `hub/board/queue.rs` |  | Missing |
 | `hub/board/tool.rs` |  | Missing |
-| `hub/board/view.rs` |  | Missing |
+| `hub/board/view.rs` | [board_view.blood](board_view.blood), [subscriptions.blood](subscriptions.blood) | Task and post subscriptions, counts, label facets, paging, detail and dependencies. Query optimization remains. |
 | `hub/bootstrap.rs` |  | Missing |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
 | `hub/context.rs` |  | Missing |

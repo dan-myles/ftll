@@ -99,6 +99,16 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
             }
             sub.cursor = .Some(end)
         }
+        .SubscribeBoard { view_ } => {
+            if !mirror_project_exists(db, listener.dir, view_.project.value)? {
+                fail Rejected { code: "not_found", message: "no such project ${view_.project.value}" }
+            }
+            let payload = notification(sub.id, .Plain(.Board { value: board_page(db, view_)? }))
+            if sub.last != .Some(payload.clone()) {
+                sub.last = .Some(payload.clone())
+                notices.push(move payload)
+            }
+        }
         .SubscribeHub => {
             let payload = notification(sub.id, .Plain(.Hub { value: hub_snapshot(db, listener.dir, now_ms())? }))
             if sub.last != .Some(payload.clone()) {

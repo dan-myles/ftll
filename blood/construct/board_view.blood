@@ -1,0 +1,119 @@
+namespace ftll.construct
+
+priv fn board_refs(db: ftll.store.Db, args: Vec<ftll.store.Value>, reverse: bool) -> Vec<ftll.protocol.hub.board.TaskRef> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let link = if reverse { "d.seq=t.seq AND d.on_seq=?2" } else { "d.on_seq=t.seq AND d.seq=?2" }
+    let items: Vec<ftll.protocol.hub.board.TaskRef> = []
+    for row in db.query("SELECT t.seq,t.title,t.status FROM board_deps d JOIN board_tasks t ON t.project=d.project AND $link WHERE d.project=?1 ORDER BY t.seq LIMIT 50", args)? {
+        items.push(ftll.protocol.hub.board.TaskRef { seq: row[0].integer()?.to_u64(), title: row[1].text()?, status: ftll.protocol.hub.board.TaskStatus.parse(row[2].text()?) ?? .Todo })
+    }
+    items
+}
+
+priv fn board_task(db: ftll.store.Db, project: str, seq: u64) -> Option<ftll.protocol.hub.board.Task> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq.to_i64())]
+    let sql = "SELECT title,status,priority,created,updated,lease_thread,lease_machine,lease_until,lease_title,branch,head,pr,round,cap,review_waiting,review_ask FROM board_tasks WHERE project=?1 AND seq=?2"
+    let rows = db.query(sql, args)?
+    if rows.is_empty() { return .None }
+    let row = rows[0]
+    let priority = row[2].integer()?
+    let status = ftll.protocol.hub.board.TaskStatus.parse(row[1].text()?) ?? .Todo
+    let task = ftll.protocol.hub.board.Task { seq, title: row[0].text()?, status, priority: if priority >= 0 && priority <= 255 { priority.to_u8() } else { 2 },
+        created_at: row[3].integer()?, updated_at: row[4].integer()?,
+        labels: db.strings("SELECT label FROM board_labels WHERE project=?1 AND seq=?2 ORDER BY label", args)?,
+        artifacts: db.strings("SELECT slug FROM board_task_artifacts WHERE project=?1 AND seq=?2 ORDER BY slug", args)? }
+    if hub_thread(row[5]) is .Some(thread) && hub_machine(row[6]) is .Some(machine) && row[7] is .Integer(until) {
+        task.lease = .Some(ftll.protocol.hub.board.Lease { thread: thread.clone(), machine: machine.clone(), title: hub_text(row[8]) ?? "", until })
+    }
+    let round = row[12].integer()?.to_u32()
+    let waiting = row[14].integer()? != 0
+    if round > 0 || waiting || status == .InReview {
+        task.review = .Some(ftll.protocol.hub.board.Review { branch: hub_text(row[9]), head: hub_text(row[10]), pr: hub_text(row[11]), round, cap: row[13].integer()?.to_u32(),
+            waiting: if waiting { .Some(true) } else { .None }, ask: row[15].integer()?.to_u64() })
+    }
+    for dep in db.query("SELECT d.on_seq,t.status FROM board_deps d LEFT JOIN board_tasks t ON t.project=d.project AND t.seq=d.on_seq WHERE d.project=?1 AND d.seq=?2 ORDER BY d.on_seq", args)? {
+        task.depends_on.push(dep[0].integer()?.to_u64())
+        if !status.settled() && dep[1] is .Text(name) && name != "done" && name != "cancelled" { task.blocked = .Some(true) }
+    }
+    .Some(move task)
+}
+
+priv fn board_detail(db: ftll.store.Db, project: str, seq: u64) -> Option<ftll.protocol.hub.board.TaskDetail> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(task) = board_task(db, project, seq)? else { return .None }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq.to_i64())]
+    let rows = db.query("SELECT body,result,creator FROM board_tasks WHERE project=?1 AND seq=?2", args)?
+    if rows.is_empty() { return .None }
+    let artifacts: Vec<ftll.protocol.hub.board.LinkedArtifact> = []
+    for slug in task.artifacts {
+        let title = db.optional("SELECT title FROM artifacts WHERE project=?1 AND slug=?2", [.Text(project.clone()), .Text(slug.clone())])?
+        artifacts.push(ftll.protocol.hub.board.LinkedArtifact { slug: slug.clone(), title })
+    }
+    .Some(ftll.protocol.hub.board.TaskDetail { task: task.clone(), body: rows[0][0].text()?, result: hub_text(rows[0][1]), creator: rows[0][2].text()?,
+        depends_on: board_refs(db, args, false)?, dependents: board_refs(db, args, true)?, artifacts })
+}
+
+priv fn board_tasks(db: ftll.store.Db, mut page: ftll.protocol.hub.board.BoardPage) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let project = page.view.project.value.clone()
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let filter = "t.project=?1"
+    if page.view.status is .Some(status) { args.push(.Text(status.name())); filter.push(" AND t.status=?2") }
+    let labels: Vec<str> = []
+    for label in page.view.labels { labels.push(std.text.lower(label.trim())) }
+    labels.sort_by { a, b => std.text.cmp(a, b) }
+    labels.dedup()
+    if labels.len() > 10 { labels.truncate(10) }
+    for label in labels {
+        args.push(.Text(label.clone()))
+        filter.push(" AND t.seq IN (SELECT l.seq FROM board_labels l WHERE l.project=?1 AND l.label=?${args.len()})")
+    }
+    page.total = db.integer("SELECT count(*) FROM board_tasks t WHERE $filter", args)?.to_u32()
+    let facets = "SELECT f.label,count(*) FROM (SELECT t.seq FROM board_tasks t WHERE $filter) kept CROSS JOIN board_labels f ON f.project=?1 AND f.seq=kept.seq GROUP BY f.label ORDER BY count(*) DESC,f.label LIMIT 50"
+    let shown: Set<str> = Set.new()
+    for row in db.query(facets, args)? {
+        let label = row[0].text()?
+        let _ = shown.insert(label.clone())
+        page.labels.push(ftll.protocol.hub.board.LabelCount { label, count: row[1].integer()?.to_u32() })
+    }
+    for label in labels {
+        if !shown.contains(label) { page.labels.push(ftll.protocol.hub.board.LabelCount { label: label.clone(), count: 0 }) }
+    }
+    let order = match page.view.sort {
+        .Priority => if page.view.status.is_some() { "t.priority,t.seq" } else { "(t.status IN ('done','cancelled')),t.priority,t.seq" }
+        .Newest => "t.seq DESC"
+        .Updated => "t.updated DESC,t.seq DESC"
+    }
+    args.push(.Integer(page.view.limit.to_i64()))
+    args.push(.Integer(page.view.offset.to_i64()))
+    for row in db.query("SELECT t.seq FROM board_tasks t WHERE $filter ORDER BY $order LIMIT ? OFFSET ?", args)? {
+        if board_task(db, project, row[0].integer()?.to_u64())? is .Some(task) { page.tasks.push(task.clone()) }
+    }
+}
+
+pub fn board_page(db: ftll.store.Db, query: ftll.protocol.hub.board.BoardView) -> ftll.protocol.hub.board.BoardPage needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let page = ftll.protocol.hub.board.BoardPage { view: query.clone(), total: 0 }
+    page.view.limit = std.num.clamp(query.limit, 1, ftll.protocol.hub.board.MAX_PAGE)
+    let args: Vec<ftll.store.Value> = [.Text(query.project.value.clone())]
+    let counts = db.query("SELECT status,count(*) FROM board_tasks WHERE project=?1 GROUP BY status", args)?
+    for status in ftll.protocol.hub.board.TaskStatus.all() {
+        for row in counts {
+            if row[0].text()? == status.name() {
+                page.counts.push(ftll.protocol.Pair<ftll.protocol.hub.board.TaskStatus, u32> { first: status, second: row[1].integer()?.to_u32() })
+            }
+        }
+    }
+    page.channels = db.strings("SELECT DISTINCT channel FROM board_posts WHERE project=?1 ORDER BY channel LIMIT 50", args)?
+    page.waiting = db.integer("SELECT (SELECT count(*) FROM board_posts WHERE project=?1 AND waiting=1)+(SELECT count(*) FROM board_tasks WHERE project=?1 AND review_waiting=1)", args)?.to_u32()
+    if query.open is .Some(seq) { page.detail = board_detail(db, query.project.value, seq)? }
+    if query.tab == .Tasks { board_tasks(db, mut page)?; return page }
+    args.push(if query.channel is .Some(name) { .Text(name.clone()) } else { .Null })
+    let filter = "project=?1 AND (?2 IS NULL OR channel=?2)"
+    page.total = db.integer("SELECT count(*) FROM board_posts WHERE $filter", args)?.to_u32()
+    args.push(.Integer(page.view.limit.to_i64()))
+    args.push(.Integer(query.offset.to_i64()))
+    for row in db.query("SELECT id,channel,kind,thread,author,body,task,mentions,waiting,at FROM board_posts WHERE $filter ORDER BY id DESC LIMIT ?3 OFFSET ?4", args)? {
+        let mentions = match try std.json.decode<Vec<ftll.protocol.ThreadId>>(row[7].text()?) { .Ok(ids) => ids, _ => [] }
+        page.posts.push(ftll.protocol.hub.board.Post { id: row[0].integer()?.to_u64(), channel: row[1].text()?, kind: ftll.protocol.hub.board.PostKind.parse(row[2].text()?) ?? .Note,
+            thread: hub_thread(row[3]), author: row[4].text()?, body: row[5].text()?, task: if row[6] is .Integer(seq) { .Some(seq.to_u64()) } else { .None },
+            mentions, waiting: if row[8].integer()? != 0 { .Some(true) } else { .None }, at_: row[9].integer()? })
+    }
+    page
+}
