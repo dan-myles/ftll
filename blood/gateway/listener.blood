@@ -1,9 +1,5 @@
 namespace ftll.gateway
 
-// Z1 flips this only after the last Rust rollback target has retired.
-// The switch is a build decision, never a request or environment override.
-priv const VAULT_ONLY: bool = false
-
 priv fn capability(db: ftll.store.Db, dir: str, name: str, create: bool)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     if !ftll.protocol.config.is_name(name) { fail backend() }
@@ -12,14 +8,14 @@ priv fn capability(db: ftll.store.Db, dir: str, name: str, create: bool)
         if value.len() == 48 && !value.contains("/") { return move value }
         defer value.zeroize()
         if value != "vault:catalog/$name" { fail backend() }
-        return reconcile_token(db,dir,name,true)?
+        return reconcile_token(db,dir,name)?
     } else if !create { fail backend() }
-    reconcile_token(db,dir,name,VAULT_ONLY)?
+    reconcile_token(db,dir,name)?
 }
 
-// Keep a sealed copy for Blood backups. Only the live registration needs
-// the original 48 characters while the updater can still roll back to Rust.
-priv fn reconcile_token(db: ftll.store.Db, dir: str, name: str, vault_only: bool)
+// Backups use a sealed copy. Published clients read the live URL token
+// directly, including on the first launch after a rollback.
+priv fn reconcile_token(db: ftll.store.Db, dir: str, name: str)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     if !ftll.protocol.config.is_name(name) { fail backend() }
     let value = (db.optional("SELECT token FROM catalog_exposed WHERE name=?1",[.Text(name.clone())]) catch { _ => fail failed() }) ?? ""
@@ -53,39 +49,31 @@ priv fn reconcile_token(db: ftll.store.Db, dir: str, name: str, vault_only: bool
     if held.metadata.owner != "catalog" || secret.expose().len() != 48 { fail failed() }
     let token = std.text.from_utf8_slice(secret.expose()) catch { _ => fail failed() }
     errdefer token.zeroize()
-    let target = if vault_only { reference.clone() } else { token.clone() }
-    defer target.zeroize()
-    if target != value {
+    if token != value {
         let written = db.execute("INSERT INTO catalog_exposed(name,app,slug,token,at) VALUES(?1,'','',?2,?3)
             ON CONFLICT(name) DO UPDATE SET token=?2 WHERE token=?4",
-            [.Text(name.clone()),.Text(target.clone()),.Integer(std.sys.Clock.wall().ns/1000000),.Text(value.clone())]) catch { _ => fail failed() }
+            [.Text(name.clone()),.Text(token.clone()),.Integer(std.sys.Clock.wall().ns/1000000),.Text(value.clone())]) catch { _ => fail failed() }
         if written != 1 { fail failed() }
     }
     move token
 }
 
-priv fn prepare_catalog(db: ftll.store.Db, dir: str, vault_only: bool) needs { Host } fails { ftll.construct.Rejected } {
-    let sql = if vault_only { "SELECT name FROM catalog_exposed WHERE token NOT LIKE 'vault:%'" } else { "SELECT name FROM catalog_exposed" }
-    let names = db.strings(sql,[]) catch { _ => fail failed() }
+priv fn prepare_catalog(db: ftll.store.Db, dir: str) needs { Host } fails { ftll.construct.Rejected } {
+    let names = db.strings("SELECT name FROM catalog_exposed",[]) catch { _ => fail failed() }
     if names.is_empty() { return }
-    if vault_only { db.batch("PRAGMA secure_delete=ON") catch { _ => fail failed() } }
     db.batch("BEGIN IMMEDIATE") catch { _ => fail failed() }
     errdefer db.rollback()
     for name in names {
-        let token = reconcile_token(db,dir,name,vault_only)?
+        let token = reconcile_token(db,dir,name)?
         token.zeroize()
     }
     db.commit() catch { _ => fail failed() }
-    if vault_only {
-        let rows = db.query("PRAGMA wal_checkpoint(TRUNCATE)",[]) catch { _ => fail failed() }
-        if rows.len() != 1 || !(rows[0][0] is .Integer(0)) { fail failed() }
-    }
 }
 
 pub fn bind(dir: str) -> std.os.Fd needs { Host,std.sys.Net } fails { ftll.construct.Rejected } {
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
     defer ftll.store.close(move db)
-    prepare_catalog(db,dir,VAULT_ONLY)?
+    prepare_catalog(db,dir)?
     let port = db.integer("SELECT coalesce(max(gateway_port),0) FROM catalog_meta",[]) catch { _ => fail failed() }
     let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port.to_u16()),.{}) catch {
         _ => std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{}) catch { _ => fail failed() }

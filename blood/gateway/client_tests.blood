@@ -45,17 +45,6 @@ done
         defer token.zeroize()
         assert token == legacy
         assert db.optional("SELECT token FROM catalog_exposed WHERE name='example'",[])? == .Some(legacy.clone())
-        prepare_catalog(db,dir.path(),true)?
-        for file in ["commander.sqlite","commander.sqlite-wal"] {
-            let raw = std.sys.Fs.read(dir.join(file)?)?
-            defer raw.zeroize()
-            if raw.len() < legacy.len() { continue }
-            for i in 0..=raw.len()-legacy.len() {
-                assert !std.bytes.eq(raw[i..i+legacy.len()],legacy)
-            }
-        }
-        let saved = db.optional("SELECT token FROM catalog_exposed WHERE name='example'",[])? ?? ""
-        assert saved == "vault:catalog/example"
         assert !std.json.encode(ftll.loadouts.exposures(db)?).contains("example")
         let pool = bridges()
         defer release_bridges(move pool)
@@ -177,7 +166,7 @@ test "a Rust catalog survives a Blood snapshot and restore with its original URL
             let db = ftll.construct.open(path,subjects)?
             defer ftll.store.close(move db)
             let _ = db.execute("INSERT INTO catalog_exposed VALUES('example','app','demo',?1,1)",[.Text(token.clone())])?
-            prepare_catalog(db,dir.path(),false)?
+            prepare_catalog(db,dir.path())?
             let backup = ftll.construct.take_backup(dir.path(),"manual",4)?
             db.batch("DELETE FROM catalog_exposed")?
             move backup
@@ -195,14 +184,15 @@ test "a Rust catalog survives a Blood snapshot and restore with its original URL
         let db = ftll.store.connect(path,false)?
         defer ftll.store.close(move db)
         assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some("restore:catalog/example")
-        prepare_catalog(db,dir.path(),false)?
+        prepare_catalog(db,dir.path())?
         assert db.optional("SELECT token FROM catalog_exposed WHERE app='app'",[])? == .Some(token.clone())
-        prepare_catalog(db,dir.path(),true)?
-        prepare_catalog(db,dir.path(),true)?
-        assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some("vault:catalog/example")
+        // A sealed entry from an earlier installation must reopen at the same URL.
+        db.batch("UPDATE catalog_exposed SET token='vault:catalog/example'")?
+        prepare_catalog(db,dir.path())?
+        prepare_catalog(db,dir.path())?
         let held = capability(db,dir.path(),"example",false)?
         defer held.zeroize()
         assert held == token
-        assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some("vault:catalog/example")
+        assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some(token.clone())
     }
 }

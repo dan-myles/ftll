@@ -1,0 +1,49 @@
+namespace ftll.satellite
+
+test "schema four migration preserves every original column and search row" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("upgrade")?
+        defer dir.close_quiet()
+        let path = dir.join("log.sqlite")?
+        let root = "blood/store/fixtures/main-schema-4"
+        std.sys.Fs.write(path, std.sys.Fs.read("$root.sqlite")?)?
+        let expected = std.sys.Fs.read_text("$root.json")?
+        let db = ftll.store.open(path,[satellite_subject()])?
+        defer ftll.store.close(move db)
+        // Only select the original columns. Later migrations add their own.
+        for (table, columns) in [
+            ("events", "at json seq shell thread"),
+            ("item_keys", "item key thread"),
+            ("item_text", "item seq text"),
+            ("items", "id json ordinal run status thread"),
+            ("message_refs", "backend item"),
+            ("meta", "key value"),
+            ("projects", "id json path"),
+            ("receipts", "reply request"),
+            ("runs", "id json status thread"),
+            ("search", "rowid text"),
+            ("search_docs", "archived id item thread"),
+            ("search_titles", "rowid thread title"),
+            ("sessions", "backend session thread"),
+            ("threads", "id json project updated_at")
+        ] {
+            let fields: Vec<str> = []
+            for key in std.text.split_whitespace(columns) { fields.push("'$key',$key") }
+            let args = std.text.join(fields,",")
+            let sql = "SELECT json_group_array(json_object($args) ORDER BY rowid) = json_extract(?1,'$.$table') FROM $table"
+            assert db.integer(sql,[.Text(expected.clone())])? == 1
+        }
+    }
+}
+
+test "historical satellite events still decode on the wire" {
+    provide { std.sys.Host } {
+        let events = std.sys.Fs.read_text("blood/store/fixtures/events.jsonl")?
+        let lines = events.trim().lines()
+        assert lines.len() == 106
+        for line in lines {
+            let event = std.json.decode<ftll.protocol.Event>(line)?
+            let _ = std.json.decode<ftll.protocol.Event>(std.json.encode(event))?
+        }
+    }
+}

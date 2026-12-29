@@ -21,8 +21,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, ftll.webview.Error, 
         let parent = get(AppKit.cls(c"NSView"),c"new")
         defer get(parent,c"release")
         let board = std.sys.Fs.read_text("docs/examples/studio-board.html")?
-        let probes = std.sys.Fs.read_text("native/apps/cli/tests/fixtures/studio-probes.html")?
-        let script = std.sys.Fs.read_text("native/crates/ftll-ui/src/hub/artifacts/studio/bridge.js")?
+        let probes = std.sys.Fs.read_text("blood/webview/examples/fixtures/studio-probes.html")?
+        let script = std.sys.Fs.read_text("blood/webview/examples/fixtures/bridge.js")?
         let bridge = script.replace("window.ipc","window.webkit.messageHandlers.ipc")
         let first = ftll.webview.Page { html: "$board$probes",bridge: bridge.clone() }
         let studio = ftll.webview.open(parent,900.0,700.0,first)?
