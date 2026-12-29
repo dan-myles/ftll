@@ -33,10 +33,14 @@ Pass the registered subjects to `open(path, subjects)` and move them into
 host layer for `Handlers` and `std.tasks.PoolTasks` around
 `listener.listen(db, mut socket)`. A host with
 only core routes can provide `Handlers.Unavailable`, which rejects extensions.
-The command JSON includes the request's `kind` discriminator. Use
-`subjects.publish(log, record)` after committing an event for event delivery.
-The host owns event cursors. Use `subjects.run_job(subject, name)` only for
-standalone invocation without the listener.
+The command JSON includes the request's `kind` discriminator.
+The listener delivers committed construct events and mirrored events in
+sequence for each subject and source. The first installation starts at the
+current registry and mirror cursors. A handler failure leaves that event
+pending for the next tick. A crash after the handler commits and before
+the cursor advances can repeat an event. Use `subjects.publish(log, record)`
+and `subjects.run_job(subject, name)` only for standalone invocation without
+the listener.
 
 ## Handler concurrency contract
 

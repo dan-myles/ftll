@@ -22,6 +22,7 @@ priv struct Task {
     stamp: u64
     subject: str
     work: Work
+    batch: Option<EventBatch> = .None
     worker: Worker = .Subject
     notice: bool = false
     blob: Option<ftll.protocol.BlobId> = .None
@@ -45,6 +46,7 @@ priv fn handler(dir: str, owner: LiveOwner, jobs: std.sync.Channel<Task>, result
         defer release_live(move live)
         let frame = try {
             let text = if task.worker == .Transfer { transfer_work(dir,live,task.work,owner)? }
+                else if task.batch is .Some(batch) { deliver_events(dir,task.subject,batch,live)? }
                 else { Handlers.handle(task.subject, task.work, .Some(live))? }
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
@@ -303,6 +305,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
         if now >= refresh {
             state.fleet = .None
             schedule_transfers(db,jobs,mut running,mut charges,mut stamp)?
+            schedule_events(db,listener.subjects,jobs,mut running,mut charges,mut stamp)?
             schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)
             reload_listener(mut host, mut socket, mut listener, bridge)
             let expired: Vec<(u64, u64)> = []
@@ -340,6 +343,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
 }
 
 pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { FleetExtras, Pages, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+    initialize_events(db,listener.subjects)?
     let welcome = ftll.protocol.Welcome { software: .Some(listener.software.clone()), protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?
     defer ftll.link.Host.close(move host)

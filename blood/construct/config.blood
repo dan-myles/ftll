@@ -137,6 +137,7 @@ pub fn run_with_fleet(config: Config, move subjects: Subjects) needs { FleetExtr
     check_start(dir, config.override_moved)?
     let db = open("$dir/commander.sqlite", subjects)?
     defer ftll.store.close(move db)
+    initialize_events(db,subjects)?
     Startup.recover(db, dir)?
     recover(db, dir, now_ms())?
     reconcile_memory(db, dir)?

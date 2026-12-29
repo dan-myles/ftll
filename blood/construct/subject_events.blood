@@ -1,0 +1,94 @@
+namespace ftll.construct
+
+// Each subject starts at the last committed relay on first installation.
+// Opening an existing Rust registry must not re-run historical automations.
+// An empty source denotes the construct's own non-relayed events.
+priv fn initialize_events(db: ftll.store.Db, subjects: Subjects) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    for subject in subjects.all() {
+        if subject.events.is_empty() { continue }
+        let name: Vec<ftll.store.Value> = [.Text(subject.name.clone())]
+        if db.integer("SELECT count(*) FROM subject_cursors WHERE subject=?1 AND source=''",name)? != 0 { continue }
+        let _ = db.execute("INSERT INTO subject_cursors SELECT ?1,'',coalesce(max(seq),0) FROM events",name)?
+        let _ = db.execute("INSERT INTO subject_cursors SELECT ?1,log,relayed FROM mirrors",name)?
+    }
+    db.commit()?
+}
+
+priv struct EventBatch {
+    source: str
+    after: i64
+    through: i64
+    tags: Vec<str>
+}
+
+// Run at most one batch for a subject and source. No event bodies are read
+// on the socket owner, even when a newly paired machine has a long history.
+priv fn schedule_events(db: ftll.store.Db, subjects: Subjects, jobs: std.sync.Channel<Task>, mut running: Map<(str,str),u64>, mut charges: Map<u64,str>, mut stamp: u64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for subject in subjects.all() {
+        if subject.events.is_empty() { continue }
+        let sql = "WITH logs(source,stop) AS (SELECT '',coalesce(max(seq),0) FROM events UNION ALL SELECT log,relayed FROM mirrors)
+            SELECT logs.source,coalesce(c.sent,0),stop FROM logs LEFT JOIN subject_cursors c ON c.source=logs.source AND c.subject=?1
+            WHERE stop>coalesce(c.sent,0) ORDER BY coalesce(c.sent,0),logs.source"
+        for row in db.query(sql,[.Text(subject.name.clone())])? {
+            let source = row[0].text()?
+            let key = ("events:${subject.name}",source.clone())
+            if running.contains(key) { continue }
+            stamp += 1
+            let batch = EventBatch { source: source.clone(), after: row[1].integer()?, through: row[2].integer()?, tags: subject.events.clone() }
+            let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Event { log: source, seq: 0, json: "" }, batch: .Some(move batch), notice: true }
+            if submit(jobs,mut charges,"events",move task) { running.insert(move key,stamp) }
+        }
+    }
+}
+
+priv fn event_batch(db: ftll.store.Db, source: ftll.store.Db, subject: str, batch: EventBatch, live: Option<view Live>)
+    needs { ftll.store.Sqlite, Handlers } fails { ftll.store.Error, Rejected } {
+    let log = source.log()?
+    if !batch.source.is_empty() && log != batch.source { fail .WrongLog }
+    let sql = "SELECT seq,thread,json FROM events WHERE seq>?1 AND seq<=?2 AND (?3 OR shell=0)
+        AND json_extract(json,'$.event') IN (SELECT value FROM json_each(?4)) ORDER BY seq LIMIT 64"
+    let rows = source.query(sql,[.Integer(batch.after),.Integer(batch.through),.Integer(if batch.source.is_empty() { 0 } else { 1 }),.Text(std.json.encode(batch.tags))])?
+    let sent = batch.after
+    // Checkpoint completed work even when a later handler rejects an event.
+    for row in rows {
+        let seq = row[0].integer()?
+        let skip = false
+        if !batch.source.is_empty() && row[1] is .Text(thread) {
+            if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1",[.Text(thread.clone())])? is .Some(holder) && holder != log { skip = true }
+        }
+        if !skip {
+            let work = Work.Event { log: log.clone(), seq: seq.to_u64(), json: row[2].text()? }
+            let _ = Handlers.handle(subject,work,live)?
+        }
+        sent = seq
+        advance_events(db,subject,batch.source,sent)?
+    }
+    if rows.len() < 64 && sent < batch.through { advance_events(db,subject,batch.source,batch.through)? }
+}
+
+priv fn advance_events(db: ftll.store.Db, subject: str, source: str, sent: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO subject_cursors(subject,source,sent) VALUES(?1,?2,?3)
+        ON CONFLICT(subject,source) DO UPDATE SET sent=excluded.sent WHERE sent<excluded.sent",
+        [.Text(subject.clone()),.Text(source.clone()),.Integer(sent)])?
+}
+
+priv fn deliver_events(dir: str, subject: str, batch: EventBatch, live: Live) -> str needs { ftll.store.Sqlite, Handlers } fails { Rejected } {
+    try {
+        let db = ftll.store.connect("$dir/commander.sqlite",false)?
+        defer ftll.store.close(move db)
+        if batch.source.is_empty() {
+            event_batch(db,db,subject,batch,.Some(live))?
+        } else {
+            let mirror = ftll.store.connect(mirror_path(dir,batch.source)?,false)?
+            defer ftll.store.close(move mirror)
+            event_batch(db,mirror,subject,batch,.Some(live))?
+        }
+        ""
+    } catch {
+        ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog | ftll.store.Error.Sql(_) => fail Rejected { code: "internal", message: "Cannot read the event feed" }
+        _ => ?
+    }
+}

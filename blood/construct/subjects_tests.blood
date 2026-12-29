@@ -43,3 +43,29 @@ test "satellite hooks use the registered identity and only readiness fans out" {
     assert task.subject == "one"
     assert task.work is .Uplink { machine: "registered", generation: 3, caller: .Device { id: "paired", .. }, .. }
 }
+
+priv layer StopThird: Handlers {
+    fn handle(subject: str, work: Work, _live: Option<view Live>) -> str fails { Rejected } {
+        if subject == "consumer" && work is .Event { seq: 2, .. } { return "" }
+        fail bad_request()
+    }
+}
+
+test "an event handler failure resumes at the failed row after restart without replaying old history" {
+    provide { std.sys.Host, ftll.store.Sqlite, StopThird } {
+        let subjects = Subjects.new()
+        subjects.register(Subject { name: "consumer", steps: [], commands: [], events: ["example"], jobs: [] })?
+        let db = open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let event = r#"{"event":"example"}"#
+        append_event(db,0,event)?
+        initialize_events(db,subjects)?
+        append_event(db,1,event)?
+        append_event(db,2,event)?
+        let batch = EventBatch { source: "", after: 1, through: 3, tags: ["example"] }
+        let failed = try { event_batch(db,db,"consumer",batch,.None)?; false } catch { Rejected { .. } => true, _ => ? }
+        assert failed
+        initialize_events(db,subjects)?
+        assert db.integer("SELECT sent FROM subject_cursors WHERE subject='consumer' AND source=''",[])? == 2
+    }
+}
