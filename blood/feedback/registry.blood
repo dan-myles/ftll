@@ -19,6 +19,18 @@ priv fn triage(dir: str, id: str, project: str) -> bool needs { ftll.store.Sqlit
     db.integer("SELECT EXISTS(SELECT 1 FROM hubs WHERE pm=?1 AND project=?2 AND enabled=1 AND json_extract(settings,'$$.triage_issues')=1 UNION ALL SELECT 1 FROM captains WHERE thread=?1 AND project=?2 AND archived=0 AND json_extract(settings,'$$.triage_issues')=1)",[.Text(id.clone()),.Text(project.clone())])? == 1
 }
 
+priv fn annotate(dir: str, mut report: ftll.protocol.feedback.Report) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    report.captain = ftll.captain.crew_of(db,report.thread.value)?
+    for machine in ftll.construct.machines(db)? {
+        if machine.id == report.machine {
+            report.health = match machine.status { .Online => "online", .Offline => "offline" }
+            break
+        }
+    }
+}
+
 // The tools dispatcher supplies the thread it authenticated on the satellite link.
 // An owner command or a background job provides None.
 pub layer Mirrors(move dir: str, move caller: Option<ftll.protocol.ThreadId>): Registry needs { ftll.store.Sqlite, std.sys.Random } {
@@ -34,6 +46,7 @@ pub layer Mirrors(move dir: str, move caller: Option<ftll.protocol.ThreadId>): R
         let t = found.thread
         if t.id != id { fail refused("Reporting thread changed") }
         let r = ftll.protocol.feedback.Report { thread: id.clone(), project: t.project.clone(), machine: ftll.protocol.MachineId { value: found.machine.clone() }, backend: t.backend.clone(), model: t.model.clone(), health: "unknown", workaround: false, at_: 0 }
+        annotate(dir,mut r) catch { _ => fail refused("Cannot verify reporter context") }
         if t.workspace is .Some(w) { r.checkout = .Some(ftll.protocol.feedback.Checkout { workspace: w.path.clone() }) }
         r
     }

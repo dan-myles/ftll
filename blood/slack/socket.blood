@@ -82,24 +82,20 @@ priv fn versions(db: ftll.store.Db) -> Vec<str> needs { ftll.store.Sqlite } fail
     db.strings("SELECT reference FROM secret_refs WHERE scheme='vault' AND name IN ('SLACK_APP_TOKEN','SLACK_BOT_TOKEN') ORDER BY name",[])?
 }
 
-priv fn serve(db: ftll.store.Db, b: Binding, app: ftll.secrets.Secret, bot: ftll.secrets.Secret, before: Vec<str>) needs { Network, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn serve(db: ftll.store.Db, dir: str, b: Binding, app: ftll.secrets.Secret, bot: ftll.secrets.Secret, before: Vec<str>) needs { Network, ftll.store.Sqlite, std.sys.Threads } fails { ftll.store.Error, ftll.construct.Rejected } {
     if string(api(.Workspace,"{}",bot)?,"team_id") != b.team { fail unavailable() }
     let url = string(api(.Open,"{}",app)?,"url")
     defer url.zeroize()
     let c = upgrade(url)?
     defer close(move c)
-    let last = ""
-    let refresh = true
-    loop {
+    let p = publisher(dir,b,before,bot)?
+    defer stop_publisher(move p)
+    while !std.tasks.scope_cancelled() {
         if before != versions(db)? || binding(db)? != .Some(b.clone()) { return }
-        if refresh {
-            let .Some(body) = home(db,b)? else { return }
-            if body != last { let _ = api(.Publish,body,bot)?; last = body.clone() }
-            refresh = false
-        }
+        if p.sink.try_send(1) is .Err(.Closed { .. }) { fail unavailable() }
         match next(c)? {
             .Stop => return
-            .Refresh => refresh = true
+            .Refresh => ()
             .Frame(json) => {
                 let envelope = parse(json)?
                 if string(envelope,"type") == "disconnect" { return }
@@ -108,7 +104,6 @@ priv fn serve(db: ftll.store.Db, b: Binding, app: ftll.secrets.Secret, bot: ftll
                 if before != versions(db)? { return }
                 receive(db,b,envelope,std.time.wall_ns()/1000000)?
                 send(c,1,std.json.encode(Ack { envelope_id: id }))?
-                refresh = true
             }
         }
     }
@@ -135,7 +130,12 @@ priv fn run(dir: str, work: ftll.construct.Work) -> str needs { Host } fails { f
         return std.json.encode(choices(list,cursor,data)?)
     }
     if work is .Job { name } && name == "slack" && binding(db)? is .Some(b) {
-        serve(db,b,app,bot,before)?
+        let result: Option<()> = try serve(db,dir,b,app,bot,before)
+        for _ in 0..30 {
+            if std.tasks.scope_cancelled() || before != versions(db)? || binding(db)? != .Some(b.clone()) { return "" }
+            std.sys.Clock.sleep(std.time.millis(1000))
+        }
+        if result.is_none() { fail unavailable() }
         return ""
     }
     fail unavailable()
