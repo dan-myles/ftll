@@ -1,0 +1,144 @@
+namespace ftll.design
+
+priv fn artwork_names(page: str) -> Vec<str> {
+    match page {
+        "brand/identity" => ["brand/lorenz-112", "brand/wordmark"]
+        "brand/construct" => ["brand/construct-16", "brand/construct-22", "brand/construct-24", "brand/construct-32", "brand/construct-48", "brand/construct-64", "brand/construct-small", "brand/construct", "brand/maya-small"]
+        "brand/network-devices" => ["onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-mac", "onboarding/particle-vm", "onboarding/particle-terminal"]
+        "logo/app-icon" => ["brand/app"]
+        "logo/beta-icon" => ["brand/beta"]
+        _ => []
+    }
+}
+
+priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let root = "blood/design/assets"
+    let names = artwork_names(g.page)
+    if g.page.starts_with("brand/") && names.is_empty() && g.page != "brand/type" {
+        let seconds: f32 = match g.page { "brand/wind" => 0.1, "brand/storm" => 0.4, "brand/swirl" => 0.65, "brand/coalesce" => 0.95, _ => BRAND_LAUNCH_SECONDS }
+        let .Ok(bytes) = try std.sys.Fs.read("$root/brand/sand.bin") else { return false }
+        let .Some(field) = upload(mut sh, sand(bytes, seconds)) else { return false }
+        g.art.push(field)
+        names.push("brand/wordmark")
+    }
+    if g.page == "backdrop/photo" || g.page == "gallery/busy" {
+        names.push(if g.t.dark { "backdrop/pillars" } else { "backdrop/sounion-sunset" })
+        names.push("brand/wordmark-small")
+    }
+    for name in names {
+        let .Ok(bytes) = try std.sys.Fs.read("$root/$name.png") else { return false }
+        let .Ok(pixels) = try image.decode(bytes, image.Caps {}) else { return false }
+        if name == "brand/wordmark-small" { chrome_horizon(mut pixels, g.t, 0) }
+        if name.starts_with("backdrop/") {
+            let .Some(print) = photo_print(pixels, g.t.dark, SIZE_SIDEBAR.to_u32()) else { return false }
+            on_photo(mut g.sidebar, print)
+            pixels = move print
+        }
+        let .Some(art) = upload(mut sh, pixels) else { return false }
+        g.art.push(art)
+    }
+    true
+}
+
+priv fn type_gallery(mut v: ui.View<Event>, t: Theme) {
+    v.col("sample", ui.Box { w: .Hug, gap: SPACE_X8 }) { mut v =>
+        v.row("title", ui.Box { w: .Hug, gap: SPACE_X4, align: .Center }) { mut v =>
+            label(mut v, t, "index", "01", ui.Font { face: 60, explicit_face: true, size_pt: 48.0, line_height: 56.0 }, t.palette.foreground)
+            v.col("name", ui.Box { w: .Hug }) { mut v =>
+                label(mut v, t, "title", "Construct", BRAND_TITLE, t.palette.foreground)
+                label(mut v, t, "name", "Iris", BRAND_CODE, t.palette.muted_foreground)
+            }
+        }
+        label(mut v, t, "body", "This Mac runs your threads.", BRAND_BODY, t.palette.foreground)
+        let inks: [ui.Color; 4] = [t.palette.live, t.palette.signal, t.palette.destructive, t.palette.muted_foreground]
+        let names: [str; 4] = ["Running", "Waiting", "Failed", "Offline"]
+        v.row("lamps", ui.Box { w: .Hug, gap: SPACE_X4 }) { mut v =>
+            for i in 0..4 {
+                v.col_ix(i, ui.Box { w: ui.Sizing.fixed(112.0), gap: SPACE_X2 }) { mut v =>
+                    v.rect("swatch", ui.Box { h: ui.Sizing.fixed(SPACE_X1), style: v.style(ui.Style { bg: .Some(inks[i]) }) })
+                    label(mut v, t, "name", names[i], TEXT_CAPTION, t.palette.muted_foreground)
+                }
+            }
+        }
+    }
+}
+
+priv fn brand_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let size = ui.Size.new(v.width(), v.height())
+    match g.page {
+        "brand/type" => type_gallery(mut v, g.t)
+        "brand/identity" => {
+            v.row("identity", ui.Box { w: .Hug, gap: SPACE_X8, align: .Center }) { mut v =>
+                artwork(mut v, "symbol", g.art[0], 112.0)
+                artwork(mut v, "word", g.art[1], 438.0)
+            }
+        }
+        "brand/construct" => {
+            let sizes: [f32; 9] = [16.0, 22.0, 24.0, 32.0, 48.0, 64.0, 110.0, 360.0, 205.0]
+            v.col("sizes", ui.Box { w: .Hug, gap: SPACE_X6, align: .Center }) { mut v =>
+                for y in 0..2 {
+                    v.row_ix(y, ui.Box { w: .Hug, gap: SPACE_X6, align: .Center }) { mut v =>
+                        for i in (y * 6)..std.num.min(y * 6 + 6, 9) {
+                            artwork(mut v, "image-$i", g.art[i], sizes[i])
+                        }
+                    }
+                }
+            }
+        }
+        "brand/network-devices" => {
+            v.row("devices", ui.Box { w: .Hug, gap: SPACE_X6 }) { mut v =>
+                for i in 0..5 {
+                    v.col_ix(i, ui.Box { w: .Hug, gap: SPACE_X6, align: .Center }) { mut v =>
+                        artwork(mut v, "large", g.art[i], 128.0)
+                        artwork(mut v, "medium", g.art[i], 84.0)
+                        artwork(mut v, "small", g.art[i], 48.0)
+                    }
+                }
+            }
+        }
+        "logo/app-icon" | "logo/beta-icon" => artwork(mut v, "icon", g.art[0], LOGO_ICON_CANVAS)
+        _ => {
+            let show = g.page == "brand/launch" || g.page == "brand/reduced"
+            v.stack("launch", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                artwork(mut v, "wind", g.art[0], size.w)
+                if show {
+                    v.col("heading", ui.Box { align: .Center, pad: ui.Insets { top: size.h * 96.0 / 900.0 } }) { mut v =>
+                        artwork(mut v, "word", g.art[1], size.w * 438.0 / 1440.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn busy_gallery(mut v: ui.View<Event>, g: Gallery) {
+    v.row("window", ui.Box.fill()) { mut v =>
+        rail(mut v, g.t, "rail", g.selected) { i => Event.Select(i) }
+        let panel = v.style(ui.Style { bg: .Some(g.sidebar.panel), clip_children: true })
+        v.stack("sidebar", ui.Box { w: ui.Sizing.fixed(SIZE_SIDEBAR), h: .Fill, style: panel }) { mut v =>
+            backdrop(mut v, g.sidebar, "photo", g.art[0].id, ui.Size.new(SIZE_SIDEBAR, SIZE_SIDEBAR * g.art[0].aspect))
+            v.col("threads", ui.Box { gap: SPACE_X1, pad: ui.Insets.all(SPACE_X2) }) { mut v =>
+                traffic_lights(mut v, "lights")
+                v.spacer("inset", .Hug, ui.Sizing.fixed(SPACE_X6))
+                artwork(mut v, "word", g.art[1], 60.0)
+                v.spacer("gap", .Hug, ui.Sizing.fixed(SPACE_X6))
+                for i in 0..16 {
+                    row(mut v, g.sidebar, "row-$i", if i % 2 == 0 { "Outbox delivery" } else { "Terminal over the protocol" },
+                        Row { selected: g.selected == i, status: .Some(if i % 4 == 0 { .Running } else { .Done }), meta: "${i+1}m" })
+                }
+            }
+        }
+        v.col("main", ui.Box { h: .Fill, gap: SPACE_X3, pad: ui.Insets.all(SPACE_X8) }) { mut v =>
+            label(mut v, g.t, "heading", "Threads", BRAND_PAGE_TITLE, g.t.ink)
+            for i in 0..6 {
+                v.row_ix(i, ui.Box { gap: SPACE_X3 }) { mut v =>
+                    for j in 0..3 {
+                        board_card(mut v, g.t, "card-$j", if i == g.selected { .Running } else { .Done },
+                            "Deliver Outbox answers", "Parity on forge", "#${i*3+j}")
+                    }
+                }
+            }
+            progress(mut v, g.t, "progress", SIZE_MACHINE, 0.64, g.selected)
+        }
+    }
+}

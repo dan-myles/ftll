@@ -1,0 +1,147 @@
+namespace ftll.design
+
+@derive(Copy, Eq) pub enum Frost { Soft, Grain, Pixel }
+pub const QUIET: f32 = 0.45
+
+priv fn ramp(x: f32, stops: [f32], values: [f32]) -> f32 {
+    if x <= stops[0] { return values[0] }
+    for i in 1..stops.len() {
+        if x <= stops[i] {
+            let u = (x - stops[i - 1]) / (stops[i] - stops[i - 1])
+            return values[i - 1] + (values[i] - values[i - 1]) * u
+        }
+    }
+    values[values.len() - 1]
+}
+
+priv fn haze(y: f32) -> f32 {
+    let mask = ramp(y, [0.0, 0.19, 0.3, 0.42, 0.54, 0.66, 0.78, 0.9], [1.0, 1.0, 0.94, 0.72, 0.42, 0.16, 0.04, 0.0])
+    mask * (1.0 - ramp(y, [0.16, 0.38, 0.55, 0.75], [0.0, 0.18, 0.38, 0.55]))
+}
+
+priv fn blur_axis(src: [f32], mut out: Vec<f32>, w: u64, h: u64, radius: u64, horizontal: bool) {
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..3 {
+                let total: f32 = 0.0
+                for i in 0..(2 * radius + 1) {
+                    let sx = if horizontal { std.num.min(w - 1, std.num.max(x + i, radius) - radius) } else { x }
+                    let sy = if horizontal { y } else { std.num.min(h - 1, std.num.max(y + i, radius) - radius) }
+                    total += src[(sy * w + sx) * 3 + c]
+                }
+                out[(y * w + x) * 3 + c] = total / (2 * radius + 1).to_f32()
+            }
+        }
+    }
+}
+
+priv fn byte(x: f32) -> u8 { std.num.clamp(x + 0.5, 0.0, 255.0).to_u8() }
+
+pub fn photo_print(source: image.Image, dark: bool, width: u32, frost: Frost = .Pixel) -> Option<image.Image> {
+    if width == 0 || width > 8192 || source.w == 0 || source.h == 0 { return .None }
+    let sw = source.w.to_u64()
+    let sh = source.h.to_u64()
+    if sw * sh > 64000000 || source.pixels.len() != sw * sh * 4 { return .None }
+    let w = width.to_u64()
+    let h = (w * sh + sw - 1) / sw
+    if w * h > 16000000 { return .None }
+    let tw = (w + 3) / 4
+    let th = (h + 3) / 4
+    let tiles = Vec.filled<f32>(tw * th * 3, 0.0)
+    let dots = Vec.filled<u8>(w * h * 4, 0)
+    let bayer: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+    let scale = sw.to_f32() / w.to_f32()
+    for y in 0..h {
+        let sy = std.num.min(sh - 1, ((y.to_f32() + 0.5) * scale).to_u64())
+        let alpha = byte(haze((y.to_f32() + 0.5) * scale / sh.to_f32()) * 255.0)
+        for x in 0..w {
+            let sx = std.num.min(sw - 1, ((x.to_f32() + 0.5) * scale).to_u64())
+            let i = (sy * sw + sx) * 4
+            let j = (y * w + x) * 4
+            let tile = (y / 4 * tw + x / 4) * 3
+            let peak = std.num.max(source.pixels[i], std.num.max(source.pixels[i + 1], source.pixels[i + 2])).to_f32()
+            let limit = (bayer[y % 4 * 4 + x % 4].to_f32() + 0.5) / 16.0
+            let gain: f32 = if peak / 255.0 > limit { 255.0 / peak } else if dark { 0.08 } else { 0.6 }
+            let area = std.num.min(4, w - x / 4 * 4) * std.num.min(4, h - y / 4 * 4)
+            for c in 0..3 {
+                let channel = byte(source.pixels[i + c].to_f32() * gain)
+                dots[j + c] = channel
+                tiles[tile + c] += channel.to_f32() / area.to_f32()
+            }
+            dots[j + 3] = alpha
+        }
+    }
+    let radius: u64 = if frost == .Soft { 4 } else { 2 }
+    let share: f32 = match frost { .Soft => 1.0, .Grain => 0.5, .Pixel => 0.38 }
+    let tmp = Vec.filled<f32>(tiles.len(), 0.0)
+    for _ in 0..3 {
+        blur_axis(tiles, mut tmp, tw, th, radius, true)
+        blur_axis(tmp, mut tiles, tw, th, radius, false)
+    }
+    let pixels = Vec.filled<u8>(w * h * 16, 0)
+    for y in 0..h {
+        let u = std.num.clamp((y.to_f32() - 24.0) / 96.0, 0.0, 1.0)
+        let blend = u * u * (3.0 - 2.0 * u) * share
+        for x in 0..w {
+            let i = (y * w + x) * 4
+            let tile = (y / 4 * tw + x / 4) * 3
+            for c in 0..4 {
+                let dot = dots[i + c].to_f32()
+                let channel = if c == 3 { dots[i + c] } else { byte(dot + blend * (tiles[tile + c] - dot)) }
+                let j = (y * w * 4 + x * 2) * 4 + c
+                pixels[j] = channel
+                pixels[j + 4] = channel
+                pixels[j + 8 * w] = channel
+                pixels[j + 8 * w + 4] = channel
+            }
+        }
+    }
+    .Some(image.Image { w: width * 2, h: (h * 2).to_u32(), pixels: move pixels })
+}
+
+pub fn backdrop<M>(mut v: ui.View<M>, t: Theme, key: str, texture: ui.ImageId, size: ui.Size) {
+    if t.texture == .Off || texture.is_none() { return }
+    let opacity: f32 = if t.texture == .Quiet { QUIET } else { 1.0 }
+    v.image_styled(key, size, texture, v.style(ui.Style { opacity }))
+}
+
+pub fn luminance(ink: ui.Color) -> f32 {
+    0.2126 * ink.r + 0.7152 * ink.g + 0.0722 * ink.b
+}
+
+pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = luminance(a)
+    let y = luminance(b)
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+pub fn over(top: ui.Color, under: ui.Color) -> ui.Color {
+    let alpha = top.a + under.a * (1.0 - top.a)
+    if alpha <= 0.0 { return ui.Color.clear() }
+    under.over_srgb(top, top.a / alpha).with_alpha(alpha)
+}
+
+pub fn on_photo(mut t: Theme, print: image.Image) {
+    let ground = t.panel
+    let extreme = ground
+    let value = luminance(ground)
+    for i in 0..(print.pixels.len() / 4) {
+        let j = i * 4
+        if print.pixels[j + 3] == 0 { continue }
+        let dot = ui.Color.srgb(print.pixels[j], print.pixels[j + 1], print.pixels[j + 2], print.pixels[j + 3].to_f32() / 255.0)
+        let sample = over(dot, ground)
+        let lum = luminance(sample)
+        if (t.dark && lum > value) || (!t.dark && lum < value) { extreme = sample; value = lum }
+    }
+    t.ink3 = t.ink3.mix_srgb(t.ink2, 0.85)
+    for i in 0..21 {
+        let wash = ground.with_alpha(i.to_f32() / 20.0)
+        let under = over(wash, extreme)
+        if i != 18 && contrast(t.ink, under) >= 4.6 && contrast(t.ink2, under) >= 4.6 && contrast(t.ink3, under) >= 4.6 {
+            t.row_ground = wash
+            t.hover = over(t.hover, wash)
+            t.select = over(if t.dark { t.select } else { over(t.select, t.select) }, wash)
+            return
+        }
+    }
+}

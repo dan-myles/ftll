@@ -99,3 +99,31 @@ ftll.design.plan_bar(mut v, t, "steps", states)
 
 A `Request` holds the title, meta and detail. Meter samples are fractions. The theme also
 exposes `terminal(index)`, `syntax(.Keyword)`, `project(index)` and `series(index)`.
+
+## Artwork and chrome
+
+Decode assets with `image.decode` in the host. Prepare the print on a worker when the source,
+width, frost or appearance changes. Upload once per window and retain the returned `Art`.
+The draw pass uses the texture directly and schedules no timers.
+
+```blood
+let .Some(print) = ftll.design.photo_print(source, t.dark, width, .Pixel) else { return }
+ftll.design.on_photo(mut sidebar_theme, print)
+let .Some(art) = ftll.design.upload(mut sh, print) else { return }
+```
+
+```blood
+ftll.design.backdrop(mut v, sidebar_theme, "photo", art.id, ui.Size.new(w, w * art.aspect))
+ftll.design.traffic_lights(mut v, "lights")
+ftll.design.rail(mut v, t, "rail", selected) { i => Msg.Select(i) }
+ftll.design.artwork(mut v, "construct", portrait, width)
+ftll.design.pixel_mark(mut v, t, "logo", ftll.design.SIZE_PIXEL)
+ftll.design.progress(mut v, t, "progress", width, fraction, tick)
+ftll.design.thinking(mut v, t, "thinking", tick)
+```
+
+`construct_asset(size)` and `symbol_asset(size)` choose bundled images.
+For the chrome wordmark call `chrome_horizon(mut pixels, t, phase)` before upload.
+`sand(grains, seconds)` takes the bytes of `brand/sand.bin`. For the dither field use
+`landscape_print(t, Landscape { width, height, glyphs: true })`. These return CPU images.
+Only advance the phase or tick while motion is visible. Reuse the final image at rest.

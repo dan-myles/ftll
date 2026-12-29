@@ -68,19 +68,29 @@ pub fn plan_bar<M>(mut v: ui.View<M>, t: Theme, key: str, steps: [Status]) {
 }
 
 pub fn load_meter<M>(mut v: ui.View<M>, t: Theme, key: str, samples: [f32]) {
-    v.row(key, ui.Box { h: ui.Sizing.fixed(SIZE_METER), align: .End, gap: SIZE_PIXEL }) { mut v =>
-        for i in 0..samples.len() {
-            let h = std.num.max(SIZE_PIXEL, std.num.clamp(samples[i], 0.0, 1.0) * SIZE_METER)
-            v.rect("sample-$i", ui.Box { h: ui.Sizing.fixed(h), style: v.style(ui.Style { bg: .Some(t.live) }) })
+    let n = if samples.is_empty() { 24u64 } else { std.num.min(samples.len(), 24) }
+    let pitch = SIZE_METER / 12.0
+    v.row(key, ui.Box { h: ui.Sizing.fixed(SIZE_METER), gap: SIZE_PIXEL }) { mut v =>
+        for i in 0..n {
+            let level: f32 = if samples.is_empty() { 0.0 } else { std.num.clamp(samples[i], 0.0, 1.0) }
+            let lit = (level * 12.0 + 0.5).to_u64()
+            v.col_ix(i, ui.Box { gap: pitch * 0.3 }) { mut v =>
+                let on = v.style(ui.Style { bg: .Some(t.live) })
+                let off = v.style(ui.Style { bg: .Some(t.live.scale_alpha(0.095)) })
+                for j in 0..12 {
+                    v.rect("lamp-$j", ui.Box { h: ui.Sizing.fixed(pitch * 0.7), style: if 12 - j <= lit { on } else { off } })
+                }
+            }
         }
     }
+    v.describe_image(t.word("load, last hour"))
 }
 
 pub fn machine_tile<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, kind: str, state: Status, detail: str, samples: [f32]) {
     let group = v.open_col(key, ui.Box { style: v.style(surface(t, .Flat, RADIUS_CARD)), gap: SPACE_X3, pad: ui.Insets.all(SPACE_X4) })
     defer v.end(move group)
     row(mut v, t, "head", title, Row { status: .Some(state), meta: kind.clone() })
-    if !samples.is_empty() { load_meter(mut v, t, "load", samples) }
+    if !samples.is_empty() || state == .Offline { load_meter(mut v, t, "load", samples) }
     if !detail.is_empty() { label(mut v, t, "detail", detail, TEXT_UI, t.ink2) }
 }
 

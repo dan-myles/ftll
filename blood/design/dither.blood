@@ -1,0 +1,188 @@
+namespace ftll.design
+
+priv fn dot(mut ctx: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let a = ui.canvas.Pt.new(x, y)
+    let b = ui.canvas.Pt.new(x + w, y)
+    let c = ui.canvas.Pt.new(x + w, y + h)
+    let d = ui.canvas.Pt.new(x, y + h)
+    ctx.tri_solid(a, b, c, ink, 0)
+    ctx.tri_solid(a, c, d, ink, 0)
+}
+
+priv fn bayer(x: u64, y: u64) -> f32 {
+    let xy = x ^ y
+    let n = ((xy & 1) << 5) | ((x & 1) << 4) | ((xy & 2) << 2) | ((x & 2) << 1) | ((xy & 4) >> 1) | ((x & 4) >> 2)
+    (n.to_f32() + 0.5) / 64.0
+}
+
+pub fn progress<M>(mut v: ui.View<M>, t: Theme, key: str, width: f32, value: f32, tick: u64 = 0) {
+    let fraction = std.num.clamp(value, 0.0, 1.0)
+    let phase = if t.reduced_motion { 0 } else { tick % 8 }
+    let columns = (width / SIZE_PIXEL).to_u64()
+    v.row(key, ui.Box { w: ui.Sizing.fixed(width), h: ui.Sizing.fixed(SIZE_MARK) }) { mut v =>
+        for block in 0..((columns + 11) / 12) {
+            let start = block * 12
+            let count = std.num.min(columns - start, 12)
+            v.canvas_static("block-$block", ui.Size.new(count.to_f32() * SIZE_PIXEL, SIZE_MARK)) { mut ctx =>
+                for col in 0..count {
+                    let x = start + col
+                    let f = (x.to_f32() + 0.5) * SIZE_PIXEL / width
+                    let density: f32 = if f >= fraction { 0.07 } else { std.num.min(1.0, 0.12 + (fraction - f) * 8.8) }
+                    for y in 0..5 {
+                        if bayer(x + phase * 3, y) < density {
+                            dot(mut ctx, col.to_f32() * SIZE_PIXEL, y.to_f32() * SIZE_PIXEL, SIZE_PIXEL, SIZE_PIXEL, if f < fraction { t.ink } else { t.ink3 })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.describe_range(fraction, 0.0, 1.0)
+}
+
+pub fn thinking<M>(mut v: ui.View<M>, t: Theme, key: str, tick: u64) {
+    let head: f32 = if t.reduced_motion { 11.0 } else { (tick % 29).to_f32() - 3.0 }
+    v.canvas_static(key, ui.Size.new(SIZE_PIXEL * 23.0, SIZE_MARK)) { mut ctx =>
+        for i in 0..12 {
+            let x = i.to_f32() * 2.0
+            let h = std.num.max(0.0, 2.5 - std.f32.abs(x - head) * 0.5)
+            for j in 0..5 {
+                if std.f32.abs(j.to_f32() - 2.0) <= h {
+                    dot(mut ctx, x * SIZE_PIXEL, j.to_f32() * SIZE_PIXEL, SIZE_PIXEL, SIZE_PIXEL, t.ink2.scale_alpha(0.32 + 0.68 * std.num.min(h, 1.0)))
+                }
+            }
+        }
+    }
+}
+
+pub fn pixel_mark<M>(mut v: ui.View<M>, t: Theme, key: str, pitch: f32) {
+    let rows: [str; 9] = [
+        "######..######..##......##....",
+        "######..######..##......##....",
+        "##........##....##......##....",
+        "#####.....##....##......##....",
+        "#####.....##....##......##....",
+        "##........##....##......##....",
+        "##........##....##......##....",
+        "##........##....######..######",
+        "##........##....######..######"
+    ]
+    v.canvas_static(key, ui.Size.new(pitch * 30.0, pitch * 9.0)) { mut ctx =>
+        for y in 0..9 {
+            let x: u64 = 0
+            while x < 30 {
+                if rows[y].byte(x) != 35 { x += 1; continue }
+                let start = x
+                while x < 30 && rows[y].byte(x) == 35 { x += 1 }
+                dot(mut ctx, start.to_f32() * pitch, y.to_f32() * pitch, (x - start).to_f32() * pitch, pitch, t.ink)
+            }
+        }
+    }
+    v.describe_image("FTLL")
+}
+
+priv fn fract(n: f32) -> f32 { n - std.f32.floor(n) }
+
+priv fn hash_cell(x: f32, y: f32) -> f32 {
+    let a = fract(x * 123.34)
+    let b = fract(y * 456.21)
+    let d = a * (a + 45.32) + b * (b + 45.32)
+    fract((a + d) * (b + d))
+}
+
+priv fn smooth(x: f32) -> f32 {
+    let u = std.num.clamp(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+priv fn noise(x: f32, y: f32) -> f32 {
+    let i = std.f32.floor(x)
+    let j = std.f32.floor(y)
+    let u = smooth(x - i)
+    let v = smooth(y - j)
+    let a = hash_cell(i, j) * (1.0 - u) + hash_cell(i + 1.0, j) * u
+    let b = hash_cell(i, j + 1.0) * (1.0 - u) + hash_cell(i + 1.0, j + 1.0) * u
+    a * (1.0 - v) + b * v
+}
+
+priv fn fbm(u: f32, v: f32) -> f32 {
+    let x = u
+    let y = v
+    let gain: f32 = 0.5
+    let n: f32 = 0.0
+    for _ in 0..4 {
+        n += gain * noise(x, y)
+        gain *= 0.5
+        x = x * 2.03 + 17.1
+        y = y * 2.03 + 9.2
+    }
+    n
+}
+
+priv fn landscape(x: f32, y: f32, seed: f32) -> f32 {
+    let cloud = fbm(x * 4.0 + seed * 3.0, y * 7.0 + seed * 3.0)
+    let tone = cloud * cloud * cloud * 1.3 * smooth((0.55 - y) / 0.5)
+    for i in 0..3 {
+        let k = i.to_f32()
+        let ridge = 0.3 + k * 0.13 + (0.10 + k * 0.03) * (fbm(x * (0.9 + k * 0.7), seed + k * 7.3) - 0.5) * 2.4
+        let d = y - ridge
+        if d > 0.0 {
+            let body = fbm(x * (3.0 + k * 2.0) + seed + k * 11.0, d * 8.0 + seed + k * 11.0)
+            let light = (0.30 + 0.80 * body) * std.f32.exp(-d * (5.0 - k * 1.2)) + 0.35 * std.f32.exp(-d * 60.0)
+            tone = std.num.max(tone, std.num.min(1.0, light * (0.45 + k * 0.27)))
+        }
+    }
+    tone
+}
+
+@derive(Copy) pub struct Landscape {
+    pub width: u32
+    pub height: u32
+    pub seed: f32 = 4.0
+    pub fade: f32 = 0.0
+    pub drift: f32 = 0.0
+    pub reveal: f32 = 1.0
+    pub glyphs: bool = false
+}
+
+pub fn landscape_print(t: Theme, spec: Landscape) -> Option<image.Image> {
+    if spec.width == 0 || spec.height == 0 || spec.width > 4096 || spec.height > 4096 { return .None }
+    let w = spec.width.to_u64() * 2
+    let h = spec.height.to_u64() * 2
+    let cw: u64 = if spec.glyphs { 6 } else { 4 }
+    let ch: u64 = if spec.glyphs { 9 } else { 4 }
+    let rows: [u8; 77] = [
+        0,0,0,0,0,0,0, 0,0,0,0,0,4,0, 0,4,0,0,0,4,0, 0,0,0,14,0,0,0, 0,0,14,0,14,0,0,
+        12,4,4,4,4,4,14, 0,4,4,31,4,4,0, 4,4,31,4,4,4,3, 3,4,31,4,4,4,4, 10,10,31,10,31,10,10, 14,17,23,21,23,16,15
+    ]
+    let pixels = Vec.filled<u8>(w * h * 4, 0)
+    let reveal = if t.reduced_motion { 1.0 } else { spec.reveal }
+    for y in 0..((h + ch - 1) / ch) {
+        let v = (y.to_f32() + 0.5) * ch.to_f32() / h.to_f32()
+        for x in 0..((w + cw - 1) / cw) {
+            let u = (x.to_f32() + 0.5) * cw.to_f32() / w.to_f32()
+            if hash_cell(x.to_f32() + spec.seed, y.to_f32() + spec.seed) > reveal * 1.15 { continue }
+            let tone = landscape(u * w.to_f32() / h.to_f32() + spec.drift, v, spec.seed)
+            let keep = smooth(u / 0.04) * smooth((1.0 - u) / 0.04)
+            if spec.fade > 0.0 && spec.fade < 1.0 { keep *= 1.0 - smooth((v - spec.fade) / (1.0 - spec.fade)) }
+            let threshold = bayer(x, y)
+            if !spec.glyphs && threshold >= tone * keep { continue }
+            let glyph = std.num.clamp((tone + (threshold - 0.5) * 0.1) * 11.0, 0.0, 10.0).to_u64()
+            if spec.glyphs && glyph == 0 { continue }
+            let blend = if spec.glyphs { smooth((tone - 0.55) / 0.4) } else { smooth((tone - 0.6) / 0.4) }
+            let ink = t.dither_lo.mix_srgb(t.dither_hi, blend)
+            let alpha = if spec.glyphs { (t.dither_lo.a + (t.dither_hi.a - t.dither_lo.a) * tone) * keep } else { t.dither_lo.a }
+            for dy in 0..std.num.min(ch, h - y * ch) {
+                for dx in 0..std.num.min(cw, w - x * cw) {
+                    if spec.glyphs && (dy == 0 || dy > 7 || dx >= 5 || (rows[glyph * 7 + dy - 1] & (16u8 >> dx.to_u8())) == 0) { continue }
+                    let j = ((y * ch + dy) * w + x * cw + dx) * 4
+                    pixels[j] = ui.linear_to_srgb_u8(ink.r)
+                    pixels[j + 1] = ui.linear_to_srgb_u8(ink.g)
+                    pixels[j + 2] = ui.linear_to_srgb_u8(ink.b)
+                    pixels[j + 3] = byte(alpha * 255.0)
+                }
+            }
+        }
+    }
+    .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
+}

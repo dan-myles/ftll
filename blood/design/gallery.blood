@@ -3,6 +3,8 @@ namespace ftll.design
 priv enum Event { Toggle, Select(u64), Edit(str), Action }
 priv struct Gallery {
     t: Theme
+    sidebar: Theme
+    art: Vec<Art> = []
     page: str
     checked: bool = true
     selected: u64 = 0
@@ -105,9 +107,14 @@ priv fn controls(mut v: ui.View<Event>, g: Gallery) {
 }
 
 priv fn draw(g: Gallery, mut v: ui.View<Event>) {
-    let style = v.style(ui.Style { bg: .Some(g.t.base) })
+    let background = if g.page == "brand/type" || g.page == "brand/identity" { g.t.palette.background }
+        else if g.page.ends_with("-icon") || g.page.starts_with("brand/") && g.page != "brand/construct" && g.page != "brand/network-devices" { palette(true).background }
+        else { g.t.base }
+    let style = v.style(ui.Style { bg: .Some(background) })
     v.col("root", ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
-        if g.page.starts_with("float/") || g.page.starts_with("kit/") { layer(mut v, g) }
+        if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
+        else if g.page == "gallery/busy" || g.page == "backdrop/photo" { busy_gallery(mut v, g) }
+        else if g.page.starts_with("float/") || g.page.starts_with("kit/") { layer(mut v, g) }
         else if g.page.starts_with("dock/") || g.page.starts_with("board/") || g.page.starts_with("transcript/") || g.page.starts_with("fleet/") { cards(mut v, g) }
         else { controls(mut v, g) }
     }
@@ -156,7 +163,7 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     }
     if page.starts_with("dock/composer/") { value = if page.ends_with("typing") { "Run the construct tests" } else { "" } }
     let checked = !page.ends_with("collapsed")
-    let g = Gallery { checked, t: theme(dark), page: move page, selected, value: move value }
+    let g = Gallery { checked, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
     let w = width.to_f32()
     let h = height.to_f32()
     let mode: ui.SurfaceMode = if path.is_empty() && !bench { .Standard {} } else { .Headless {} }
@@ -164,6 +171,7 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     if !sh.is_open() { std.sys.Stdio.eprintln("Window unavailable"); return 3 }
     defer sh.close()
     if !install(mut sh, "blood/design/assets") { std.sys.Stdio.eprintln("Font registration failed"); return 4 }
+    if !prepare_art(mut sh, mut g) { std.sys.Stdio.eprintln("Cannot load gallery artwork"); return 6 }
     let scene = ui.Scene.open<Event>(256, w, h)
     if bench { measure(mut sh, mut scene, mut g); return 0 }
     if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }

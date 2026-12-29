@@ -1,0 +1,157 @@
+namespace ftll.design
+
+@derive(Copy) pub struct Art { pub id: ui.ImageId, pub aspect: f32 }
+
+pub fn upload(mut sh: ui.Window, pixels: image.Image) -> Option<Art> needs { ui.WindowHost } {
+    let id = sh.upload_image(pixels.pixels, pixels.w.to_u64(), pixels.h.to_u64())
+    if id.is_none() { return .None }
+    .Some(Art { id, aspect: pixels.h.to_f32() / pixels.w.to_f32() })
+}
+
+pub fn artwork<M>(mut v: ui.View<M>, key: str, art: Art, width: f32, opacity: f32 = 1.0) {
+    v.image_styled(key, ui.Size.new(width, width * art.aspect), art.id, v.style(ui.Style { opacity }))
+}
+
+pub fn construct_asset(size: f32) -> str {
+    if size < 19.0 { "construct-16" } else if size < 23.0 { "construct-22" }
+    else if size < 28.0 { "construct-24" } else if size < 40.0 { "construct-32" }
+    else if size < 56.0 { "construct-48" } else if size <= 64.0 { "construct-64" }
+    else if size <= 220.0 { "construct-small" } else { "construct" }
+}
+
+pub fn symbol_asset(size: f32) -> str {
+    if size <= 16.0 { "lorenz-16" } else if size <= 32.0 { "lorenz-32" }
+    else if size <= 64.0 { "lorenz-64" } else { "lorenz-112" }
+}
+
+pub fn traffic_lights<M>(mut v: ui.View<M>, key: str) {
+    let colors: [u32; 3] = [0xff5f57, 0xfebc2e, 0x28c840]
+    v.row(key, ui.Box { w: .Hug, gap: CODE_GAP, pad: ui.Insets { top: 18.0, left: SPACE_X5 } }) { mut v =>
+        for i in 0..3 {
+            let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors[i], 1.0)), border_w: 0.5, border: .Some(ui.Color.from_rgb(0, 0.18)), radius: SIZE_GLYPH / 2.0 })
+            v.rect("light-$i", ui.Box { w: ui.Sizing.fixed(SIZE_GLYPH), h: ui.Sizing.fixed(SIZE_GLYPH), style })
+        }
+    }
+}
+
+pub fn rail<M>(mut v: ui.View<M>, t: Theme, key: str, selected: u64, choose: |u64| -> M) {
+    let glyphs: [str; 6] = [GLYPH_RAIL_INBOX, GLYPH_RAIL_CODE, GLYPH_RAIL_SWARMS, GLYPH_RAIL_ISSUES, GLYPH_RAIL_MACHINES, GLYPH_RAIL_SETTINGS]
+    let names: [str; 6] = ["Inbox", "Code", "Swarms", "Issues", "Machines", "Settings"]
+    let bar = if t.dark { ui.Color.from_rgb(0x101215, 1.0) } else { t.panel }
+    let fill = ui.Color.from_rgb(if t.dark { 0x48352a } else { 0xf5e2d5 }, 1.0)
+    let edge = ui.Color.from_rgb(if t.dark { 0x77523d } else { 0xc2977b }, 1.0)
+    let ink = ui.Color.from_rgb(if t.dark { 0xf1b28b } else { 0x843e1d }, 1.0)
+    let style = v.style(ui.Style { bg: .Some(bar) })
+    v.col(key, ui.Box { w: ui.Sizing.fixed(CODE_RAIL_WIDTH), h: .Fill, gap: CODE_GAP, align: .Center, pad: ui.Insets.xy(0.0, SPACE_X2), style }) { mut v =>
+        for i in 0..6 {
+            if i == 5 { v.spacer("gap", .Hug, .Fill) }
+            let active = selected == i
+            let st = ui.Style { radius: CODE_KEY_RADIUS, border_w: if active { 1.0 } else { 0.0 }, border: .Some(edge),
+                ..t.interactive(if active { fill } else { ui.Color.clear() }, .Rest) }
+            v.row_ix(i, ui.Box { w: ui.Sizing.fixed(CODE_KEY), h: ui.Sizing.fixed(CODE_KEY), align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
+                icon(mut v, "glyph", glyphs[i], if active { ink } else { t.ink3 }, ICON_RAIL)
+            }
+            v.on_click(choose(i))
+            v.describe_click_label(names[i])
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn grain_random(seed: u32) -> f32 {
+    let v: u32 = seed * 747796405 + 2891336453
+    v = ((v >> ((v >> 28) + 4)) ^ v) * 277803737
+    ((v >> 22) ^ v).to_f32() / 4294967296.0
+}
+
+pub fn sand(grains: [u8], seconds: f32) -> image.Image {
+    let t = std.num.clamp(seconds, 0.0, BRAND_LAUNCH_SECONDS)
+    let pixels = Vec.filled<u8>(720 * 450 * 4, 0)
+    let palette: [u32; 4] = [0xffffff, 0x8fb8ff, 0xff5fa2, 0xffb224]
+    let wind_ink: [f32; 3] = [216.0, 176.0, 120.0]
+    for i in 0..(grains.len() / 4) {
+        let j = i * 4
+        let packed = grains[j].to_u32() | (grains[j + 1].to_u32() << 8) | (grains[j + 2].to_u32() << 16) | (grains[j + 3].to_u32() << 24)
+        let colour = palette[(packed >> 30).to_u64()]
+        let x = (packed & 32767).to_f32() / 32.0
+        let y = ((packed >> 15) & 32767).to_f32() / 32.0
+        let id = i.to_u32()
+        let seed = id * 5
+        let delay = x / 720.0 * 0.45 + grain_random(seed) * 0.25
+        let duration = 0.55 + grain_random(seed + 1) * 0.30
+        let remaining = 1.0 - std.num.clamp((t - delay) / duration, 0.0, 1.0)
+        let wind = remaining * remaining * remaining
+        if remaining > 0.0 {
+            if grain_random(id ^ 0xad21fe17) > 0.35 { continue }
+            let phase = grain_random(seed + 4) * 6.2831853
+            let sx = -800.0 + grain_random(seed + 2) * 680.0 + (y - 225.0) * 0.5 + t * 760.0
+            let sy = (-40.0 + grain_random(seed + 3) * 530.0) * 0.7 + y * 0.3
+            x += (sx + std.f32.sin(phase + t * 9.0 + y * 0.03) * 26.0 - x) * wind
+            y += (sy + std.f32.cos(phase * 1.3 + t * 7.0) * 15.6 - y) * wind
+        }
+        if x < 0.0 || y < 0.0 || y >= 420.0 { continue }
+        let last = x.to_u64()
+        let first = std.num.max(0.0, x - 13.2 * wind).to_u64()
+        let landed = 1.0 - wind
+        for px in first..std.num.min(last + 1, 720) {
+            let index = ((y.to_u64() + 30) * 720 + px) * 4
+            let gain = 1.0 - (last - px).to_f32() / (last + 1 - first).to_f32() * 0.67 * wind
+            for c in 0..3 {
+                let channel = ((colour >> ((2 - c) * 8).to_u32()) & 255).to_f32()
+                pixels[index + c] = byte((wind_ink[c] + (channel - wind_ink[c]) * landed * landed * landed) * gain)
+            }
+            pixels[index + 3] = 255
+        }
+    }
+    image.Image { w: 720, h: 450, pixels: move pixels }
+}
+
+pub fn chrome_horizon(mut source: image.Image, t: Theme, phase: u64) {
+    let offsets: [u64; 8] = [0, 1, 2, 3, 4, 3, 2, 1]
+    let offset = if t.reduced_motion || phase >= 8 { 0 } else { offsets[phase] * 2 }
+    let w = source.w.to_u64()
+    let h = source.h.to_u64()
+    if w == 0 || h == 0 || w * h > 64000000 || source.pixels.len() != w * h * 4 { return }
+    for n in 0..h {
+        let y = h - 1 - n
+        if offset > 0 && y >= offset {
+            for col in 0..std.num.min(w, 8) {
+                let x = col
+                while x < w && !chrome_ink(source.pixels, ((y - offset) * w + x) * 4) { x += 8 }
+                if x >= w { continue }
+                let src = ((y - offset) * w + x) * 4
+                x = col
+                while x < w {
+                    let j = (y * w + x) * 4
+                    if chrome_ink(source.pixels, j) {
+                        for c in 0..4 { source.pixels[j + c] = source.pixels[src + c] }
+                    }
+                    x += 8
+                }
+            }
+        }
+        if !t.dark {
+            for x in 0..w {
+                let j = (y * w + x) * 4
+                if source.pixels[j + 3] != 255 { continue }
+                let rgb = source.pixels[j].to_u32() * 65536 + source.pixels[j + 1].to_u32() * 256 + source.pixels[j + 2].to_u32()
+                let ink = match rgb {
+                    0xffffff => t.palette.foreground
+                    0x8fb8ff => t.palette.chart_3
+                    0xff5fa2 => t.palette.pink
+                    0xffb224 => t.palette.signal
+                    0x363a42 => ui.Color.clear()
+                    _ => continue
+                }
+                source.pixels[j] = ui.linear_to_srgb_u8(ink.r)
+                source.pixels[j + 1] = ui.linear_to_srgb_u8(ink.g)
+                source.pixels[j + 2] = ui.linear_to_srgb_u8(ink.b)
+                source.pixels[j + 3] = byte(ink.a * 255.0)
+            }
+        }
+    }
+}
+
+priv fn chrome_ink(bytes: [u8], j: u64) -> bool {
+    bytes[j + 3] != 0 && !(bytes[j] == 54 && bytes[j + 1] == 58 && bytes[j + 2] == 66 && bytes[j + 3] == 255)
+}
