@@ -37,7 +37,7 @@ pub fn thread_pull(key: ftll.protocol.RepoKey, selector: ftll.protocol.PullSelec
     } else {
         let document = if fresh { INSPECT } else { THREAD }
         let vars = variables(key,number)?
-        try graph(document,object(vars))
+        try graph_read(document,object(vars),fresh)
     }
     if result is .Err(why) && why.code == "limited" { return .Limited }
     let data = result?

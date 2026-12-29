@@ -68,7 +68,7 @@ pub fn review(key: ftll.protocol.RepoKey, read: ftll.protocol.ReviewRead) -> ftl
         }
         .Page { number } => {
             let vars = variables(key,number)?
-            let data = graph(REVIEW_PAGE,object(vars))?
+            let data = graph_read(REVIEW_PAGE,object(vars),false)?
             let pr = field(data,"repository.pullRequest")
             if number_of(pr)? != number { fail incomplete() }
             let head = text(pr,"headRefOid")?
@@ -90,7 +90,7 @@ pub fn review(key: ftll.protocol.RepoKey, read: ftll.protocol.ReviewRead) -> ftl
                 if page == 29 || !seen.insert(cursor.clone()) { fail incomplete() }
                 let params = vars.clone()
                 params.push(("after",string(cursor)))
-                let next = graph(REVIEW_MORE,object(params))?
+                let next = graph_read(REVIEW_MORE,object(params),false)?
                 if text(next,"repository.pullRequest.headRefOid")? != head { fail reject("Pull request changed. Refresh the review.") }
                 connection = field(next,"repository.pullRequest.files")
             }

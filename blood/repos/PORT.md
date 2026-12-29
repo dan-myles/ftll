@@ -15,7 +15,7 @@ Rust until the host supplies the authenticated routing and transport below.
 | issues.rs, pulls.rs | graph.blood, pulls.blood, queries.blood | Issue search, pages and thread references, thread PR selector and checks. |
 | review.rs, review/actions.rs | review.blood, forge.blood, edits.blood | PR search, page and diff, pinned pagination, GitHub changes and local fallback through the host. |
 | edits.rs | edits.blood | Durable claims, replay, changed and uncertain request refusal. Cross-version intent fingerprints need verification. |
-| github/batch.rs, github/conditional.rs, github/feeds.rs, github/policy.rs | queries.blood, cache.blood, policy.blood | Direct queries, conditional REST, class caps, quota floors, cooldowns and stale result protection. Batched aliases, fingerprints and feed observation remain. |
+| github/batch.rs, github/conditional.rs, github/feeds.rs, github/policy.rs | queries.blood, cache.blood, policy.blood, watch.blood | Direct queries, conditional REST, class caps, quota floors, cooldowns and stale result protection. PullFeed batches up to 32 aliases and compares fingerprints. |
 
 The CLI must supply `Checkouts` for project and link identity, verified blob
 transfer, mirror locking, attachment and forwarding non-GitHub operations.
@@ -40,3 +40,12 @@ repository replacement, visibility, cache invalidation and offline receipt
 replay. GitHub responses were fixtures. Live account integration, asynchronous
 clone scheduling, stale mirror fallback, autopilot callbacks, and
 the full construct forwarding path still need work.
+
+
+The CLI calls open_github(dir) at startup. CachedGitHub scopes REST and
+GraphQL reads to one credential. Read-only pages can reuse an hour-old
+entry on transport failure or rate limits. Fresh checks, mutations, diffs,
+permission errors and invalid replies do not use this fallback. The host
+keeps a PullFeed per account and repository, passes notification and issue
+event pages to observe, then publishes changes returned from refresh. Feed
+polling and app delivery still need a host. Autopilot uses fresh reads.

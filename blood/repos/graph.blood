@@ -42,8 +42,12 @@ priv fn values(value: std.json.Value, path: str) -> Vec<std.json.Value> fails { 
 }
 
 priv fn graph(query: str, vars: std.json.Value) -> std.json.Value needs { GitHub } fails { ftll.construct.Rejected } {
+    graph_read(query,vars,true)?
+}
+
+priv fn graph_read(query: str, vars: std.json.Value, fresh: bool) -> std.json.Value needs { GitHub } fails { ftll.construct.Rejected } {
     let payload = object([("query",string(query)),("variables",vars.clone())])
-    let result = GitHub.request("POST","/graphql",payload.encode(),true)?
+    let result = GitHub.request("POST","/graphql",payload.encode(),fresh)?
     if result.len() > 8388608 { fail reject("GitHub response too large.") }
     let json = std.json.Value.parse(result) catch { _ => fail incomplete() }
     let data = field(json,"data")
@@ -64,7 +68,7 @@ priv fn search(key: ftll.protocol.RepoKey, kind: str, filter: str, query: str, l
     let q = "repo:${key.short()} is:$kind $filter sort:updated-desc ${query.trim()}"
     let max = std.num.clamp(limit,1,100).to_u64()
     let document = if kind == "issue" { "$ISSUE_LIST\n$ISSUE_ROW" } else { REVIEW_LIST }
-    let data = graph(document,object([("query",string(q)),("limit",std.json.Value.from_u64(max))]))?
+    let data = graph_read(document,object([("query",string(q)),("limit",std.json.Value.from_u64(max))]),false)?
     let rows: Vec<std.json.Value> = []
     for row in values(data,"search.nodes")? {
         if rows.len() == max { break }
@@ -111,7 +115,7 @@ pub fn issues(key: ftll.protocol.RepoKey, request: ftll.protocol.IssuesRequest) 
         .View { number,.. } => {
             let vars = variables(key,number)?
             let doc = "$ISSUE_PAGE\n$ISSUE_ROW"
-            let data = graph(doc,object(vars))?
+            let data = graph_read(doc,object(vars),false)?
             let item = field(data,"repository.issue")
             if number_of(item)? != number { fail incomplete() }
             let page = ftll.protocol.IssuesView { row: issue(item)?, url: text(item,"url")?, body: text(item,"body")?, me: field(data,"viewer.login").as_str() }
@@ -126,7 +130,7 @@ pub fn issues(key: ftll.protocol.RepoKey, request: ftll.protocol.IssuesRequest) 
                 page.comments = notes
                 if page.comments.len() >= ftll.protocol.MAX_COMMENTS || field(connection,"pageInfo.hasPreviousPage").as_bool() != .Some(true) || vars.len() > 3 { break }
                 vars.push(("before",string(text(connection,"pageInfo.startCursor")?)))
-                let next = graph(doc,object(vars))?
+                let next = graph_read(doc,object(vars),false)?
                 if number_of(field(next,"repository.issue"))? != number { fail incomplete() }
                 connection = field(next,"repository.issue.comments")
             }

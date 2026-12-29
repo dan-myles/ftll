@@ -1,0 +1,87 @@
+namespace ftll.repos
+
+// A feed can suggest an earlier refresh. Missing events, old timestamps or a
+// quiet feed must never prevent the next scheduled full read.
+pub struct PullFeed {
+    priv changed: Map<u64,i64>
+    priv fingerprints: Map<u64,str>
+    priv checked: Map<u64,i64>
+    priv repo: ftll.protocol.RepoKey
+}
+
+pub fn PullFeed.new(repo: ftll.protocol.RepoKey) -> PullFeed {
+    PullFeed { repo: repo.clone(),changed: Map.new(),fingerprints: Map.new(),checked: Map.new() }
+}
+
+pub fn PullFeed.observe(mut feed: PullFeed, rows: str, notifications: bool, now: i64) fails { ftll.construct.Rejected } {
+    if rows.len() > 4194304 { fail incomplete() }
+    let items = std.json.Value.parse(rows) catch { _ => fail incomplete() }
+    if !items.is_array() || items.len() > 100 { fail incomplete() }
+    for i in 0..items.len() {
+        let row = items.at(i) catch { _ => fail incomplete() }
+        let number = if notifications {
+            if field(row,"subject.type").as_str() != .Some("PullRequest") { continue }
+            let repo = field(row,"repository.full_name").as_str() ?? ""
+            if std.text.ascii_lower_str(repo) != feed.repo.short() { continue }
+            let url = field(row,"subject.url").as_str() ?? ""
+            let parts = url.split("/pulls/")
+            if parts.len() != 2 { continue }
+            std.num.parse_u64(parts[1]) ?? 0
+        } else { field(row,"issue.number").as_u64() ?? 0 }
+        if number == 0 || number > 2147483647 { continue }
+        let stamp = at(row,if notifications { "updated_at" } else { "created_at" }) ?? 0
+        if stamp <= 0 || stamp > now || stamp <= feed.changed.get_cloned(number).unwrap_or(0) { continue }
+        if feed.changed.len() >= 2048 { feed.changed = Map.new() }
+        feed.changed.insert(number,stamp)
+    }
+}
+
+pub fn PullFeed.due(feed: PullFeed, number: u64, now: i64) -> bool {
+    let .Some(last) = feed.checked.get_cloned(number) else { return true }
+    now < last || now-last >= 60000 || feed.changed.get_cloned(number).unwrap_or(0) > last
+}
+
+// Aliases are generated only from validated integers. Neither the repository
+// name nor user input is interpolated into the GraphQL document.
+pub fn PullFeed.refresh(mut feed: PullFeed, numbers: Vec<u64>, now: i64) -> Vec<(u64,ftll.protocol.PullRead)>
+    needs { GitHub, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let repo = feed.repo.parts()
+    if repo[0] != "github.com" || numbers.len() > 32 { fail reject("Invalid GitHub watch batch.") }
+    let due: Vec<u64> = []
+    let selection = ""
+    for n in numbers {
+        if n == 0 || n > 2147483647 { fail reject("Invalid pull request number.") }
+        if !feed.due(n,now) || due.contains(n) { continue }
+        due.push(n)
+    }
+    if due.is_empty() { return [] }
+    due.sort_by { a,b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for n in due { selection.push(" p$n:pullRequest(number:$n){...ThreadFields}") }
+    let fragments = THREAD.split("fragment ThreadFields")
+    let query = r#"query Watch($owner:String!,$repo:String!){viewer{login} repository(owner:$owner,name:$repo){"#
+    query.push("$selection }} fragment ThreadFields${fragments[1]}")
+    let data = graph(query,object([("owner",string(repo[1])),("repo",string(repo[2]))]))?
+    let login = field(data,"viewer.login").as_str()
+    let root = field(data,"repository")
+    let changes: Vec<(u64,ftll.protocol.PullRead)> = []
+    let pending: Vec<(u64,str)> = []
+    for n in due {
+        let pr = root.get("p$n") catch { _ => fail incomplete() }
+        let read: ftll.protocol.PullRead = if pr is .Null { .Missing } else {
+            if number_of(pr)? != n { fail incomplete() }
+            let view_ = bounded(flatten(pr,[],false)?)?
+            if view_.len() > 2097152 { fail incomplete() }
+            .Found { login: login.clone(),view_ }
+        }
+        let hash = ftll.link.sha256(std.bytes.of_str(std.json.encode(read))) catch { _ => fail incomplete() }
+        let fingerprint = std.enc.hex_str(hash)
+        if feed.fingerprints.get_cloned(n) != .Some(fingerprint.clone()) { changes.push((n,read)) }
+        pending.push((n,fingerprint))
+    }
+    if feed.checked.len()+pending.len() > 2048 { feed.checked = Map.new(); feed.fingerprints = Map.new() }
+    for (n,hash) in pending {
+        feed.fingerprints.insert(n,hash.clone())
+        feed.checked.insert(n,now)
+    }
+    changes
+}

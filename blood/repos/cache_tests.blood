@@ -1,0 +1,45 @@
+namespace ftll.repos
+
+priv layer ReadFixture(move path_: str, move now_: i64, move status: u16): AccountHttp {
+    fn scope() -> Vec<u8> { Vec.filled<u8>(32,1) }
+    fn base() -> str { "https://api.github.com" }
+    fn database() -> str { path_.clone() }
+    fn now() -> i64 { now_ }
+    fn budget() -> ftll.protocol.GitHubBudget { ftll.protocol.GitHubBudget {} }
+    fn send(method: str,path: str,body: str,_diff: bool,_etag: Option<str>,_modified: Option<str>) -> Response fails { ftll.construct.Rejected } {
+        assert method == "POST" && path == "/graphql"
+        if status != 200 { return Response { status,body: "" } }
+        if body.contains("query Watch") {
+            assert body.contains("p2:pullRequest(number:2)") && body.contains("fragment ThreadFields on PullRequest")
+            return Response { status,body: r#"{"data":{"repository":{"p2":{"number":2},"p5":null}}}"# }
+        }
+        Response { status,body: r#"{"data":{"repository":{"pullRequest":{"number":2}}}}"# }
+    }
+}
+
+test "offline reads preserve a pull without substituting it for another pull or a fresh action" {
+    provide { std.sys.Host,ftll.store.Sqlite,ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        open_github(tmp.path())?
+        let db = "${tmp.path()}/github.sqlite"
+        let .Some(key) = ftll.protocol.RepoKey.parse("github.com/org/app") else { fail incomplete() }
+        let feed = PullFeed.new(key)
+        provide { ReadFixture(db.clone(),1000,200),CachedGitHub } {
+            assert thread_pull(key,.Number(2),false)? is .Found { .. }
+            assert feed.refresh([5,2,5],1000)?.len() == 2
+            assert feed.refresh([2,5],2000)?.is_empty()
+            feed.observe(r#"[{"issue":{"number":2},"created_at":"1970-01-01T00:00:03Z"}]"#,false,4000)?
+            assert feed.due(2,4000) && !feed.due(5,4000)
+            assert feed.refresh([2,5],4000)?.is_empty()
+        }
+        provide { ReadFixture(db.clone(),30000,503),CachedGitHub } {
+            assert thread_pull(key,.Number(2),false)? is .Found { .. }
+            assert (try thread_pull(key,.Number(5),false)).is_err()
+            assert (try thread_pull(key,.Number(2),true)).is_err()
+        }
+        provide { ReadFixture(db.clone(),40000,403),CachedGitHub } {
+            assert (try thread_pull(key,.Number(2),false)).is_err()
+        }
+    }
+}

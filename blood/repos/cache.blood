@@ -50,33 +50,64 @@ priv fn request_cached(method: str, path: str, body: str, fresh: bool, diff: boo
     let db = ftll.store.connect(AccountHttp.database(),false)?
     defer ftll.store.close(move db)
     let now = AccountHttp.now()
-    let read = method == "GET" && !fresh && !diff
-    let mutate = method != "GET" && (path != "/graphql" || body.contains("mutation"))
+    let query = method == "POST" && path == "/graphql" && is_query(body)
+    let read = (method == "GET" || query) && !fresh && !diff
+    let mutate = method != "GET" && !query
     let bytes = scope.clone()
     for b in std.bytes.of_str("${AccountHttp.base()}$path") { bytes.push(b) }
+    if query {
+        bytes.push(0)
+        for b in std.bytes.of_str(body) { bytes.push(b) }
+    }
     let key = ftll.link.sha256(bytes) catch { _ => fail reject("Cannot identify GitHub request.") }
     let expected = revision(db,scope)?
     let prior: Option<Response> = .None
     if read {
-        let rows = db.query("SELECT etag,modified,body FROM github_cache WHERE scope=?1 AND key=?2 AND at>?3 AND at<=?4 AND length(body)<=16777216",
+        let rows = db.query("SELECT etag,modified,body,at,poll_after FROM github_cache WHERE scope=?1 AND key=?2 AND at>?3 AND at<=?4 AND length(body)<=16777216",
             [.Blob(scope.clone()),.Blob(key.clone()),.Integer(now-3600000),.Integer(now)])?
         if !rows.is_empty() && rows[0][2] is .Blob(data) {
             let saved = Response { status: 200, body: std.text.from_utf8(data) catch { _ => fail ftll.store.Error.Invalid } }
             if rows[0][0] is .Text(e) { saved.etag = .Some(e.clone()) }
             if rows[0][1] is .Text(m) { saved.modified = .Some(m.clone()) }
+            let .Integer(at) = rows[0][3] else { fail ftll.store.Error.Invalid }
+            let .Integer(poll) = rows[0][4] else { fail ftll.store.Error.Invalid }
+            saved.poll_after = poll
+            if now < std.num.max(at+15000,poll) && revision(db,scope)? == expected { return saved.body.clone() }
             prior = .Some(saved)
         }
     }
     let etag: Option<str> = .None
     let modified: Option<str> = .None
-    if prior is .Some(saved) { etag = saved.etag.clone(); modified = saved.modified.clone() }
+    if !query && prior is .Some(saved) { etag = saved.etag.clone(); modified = saved.modified.clone() }
     if mutate { invalidate(db,scope)? }
+    if read && AccountHttp.budget().waiting_until is .Some(until) && until > now {
+        if prior is .Some(saved) && revision(db,scope)? == expected { return saved.body.clone() }
+        fail limited(until)
+    }
     let answer = try AccountHttp.send(method,path,body,diff,etag,modified)
     if mutate { invalidate(db,scope)? }
+    if read && revision(db,scope)? != expected { fail reject("GitHub changed during this read. Refresh it.") }
+    if prior is .Some(saved) {
+        if answer is .Err(why) && (why.code == "unreachable" || why.code == "limited" || why.code == "timeout") { return saved.body.clone() }
+        if answer is .Ok(reply) {
+            if reply.status == 429 || (reply.status >= 500 && reply.status <= 599) { return saved.body.clone() }
+            if !query && reply.status == 304 {
+                let checked = saved.clone()
+                checked.poll_after = reply.poll_after
+                put(db,scope,key,expected,now,checked)?
+                return saved.body.clone()
+            }
+        }
+    }
     let result = answer?
-    if result.status == 304 && prior is .Some(saved) && revision(db,scope)? == expected { return saved.body.clone() }
     if result.status < 200 || result.status >= 300 || result.body.len() > 16777216 { fail reject("GitHub request failed or exceeded the response limit.") }
-    if read { put(db,scope,key,expected,now,result)? }
+    if read {
+        if query {
+            let parsed = std.json.Value.parse(result.body) catch { _ => fail incomplete() }
+            if field(parsed,"errors").len() > 0 || !field(parsed,"data").is_object() { fail incomplete() }
+        }
+        put(db,scope,key,expected,now,result)?
+    }
     result.body.clone()
 }
 
@@ -92,4 +123,11 @@ pub layer CachedGitHub: GitHub needs { ftll.store.Sqlite, ftll.link.OpenSsl, Acc
     fn budget() -> ftll.protocol.GitHubBudget { AccountHttp.budget() }
     fn diff(path: str) -> str fails { ftll.construct.Rejected } { cached("GET",path,"",true,true)? }
     fn request(method: str, path: str, body: str, fresh: bool) -> str fails { ftll.construct.Rejected } { cached(method,path,body,fresh,false)? }
+}
+
+
+priv fn is_query(body: str) -> bool {
+    let .Ok(payload) = try std.json.Value.parse(body) else { return false }
+    let .Some(doc) = field(payload,"query").as_str() else { return false }
+    (doc.starts_with("query ") || doc.starts_with("query(")) && !doc.contains("mutation")
 }
