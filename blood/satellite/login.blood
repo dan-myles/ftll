@@ -1,5 +1,22 @@
 namespace ftll.satellite
 
+// OpenCode retains the provider names across restarts, but the loopback
+// credentials belong to this process. The Construct replaces them in its
+// first account snapshot. Built-in providers need no such rendezvous.
+priv fn restore_logins(db: ftll.store.Db, mut state: Orchestrator, endpoints: Vec<ftll.protocol.credential.Endpoint>)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let providers: Set<str> = Set.new()
+    for endpoint in endpoints { let _ = providers.insert(endpoint.id.clone()) }
+    for row in db.query("SELECT id,json->>'$.login.pin',json->>'$.model' FROM threads",[])? {
+        if row[1] is .Null {
+            let .Text(model) = row[2] else { continue }
+            let end = model.find("/") catch { std.NotFound {} => continue }
+            if !providers.contains(model[0..end]) { continue }
+        }
+        let _ = state.login_threads.insert(ftll.protocol.ThreadId { value: row[0].text()? })
+    }
+}
+
 priv fn login_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, revision: u64, selection: ftll.protocol.credential.Selection)
     -> Preparation needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     let thread = changing(db,id)?

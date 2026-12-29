@@ -1,11 +1,18 @@
 namespace ftll.satellite
 
-priv fn installed_version(program: str) -> Option<str> needs { std.sys.Process } {
+priv fn agent_env() -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for (key,value) in std.sys.Env.vars() { env.push("$key=$value") }
+    move env
+}
+
+priv fn installed_version(program: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     let cmd = std.sys.command(program)
     cmd.args = ["--version"]
+    cmd.env = .Some(agent_env())
     cmd.timeout_ns = 10000000000
     let .Ok(result) = try std.sys.run_bytes(cmd,65536) else { return .None }
-    if result.timed_out || result.truncated { return .None }
+    if result.timed_out || result.truncated || !(result.status is .Code { code: 0 }) { return .None }
     let output = std.text.from_utf8(result.stdout) ?? ""
     for word in std.text.split_whitespace(output) {
         let v = word.clone()
@@ -27,13 +34,14 @@ priv fn resolve_binary(binary: str) -> str needs { std.sys.Fs, std.sys.Env } {
     if !binary.contains("/") {
         for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
             let path = std.path.join(dir,binary)
-            if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind == .File { return move path }
+            let .Ok(real) = try std.sys.Fs.resolve(path) else { continue }
+            if (try std.sys.Fs.stat(real)) is .Ok(info) && info.kind == .File { return move path }
         }
     }
     binary.clone()
 }
 
-pub fn doctor_report(data: str, machine: ftll.protocol.MachineId, binary: Option<str>) -> ftll.protocol.setup.Report
+pub fn doctor_report(data: str, machine: ftll.protocol.MachineId, binary: Option<str>, starting: bool = false) -> ftll.protocol.setup.Report
     needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, ftll.backend.Backend } {
     let pinned = ftll.opencode.OPENCODE_VERSION
     let checks: Vec<ftll.protocol.setup.Check> = []
@@ -69,6 +77,9 @@ pub fn doctor_report(data: str, machine: ftll.protocol.MachineId, binary: Option
                     sentence: "No default model was found. New threads use the free ${ftll.opencode.FALLBACK_MODEL}.",
                     next: .Some("Sign in with opencode auth login.") })
             }
+        } else if starting && !failed {
+            checks.push(ftll.protocol.setup.Check { id: "server", verdict: .Note, sentence: "OpenCode is starting on $name.",
+                next: .Some("Check again in a moment.") })
         } else {
             checks.push(ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode is not answering on $name.",
                 next: .Some(if failed { "It starts once OpenCode is installed." } else { "Start it again." }),

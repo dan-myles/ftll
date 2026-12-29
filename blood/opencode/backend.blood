@@ -3,6 +3,9 @@ namespace ftll.opencode
 pub struct State {
     priv logins: Map<str,ReplayLogin> = Map.new(),
     pub deferred: bool = false,
+    pub accounts_ready: bool = false,
+    priv normal_stream: bool = false,
+    priv restricted_stream: bool = false,
     pub boot_failed: bool = false,
     pub boot_attempt: u64 = 0,
     pub native_ready: bool = false,
@@ -652,8 +655,8 @@ pub fn State.reload(mut state: State, secrets: Map<str,str>) -> u64 {
 }
 
 pub fn State.reloaded(state: State, generation: u64) -> bool {
-    state.generation == generation && state.normal_generation == generation &&
-        (state.restricted.is_none() || state.restricted_generation == generation)
+    state.generation == generation && state.normal_stream && state.normal_generation == generation &&
+        (state.restricted.is_none() || (state.restricted_stream && state.restricted_generation == generation))
 }
 
 pub fn State.configure_reload(state: State, mut config: ServerConfig) -> u64 {

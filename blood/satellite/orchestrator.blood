@@ -4,6 +4,7 @@ pub struct Orchestrator {
     pub config: Option<Config> = .None
     pub limit: Option<u64> = .None
     pub max_mode: Option<ftll.protocol.RuntimeMode> = .None
+    priv login_threads: Set<ftll.protocol.ThreadId> = Set.new()
     priv inflight: Map<ftll.protocol.ThreadId,ftll.protocol.RequestId> = Map.new()
     priv requests: Set<ftll.protocol.RequestId> = Set.new()
     priv interrupted: Map<ftll.protocol.RunId,ftll.protocol.RunId> = Map.new()

@@ -416,6 +416,11 @@ priv fn stream_once(wake: view std.sync.Channel<bool>, shared: view std.sync.Sha
     load_redactions(shared, c)?
     let stream = subscribe(c)?
     defer http.HttpStream.close(move stream)
+    defer {
+        std.sync.Shared.with_mutex(shared) { mut state =>
+            if restricted { state.restricted_stream = false } else { state.normal_stream = false }
+        }
+    }
     let pending = std.sync.Shared.new_mutex(Held {})
     defer std.sync.Shared.release_mutex(move pending)
     let work = std.sync.Channel.new<str>(4096)
@@ -424,6 +429,7 @@ priv fn stream_once(wake: view std.sync.Channel<bool>, shared: view std.sync.Sha
         let one = fork { lookup_worker(wake,shared, c, restricted, pending, work) }
         let two = fork { lookup_worker(wake,shared, c, restricted, pending, work) }
         let result = try read_events(wake,shared, c, restricted, pending, work, mut stream)
+        work.close()
         std.tasks.Task.cancel(move one)
         std.tasks.Task.cancel(move two)
         result?
@@ -455,6 +461,9 @@ priv fn read_events(wake: view std.sync.Channel<bool>, shared: view std.sync.Sha
         if event.is_null() { continue }
         if string(event, "type") == "server.connected" {
             reconcile_all(shared, c, restricted)?
+            std.sync.Shared.with_mutex(shared) { mut state =>
+                if restricted { state.restricted_stream = true } else { state.normal_stream = true }
+            }
             continue
         }
         let sink = producer.share()

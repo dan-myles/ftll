@@ -47,7 +47,7 @@ priv fn plan_command(db: ftll.store.Db, call: MachineCall, config: Option<Config
         call.authorize()?
         let .Some(local) = config else { fail unsupported_feature("This machine cannot check itself") }
         if machine is .Some(target) && target.value != local.machine { fail ftll.protocol.RpcError.bad_request("That machine is not this satellite") }
-        return .Doctor(ftll.protocol.MachineId { value: local.machine.clone() },local.opencode.clone())
+        return .Doctor(ftll.protocol.MachineId { value: local.machine.clone() },local.opencode.clone(),false)
     }
     if call.command is .Machine(.Diagnose { machine }) {
         call.authorize()?

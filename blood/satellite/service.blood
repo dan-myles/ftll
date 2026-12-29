@@ -114,6 +114,10 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
         if queue.try_send(.LookScenes(!run.adopted)) is .Ok(_) { run.scene_scan = std.u64.MAX }
     }
     let applied = job is .Done(.Prepared(_,.Ok(.Machine(result)))) && result.reply is .Account(.Applied { .. })
+    if applied {
+        run.state.login_threads.clear()
+        run.login_due = std.u64.MAX
+    }
     if run.agents && run.account_scan != std.u64.MAX && (applied || (job is .Heartbeat(_) && std.sys.Clock.now() >= run.account_scan)) {
         if queue.try_send(.ReportAccounts) is .Ok(_) { run.account_scan = std.u64.MAX }
     }
@@ -132,6 +136,10 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
     for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
 }
 
+priv fn accounts_revoked(listener: Listener) -> bool {
+    std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }
+}
+
 // Run from the process entry thread. It is the sole database writer. The
 // socket poller and blocking command workers wake it by sending channel jobs.
 pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, listener: Listener, db: ftll.store.Db, move state: Orchestrator)
@@ -144,7 +152,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         if !forget_revoked(equipment,backend.is_some()) { fail ftll.link.LinkError.Closed }
     }
     defer {
-        if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) {
+        if accounts_revoked(listener) {
             let _ = forget_revoked(equipment,backend.is_some())
         }
     }
@@ -170,14 +178,14 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     let shells = Shells {}
     defer { listener.jobs.close(); close_shells(move shells) }
     let available = backend is .Some(agent) && (std.sync.Shared.with_mutex(agent) { mut s => !s.deferred })
-    let run = Scheduler { state: move state, agents: available }
-    if available {
+    let run = Scheduler { state: move state, agents: available, booting: backend.is_some() && !available }
+    if backend.is_some() {
         for row in db.query("SELECT r.thread,r.id FROM runs r JOIN sessions s ON s.thread=r.thread WHERE r.status='running'",[])? {
             run.recovering.insert(ftll.protocol.ThreadId { value: row[0].text()? },ftll.protocol.RunId { value: row[1].text()? })
         }
         // Allow the login sync window, but keep the ordinary durable queue
         // available if the backend cannot complete its initial snapshot.
-        if !run.recovering.is_empty() { run.recovery_due = std.sys.Clock.now()+35000000000 }
+        if available && !run.recovering.is_empty() { run.recovery_due = std.sys.Clock.now()+35000000000 }
     }
     restore_rewinds(mut run,db)?
     if !run.rewinds.is_empty() { run.rewind_due = 0 }
@@ -190,6 +198,13 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     observe_commits(mut run,db,before,std.sys.Clock.now())?
     loop {
         let now = std.sys.Clock.now()
+        if now >= run.login_due {
+            run.state.login_threads.clear()
+            run.login_due = std.u64.MAX
+            let wall = std.sys.Clock.wall().ns/1000000
+            schedule(mut run,db,listener,queue,wall)?
+            drain_one(mut run,db,queue,wall)?
+        }
         if now >= run.recovery_due {
             run.recovering.clear()
             run.recovery_due = std.u64.MAX
@@ -243,7 +258,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
         }
         let wake = std.num.min(std.num.min(ports,run.idle.wake),std.num.min(run.activity.wake,run.busy.wake))
-        wake = std.num.min(wake,run.recovery_due)
+        wake = std.num.min(wake,std.num.min(run.recovery_due,run.login_due))
         wake = std.num.min(wake,run.watches.wake)
         wake = std.num.min(wake,run.pulls.tick)
         wake = std.num.min(wake,run.parking.next)
@@ -267,7 +282,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
                 .Err(.Closed) => fail ftll.link.LinkError.Closed
             }
         }
-        if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) { fail ftll.link.LinkError.Closed }
+        if accounts_revoked(listener) { fail ftll.link.LinkError.Closed }
         if listener.home is .Some(gate) { check_home(gate,run,db) }
         if job is .Upgrade(tag) {
             start_upgrade(mut run,queue,data,tag)

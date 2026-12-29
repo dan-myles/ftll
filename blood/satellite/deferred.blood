@@ -16,8 +16,20 @@ priv fn release_servers(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencod
     let (api,other) = std.sync.Shared.with_mutex(shared) { mut state => (state.normal.clone(),state.restricted.clone()) }
     let .Some(restricted) = other else { return false }
     if (try ftll.opencode.sync_keys(api,restricted)).is_err() { return false }
-    std.sync.Shared.with_mutex(shared) { mut state => state.deferred = false }
-    true
+    std.sync.Shared.with_mutex(shared) { mut state => state.accounts_ready = true }
+    // A successful version check says nothing about the event subscription.
+    // Keep the scheduler closed through the first snapshot of both servers.
+    let until = std.sys.Clock.now()+30000000000
+    while !std.tasks.scope_cancelled() && std.sys.Clock.now() < until {
+        let ready = std.sync.Shared.with_mutex(shared) { mut state =>
+            if !state.reloaded(0) { return false }
+            state.deferred = false
+            true
+        }
+        if ready { return true }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    false
 }
 
 pub struct Repair {
@@ -50,9 +62,11 @@ priv fn repair_error(message: str) -> ftll.protocol.RpcError {
     ftll.protocol.RpcError { code: .Backend, message: message.clone() }
 }
 
-priv fn install_agent() needs { std.sys.Env, std.sys.Process } fails { ftll.protocol.RpcError } {
+priv fn install_agent() needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { ftll.protocol.RpcError } {
     let npm = std.sys.Env.var("FTLL_NPM") ?? "npm"
-    let cmd = std.sys.command(npm)
+    let cmd = std.sys.command(resolve_binary(npm))
+    // A desktop launch may only have found npm and node on the login PATH.
+    cmd.env = .Some(agent_env())
     cmd.args = ["install","--global","--no-fund","--no-audit","@opencode/cli@${ftll.opencode.OPENCODE_VERSION}"]
     cmd.timeout_ns = 300000000000
     let output = std.sys.run_bytes(cmd,65536) catch { _ => fail repair_error("Could not run npm. Install Node.js first.") }
@@ -100,4 +114,20 @@ priv fn repair_agent(worker: Worker, plan: Repair) -> Prepared
 priv fn uncertain_repair() -> str {
     let error = move_conflict("The satellite stopped during agent repair. Check the agent in Setup before trying again.")
     "{\"Err\":${std.json.encode(error)}}"
+}
+
+priv fn waits_for_boot(command: ftll.protocol.Command) -> bool {
+    match command {
+        .Setup(.Doctor) | .Machine(.Diagnose) | .Files | .Repo(.ProjectCreate) => false
+        .Core(.ProjectAdd | .ProjectAttach | .ProjectList | .ProjectIdentity | .ProjectPin |
+            .ProjectArchive | .ProjectTrustSet | .FileSearch) => false
+        _ => true
+    }
+}
+
+priv fn enable_agents(mut run: Scheduler, queue: std.sync.Channel<Work>) needs { std.sys.Clock } {
+    run.agents = true
+    if !run.state.login_threads.is_empty() { run.login_due = std.sys.Clock.now()+30000000000 }
+    if !run.recovering.is_empty() { run.recovery_due = std.sys.Clock.now()+35000000000 }
+    if !run.probing { run.probing = queue.try_send(.ProbeBackend).is_ok() }
 }
