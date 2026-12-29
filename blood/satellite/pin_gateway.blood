@@ -50,9 +50,9 @@ priv fn chat_current(shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, ch
     }
 }
 
-priv fn chat_error(client: ftll.link.Stream, status: u16) needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } {
+priv fn chat_error(client: ftll.link.Stream, status: u16, overflow: bool = false) needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } {
     // Never echo upstream content. It may contain the provider credential.
-    let message = if status == 401 || status == 403 {
+    let message = if overflow { "Prompt is too long for the context window." } else if status == 401 || status == 403 {
         "This thread's login is unavailable. Restore it in Accounts, then retry."
     } else { "The login proxy could not complete this request." }
     let body = "{\"error\":{\"message\":${std.json.encode(message)}}}"
@@ -105,8 +105,9 @@ priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shar
             }
         }
         started = true
-        // Match the Rust relay. OpenCode owns retries and rate-limit backoff.
-        chat_error(client,if head.status >= 400 && head.status < 500 { head.status } else { 502 })
+        // OpenCode owns retries and rate-limit backoff.
+        let overflow = (head.status == 400 || head.status == 413 || head.status == 422) && read_overflow(upstream,head,mut rx)
+        chat_error(client,if head.status >= 400 && head.status < 500 { head.status } else { 502 },overflow)
         return
     }
     let mime = if chat.streaming { "text/event-stream" } else { "application/json" }

@@ -1,0 +1,65 @@
+namespace ftll.satellite
+
+// OpenCode needs a recognizable context error to compact and retry. Never
+// forward the provider's words, even from a structured error object.
+priv fn overflow_message(message: str) -> bool {
+    let text = std.text.lower(message)
+    for phrase in ["prompt is too long", "prompt too long", "maximum context length exceeded",
+        "context length exceeded", "context window exceeded", "exceeds the context window",
+        "exceeds the maximum context length", "exceeds the maximum number of tokens allowed",
+        "input is too long for requested model", "input exceeds the context window"] {
+        if text.contains(phrase) { return true }
+    }
+    text.contains("maximum context length is") && (text.contains("tokens") && text.contains("however"))
+}
+
+priv fn chat_overflow(body: str) -> bool {
+    let .Ok(json) = try std.json.Value.parse(body) else { return overflow_message(body) }
+    let error = json.get_view("error") ?? json
+    if error.as_str() is .Some(message) { return overflow_message(message) }
+    for key in ["code","type"] {
+        if error.get_view(key) is .Some(v) && v.as_str() is .Some(code) &&
+            (code == "context_length_exceeded" || code == "context_window_exceeded") { return true }
+    }
+    error.get_view("message") is .Some(v) && v.as_str() is .Some(message) && overflow_message(message)
+}
+
+// Read a small error, even if the headers and body arrived separately.
+// A malformed or stalled error still receives the generic refusal.
+priv fn read_overflow(upstream: ftll.link.Stream, head: http.ReplyHead, mut rx: std.bytes.Bytes) -> bool
+    needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } {
+    let until = std.sys.Clock.now()+2000000000
+    let decoder = http.ChunkedDecoder.new()
+    let body = std.bytes.Bytes.new()
+    defer body.zeroize()
+    let start = head.body_start
+    let left: u64 = 65536
+    loop {
+        let n = rx.len()-start
+        if n > left { return false }
+        left -= n
+        match head.framing {
+            .Empty => return false
+            .Chunked => {
+                let fed: Option<u64> = try decoder.feed_bounded(rx.view_of()[start..rx.len()],mut body,65536)
+                if fed.is_none() { return false }
+                if decoder.is_done() { break }
+            }
+            .Sized { len } => {
+                if len > 65536 || body.len()+n > len { return false }
+                body.push_bytes(rx.view_of()[start..rx.len()])
+                if body.len() == len { break }
+            }
+            .UntilClose => body.push_bytes(rx.view_of()[start..rx.len()])
+        }
+        if left == 0 || std.sys.Clock.now() >= until { return false }
+        let result = try upstream.read_some(std.num.min(16384,left),until)
+        match result {
+            .Ok(bytes) => { rx.clear(); rx.push_bytes(bytes) }
+            .Err(ftll.link.LinkError.Closed) if head.framing is .UntilClose => break
+            _ => return false
+        }
+        start = 0
+    }
+    chat_overflow(body.to_str() ?? "")
+}
