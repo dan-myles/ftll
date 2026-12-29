@@ -1,9 +1,11 @@
 """Exercise automatic updates in a disposable launchd or systemd user service."""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from http.server import ThreadingHTTPServer
 import argparse
 import itertools
 import json
+import signal
+import sqlite3
 import os
 from pathlib import Path
 import secrets
@@ -128,7 +130,6 @@ def exercise(stack, home, builds, missing=False):
             thread = call("thread.create", project=project, title="Wait for agent", model="local/local",
                           workspace={"mode": "local"})["thread"]["id"]
             wire["wait_for_mirror"](client, stream, 10, "thread", thread)
-            request(client, stream, 11, "turn", kind="subscribe_thread", thread=thread)
             run = call("message.send", thread=thread, text="Return ORCHID", attachments=[], delivery="queue")["run"]
             if not server.started.wait(90):
                 raise RuntimeError("OpenCode did not reach the local endpoint")
@@ -145,18 +146,8 @@ def exercise(stack, home, builds, missing=False):
             wait_for("Updater waiting for active turn", waiting)
             if ready.read_text().strip() != pid:
                 raise RuntimeError("Service restarted during agent turn")
+            print("Update waiting with original PID. Completing the local turn", flush=True)
             server.finish.set()
-            while True:
-                kind, payload = wire["receive"](client, stream)
-                if kind != 5:
-                    raise RuntimeError("Missing turn event")
-                notice = json.loads(payload)
-                item = notice["item"]
-                if notice["subscription"] == "turn" and item.get("event") == "run.finished" and item["run"] == run:
-                    if item["outcome"]["status"] != "completed":
-                        raise RuntimeError("Agent did not complete its turn")
-                    print("Updater waited for OpenCode to finish", flush=True)
-                    break
 
         def restarted():
             try:
@@ -172,6 +163,15 @@ def exercise(stack, home, builds, missing=False):
         if current != machine or version != ("100.0.0" if number == 101 else tag[1:]):
             raise RuntimeError("Wrong machine or version after restart")
         wire["wait_for_mirror"](client, stream, 9, "project", project)
+        if busy:
+            # The old connection can close before its final event is delivered.
+            # Verify the committed run in the recovered satellite instead.
+            uri = (data.parent / "satellite/ftlld.sqlite").as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                row = db.execute("SELECT status FROM runs WHERE id=?", (run,)).fetchone()
+                if row != ("completed",):
+                    raise RuntimeError("Agent did not complete its turn before restart")
+            print("Updater waited for OpenCode to finish", flush=True)
         if number == 101:
             log = (data.parent / "logs" / f"{label}.log").read_text(errors="replace")
             if "Rehearsal stopped before readiness" not in log or call("update.status")["status"]["phase"]["phase"] != "failed":
@@ -186,4 +186,6 @@ if __name__ == "__main__":
     with ExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         build(home, args.missing)
+        signal.signal(signal.SIGALRM, wire["timeout"])
+        signal.alarm(480)
         exercise(stack, home, home, args.missing)
