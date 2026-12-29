@@ -6,14 +6,14 @@ shell routes these to Construct pages `construct`, `swarms` and
 
 | Rust under ftll-ui/src | Blood under blood/ui | Remaining work |
 | --- | --- | --- |
-| chief/mod, shell, view, pause | area_construct, construct_view | Reply undo, full Today metrics and editor formatting. Live switching and pause still need a connected comparison. |
+| chief/mod, shell, view, pause | area_construct, construct_view | Turn restore and timing in the shared footer, full Today metrics and editor formatting. |
 | chief/canvas and children | ftll.canvas.Session and construct_view | Drag placement, additional live bindings and motion differences listed in the canvas port. |
 | chief/brief, scenes | construct_scenes, construct_brief, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
-| captains/mod, directory, view, form, create, repositories | swarms, captain_settings | Machine restrictions, advanced scheduling and worker model selection. Verify promotion and deletion against a disposable connected project. |
+| captains/mod, directory, view, form, create, repositories | swarms, captain_settings | Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
 | captains/swarm and children | swarm_batches, swarm_launch | Result collection options, per-item overrides and inline decisions. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
-| details/mod, keys, scenes | construct_details | Further metadata, links and shortcuts. |
+| details/mod, keys, scenes | construct_details | Fork position, change history and linked task navigation. |
 | visual/mod, chart, scenes | construct_visual and viewport | Diagram fallback, save and connected HTML fixture comparisons. |
 | three_d/mod, view, scenes | construct_stage | Automatic scene reopening and connected orbit verification. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
 
@@ -24,3 +24,9 @@ Desktop snapshots use the normal conversation and composer event paths.
 The scripted client has no live render or machine connection. A rendered
 scene verifies layout only. It cannot establish that the service accepted
 a command or that a live stream is smooth. Keep the Rust references.
+
+
+A disposable Rust commander with a local OpenCode session fixture accepted the
+Blood client’s Construct open, pause and resume commands. The client received
+all four feeds, watched the Construct thread and released all four subscriptions
+on close. This exercise did not run a model or check the output of an agent.

@@ -9,7 +9,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             v.spacer("gap", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close details", .CloseArea(.Panel))
         }
-        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_TITLE)
+        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else if app.construct.details is .Some(current) && current.id == app.thread { current.title.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_TITLE)
         for project in app.construct.swarm.projects {
             if project.id != app.project_id { continue }
             ftll.design.paragraph(mut v, t, "path", project.path, t.ink2)
@@ -28,7 +28,17 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         ftll.design.row(mut v, t, "state", "Status", ftll.design.Row { meta: state })
         ftll.design.row(mut v, t, "project", "Project", ftll.design.Row { meta: app.project.clone() })
         if app.construct.details is .Some(thread) && thread.id == app.thread {
-            if thread.machine is .Some(machine) { ftll.design.row(mut v, t, "machine", "Machine", ftll.design.Row { meta: machine.value.clone() }) }
+            let name = "This machine"
+            if thread.machine is .Some(machine) {
+                name = machine.value.clone()
+                if app.machines.fleet is .Some(fleet) {
+                    for entry in fleet.machines { if entry.machine.id == machine { name = entry.machine.name.clone(); break } }
+                }
+            }
+            ftll.design.row(mut v, t, "machine", "Machine", ftll.design.Row { meta: move name })
+            if thread.created_at > 0 && app.now_ms >= thread.created_at {
+                ftll.design.row(mut v, t, "started", "Started", ftll.design.Row { meta: side_age(app.now_ms, thread.created_at) })
+            }
             ftll.design.row(mut v, t, "agent", "Agent", ftll.design.Row { meta: thread.backend.clone() })
             if thread.variant is .Some(variant) { ftll.design.row(mut v, t, "variant", "Effort", ftll.design.Row { meta: variant.clone() }) }
             if thread.issue is .Some(issue) { ftll.design.row(mut v, t, "issue", "Issue", ftll.design.Row { meta: "#${issue.number}  ${issue.title}" }) }
@@ -48,9 +58,62 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         if app.composer.usage is .Some(usage) {
             let context = "${usage.context_tokens}"
             if usage.context_window is .Some(limit) { context.push(" of $limit") }
+            if app.composer.session_from.is_some() { context.push(" since the session was cleared") }
             ftll.design.row(mut v, t, "usage", "Context", ftll.design.Row { meta: context })
         }
         ftll.design.row(mut v, t, "model", "Model", ftll.design.Row { meta: app.model.clone() })
+        if app.construct.details is .Some(current) && current.id == app.thread { detail_usage(app, mut v) }
         ftll.design.row(mut v, t, "queue", "Queued", ftll.design.Row { meta: "${app.composer.queue.len()}" })
+    }
+}
+
+pub struct ThreadTotals {
+    turns: Set<str> = Set.new()
+    charges: Map<str,ftll.protocol.TokenUsage> = Map.new()
+    input: u64 = 0
+    output: u64 = 0
+    cost: f64 = 0.0
+    latest: u64 = 0
+    todos: Vec<ftll.protocol.Todo> = []
+}
+
+priv fn add_detail(mut totals: ThreadTotals, item: ftll.protocol.TurnItem) {
+    match item.body {
+        .Usage { usage } => {
+            if totals.charges.get_view(item.id.value) is .Some(old) {
+                totals.input -= old.input + old.cache_read
+                totals.output -= old.output + old.reasoning
+                totals.cost -= old.cost
+            }
+            totals.input += usage.input + usage.cache_read
+            totals.output += usage.output + usage.reasoning
+            totals.cost += usage.cost
+            let _ = totals.charges.insert(item.id.value.clone(), usage)
+        }
+        .TodoList { todos } if item.ordinal >= totals.latest => {
+            totals.latest = item.ordinal
+            totals.todos = todos.clone()
+        }
+        _ => ()
+    }
+}
+
+priv fn detail_usage(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let totals = app.construct.totals
+    let turns = if totals.turns.len() == 1 { "1 turn" } else { "${totals.turns.len()} turns" }
+    ftll.design.row(mut v, t, "turns", "Usage", ftll.design.Row { meta: "${totals.input} in · ${totals.output} out · $turns" })
+    if totals.cost > 0.0 {
+        let cents = (totals.cost * 100.0 + 0.5).to_u64()
+        let amount = "${100 + cents % 100}"
+        ftll.design.row(mut v, t, "cost", "Estimated cost", ftll.design.Row { meta: "USD ${cents / 100}.${amount[1..]}" })
+    }
+    if !totals.todos.is_empty() {
+        ftll.design.label(mut v, t, "tasks", "Tasks", ftll.design.TEXT_UI_STRONG, t.ink)
+        for i in 0..totals.todos.len() {
+            let task = totals.todos[i]
+            let status = match task.status { .Pending => "Pending", .InProgress => "In progress", .Completed => "Done", .Cancelled => "Cancelled" }
+            ftll.design.row(mut v, t, "task-$i", task.content, ftll.design.Row { meta: status })
+        }
     }
 }

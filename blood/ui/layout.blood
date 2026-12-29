@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct Wrap {
     extended: bool = false
+    paragraph_gap: f32 = 0.0
     width: f32 = 0.0
     font: ui.Font = ui.Font {}
     stops: Vec<u64> = []
@@ -39,8 +40,8 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     })
 }
 
-priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f: ui.Font) -> bool needs { ui.WindowHost } {
-    let same = line.layout.width == width && line.layout.font == f
+priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f: ui.Font, gap: f32) -> bool needs { ui.WindowHost } {
+    let same = line.layout.width == width && line.layout.font == f && line.layout.paragraph_gap == gap
     if same && !line.layout.extended { return false }
     let w = std.mem.replace(mut line.layout, Wrap {})
     let text = line.text
@@ -94,6 +95,9 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
     let content = (w.starts.len() - 1).to_f32() * f.line_height
     w.height = if line.kind == .Rule { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 }) }
     w.inset = (w.height - content) / 2.0
+    w.paragraph_gap = gap
+    w.inset += gap
+    w.height += gap
     line.layout = move w
     true
 }
@@ -115,7 +119,7 @@ pub fn Transcript.locate(t: Transcript, y: i64) -> (u64, u64, i64) {
     (i, k, top + t.messages[i].heights.top(k))
 }
 
-pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
+pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32, construct: bool = false) -> bool needs { ui.WindowHost } {
     if host == 0 { return false }
     let changed = t.width != width || t.height != height || t.host != host
     t.width = width
@@ -135,7 +139,10 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
         if cursor < 0 || cursor >= t.heights.total() { break }
         let (i, k, y) = t.locate(cursor)
         let f = font(theme, t.messages[i].blocks[k])
-        if shape(mut t.messages[i].blocks[k], theme, host, width, f) {
+        let prose = construct && t.messages[i].blocks[k].kind == .Body
+        if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
+        let gap = if prose && k > 0 && t.messages[i].blocks[k - 1].kind == .Body { ftll.design.SPACE_X3 } else { 0.0 }
+        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap) {
             changed = true
             let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
             t.messages[i].heights.set(k, size)
@@ -159,7 +166,8 @@ priv fn refresh(mut app: App) needs { ui.WindowHost } {
     let host = app.transcript.host
     let width = app.transcript.width
     let height = app.transcript.height
-    let _ = layout(mut app.transcript, app.theme, host, width, height)
+    let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
+    let _ = layout(mut app.transcript, theme, host, width, height, app.construct.active)
 }
 
 pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {

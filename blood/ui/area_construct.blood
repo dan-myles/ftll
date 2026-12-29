@@ -5,6 +5,8 @@ pub struct ConstructArea {
     ground_serial: u64 = 0
     stage: SceneTab = SceneTab {}
     visuals: Visuals = Visuals {}
+    clearing: u64 = 0
+    totals: ThreadTotals = ThreadTotals {}
     details: Option<ftll.protocol.Thread> = .None
     size: ui.Size = ui.Size.new(0.0, 0.0)
     session: ftll.canvas.Session = ftll.canvas.session()
@@ -81,7 +83,10 @@ priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     if !app.thread.value.is_empty() && !app.project_id.value.is_empty() && !app.construct.active {
         entries.push(CommandEntry { id: "thread.promote", title: "Make this thread a swarm", command: .Area(.Construct, 4) })
     }
-    entries.push(CommandEntry { id: "thread.details", title: "Thread details", command: .Area(.Construct, 2) })
+    entries.push(CommandEntry { id: "thread.details", title: "Thread details", command: .Area(.Construct, 2), chord: 'i', shortcut: "⌘I" })
+    if !app.thread.value.is_empty() && app.nav.page.is_none() {
+        entries.push(CommandEntry { id: "thread.newSession", title: "New session in this thread", command: .Area(.Construct, 5) })
+    }
 }
 
 priv fn construct_open(mut app: App) {
@@ -142,7 +147,12 @@ priv fn construct_effect(mut app: App, effect: ftll.canvas.EffectKind, mut cmds:
 priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Command(code) => {
-            if code == 4 { cmds.send(.Navigate(Route { area: .Construct, path: "swarms-promote" })) }
+            if code == 5 {
+                if app.construct.clearing == 0 && !app.thread.value.is_empty() && app.nav.page.is_none() {
+                    app.construct.clearing = area_request(mut app, .Construct, .Core(.ThreadClear { thread: app.thread.clone() }))
+                }
+            }
+            else if code == 4 { cmds.send(.Navigate(Route { area: .Construct, path: "swarms-promote" })) }
             else if code == 3 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "scene" })) }
             else if code == 2 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "details" })) }
             else { cmds.send(.Navigate(Route { area: .Construct, path: if code == 1 { "swarms" } else { "construct" } })) }
@@ -281,7 +291,13 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
 }
 
 priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
-    if event is .Core(.ItemUpserted { item }) { visual_record(mut app, item) }
+    if event is .Core(.ItemUpserted { item }) && item.thread == app.thread {
+        visual_record(mut app, item)
+        add_detail(mut app.construct.totals, item)
+    }
+    if event is .Core(.RunStarted { run }) && run.thread == app.thread {
+        let _ = app.construct.totals.turns.insert(run.id.value.clone())
+    }
     if !app.construct.active && app.construct.queue_feed == 0 { return }
     match event {
         .Core(.RunStarted { run }) if app.construct.session.thread == .Some(run.thread.clone()) => app.construct.session.state.working = .Some("Working")
@@ -350,13 +366,19 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             if snapshot.thread.id == app.thread {
                 app.construct.details = .Some(snapshot.thread.clone())
                 visual_reset(mut app)
-                for item in snapshot.items { visual_record(mut app, item) }
+                app.construct.totals = ThreadTotals {}
+                for run in snapshot.runs { let _ = app.construct.totals.turns.insert(run.id.value.clone()) }
+                for item in snapshot.items {
+                    visual_record(mut app, item)
+                    add_detail(mut app.construct.totals, item)
+                }
             }
             if app.construct.session.thread == .Some(snapshot.thread.id.clone()) {
                 app.construct.session.state.working = if snapshot.thread.status is .Running { .Some("Working") } else { Option<str>.None }
             }
         }
         .Reply(serial, reply) => {
+            if serial == app.construct.clearing { app.construct.clearing = 0; return }
             if serial == app.construct.dismissing { app.construct.dismissing = 0 }
             if serial == app.construct.errand_request {
                 app.construct.errand_request = 0
@@ -378,11 +400,10 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 if app.construct.active && app.construct.tab == 1 && !app.construct.drive.editing && !app.construct.drive.path.is_empty() {
                     drive_update(mut app, .Read(app.construct.drive.path.clone(), .None))
                 }
-                let _ = area_request(mut app, .Construct, .Chief(.Snapshot))
+                if !(reply is .Chief(.Chief { .. })) { let _ = area_request(mut app, .Construct, .Chief(.Snapshot)) }
             }
             if serial == app.construct.opening && !(reply is .Chief(.Chief { .. })) {
-                app.construct.opening = 0
-                let _ = area_request(mut app, .Construct, .Chief(.Snapshot))
+                app.construct.opening = area_request(mut app, .Construct, .Chief(.Snapshot))
             }
             match reply {
                 .Chief(.Chief { value }) => {
@@ -405,6 +426,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Failed(serial, reason) => {
+            if serial == app.construct.clearing { app.construct.clearing = 0; app.problem = reason.clone(); return }
             if serial == app.construct.dismissing { app.construct.dismissing = 0; app.construct.read_through = .None }
             if serial == app.construct.errand_request { app.construct.errand_request = 0 }
             captain_saved(mut app, serial, false)

@@ -10,6 +10,13 @@ pub struct CaptainEdit {
     goal: str
     model: str
     wakes: str = ""
+    machines: Vec<ftll.protocol.MachineId> = []
+    placement_changed: bool = false
+    workers: str = ""
+    turns: str = ""
+    hours: str = ""
+    fallback: str = ""
+    advanced: bool = false
     serial: u64 = 0
     confirm_delete: bool = false
     leaving: bool = false
@@ -23,6 +30,12 @@ pub enum CaptainAction {
     Goal(str)
     Model(str)
     Wakes(str)
+    Machine(ftll.protocol.MachineId)
+    Workers(str)
+    Turns(str)
+    Hours(str)
+    Fallback(str)
+    Advanced
     Save
     Demote
     Delete
@@ -31,7 +44,11 @@ pub enum CaptainAction {
 
 priv fn captain_settings(cap: ftll.protocol.captain.Captain, access: bool) -> CaptainEdit {
     let wakes = if cap.settings.wakes_per_hour is .Some(n) { "$n" } else { "" }
-    CaptainEdit { captain: cap.id.clone(), project: cap.project.clone(), revision: cap.repository_revision, access,
+    let machines: Vec<ftll.protocol.MachineId> = match cap.runs_on { .Any => [], .Machines { machines } => machines.clone() }
+    let workers = if cap.settings.worker_models is .Some(models) { std.text.join(models, ", ") } else { "" }
+    let hours = if cap.settings.rotate_hours is .Some(n) { "$n" } else { "" }
+    let turns = if cap.settings.rotate_turns is .Some(n) { "$n" } else { "" }
+    CaptainEdit { machines, workers, hours, turns, fallback: cap.settings.fallback_model.clone() ?? "", captain: cap.id.clone(), project: cap.project.clone(), revision: cap.repository_revision, access,
         repositories: cap.repositories.clone(), name: cap.name.clone(), goal: cap.settings.goal.clone() ?? "",
         model: cap.settings.model.clone() ?? "", wakes }
 }
@@ -65,6 +82,12 @@ priv fn captain_change(mut app: App, move action: CaptainAction) {
         .Goal(text) => edit.goal = move text
         .Model(text) => edit.model = move text
         .Wakes(text) => edit.wakes = move text
+        .Workers(text) => edit.workers = move text
+        .Hours(text) => edit.hours = move text
+        .Turns(text) => edit.turns = move text
+        .Fallback(text) => edit.fallback = move text
+        .Advanced => edit.advanced = !edit.advanced
+        .Machine(id) => { toggle_host(mut edit.machines, id); edit.placement_changed = true }
         .Delete => edit.confirm_delete = true
         .Confirm(id) => {
             if edit.confirm_delete && captain == id && !edit.access {
@@ -84,17 +107,23 @@ priv fn captain_change(mut app: App, move action: CaptainAction) {
                 let settings = ftll.protocol.hub.project.Settings {}
                 if !edit.goal.trim().is_empty() { settings.goal = .Some(edit.goal.trim()) }
                 if !edit.model.trim().is_empty() { settings.model = .Some(edit.model.trim()) }
-                if !edit.wakes.trim().is_empty() {
-                    let count = std.num.parse_u64(edit.wakes.trim()) ?? 0
-                    if count > std.u32.MAX_U64 || count == 0 { app.construct.error = "Enter a positive whole number for wakes per hour." }
-                    else { settings.wakes_per_hour = .Some(count.to_u32()) }
+                if !edit.fallback.trim().is_empty() { settings.fallback_model = .Some(edit.fallback.trim()) }
+                if !edit.workers.trim().is_empty() {
+                    let models: Vec<str> = []
+                    for name in edit.workers.split(",") { if !name.trim().is_empty() { models.push(name.trim()) } }
+                    settings.worker_models = .Some(move models)
                 }
+                settings.wakes_per_hour = captain_limit(edit.wakes)
+                settings.rotate_hours = captain_limit(edit.hours)
+                settings.rotate_turns = captain_limit(edit.turns)
+                let scope: Option<ftll.protocol.captain.RunsOn> = .None
+                if edit.placement_changed { scope = .Some(captain_scope(edit.machines)) }
                 if (try settings.check()) is .Err(e) { app.construct.error = e.message.clone() }
                 match try ftll.protocol.captain.check_name(edit.name) {
                     .Err(e) => app.construct.error = e.message.clone()
                     .Ok(name) => {
                         if app.construct.error.is_empty() {
-                            edit.serial = area_request(mut app, .Construct, .Captain(.Configure { captain, name: .Some(name), settings }))
+                            edit.serial = area_request(mut app, .Construct, .Captain(.Configure { captain, name: .Some(name), settings, runs_on: scope }))
                         }
                     }
                 }
@@ -143,6 +172,14 @@ priv fn captain_editor(app: App, mut v: ui.View<Msg>, edit: CaptainEdit) {
             ftll.design.field(mut v, t, "model", "Model", edit.model, |move text| .Construct(.Captain(.Model(move text))))
             ftll.design.field(mut v, t, "wakes", "Wakes per hour", edit.wakes, |move text| .Construct(.Captain(.Wakes(move text))))
             ftll.design.paragraph(mut v, t, "hint", "Empty settings keep their current values.", t.ink2)
+            ftll.design.button(mut v, t, "advanced", if edit.advanced { "Hide advanced settings" } else { "Advanced settings" }, .Construct(.Captain(.Advanced)))
+            if edit.advanced {
+                ftll.design.field(mut v, t, "fallback", "Fallback model", edit.fallback, |move text| .Construct(.Captain(.Fallback(move text))))
+                ftll.design.field(mut v, t, "workers", "Worker models, separated by commas", edit.workers, |move text| .Construct(.Captain(.Workers(move text))))
+                ftll.design.field(mut v, t, "hours", "Hours per session", edit.hours, |move text| .Construct(.Captain(.Hours(move text))))
+                ftll.design.field(mut v, t, "turns", "Turns per session", edit.turns, |move text| .Construct(.Captain(.Turns(move text))))
+                captain_hosts(app, mut v, edit.project, edit.machines, true)
+            }
         }
         v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
             if !edit.confirm_delete { ftll.design.button(mut v, t, "save", "Save", .Construct(.Captain(.Save)), ftll.design.Button { tone: .Primary }) }
@@ -153,5 +190,38 @@ priv fn captain_editor(app: App, mut v: ui.View<Msg>, edit: CaptainEdit) {
             ftll.design.button(mut v, t, "demote", "Make it a thread", .Construct(.Captain(.Demote)))
             ftll.design.button(mut v, t, "remove", "Delete swarm…", .Construct(.Captain(.Delete)))
         }
+    }
+}
+
+priv fn captain_limit(raw: str) -> Option<u32> {
+    if raw.trim().is_empty() { return .None }
+    let value = std.num.parse_u64(raw.trim()) ?? 0
+    .Some(if value > std.u32.MAX_U64 { 0 } else { value.to_u32() })
+}
+
+priv fn captain_scope(ids: Vec<ftll.protocol.MachineId>) -> ftll.protocol.captain.RunsOn {
+    if ids.is_empty() { .Any } else { .Machines { machines: ids.clone() } }
+}
+
+priv fn toggle_host(mut ids: Vec<ftll.protocol.MachineId>, id: ftll.protocol.MachineId) {
+    for i in 0..ids.len() {
+        if ids[i] == id { let _ = ids.swap_remove(i) catch { std.NotFound {} => return }; return }
+    }
+    ids.push(id.clone())
+}
+
+priv fn captain_hosts(app: App, mut v: ui.View<Msg>, project: ftll.protocol.ProjectId, selected: Vec<ftll.protocol.MachineId>, editing: bool) {
+    let hosts = selected.clone()
+    for p in app.construct.swarm.projects {
+        if p.id != project { continue }
+        for copy in p.checkouts { if !hosts.contains(copy.machine) { hosts.push(copy.machine.clone()) } }
+    }
+    if hosts.is_empty() { return }
+    let t = app.theme
+    ftll.design.label(mut v, t, "hosts", "Run on", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.paragraph(mut v, t, "scope", if selected.is_empty() { "Any eligible machine can run this swarm." } else { "Only the selected machines can run this swarm." }, t.ink2)
+    for id in hosts {
+        let action: Msg = if editing { .Construct(.Captain(.Machine(id.clone()))) } else { .Construct(.Swarm(.Machine(id.clone()))) }
+        side_toggle(mut v, t, "host-${id.value}", id.value, selected.contains(id), move action)
     }
 }

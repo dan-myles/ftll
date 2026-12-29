@@ -83,7 +83,8 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         app.construct.hubs.hubs[0].session_started_at = app.now_ms
         app.construct.hubs.hubs[0].workers[1].status = .Running
         app.construct.hubs.captains[0].created_at = app.now_ms
-        app.construct.hubs.hubs.push(ftll.protocol.hub.project.Hub { project: ftll.protocol.ProjectId { value: "Triage tool failures" },
+        app.construct.swarm.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "triage" }, name: "Triage tool failures", path: "triage", created_at: 0 })
+        app.construct.hubs.hubs.push(ftll.protocol.hub.project.Hub { project: ftll.protocol.ProjectId { value: "triage" },
             enabled: true, paused: true, state: .Idle, turns: 1, session_started_at: app.now_ms - 10800000,
             settings: ftll.protocol.hub.project.Settings { goal: .Some("Group repeated errors and suggest fixes") } })
         app.construct.hubs.captains.push(ftll.protocol.captain.Captain { id: ftll.protocol.captain.CaptainId { value: "snaps" },
@@ -92,6 +93,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             settings: ftll.protocol.hub.project.Settings { goal: .Some("Refresh the desktop snapshots after the font change.") } })
     }
     app.hub.snapshot = app.construct.hubs.clone()
+    side_hubs(mut app.side, app.hub.snapshot)
     app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
     if named && name != "named-swarms" {
         app.construct.swarm.selected = "parity"
@@ -99,6 +101,12 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             title: "Which shortcut should open the palette?", thread: .Some(app.construct.hubs.captains[0].crew[1].thread.clone()), in_thread: .Some(true) })
         item(mut app, .UserMessage { text: "Work down the core rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
         item(mut app, .AssistantMessage { text: "Three agents are out on studio. Each has CREW.md, so each runs the parity checker before it reports. I’ll review each as it lands.", streaming: false })
+        if name == "named-swarm-advanced" {
+            app.construct.swarm.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: "studio" }, path: "ftll" })
+            let editor = captain_settings(app.construct.hubs.captains[0], false)
+            editor.advanced = true
+            app.construct.swarm.editor = .Some(move editor)
+        }
         if name == "named-swarm-settings" || name == "named-swarm-repositories" {
             app.construct.swarm.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "docs" }, name: "Documentation", path: "docs", created_at: 0 })
             app.construct.swarm.editor = .Some(captain_settings(app.construct.hubs.captains[0], name == "named-swarm-repositories"))
@@ -116,8 +124,11 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
                 max_parallel: 4, retry: ftll.protocol.swarm.Retry { attempts: 2 }, collect: .Report, items, created_at: 0 })
         }
         if name == "named-swarm-launch" {
+            app.construct.swarm.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: "studio" }, path: "ftll" })
+            app.construct.hubs.captains[0].repositories.push(ftll.protocol.ProjectId { value: "docs" })
+            app.construct.swarm.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "docs" }, name: "Documentation", path: "docs", created_at: 0 })
             app.construct.swarm.launch = .Some(BatchForm { owner: .Named { captain: ftll.protocol.captain.CaptainId { value: "parity" } },
-                project: app.project_id.clone(), title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
+                project: app.project_id.clone(), repositories: [app.project_id.clone()], title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
         }
         if name == "named-swarm-edit" {
             app.construct.swarm.tab = 2

@@ -3,6 +3,8 @@ namespace ftll.ui
 pub struct BatchForm {
     owner: ftll.protocol.swarm.Owner
     project: ftll.protocol.ProjectId
+    repositories: Vec<ftll.protocol.ProjectId> = []
+    machine: Option<ftll.protocol.MachineId> = .None
     title: str = ""
     brief: str = ""
     items: str = ""
@@ -16,6 +18,8 @@ pub struct BatchForm {
 
 pub enum LaunchMsg {
     Open(ftll.protocol.ProjectId, ftll.protocol.swarm.Owner)
+    Repo(ftll.protocol.ProjectId)
+    Machine(Option<ftll.protocol.MachineId>)
     Title(str)
     Brief(str)
     Items(str)
@@ -43,13 +47,21 @@ priv fn batch_items(text: str) -> Vec<ftll.protocol.swarm.ItemSpec> {
 
 priv fn launch_update(mut app: App, move msg: LaunchMsg) {
     if msg is .Open(project, owner) {
-        app.construct.swarm.launch = .Some(BatchForm { project: project.clone(), owner: owner.clone() })
+        app.construct.swarm.launch = .Some(BatchForm { project: project.clone(), repositories: [project.clone()], owner: owner.clone() })
         return
     }
     let .Some(form) = std.mem.replace(mut app.construct.swarm.launch, .None) else { return }
     if form.serial == 0 {
         match move msg {
             .Open | .Cancel => return
+            .Machine(id) => form.machine = move id
+            .Repo(id) => {
+                let next: Vec<ftll.protocol.ProjectId> = []
+                for project in form.repositories { if project != id { next.push(project.clone()) } }
+                if next.len() == form.repositories.len() { next.push(move id) }
+                form.repositories = move next
+                form.machine = .None
+            }
             .Title(value) => form.title = move value
             .Brief(value) => form.brief = move value
             .Items(value) => form.items = move value
@@ -59,9 +71,22 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
             .Submit => {
                 let parallel: [u32; 5] = [1, 2, 4, 6, 8]
                 form.batch = "batch-${std.perf.now_ns()}"
+                let tasks = batch_tasks(app, form) catch {
+                    ftll.protocol.swarm.Invalid { message } => {
+                        form.problem = move message
+                        app.construct.swarm.launch = .Some(move form)
+                        return
+                    }
+                }
+                let title = form.title.trim()
+                if title.is_empty() {
+                    let brief = form.brief.trim()
+                    title = brief[0..brief.floor_char_boundary(std.num.min(brief.len(), ftll.protocol.swarm.MAX_TITLE))].clone()
+                }
                 let value = ftll.protocol.swarm.Launch {
                     batch: ftll.protocol.swarm.BatchId { value: form.batch.clone() }, owner: form.owner.clone(), project: form.project.clone(),
-                    title: form.title.trim(), brief: form.brief.trim(), items: batch_items(form.items),
+                    title, brief: form.brief.trim(), items: move tasks, worktree: .Some(true),
+                    placement: if form.machine is .Some(machine) { .Machines { machines: [machine.clone()] } } else { .Any },
                     max_parallel: parallel[form.parallel], retry: ftll.protocol.swarm.Retry { attempts: form.tries.to_u32() + 1 },
                     collect: if form.collect == 0 { .None } else if form.collect == 1 { .Report } else { .Review }
                 }
@@ -97,8 +122,25 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
         ftll.design.label(mut v, t, "title", "Start a batch", ftll.design.TEXT_TITLE, t.ink)
         ftll.design.field(mut v, t, "name", "Batch title", form.title, |move text| .Construct(.Launch(.Title(move text))))
         ftll.design.field(mut v, t, "brief", "What should each agent do?", form.brief, |move text| .Construct(.Launch(.Brief(move text))))
-        ftll.design.paragraph(mut v, t, "help", "Use {key} and {input} in the brief. Separate items with commas.", t.ink2)
+        ftll.design.paragraph(mut v, t, "help", "Use {key} and {input} in the brief. Separate items with commas or leave the list empty to run once per repository.", t.ink2)
         ftll.design.field(mut v, t, "items", "Item name: input, next item: input", form.items, |move text| .Construct(.Launch(.Items(move text))))
+        let attached = batch_repositories(app, form)
+        if attached.len() > 1 {
+            ftll.design.label(mut v, t, "repos", "Repositories", ftll.design.TEXT_UI_STRONG, t.ink)
+            for id in attached {
+                side_toggle(mut v, t, "repo-${id.value}", repo_label(app, id), form.repositories.contains(id), .Construct(.Launch(.Repo(id.clone()))))
+            }
+        }
+        let machines = batch_machines(app, form)
+        if !machines.is_empty() {
+            ftll.design.label(mut v, t, "machine", "Run on", ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.row(mut v, t, "any", "Any eligible machine", ftll.design.Row { selected: form.machine.is_none() })
+            v.on_click(.Construct(.Launch(.Machine(.None))))
+            for id in machines {
+                ftll.design.row(mut v, t, "host-${id.value}", id.value, ftll.design.Row { selected: form.machine == .Some(id.clone()) })
+                v.on_click(.Construct(.Launch(.Machine(.Some(id.clone())))))
+            }
+        }
         ftll.design.label(mut v, t, "parallel", "Agents at once", ftll.design.TEXT_UI_STRONG, t.ink)
         ftll.design.segmented(mut v, t, "workers", ["1", "2", "4", "6", "8"], form.parallel, 280.0, |i| .Construct(.Launch(.Parallel(i))))
         ftll.design.label(mut v, t, "tries", "Attempts per item", ftll.design.TEXT_UI_STRONG, t.ink)
@@ -113,4 +155,74 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             }
         } else { ftll.design.label(mut v, t, "busy", "Starting batch…", ftll.design.TEXT_UI, t.ink2) }
     }
+}
+
+// Batch routing can only narrow the access granted by the captain editor.
+priv fn batch_repositories(app: App, form: BatchForm) -> Vec<ftll.protocol.ProjectId> {
+    let repos: Vec<ftll.protocol.ProjectId> = [form.project.clone()]
+    if form.owner is .Named { captain } {
+        for cap in app.construct.hubs.captains {
+            if cap.id != captain || cap.project != form.project { continue }
+            for id in cap.repositories { if !repos.contains(id) { repos.push(id.clone()) } }
+            return move repos
+        }
+        return []
+    }
+    move repos
+}
+
+priv fn repo_label(app: App, id: ftll.protocol.ProjectId) -> str {
+    for p in app.construct.swarm.projects { if p.id == id { return p.name.clone() } }
+    id.value.clone()
+}
+
+priv fn batch_machines(app: App, form: BatchForm) -> Vec<ftll.protocol.MachineId> {
+    let available: Vec<ftll.protocol.MachineId> = []
+    if form.repositories.is_empty() { return available }
+    for project in app.construct.swarm.projects {
+        if project.id != form.repositories[0] { continue }
+        for copy in project.checkouts {
+            let matches = true
+            if form.owner is .Named { captain } {
+                for cap in app.construct.hubs.captains {
+                    if cap.id == captain && cap.runs_on is .Machines { machines } && !machines.contains(copy.machine) { matches = false }
+                }
+            }
+            for id in form.repositories {
+                let found = false
+                for p in app.construct.swarm.projects {
+                    if p.id == id {
+                        for c in p.checkouts { if c.machine == copy.machine { found = true } }
+                    }
+                }
+                if !found { matches = false; break }
+            }
+            if matches && !available.contains(copy.machine) { available.push(copy.machine.clone()) }
+        }
+    }
+    move available
+}
+
+priv fn batch_tasks(app: App, form: BatchForm) -> Vec<ftll.protocol.swarm.ItemSpec> fails { ftll.protocol.swarm.Invalid } {
+    let allowed = batch_repositories(app, form)
+    let input = batch_items(form.items)
+    if form.repositories.is_empty() { fail ftll.protocol.swarm.Invalid { message: "Choose a repository." } }
+    if form.repositories.len() > ftll.protocol.swarm.MAX_ITEMS / std.num.max(1, input.len()) {
+        fail ftll.protocol.swarm.Invalid { message: "This batch has too many tasks." }
+    }
+    if form.machine is .Some(machine) && !batch_machines(app, form).contains(machine) {
+        fail ftll.protocol.swarm.Invalid { message: "Choose a machine with all selected repositories." }
+    }
+    let tasks: Vec<ftll.protocol.swarm.ItemSpec> = []
+    for id in form.repositories {
+        if !allowed.contains(id) { fail ftll.protocol.swarm.Invalid { message: "Choose a repository attached to this swarm." } }
+        let label = repo_label(app, id)
+        for other in form.repositories { if id != other && repo_label(app, other) == label { label = id.value.clone(); break } }
+        if input.is_empty() { tasks.push(ftll.protocol.swarm.ItemSpec { key: label.clone(), project: .Some(id.clone()) }) }
+        for item in input {
+            let key = if form.repositories.len() > 1 { "$label · ${item.key}" } else { item.key.clone() }
+            tasks.push(ftll.protocol.swarm.ItemSpec { key, project: .Some(id.clone()), input: item.input.clone() })
+        }
+    }
+    move tasks
 }

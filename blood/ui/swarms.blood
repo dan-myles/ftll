@@ -15,6 +15,7 @@ pub struct SwarmPage {
     creating: bool = false
     promote: Option<ftll.protocol.ThreadId> = .None
     model: str = ""
+    machines: Vec<ftll.protocol.MachineId> = []
     destination: str = ""
     name: str = ""
     goal: str = ""
@@ -35,6 +36,7 @@ pub enum SwarmMsg {
     Name(str)
     Goal(str)
     Model(str)
+    Machine(ftll.protocol.MachineId)
     Project(str)
     Save
     Wake(ftll.protocol.captain.CaptainId)
@@ -91,10 +93,15 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             app.construct.swarm.name = ""
             app.construct.swarm.goal = ""
             app.construct.swarm.model = ""
+            app.construct.swarm.machines.clear()
             app.construct.swarm.creating = true
             app.construct.swarm.project = app.project_id.value.clone()
         }
-        .Project(id) => app.construct.swarm.project = move id
+        .Project(id) => {
+            if app.construct.swarm.project != id { app.construct.swarm.machines.clear() }
+            app.construct.swarm.project = move id
+        }
+        .Machine(id) => toggle_host(mut app.construct.swarm.machines, id)
         .Model(model) => app.construct.swarm.model = move model
         .Name(name) => app.construct.swarm.name = move name
         .Goal(goal) => app.construct.swarm.goal = move goal
@@ -114,9 +121,11 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             if (try settings.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
             let captain = ftll.protocol.captain.CaptainId { value: "swarm-${std.perf.now_ns()}" }
             app.construct.swarm.destination = captain.value.clone()
+            let runs_on = captain_scope(app.construct.swarm.machines)
+            if (try runs_on.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
             let command: ftll.protocol.captain.Command = if app.construct.swarm.promote is .Some(thread) {
-                .Promote { captain, thread: thread.clone(), name, settings }
-            } else { .Create { captain, project, name, settings } }
+                .Promote { captain, thread: thread.clone(), name, settings, runs_on }
+            } else { .Create { captain, project, name, settings, runs_on } }
             app.construct.swarm.creating_id = area_request(mut app, .Construct, .Captain(move command))
         }
         .Wake(captain) => { let _ = area_request(mut app, .Construct, .Captain(.Wake { captain })) }
@@ -322,6 +331,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.row(mut v, t, p.id.value, p.name, ftll.design.Row { selected: p.id.value == page.project })
                 v.on_click(.Construct(.Swarm(.Project(p.id.value.clone()))))
             }
+            captain_hosts(app, mut v, ftll.protocol.ProjectId { value: page.project.clone() }, page.machines, false)
             ftll.design.button(mut v, t, "save", if promoting { "Make a swarm" } else { "Create swarm" }, .Construct(.Swarm(.Save)), ftll.design.Button { tone: .Primary })
         }
         return
