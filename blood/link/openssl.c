@@ -3,6 +3,7 @@
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
 #include <limits.h>
+#include <string.h>
 
 static int identity(SSL_CTX *ctx, const unsigned char *cert, size_t clen,
                     const unsigned char *key, size_t klen) {
@@ -110,4 +111,61 @@ int ftll_ssl_read(SSL *s, unsigned char *p, size_t len) {
 int ftll_ssl_write(SSL *s, const unsigned char *p, size_t len) {
     ERR_clear_error();
     return result(s, SSL_write(s, p, len > INT_MAX ? INT_MAX : (int)len));
+}
+
+SSL *ftll_ssl_relay(int fd, const unsigned char *name, size_t len, int pinned) {
+    if (!len || len > 253 || memchr(name, 0, len)) return NULL;
+    char host[254];
+    memcpy(host, name, len);
+    host[len] = 0;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) return NULL;
+    SSL *s = NULL;
+    if (!SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION)) goto done;
+    if (!pinned) {
+        if (!SSL_CTX_set_default_verify_paths(ctx)) goto done;
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    }
+    s = SSL_new(ctx);
+    if (s && (!SSL_set_fd(s, fd) || !SSL_set_tlsext_host_name(s, host) ||
+              (!pinned && !SSL_set1_dnsname(s, host)))) {
+        SSL_free(s);
+        s = NULL;
+    }
+    if (s) SSL_set_connect_state(s);
+done:
+    SSL_CTX_free(ctx);
+    return s;
+}
+
+int ftll_ssl_relay_pin(SSL *s, const unsigned char *expected, size_t len) {
+    X509 *x = SSL_get0_peer_certificate(s);
+    EVP_PKEY *peer = x ? X509_get0_pubkey(x) : NULL;
+    unsigned char actual[32];
+    size_t n = sizeof(actual);
+    return len == n && peer && EVP_PKEY_is_a(peer, "ED25519") &&
+           EVP_PKEY_get_raw_public_key(peer, actual, &n) && n == len &&
+           CRYPTO_memcmp(actual, expected, len) == 0;
+}
+
+int ftll_ssl_relay_auth(SSL *s, const unsigned char *seed, size_t len,
+                        unsigned char *out, size_t cap) {
+    if (len != 32 || cap != 113) return 0;
+    static const char label[] = "iroh-relay handshake v1";
+    unsigned char material[32];
+    EVP_PKEY *p = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, len);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    size_t n = 32, sig = 64;
+    int ok = p && ctx && EVP_PKEY_get_raw_public_key(p, out, &n) && n == 32 &&
+        SSL_export_keying_material(s, material, sizeof(material), label, sizeof(label)-1, out, n, 1) &&
+        EVP_DigestSignInit(ctx, NULL, NULL, NULL, p) == 1 &&
+        EVP_DigestSign(ctx, out + 33, &sig, material, 16) == 1 && sig == 64;
+    if (ok) {
+        out[32] = 64;
+        memcpy(out+97, material+16, 16);
+    }
+    OPENSSL_cleanse(material, sizeof(material));
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(p);
+    return ok;
 }

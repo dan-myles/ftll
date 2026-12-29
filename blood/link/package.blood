@@ -2,7 +2,7 @@ Package {
     name: "ftll.link"
     deps: [Dep { name: "ftll.protocol" }, Dep { name: "ftll.retry" }]
     ffi: Ffi {
-        symbols: ["ftll_ssl_*", "SHA256", "EVP_MD_CTX_new", "EVP_MD_CTX_free", "EVP_sha256", "EVP_DigestInit", "EVP_DigestUpdate", "EVP_DigestFinal_ex"]
+        symbols: ["ftll_ssl_*", "SHA1", "SHA256", "EVP_MD_CTX_new", "EVP_MD_CTX_free", "EVP_sha256", "EVP_DigestInit", "EVP_DigestUpdate", "EVP_DigestFinal_ex"]
         common: Link { c_sources: ["openssl.c", "quic.c"], libs: ["ssl", "crypto"] }
         macos: Link {
             c_flags: ["-I/opt/homebrew/include", "-I/usr/local/include"]

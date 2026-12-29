@@ -10,6 +10,8 @@ pub fn MachineKey.load_or_create(path: str) -> MachineKey needs { std.sys.Fs, st
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind: .NotFound, .. } => {
             let key = MachineKey.generate()?
+            let parent = std.path.parent(path) ?? ""
+            if !parent.is_empty() { std.sys.Fs.make_dir_all(parent.clone())? }
             write_private(path, std.bytes.of_str(base32(key.seed)))?
             return move key
         },

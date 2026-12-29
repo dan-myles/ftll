@@ -119,3 +119,31 @@ pub fn Joined.save(record: Joined, dir: str) needs { std.sys.Fs } fails { std.sy
 pub fn Joined.account(record: Joined) -> str {
     account(record.endpoint.clone() ?? record.fingerprint.clone(), record.role, record.name)
 }
+
+pub fn relay_token(code: str) -> str needs { OpenSsl } fails { LinkError } {
+    base32(secret_hash(code)?)
+}
+
+pub fn local_token_near(dir: str) -> Vec<str> {
+    let paths: Vec<str> = [std.path.join(dir, "commander/local.token")]
+    let root: Option<str> = try std.path.parent(dir)
+    if root is .Some(parent) {
+        paths.push(std.path.join(parent.clone(), "commander/local.token"))
+    }
+    paths
+}
+
+pub fn Joined.key_account(record: Joined) -> str { "${record.account()}.iroh" }
+
+pub fn Joined.pin(record: Joined) -> Option<Vec<u8>> { fingerprint(record.fingerprint) }
+
+pub fn Joined.iroh(record: Joined) -> Option<IrohTarget> fails { BadLink } {
+    let .Some(id) = record.endpoint else { return .None }
+    let target = IrohTarget.parse(id, "")?
+    target.relay = RelayHint.parse(record.relay.clone() ?? "off")?
+    for addr in record.addrs {
+        let parsed: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(addr)
+        if parsed is .Some(value) { target.addrs.push(value.text()) }
+    }
+    .Some(move target)
+}

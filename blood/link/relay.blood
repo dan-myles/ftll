@@ -1,0 +1,219 @@
+namespace ftll.link
+
+pub linear struct Relay {
+    priv stream: Stream,
+}
+
+pub fn n0_relays() -> Vec<str> {
+    ["https://use1-1.relay.n0.iroh.link", "https://usw1-1.relay.n0.iroh.link",
+     "https://euc1-1.relay.n0.iroh.link", "https://aps1-1.relay.n0.iroh.link"]
+}
+
+priv fn websocket_accept(nonce: str) -> str needs { OpenSsl } fails { LinkError } {
+    let text = "${nonce}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    let sha = Vec.filled<u8>(20, 0)
+    if OpenSsl.sha1(std.bytes.of_str(text), mut sha.items.slice_mut(0,20)).is_none() { fail .Tls }
+    std.enc.base64_str(sha, .Standard)
+}
+
+priv fn validate_upgrade(stream: Stream, nonce: str, until: u64) needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    let bytes = std.bytes.Bytes.new()
+    let accept = websocket_accept(nonce)?
+    let status = false
+    let upgraded = false
+    let websocket = false
+    let protocol = false
+    let matched = false
+    for _ in 0..16384 {
+        let byte = stream.read_exact(1, until)?[0]
+        if byte != 10 { bytes.push_byte(byte); continue }
+        let line = bytes.to_str() catch { std.Malformed { .. } => fail .InvalidHandshake }
+        bytes.clear()
+        if !status {
+            if !line.starts_with("HTTP/1.1 101 ") { fail .InvalidHandshake }
+            status = true
+            continue
+        }
+        if line == "\r" {
+            if upgraded && websocket && matched && protocol { return }
+            fail .InvalidHandshake
+        }
+        let at = line.find(":") catch { NotFound { .. } => fail .InvalidHandshake }
+        let value = line[at+1..line.len()].trim()
+        match std.text.ascii_lower_str(line[0..at].clone()) {
+            "connection" => upgraded = std.text.ascii_lower_str(value) == "upgrade",
+            "upgrade" => websocket = std.text.ascii_lower_str(value) == "websocket",
+            "sec-websocket-protocol" => protocol = value == "iroh-relay-v3",
+            "sec-websocket-accept" => matched = value == accept,
+            "sec-websocket-extensions" => fail .InvalidHandshake,
+            _ => (),
+        }
+    }
+    fail .InvalidHandshake
+}
+
+pub fn Relay.open(fd: view std.os.Fd, key: MachineKey, hint: RelayHint, owner: str, token: Option<str>) -> Relay from { fd }
+    needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
+    let url = match hint {
+        .Commander(url) | .Public(url) => std.url.parse(url) catch { std.Malformed { .. } => fail .InvalidHandshake },
+        _ => fail .Protocol("select a relay URL before connecting"),
+    }
+    if url.scheme != "https" || !url.userinfo.is_empty() || url.fragment.is_some() || url.query.is_some() { fail .InvalidHandshake }
+    for value in [url.host.clone(), url.path.clone()] {
+        for i in 0..value.len() {
+            if value.byte(i) <= 32 || value.byte(i) == 127 { fail .InvalidHandshake }
+        }
+    }
+    let pinned = hint is .Commander(_)
+    if !pinned && token.is_some() { fail .InvalidHandshake }
+    let until = std.sys.Clock.now() + HANDSHAKE_NS
+    std.os.set_nonblocking(fd)?
+    let raw = fd.borrow().raw_fd()
+    let .Some(p) = OpenSsl.relay(raw, std.bytes.of_str(url.host), if pinned { 1 } else { 0 }) else { fail .Tls }
+    let stream = Stream { input: raw, output: raw, ssl: .Some(p) }
+    errdefer stream.close()
+    loop {
+        let rc = OpenSsl.step(p)
+        if rc == 1 { break }
+        tls_wait(raw, rc, until)?
+    }
+    if pinned {
+        let expected = std.enc.hex_decode_vec(owner) catch { std.Malformed { .. } => fail .PinMismatch }
+        if OpenSsl.relay_pin(p, expected) != 1 { fail .PinMismatch }
+    }
+    let auth = Vec.filled<u8>(113, 0)
+    if OpenSsl.relay_auth(p, key.seed, mut auth.items.slice_mut(0,113)) != 1 { fail .Tls }
+    let header = std.enc.base64_str(auth, .UrlNoPad)
+    let nonce = std.enc.base64_str(std.sys.Random.bytes(16)?, .Standard)
+    let authority = if url.port is .Some(port) { "${url.host}:$port" } else { url.host.clone() }
+    let path = strip_slashes(url.path)
+    let request = "GET $path/relay HTTP/1.1\r\nHost: $authority\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+    request.push("Sec-WebSocket-Key: $nonce\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: iroh-relay-v3\r\n")
+    request.push("x-iroh-relay-client-auth-v1: $header\r\n")
+    if token is .Some(secret) {
+        if !is_token(secret) { fail .InvalidHandshake }
+        request.push("Authorization: Bearer $secret\r\n")
+    }
+    request.push("\r\n")
+    stream.write(std.bytes.of_str(request), until)?
+    validate_upgrade(stream, nonce, until)?
+    let response = read_message(stream, until)?
+    if response != [2] { fail .InvalidHandshake }
+    Relay { stream }
+}
+
+pub fn Relay.close(move r: Relay) needs { OpenSsl } {
+    match r { Relay { stream } => stream.close() }
+}
+
+priv fn send_message(stream: Stream, opcode: u8, data: [u8], until: u64) needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
+    let frame = std.bytes.Bytes.new()
+    frame.push_byte(128 | opcode)
+    if data.len < 126 { frame.push_byte(128 | data.len.to_u8()) }
+    else if data.len <= 65535 { frame.push_byte(254); frame.push_u16_be(data.len.to_u16()) }
+    else { frame.push_byte(255); frame.push_u64_be(data.len) }
+    let mask = std.sys.Random.bytes(4)?
+    frame.push_bytes(mask)
+    for i in 0..data.len { frame.push_byte(data[i] ^ mask[i % 4]) }
+    stream.write(frame, until)?
+}
+
+priv fn read_message(stream: Stream, until: u64) -> Vec<u8> needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
+    loop {
+        let header = stream.read_exact(2, until)?
+        if header[1] >= 128 { fail .Protocol("masked relay response") }
+        let n = match header[1] {
+            126 => std.bytes.load_u16_be(stream.read_exact(2, until)?, 0).to_u64(),
+            127 => std.bytes.load_u64_be(stream.read_exact(8, until)?, 0),
+            v => v.to_u64(),
+        }
+        if n > 1048576 || (header[0] >= 136 && n > 125) { fail .Protocol("relay message too large") }
+        let body = stream.read_exact(n, until)?
+        match header[0] {
+            130 => return move body,
+            136 => fail .Closed,
+            137 => send_message(stream, 10, body, until)?,
+            138 => (),
+            _ => fail .Protocol("unexpected websocket frame"),
+        }
+    }
+}
+
+priv fn Relay.send(r: Relay, destination: str, packet: [u8]) needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
+    let id = std.enc.hex_decode_vec(destination) catch { std.Malformed { .. } => fail .InvalidHandshake }
+    if id.len() != 32 || packet.len > 65536 { fail .Protocol("invalid relay datagram") }
+    let frame = std.bytes.Bytes.new()
+    frame.push_byte(4)
+    frame.push_bytes(id)
+    frame.push_byte(0)
+    frame.push_bytes(packet)
+    send_message(r.stream, 2, frame, std.sys.Clock.now() + WRITE_NS)?
+}
+
+priv struct DatagramBatch { pub sender: str, pub bytes: Vec<u8>, pub segment: u64 }
+
+priv fn Relay.receive(r: Relay, until: u64) -> Option<DatagramBatch> needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
+    let body = read_message(r.stream, until)?
+    if body.is_empty() { fail .Protocol("empty relay frame") }
+    match body[0] {
+        6 | 7 => {
+            let start: u64 = if body[0] == 6 { 34 } else { 36 }
+            if body.len() <= start || body.len() - start > 65536 { fail .Protocol("invalid relay packet") }
+            let segment = if start == 34 { body.len() - start } else { std.bytes.load_u16_be(body,34).to_u64() }
+            if segment == 0 { fail .Protocol("empty relay segment") }
+            return .Some(DatagramBatch { sender: std.enc.hex_str(body.view_of()[1..33]), bytes: body.slice(start,body.len()), segment })
+        },
+        9 if body.len() == 9 => {
+            body[0] = 10
+            send_message(r.stream, 2, body, until)?
+        },
+        8 | 10 | 13 => (),
+        12 => fail .Closed,
+        _ => fail .Protocol("unexpected relay message"),
+    }
+    .None
+}
+
+/// Run on a separate task with a loopback UDP socket dedicated to this peer.
+/// Set the QUIC dial target to the socket's port. On either side the QUIC
+/// connection must still authenticate the expected machine key independently.
+pub fn Relay.forward(r: Relay, udp: std.os.Fd, quic_port: u16, peer: str, until: u64)
+    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
+    fails { LinkError, std.os.Errno, std.sys.IoError } {
+    let local = std.sys.SocketAddr.localhost(quic_port)
+    let .Some(p) = r.stream.ssl else { fail .Tls }
+    let bytes = std.bytes.Bytes.new()
+    std.sys.Net.set_nonblocking(udp, true)?
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until || std.tasks.scope_cancelled() { return }
+        let pending = OpenSsl.pending(p) > 0
+        let polls = std.os.poll_batch(r.stream.input, std.os.POLLIN)
+        polls.items[1] = std.os.PollFd.new(udp.borrow(), std.os.POLLIN)
+        let ms = if pending { 0 } else { std.num.min(1000, (until-now-1)/1000000+1).to_i32() }
+        let _ = std.os.Libc.poll(mut polls, std.ffi.CNfds.from_u64(2), ms) catch {
+            std.os.Errno { code } => { if code == std.os.EINTR { continue }; fail .Io(code) },
+        }
+        if polls.items[1].revents != 0 {
+            bytes.clear()
+            let info = std.sys.Net.recv_from(udp, mut bytes, 65535) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => continue,
+                _ => ?,
+            }
+            if info.addr == local && info.len > 0 { r.send(peer, bytes)? }
+        }
+        if pending || polls.items[0].revents != 0 {
+            let .Some(batch) = r.receive(std.num.min(until, now + IDLE_NS))? else { continue }
+            if batch.sender != peer { continue }
+            let pos: u64 = 0
+            while pos < batch.bytes.len() {
+                let end = std.num.min(batch.bytes.len(), pos + batch.segment)
+                let packet = batch.bytes.view_of()[pos..end]
+                if packet.len > 0 {
+                    let _ = std.sys.Net.send_to(udp, local, packet)?
+                }
+                pos = end
+            }
+        }
+    }
+}

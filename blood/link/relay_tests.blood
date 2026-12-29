@@ -1,0 +1,22 @@
+namespace ftll.link
+
+test "relay upgrade checks the RFC 6455 challenge and never accepts a substituted response" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
+        let nonce = "dGhlIHNhbXBsZSBub25jZQ=="
+        let expected = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        assert(websocket_accept(nonce)? == expected)
+        let (a, b) = std.os.unix_pair_nonblocking()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let client = Stream.socket(a)?
+        defer client.close()
+        let server = Stream.socket(b)?
+        defer server.close()
+        let until = std.sys.Clock.now() + HANDSHAKE_NS
+        for answer in [expected.clone(), "invalid"] {
+            let response = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: iroh-relay-v3\r\nSec-WebSocket-Accept: $answer\r\n\r\n"
+            server.write(std.bytes.of_str(response), until)?
+            assert((try validate_upgrade(client, nonce, until)).is_ok() == (answer == expected))
+        }
+    }
+}
