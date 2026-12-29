@@ -1,0 +1,88 @@
+namespace ftll.ui
+
+priv fn setup_fleet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, size: ui.Size) {
+    let ob = p.setup
+    let es = t.language == .Spanish
+    let name = if !ob.pairing { p.construct.clone() }
+        else if !ob.phrase.is_empty() || ob.approval_failed || (!ob.busy.is_empty() && !ob.linking) { ob.nearby.get_cloned(ob.selected) ?? "" }
+        else { "" }
+    let a = ob.artwork
+    let nodes = [
+        ftll.design.Node { image: a[0], x: 362.0, y: 293.0, size: 254.0, title: if name.is_empty() { t.word("Construct") } else { name.clone() },
+            detail: if name.is_empty() { "" } else { t.word("Construct") }, signal: true },
+        ftll.design.Node { image: a[1], x: 752.0, y: 293.0, size: 64.0, title: t.word("This Mac"), detail: if es { "Visor" } else { "Viewer" } },
+        ftll.design.Node { image: a[2], x: 116.0, y: 650.0, size: 46.0, title: if es { "Compilador" } else { "Build host" } },
+        ftll.design.Node { image: a[3], x: 280.0, y: 650.0, size: 46.0, title: "Mac Studio" },
+        ftll.design.Node { image: a[4], x: 444.0, y: 650.0, size: 46.0, title: "VM" },
+        ftll.design.Node { image: a[5], x: 608.0, y: 650.0, size: 46.0, title: if es { "Satélite" } else { "Satellite" } }
+    ]
+    ftll.design.topology(mut v, t, "fleet", size, ob.strand, nodes)
+}
+
+priv fn setup_pairing(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
+    let ob = p.setup
+    let es = t.language == .Spanish
+    let name = ob.nearby.get_cloned(ob.selected) ?? t.word("your construct")
+    let quiet = ftll.design.Button { tone: .Quiet, hint: "Esc" }
+    if !ob.busy.is_empty() {
+        if ob.linking {
+            if es { setup_copy(t, mut v, width, "Conectando con tu constructo…", "El enlace es de un solo uso. Puedes quitar este Mac en Máquinas.") }
+            else { setup_copy(t, mut v, width, "Connecting to your construct…", "The link works once. You can remove this Mac later in Machines.") }
+            ftll.design.running(mut v, t, "pair", if es { "Enlazando este Mac" } else { "Pairing this Mac" }, if t.reduced_motion { 0 } else { ob.work_tick })
+        } else {
+            setup_copy(t, mut v, width, if es { "Conectando con $name" } else { "Connecting to $name" }, "")
+            setup_running(ob, t, mut v, t.word(ob.busy))
+            ftll.design.button(mut v, t, "cancel", if es { "Cancelar solicitud" } else { "Cancel request" }, setup_msg(.Back), quiet)
+        }
+        return
+    }
+    if !ob.phrase.is_empty() || ob.approval_failed {
+        if ob.approval_failed {
+            if es { setup_copy(t, mut v, width, "Este Mac no se aprobó.", "Pide a alguien en $name que apruebe este Mac o usa otro enlace de vinculación.") }
+            else { setup_copy(t, mut v, width, "This Mac wasn’t approved.", "Ask someone at $name to approve this Mac, or use a new pairing link.") }
+            ftll.design.row(mut v, t, "peer", name, ftll.design.Row { detail: if es { "No se pudo confirmar la vinculación." } else { "Pairing could not be confirmed." } })
+            ftll.design.rule(mut v, t, "after")
+        } else {
+            if es { setup_copy(t, mut v, width, "Aprueba este Mac en $name.", "Abre Máquinas en $name. Si coinciden las seis palabras, aprueba la solicitud y confirma aquí.") }
+            else { setup_copy(t, mut v, width, "Approve this Mac on $name.", "Open Machines on $name. If the six words match, approve the request and confirm here.") }
+            ftll.design.phrase(mut v, t, "words", ob.phrase)
+        }
+        v.row("approval", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            let label = if ob.approval_failed { if es { "Volver a solicitar" } else { "Ask again" } } else { t.word("Check approval") }
+            ftll.design.button(mut v, t, "next", label, setup_msg(.Next), ftll.design.Button { tone: .Primary, hint: "↵" })
+            if !ob.approval_failed { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), setup_msg(.Back), quiet) }
+            ftll.design.button(mut v, t, "link", if es { "Usar enlace" } else { "Use a link" }, setup_msg(.Link), ftll.design.Button { tone: .Quiet })
+        }
+        return
+    }
+    if p.vault.open {
+        if es { setup_copy(t, mut v, width, "Pega el enlace de vinculación.", "En la máquina del constructo, copia el enlace de Máquinas › Enlazar › App o ejecuta ftll pair --role client.") }
+        else { setup_copy(t, mut v, width, "Paste your pairing link.", "On the machine running your construct, copy the link from Machines › Pair › App or run ftll pair --role client.") }
+        v.row("entry", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            masked_field(p.vault, t, mut v, t.word("Pairing link"))
+            ftll.design.button(mut v, t, "join", t.word("Connect"), vault_msg(.Save), ftll.design.Button { tone: .Primary, hint: "↵" })
+        }
+    } else {
+        setup_copy(t, mut v, width, t.word("Choose a construct."), if es { "Elige una máquina de esta red. Alguien allí tendrá que aprobar este Mac." } else { "Select a machine on this network. Someone at that machine will need to approve this Mac." })
+    }
+    if !ob.nearby.is_empty() {
+        ftll.design.label(mut v, t, "network", if es { "En esta red" } else if p.vault.open { "Constructs on this network" } else { "On this network" }, ftll.design.TEXT_CAPTION, t.ink2)
+        v.col("peers", ui.Box {}) { mut v =>
+            for i in 0..ob.nearby.len() {
+                let peer = ob.nearby[i]
+                ftll.design.row(mut v, t, "nearby-$i", peer, ftll.design.Row { height: ftll.design.SIZE_ROW_TWO, selected: !p.vault.open && ob.selected == i })
+                v.on_click(setup_msg(.Ask(i, peer.clone())))
+                v.describe_click_label(if es { "Solicitar acceso a $peer" } else { "Ask to join $peer" })
+                ftll.design.rule(mut v, t, "after-$i")
+            }
+        }
+    }
+    if !p.vault.open {
+        v.row("entry", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "link", if es { "Pegar enlace de vinculación" } else { "Paste a pairing link instead" }, setup_msg(.Link))
+            ftll.design.button(mut v, t, "paste", if es { "Pegar" } else { "Paste" }, setup_msg(.PasteLink), ftll.design.Button { tone: .Primary, hint: "⌘V" })
+        }
+    }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    ftll.design.button(mut v, t, "back", t.word("Back"), if p.vault.open { vault_msg(.Cancel) } else { setup_msg(.Back) }, quiet)
+}

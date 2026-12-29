@@ -243,10 +243,8 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 p.vault.options = true
                 return
             }
-            clear_vault(mut p.vault)
+            open_masked(mut p.vault)
             p.error = ""
-            p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
-            p.vault.open = true
         }
         .Replace(name, version) => {
             clear_vault(mut p.vault)
@@ -307,8 +305,9 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             if p.setup.open && p.setup.pairing {
                 let link = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
                 clear_vault(mut p.vault)
-                if !link.starts_with("ftll://") || link.len() <= 7 { link.zeroize(); p.error = "Enter a pairing link."; return }
+                if !link.starts_with("ftll://") || link.len() <= 7 { link.zeroize(); open_masked(mut p.vault); p.error = "Enter a pairing link."; return }
                 if p.host.active {
+                    p.setup.linking = true
                     p.setup.busy = "Connecting"
                     p.host.ask(.PairLink(ftll.protocol.credential.Secret.new(move link)), .Join(""))
                     return
@@ -400,6 +399,12 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
 }
 
 priv fn vault_msg(move action: VaultAction) -> Msg { .Preferences(.Vault(move action)) }
+
+priv fn open_masked(mut editor: VaultEditor) {
+    clear_vault(mut editor)
+    editor.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
+    editor.open = true
+}
 
 priv fn masked_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     let kind = std.mem.replace(mut e.kind, .Cancel)

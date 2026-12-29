@@ -1,0 +1,95 @@
+namespace ftll.ui
+
+priv fn setup_free_models(p: Preferences) -> bool {
+    p.providers.any { provider => provider.ready && provider.disabled != .Some(true) && provider.models.any { model => model.free == .Some(true) } }
+}
+
+priv fn setup_account_fact(p: Preferences) -> str {
+    if !p.accounts.is_empty() { return "${p.accounts.len()} accounts connected" }
+    if setup_free_models(p) { "Using free models" } else { "Continued without an account" }
+}
+
+priv fn setup_available(a: ftll.protocol.credential.Account) -> bool {
+    a.state is .Ok && !a.machines.is_empty() && a.machines.all { machine => machine.applied is .Applied }
+}
+
+priv fn setup_account_status(a: ftll.protocol.credential.Account, es: bool) -> str {
+    if a.state is .NeedsSignIn { return if es { "Inicia sesión de nuevo" } else { "Sign in again" } }
+    if a.state is .Rejected { return if es { "Rechazada" } else { "Rejected" } }
+    if a.state is .Expiring { return if es { "A punto de caducar" } else { "Expiring" } }
+    if a.machines.is_empty() { return if es { "Guardada" } else { "Saved" } }
+    if (a.machines.any { machine => machine.applied is .Failed }) { return if es { "No se sincronizó en todos los equipos" } else { "Couldn’t sync to every machine" } }
+    if !setup_available(a) { return if es { "Sincronizando" } else { "Syncing" } }
+    if a.kind == .Oauth { return if es { "Sesión iniciada" } else { "Signed in" } }
+    if es { "Disponible" } else { "Available" }
+}
+
+priv fn ready_line(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, title: str, status: str, available: bool, provider: str = "", art: Option<ftll.design.Art> = .None) {
+    v.row(key, ui.Box { min_h: ftll.design.SIZE_ROW_TWO + ftll.design.SPACE_X1, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        if provider == "anthropic" && art is .Some(mark) { ftll.design.artwork(mut v, "provider", mark, ftll.design.SIZE_ICON_BUTTON) }
+        else if !provider.is_empty() { account_mark(provider, t, mut v) }
+        ftll.design.paragraph(mut v, t, "name", title, t.ink, ftll.design.BRAND_BODY)
+        ftll.design.lamp(mut v, t, "lamp", if available { .Live } else { .Offline }, ftll.design.SIZE_CURSOR)
+        ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.ink2)
+    }
+    v.describe_label("$title. $status")
+    ftll.design.rule(mut v, t, "after-$key")
+}
+
+priv fn setup_ready(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
+    let es = t.language == .Spanish
+    let ob = p.setup
+    let online = !p.remote.live || p.connection.phase is .Connected || p.connection.phase is .Back
+    if !ob.here {
+        let body = if !online {
+            if es { "Este Mac está emparejado. Esperando a que tu constructo vuelva a conectarse." } else { "This Mac is paired. Waiting for your construct to reconnect." }
+        } else if es { "Conectado a tu constructo en ${p.construct}. FTLL es experimental. Haz un recorrido breve para ver dónde se ejecutan los agentes y cómo seguir su trabajo." }
+            else { "Connected to your construct on ${p.construct}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work." }
+        setup_copy(t, mut v, width, t.word("You’re in."), body, true)
+    } else {
+        let free = setup_free_models(p)
+        let two = p.accounts.len() == 2 && p.accounts[0].integration != p.accounts[1].integration &&
+            p.accounts.all { a => a.kind == .Oauth && a.scope is .All && setup_available(a) }
+        let lead = if two {
+            let first = subscription_provider(p.accounts[0].integration)
+            let second = subscription_provider(p.accounts[1].integration)
+            if es { "$first y $second están conectados. Tu constructo permite usarlos en toda la flota." }
+            else { "$first and $second are connected. Your construct makes both available across your fleet." }
+        } else if p.accounts.is_empty() && free {
+            if es { "FTLL es experimental. Te recomendamos hacer un recorrido breve antes de empezar tu primer hilo." }
+            else { "FTLL is experimental. We recommend a quick tour before you start your first thread." }
+        } else if es { "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo." }
+            else { "FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work." }
+        setup_copy(t, mut v, width, t.word("FTLL is ready."), lead)
+        v.col("facts", ui.Box {}) { mut v =>
+            ftll.design.rule(mut v, t, "before")
+            if !two && (!p.accounts.is_empty() || !free) {
+                ready_line(t, mut v, "mac", t.word("This Mac"), if online { t.word("Connected") } else { t.word("Offline") }, online)
+            }
+            for a in p.accounts {
+                let title = if two { subscription_provider(a.integration) } else { account_title(a) }
+                ready_line(t, mut v, "account-${a.id.value}", title, setup_account_status(a, es), setup_available(a), a.integration, ob.artwork.get_cloned(7))
+            }
+            if free && !two {
+                let status = if p.accounts.is_empty() { if es { "Listos" } else { "Ready" } } else if es { "Disponibles" } else { "Available" }
+                ready_line(t, mut v, "free", if es { "Modelos gratuitos" } else { "Free models" }, status, true)
+            }
+            if !p.accounts_loaded {
+                for fact in ob.facts {
+                    if fact.step == .Accounts { ready_line(t, mut v, "accounts", t.word("Accounts"), fact.text, false); break }
+                }
+            } else if p.accounts.is_empty() {
+                ready_line(t, mut v, "subscriptions", t.word("Subscriptions"), if es { "Ninguna conectada" } else { "None connected" }, false)
+            }
+        }
+    }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2); return }
+    let open = if ob.here && ob.map_after_setup { if es { "Abrir mapa de la flota" } else { "Open fleet map" } }
+        else if ob.here && ob.project_id.is_some() && !ob.project.is_empty() { if es { "Abrir ${ob.project}" } else { "Open ${ob.project}" } }
+        else { t.word("Open FTLL") }
+    v.row("ready", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.button(mut v, t, "tour", t.word("Take the tour"), setup_msg(.Tour), ftll.design.Button { tone: .Primary, large: true })
+        ftll.design.button(mut v, t, "open", open, setup_msg(.Next), ftll.design.Button { tone: .Quiet })
+    }
+}

@@ -40,11 +40,17 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
         if ob.scanning { v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip)) }
         return
     }
+    if ob.step == .Done && ob.tour.is_none() && !ob.login {
+        v.key(.Enter, ui.Mods {}, setup_msg(.Tour))
+        return
+    }
     v.key(.Enter, ui.Mods {}, setup_msg(.Next))
     if ob.tour.is_some() {
         v.key(.Left, ui.Mods {}, setup_msg(.Back))
         v.key(.Right, ui.Mods {}, setup_msg(.Next))
     } else if ob.pairing {
+        if !ob.phrase.is_empty() || ob.approval_failed { return }
+        v.key(.Char { ch: 'v' }, ui.Mods { cmd: true }, setup_msg(.PasteLink))
         if ob.selected > 0 { v.key(.Up, ui.Mods {}, setup_msg(.Nearby(ob.selected - 1))) }
         if ob.selected + 1 < ob.nearby.len() { v.key(.Down, ui.Mods {}, setup_msg(.Nearby(ob.selected + 1))) }
     } else if ob.step == .Accounts {
@@ -74,6 +80,8 @@ priv fn setup_form_id(p: Preferences) -> str {
     let ob = p.setup
     if ob.tour is .Some(i) { return "tour-$i" }
     if ob.pairing {
+        if !ob.busy.is_empty() { return "pair-wait" }
+        if ob.approval_failed { return "pair-retry" }
         if p.vault.open { return "pair-link" }
         if !ob.phrase.is_empty() { return "pair-approval" }
         return "pair-nearby"
@@ -144,7 +152,9 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
                     if ob.tour is .Some(i) {
                         let page = tour_pages()[i].art
                         let _ = ftll.design.tour_picture(mut v, t, "art", page, size, "This Mac", ob.artwork, ob.strand)
-                    } else if ob.artwork.len() >= 2 {
+                    } else if ob.artwork.len() >= 7 && (ob.pairing || (!ob.here && ob.step == .Done)) {
+                        setup_fleet(p, t, mut v, size)
+                    } else if ob.artwork.len() >= 7 {
                         let x = if local_art { 0.50 } else { 0.44 }
                         let nodes: Vec<ftll.design.Node> = [
                             ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * x, y: ftll.design.DIAGRAM_HEIGHT * 0.50, size: ftll.design.SIZE_MACHINE,
@@ -158,7 +168,8 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
                         let w = ftll.design.DIAGRAM_WIDTH * scale
                         let h = ftll.design.DIAGRAM_HEIGHT * scale
                         v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-                            if !local_art && ob.strand is .Some(frame) {
+                            if !local_art {
+                                let frame = ob.artwork[6]
                                 let length = w * 0.42
                                 v.col("link", ui.Box { pad: ui.Insets { left: w * 0.48, top: h * 0.50 - length * frame.aspect * 0.5 } }) { mut v =>
                                     ftll.design.artwork(mut v, "strand", frame, length)
@@ -172,7 +183,7 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
             let enter = !headless && !t.reduced_motion
             let page = v.style(ui.Style { transition: t.transition(ftll.design.ENTER), enter_dy: if enter { ftll.design.MOTION_RISE } else { 0.0 } })
             v.scroll(setup_form_id(p), ui.Box { max_w: column, h: .Fill, style: page }) { mut v =>
-                v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: if ob.tour.is_some() { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X4 } }) { mut v =>
+                v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: if ob.tour.is_some() || (ob.step == .Done && !ob.login) { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X4 } }) { mut v =>
                     setup_form(p, t, mut v, std.num.min(column, width - margin * 2.0), headless, now)
                 }
             }
@@ -200,25 +211,9 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
         if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
         ftll.design.button(mut v, t, "back", t.word("Back"), setup_msg(.Back))
         return
-    } else if ob.pairing && p.vault.open {
-        setup_copy(t, mut v, form_width, t.word("Enter a pairing link."), t.word("Create a one-use link on your construct."))
-        masked_field(p.vault, t, mut v, t.word("Pairing link"))
-        ftll.design.button(mut v, t, "join", t.word("Connect"), vault_msg(.Save))
-        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), vault_msg(.Cancel))
-    } else if ob.pairing && !ob.phrase.is_empty() {
-        let name = ob.nearby.get_cloned(ob.selected) ?? t.word("your construct")
-        setup_copy(t, mut v, form_width, "Approve this Mac on $name.", t.word("Compare these six words on the Machines screen before approving this Mac."))
-        ftll.design.phrase(mut v, t, "words", ob.phrase)
-        primary = t.word("Check approval")
     } else if ob.pairing {
-        setup_copy(t, mut v, form_width, t.word("Choose a construct."), t.word("Select the machine running your construct on this network."))
-        for i in 0..ob.nearby.len() {
-            ftll.design.row(mut v, t, "nearby-$i", ob.nearby[i], ftll.design.Row { selected: ob.selected == i, status: .Some(.Online), height: ftll.design.SIZE_ROW_TWO })
-            v.on_click(setup_msg(.Nearby(i)))
-            v.describe_click_label("Ask ${ob.nearby[i]} to join")
-        }
-        ftll.design.button(mut v, t, "link", t.word("Use a pairing link"), setup_msg(.Link))
-        primary = t.word("Ask to join")
+        setup_pairing(p, t, mut v, form_width)
+        return
     } else {
         match ob.step {
             .Commander => {
@@ -244,7 +239,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             .Agent => { setup_agent(p, t, mut v, form_width); return }
             .Accounts => {
                 setup_accounts(p, now, t, mut v, form_width)
-                if p.accounts.is_empty() { primary = if t.language == .Spanish { "Usar modelos gratuitos" } else { "Use free models" } }
+                if p.accounts.is_empty() && !setup_free_models(p) { primary = if t.language == .Spanish { "Continuar sin cuenta" } else { "Continue without an account" } }
+                else if p.accounts.is_empty() { primary = if t.language == .Spanish { "Usar modelos gratuitos" } else { "Use free models" } }
                 else if t.language == .Spanish { primary = "Continuar" }
             }
             .Import => {
@@ -296,12 +292,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                     if t.language == .Spanish { primary = "Continuar"; skip = "Más tarde" }
                     else { skip = t.word("Later") }
                 } else {
-                    if ob.here {
-                        setup_copy(t, mut v, form_width, t.word("FTLL is ready."), "")
-                        for a in p.accounts { ftll.design.row(mut v, t, a.id.value, a.label, ftll.design.Row { detail: a.integration.clone(), status: .Some(.Done) }) }
-                        for i in 0..ob.facts.len() { ftll.design.row(mut v, t, "fact-$i", ob.facts[i].text, ftll.design.Row { status: .Some(.Done) }) }
-                    } else { setup_copy(t, mut v, form_width, t.word("You’re in."), "Connected to your construct on ${p.construct}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work.") }
-                    primary = t.word("Open FTLL")
+                    setup_ready(p, t, mut v, form_width)
+                    return
                 }
             }
         }
@@ -326,7 +318,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             if ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none() { ftll.design.button(mut v, t, "another", t.word("Add another"), setup_msg(.Another)) }
             if ob.step == .Import && ob.found.is_empty() && (ob.scanned || !p.remote.live) { ftll.design.button(mut v, t, "scan", if es { "Volver a buscar" } else { "Scan again" }, setup_msg(.Rescan), ftll.design.Button { tone: .Quiet }) }
             if !skip.is_empty() { ftll.design.button(mut v, t, "skip", skip, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
-            if (ob.step == .Done && !ob.login && ob.tour.is_none()) || (ob.step == .Machines && (ob.waiting || !ob.joined.is_empty())) { ftll.design.button(mut v, t, "tour", t.word("Take the tour"), setup_msg(.Tour)) }
+            if ob.step == .Machines && (ob.waiting || !ob.joined.is_empty()) { ftll.design.button(mut v, t, "tour", t.word("Take the tour"), setup_msg(.Tour)) }
         }
         if (ob.step == .Import && ob.imported.is_none()) || (ob.step == .Done && ob.login) { return }
         if (ob.step != .Welcome || ob.pairing) && !(ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none()) { ftll.design.button(mut v, t, "back", if es { "Atrás" } else { "Back" }, setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }

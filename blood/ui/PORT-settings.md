@@ -36,7 +36,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
 | onboarding/mod.rs | onboarding, onboarding_remote, onboarding_tools | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. Tools reads Executor status on entry and checks again before configuring, installing or assigning. A service that is still starting requires another check. Setup explains the login agent and how to remove it. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
-| onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Animated strands and artwork changes differ. |
+| onboarding/view.rs | onboarding_view, onboarding_tour, onboarding_pair, onboarding_ready | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Remote setup draws the fleet, handles refusal and retry, and confirms the six comparison words explicitly. Discovery latency, expiry and separate key verification progress are unavailable. Animated strands and artwork changes differ. Completion shows machine, model and account availability and defaults to the tour. |
 | onboarding/view/accounts.rs | onboarding_accounts, onboarding_view, settings_accounts, settings_vault | Inline subscription methods, additional accounts, usage, free models, API keys, endpoint and machine import. First endpoint confirmation, browser handoff and provider selection differ. Remote sign-in needs an end-to-end check. |
 | onboarding/view/agent.rs | onboarding_agent, onboarding, onboarding_view | Starting, checking, run in background, details, install, restart and retry. Timed progress on user-started work. No Hide during installation. Automatic checks resumed from disk may show a static indicator. |
 | onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The copy indicator shows elapsed seconds. The host minimize action is missing. Blood exposes checked rows as switches. |
@@ -53,7 +53,7 @@ The shell routes PreferenceAction through Msg.Preferences. The scripted service 
 
 The desktop calls start_preferences once per live window. Drain take_preferences each turn by move. Map each PreferenceEffect to its worker using the window, serial and device revision. Deliver preference_result or preference_failed to the same window. Call close_preferences before discarding a window. Never clone or replay a pairing link. The first request loads only device settings. StartLocal is sent only after a local role choice. Its Connected reply invokes setup_local_ready. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. The desktop binds device storage, CLI installation, discovery, pairing, start at login, reconnect and offline send. It drains take_sensitive through Op.Sensitive, discards unsent operations and routes each response back through the Settings area. The device writer merges language and connection activity into the shared document and broadcasts confirmed saves. Fleet, queue and hub subscriptions provide the authoritative state for machine roles, notification pauses and swarm changes. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Window teardown clears outstanding secrets. Command-V reads at most the remaining field capacity, wipes its local buffer and skips field history. The system clipboard remains under user control. Native paste has not been exercised on the shared clipboard.
 
-The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
+The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The completion status row, diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
 
@@ -64,6 +64,8 @@ A temporary scripted exercise skipped an outstanding scan and delivered its repl
 A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted. A project limits check delivered the previous project’s response after switching projects. Only the selected project’s reply populated the meters.
 
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
+
+A temporary Blood scene exercised nearby selection with Down and Return, confirmation, tour entry and leaving with Escape. Intercepted host effects checked stale selections, refusal after comparison words were delivered, retry, switching to a link, cancellation, invalid link rejection and a late failure. A local completion check covered disabled providers, pending and failed copies, Return to tour and skipping to the shell. These checks used no real pairing or credentials. The revised flows have not been repeated in a native window since the desktop session ended.
 
 A scripted Tools exercise checked status on entry, no installation during inspection, a second read on Continue, reuse of an already running service, a stale running status, managed installation, stopped or unreachable startup and opting out. It only inspected queued commands. No installer or login item ran.
 
@@ -132,18 +134,18 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-agent-restart | 5.09 | 4.48 | Report row spacing, lamps, header and progress |
 | ob-commander | 9.36 | 8.95 | Topology scale, background, title bar and copy |
 | ob-commander-join | 8.58 | 8.24 | Topology scale, background, title bar and copy |
-| ob-connect | 8.08 | 8.08 | Discovery, link entry and approval presentation |
-| ob-connect-asking | 8.07 | 7.97 | Discovery, link entry and approval presentation |
-| ob-connect-busy | 6.25 | 6.02 | Discovery, link entry and approval presentation |
-| ob-connect-link | 6.82 | 6.91 | Discovery, link entry and approval presentation |
-| ob-connect-refused | 7.03 | 6.83 | Discovery, link entry and approval presentation |
-| ob-connecting | 6.12 | 5.86 | Discovery, link entry and approval presentation |
-| ob-done | 6.46 | 5.84 | Summary facts, login and tour actions |
-| ob-done-both | 6.58 | 5.95 | Summary facts, login and tour actions |
-| ob-done-free | 6.42 | 5.78 | Summary facts, login and tour actions |
+| ob-connect | 6.8 | 6.81 | Discovery latency missing, selection and paste affordance differ |
+| ob-connect-asking | 6.73 | 6.71 | Explicit approval confirmation, no expiration countdown |
+| ob-connect-busy | 4.67 | 4.5 | Animated indicator and text wrapping |
+| ob-connect-link | 6.18 | 6.17 | Empty masked field, text wrapping and missing latency |
+| ob-connect-refused | 6.07 | 5.92 | Generic failure detail, retry button and spacing |
+| ob-connecting | 4.36 | 4.16 | No per-stage verification or fingerprint from desktop |
+| ob-done | 4.54 | 3.92 | Summary facts, login and tour actions |
+| ob-done-both | 4.73 | 4.1 | Summary facts, login and tour actions |
+| ob-done-free | 4.69 | 4.06 | Summary facts, login and tour actions |
 | ob-done-installing | 5.72 | 5.11 | Summary facts, login and tour actions |
 | ob-done-login | 6.85 | 6.25 | Summary facts, login and tour actions |
-| ob-done-one | 6.74 | 6.11 | Summary facts, login and tour actions |
+| ob-done-one | 5.16 | 4.54 | Summary facts, login and tour actions |
 | ob-import | 7.96 | 7.81 | Secret hint wraps, title width and art texture |
 | ob-import-copying | 5.99 | 5.82 | Missing Hide, status glyphs differ |
 | ob-import-done | 4.73 | 4.51 | Receipt spacing and status glyphs |
@@ -153,7 +155,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-machines-joined | 8.97 | 9.33 | Link delivery, machine count and timing |
 | ob-machines-lan | 6.28 | 5.69 | Link delivery, machine count and timing |
 | ob-machines-pairing | 7.35 | 6.94 | Link delivery, machine count and timing |
-| ob-paired | 5.93 | 5.72 | Topology scale, background, title bar and copy |
+| ob-paired | 4.31 | 4.15 | Title size, texture and button spacing |
 | ob-project | 4.69 | 4.43 | Repository field, workspace selector and copy |
 | ob-project-chosen | 4.07 | 3.85 | Repository field, workspace selector and copy |
 | ob-tools | 8.24 | 8.06 | Selection marker, panel background and Hide action |

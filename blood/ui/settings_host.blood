@@ -104,6 +104,17 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
 
 pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
     let .Some(wait) = awaited(mut app.preferences, serial) else { return }
+    if wait is .Phrase && app.preferences.setup.approval_serial == .Some(serial) {
+        app.preferences.setup.approval_serial = .None
+        app.preferences.setup.phrase.zeroize()
+        app.preferences.setup.approval_failed = true
+        return
+    }
+    if wait is .Join(name) {
+        app.preferences.setup.linking = false
+        if !name.is_empty() { app.preferences.setup.approval_failed = true; return }
+        open_masked(mut app.preferences.vault)
+    }
     if wait is .Resend(request) { retry_offline(mut app, request); return }
     if wait is .Mac(task) {
         app.preferences.mac.busy = .None
@@ -115,6 +126,10 @@ pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
 }
 
 pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply) {
+    if app.preferences.setup.approval_serial == .Some(serial) {
+        if move reply is .Phrase(words) { words.zeroize() }
+        return
+    }
     let .Some(wait) = awaited(mut app.preferences, serial) else {
         if move reply is .Phrase(words) { words.zeroize() }
         return
@@ -169,12 +184,22 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
         }
         .Phrase(words) => {
             if wait is .Phrase(name) && app.preferences.setup.nearby.get_cloned(app.preferences.setup.selected) == .Some(name.clone()) && std.text.split_whitespace(words).len() == 6 {
+                // The worker can still refuse this request until we send
+                // ConfirmPair or CancelPair. Keep the original route alive.
+                app.preferences.host.pending.insert(serial, .Phrase(name.clone()))
+                app.preferences.host.attempts.insert(serial, app.preferences.host.generation)
+                app.preferences.setup.approval_serial = .Some(serial)
                 app.preferences.setup.phrase = words.clone(); words.zeroize()
-            } else { words.zeroize(); app.preferences.error = "Ask for a new pairing request." }
+            } else {
+                words.zeroize()
+                if wait is .Phrase(name) { app.preferences.host.ask(.CancelPair(name.clone()), .Cancel) }
+                app.preferences.error = "Ask for a new pairing request."
+            }
         }
         .Connected(name) if wait is .Join(expected) && !name.is_empty() && (expected.is_empty() || expected == name) => {
             app.preferences.construct = name.clone()
             app.preferences.local = false
+            app.preferences.setup.linking = false
             app.preferences.setup.pairing = false
             app.preferences.setup.step = .Done
         }
@@ -211,6 +236,7 @@ pub fn close_preferences(mut app: App) {
     clear_vault(mut app.preferences.vault)
     clear_invitation(mut app.preferences.setup)
     app.preferences.setup.phrase.zeroize()
+    app.preferences.setup.approval_serial = .None
     forget_login(mut app.preferences)
     let cancelled = std.mem.replace(mut app.preferences.host.cancel_login, [])
     for command in move cancelled { wipe_submission(.Provider(move command)) }

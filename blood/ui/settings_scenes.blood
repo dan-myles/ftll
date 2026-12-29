@@ -39,7 +39,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
             if machine is .Some(id) { catalog.machine = id.clone() }
             .Provider(.Catalog { catalog })
         }
-        .Provider(.List { .. }) => .Provider(.Catalog { catalog: sample_providers() })
+        .Provider(.List { .. }) => .Provider(.Catalog { catalog: if state.setup.open { setup_catalog_example() } else { sample_providers() } })
         .Account(.SignIn { integration, method, .. }) => .Provider(.SignIn { sign_in: example_login(integration, method == "paste") })
         .Provider(.SignInWait { attempt, provider, .. }) | .Provider(.SignInCode { attempt, provider, .. }) => {
             let .Some(flow) = state.login.wait else { fail Unavailable { reason: "No sign-in pending." } }

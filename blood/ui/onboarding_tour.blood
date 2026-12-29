@@ -57,7 +57,12 @@ pub fn setup_illustration(app: App) -> Option<SetupIllustration> {
         let page = tour_pages()[i].art
         return .Some(SetupIllustration { names: page.assets(), link: page.link(), slide: ob.tour })
     }
-    .Some(SetupIllustration { names: ["brand/construct", "onboarding/particle-mac"], link: "header", slide: .None })
+    // The host holds one set of images until a tour slide changes.
+    let fleet = ftll.design.Tour.Commander
+    let names = fleet.assets()
+    names.push("links/header")
+    names.push("providers/claude")
+    .Some(SetupIllustration { names, link: fleet.link(), slide: .None })
 }
 
 pub fn mount_setup(mut app: App, request: SetupIllustration, move images: Vec<ftll.design.Art>, frame: Option<ftll.design.Art>) -> bool {

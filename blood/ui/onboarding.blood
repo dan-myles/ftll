@@ -23,6 +23,9 @@ pub struct Onboarding {
     pairing: bool = false
     nearby: Vec<str> = []
     phrase: str = ""
+    approval_serial: Option<u64> = .None
+    approval_failed: bool = false
+    linking: bool = false
     invitation: Option<Invitation> = .None
     check_at: u64 = 0
     known: Vec<ftll.protocol.MachineId> = []
@@ -72,6 +75,8 @@ pub enum SetupAction {
     Skip
     Role(bool)
     Nearby(u64)
+    Ask(u64, str)
+    PasteLink
     Group(Option<ftll.protocol.setup.Source>, bool)
     Include(str)
     Manage(bool)
@@ -138,6 +143,14 @@ priv fn after_setup_login(mut p: Preferences) {
     } else if p.setup.map_after_setup && p.remote.live { save_setup(mut p, "", true) }
 }
 
+priv fn retire_approval(mut p: Preferences) {
+    if p.setup.approval_serial is .Some(serial) {
+        let _ = p.host.pending.remove(serial)
+        let _ = p.host.attempts.remove(serial)
+        p.setup.approval_serial = .None
+    }
+}
+
 priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unavailable } {
     if skip && p.setup.step == .Project && p.setup.previous_repo.is_some() {
         restore_repository(mut p.setup)
@@ -148,7 +161,10 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
         p.setup.tour = .None
     }
     if p.setup.pairing {
-        let .Some(name) = p.setup.nearby.get_cloned(p.setup.selected) else { fail Unavailable { reason: "Choose a nearby construct." } }
+        if p.vault.open { return }
+        let .Some(name) = p.setup.nearby.get_cloned(p.setup.selected) else { vault_update(mut p, .Add); return }
+        p.setup.approval_failed = false
+        p.setup.linking = false
         if p.setup.phrase.is_empty() {
             if p.host.active {
                 p.setup.busy = "Requesting approval"
@@ -156,10 +172,11 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
                 return
             }
             let .Phrase(words) = setup_request(p, .Pair(move name))? else { fail Unavailable { reason: "Could not request approval." } }
-            if std.text.split_whitespace(words).len() != 6 { fail Unavailable { reason: "Ask for a new pairing request." } }
+            if std.text.split_whitespace(words).len() != 6 { words.zeroize(); fail Unavailable { reason: "Ask for a new pairing request." } }
             p.setup.phrase = move words
             return
         }
+        retire_approval(mut p)
         p.setup.phrase.zeroize()
         if p.host.active {
             p.setup.busy = "Checking approval"
@@ -239,7 +256,7 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
         }
         .Accounts => {
             if p.vault.open { return }
-            let text = if p.accounts.is_empty() { "Using free models" } else { "${p.accounts.len()} accounts connected" }
+            let text = setup_account_fact(p)
             settle_step(mut p, move text)?
         }
         .Import => {
@@ -376,8 +393,17 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Begin => { clear_invitation(mut p.setup); p.host.generation += 1; clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
         .Role(here) => p.setup.here = here
         .Nearby(i) => { if p.setup.phrase.is_empty() && i < p.setup.nearby.len() { p.setup.selected = i } }
-        .Link => {
-            if p.setup.pairing && p.setup.phrase.is_empty() { vault_update(mut p, .Add) }
+        .Ask(i, name) => {
+            if !p.setup.open || !p.setup.pairing || !p.setup.phrase.is_empty() || p.setup.nearby.get_cloned(i) != .Some(name.clone()) { return }
+            clear_vault(mut p.vault)
+            p.setup.selected = i
+            setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
+        }
+        .Link | .PasteLink => {
+            if !p.setup.open || !p.setup.pairing { return }
+            if !p.setup.phrase.is_empty() { onboarding_update(mut p, .Back) }
+            p.setup.approval_failed = false
+            vault_update(mut p, .Add)
         }
         .Reach(on) => {
             if p.setup.step != .Machines || !p.setup.here || p.setup.waiting || !p.setup.fixed.is_empty() { return }
@@ -420,6 +446,11 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             } else if p.setup.step == .Done && !p.setup.login { p.setup.tour = .Some(0) }
         }
         .Back => {
+            if p.setup.pairing {
+                if p.setup.linking && !p.setup.busy.is_empty() { return }
+                retire_approval(mut p)
+                if p.setup.approval_failed { p.setup.approval_failed = false; return }
+            }
             if p.setup.step == .Accounts && p.setup.more_accounts { p.setup.more_accounts = false; return }
             if p.setup.step == .Project && p.setup.previous_repo.is_some() && p.setup.busy.is_empty() { restore_repository(mut p.setup); return }
             if p.setup.step == .Import && p.setup.imported.is_some() && p.setup.busy.is_empty() {
@@ -456,7 +487,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             else if p.setup.pairing { p.setup.pairing = false }
             else if p.setup.step == .Agent { p.setup.step = .Welcome }
             else if p.setup.step == .Welcome || (p.setup.step == .Commander && p.open) { if p.open { p.setup.open = false } }
-            else if !p.setup.here && p.setup.step == .Done { p.setup.step = .Welcome }
+            else if !p.setup.here && p.setup.step == .Done { p.setup.open = false }
             else { p.setup.login = false; p.setup.step = p.setup.step.previous() }
         }
         .Next => {

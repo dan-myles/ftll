@@ -102,7 +102,11 @@ priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress, 
             ask_setup(mut p, .Executor(.Status), .InspectExecutor, "Checking Executor")
         }
         .Machines => ask_setup(mut p, .Machine(.Network), .Network, "Checking network access")
-        .Done => p.setup.login = true
+        .Done => {
+            p.setup.login = true
+            p.remote.queue(.Provider(.List { machine: .None }), .Providers)
+            p.remote.queue(.Account(.List), .Accounts)
+        }
         _ => ()
     }
 }
@@ -130,7 +134,7 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
         .Accounts => {
             if p.vault.open || p.login.listing { return }
             if !p.accounts_loaded { ask_setup(mut p, .Account(.List), .Accounts, "Reading accounts"); return }
-            let text = if p.accounts.is_empty() { "Using free models" } else { "${p.accounts.len()} accounts connected" }
+            let text = setup_account_fact(p)
             save_setup(mut p, move text)
         }
         .Import => {

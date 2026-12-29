@@ -78,6 +78,16 @@ priv fn scripted_setup(request: PreferenceRequest, state: Preferences) -> Prefer
     }
 }
 
+priv fn setup_catalog_example() -> ftll.protocol.provider.Catalog {
+    let catalog = sample_providers()
+    for provider in mut catalog.providers {
+        if provider.id != "opencode" { continue }
+        provider.ready = true
+        provider.models = [ftll.protocol.provider.Model { id: "big-pickle", name: "Big Pickle", free: .Some(true), context: .None, status: .None }]
+    }
+    move catalog
+}
+
 priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
     let app = App { theme: ftll.design.theme(dark) }
     let ob = Onboarding { open: true, here: true }
@@ -99,7 +109,8 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 ob.nearby = ["Iris", "orbit"]
                 if name == "ob-connect-link" { provide { Scripted } { vault_update(mut app.preferences, .Add) } }
                 if name == "ob-connect-asking" { ob.phrase = "harbor velvet orbit cinder maple quartz" }
-                if name == "ob-connect-refused" { app.preferences.error = "This Mac wasn’t approved." }
+                if name == "ob-connect-refused" { ob.approval_failed = true }
+                ob.linking = name == "ob-connect-busy"
                 if name == "ob-connecting" || name == "ob-connect-busy" { ob.busy = "Connecting to Iris" }
             }
             "ob-agent" | "ob-agent-checking" | "ob-agent-restart" | "ob-agent-failed" | "ob-agent-missing" | "ob-agent-fixing" => {
@@ -115,7 +126,7 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             "ob-accounts" | "ob-accounts-key" | "ob-accounts-choose" | "ob-accounts-more" | "ob-account-usage" => {
                 ob.step = .Accounts
                 ob.more_accounts = name == "ob-accounts-more"
-                app.preferences.providers = sample_providers().providers
+                app.preferences.providers = setup_catalog_example().providers
                 ob.report = .Some(example_report("ob-agent"))
                 if name == "ob-accounts-key" {
                     provide { Scripted } { vault_update(mut app.preferences, .Add) }
@@ -159,6 +170,10 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 ob.step = .Done
                 if name == "ob-done-both" { app.preferences.accounts.push(sample_account("claude", "anthropic", "Personal", .Oauth, true)) }
                 if name != "ob-done-free" { app.preferences.accounts.push(sample_account("work", "openai", "Work", .Oauth, true)) }
+                for i in 0..app.preferences.accounts.len() {
+                    app.preferences.accounts[i].machines = [ftll.protocol.credential.OnMachine { machine: ftll.protocol.MachineId { value: "Iris" }, active: true, applied: .Applied }]
+                }
+                app.preferences.providers = setup_catalog_example().providers
             }
             "ob-done" | "ob-done-login" | "ob-done-installing" | "ob-paired" => {
                 ob.step = .Done
@@ -177,7 +192,7 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
         }
     }
     app.machines.fixture = true
-    app.preferences.accounts_loaded = true
+    app.preferences.accounts_loaded = name != "ob-done"
     app.preferences.construct = "Iris"
     app.preferences.local = ob.step == .Commander || (ob.here && ob.step != .Welcome)
     if name == "ob-welcome-starting" { app.preferences.local = true }
