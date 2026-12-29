@@ -228,3 +228,28 @@ int ftll_ssl_relay_auth(SSL *s, const unsigned char *seed, size_t len,
     EVP_PKEY_free(p);
     return ok;
 }
+
+// EVP owns the opaque signing context and raw Ed25519 key for each operation.
+int ftll_ssl_sign(const unsigned char *seed, size_t n, const unsigned char *message,
+                  size_t len, unsigned char *signature, size_t cap) {
+    if (n != 32 || cap != 64) return 0;
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, n);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    int ok = key && ctx && EVP_DigestSignInit(ctx, NULL, NULL, NULL, key) == 1 &&
+             EVP_DigestSign(ctx, signature, &cap, message, len) == 1 && cap == 64;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return ok;
+}
+
+int ftll_ssl_verify(const unsigned char *id, size_t n, const unsigned char *message,
+                    size_t len, const unsigned char *signature, size_t cap) {
+    if (n != 32 || cap != 64) return 0;
+    EVP_PKEY *key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, id, n);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    int ok = key && ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) == 1 &&
+             EVP_DigestVerify(ctx, signature, cap, message, len) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return ok;
+}

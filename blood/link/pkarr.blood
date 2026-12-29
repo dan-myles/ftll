@@ -1,0 +1,190 @@
+namespace ftll.link
+
+// iroh-dns 1.6, BEP 44 mutable record. The relay URL contains the public
+// key and the HTTP body carries only signature, timestamp and DNS packet.
+pub const REPUBLISH_NS: u64 = 300000000000
+priv const DNS_HOST: str = "dns.iroh.link"
+
+priv fn z32(id: [u8]) -> str {
+    let plain = base32(id)
+    let alphabet = "ybndrfg8ejkmcpqxot1uwisza345h769"
+    let out = std.bytes.Bytes.new()
+    for i in 0..plain.len() {
+        let b = plain.byte(i).to_u64()
+        out.push_byte(alphabet.byte(if b >= 97 { b-97 } else { b-50+26 }))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn signable(seq: u64, packet: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("3:seqi${seq}e1:v${packet.len}:")
+    out.push_bytes(packet)
+    move out
+}
+
+priv fn endpoint_record(key: MachineKey, relay: str, seq: u64) -> Vec<u8> needs { OpenSsl } fails { LinkError } {
+    let id = std.enc.hex_decode_vec(key.id()?) catch { std.Malformed { .. } => fail .Tls, _ => ?, }
+    let packet = std.bytes.Bytes.new()
+    packet.push_u32_be(0x8000)
+    packet.push_u32_be(1)
+    packet.push_u32_be(0)
+    let txt = "relay=$relay"
+    if txt.len() > 255 { fail .InvalidHandshake }
+    let data = std.bytes.Bytes.new()
+    data.push_byte(txt.len().to_u8())
+    data.push_str(txt)
+    put_record(mut packet, "_iroh.${z32(id)}", 16, 30, data)
+    let sig = Vec.filled<u8>(64,0)
+    if OpenSsl.sign(key.seed, signable(seq,packet), mut sig.items.slice_mut(0,64)) != 1 { fail .Tls }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(sig)
+    out.push_u64_be(seq)
+    out.push_bytes(packet)
+    out.into_vec()
+}
+
+priv fn verified_relay(id: [u8], payload: [u8]) -> str needs { OpenSsl } fails { LinkError } {
+    if id.len != 32 || payload.len < 84 || payload.len > 1072 { fail .InvalidHandshake }
+    let seq = std.bytes.load_u64_be(payload,64)
+    let packet = payload[72..payload.len]
+    if OpenSsl.verify(id, signable(seq,packet), payload[0..64]) != 1 { fail .PinMismatch }
+    if packet[2] & 128 == 0 || std.bytes.load_u16_be(packet,4) != 0 { fail .InvalidHandshake }
+    let name = "_iroh.${z32(id)}"
+    let pos: u64 = 12
+    for _ in 0..std.bytes.load_u16_be(packet,6).to_u64() {
+        let owner = dns_name(packet,mut pos)?
+        if pos + 10 > packet.len { fail .InvalidHandshake }
+        let txt = std.bytes.load_u16_be(packet,pos) == 16 && std.bytes.load_u16_be(packet,pos+2) == 1
+        let n = std.bytes.load_u16_be(packet,pos+8).to_u64()
+        pos += 10
+        if pos+n > packet.len { fail .InvalidHandshake }
+        if owner == name && txt && n > 1 && packet[pos].to_u64()+1 == n {
+            let text = std.text.from_utf8_slice(packet[pos+1..pos+n]) catch { std.Malformed { .. } => fail .InvalidHandshake }
+            if text.starts_with("relay=") {
+                let url = strip_slashes(text[6..text.len()])
+                // A public lookup must never redirect a dial to a private URL.
+                for host in n0_relays() {
+                    if url == host || url == "$host." { return host.clone() }
+                }
+            }
+        }
+        pos += n
+    }
+    fail .Protocol("no supported public relay in signed endpoint record")
+}
+
+priv fn http_line(s: Stream, mut budget: u64, until: u64) -> str
+    needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    let line = std.bytes.Bytes.new()
+    while budget > 0 {
+        budget -= 1
+        let b = s.read_exact(1,until)?[0]
+        if b == 10 {
+            let text = line.to_str() catch { std.Malformed { .. } => fail .InvalidHandshake }
+            if !text.ends_with("\r") { fail .InvalidHandshake }
+            return text[0..text.len()-1].clone()
+        }
+        line.push_byte(b)
+    }
+    fail .InvalidHandshake
+}
+
+priv fn pkarr_response(s: Stream, writing: bool, until: u64) -> Vec<u8>
+    needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    let budget: u64 = 16384
+    let status = http_line(s,mut budget,until)?
+    if !status.starts_with("HTTP/1.1 2") && !status.starts_with("HTTP/1.0 2") { fail .Protocol("n0 endpoint record unavailable") }
+    let size: Option<u64> = .None
+    let chunked = false
+    loop {
+        let line = http_line(s,mut budget,until)?
+        if line.is_empty() { break }
+        let at = line.find(":") catch { NotFound { .. } => fail .InvalidHandshake }
+        let value = line[at+1..line.len()].trim()
+        match std.text.ascii_lower_str(line[0..at].clone()) {
+            "content-length" => {
+                if size.is_some() || chunked { fail .InvalidHandshake }
+                size = .Some(std.num.parse_u64(value) ?? std.u64.MAX)
+            },
+            "transfer-encoding" => {
+                if size.is_some() || chunked || value != "chunked" { fail .InvalidHandshake }
+                chunked = true
+            },
+            _ => (),
+        }
+    }
+    if writing { return [] }
+    if size is .Some(n) {
+        if n > 1072 { fail .InvalidHandshake }
+        return s.read_exact(n,until)?
+    }
+    if !chunked { fail .InvalidHandshake }
+    let out = std.bytes.Bytes.new()
+    loop {
+        let line = std.text.ascii_lower_str(http_line(s,mut budget,until)?)
+        if line.is_empty() || line.len() > 8 { fail .InvalidHandshake }
+        let n: u64 = 0
+        for i in 0..line.len() {
+            let b = line.byte(i).to_u64()
+            if b >= 48 && b <= 57 { n = n*16 + b-48 }
+            else if b >= 97 && b <= 102 { n = n*16 + b-87 }
+            else { fail .InvalidHandshake }
+        }
+        if out.len()+n > 1072 { fail .InvalidHandshake }
+        if n == 0 { return out.into_vec() }
+        out.push_bytes(s.read_exact(n,until)?)
+        if !http_line(s,mut budget,until)?.is_empty() { fail .InvalidHandshake }
+    }
+}
+
+priv fn pkarr(id: [u8], body: [u8]) -> Vec<u8>
+    needs { OpenSsl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.os.Libc } fails { LinkError, std.os.Errno } {
+    if id.len != 32 { fail .InvalidHandshake }
+    let fd = relay_socket(.Public("https://$DNS_HOST"))?
+    defer std.sys.Net.close_quiet(move fd)
+    let until = std.sys.Clock.now()+HANDSHAKE_NS
+    let stream = relay_tls(fd,DNS_HOST,false,until)?
+    defer stream.close()
+    let verb = if body.len == 0 { "GET" } else { "PUT" }
+    let request = "$verb /pkarr/${z32(id)} HTTP/1.1\r\nHost: $DNS_HOST\r\nConnection: close\r\nContent-Length: ${body.len}\r\n\r\n"
+    stream.write(std.bytes.of_str(request),until)?
+    if body.len > 0 { stream.write(body,until)? }
+    pkarr_response(stream,body.len > 0,until)?
+}
+
+/// Publish only the home relay. Local addresses stay private. Refresh every
+/// REPUBLISH_NS and on a change of relay, off the relay's forwarding task.
+pub fn MachineKey.publish_n0(key: MachineKey, relay: str)
+    needs { OpenSsl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.os.Libc } fails { LinkError, std.os.Errno } {
+    if !n0_relays().contains(relay) { fail .InvalidHandshake }
+    let hex = key.id()?
+    let id = std.enc.hex_decode_vec(hex) catch { std.Malformed { .. } => fail .InvalidHandshake }
+    let stamp = std.time.wall_ns()
+    if stamp <= 0 { fail .InvalidHandshake }
+    let body = endpoint_record(key,"$relay./",stamp.to_u64()/1000)?
+    let _ = pkarr(id,body)?
+}
+
+pub fn resolve_n0(endpoint: str) -> str
+    needs { OpenSsl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.os.Libc } fails { LinkError, std.os.Errno } {
+    let id = std.enc.hex_decode_vec(endpoint) catch { std.Malformed { .. } => fail .InvalidHandshake }
+    verified_relay(id,pkarr(id,[])?)?
+}
+
+test "signed iroh DNS records bind the relay, timestamp and endpoint identity" {
+    provide { std.sys.Random.Live, OpenSsl } {
+        let key = MachineKey.generate()?
+        let id = std.enc.hex_decode_vec(key.id()?)?
+        let relay = n0_relays()[0].clone()
+        let body = endpoint_record(key,"$relay./",123456789)?
+        assert(verified_relay(id,body)? == relay)
+        let other = std.enc.hex_decode_vec(MachineKey.generate()?.id()?)?
+        assert((try verified_relay(other,body)).is_err())
+        for i in [0u64,64,body.len()-1] {
+            body[i] = body[i] ^ 1
+            assert((try verified_relay(id,body)).is_err())
+            body[i] = body[i] ^ 1
+        }
+    }
+}

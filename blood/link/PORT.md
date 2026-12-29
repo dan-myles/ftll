@@ -13,7 +13,7 @@ processes use `std.sys.ProcSys`.
 | src/error.rs | transport.blood, frame.blood, join.blood |
 | src/frame.rs | frame.blood, frame_tests.blood |
 | src/handshake.rs | handshake.blood, behavior_tests.blood |
-| src/iroh.rs | quic.blood, quic.c, relay.blood, tls.blood, quic_tests.blood, relay_tests.blood. Partial, see below |
+| src/iroh.rs | quic.blood, quic.c, relay.blood, pkarr.blood, tls.blood, quic_tests.blood, relay_tests.blood. Partial, see below |
 | src/lane.rs | lane.blood, lane_tests.blood, quic.blood |
 | src/link.rs | link.blood, readiness.blood, behavior_tests.blood. The caller drives dispatch |
 | src/machine.rs | machine.blood |
@@ -120,9 +120,18 @@ certificates.
 
 A Rust peer can connect directly or through a known iroh v3 relay. OpenSSL
 does not expose iroh's QUIC extensions for hole punching, address discovery
-or multipath migration. A relayed connection stays relayed. Public DNS
-endpoint publication and lookup, path telemetry and network change handling
-remain unported. The public n0 hosts were not contacted.
+or multipath migration. A relayed connection stays relayed. Path telemetry and
+network change handling remain unported.
+
+For n0, call `MachineKey.publish_n0` with the active home relay on
+connection and every five minutes from a separate task. This signs only
+the home relay with the machine key. `IrohTarget.run` resolves the signed
+DNS packet over n0's HTTPS pkarr endpoint and tries the advertised n0
+relay first. Rust iroh-dns 1.6 verified and parsed a Blood packet and
+Blood verified the Rust response locally. A single throwaway identity
+connected to n0's US East relay, published and resolved its record.
+The role owning the listener schedules refresh and selects auto mode.
+
 The construct's relay service and access policy live outside this package.
 Discovery uses IPv4 multicast, handles A and AAAA records, and throttles
 queries per browser. The caller schedules advertisements. Discovery was

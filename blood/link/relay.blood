@@ -56,6 +56,25 @@ priv fn validate_upgrade(stream: Stream, nonce: str, until: u64) needs { OpenSsl
     fail .InvalidHandshake
 }
 
+priv fn relay_tls(fd: view std.os.Fd, host: str, pinned: bool, until: u64) -> Stream from { fd }
+    needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError, std.os.Errno } {
+    std.os.set_nonblocking(fd)?
+    let raw = fd.borrow().raw_fd()
+    let no_roots: i32 = 0
+    let .Some(p) = OpenSsl.relay(raw, std.bytes.of_str(host), if pinned { 1 } else { 0 }, mut no_roots) else {
+        if no_roots != 0 { fail .Protocol("no system CA certificates available for public relay TLS") }
+        fail .Tls
+    }
+    let stream = Stream { input: raw, output: raw, ssl: .Some(p) }
+    errdefer stream.close()
+    loop {
+        let rc = OpenSsl.step(p)
+        if rc == 1 { break }
+        tls_wait(raw, rc, until)?
+    }
+    move stream
+}
+
 pub fn Relay.open(fd: view std.os.Fd, key: MachineKey, hint: RelayHint, owner: str, token: Option<str>) -> Relay from { fd }
     needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
     let url = match hint {
@@ -71,20 +90,9 @@ pub fn Relay.open(fd: view std.os.Fd, key: MachineKey, hint: RelayHint, owner: s
     let pinned = hint is .Commander(_)
     if !pinned && token.is_some() { fail .InvalidHandshake }
     let until = std.sys.Clock.now() + HANDSHAKE_NS
-    std.os.set_nonblocking(fd)?
-    let raw = fd.borrow().raw_fd()
-    let no_roots: i32 = 0
-    let .Some(p) = OpenSsl.relay(raw, std.bytes.of_str(url.host), if pinned { 1 } else { 0 }, mut no_roots) else {
-        if no_roots != 0 { fail .Protocol("no system CA certificates available for public relay TLS") }
-        fail .Tls
-    }
-    let stream = Stream { input: raw, output: raw, ssl: .Some(p) }
+    let stream = relay_tls(fd, url.host, pinned, until)?
     errdefer stream.close()
-    loop {
-        let rc = OpenSsl.step(p)
-        if rc == 1 { break }
-        tls_wait(raw, rc, until)?
-    }
+    let .Some(p) = stream.ssl else { fail .Tls }
     if pinned {
         let expected = std.enc.hex_decode_vec(owner) catch { std.Malformed { .. } => fail .PinMismatch }
         if OpenSsl.relay_pin(p, expected) != 1 { fail .PinMismatch }
@@ -291,7 +299,11 @@ pub fn IrohTarget.run(target: IrohTarget, key: MachineKey, token: Option<str>,
         .Off => fail .Timeout,
         .N0 => {
             if token.is_some() { fail .InvalidHandshake }
-            for url in n0_relays() { hints.push(.Public(url.clone())) }
+            let home: Option<str> = try resolve_n0(target.id)
+            if home is .Some(url) { hints.push(.Public(url.clone())) }
+            for url in n0_relays() {
+                if home != .Some(url.clone()) { hints.push(.Public(url.clone())) }
+            }
         },
         _ => hints.push(target.relay.clone()),
     }
