@@ -107,7 +107,7 @@ priv fn uncertain_repair() -> str {
 priv fn waits_for_boot(command: ftll.protocol.Command) -> bool {
     match command {
         .Setup(.Fix) | .Update(.Opencode) | .Account | .Config(.Apply) => true
-        .Core(.MessageSend | .ThreadCreate | .ScratchCreate | .ThreadMoveProject | .ThreadSideChat |
+        .Core(.MessageSend | .ThreadCreate | .ThreadImport | .ScratchCreate | .ThreadMoveProject | .ThreadSideChat |
             .ThreadFork | .ThreadConfigure | .ThreadSuggest | .ThreadRegenerateTitle | .ThreadCompact |
             .ThreadClear | .ThreadRewind | .ThreadLogins | .ThreadLoginSet | .ModelList | .SlashCommandList |
             .SlashCommandRun | .UsageLimits | .RunInterrupt | .QueueSendNow | .DeliveryRetry |
