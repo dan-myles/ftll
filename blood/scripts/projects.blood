@@ -1,0 +1,109 @@
+namespace ftll.scripts
+
+pub enum ProjectError {
+    Invalid,
+    Timeout,
+    TooLarge,
+    Failed(str),
+}
+
+priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
+    needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.args = args.clone()
+    cmd.timeout_ns = seconds * 1000000000
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file", "GIT_LFS_SKIP_SMUDGE=1", "LC_ALL=C"]
+    for (key, value) in std.sys.Env.vars() {
+        match key {
+            "GIT_CONFIG" | "GIT_DIR" | "GIT_WORK_TREE" | "GIT_INDEX_FILE" | "GIT_ALLOW_PROTOCOL" |
+            "GIT_TERMINAL_PROMPT" | "GIT_LFS_SKIP_SMUDGE" | "LC_ALL" => {},
+            _ => env.push("$key=$value"),
+        }
+    }
+    cmd.env = .Some(env)
+    let out = std.sys.run_bytes(cmd, 16777216)?
+    if out.timed_out { fail .Timeout }
+    if out.truncated { fail .TooLarge }
+    if out.status != (.Code { code: 0 }) {
+        let n = std.num.min(out.stderr.len(), 1000)
+        fail .Failed(std.text.from_utf8_lossy(out.stderr[0..n]).trim())
+    }
+    std.text.from_utf8_lossy(out.stdout)
+}
+
+priv fn branch_ok(name: str) -> bool {
+    if name.is_empty() || name.len() > 200 || name.starts_with("-") || name.contains("..") || name.ends_with(".") { return false }
+    for part in name.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_alnum(b) && b != 45 && b != 95 && b != 46 { return false }
+        }
+    }
+    true
+}
+
+pub fn clone_bundle(dir: str, bundle: Option<str>, origin: str, branch: Option<str>)
+    needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
+    if origin.is_empty() || origin.starts_with("-") || origin.len() > 2048 || origin.contains("\0") { fail .Invalid }
+    let name = branch ?? ""
+    if bundle is .Some(file) {
+        if !file.starts_with("/") || file.contains("\0") { fail .Invalid }
+        let args: Vec<str> = ["clone", "--progress"]
+        if branch_ok(name) {
+            args.push("--branch")
+            args.push(name.clone())
+        }
+        args.push("--")
+        args.push(file.clone())
+        args.push(".")
+        let _ = run(dir, args, 1800)?
+        let _ = run(dir, ["remote", "set-url", "origin", origin.clone()], 600)?
+        if branch_ok(name) { let _ = run(dir, ["remote", "set-head", "origin", name.clone()], 600)? }
+    } else {
+        let _ = run(dir, ["init", "--quiet"], 600)?
+        if branch_ok(name) { let _ = run(dir, ["symbolic-ref", "HEAD", "refs/heads/$name"], 600)? }
+        let _ = run(dir, ["remote", "add", "origin", origin.clone()], 600)?
+    }
+}
+
+pub fn initialize(dir: str, title: str) -> Option<str>
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ProjectError, std.sys.IoError, std.os.Errno } {
+    let name = title.trim()
+    if name.is_empty() || name.len() > 400 { fail .Invalid }
+    let chars: u64 = 0
+    for _ in name.chars() { chars += 1 }
+    if chars > 100 { fail .Invalid }
+    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    defer root.close_quiet()
+    let readme = false
+    let repo = false
+    for entry in root.list_dir()? {
+        if entry.name == "README.md" && entry.kind == .File { readme = true }
+        else if entry.name == ".git" && entry.kind == .Dir { repo = true }
+        else { fail .Invalid }
+    }
+    if !repo { let _ = run(dir, ["init", "--quiet", "--initial-branch=main"], 60)? }
+    if !readme {
+        let fd = root.open_at_bytes("README.md", std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY | std.os.O_CLOEXEC, 420)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, "# $name\n")?
+    }
+    let head = run(dir, ["rev-parse", "--verify", "--quiet", "HEAD"], 20) catch {
+        ProjectError.Failed(_) => "unborn",
+        _ => ?
+    }
+    if head != "unborn" { return .None }
+    let _ = run(dir, ["add", "README.md"], 60)?
+    let _ = run(dir, ["commit", "--quiet", "-m", "Initial commit"], 60) catch {
+        ProjectError.Failed(msg) => {
+            if msg.contains("user.email") || msg.contains("user.name") || msg.contains("Author identity") {
+                return .Some("Git has no name and email for you on this machine, so there's no first commit yet. Set them with git config --global user.name and user.email.")
+            }
+            fail .Failed(msg.clone())
+        },
+        _ => ?
+    }
+    .None
+}

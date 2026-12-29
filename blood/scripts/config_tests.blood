@@ -1,0 +1,21 @@
+namespace ftll.scripts
+
+test "untrusted scripts and symlinked config are refused even with a fallback" {
+    assert (try launch_command(false, "echo no", .User)).is_err()
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("scripts")?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let root = std.os.DirFd.open_dir_nofollow(dir)?
+        defer root.close_quiet()
+        std.sys.write_text("$dir/t3.json", "{}")?
+        assert config(root)?.is_some()
+        std.os.symlink("t3.json", "$dir/ftll.json")?
+        let _ = config(root) catch {
+            std.os.Errno { code } => { assert code == std.os.ELOOP; return },
+            _ => ?
+        }
+        assert false
+    }
+}
+

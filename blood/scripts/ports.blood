@@ -1,0 +1,62 @@
+namespace ftll.scripts
+
+priv fn inspect(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 5000000000
+    cmd.stderr = .Null
+    let result = std.sys.run_bytes(cmd, 16777216)?
+    if result.timed_out || result.truncated { return "" }
+    std.text.from_utf8_lossy(result.stdout)
+}
+
+priv fn descendants(root: u32, table: str) -> Vec<str> {
+    let children = Map.new<u64, Vec<u64>>()
+    for line in table.lines() {
+        let cols = std.text.split_whitespace(line)
+        if cols.len() < 2 { continue }
+        let pid = std.num.parse_u64(cols[0]) ?? 0
+        let parent = std.num.parse_u64(cols[1]) ?? 0
+        if pid == 0 || pid == parent { continue }
+        let kids = children.remove(parent) ?? []
+        kids.push(pid)
+        children.insert(parent, kids)
+    }
+    let queue: Vec<u64> = [root.to_u64()]
+    let pids: Vec<str> = []
+    let seen = Set.new<u64>()
+    let _ = seen.insert(root.to_u64())
+    while pids.len() < queue.len() {
+        let pid = queue[pids.len()]
+        pids.push("$pid")
+        if children.remove(pid) is .Some(kids) {
+            for child in kids {
+                if queue.len() == 4096 { break }
+                if seen.insert(child) { queue.push(child) }
+            }
+        }
+    }
+    pids
+}
+
+pub fn listening(root: u32) -> Vec<u16> needs { std.sys.Process } fails { std.sys.IoError } {
+    if root == 0 { return [] }
+    let table = inspect("ps", ["-axo", "pid=,ppid="])?
+    if table.is_empty() { return [] }
+    let list = std.text.join(descendants(root, table), ",")
+    let result = inspect("lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-Fn", "-p", list])?
+    let ports: Vec<u16> = []
+    for line in result.lines() {
+        if !line.starts_with("n") || !line.contains(":") { continue }
+        let cols = line.split(":")
+        let number = std.num.parse_u64(cols[cols.len() - 1]) ?? 0
+        if number == 0 || number > 65535 { continue }
+        let port = number.to_u16()
+        if !ports.contains(port) {
+            ports.push(port)
+            ports.sort()
+            if ports.len() > 16 { let _ = ports.pop() ?? 0 }
+        }
+    }
+    ports
+}

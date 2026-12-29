@@ -1,0 +1,40 @@
+namespace ftll.scripts
+
+pub const FIRST_POLL_MS: u64 = 250
+pub const POLL_MS: u64 = 2000
+pub const SETTLE_SECONDS: u64 = 600
+
+pub fn config(root: std.os.DirFd) -> Option<(str, str)> needs { std.os.Libc } fails { std.os.Errno, std.Malformed } {
+    for name in ["ftll.json", "t3.json"] {
+        let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+        let file = root.open_at_bytes(name, flags, 0) catch {
+            std.os.Errno { code } => {
+                if code == std.os.ENOENT { continue }
+                fail std.os.Errno { code }
+            }
+        }
+        defer std.os.close_quiet(move file)
+        let info = std.sys.stat_meta(file.fstat()?)
+        if info.kind != .File || info.len > 262144 { fail std.Malformed { at: 0 } }
+        let buf = Vec.filled<u8>(262145, 0)
+        let n: u64 = 0
+        while n < 262145 {
+            let count = file.read(mut buf.items.slice_mut(n, 262145))?
+            if count == 0 { break }
+            n += count
+        }
+        if n > 262144 { fail std.Malformed { at: 0 } }
+        return .Some((name.clone(), std.text.from_utf8_slice(buf[0..n])?))
+    }
+    .None
+}
+
+@derive(Copy)
+pub enum Trigger { User, WorktreeCreated, Settled }
+
+pub fn launch_command(trusted: bool, command: str, trigger: Trigger) -> str fails { std.Malformed } {
+    if !trusted || command.len() > 4096 || command.contains("\0") || command.trim().is_empty() { fail std.Malformed { at: 0 } }
+    let input = if trigger is .Settled { "$command && exit" } else { command.clone() }
+    if input.len() > 8192 { fail std.Malformed { at: 0 } }
+    input
+}

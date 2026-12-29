@@ -1,0 +1,1 @@
+Package { name: "ftll.scripts", deps: [Dep { name: "ftll.protocol" }], ffi: Ffi {} }
