@@ -2,6 +2,7 @@ Package {
     name: "ftll.swarm"
     ffi: Ffi {}
     deps: [
+        Dep { name: "ftll.accounts", allow_ffi: true }
         Dep { name: "ftll.chief", allow_ffi: true }
         Dep { name: "ftll.link", allow_ffi: true }
         Dep { name: "ftll.protocol" }

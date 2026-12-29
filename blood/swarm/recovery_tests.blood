@@ -89,3 +89,18 @@ test "a restart cannot overfill a batch, duplicate settlement or lose a late cre
         assert db.integer("SELECT count(*) FROM captain_inbox WHERE origin='batch:x'", [])? == 1
     }
 }
+
+test "the queue shows an account alert without the provider's rejection details" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, WithQueue, ExtraQueue.Empty } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.chief.subject())?
+        subjects.register(ftll.accounts.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO credentials(id,integration,label,kind,scope,sealed,version,state,created_at,updated_at)
+            VALUES('a','openai','Work','key','{"scope":"all"}',zeroblob(1),2,'{"state":"needs_sign_in","reason":"private diagnostic"}',1,2)"#)?
+        let list = ftll.construct.Contributions.entries(db)?
+        assert list.len() == 1 && list[0].key == "alert:account:a:2"
+        assert !std.json.encode(list).contains("private diagnostic")
+    }
+}

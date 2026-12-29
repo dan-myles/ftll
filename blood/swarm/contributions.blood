@@ -1,23 +1,47 @@
 namespace ftll.swarm
 
+// The CLI combines the queue providers that depend on swarm.
+pub service ExtraQueue default ExtraQueue.Empty {
+    fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error }
+    fn answer(db: ftll.store.Db, key: str, choice: ftll.protocol.QueueAnswer, now: i64) fails { ftll.store.Error, ftll.construct.Rejected }
+}
+
+pub layer ExtraQueue.Empty: ExtraQueue {
+    fn entries(_db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } { [] }
+    fn answer(_db: ftll.store.Db, _key: str, _choice: ftll.protocol.QueueAnswer, _now: i64) fails { ftll.store.Error, ftll.construct.Rejected } {
+        fail ftll.captain.reject("unsupported", "No handler for this queue entry")
+    }
+}
+
 // The listener owns this connection. Recovery precedes worker startup,
 // queue answers start their own transaction, and returns join the host's.
+priv fn restore(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error } {
+    let now = std.time.wall_ns()/1000000
+    ftll.chief.recover(db, now)?
+    // A blocked copy must not make the authoritative SQLite Drive unusable.
+    let restored = try {
+        let _ = ftll.captain.reconcile(db, dir, ftll.captain.DriveCursor {})?
+        true
+    } catch {
+        std.sys.IoError { .. } | ftll.construct.Rejected { .. } => false
+        _ => ?
+    }
+    if !restored {
+        ftll.chief.audit(db, ftll.chief.Audit { request: "drive/restore/$now", action: "drive.restore", outcome: "Could not restore every Drive file. Check folder permissions and symbolic links. The database still holds the revisions." }, now)?
+    }
+}
+
+priv fn queue_entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let list = ftll.chief.entries(db)?
+    let alerts = ftll.accounts.alerts(db)?
+    for entry in move alerts { list.push(move entry) }
+    move list
+}
+
 pub layer Contributions: ftll.construct.Contributions
     needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } {
     fn recover(db: ftll.store.Db, dir: str) fails { ftll.store.Error, ftll.construct.Rejected } {
-        let now = std.time.wall_ns()/1000000
-        ftll.chief.recover(db, now)?
-        // A blocked copy must not make the authoritative SQLite Drive unusable.
-        let restored = try {
-            let _ = ftll.captain.reconcile(db, dir, ftll.captain.DriveCursor {})?
-            true
-        } catch {
-            std.sys.IoError { .. } | ftll.construct.Rejected { .. } => false
-            _ => ?
-        }
-        if !restored {
-            ftll.chief.audit(db, ftll.chief.Audit { request: "drive/restore/$now", action: "drive.restore", outcome: "Could not restore every Drive file. Check folder permissions and symbolic links. The database still holds the revisions." }, now)?
-        }
+        restore(db, dir)?
     }
 
     fn fleet(db: ftll.store.Db, dir: str, hubs: ftll.protocol.hub.project.Hubs, now: i64) -> ftll.protocol.hub.project.Hubs fails { ftll.store.Error, ftll.construct.Rejected } {
@@ -25,11 +49,41 @@ pub layer Contributions: ftll.construct.Contributions
     }
 
     fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } {
-        ftll.chief.entries(db)?
+        queue_entries(db)?
     }
 
     fn answer(db: ftll.store.Db, key: str, choice: ftll.protocol.QueueAnswer, now: i64) fails { ftll.store.Error, ftll.construct.Rejected } {
         ftll.chief.answer(db, key, choice, now)?
+    }
+
+    fn on_return(db: ftll.store.Db, brief: ftll.protocol.QueueBrief) fails { ftll.store.Error } {
+        ftll.chief.on_return(db, brief)?
+    }
+}
+
+pub layer WithQueue: ftll.construct.Contributions
+    needs { ExtraQueue, ftll.store.Sqlite, std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } {
+    fn recover(db: ftll.store.Db, dir: str) fails { ftll.store.Error, ftll.construct.Rejected } {
+        restore(db, dir)?
+    }
+
+    fn fleet(db: ftll.store.Db, dir: str, hubs: ftll.protocol.hub.project.Hubs, now: i64) -> ftll.protocol.hub.project.Hubs fails { ftll.store.Error, ftll.construct.Rejected } {
+        ftll.swarm.fleet(db, dir, hubs, now)?
+    }
+
+    fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } {
+        let list = queue_entries(db)?
+        let extra = ExtraQueue.entries(db)?
+        for entry in move extra { list.push(move entry) }
+        move list
+    }
+
+    fn answer(db: ftll.store.Db, key: str, choice: ftll.protocol.QueueAnswer, now: i64) fails { ftll.store.Error, ftll.construct.Rejected } {
+        if key.starts_with("chief:") || key.starts_with("idea:") || key.starts_with("choice:") {
+            ftll.chief.answer(db, key, choice, now)?
+        } else {
+            ExtraQueue.answer(db, key, choice, now)?
+        }
     }
 
     fn on_return(db: ftll.store.Db, brief: ftll.protocol.QueueBrief) fails { ftll.store.Error } {

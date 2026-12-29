@@ -1,6 +1,6 @@
 # Swarm batches
 
-Register subject() alongside captain and chief. Use handle(work) with the default directory or run(db, dir, work, now) on a worker connection. Provide ftll.swarm.Contributions around ftll.construct.run. This restores Drive copies, reconciles interrupted decisions, adds the three snapshots to hub updates and routes the chief's queue entries, answers and return briefs. The listener schedules the swarm job.
+Register subject() alongside captain and chief. Use handle(work) with the default directory or run(db, dir, work, now) on a worker connection. Provide ftll.swarm.Contributions around ftll.construct.run. This restores Drive copies, reconciles interrupted decisions, adds the three snapshots to hub updates and routes the chief's queue entries, answers and return briefs. Account alerts join these entries. Provide WithQueue in place of Contributions alongside an ExtraQueue layer in the CLI for tools, issue cleanup and Autopilot entries and answers. The listener schedules the swarm job.
 
 - mod.rs maps to subject.blood, batch.blood and settle.blood. Launch validation, recent snapshots, cancellation and reports.
 - plan.rs maps to schedule.blood, plan.blood and settle.blood. Capacity includes starting, running and waiting items. A sent create stays in swarm_sent until its reply has been recorded, including after cancellation. The construct outbox carries satellite requests.
