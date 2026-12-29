@@ -4,6 +4,7 @@ pub struct HubArea {
     width: f32 = 744.0
     project: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     name: str = ""
+    notices: HubNotices = HubNotices {}
     ticket: Option<u64> = .None
     choosing: bool = false
     manage: bool = false
@@ -265,6 +266,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.studio.dirty = true
         }
         .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed {
+            hub_notices(mut app, value)
             side_hubs(mut app.side, value)
             app.hub.home_dirty = true
             app.hub.activity.dirty = true
@@ -373,6 +375,15 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
         if !home && app.side.list.projects.len() > 1 {
             icon_button(mut v, t, "projects", ftll.design.GLYPH_CHEVRON_DOWN, "Choose project", .Hub(.Choose))
+        }
+        if !home && v.width() >= 490.0 {
+            for hub in app.hub.snapshot.hubs {
+                if hub.project != app.hub.project { continue }
+                let (standing, word) = hub_standing(hub)
+                v.spacer("inset", .Fixed(ftll.design.SPACE_X3), .Hug)
+                ftll.design.mark(mut v, t, "status", standing)
+                ftll.design.label(mut v, t, "standing", word, ftll.design.TEXT_UI, t.ink2)
+            }
         }
         v.spacer("space", .Fill, .Hug)
         if home {

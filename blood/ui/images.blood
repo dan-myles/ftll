@@ -8,6 +8,7 @@ pub struct SentFile {
 }
 
 priv fn user_message(text: str, attachments: Vec<ftll.protocol.AttachmentMeta>) -> Message {
+    if attachments.is_empty() && hub_wake(text) is .Some(message) { return move message }
     let message = Message {}
     if !attachments.is_empty() {
         let files = Line { text: "", kind: .Files }

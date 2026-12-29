@@ -1,0 +1,28 @@
+namespace ftll.desktop
+
+// All live windows receive the feed. Deliver each transition once.
+priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused: u64, front: bool)
+    needs { ui.desktop.Host, ui.WindowHost, ftll.ui.Client, Cocoa, std.sys.Stdio } {
+    if desk.pages.is_empty() { return }
+    let active = for i in 0..desk.pages.len() { if desk.pages[i].id == focused { break i } } else { 0 }
+    let looking = if front && desk.pages[active].state.nav.page is .Some(page) && page.area == .Hub && page.path != "home" {
+        "swarm-${desk.pages[active].state.hub.project.value}"
+    } else { "" }
+    for i in 0..desk.pages.len() {
+        let changes = ftll.ui.hub_alerts(mut desk.pages[i].state)
+        if i != 0 { continue }
+        for change in changes {
+            if change.withdraw {
+                ui.desktop.dismiss_notification(change.id) catch { _ => std.sys.Stdio.eprintln("Could not dismiss swarm notification") }
+            } else if looking != change.id {
+                let note = ui.desktop.Notification { title: change.title.clone(), body: change.body.clone(), identifier: .Some(change.id.clone()) }
+                ui.desktop.notify(note) catch { _ => std.sys.Stdio.eprintln("Could not deliver swarm notification") }
+            }
+        }
+    }
+    let .Some(id) = ui.desktop.poll_notification_click() catch { _ => { std.sys.Stdio.eprintln("Could not read notification clicks"); return } } else { return }
+    let .Some(msg) = ftll.ui.hub_clicked(desk.pages[active].state, id) else { return }
+    let window = desk.pages[active].id
+    let action = Action.Page { id: window, msg: move msg }
+    let _ = r.send(mut desk, window, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+}

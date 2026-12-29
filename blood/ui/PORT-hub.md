@@ -14,7 +14,7 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 | hub/outbox.rs | hub_inbox.blood, decision_view.blood, area_files.blood | Partial. Filters tickets by project and uses shared decision controls. |
 | hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Edit names and instructions while keeping the configured action and trigger. Interval, weekly and one-off schedules, previews and thread creation. Missing webhook management and batch creation. |
 | hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood | Partial. Paged agents and shared thread navigation. |
-| hub/notify.rs, hub/turn.rs | | Missing |
+| hub/notify.rs, hub/turn.rs | hub_alerts.blood, ../desktop/hub_alerts.blood, images.blood | Partial. Wake summaries and expandable events. Waiting transitions, withdrawal and click handler require desktop loop hookup. Missing folded background turns and badge parity. |
 
 The desktop shell owns live startup, area command transport, thread selection and native view lifetime.
 Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, tag edits, linked tasks and source threads, quoted comments, replies, resolution and explicit HTML opening use the area transport.
