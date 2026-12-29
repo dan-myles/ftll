@@ -1,0 +1,81 @@
+namespace ftll.satellite
+
+pub struct FileRoot {
+    pub path: str
+    pub worktree: bool
+}
+
+pub fn file_root(db: ftll.store.Db, scope: ftll.protocol.FilesScope) -> FileRoot
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let project = match scope {
+        .Project(id) => id.clone()
+        .Thread(id) => {
+            let thread = thread_record(db,id)?
+            if thread.workspace is .Some(workspace) { return FileRoot { path: workspace.path.clone(), worktree: true } }
+            thread.project.clone()
+        }
+    }
+    let record = project_record(db,project)?
+    FileRoot { path: record.path.clone(), worktree: false }
+}
+
+pub fn FileRoot.canonical(root: FileRoot) -> str needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let path = resolve_project(root.path)?
+    if root.worktree && root.path != path { fail ftll.protocol.RpcError.bad_request("The workspace no longer resolves to itself") }
+    move path
+}
+
+// Lock stripes live outside the checkout. A rename replaces the target inode,
+// so locking the file itself would leave a second writer on the old inode.
+// Aliases of one workspace use the same stripe even across thread scopes.
+priv fn writer_lock(data: str, canonical: str) -> std.os.Fd
+    needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno, std.sys.IoError } {
+    let dir = std.path.join(data,"save-locks")
+    std.sys.Fs.make_dir_all(dir)?
+    let locks = std.os.DirFd.open_dir_nofollow(dir)?
+    defer locks.close_quiet()
+    let hash = ftll.files.hash_hex(std.bytes.of_str(canonical))
+    let fd = locks.open_at_bytes(hash[0..2],std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow(),0o600)?
+    errdefer std.os.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.Exclusive)?
+    move fd
+}
+
+priv fn file_operation(data: str, canonical: str, root: std.os.DirFd, command: ftll.protocol.FilesCommand) -> ftll.protocol.Reply
+    needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env }
+    fails { ftll.files.Error, std.os.Errno, std.sys.IoError } {
+    let reply: ftll.protocol.FilesReply = match command {
+        .List { dir, .. } => ftll.files.list(root,dir)?
+        .Read { path, .. } => .Content { file: ftll.files.read(root,path)? }
+        .Write { path, base, text, .. } => {
+            let lock = writer_lock(data,canonical)?
+            defer std.os.close_quiet(move lock)
+            let hash = ftll.files.save(root,path,text,base)?
+            .Written { hash: move hash, size: text.len() }
+        }
+        .Find { query, limit, .. } => ftll.files.matches(ftll.files.index(root)?,query,limit)?
+        .Editors { .. } => .Editors { editors: ftll.files.editors() }
+        .Exist { paths, .. } => ftll.files.missing(root,paths)?
+        .Open { path, editor, line, .. } => {
+            ftll.files.open_editor(root,path,editor,line)?
+            return .Core(.Accepted)
+        }
+    }
+    .Workspace(move reply)
+}
+
+pub fn files_command(data: str, scope: FileRoot, command: ftll.protocol.FilesCommand) -> ftll.protocol.Reply
+    needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env } fails { ftll.protocol.RpcError } {
+    let path = scope.canonical()?
+    let root = std.os.DirFd.open_dir_nofollow(path) catch { _ => fail ftll.protocol.RpcError { code: .NotFound, message: "The project folder is unavailable" } }
+    defer root.close_quiet()
+    file_operation(data,path,root,command) catch {
+        ftll.files.Error.Stale => fail ftll.protocol.RpcError { code: .Conflict, message: "The file changed since it was opened" }
+        ftll.files.Error.TooLarge => fail ftll.protocol.RpcError.bad_request("File operation exceeds the size limit")
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { fail ftll.protocol.RpcError { code: .NotFound, message: "File not found" } }
+            fail ftll.protocol.RpcError.bad_request("Cannot access this path in the workspace")
+        }
+        _ => fail ftll.protocol.RpcError.internal("File operation failed")
+    }
+}

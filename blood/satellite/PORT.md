@@ -35,7 +35,7 @@ typed data for transfer landing when needed.
 | src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. Missing independent run scheduling and delivery ordering across concurrent steers. |
 | src/orchestrator/slots.rs | admission.blood reads the next durable ticket. Missing drain scheduling. |
 | src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Missing retries, send now and slash commands. |
-| src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. Missing question file integration. |
+| src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. dispatch.blood attaches question files before dispatch. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. service.blood refreshes subscriptions after commits. Large snapshots still share the SQLite owner. |
@@ -57,13 +57,13 @@ The following files still need implementation or registration.
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. Missing backend supervision and full reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
 | src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
-| files, attachments, artifacts | File dispatch, writer locks, scheduling and publication |
+| files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Missing shared indexes, grep subscriptions, notifications and artifact publication. |
 | git, repos | Git actions, PR and candidate workers, locks and transfer |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
 
 A temporary main called standalone with --no-opencode. On ephemeral TCP,
 the Rust construct accepted registration, announced the satellite in its
-fleet and forwarded project.add. Retrying returned the identical project.
+fleet and forwarded project.add. Retrying returned the identical project. After a SIGKILL following the receipt, the construct observed offline then online, and replay returned the same project.
 Missing live agent, approval and mid-run SIGKILL checks.
 
 needs ftll.opencode: a public State constructor taking normal and optional

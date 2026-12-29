@@ -24,11 +24,11 @@ priv enum Completion {
     WorkerError(ftll.protocol.RpcError)
 }
 
-priv fn perform(work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
+priv fn perform(data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
         .Prepare(request,job) => {
-            let value = try prepare_call(job,limit,std.sys.Clock.wall().ns/1000000)
+            let value = try prepare_call(data,job,limit,std.sys.Clock.wall().ns/1000000)
             .Some(.Prepared(request.clone(),move value))
         }
         .Deliver(job) => {
@@ -54,6 +54,7 @@ priv fn perform(work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<
 }
 
 priv linear struct Worker {
+    data: str
     env: std.sys.EnvMap
     receiver: std.sync.Receiver<Work>
     sender: std.sync.Sink<ReadJob>
@@ -72,14 +73,14 @@ priv fn work_loop(move worker: Worker)
     provide { std.sys.Env.Fixed(worker.env.clone()) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
-        if perform(job,worker.limit) is .Some(done) {
+        if perform(worker.data,job,worker.limit) is .Some(done) {
             if worker.sender.send(.Done(move done)) is .Err(_) { return }
         }
     }
     }
 }
 
-priv fn start_workers(count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.Channel<ReadJob>, limit: Option<ftll.protocol.RuntimeMode>)
+priv fn start_workers(data: str, count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.Channel<ReadJob>, limit: Option<ftll.protocol.RuntimeMode>)
     -> Vec<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
     fails { std.sys.IoError } {
     let workers = Vec.new_linear<std.sys.Thread<()>>()
@@ -90,7 +91,7 @@ priv fn start_workers(count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.
     let source = queue.with_receiver { r => r.share() }
     defer std.sync.Receiver.release(move source)
     for _ in 0..count {
-        let worker = Worker { env: std.sys.Env.snapshot(), receiver: source.share(), sender: jobs.sink(), limit }
+        let worker = Worker { data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: jobs.sink(), limit }
         match std.sys.Thread.spawn(move worker,{ move input => work_loop(move input) }) {
             .Ok(thread) => workers.push_linear(move thread)
             .Err(e) => { dispose_worker(move e.arg); fail e.error }

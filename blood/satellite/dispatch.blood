@@ -4,6 +4,8 @@ namespace ftll.satellite
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
     Add(str)
+    Files(FileRoot,ftll.protocol.FilesCommand)
+    Question(PendingAnswer,Vec<ftll.protocol.Question>,Map<str,Vec<ftll.protocol.Attachment>>)
     Create(ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
     Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery)
     Respond(PendingAnswer)
@@ -12,6 +14,7 @@ pub enum Preparation {
 
 pub enum Prepared {
     Project(ftll.protocol.Project)
+    Files(ftll.protocol.Reply)
     Created(PreparedThread)
     Message(PreparedMessage, ftll.protocol.Delivery)
     Answered(PendingAnswer)
@@ -42,6 +45,10 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
+        .Files(command) => {
+            if command is .Write { scope: .Thread(id), .. } { refuse_moving(db,id)? }
+            .Files(file_root(db,command.scope())?,command.clone())
+        }
         .Core(.ProjectAdd { path }) => .Add(path.clone())
         .Core(.ThreadCreate { project, title, model, workspace }) => {
             if !(workspace is .Local) { fail unsupported_feature("Workspace preparation is unavailable") }
@@ -62,8 +69,12 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         }
         .Core(.ApprovalRespond { thread, approval, decision }) => .Respond(prepare_answer(db,thread,approval,.Decision(decision))?)
         .Core(.QuestionRespond { thread, request, answers, files }) => {
-            if !files.is_empty() { fail unsupported_feature("Run the question file worker before answering") }
-            .Respond(prepare_answer(db,thread,request,.Answers(answers.clone()))?)
+            if files.is_empty() { return .Respond(prepare_answer(db,thread,request,.Answers(answers.clone()))?) }
+            let .Some(raw) = db.request_item(thread.value,request.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such question" } }
+            let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail ftll.store.Error.Invalid }
+            let .UserInputRequest { questions, .. } = item.body else { fail ftll.protocol.RpcError.bad_request("Expected a question") }
+            let pending = prepare_answer(db,thread,request,.Answers(answers.clone()))?
+            .Question(move pending,questions.clone(),files.clone())
         }
         _ => .Machine(call.clone())
     }
@@ -84,10 +95,23 @@ priv fn backend_error(error: ftll.backend.BackendError) -> ftll.protocol.RpcErro
     ftll.protocol.RpcError { code: .Backend, message: move message }
 }
 
-pub fn prepare_call(work: Preparation, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> Prepared
+pub fn prepare_call(data: str, work: Preparation, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> Prepared
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
     fails { ftll.protocol.RpcError } {
     match work {
+        .Files(root,command) => .Files(files_command(data,root,command)?)
+        .Question(pending,questions,files) => {
+            let reply = pending.clone()
+            let .Answers(.Some(values)) = reply.answer else { fail ftll.protocol.RpcError.bad_request("Files need answers") }
+            let words = values.clone()
+            attach_answers(std.path.join(data,QUESTION_FILES),reply.thread,reply.id,questions,files,mut words) catch {
+                ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+                _ => fail ftll.protocol.RpcError.internal("Could not save the answer files")
+            }
+            reply.answer = .Answers(.Some(normalize_answers(words)?))
+            reply.send() catch { e => fail backend_error(e) }
+            .Answered(move reply)
+        }
         .Add(path) => {
             let project = new_project(resolve_project(path)?,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a project ID") }
             inspect_project(mut project,false) catch { _ => fail ftll.protocol.RpcError.internal("Could not inspect the project") }
@@ -125,6 +149,12 @@ pub fn refuse_call(db: ftll.store.Db, request: ftll.protocol.RequestId, error: f
 pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now: i64, limit: Option<u64>)
     -> str needs { ftll.store.Sqlite, MachineServices } fails { ftll.store.Error, ftll.protocol.RpcError } {
     match prepared {
+        .Files(reply) => {
+            if call.command is .Files(.Write { .. }) || call.command is .Files(.Open { .. }) {
+                return transact(db,call.request,{ => .Ok(reply.clone()) })?
+            }
+            "{\"Ok\":${std.json.encode(reply)}}"
+        }
         .Project(project) => register_project(db,call.request,project)?
         .Created(thread) => commit_thread(db,call.request,thread)?
         .Message(message,delivery) => commit_message(db,call.request,message,delivery,now,limit)?

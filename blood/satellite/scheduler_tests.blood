@@ -22,7 +22,7 @@ test "duplicate RPCs wait for one worker and replay the committed project" {
         defer { let _ = Listener.close(move host) }
         let queue = std.sync.Channel.new<Work>(16)
         defer std.sync.Channel.release(move queue)
-        let workers = start_workers(2,queue,host.jobs,.None)?
+        let workers = start_workers(root.path(),2,queue,host.jobs,.None)?
         defer {
             queue.close()
             Vec.drain_with(move workers) { move worker => std.sys.Thread.join(move worker) }

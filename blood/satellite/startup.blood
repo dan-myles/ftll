@@ -52,7 +52,7 @@ pub fn standalone(args: [str]) -> u8
     let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }
     provide { WithoutAgent, CoreOnly } {
-        serve(listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
+        serve(config.data_dir,listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
     }
     0
 }
