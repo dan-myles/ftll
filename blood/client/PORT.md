@@ -27,14 +27,14 @@ rows block cutover.
 | session_file.rs | session_file.blood | Selected file import and format allowlists |
 | userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Desktop drains save_now on normal shutdown. Two launches retained the scaled window frame and unrelated Rust settings |
 | userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
-| app_update.rs | app_update.blood | Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Desktop Settings offers Download or Restart to update for newer versions. Construct requires its verified release. Same-version replacements are refused. Signed staging checked separately from the settings snapshot, live rollout unverified |
+| app_update.rs | app_update.blood | Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Desktop Settings offers Download or Restart to update for newer versions. Construct requires its verified release. Same-version replacements are refused. Settings installed a temporary-key release on a managed Mac. See the [caller audit](../../docs/BLOOD-CALLER-AUDIT.md) for pairing and restart checks |
 | this_mac.rs | this_mac.blood | Survey, stop, role change and removal. A disposable data directory and preferences were removed with a sibling retained. No active service or shim in that check |
 | stage.rs | media.blood | Stage frames, orbit and view replay |
 | screen.rs | media.blood | Device screen bytes and input |
 
 MachineKey.from_seed takes the decoded keychain value directly.
 Run blood/client/fixtures/check-release.sh on macOS with minisign to test the signed download. It creates a disposable workspace and a new test key for each run.
-needs ftll.ui: setup, final save and same-protocol bundle consent. The desktop now routes device settings before role selection. The desktop preferences service handles release consent. Separate live area commands handle Construct settings.
+The desktop now routes device settings before role selection. The desktop preferences service handles release consent. Separate live area commands handle Construct settings.
 
 ## Reference run
 
@@ -101,8 +101,7 @@ OpenTerminal, WriteTerminal and ResizeTerminal address Pane by thread and
 terminal ID. Use new_terminal_id() for each new pane. DetachTerminal
 retires only the local attachment. Reopen with the same ID and no open
 options. CloseTerminal also stops the remote process. Attached reports the remote metadata. PaneOutput carries only
-that terminal’s frames. The desktop shortcut Terminal still uses one default
-pane per thread. Two simultaneous explicit terminals on the same Rust
+that terminal’s frames. The desktop can open multiple panes per thread. Two simultaneous explicit terminals on the same Rust
 thread over QUIC each returned their own distinct marker.
 
 Client tests cover split packet recovery and one-shot credential submission.
@@ -185,8 +184,8 @@ preserves the role choice and reports credential or record deletion errors.
 
 ## Unsent messages
 
-The desktop should debounce ordinary composer changes, flush dirty windows
-before closing and drain the worker on quit. Never submit a private answer
+The desktop debounces ordinary composer changes, flushes dirty windows
+before closing and drains the worker on quit. Never submit a private answer
 or Sensitive operation. Use the authenticated LinkInfo.log as scope and
 key new conversations by project. A Prompt holds text, quote, attachment
 paths and optional conversation text. Files stay where the user chose them.

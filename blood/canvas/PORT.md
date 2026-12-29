@@ -68,8 +68,8 @@ Local and Open in the desktop shell, and clear the draft on acknowledgement.
 Binding reads never open a connection. The desktop must only supply images
 already available to the project.
 
-The desktop and UI packages belong to the host worker. They still need to
-mount view, place confirms below the message field and route local controls.
+The desktop UI mounts the conversation in construct_view and places confirms
+below the message field. The host routes local controls.
 Use client Op.Command or Op.Request for Chief, Canvas and Queue commands. The standalone
 construct view provides the gallery shell and latest exchange. The host can
 use its own rail, conversation, copy, undo, dictation and navigation instead.
@@ -90,8 +90,8 @@ Build ftll.canvas.live.main with a thread ID and a JSONL capture as
 arguments. Each line holds elapsed_ns since asking and a protocol StreamItem
 in item. The example saves reply.md, canvas.canvas and timings.json under
 .snaps. A client can instead push received samples to live.Run. This covers
-the event fold and timing report. Opening a live Construct, seeding its
-project and sending the question require the missing client integration.
+the event fold and timing report. The example only replays captures. The desktop connects to the live Construct
+through the client.
 
 ## Differences seen in the renders
 
@@ -108,10 +108,9 @@ include a matching picture for each of the sixteen authored gallery files.
   by reducing tall diagrams. Some absolute marks can still overlap or clip.
 - Today, moved, quiet, calm, grains and working use the latest exchange.
   The generic queue card, rail and working layer differ from desktop chrome.
-  The conversation does not yet expose the complete transcript, chat drag
-  gesture or rich markdown. Fleet, machine load, thread and queue readings
-  come from received data. Swarm costs, PRs, builds, usage, run and move
-  readings still require host data in State.live.
+  The desktop supplies the conversation and drag grip. construct_live and
+  construct_history publish fleet, machine load, thread, queue, swarm costs,
+  PRs, builds, usage, run and move readings.
 - Set, snap and glide interpolate geometry. Arrival uses the design settle
   spring. Exit, stagger, pulse, per-word transitions and uninterrupted
   velocity across retargets still differ. The host supplies elapsed time.
