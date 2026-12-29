@@ -14,9 +14,9 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
 | settings/view/projects.rs | settings_fleet | Per-project swarms and inbound messages. Remaining project-specific controls missing. |
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. One-use credentials via settings_sensitive. Live subscription completion unverified. |
-| settings/accounts_view.rs | settings_vault | Rows, per-machine application state and version-matched meters. Expiry and reset times missing. |
+| settings/accounts_view.rs | settings_vault, settings_subscriptions | Subscription filter, account actions, allowance reset times, sign-in status and version-checked renewal. The full account view still lacks expiry details. |
 | settings/accounts_view/sheets.rs | settings_view, settings_vault, settings_signin | Key, subscription, custom endpoint, machine and import sheets. Keyboard focus containment and geometry differ. |
-| settings/backups.rs | settings_backups, settings_services | Schedule, recent copies and history, manual backup, matched admin export, SaveBackup with permission recheck and restore commands. Polls running jobs. UTC dates, desktop save unverified. |
+| settings/backups.rs | settings_backups, settings_services | Schedule, recent copies and history, manual backup, matched admin export, SaveBackup with permission recheck and restore commands. Polls running jobs. UTC dates, desktop picker and transfer wired, live save unverified. |
 | settings/diagnostics.rs | settings_fleet | Explicit checks and verdicts. Fix actions missing. |
 | settings/diagnostics/summary.rs | settings_summary | Connection, database findings and capacity. Live session readings and copy missing. |
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. Later machine application events and delayed catalog refresh missing. |
@@ -34,13 +34,13 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/usage.rs | settings_services, settings_usage | Period, totals, provider and model breakdowns, per-model rate editing and reset. Per-project view and subscription limits missing. |
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars and date labels. Hover and localization incomplete. |
 | settings/worker_tools.rs | settings_fleet | Defaults, machine switches, inheritance and availability. Capacity and detail editors missing. |
-| onboarding/mod.rs | onboarding | Role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
+| onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
 | onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, two columns and tour copy. Desktop mounts the art and animates launch. Tour transitions and strand motion differ. |
 | onboarding/view/accounts.rs | onboarding_view, settings_vault | Free, key, default, machine import and subscription paths. Remote sign-in and browser launch need end-to-end checks. |
 | onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
 | onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Scan again, grouped selection, secret hints, copying, stop waiting and grouped receipt. Conflict resolution and detailed review missing. |
-| onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. QR and SSH missing. Scripted scenes use a manual join check without an invitation. |
+| onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
 | connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. PauseConnecting and ForgetConstruct need desktop confirmation. Route repair incomplete. |
@@ -57,11 +57,13 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 
 ## Verification
 
-In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. In a native window the accessibility action All settings focused the directory field. Typing merge carried all five letters into settings search. Escape closed the connection card and masked sign-in sheet. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard. The 15 package checks include administrator validation for backup export and delayed sign-in. A temporary project exercise checked the first thread request after final confirmation and rejection of a late import receipt after Stop waiting. In a scripted window, the keyboard entered team/test, selected a new worktree and advanced to Machines. Escape stopped waiting for a scripted import and Return retried the six items and showed a grouped receipt. From the joined scene, Return then Command-period opened the map with Iris and forge. A separate delayed-reply exercise checked that the map waits for a confirmed finish and that choosing the tour opens its first page after the login decision.
+In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. In a native window the accessibility action All settings focused the directory field. Typing merge carried all five letters into settings search. Escape closed the connection card and masked sign-in sheet. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard. The 16 package checks include administrator validation for backup export, delayed sign-in and refusal to renew a subscription after its account version changes. A temporary project exercise checked the first thread request after final confirmation and rejection of a late import receipt after Stop waiting. In a scripted window, the keyboard entered team/test, selected a new worktree and advanced to Machines. Escape stopped waiting for a scripted import and Return retried the six items and showed a grouped receipt. From the joined scene, Return then Command-period opened the map with Iris and forge. A separate delayed-reply exercise checked that the map waits for a confirmed finish and that choosing the tour opens its first page after the login decision.
+
+A temporary scripted exercise skipped an outstanding scan and delivered its reply after Skip. It checked returning from Add another, re-entering setup with saved progress, filtering subscriptions and opening the SSH review then cancelling with no pending machine command. The native automation connection closed before the SSH keyboard check. No host connection or installation was attempted.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. The 130 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. The captures span multiple builds while the shell and design components were changing. The 130 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
@@ -114,9 +116,9 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-import-done | 4.73 | 4.51 | Switches, source notes and receipt spacing |
 | ob-import-empty | 5.77 | 5.54 | Switches, source notes and receipt spacing |
 | ob-launch | 7.77 | 7.29 | Settled frame only, no reveal captured |
-| ob-machines | 7.13 | 6.57 | Link delivery, machine count and timing |
+| ob-machines | 6.05 | 5.48 | Link delivery, machine count and timing |
 | ob-machines-joined | 8.97 | 9.33 | Link delivery, machine count and timing |
-| ob-machines-lan | 6.21 | 5.62 | Link delivery, machine count and timing |
+| ob-machines-lan | 6.28 | 5.69 | Link delivery, machine count and timing |
 | ob-machines-pairing | 7.35 | 6.94 | Link delivery, machine count and timing |
 | ob-paired | 5.93 | 5.72 | Topology scale, background, title bar and copy |
 | ob-project | 4.69 | 4.43 | Repository field, workspace selector and copy |
@@ -141,11 +143,11 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-welcome | 7.77 | 7.28 | Topology scale, background, title bar and copy |
 | ob-welcome-starting | 6.49 | 5.73 | Topology scale, background, title bar and copy |
 | offline | 9.19 | 10.48 | Thread fixtures and queue controls |
-| settings-account-usage | 11.3 | 12.16 | Account state, row actions, sheet geometry |
-| settings-accounts | 10.95 | 11.78 | Account state, row actions, sheet geometry |
+| settings-account-usage | 10.64 | 11.44 | Account state, row actions, sheet geometry |
+| settings-accounts | 10.47 | 11.25 | Account state, row actions, sheet geometry |
 | settings-accounts-codex | 11.57 | 14.7 | Account state, row actions, sheet geometry |
-| settings-accounts-empty | 7.01 | 8.04 | Account state, row actions, sheet geometry |
-| settings-accounts-key | 12.08 | 16.43 | Account state, row actions, sheet geometry |
+| settings-accounts-empty | 6.37 | 7.36 | Account state, row actions, sheet geometry |
+| settings-accounts-key | 11.69 | 15.81 | Account state, row actions, sheet geometry |
 | settings-appearance | 7.62 | 8.78 | Sidebar, tabs, type, controls and section spacing |
 | settings-backups | 7.87 | 8.96 | Dates, retention rows and export controls |
 | settings-backups-first | 6.62 | 7.83 | Dates, retention rows and export controls |
@@ -178,7 +180,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-slack | 9.57 | 11.47 | Settings depth, picker and fields |
 | settings-slack-picker | 9.8 | 11.41 | Settings depth, picker and fields |
 | settings-source-control | 7.65 | 9.35 | Sidebar, tabs, type, controls and section spacing |
-| settings-subscriptions | 15.55 | 34.58 | Sidebar, tabs, type, controls and section spacing |
+| settings-subscriptions | 10.19 | 11.03 | Claude and Antigravity icons, active labels, list spacing and sidebar |
 | settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |
 | settings-this-mac | 9.14 | 10.41 | Laptop icon, paths, refresh button and spacing |
 | settings-threads | 10.0 | 11.27 | Sidebar, tabs, type, controls and section spacing |
