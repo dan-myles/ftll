@@ -632,30 +632,42 @@ pub struct Launch {
     priv dir: str
     priv remote: Option<Remote>
     priv env: std.sys.EnvMap
+    priv connect: bool = false
 }
 
-pub fn launch() -> Launch needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Process, ftll.keychain.Security } fails { ftll.link.LinkError } {
+// Settings are available before role selection. This launch has no
+// credentials and cannot start a Construct or dial a local listener.
+pub fn device_launch() -> Launch needs { std.sys.Env } fails { ftll.link.LinkError } {
     let .Some(dir) = root() else { fail .Protocol("Cannot locate the FTLL data folder") }
-    let .Some(value) = choice(dir)? else { fail .Protocol("Choose this Mac’s role to connect") }
-    let remote: Option<Remote> = .None
-    if value.role == .Client {
-        let data = "$dir/client"
-        remote = load(data, ftll.keychain.open(data))?
-        if remote.is_none() { fail .Protocol("Pair with a Construct to connect") }
-    }
     let env = std.sys.EnvMap.empty()
     for key in ["HOME", "XDG_CONFIG_HOME", "FTLL_PORT", "FTLL_CONFIG_DIR", "TZ"] {
         if std.sys.Env.var(key) is .Some(v) {
             env = env.set(key, v) catch { _ => fail .Protocol("Invalid environment") }
         }
     }
-    Launch { dir, remote, env }
+    Launch { dir, remote: .None, env }
+}
+
+pub fn launch() -> Launch needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Process, ftll.keychain.Security } fails { ftll.link.LinkError } {
+    let config = device_launch()?
+    let .Some(value) = choice(config.dir)? else { fail .Protocol("Choose this Mac’s role to connect") }
+    if value.role == .Client {
+        let data = "${config.dir}/client"
+        config.remote = load(data, ftll.keychain.open(data))?
+        if config.remote.is_none() { fail .Protocol("Pair with a Construct to connect") }
+    }
+    config.connect = true
+    move config
 }
 
 pub fn run(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
     std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } {
+    if !config.connect {
+        let _ = out.send(.Problem("Choose this Mac’s role to connect"))
+        return
+    }
     provide { std.sys.Env.Fixed(config.env.clone()) } { reconnect(config, ops, out) }
 }
 

@@ -156,3 +156,9 @@ Only submit the last after the user accepts a same-protocol build.
 Settings returns the saved values with their new revision. AppInstalled
 signals that the replacement started. A throwaway settings check wrote a
 toggle, rejected a stale revision and an invalid value, then cleared it.
+
+Before choosing a role, device_launch() captures the data and preferences
+locations without loading any identity. It may only run device, never a
+connection. After pairing or changing role, close the previous connection
+channels, cancel the old task and pass launch() to a fresh worker with new
+channels. Reconnect only redials the same peer.
