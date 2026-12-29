@@ -1,0 +1,35 @@
+namespace ftll.satellite
+
+@derive(Copy, Eq)
+pub enum Peer { Client, Commander }
+
+pub struct MachineCall {
+    pub peer: Peer
+    pub request: ftll.protocol.RequestId
+    pub command: ftll.protocol.Command
+}
+
+pub fn MachineCall.authorize(call: MachineCall) fails { ftll.protocol.RpcError } {
+    if call.peer == .Commander { return }
+    match call.command {
+        .Config(.Apply { .. }) | .Transfer(_) | .Repos(_) | .Build(_) | .Credentials(_) |
+        .Update(.Apply { .. }) | .Update(.Release { .. }) | .Update(.Opencode { .. }) =>
+            fail ftll.protocol.RpcError { code: .Forbidden, message: "Only the connected construct can make this request" }
+        _ => ()
+    }
+}
+
+pub struct MachineResult {
+    pub reply: ftll.protocol.Reply
+    pub events: Vec<ftll.protocol.CoreEvent> = []
+}
+
+pub shareable service MachineServices {
+    fn prepare(call: MachineCall) -> MachineResult fails { ftll.protocol.RpcError }
+    fn commit(db: ftll.store.Db, call: MachineCall, result: MachineResult) fails { ftll.store.Error, ftll.protocol.RpcError }
+}
+
+pub fn prepare_machine(call: MachineCall) -> MachineResult needs { MachineServices } fails { ftll.protocol.RpcError } {
+    call.authorize()?
+    MachineServices.prepare(call)?
+}

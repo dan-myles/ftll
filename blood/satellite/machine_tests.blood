@@ -1,0 +1,9 @@
+namespace ftll.satellite
+
+test "transfer authorization comes from the link even when the caller knows the transfer id" {
+    let command = ftll.protocol.Command.Transfer(.Thaw { thread: ftll.protocol.ThreadId { value: "t" }, transfer: "move" })
+    let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "r" }, command: move command }
+    assert (try call.authorize()) is .Err(ftll.protocol.RpcError { code: .Forbidden, .. })
+    call.peer = .Commander
+    call.authorize()?
+}

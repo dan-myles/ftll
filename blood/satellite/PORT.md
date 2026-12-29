@@ -5,8 +5,15 @@ modules in separate files, with a separate PORT-machine.md. Supply
 transfer_subject() returning ftll.store.Subject to open_store(dir, transfer_subject()).
 Call on a blocking worker under ftll.store.Sqlite and std.sys.Random.
 The caller holds the data directory lock and closes the returned database.
-Machine handlers take the borrowed ftll.store.Db, authenticated caller context
-and typed protocol payload. Keep transfer writes in the caller's transaction.
+T3 implements the MachineServices layer from machine.blood in separate files.
+The dispatcher sets MachineCall.peer from the link. prepare_machine authorizes
+the call before the worker runs MachineServices.prepare. Return the typed reply
+and events in MachineResult. Use the request ID for durable external work.
+MachineServices.commit receives a borrowed database in the state owner's
+transaction for short checks and writes only. The core appends the events and
+receipt in that transaction. Never perform network or process work in commit.
+Unsupported calls fail with RpcError. T3 may extend MachineResult with optional
+typed data for transfer landing when needed.
 
 | Rust satellite | Blood |
 | --- | --- |
