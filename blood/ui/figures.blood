@@ -1,0 +1,165 @@
+namespace ftll.ui
+
+priv fn same_figures(a: Line,b: Line) -> bool {
+    if a.figures.len() != b.figures.len() { return false }
+    for i in 0..a.figures.len() {
+        let x = a.figures[i]
+        let y = b.figures[i]
+        if x.kind != y.kind || x.start != y.start || x.end != y.end || x.source != y.source { return false }
+    }
+    true
+}
+
+priv fn collapsed_source(m: Message,k: u64) -> bool {
+    let back = m.blocks[k].figure_back
+    if back == 0 || back > k { return false }
+    let header = m.blocks[k-back]
+    !header.figures.is_empty() && header.figures[0].picture.is_some()
+}
+
+priv fn figure_at(line: Line,byte: u64) -> Option<u64> {
+    for i in 0..line.figures.len() {
+        let r = line.figures[i]
+        if r.kind != .Inline || (byte >= r.start && byte <= r.end) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn inline_scale(p: ftll.figure.Picture,width: f32,font: ui.Font) -> f32 {
+    (font.size_pt/16.0).min((width-24.0).max(16.0)/p.w)
+}
+
+priv fn figure_advances(mut w: Wrap,items: [ftll.figure.Request]) {
+    let stops: Vec<u64> = [0]
+    let advances: Vec<f32> = [0.0]
+    let delta: f32 = 0.0
+    let i: u64 = 0
+    for item in items {
+        let .Some(p) = item.picture else { continue }
+        while i+1 < w.stops.len() && w.stops[i+1] <= item.start {
+            i += 1
+            stops.push(w.stops[i])
+            advances.push(w.advances[i]+delta)
+        }
+        let end = w.advances[i]+delta+p.w*inline_scale(p,w.width,w.font)
+        while i+1 < w.stops.len() && w.stops[i] < item.end { i += 1 }
+        delta = end-w.advances[i]
+        stops.push(w.stops[i])
+        advances.push(end)
+    }
+    for j in (i+1)..w.stops.len() {
+        stops.push(w.stops[j])
+        advances.push(w.advances[j]+delta)
+    }
+    w.stops = move stops
+    w.advances = move advances
+}
+
+// Only request layout for visible rows. A source row can be visible while its
+// fence header is above the scroll anchor. Queue the header in either case.
+priv fn visible_figures(mut app: App,history: bool) {
+    let cursor = if history { app.transcript.past_scroll } else { app.transcript.scroll }
+    let h = if history { app.transcript.past_height } else { app.transcript.height }
+    let end = std.num.min(app.transcript.heights.total(),cursor+ui.engine.height_units(h))
+    while cursor < end && app.construct.pictures.len() < 8 {
+        let (row,block,_) = app.transcript.locate(cursor)
+        let next = app.transcript.heights.top(row)+app.transcript.messages[row].heights.top(block+1)
+        if next <= cursor { break }
+        cursor = next
+        let back = app.transcript.messages[row].blocks[block].figure_back
+        if back > block { continue }
+        let k = block-back
+        let line = app.transcript.messages[row].blocks[k]
+        if line.figures.is_empty() || line.figure_job != 0 || line.hidden { continue }
+        let source = PictureSource.Figures(line.figures.clone())
+        let serial = schedule_picture(mut app,.Figures(Point { row,block: k }),move source)
+        app.transcript.messages[row].blocks[k].figure_job = serial
+    }
+}
+
+priv fn install_figures(mut t: Transcript,p: Point,serial: u64,items: [ftll.figure.Request]) {
+    let i = p.row
+    let k = p.block
+    if i >= t.messages.len() || k >= t.messages[i].blocks.len() || t.messages[i].blocks[k].figure_job != serial { return }
+    let header = t.messages[i].blocks[k].kind == .CodeHeader
+    if items.len() != t.messages[i].blocks[k].figures.len() { return }
+    if header && (items.is_empty() || items[0].picture.is_none()) { return }
+    for j in 0..items.len() { t.messages[i].blocks[k].figures[j].picture = items[j].picture.clone() }
+    t.messages[i].blocks[k].layout = Wrap {}
+    if !header { return }
+    // The original bytes remain selectable, searchable and copyable. Remove
+    // only their occupied height. The normal pane pass anchors the new header.
+    let top = t.heights.top(i)+t.messages[i].heights.top(k)
+    let old = t.messages[i].heights.total()
+    for j in (k+1)..t.messages[i].blocks.len() {
+        if t.messages[i].blocks[j].figure_back != j-k { break }
+        t.messages[i].blocks[j].layout = Wrap {}
+        t.messages[i].heights.set(j,0)
+    }
+    if t.messages[i].folded || t.messages[i].folded_by.is_some() { return }
+    let delta = old-t.messages[i].heights.total()
+    t.heights.set(i,t.messages[i].heights.total())
+    if t.scroll > top { t.scroll = std.num.max(top,t.scroll-delta) }
+    if t.past_scroll > top { t.past_scroll = std.num.max(top,t.past_scroll-delta) }
+}
+
+priv fn figure_scale(p: ftll.figure.Picture,width: f32) -> f32 {
+    ((width-72.0).max(16.0)/p.w).min(1.0).min(460.0/p.h)
+}
+
+priv fn figure_height(p: ftll.figure.Picture,width: f32) -> f32 {
+    (p.h*figure_scale(p,width)+32.0).max(76.0)
+}
+
+priv fn figure_view(mut v: ui.View<Msg>,t: ftll.design.Theme,p: ftll.figure.Picture,diagram: bool,width: f32,point: Point) {
+    let style = if diagram { v.style(ui.Style { bg: .Some(t.well),radius: ftll.design.RADIUS_BUBBLE }) } else { v.style(ui.Style {}) }
+    v.col("margin",ui.Box { h: .Fill,pad: ui.Insets.xy(0.0,8.0) }) { mut v =>
+        v.stack("figure-panel",ui.Box { h: .Fill,style }) { mut v =>
+            v.col("open",ui.Box { h: .Fill,align: .Center,justify: .Center }) { mut v =>
+                p.view(mut v,t,figure_scale(p,width))
+            }
+            v.on_click(.ZoomFigure(.Some(point)))
+            v.describe_click_label("Enlarge figure")
+            let panel = v.scope_id()
+            if !v.hover_within(panel) { return }
+            v.row("tools",ui.Box { justify: .End }) { mut v =>
+                v.col("buttons",ui.Box { w: .Hug }) { mut v =>
+                    icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,"Enlarge",.ZoomFigure(.Some(point)))
+                    icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,"Copy source",.CopyCode(point))
+                }
+            }
+        }
+    }
+}
+
+priv fn figure_overlay(app: App,mut v: ui.View<Msg>) {
+    let .Some(p) = app.transcript.zoomed else { return }
+    if p.row >= app.transcript.messages.len() || p.block >= app.transcript.messages[p.row].blocks.len() { return }
+    let line = app.transcript.messages[p.row].blocks[p.block]
+    let .Some(index) = figure_at(line,p.byte) else { return }
+    let .Some(picture) = line.figures[index].picture else { return }
+    let t = app.theme
+    let width = (v.width()-80.0).max(160.0)
+    let scale = ((width-48.0)/picture.w).min(2.0)
+    let body = (picture.h*scale+20.0).min((v.height()-180.0).max(100.0))
+    let style = v.style(ui.Style { overlay: true,blocks_input: true,bg: .Some(t.scrim) })
+    v.stack("figure-zoom",ui.Box { h: .Fill,style }) { mut v =>
+        v.key(.Escape,ui.Mods {},.ZoomFigure(.None))
+        v.rect("dismiss",ui.Box.fill())
+        v.on_click(.ZoomFigure(.None))
+        v.col("center",ui.Box { h: .Fill,align: .Center,justify: .Center }) { mut v =>
+            v.col("viewer",ui.Box { w: .Fixed(width),h: .Fixed(body+96.0),pad: ui.Insets.all(20.0),
+                style: v.style(ui.Style { blocks_input: true,..ftll.design.surface(t,.Float) }) }) { mut v =>
+                v.row("bar",ui.Box { align: .Center,h: .Fixed(48.0) }) { mut v =>
+                    ftll.design.label(mut v,t,"title",if line.text == "mermaid" { "Mermaid" } else { "Math" },ftll.design.TEXT_TITLE,t.ink)
+                    v.spacer("gap",.Fill,.Hug)
+                    ftll.design.button(mut v,t,"copy","Copy source",.CopyCode(p))
+                    icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Close",.ZoomFigure(.None))
+                }
+                v.scroll("content",ui.Box { h: .Fixed(body) }) { mut v =>
+                    v.col("center",ui.Box { align: .Center }) { mut v => picture.view(mut v,t,scale) }
+                }
+            }
+        }
+    }
+}

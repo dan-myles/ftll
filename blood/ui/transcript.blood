@@ -10,6 +10,9 @@ pub enum Kind { Body, Plan, Footer, Delivery, Files, User, Thought, Command, Hea
 pub struct Link { start: u64, end: u64, url: str }
 
 pub struct Line {
+    figures: Vec<ftll.figure.Request> = []
+    figure_job: u64 = 0
+    figure_back: u64 = 0
     text: str
     marker: u64 = 0
     delivery: Option<ftll.protocol.Undelivered> = .None
@@ -57,6 +60,7 @@ pub struct Message {
 pub struct Transcript {
     last_error: Option<u64> = .None
     recovery: Option<u64> = .None
+    zoomed: Option<Point> = .None
     steps: Map<ftll.protocol.TurnItemId, StepLocation> = Map.new()
     keyboard_focus: bool = false
     inherited: u64 = 0

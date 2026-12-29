@@ -1,0 +1,84 @@
+namespace ftll.figure
+
+@derive(Copy)
+pub struct Unsupported {}
+@derive(Copy, Eq)
+pub enum Kind { Diagram, Formula, Inline }
+
+priv struct Mark {
+    x: f32, y: f32, w: f32, h: f32
+    text: str = "", size: f32 = 0.0, radius: f32 = 0.0
+    frame: bool = false, fill: bool = false
+}
+
+@derive(Copy)
+priv struct Path {
+    x: f32, y: f32, u: f32, v: f32
+    curve: bool = false, vertical: bool = false
+}
+
+pub struct Picture {
+    pub w: f32 = 0.0, pub h: f32 = 0.0
+    priv marks: Vec<Mark> = []
+    priv slices: Vec<Slice> = []
+    priv paths: Vec<Path> = []
+}
+
+priv fn byte(s: str,i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+priv fn label(mut p: Picture,x: f32,y: f32,w: f32,size: f32,s: str) {
+    p.marks.push(Mark { x,y,w,h: size*1.32,size,text: s.clone() })
+}
+
+priv fn rule(mut p: Picture,x: f32,y: f32,w: f32,h: f32) {
+    p.marks.push(Mark { x,y,w,h })
+}
+
+priv fn segment(mut p: Picture,x: f32,y: f32,u: f32,v: f32) {
+    p.paths.push(Path { x,y,u,v })
+}
+
+pub fn Picture.paint<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,x: f32,y: f32,scale: f32) {
+    for m in p.marks {
+        let at = ui.Rect.new(x+m.x*scale,y+m.y*scale,m.w*scale,m.h*scale)
+        if m.size > 0.0 {
+            let font = ui.Font { size_pt: m.size*scale,line_height: at.h,align: .Center,..ftll.design.TEXT_REPLY }
+            let _ = v.paint_text(m.text,ui.PaintText { at,font,color: t.ink })
+        } else {
+            let fill = if m.frame { if m.fill { t.raised } else { ui.Color.clear() } } else { t.ink }
+            let _ = v.paint_rect(ui.PaintRect { at,fill,radius: m.radius*scale,border_w: if m.frame { 1.0 } else { 0.0 },border_color: t.ink3.scale_alpha(0.6) })
+        }
+    }
+}
+
+pub fn Picture.view<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,scale: f32) {
+    let size = ui.Size.new(p.w*scale,p.h*scale)
+    v.stack("figure",ui.Box.fixed(size.w,size.h)) { mut v =>
+        if !p.slices.is_empty() {
+            v.col("slices",ui.Box.fixed(size.w,size.h)) { mut v => wedges(p,mut v,t,scale) }
+        }
+        if !p.paths.is_empty() {
+            v.canvas_static("links",size) { mut c =>
+                let pen = ui.canvas.StrokeStyle { ink: t.ink2.scale_alpha(0.8),width: scale.clamp(1.0,2.0) }
+                for path in p.paths {
+                    let a = ui.canvas.Pt.new(path.x*scale,path.y*scale)
+                    let b = ui.canvas.Pt.new(path.u*scale,path.v*scale)
+                    if path.curve {
+                        let mid = a.mid(b)
+                        let first = if path.vertical { ui.canvas.Pt.new(a.x,mid.y) } else { ui.canvas.Pt.new(mid.x,a.y) }
+                        let last = if path.vertical { ui.canvas.Pt.new(b.x,mid.y) } else { ui.canvas.Pt.new(mid.x,b.y) }
+                        c.cubic_bezier(a,first,last,b,pen)
+                    } else { c.line(a,b,pen) }
+                }
+            }
+        }
+        v.col("labels",ui.Box.fixed(size.w,size.h)) { mut v => p.paint(mut v,t,0.0,0.0,scale) }
+    }
+}
+
+pub fn layout(kind: Kind,source: str) -> Picture fails { Unsupported } {
+    if source.is_empty() || source.len() > 8192 { fail Unsupported {} }
+    let p = if kind == .Diagram { diagram(source)? } else { formula(source,kind == .Inline)? }
+    if p.w <= 0.0 || p.h <= 0.0 || p.w > 3200.0 || p.h > 4000.0 || p.paths.len() > 240 || p.marks.len() > 320 { fail Unsupported {} }
+    move p
+}

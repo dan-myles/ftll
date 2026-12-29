@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub enum PictureSource {
+    Figures(Vec<ftll.figure.Request>)
     Inspect(str)
     Paste(bool, Vec<u8>)
     BoardImage(str, i64, str)
@@ -17,6 +18,7 @@ pub enum PictureSource {
 
 @derive(Copy)
 pub enum PictureTarget {
+    Figures(Point)
     Paste
     Preview
     Sent
@@ -40,6 +42,7 @@ pub struct PictureJob {
 }
 
 pub struct PictureResult {
+    pub figures: Vec<ftll.figure.Request> = []
     pub window_id: u64
     pub serial: u64
     pub target: PictureTarget
@@ -56,6 +59,7 @@ pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
         .BoardImage | .Paste | .Inspect | .CopyFile | .CopyBytes | .DataImage => { result.problem = "Attachments need a desktop window"; .None }
+        .Figures(items) => { result.figures = ftll.figure.typeset(items); .None }
         .File(encoded) => {
             if encoded.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
                 && (try std.enc.base64_decode_vec(encoded, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE {
@@ -101,6 +105,7 @@ priv fn schedule_picture(mut app: App, target: PictureTarget, move source: Pictu
 
 pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
     match result.target {
+        .Figures(p) => install_figures(mut app.transcript,p,result.serial,result.figures)
         .FullImage if app.sent.viewer.serial == result.serial => {
             app.sent.viewer.loading = false
             if result.pixels is .Some(pixels) {

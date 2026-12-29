@@ -91,7 +91,12 @@ priv fn place(mut m: Message, mut at: u64, move line: Line) {
     if at >= m.blocks.len() { m.push(move line) }
     else {
         let same = line.kind == m.blocks[at].kind && line.indent == m.blocks[at].indent
-        let end = if same && line.kind != .Table { stable_bytes(m.blocks[at], line) } else { 0 }
+        let candidate = !line.figures.is_empty() || !m.blocks[at].figures.is_empty()
+        if same && candidate && same_figures(m.blocks[at],line) {
+            line.figures = std.mem.replace(mut m.blocks[at].figures,[])
+            line.figure_job = m.blocks[at].figure_job
+        }
+        let end = if same && (!candidate || line.figure_job != 0) && line.kind != .Table { stable_bytes(m.blocks[at], line) } else { 0 }
         if end > 0 {
             line.layout = std.mem.replace(mut m.blocks[at].layout, Wrap {})
             if end != m.blocks[at].text.len() || end != line.text.len() {
@@ -127,6 +132,11 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
         if at < reuse && m.blocks[at].source == source {
             match batch.events[i] {
                 .Para { text, .. } | .Heading { text, .. } => {
+                    if m.blocks[at].kind == .CodeHeader && !m.blocks[at].figures.is_empty() {
+                        at += 2
+                        marker = ""
+                        continue
+                    }
                     if std.bytes.find_byte(batch.text, text.start, text.end, 91) == text.end {
                         at += 1
                         marker = ""
@@ -164,7 +174,29 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                 if batch.events[i] is .Heading { level, .. } { line.level = level }
                 if !marker.is_empty() { line.marker = marker.len(); append_span(mut line, marker, .Plain); marker = "" }
                 let state = InlineState {}
-                inl.parse(text.slice(batch.text)) { part => inline_event(mut line, mut state, part) }
+                let raw = text.slice(batch.text)
+                if kind == .Body && raw.len() <= 8192 && std.bytes.find_byte(raw,0,raw.len(),36) < raw.len() {
+                    let words = std.text.from_utf8_slice(raw) ?? ""
+                    let trimmed = words.trim()
+                    if trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4 {
+                        let tex = trimmed[2..trimmed.len()-2].trim()
+                        place(mut m,mut at,Line { text: "math",kind: .CodeHeader,source,indent,
+                            figures: [ftll.figure.Request { kind: .Formula,source: tex.clone() }] })
+                        place(mut m,mut at,Line { text: trimmed.clone(),kind: .Code,source,indent,figure_back: 1 })
+                        continue
+                    }
+                    let pos: u64 = 0
+                    for request in move ftll.figure.dollars(words) {
+                        inl.parse(raw[pos..request.start]) { part => inline_event(mut line,mut state,part) }
+                        let start = line.text.len()
+                        append_span(mut line,raw[request.start..request.end],.StringLit)
+                        pos = request.end
+                        request.start = start
+                        request.end = line.text.len()
+                        line.figures.push(move request)
+                    }
+                    inl.parse(raw[pos..raw.len()]) { part => inline_event(mut line,mut state,part) }
+                } else { inl.parse(raw) { part => inline_event(mut line, mut state, part) } }
                 place(mut m, mut at, move line)
             }
             .Rule => place(mut m, mut at, Line { text: "", kind: .Rule, source, indent })
@@ -172,7 +204,20 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                 let language = std.text.from_utf8_slice(info.slice(batch.text)) ?? ""
                 let name = language.trim()
                 let lexer = fence(name)
+                let header = at
+                let figures: Vec<ftll.figure.Request> = []
+                // The source range includes the closing fence. An open preview
+                // ends with the body itself, even when EOF synthesized a newline.
+                if (name == "mermaid" || name == "math" || name == "tex" || name == "latex") &&
+                    text.end > text.start && text.end-text.start <= 8192 && batch.source_span(text).end+3 <= batch.sources[i].end {
+                    let body = std.text.from_utf8_slice(text.slice(batch.text)) ?? ""
+                    if body.lines().len() <= 128 {
+                        figures.push(ftll.figure.Request { kind: if name == "mermaid" { .Diagram } else { .Formula },source: body })
+                    }
+                }
+                let candidate = !figures.is_empty()
                 place(mut m, mut at, Line {
+                    figures: move figures,
                     text: if name.is_empty() { "text" } else { name.clone() },
                     kind: .CodeHeader, source, indent
                 })
@@ -185,6 +230,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                         source: shifted(batch.source_span(range), base), indent, kind: .Code
                     }
                     fence_line(mut lexer, mut line)
+                    if candidate { line.figure_back = at-header }
                     place(mut m, mut at, move line)
                     pos = nl + 1
                 }

@@ -1,0 +1,224 @@
+namespace ftll.figure
+
+@derive(Copy,Eq)
+priv enum Shape { Rect, Rounded, Pill, Circle, Diamond, Cylinder, Double, Hex, Start }
+priv struct Node {
+    id: str, name: str, shape: Shape = .Rect, fields: Vec<str> = []
+    group: u64 = 0, rank: u64 = 0
+    x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0
+}
+priv struct Edge { a: u64,b: u64,text: str,arrow: str }
+priv struct Graph {
+    nodes: Vec<Node> = [], edges: Vec<Edge> = [], groups: Vec<str> = []
+    group: u64 = 0, horizontal: bool = false, reverse: bool = false
+    numbering: bool = false, fragment: bool = false
+    state: bool = false, entity: bool = false, classes: bool = false, sequence: bool = false
+}
+
+priv fn clean(s: str) -> str fails { Unsupported } {
+    let name = s.trim()
+    if name.is_empty() || name.len() > 96 || name.contains("<") || name.contains(">") { fail Unsupported {} }
+    if name.starts_with("\"") && name.ends_with("\"") && name.len() > 2 { return name[1..name.len()-1].clone() }
+    name.clone()
+}
+
+priv fn node(mut g: Graph,s: str,shape: Shape = .Rect,title: str = "") -> u64 fails { Unsupported } {
+    let id = s.trim()
+    if id.is_empty() || id.len() > 64 { fail Unsupported {} }
+    if id != "[*]" {
+        for i in 0..id.len() {
+            let c = id.byte(i)
+            if !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_' || c == '-' || c == '.' || c >= 128) { fail Unsupported {} }
+        }
+        for i in 0..g.nodes.len() {
+            if g.nodes[i].id == id {
+                if !title.is_empty() { g.nodes[i].name = clean(title)?; g.nodes[i].shape = shape }
+                if g.group > 0 { g.nodes[i].group = g.group }
+                return i
+            }
+        }
+    }
+    if g.nodes.len() >= 40 { fail Unsupported {} }
+    let name = if title.is_empty() { id.clone() } else { clean(title)? }
+    let form = if id == "[*]" { Shape.Start } else if g.state { Shape.Rounded } else { shape }
+    g.nodes.push(Node { id: id.clone(),name,shape: form,group: g.group })
+    g.nodes.len()-1
+}
+
+priv fn edge(mut g: Graph,a: u64,b: u64,arrow: str,text: str) fails { Unsupported } {
+    if g.edges.len() >= 56 || text.len() > 80 || (a == b && !g.sequence) { fail Unsupported {} }
+    g.edges.push(Edge { a,b,arrow: arrow.clone(),text: text.trim().clone() })
+}
+
+priv fn flow_node(mut g: Graph,s: str,mut i: u64) -> u64 fails { Unsupported } {
+    let start = i
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '-' && (byte(s,i+1) == '-' || byte(s,i+1) == '.') { break }
+        if c <= 32 || c == '(' || c == '[' || c == '{' || c == '=' || c == '<' { break }
+        i += 1
+    }
+    let id = s[start..i]
+    let rest = s[i..s.len()]
+    for (open,close,form) in [("[[","]]",Shape.Double),("[(",")]",Shape.Cylinder),("([","])",Shape.Pill),("((","))",Shape.Circle),("{{","}}",Shape.Hex),("[","]",Shape.Rect),("(",")",Shape.Rounded),("{","}",Shape.Diamond)] {
+        if !rest.starts_with(open) { continue }
+        let .Ok(pair) = try rest[open.len()..rest.len()].split_once(close) else { fail Unsupported {} }
+        i += open.len()+pair.before.len()+close.len()
+        return node(mut g,id,form,pair.before)?
+    }
+    node(mut g,id)?
+}
+
+priv fn flow(mut g: Graph,s: str) fails { Unsupported } {
+    let i: u64 = 0
+    let a = flow_node(mut g,s,mut i)?
+    while i < s.len() {
+        while byte(s,i) == 32 || byte(s,i) == 9 { i += 1 }
+        if i >= s.len() { break }
+        let rest = s[i..s.len()]
+        let text = ""
+        let op = ""
+        for arrow in ["<-->","-.->","-->","==>","---","-.-","==="] {
+            if rest.starts_with(arrow) { op = arrow.clone(); i += arrow.len(); break }
+        }
+        if op.is_empty() && rest.starts_with("-- ") {
+            let .Ok(pair) = try rest[3..rest.len()].split_once("-->") else { fail Unsupported {} }
+            text = pair.before.trim().clone()
+            i += 6+pair.before.len()
+            op = "-->"
+        }
+        if op.is_empty() { fail Unsupported {} }
+        while byte(s,i) == 32 { i += 1 }
+        if byte(s,i) == '|' {
+            let .Ok(pair) = try s[i+1..s.len()].split_once("|") else { fail Unsupported {} }
+            text = clean(pair.before)?
+            i += pair.before.len()+2
+        }
+        while byte(s,i) == 32 || byte(s,i) == 9 { i += 1 }
+        let b = flow_node(mut g,s,mut i)?
+        edge(mut g,a,b,op,text)?
+        a = b
+    }
+}
+
+priv fn direction(mut g: Graph,s: str) fails { Unsupported } {
+    match s {
+        "LR" | "RL" | "TB" | "TD" | "BT" => {
+            g.horizontal = s == "LR" || s == "RL"
+            g.reverse = s == "BT" || s == "RL"
+        },
+        _ => fail Unsupported {},
+    }
+}
+
+priv fn relation(mut g: Graph,s: str) fails { Unsupported } {
+    let pair = s.split_once(":") ?? std.text.Pair { before: s.clone(),after: "" }
+    let left = pair.before.trim()
+    if g.sequence {
+        if s == "autonumber" { g.numbering = true; return }
+        if left.starts_with("Note over ") || left.starts_with("note over ") {
+            let names = left[10..left.len()].clone().split(",")
+            if names.len() > 2 { fail Unsupported {} }
+            let a = node(mut g,names[0])?
+            let b = node(mut g,names[names.len()-1])?
+            edge(mut g,a,b,"note",pair.after)?
+            return
+        }
+        if s == "end" || s.starts_with("else ") || s.starts_with("loop ") || s.starts_with("alt ") || s.starts_with("opt ") {
+            if g.nodes.is_empty() { fail Unsupported {} }
+            let branch = s == "end" || s.starts_with("else ")
+            if branch != g.fragment { fail Unsupported {} }
+            g.fragment = s != "end"
+            edge(mut g,0,0,if s == "end" { "end" } else if branch { "else" } else { "fragment" },s)?
+            return
+        }
+        for prefix in ["participant ","actor "] {
+            if (try s.strip_prefix(prefix)) is .Ok(name) {
+                let alias = name.split_once(" as ") ?? std.text.Pair { before: name.clone(),after: "" }
+                let _ = node(mut g,alias.before,.Rounded,alias.after)?
+                return
+            }
+        }
+    }
+    if g.entity {
+        let parts = left.split(" ")
+        let words: Vec<str> = []
+        for word in parts { if !word.is_empty() { words.push(word.clone()) } }
+        if words.len() == 1 { let _ = node(mut g,left)?; return }
+        if words.len() != 3 || !(words[1].contains("--") || words[1].contains("..")) { fail Unsupported {} }
+        let .Ok(card) = try words[1].replace("..","--").split_once("--") else { fail Unsupported {} }
+        match card.before { "||" | "|o" | "}o" | "}|" => (), _ => fail Unsupported {} }
+        match card.after { "||" | "o|" | "o{" | "|{" => (), _ => fail Unsupported {} }
+        let a = node(mut g,words[0])?
+        let b = node(mut g,words[2])?
+        edge(mut g,a,b,words[1],pair.after)?
+        return
+    }
+    if g.classes && left.starts_with("class ") { let _ = node(mut g,left[6..left.len()])?; return }
+    if g.state && left.starts_with("state ") {
+        let .Ok(alias) = try left[6..left.len()].split_once(" as ") else { fail Unsupported {} }
+        let _ = node(mut g,alias.after,.Rounded,alias.before)?
+        return
+    }
+    for arrow in ["<|--","--|>","<|..","..|>","*--","o--","--*","--o","-->>","->>","-->","->","..>","--",".."] {
+        let .Ok(link) = try left.split_once(arrow) else { continue }
+        let a = node(mut g,link.before)?
+        let dest = link.after.trim()
+        if g.sequence && (dest.starts_with("+") || dest.starts_with("-")) { dest = dest[1..dest.len()].clone() }
+        let b = node(mut g,dest)?
+        edge(mut g,a,b,arrow,pair.after)?
+        return
+    }
+    if g.sequence { fail Unsupported {} }
+    let n = node(mut g,left)?
+    if !pair.after.is_empty() { g.nodes[n].fields.push(clean(pair.after)?) }
+}
+
+priv fn diagram(source: str) -> Picture fails { Unsupported } {
+    let lines = source.replace(";","\n").lines()
+    if lines.len() > 128 { fail Unsupported {} }
+    let g = Graph {}
+    let header = false
+    let fields: Option<u64> = .None
+    for raw in lines {
+        let s = raw.trim()
+        if s.is_empty() || s.starts_with("%%") { continue }
+        if s.len() > 512 { fail Unsupported {} }
+        if !header {
+            header = true
+            if s == "pie" || s.starts_with("pie ") { return pie(source)? }
+            match s {
+                "sequenceDiagram" => g.sequence = true,
+                "stateDiagram" | "stateDiagram-v2" => g.state = true,
+                "classDiagram" => g.classes = true,
+                "erDiagram" => g.entity = true,
+                _ => {
+                    let .Ok(head) = try s.split_once(" ") else { fail Unsupported {} }
+                    if head.before != "flowchart" && head.before != "graph" { fail Unsupported {} }
+                    direction(mut g,head.after.trim())?
+                },
+            }
+            continue
+        }
+        if fields is .Some(index) {
+            if s == "}" { fields = .None; continue }
+            if g.nodes[index].fields.len() >= 16 || s.len() > 96 { fail Unsupported {} }
+            g.nodes[index].fields.push(s.clone())
+        } else if (g.classes || g.entity) && s.ends_with("{") {
+            let id = s[0..s.len()-1].trim()
+            fields = .Some(node(mut g,id.strip_prefix("class ") ?? id.clone())?)
+        } else if (try s.strip_prefix("direction ")) is .Ok(dir) { direction(mut g,dir.trim())? }
+        else if (try s.strip_prefix("subgraph ")) is .Ok(group) {
+            if g.group != 0 || g.groups.len() >= 8 { fail Unsupported {} }
+            let name = group.trim().clone()
+            if (try name.split_once("[")) is .Ok(parts) && parts.after.ends_with("]") { name = parts.after[0..parts.after.len()-1].clone() }
+            g.groups.push(clean(name)?)
+            g.group = g.groups.len()
+        } else if s == "end" && g.group > 0 { g.group = 0 }
+        else if g.classes || g.entity || g.state || g.sequence { relation(mut g,s)? }
+        else { flow(mut g,s)? }
+    }
+    if fields.is_some() || g.fragment || g.group != 0 || g.nodes.is_empty() { fail Unsupported {} }
+    if g.sequence { return sequence(g)? }
+    ranked(mut g)?
+}

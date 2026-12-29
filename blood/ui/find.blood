@@ -33,7 +33,8 @@ priv fn search(mut f: Find, t: Transcript, back: bool) {
             let line = blocks[block]
             if !std.text.lower(line.text).contains(query) && !std.text.lower(line.detail).contains(query) { continue }
             if old is .Some(p) && p.row == row { f.current = f.hits.len() }
-            f.hits.push(Point { row, block })
+            let target = if collapsed_source(t.messages[row],block) { block-line.figure_back } else { block }
+            f.hits.push(Point { row, block: target })
             break
         }
     }

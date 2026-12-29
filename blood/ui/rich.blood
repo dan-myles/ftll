@@ -81,4 +81,7 @@ priv fn measure(mut w: Wrap, line: Line, theme: ftll.design.Theme, host: u64, st
         }
         offset = w.advances[w.advances.len() - 1]
     }
+    if line.kind == .Body && !line.figures.is_empty() {
+        figure_advances(mut w,line.figures)
+    }
 }

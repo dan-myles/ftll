@@ -1,0 +1,73 @@
+namespace ftll.figure
+
+priv struct Slice { name: str, value: str, weight: f32, start: f32 = 0.0, end: f32 = 0.0 }
+
+priv fn pie(source: str) -> Picture fails { Unsupported } {
+    let title = ""
+    let total: f32 = 0.0
+    let slices: Vec<Slice> = []
+    let first = true
+    for line in source.lines() {
+        let s = line.trim().clone()
+        if s.is_empty() || s.starts_with("%%") { continue }
+        if first {
+            first = false
+            s = s[3..s.len()].trim().clone()
+            if s.starts_with("showData") { s = s[8..s.len()].trim().clone() }
+            if s.is_empty() { continue }
+        }
+        if (try s.strip_prefix("title ")) is .Ok(text) {
+            if !title.is_empty() { fail Unsupported {} }
+            title = clean(text)?
+            continue
+        }
+        let .Ok(item) = try s.rsplit_once(":") else { fail Unsupported {} }
+        let name = clean(item.before)?
+        let value = item.after.trim()
+        if name.char_count() > 28 || value.len() > 12 || slices.len() >= 8 { fail Unsupported {} }
+        let weight = std.num.parse_f32(value) ?? 0.0
+        if !weight.is_finite() || weight <= 0.0 || weight > 1e12 { fail Unsupported {} }
+        slices.push(Slice { name,value: value.clone(),weight })
+        total += weight
+    }
+    if total <= 0.0 { fail Unsupported {} }
+    let p = Picture { w: 544.0,h: 268.0 }
+    if !title.is_empty() { label(mut p,0.0,8.0,p.w,16.0,title) }
+    let start = -std.f32.TAU*0.25
+    let top = 148.0-slices.len().to_f32()*13.0
+    let index: u64 = 0
+    for item in move slices {
+        let fraction = item.weight/total
+        if fraction < 0.002 { fail Unsupported {} }
+        item.start = start
+        start += std.f32.TAU*fraction
+        item.end = start
+        let y = top+index.to_f32()*26.0
+        label(mut p,260.0,y,268.0,13.0,"${item.name}   ${item.value}  ·  ${(fraction*100.0).round().to_u64()}%")
+        p.slices.push(move item)
+        index += 1
+    }
+    move p
+}
+
+priv fn wedges<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,scale: f32) {
+    let batch: Vec<ui.engine.TriInst> = []
+    let x = 122.0*scale
+    let y = 148.0*scale
+    let r = 102.0*scale
+    let colors = [t.palette.copper,t.palette.sage,t.palette.silver,t.palette.pink,t.ink,t.ink3,t.live,t.failure]
+    for i in 0..p.slices.len() {
+        let part = p.slices[i]
+        let color = colors[i]
+        let steps = ((part.end-part.start)*24.0).ceil().to_u64()
+        let a = part.start
+        for j in 0..steps {
+            let b = part.start+(part.end-part.start)*(j+1).to_f32()/steps.to_f32()
+            batch.push(ui.engine.tri_solid(x,y,x+r*std.f32.cos(a),y+r*std.f32.sin(a),x+r*std.f32.cos(b),y+r*std.f32.sin(b),color,1.0,ui.engine.NO_CLIP,ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+            a = b
+        }
+        let top = 150.0-p.slices.len().to_f32()*13.0+i.to_f32()*26.0
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(248.0*scale,top*scale,12.0*scale,12.0*scale),fill: color,radius: 2.0 })
+    }
+    v.tris(batch)
+}

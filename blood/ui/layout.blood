@@ -43,26 +43,32 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     })
 }
 
-priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f: ui.Font, gap: f32) -> bool needs { ui.WindowHost } {
+priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32) -> bool needs { ui.WindowHost } {
+    let f = base_font
+    if line.kind == .Body {
+        for item in line.figures {
+            if item.picture is .Some(p) { f.line_height = f.line_height.max(p.h*inline_scale(p,width,f)) }
+        }
+    }
     let same = line.layout.width == width && line.layout.font == f && line.layout.paragraph_gap == gap
     if same && line.layout.stable == std.u64.MAX { return false }
     let w = std.mem.replace(mut line.layout, Wrap {})
     let text = line.text
     let lo: u64 = 0
-    if w.font == f && w.stable != std.u64.MAX && w.starts.len() > 2 {
+    if line.figures.is_empty() && w.font == f && w.stable != std.u64.MAX && w.starts.len() > 2 {
         // Revisit the last break as a combining character or longer word may move it.
         let stable = w.starts.len() - 3
         while stable > 0 && w.stops[w.starts[stable + 2]] > w.stable { stable -= 1 }
         lo = w.starts[stable]
         w.starts.truncate(stable)
     } else { w.starts.clear() }
-    if w.stable != std.u64.MAX || w.font != f || w.stops.is_empty() || line.kind == .Table {
+    w.width = width
+    if w.stable != std.u64.MAX || w.font != f || w.stops.is_empty() || line.kind == .Table || !line.figures.is_empty() {
         w.font = f
         measure(mut w, line, theme, host, lo)
     }
     // Advances survive a width change even though the line breaks do not.
     if !same { w.starts.clear(); lo = 0 }
-    w.width = width
     w.stable = std.u64.MAX
     let last = w.stops.len() - 1
     if line.kind == .Table && line.columns > 1 {
@@ -106,6 +112,9 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
     if last == 0 { w.starts.push(0) }
     let content = (w.starts.len() - 1).to_f32() * f.line_height
     w.height = if line.kind == .Rule { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X10 } else if line.marker > 0 { ftll.design.SPACE_X1 } else { 0.0 }) }
+    if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture is .Some(p) {
+        w.height = figure_height(p,width)
+    }
     w.inset = (w.height - content) / 2.0
     w.paragraph_gap = gap
     w.inset += gap
@@ -270,6 +279,9 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     if pane > 0.0 {
         app.transcript.past_height = std.num.max(ftll.design.SIZE_ROW, height - dock - ftll.design.SIZE_THREAD_TWO * 2.0 - ftll.design.SPACE_X6 - ftll.design.SIZE_ROW)
     }
-    layout(mut app.transcript, app.theme, host, std.num.max(ftll.design.SIZE_ROW, width - sidebar - panel - margins),
-        std.num.max(ftll.design.SIZE_ROW, height - chrome - dock)) || resized || changed
+    let redraw = layout(mut app.transcript, app.theme, host, std.num.max(ftll.design.SIZE_ROW, width - sidebar - panel - margins),
+        std.num.max(ftll.design.SIZE_ROW, height - chrome - dock))
+    visible_figures(mut app,false)
+    if app.transcript.split { visible_figures(mut app,true) }
+    redraw || resized || changed
 }

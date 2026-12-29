@@ -37,7 +37,7 @@ priv fn disclose(mut m: Message, start: u64) {
     while i < end {
         let hidden = !show || i == end - 1
         m.blocks[i].hidden = hidden
-        let h = if hidden { 0 } else { ui.engine.height_units(std.num.max(estimate(m.blocks[i]), m.blocks[i].layout.height)) }
+        let h = if hidden || collapsed_source(m,i) { 0 } else { ui.engine.height_units(std.num.max(estimate(m.blocks[i]), m.blocks[i].layout.height)) }
         m.heights.set(i, h)
         let line = m.blocks[i]
         i = if line.kind == .Disclosure && !line.expanded { line.until } else { i + 1 }

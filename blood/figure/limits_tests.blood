@@ -1,0 +1,18 @@
+namespace ftll.figure
+
+test "hostile or unsupported figures never request executable content or exceed layout bounds" {
+    let deep = ""
+    for _ in 0..90 { deep.push("{") }
+    deep.push("a")
+    for _ in 0..90 { deep.push("}") }
+    assert (try layout(.Formula,deep)).is_err()
+    assert (try layout(.Formula,r#"\input{https://example.com}"#)).is_err()
+    assert (try layout(.Diagram,"flowchart LR\nA-->B\nclick A href \"https://example.com\"")).is_err()
+    let graph = "graph TD\n"
+    for i in 0..100 { graph.push("n$i-->n${i+1}\n") }
+    assert (try layout(.Diagram,graph)).is_err()
+    for _ in 0..10 { graph.push(deep) }
+    assert (try layout(.Formula,graph)).is_err()
+    assert (try layout(.Formula,r#"\begin{matrix}1&2\\3\end{matrix}"#)).is_err()
+    assert (try layout(.Formula,r#"\frac{\sum_{i=1}^n i}{\sqrt{n}}"#)).is_ok()
+}

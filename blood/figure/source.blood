@@ -1,0 +1,49 @@
+namespace ftll.figure
+
+pub struct Request {
+    pub kind: Kind
+    pub source: str
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub picture: Option<Picture> = .None
+}
+
+pub fn typeset(requests: [Request]) -> Vec<Request> {
+    let out: Vec<Request> = []
+    if requests.len() > 12 { return out }
+    for request in requests {
+        let item = request.clone()
+        item.picture = (try layout(request.kind,request.source)).ok()
+        out.push(move item)
+    }
+    move out
+}
+
+// Indices are UTF-8 byte offsets. Leave code, escaped dollars and prices alone.
+pub fn dollars(s: str) -> Vec<Request> {
+    let found: Vec<Request> = []
+    if s.len() > 8192 { return found }
+    let i: u64 = 0
+    let ticks: u64 = 0
+    while i < s.len() {
+        if byte(s,i) == 92 { i += 2; continue }
+        if byte(s,i) == 96 {
+            let a = i
+            while byte(s,i) == 96 { i += 1 }
+            if ticks == 0 { ticks = i-a } else if ticks == i-a { ticks = 0 }
+            continue
+        }
+        if ticks != 0 || byte(s,i) != '$' || byte(s,i+1) <= 32 { i += 1; continue }
+        let start = i
+        i += 1
+        while i < s.len() && byte(s,i) != '$' && byte(s,i) != 10 {
+            if byte(s,i) == 92 { i += 1 }
+            i += 1
+        }
+        if byte(s,i) != '$' || i == start+1 || byte(s,i-1) <= 32 || std.text.is_ascii_digit(byte(s,i+1)) { continue }
+        if found.len() >= 12 { return [] }
+        found.push(Request { kind: .Inline,source: s[start+1..i].clone(),start,end: i+1 })
+        i += 1
+    }
+    move found
+}

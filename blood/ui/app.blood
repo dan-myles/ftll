@@ -127,6 +127,7 @@ pub enum Msg {
     All
     Copy
     CopyCode(Point)
+    ZoomFigure(Option<Point>)
     Middle
     Context
     Edit(str)
@@ -303,6 +304,12 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Activate(p) => {
             if p == app.transcript.anchor && p == app.transcript.head && p.row < app.transcript.messages.len() && p.block < app.transcript.messages[p.row].blocks.len() {
                 let line = app.transcript.messages[p.row].blocks[p.block]
+                if line.kind == .Body && figure_at(line,p.byte) is .Some(index) && line.figures[index].picture.is_some() {
+                    app.transcript.dragging = false
+                    app.transcript.edge = 0.0
+                    app.transcript.zoomed = .Some(p)
+                    return
+                }
                 for link in line.links {
                     if p.byte >= link.start && p.byte < link.end {
                         let url = link.url.clone()
@@ -349,9 +356,14 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             refresh(mut app)
         }
         .All => app.transcript.select_all()
+        .ZoomFigure(p) => app.transcript.zoomed = p
         .CopyCode(p) => {
             if p.row >= app.transcript.messages.len() { return }
             let blocks = app.transcript.messages[p.row].blocks
+            if p.block < blocks.len() && figure_at(blocks[p.block],p.byte) is .Some(index) {
+                app.clipboard = .Some(blocks[p.block].figures[index].source.clone())
+                return
+            }
             let text = ""
             for i in (p.block + 1)..blocks.len() {
                 if blocks[i].kind != .Code { break }
@@ -541,6 +553,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             hub_overlay(app, mut v)
             side_overlay(app, mut v)
             visual_overlay(app, mut v)
+            figure_overlay(app,mut v)
             swarm_create_sheet(app, mut v)
             area_overlay(app, mut v)
             let amount = ftll.design.float_progress(mut v, app.theme, "palette-open", app.palette.open)

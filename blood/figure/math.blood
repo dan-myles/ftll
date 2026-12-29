@@ -1,0 +1,329 @@
+namespace ftll.figure
+
+// Coordinates are relative to the math axis until the last composition.
+priv struct Box { w: f32 = 0.0, up: f32 = 0.0, down: f32 = 0.0, ink: Picture = Picture {} }
+
+priv fn put(mut b: Box,move part: Box,x: f32,y: f32) {
+    b.w = b.w.max(x+part.w)
+    b.up = b.up.max(part.up-y)
+    b.down = b.down.max(part.down+y)
+    for mark in move part.ink.marks {
+        mark.x += x
+        mark.y += y
+        b.ink.marks.push(move mark)
+    }
+}
+
+priv fn glyph(s: str,size: f32) -> Box {
+    let w = 0.0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 128 && c < 192 { continue }
+        w += size * match c {
+            'i' | 'l' | '.' | ',' | ' ' | '(' | ')' | '[' | ']' => 0.36,
+            '+' | '-' | '=' | '<' | '>' | 'm' | 'w' => 0.92,
+            _ => if c >= 128 { 0.88 } else { 0.61 },
+        }
+    }
+    let b = Box { w,up: size*0.66,down: size*0.66 }
+    label(mut b.ink,-size*0.2,-b.up,w+size*0.4,size,s)
+    move b
+}
+
+priv struct Tex { s: str, i: u64 = 0, budget: u64 = 240 }
+
+priv fn spaces(mut t: Tex) {
+    while t.i < t.s.len() && byte(t.s,t.i) <= 32 { t.i += 1 }
+}
+
+priv fn command(mut t: Tex) -> str fails { Unsupported } {
+    t.i += 1
+    let start = t.i
+    while std.text.is_ascii_alpha(byte(t.s,t.i)) { t.i += 1 }
+    if t.i == start {
+        if start == t.s.len() { fail Unsupported {} }
+        t.i = t.s.next_grapheme(start)
+    }
+    t.s[start..t.i].clone()
+}
+
+priv fn group_text(mut t: Tex) -> str fails { Unsupported } {
+    spaces(mut t)
+    if byte(t.s,t.i) != '{' { fail Unsupported {} }
+    t.i += 1
+    let a = t.i
+    while t.i < t.s.len() && byte(t.s,t.i) != '}' {
+        if byte(t.s,t.i) == '{' || byte(t.s,t.i) == 92 { fail Unsupported {} }
+        t.i += 1
+    }
+    if t.i >= t.s.len() || t.i-a > 128 { fail Unsupported {} }
+    t.i += 1
+    t.s[a..t.i-1].clone()
+}
+
+priv fn symbol(name: str) -> str fails { Unsupported } {
+    match name {
+        "alpha" => "α", "beta" => "β", "gamma" => "γ", "delta" => "δ",
+        "epsilon" => "ε", "varepsilon" => "ϵ", "zeta" => "ζ", "eta" => "η",
+        "theta" => "θ", "vartheta" => "ϑ", "iota" => "ι", "kappa" => "κ",
+        "lambda" => "λ", "mu" => "μ", "nu" => "ν", "xi" => "ξ",
+        "omicron" => "ο", "pi" => "π", "rho" => "ρ", "sigma" => "σ",
+        "tau" => "τ", "upsilon" => "υ", "phi" => "ϕ", "varphi" => "φ",
+        "chi" => "χ", "psi" => "ψ", "omega" => "ω", "Gamma" => "Γ",
+        "Delta" => "Δ", "Theta" => "Θ", "Lambda" => "Λ", "Xi" => "Ξ",
+        "Pi" => "Π", "Sigma" => "Σ", "Upsilon" => "Υ", "Phi" => "Φ",
+        "Psi" => "Ψ", "Omega" => "Ω", "sum" => "∑", "prod" => "∏",
+        "int" => "∫", "iint" => "∬", "oint" => "∮", "infty" => "∞",
+        "partial" => "∂", "nabla" => "∇", "pm" => "±", "mp" => "∓",
+        "times" => "×", "div" => "÷", "cdot" => "⋅", "circ" => "∘",
+        "le" => "≤", "leq" => "≤", "ge" => "≥", "geq" => "≥",
+        "ne" => "≠", "neq" => "≠", "approx" => "≈", "equiv" => "≡",
+        "sim" => "∼", "propto" => "∝", "ll" => "≪", "gg" => "≫",
+        "to" => "→", "rightarrow" => "→", "leftarrow" => "←", "Rightarrow" => "⇒",
+        "Leftarrow" => "⇐", "Leftrightarrow" => "⇔", "mapsto" => "↦", "in" => "∈",
+        "notin" => "∉", "subset" => "⊂", "subseteq" => "⊆", "supset" => "⊃",
+        "cup" => "∪", "cap" => "∩", "emptyset" => "∅", "forall" => "∀",
+        "exists" => "∃", "land" => "∧", "lor" => "∨", "neg" => "¬",
+        "ldots" => "…", "cdots" => "⋯", "vdots" => "⋮", "ddots" => "⋱",
+        "lceil" => "⌈", "rceil" => "⌉", "lfloor" => "⌊", "rfloor" => "⌋",
+        "langle" => "⟨", "rangle" => "⟩", "vert" => "|", "Vert" => "‖",
+        "mid" => "∣", "perp" => "⊥", "otimes" => "⊗", "oplus" => "⊕",
+        "ell" => "ℓ", "hbar" => "ℏ", "Re" => "ℜ", "Im" => "ℑ",
+        "top" => "⊤", "prime" => "′",
+        "sin" | "cos" | "tan" | "log" | "ln" | "exp" | "lim" | "max" | "min" | "det" | "arg" | "sup" | "inf" | "mod" | "arctan" | "tanh" | "sinh" | "cosh" | "{" | "}" | "%" | "_" | "#" | "&" => name.clone(),
+        "quad" => "   ", "qquad" => "      ", "," | ";" | ":" | " " => " ",
+        _ => fail Unsupported {},
+    }
+}
+
+priv fn matrix(mut t: Tex,size: f32,depth: u64) -> Box fails { Unsupported } {
+    let env = group_text(mut t)?
+    let (left,right) = match env {
+        "matrix" | "aligned" | "align" | "align*" => ("",""),
+        "pmatrix" => ("(",")"), "bmatrix" => ("[","]"), "vmatrix" => ("|","|"),
+        "cases" => ("{",""), _ => fail Unsupported {},
+    }
+    let cells: Vec<Box> = []
+    let widths = Vec.filled<f32>(10,0.0)
+    let heights = Vec.filled<f32>(16,0.0)
+    let col: u64 = 0
+    let row: u64 = 0
+    let cols: u64 = 0
+    loop {
+        if col >= 10 || row >= 16 { fail Unsupported {} }
+        let cell = row_box(mut t,size,depth+1,true)?
+        widths[col] = widths[col].max(cell.w)
+        heights[row] = heights[row].max(cell.up.max(cell.down)*2.0+4.0)
+        cells.push(move cell)
+        col += 1
+        if byte(t.s,t.i) == '&' { t.i += 1; continue }
+        if cols == 0 { cols = col }
+        if cols != col || byte(t.s,t.i) != 92 { fail Unsupported {} }
+        let end = command(mut t)?
+        if end == "end" {
+            if group_text(mut t)? != env { fail Unsupported {} }
+            break
+        }
+        if end != "\\" { fail Unsupported {} }
+        row += 1
+        col = 0
+    }
+    let h = 0.0
+    for n in 0..(row+1) { h += heights[n] }
+    let out = Box {}
+    let aligned = env.starts_with("align")
+    let pad = if left.is_empty() { 0.0 } else { size*0.65 }
+    let x = pad
+    let y = -h*0.5
+    let index: u64 = 0
+    for cell in move cells {
+        let c = index%cols
+        let r = index/cols
+        let extra = widths[c]-cell.w
+        let shift = if aligned { if c%2 == 0 { extra } else { 0.0 } } else { extra*0.5 }
+        put(mut out,move cell,x+shift,y+heights[r]*0.5)
+        x += widths[c]
+        if c+1 == cols { y += heights[r]; x = pad }
+        else { x += if aligned { 4.0 } else { size } }
+        index += 1
+    }
+    if left == "[" || left == "|" {
+        for edge in [0.0f32,out.w+pad] {
+            rule(mut out.ink,edge,-h*0.5,1.5,h)
+            if left == "[" {
+                let a = if edge == 0.0 { edge } else { edge-5.0 }
+                rule(mut out.ink,a,-h*0.5,6.0,1.5)
+                rule(mut out.ink,a,h*0.5-1.5,6.0,1.5)
+            }
+        }
+    } else if !left.is_empty() {
+        label(mut out.ink,-h*0.24,-h*0.66,h*0.55,h,left)
+        if !right.is_empty() { label(mut out.ink,out.w+pad-h*0.3,-h*0.66,h*0.55,h,right) }
+    }
+    out.w += pad
+    out.up = h*0.5+3.0
+    out.down = out.up
+    move out
+}
+
+priv fn delimiter(mut t: Tex) -> str fails { Unsupported } {
+    spaces(mut t)
+    if byte(t.s,t.i) == 92 { return symbol(command(mut t)?)? }
+    if t.i == t.s.len() { fail Unsupported {} }
+    let start = t.i
+    t.i = t.s.next_grapheme(start)
+    t.s[start..t.i].clone()
+}
+
+priv fn enclose(move b: Box,left: str,right: str,size: f32) -> Box fails { Unsupported } {
+    let h = b.up+b.down
+    let pad = size*0.55
+    let out = Box { up: b.up,down: b.down,w: b.w+pad*2.0 }
+    let ends = [left.clone(),right.clone()]
+    for i in 0..2 {
+        let s = ends[i]
+        let x = if i == 0 { 2.0 } else { out.w-3.0 }
+        match s {
+            "." => (),
+            "[" | "]" | "⌈" | "⌉" | "⌊" | "⌋" | "|" | "‖" => {
+                rule(mut out.ink,x,-b.up,1.25,h)
+                if s == "‖" { rule(mut out.ink,x+3.0,-b.up,1.25,h) }
+                let start = if i == 0 { x } else { x-5.0 }
+                if s == "[" || s == "]" || s == "⌈" || s == "⌉" { rule(mut out.ink,start,-b.up,6.0,1.25) }
+                if s == "[" || s == "]" || s == "⌊" || s == "⌋" { rule(mut out.ink,start,b.down-1.25,6.0,1.25) }
+            },
+            "(" | ")" | "{" | "}" | "⟨" | "⟩" => label(mut out.ink,x-h*0.23,-b.up-h*0.16,h*0.5,h,s),
+            _ => fail Unsupported {},
+        }
+    }
+    put(mut out,move b,pad,0.0)
+    move out
+}
+
+priv fn atom(mut t: Tex,size: f32,depth: u64) -> Box fails { Unsupported } {
+    spaces(mut t)
+    if depth > 18 || t.budget == 0 || t.i >= t.s.len() || size < 6.0 { fail Unsupported {} }
+    t.budget -= 1
+    let c = byte(t.s,t.i)
+    if c == '{' {
+        t.i += 1
+        let inner = row_box(mut t,size,depth+1,false)?
+        if byte(t.s,t.i) != '}' { fail Unsupported {} }
+        t.i += 1
+        return move inner
+    }
+    if c == '}' || c == '^' || c == '_' || c == '&' || c == '$' || c == '%' { fail Unsupported {} }
+    if c != 92 {
+        let a = t.i
+        t.i = t.s.next_grapheme(a)
+        if t.i == a+1 && std.text.is_ascii_alpha(c) {
+            let alphabet = if c >= 'a' { "𝑎𝑏𝑐𝑑𝑒𝑓𝑔𝒉𝑖𝑗𝑘𝑙𝑚𝑛𝑜𝑝𝑞𝑟𝑠𝑡𝑢𝑣𝑤𝑥𝑦𝑧" } else { "𝐴𝐵𝐶𝐷𝐸𝐹𝐺𝐻𝐼𝐽𝐾𝐿𝑀𝑁𝑂𝑃𝑄𝑅𝑆𝑇𝑈𝑉𝑊𝑋𝑌𝑍" }
+            let index = (c.to_u64()-if c >= 'a' { 97 } else { 65 })*4
+            let b = glyph(alphabet[index..index+4].clone(),size)
+            b.w = if c == 'i' || c == 'j' || c == 'l' || c == 't' { size*0.41 } else { size*0.62 }
+            b.ink.marks[0].x = (b.w-b.ink.marks[0].w)*0.5
+            return move b
+        }
+        return glyph(if c == '-' { "−" } else { t.s[a..t.i].clone() },size)
+    }
+    let name = command(mut t)?
+    if name == "begin" { return matrix(mut t,size,depth+1)? }
+    if name == "frac" || name == "dfrac" || name == "tfrac" {
+        let top = atom(mut t,(size*0.85).max(8.0),depth+1)?
+        let bottom = atom(mut t,(size*0.85).max(8.0),depth+1)?
+        let w = top.w.max(bottom.w)+8.0
+        let b = Box { w }
+        rule(mut b.ink,0.0,0.0,w,1.2)
+        let x = (w-top.w)*0.5
+        let y = -top.down-2.0
+        put(mut b,move top,x,y)
+        let u = (w-bottom.w)*0.5
+        let v = bottom.up+2.0
+        put(mut b,move bottom,u,v)
+        return move b
+    }
+    if name == "sqrt" || name == "overline" || name == "bar" || name == "hat" || name == "vec" {
+        let b = Box {}
+        if name == "sqrt" && byte(t.s,t.i) == '[' { fail Unsupported {} }
+        let inner = atom(mut t,size,depth+1)?
+        let h = inner.up+inner.down
+        let x = if name == "sqrt" { h*0.65 } else { 0.0 }
+        if x > 0.0 { label(mut b.ink,-h*0.16,-inner.up-h*0.19,h,h,"√") }
+        if name == "hat" || name == "vec" { label(mut b.ink,0.0,-inner.up-size*0.5,inner.w,size*0.7,if name == "hat" { "ˆ" } else { "→" }) }
+        else { rule(mut b.ink,x*0.86,-inner.up,inner.w+x*0.14,1.1) }
+        put(mut b,move inner,x,0.0)
+        b.up += if name == "hat" || name == "vec" { size*0.45 } else { 3.0 }
+        return move b
+    }
+    if name == "text" || name == "mathrm" || name == "operatorname" || name == "mathbf" || name == "mathit" || name == "mathbb" {
+        let text = group_text(mut t)?
+        if name == "mathbb" {
+            return glyph(match text { "R" => "ℝ","N" => "ℕ","C" => "ℂ","Z" => "ℤ","Q" => "ℚ",_ => fail Unsupported {} },size)
+        }
+        return glyph(text,size)
+    }
+    if name == "left" {
+        let left = delimiter(mut t)?
+        let inner = row_box(mut t,size,depth+1,false,true)?
+        if byte(t.s,t.i) != 92 || command(mut t)? != "right" { fail Unsupported {} }
+        let right = delimiter(mut t)?
+        return enclose(move inner,left,right,size)?
+    }
+    if name == "displaystyle" || name == "textstyle" || name == "!" { return Box {} }
+    let large = name == "sum" || name == "prod" || name == "int" || name == "oint" || name == "iint"
+    glyph(symbol(name)?,if large { size*1.5 } else { size })
+}
+
+priv fn row_box(mut t: Tex,size: f32,depth: u64,cell: bool,paired: bool = false) -> Box fails { Unsupported } {
+    let b = Box {}
+    loop {
+        spaces(mut t)
+        if t.i == t.s.len() || byte(t.s,t.i) == '}' { break }
+        let tail = t.s[t.i..t.s.len()]
+        if paired && tail.starts_with("\\right") && !std.text.is_ascii_alpha(byte(tail,6)) { break }
+        if cell && (byte(t.s,t.i) == '&' || tail.starts_with("\\\\") || tail.starts_with("\\end{")) { break }
+        let limits = tail.starts_with("\\sum") || tail.starts_with("\\prod") || tail.starts_with("\\lim")
+        let base = atom(mut t,size,depth)?
+        let original = base.w
+        let high = false
+        let low = false
+        spaces(mut t)
+        if t.s[t.i..t.s.len()].starts_with("\\limits") { t.i += 7; spaces(mut t) }
+        while byte(t.s,t.i) == '^' || byte(t.s,t.i) == '_' {
+            let upper = byte(t.s,t.i) == '^'
+            if (upper && high) || (!upper && low) { fail Unsupported {} }
+            if upper { high = true } else { low = true }
+            t.i += 1
+            let script = atom(mut t,(size*0.7).max(8.0),depth+1)?
+            let x = original
+            let y = if upper { -size*0.5 } else { size*0.42 }
+            if limits {
+                if script.w > base.w {
+                    let delta = (script.w-base.w)*0.5
+                    for i in 0..base.ink.marks.len() { base.ink.marks[i].x += delta }
+                    base.w = script.w
+                }
+                x = (base.w-script.w)*0.5
+                y = if upper { -base.up-script.down } else { base.down+script.up }
+            }
+            put(mut base,move script,x,y)
+            spaces(mut t)
+        }
+        let x = b.w
+        put(mut b,move base,x,0.0)
+    }
+    if b.w == 0.0 { fail Unsupported {} }
+    move b
+}
+
+priv fn formula(source: str,inline: bool) -> Picture fails { Unsupported } {
+    if source.len() > 4096 { fail Unsupported {} }
+    let t = Tex { s: source.clone() }
+    let b = row_box(mut t,if inline { 16.0 } else { 20.0 },0,false)?
+    if t.i != source.len() { fail Unsupported {} }
+    let p = move b.ink
+    for i in 0..p.marks.len() { p.marks[i].y += b.up }
+    p.w = b.w
+    p.h = b.up+b.down
+    move p
+}

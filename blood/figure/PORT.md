@@ -1,0 +1,39 @@
+# Transcript figures
+
+The Markdown hooks in native/crates/ftll-ui/src/thread/markdown.rs now live in
+blood/ui/markdown.blood and blood/ui/figures.blood. This package replaces
+the Rune Mermaid and math renderers for the transcript.
+
+| Source | Blood |
+| --- | --- |
+| Mermaid flowchart, state, class and entity relationship diagrams | diagram.blood parses declarations and links. graph.blood ranks nodes, sizes fields and draws paths. |
+| Mermaid sequence diagrams | diagram.blood and graph.blood handle participants, aliases, messages, self calls, numbering, notes over participants and a single level of alternatives, loops or options. |
+| Mermaid pie | pie.blood lays out up to eight positive slices with a legend. |
+| Inline and display math | source.blood recognizes dollar pairs. math.blood composes fractions, roots, Greek symbols, scripts, limits, paired delimiters, matrices, cases and aligned rows. |
+| Themed drawing | scene.blood paints native text, boxes, curves and meshes. |
+
+The transcript keeps the original code lines and assigns closed fences to the
+desktop picture worker as they become visible. Only the headless snapshot path
+uses the synchronous picture dispatcher. A serial identifies the pending line.
+The height index retains the scroll anchor and the source remains available to
+search, selection and Copy source. Click a rendered figure to enlarge it.
+Use the desktop's `--scene diagrams` with `--light` or `--dark` to compare the
+reconnect example with Rune.
+
+There is no HTML interpreter, external loader, click directive or TeX macro
+expansion. A request has at most 8192 bytes, 128 diagram lines, 40 nodes,
+56 edges, 240 paths and 320 marks. Math has a 4096 byte limit, 240 atoms,
+18 nesting levels and at most 16 rows by 10 columns. A paragraph contributes
+at most 12 inline formulas. Unsupported blocks stay in the named source frame.
+Unsupported inline math retains its literal source in a code span.
+
+This is a subset. Gantt and other Mermaid families, nested subgraphs,
+nested sequence fragments, graph styling, composite states, full class
+generics, arbitrary LaTeX environments and macro definitions are missing.
+Graph layout uses estimated label widths. Dense crossings, long labels,
+subgraph boundaries and parallel links can overlap. Line patterns, some
+arrowheads and actor shapes are simplified. Math uses the app font and
+Unicode mathematical letters. Kerning, stretchable glyphs, accents and
+font commands differ from TeX. Dollar recognition handles standalone display
+paragraphs and simple inline spans, without full Markdown nesting across
+a formula. This package does not change the separate decision preview.

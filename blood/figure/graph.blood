@@ -1,0 +1,293 @@
+namespace ftll.figure
+
+priv fn width(s: str) -> f32 { s.char_count().to_f32()*7.35 }
+
+priv fn frame(mut p: Picture,x: f32,y: f32,w: f32,h: f32,radius: f32,fill: bool = false) {
+    p.marks.push(Mark { x,y,w,h,radius,frame: true,fill })
+}
+
+priv fn arrow(mut p: Picture,x: f32,y: f32,dx: f32,dy: f32) {
+    segment(mut p,x,y,x-6.0*dx-3.0*dy,y-6.0*dy+3.0*dx)
+    segment(mut p,x,y,x-6.0*dx+3.0*dy,y-6.0*dy-3.0*dx)
+}
+
+priv fn sequence(g: Graph) -> Picture fails { Unsupported } {
+    if g.nodes.len() > 12 || g.edges.is_empty() { fail Unsupported {} }
+    let step: f32 = 148.0
+    for n in g.nodes { step = step.max(width(n.name)+40.0) }
+    for e in g.edges { step = step.max(width(e.text)+if g.numbering { 62.0 } else { 36.0 }) }
+    let p = Picture { w: step*g.nodes.len().to_f32(),h: 96.0+g.edges.len().to_f32()*52.0 }
+    for i in 0..g.nodes.len() {
+        let x = step*(i.to_f32()+0.5)
+        let name = g.nodes[i].name
+        let w = (width(name)+32.0).max(84.0)
+        for y in [8.0f32,p.h-40.0] {
+            frame(mut p,x-w*0.5,y,w,32.0,5.0,true)
+            label(mut p,x-w*0.5,y+7.0,w,14.0,name)
+        }
+        segment(mut p,x,40.0,x,p.h-40.0)
+    }
+    let section: f32 = 0.0
+    let number: u64 = 0
+    for i in 0..g.edges.len() {
+        let e = g.edges[i]
+        let x = step*(e.a.to_f32()+0.5)
+        let u: f32 = step*(e.b.to_f32()+0.5)
+        let y = 80.0+52.0*i.to_f32()
+        if e.arrow == "fragment" || e.arrow == "else" {
+            if e.arrow == "fragment" { section = y-25.0 }
+            else { segment(mut p,10.0,y-25.0,p.w-10.0,y-25.0) }
+            let w = width(e.text)+20.0
+            frame(mut p,10.0,y-25.0,w,26.0,3.0,true)
+            label(mut p,10.0,y-21.0,w,13.0,e.text)
+            continue
+        }
+        if e.arrow == "end" { frame(mut p,10.0,section,p.w-20.0,y-section-8.0,4.0); continue }
+        if e.arrow == "note" {
+            let w = width(e.text)+28.0
+            frame(mut p,(x+u-w)*0.5,y-26.0,w,32.0,4.0,true)
+            label(mut p,(x+u-w)*0.5,y-19.0,w,13.0,e.text)
+            continue
+        }
+        number += 1
+        let dir = if x < u { 1.0 } else { -1.0 }
+        if x == u {
+            let side: f32 = if x+step <= p.w { 1.0 } else { -1.0 }
+            segment(mut p,x,y,x+side*36.0,y)
+            segment(mut p,x+side*36.0,y,x+side*36.0,y+16.0)
+            segment(mut p,x+side*36.0,y+16.0,x,y+16.0)
+            arrow(mut p,x,y+16.0,-side,0.0)
+        } else {
+            if e.arrow.starts_with("--") {
+                let n = std.num.min(((u-x).abs()/10.0).to_u64(),32)
+                for k in 0..n {
+                    let start = x+(u-x)*k.to_f32()/n.to_f32()
+                    segment(mut p,start,y,start+0.6*(u-x)/n.to_f32(),y)
+                }
+            } else { segment(mut p,x,y,u,y) }
+            arrow(mut p,u,y,dir,0.0)
+        }
+        let shift = if x != u { 0.0 } else if x+step <= p.w { step*0.3 } else { -step*0.3 }
+        let text = if g.numbering { "$number. ${e.text}" } else { e.text.clone() }
+        label(mut p,(x+u-step)*0.5+shift,y-22.0,step,13.0,text)
+    }
+    move p
+}
+
+priv fn draw_node(mut p: Picture,n: Node) {
+    let x = n.x-n.w*0.5
+    let y = n.y-n.h*0.5
+    if n.shape == .Start {
+        p.marks.push(Mark { x,y,w: n.w,h: n.h,radius: 8.0 })
+        return
+    }
+    if n.shape == .Diamond || n.shape == .Hex {
+        let cut = if n.shape == .Diamond { n.w*0.5 } else { 14.0 }
+        for side in [-1.0f32,1.0] {
+            let tip = n.x+n.w*0.5*side
+            segment(mut p,tip,n.y,tip-cut*side,y)
+            segment(mut p,tip,n.y,tip-cut*side,y+n.h)
+        }
+        if n.shape == .Hex {
+            segment(mut p,x+cut,y,x+n.w-cut,y)
+            segment(mut p,x+cut,y+n.h,x+n.w-cut,y+n.h)
+        }
+    } else {
+        let radius = match n.shape { .Circle | .Pill => n.h*0.5, .Rounded | .Cylinder => 10.0, _ => 3.0 }
+        frame(mut p,x,y,n.w,n.h,radius)
+        if n.shape == .Double { frame(mut p,x+4.0,y+3.0,n.w-8.0,n.h-6.0,2.0) }
+        if n.shape == .Cylinder { frame(mut p,x,y,n.w,12.0,6.0) }
+    }
+    let center = if n.fields.is_empty() { n.y } else { y+17.0 }
+    label(mut p,x,center-9.0,n.w,13.5,n.name)
+    if !n.fields.is_empty() {
+        segment(mut p,x,y+33.0,x+n.w,y+33.0)
+        for i in 0..n.fields.len() { label(mut p,x,y+38.0+i.to_f32()*20.0,n.w,13.0,n.fields[i]) }
+    }
+}
+
+// Process each vertex once. Break cycles at the earliest unplaced vertex.
+priv fn ranks(mut g: Graph) -> u64 {
+    let n = g.nodes.len()
+    let incoming = Vec.filled<u64>(n,0)
+    let done = Vec.filled<bool>(n,false)
+    for e in g.edges { incoming[e.b] += 1 }
+    let high: u64 = 0
+    for _ in 0..n {
+        let next = n
+        for i in 0..n {
+            if done[i] { continue }
+            if next == n || incoming[i] < incoming[next] { next = i }
+        }
+        done[next] = true
+        let rank = g.nodes[next].rank
+        high = std.num.max(high,rank)
+        for e in g.edges {
+            if e.a != next || done[e.b] { continue }
+            incoming[e.b] -= 1
+            g.nodes[e.b].rank = std.num.max(g.nodes[e.b].rank,rank+1)
+        }
+    }
+    high+1
+}
+
+priv fn cardinality(mut p: Picture,part: str,x: f32,y: f32,dx: f32,dy: f32) {
+    if part.contains("{") || part.contains("}") {
+        for sign in [-1.0f32,1.0] {
+            segment(mut p,x+10.0*dx,y+10.0*dy,x+5.0*sign*dy,y-5.0*sign*dx)
+        }
+    } else {
+        segment(mut p,x+dx*6.0-dy*5.0,y+dy*6.0+dx*5.0,x+dx*6.0+dy*5.0,y+dy*6.0-dx*5.0)
+    }
+    let u = x+dx*15.0
+    let v = y+dy*15.0
+    if part.contains("o") { frame(mut p,u-3.5,v-3.5,7.0,7.0,3.5,true) }
+    else { segment(mut p,u-dy*5.0,v+dx*5.0,u+dy*5.0,v-dx*5.0) }
+}
+
+// Route return transitions and edges spanning several ranks outside the
+// occupied layers, so their labels and arrowheads stay distinct.
+priv fn bypass(mut p: Picture,g: Graph,e: Edge,lane: f32) {
+    let a = g.nodes[e.a]
+    let b = g.nodes[e.b]
+    let w = width(e.text)+8.0
+    if g.horizontal {
+        let y = a.y+a.h*0.5
+        let v = b.y+b.h*0.5
+        segment(mut p,a.x,y,a.x,lane)
+        segment(mut p,a.x,lane,b.x,lane)
+        segment(mut p,b.x,lane,b.x,v)
+        if e.arrow.ends_with(">") { arrow(mut p,b.x,v,0.0,-1.0) }
+        if e.arrow.starts_with("<") { arrow(mut p,a.x,y,0.0,-1.0) }
+        if !e.text.is_empty() { label(mut p,(a.x+b.x-w)*0.5,lane+1.0,w,12.5,e.text) }
+    } else {
+        let x = a.x+a.w*0.5
+        let u = b.x+b.w*0.5
+        segment(mut p,x,a.y,lane,a.y)
+        segment(mut p,lane,a.y,lane,b.y)
+        segment(mut p,lane,b.y,u,b.y)
+        if e.arrow.ends_with(">") { arrow(mut p,u,b.y,-1.0,0.0) }
+        if e.arrow.starts_with("<") { arrow(mut p,x,a.y,-1.0,0.0) }
+        if !e.text.is_empty() { label(mut p,lane+4.0,(a.y+b.y)*0.5-9.0,w,12.5,e.text) }
+    }
+}
+
+priv fn connect(mut p: Picture,g: Graph,e: Edge) {
+    let a = g.nodes[e.a]
+    let b = g.nodes[e.b]
+    let across = g.horizontal
+    let dx = if !across { 0.0 } else if b.x > a.x { 1.0 } else { -1.0 }
+    let dy = if across { 0.0 } else if b.y > a.y { 1.0 } else { -1.0 }
+    let x = a.x+dx*a.w*0.5
+    let u: f32 = b.x-dx*b.w*0.5
+    let y = a.y+dy*a.h*0.5
+    let v: f32 = b.y-dy*b.h*0.5
+    if g.entity {
+        segment(mut p,x,y,x+dx*20.0,y+dy*20.0)
+        segment(mut p,u,v,u-dx*20.0,v-dy*20.0)
+        let .Ok(pair) = try e.arrow.replace("..","--").split_once("--") else { return }
+        cardinality(mut p,pair.before,x,y,dx,dy)
+        cardinality(mut p,pair.after,u,v,-dx,-dy)
+        x += dx*20.0
+        y += dy*20.0
+        u -= dx*20.0
+        v -= dy*20.0
+    }
+    p.paths.push(Path { x,y,u,v,curve: x != u && y != v,vertical: !across })
+    if e.arrow.ends_with(">") { arrow(mut p,u,v,dx,dy) }
+    if e.arrow.starts_with("<") { arrow(mut p,x,y,-dx,-dy) }
+    if e.arrow.starts_with("<|") { segment(mut p,x+6.0*dx-3.0*dy,y+6.0*dy+3.0*dx,x+6.0*dx+3.0*dy,y+6.0*dy-3.0*dx) }
+    if e.arrow.ends_with("|>") { segment(mut p,u-6.0*dx-3.0*dy,v-6.0*dy+3.0*dx,u-6.0*dx+3.0*dy,v-6.0*dy-3.0*dx) }
+    if g.classes && (e.arrow.contains("*") || e.arrow.contains("o")) {
+        let .Ok(pair) = try e.arrow.replace("..","--").split_once("--") else { return }
+        let parts = [pair.before.clone(),pair.after.clone()]
+        for i in 0..2 {
+            let cx = if i == 0 { x+dx*12.0 } else { u-dx*12.0 }
+            let cy = if i == 0 { y+dy*12.0 } else { v-dy*12.0 }
+            label(mut p,cx-18.0,cy-9.0,36.0,13.0,parts[i].replace("}","*").replace("{","*"))
+        }
+    }
+    if !e.text.is_empty() {
+        let w = width(e.text)+10.0
+        let left = if across { (x+u-w)*0.5 } else { (x+u)*0.5+4.0 }
+        let top = (y+v)*0.5-if across { if y > v { 24.0 } else { -7.0 } } else { 9.0 }
+        label(mut p,left,top,w,12.5,e.text)
+    }
+}
+
+priv fn ranked(mut g: Graph) -> Picture fails { Unsupported } {
+    let count = ranks(mut g)
+    let sizes = Vec.filled<f32>(count,0.0)
+    let cross = Vec.filled<f32>(count,0.0)
+    let gap: f32 = if g.horizontal { 58.0 } else if g.entity { 76.0 } else { 56.0 }
+    let margin: f32 = if g.groups.is_empty() { 16.0 } else { 44.0 }
+    let spacing: f32 = if g.groups.is_empty() { 32.0 } else { 64.0 }
+    let side: f32 = 0.0
+    for e in g.edges {
+        if g.horizontal { gap = gap.max(width(e.text)+28.0) }
+        else { side = side.max(width(e.text)) }
+    }
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        let w = (width(n.name)+28.0).max(54.0)
+        let h: f32 = 36.0
+        for field in n.fields { w = w.max(width(field)+24.0) }
+        if !n.fields.is_empty() { h = 44.0+n.fields.len().to_f32()*20.0 }
+        if n.shape == .Diamond { w *= 1.52; h = 64.0 }
+        if n.shape == .Circle { h = w }
+        if n.shape == .Cylinder { h = 56.0 }
+        if n.shape == .Start { w = 16.0; h = 16.0 }
+        let rank = n.rank
+        sizes[rank] = sizes[rank].max(if g.horizontal { w } else { h })
+        cross[rank] += (if g.horizontal { h } else { w })+spacing
+        g.nodes[i].w = w
+        g.nodes[i].h = h
+    }
+    let long = margin*2.0-gap
+    let short: f32 = 0.0
+    for j in 0..count { long += sizes[j]+gap; short = short.max(cross[j]-spacing) }
+    short += margin*2.0
+    let p = if g.horizontal { Picture { w: long,h: short } } else { Picture { w: short+side,h: long } }
+    let along = margin
+    for j in 0..count {
+        let at = (short-cross[j]+spacing)*0.5
+        for i in 0..g.nodes.len() {
+            if g.nodes[i].rank != j { continue }
+            let size = if g.horizontal { g.nodes[i].h } else { g.nodes[i].w }
+            let center = along+sizes[j]*0.5
+            if g.reverse { center = long-center }
+            g.nodes[i].x = if g.horizontal { center } else { at+size*0.5 }
+            g.nodes[i].y = if g.horizontal { at+size*0.5 } else { center }
+            at += size+spacing
+        }
+        along += sizes[j]+gap
+    }
+    for j in 0..g.groups.len() {
+        let x = p.w
+        let y = p.h
+        let u: f32 = 0.0
+        let v: f32 = 0.0
+        for n in g.nodes {
+            if n.group != j+1 { continue }
+            x = x.min(n.x-n.w*0.5-12.0)
+            y = y.min(n.y-n.h*0.5-34.0)
+            u = u.max(n.x+n.w*0.5+12.0)
+            v = v.max(n.y+n.h*0.5+12.0)
+        }
+        if u <= x || v <= y { fail Unsupported {} }
+        frame(mut p,x,y,u-x,v-y,8.0)
+        label(mut p,x,y+6.0,u-x,13.0,g.groups[j])
+    }
+    let lane = short+8.0
+    for e in g.edges {
+        if g.nodes[e.a].rank+1 == g.nodes[e.b].rank { connect(mut p,g,e) }
+        else {
+            if g.entity { fail Unsupported {} }
+            bypass(mut p,g,e,lane)
+            lane += if g.horizontal { 26.0 } else { width(e.text)+24.0 }
+            if g.horizontal { p.h = lane } else { p.w = p.w.max(lane) }
+        }
+    }
+    for n in g.nodes { draw_node(mut p,n) }
+    move p
+}
