@@ -31,6 +31,7 @@ pub struct PreparedThread {
     pub thread: ftll.protocol.Thread
     pub session: ftll.backend.SessionId
     priv scratch: bool = false
+    priv members: Vec<ftll.protocol.Project> = []
     priv relocation: Option<Relocation> = .None
     priv events: Vec<ftll.protocol.CoreEvent>
     priv project: ftll.protocol.Project
@@ -40,19 +41,31 @@ pub fn prepare_thread(project: ftll.protocol.Project, title: Option<str>, model:
     mode: ftll.protocol.RuntimeMode, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
     -> PreparedThread needs { std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.backend.Backend }
     fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError, ftll.backend.BackendError } {
+    prepare_in_workspace(project,title,model,history,mode,limit,now,.None)?
+}
+
+priv fn prepare_in_workspace(project: ftll.protocol.Project, title: Option<str>, model: Option<str>, history: Vec<ftll.protocol.TranscriptMessage>,
+    mode: ftll.protocol.RuntimeMode, limit: Option<ftll.protocol.RuntimeMode>, now: i64, workspace: Option<ftll.protocol.Workspace>)
+    -> PreparedThread needs { std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.backend.Backend }
+    fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError, ftll.backend.BackendError } {
     check_mode(limit,mode)?
     if model is .Some(name) && name.trim().starts_with("ftll-pin-") {
         fail ftll.protocol.RpcError.bad_request("Choose a public model and select its login separately.")
     }
     let name: Option<str> = if history.is_empty() { title.clone() } else { .Some(import_title(history)?) }
     let thread = new_thread(project.id,ftll.backend.Backend.id(),model,name,now)?
-    thread.project_config = session_config(project)?
+    thread.workspace = workspace.clone()
+    let directory = if workspace is .Some(work) { work.path.clone() } else { project.path.clone() }
+    thread.project_config = if workspace is .Some(work) && !work.repositories.is_empty() { false } else { session_config(project)? }
+    if thread.project_config && project.trust != .Trusted && workspace.is_some() {
+        if project_config(directory)? is .Some(source) { fail untrusted(source) }
+    }
     thread.runtime_mode = mode
     let caps = ftll.backend.Backend.capabilities()
     thread.sidebar.can = ftll.protocol.Abilities { generate_title: caps.generate_title, fork: caps.fork }
     let events = creation(thread,history)?
     let session = ftll.backend.Backend.start_session(ftll.backend.StartSession {
-        directory: project.path.clone(), config: ftll.backend.SessionConfig { model: model.clone(), variant: .None }, project_config: thread.project_config,
+        directory: move directory, config: ftll.backend.SessionConfig { model: model.clone(), variant: .None }, project_config: thread.project_config,
     })?
     events.push(.ThreadSessionBound { thread: thread.id.clone(), backend: thread.backend.clone(), session: session.value.clone(), fresh: true })
     PreparedThread { thread: move thread, events: move events, session: move session, project: project.clone() }
@@ -79,6 +92,12 @@ pub fn commit_thread(db: ftll.store.Db, request: ftll.protocol.RequestId, prepar
         let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
         if project.path != prepared.project.path || project.trust != prepared.project.trust {
             return .Err(conflict("The project changed while opening the session"))
+        }
+        for member in prepared.members {
+            let current = db.project(member.id.value) catch { e => return .Err(.Store(e)) }
+            let .Some(raw) = current else { return .Err(conflict("A repository was removed")) }
+            let saved = std.json.decode<ftll.protocol.Project>(raw) catch { _ => return .Err(.Store(.Invalid)) }
+            if member.path != saved.path { return .Err(conflict("A repository moved while opening the session")) }
         }
         for event in prepared.events {
             let _ = append_event(db,event.clone(),prepared.thread.created_at) catch { e => return .Err(.Store(e)) }

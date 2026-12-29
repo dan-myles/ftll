@@ -1,0 +1,82 @@
+namespace ftll.satellite
+
+pub struct WorkspacePlan {
+    request: ftll.protocol.RequestId
+    choice: ftll.protocol.WorkspaceChoice
+    projects: Vec<ftll.protocol.Project> = []
+}
+
+priv fn workspace_plan(db: ftll.store.Db, project: ftll.protocol.ProjectId, request: ftll.protocol.RequestId, choice: ftll.protocol.WorkspaceChoice)
+    -> WorkspacePlan needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let plan = WorkspacePlan { request: request.clone(), choice: choice.clone() }
+    if choice is .Repositories { members } {
+        ftll.protocol.check_layout(project,members) catch { e => fail ftll.protocol.RpcError.bad_request(e.message) }
+        for member in members { plan.projects.push(project_record(db,member.project)?) }
+    }
+    move plan
+}
+
+priv fn setup_allowed(path: str, project: ftll.protocol.Project)
+    needs { std.os.Libc } fails { ftll.protocol.RpcError, std.os.Errno } {
+    if project.trust == .WithoutProjectConfig { return }
+    let root = std.os.DirFd.open_dir_nofollow(path)?
+    defer root.close_quiet()
+    let config: Option<Option<ftll.protocol.RepoConfig>> = try ftll.scripts.load(root)
+    if config is .Some(.Some(cfg)) {
+        for script in cfg.scripts {
+            if !script.run_on_worktree_create { continue }
+            if project.trust == .Undecided {
+                fail ftll.protocol.RpcError { code: .Untrusted, message: "This project runs setup scripts when creating worktrees. Choose whether to trust it first." }
+            }
+            fail unsupported_feature("Worktree setup scripts need the terminal service")
+        }
+    }
+}
+
+priv fn prepare_workspace(data: str, plan: WorkspacePlan, project: ftll.protocol.Project, title: Option<str>)
+    -> Option<ftll.protocol.Workspace> needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { ftll.protocol.RpcError, std.sys.IoError, std.os.Errno } {
+    if plan.choice is .Local || (plan.choice is .Repositories { members } && members.is_empty()) { return .None }
+    if plan.choice is .PullRequest { .. } { fail unsupported_feature("Pull request checkout is unavailable") }
+    let dir = resolve_project(project.path)?
+    let parent = std.path.join(data,WORKTREES)
+    let paths: Vec<str> = []
+    if plan.projects.is_empty() { paths.push(dir.clone()) }
+    else { for member in plan.projects { paths.push(resolve_project(member.path)?) } }
+    // Lock the same stripes as file saves, once each and in a fixed order.
+    let stripes: Map<str,str> = Map.new()
+    for path in paths {
+        let hash = ftll.files.hash_hex(std.bytes.of_str(path))
+        stripes.insert(hash[0..2].clone(),path.clone())
+    }
+    let keys = stripes.keys()
+    keys.sort()
+    let locks = Vec.new_linear<std.os.Fd>()
+    defer Vec.drain_with(move locks) { move fd => std.os.close_quiet(move fd) }
+    for key in keys {
+        if stripes.lookup(key) is .Some(path) { locks.push_linear(writer_lock(data,path)?) }
+    }
+    if plan.choice is .Worktree { path } {
+        let wanted = resolve_project(path)?
+        let listed = ftll.worktree.worktrees(dir,.None) catch { _ => fail ftll.protocol.RpcError.bad_request("Could not list worktrees") }
+        for item in listed {
+            if item.path != wanted { continue }
+            if item.main { return .None }
+            ftll.worktree.validate_workspace(dir,wanted) catch { _ => fail ftll.protocol.RpcError.bad_request("The selected worktree has moved") }
+            return .Some(ftll.protocol.Workspace { path: wanted.clone(), worktree: true })
+        }
+        fail ftll.protocol.RpcError.bad_request("The worktree does not belong to this project")
+    }
+    std.sys.Fs.make_dir_all(parent)?
+    let home = resolve_project(parent)?
+    if plan.choice is .Repositories { members } {
+        let options = ftll.worktree.GroupRequest { request: plan.request.clone(), branch_prefix: "ftll/", members: members.clone(), projects: move paths }
+        let group = ftll.worktree.prepare_group(home,options) catch { _ => fail ftll.protocol.RpcError.bad_request("Could not prepare the repository group") }
+        return .Some(move group)
+    }
+    let .NewWorktree { base } = plan.choice else { fail unsupported_feature("Unknown workspace choice") }
+    setup_allowed(dir,project)?
+    let options = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: title.clone() ?? "", branch_prefix: "ftll/", base: base.clone(), request: plan.request.clone() }
+    let workspace = ftll.worktree.create_worktree(dir,home,options) catch { _ => fail ftll.protocol.RpcError.bad_request("Could not create the selected worktree") }
+    .Some(move workspace)
+}

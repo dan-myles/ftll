@@ -32,3 +32,29 @@ test "Turn diffs stop at their own checkpoint and reject runs from another threa
         assert invalid.is_none()
     }
 }
+
+test "A worktree retry finds the checkout and a foreign checkout cannot be selected" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move root) ?? () }
+        let dir = std.path.join(root.path(),"project")
+        std.sys.Fs.make_dir_all(dir)?
+        ftll.worktree.initialize(dir,.None)?
+        std.sys.write_text("$dir/.git/config","[core]\n\tbare = false\n[user]\n\tname = Test\n\temail = test@example.invalid\n[commit]\n\tgpgSign = false\n")?
+        std.sys.write_text("$dir/seed","one\n")?
+        let path = resolve_project(dir)?
+        let _ = ftll.worktree.commit_all(path,"Seed","")?
+        let project = project_with_id(ftll.protocol.ProjectId { value: "p1" },path,0)
+        let plan = WorkspacePlan { request: ftll.protocol.RequestId { value: "open-one" }, choice: .NewWorktree { base: .None } }
+        let .Some(first) = prepare_workspace(root.path(),plan,project,.Some("One"))? else { fail ftll.store.Error.Invalid }
+        let .Some(second) = prepare_workspace(root.path(),plan,project,.Some("One"))? else { fail ftll.store.Error.Invalid }
+        assert first.path == second.path && first.path != path
+        assert std.sys.Fs.read_text("${first.path}/seed")? == "one\n"
+        std.sys.write_text("$dir/ftll.json",r#"{"scripts":[{"name":"Setup","command":"echo setup","runOnWorktreeCreate":true}]}"#)?
+        let blocked: Option<Option<ftll.protocol.Workspace>> = try prepare_workspace(root.path(),plan,project,.Some("Two"))
+        assert blocked.is_none()
+        plan.choice = .Worktree { path: root.path().clone() }
+        let outside: Option<Option<ftll.protocol.Workspace>> = try prepare_workspace(root.path(),plan,project,.None)
+        assert outside.is_none()
+    }
+}

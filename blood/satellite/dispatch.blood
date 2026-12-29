@@ -16,7 +16,7 @@ pub enum Preparation {
     Files(FileRoot,ftll.protocol.FilesCommand)
     Question(PendingAnswer,Vec<ftll.protocol.Question>,Map<str,Vec<ftll.protocol.Attachment>>)
     Relocate(ftll.protocol.Thread,ftll.protocol.Project,Option<str>)
-    Create(ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
+    Create(WorkspacePlan,ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
     Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery, Option<ftll.protocol.QueuedMessage>)
     Respond(PendingAnswer)
     Machine(MachineCall)
@@ -97,13 +97,12 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             .Relocate(move source,move target,model.clone())
         }
         .Core(.ThreadCreate { project, title, model, workspace }) => {
-            if !(workspace is .Local) { fail unsupported_feature("Workspace preparation is unavailable") }
-            .Create(project_record(db,project)?,title.clone(),model.clone(),[],mode_for_creation(db)?)
+            .Create(workspace_plan(db,project,call.request,workspace)?,project_record(db,project)?,title.clone(),model.clone(),[],mode_for_creation(db)?)
         }
         .Core(.ThreadImport { project, model, messages, repositories }) => {
             if repositories is .Some(members) && !members.is_empty() { fail unsupported_feature("Repository group preparation is unavailable") }
             let title = import_title(messages)?
-            .Create(project_record(db,project)?,.Some(move title),model.clone(),messages.clone(),mode_for_creation(db)?)
+            .Create(workspace_plan(db,project,call.request,.Local)?,project_record(db,project)?,.Some(move title),model.clone(),messages.clone(),mode_for_creation(db)?)
         }
         .Core(.QueueSendNow { thread, id }) => {
             let entry = read_queue(db,thread,id)?
@@ -217,12 +216,25 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             .Project(move project)
         }
         .Relocate(source,target,model) => .Created(prepare_relocation(source,target,model,limit,now)?)
-        .Create(project,title,model,history,mode) => {
-            let prepared = prepare_thread(project,title,model,history,mode,limit,now) catch {
+        .Create(plan,project,title,model,history,mode) => {
+            check_mode(limit,mode)?
+            if model is .Some(name) && name.trim().starts_with("ftll-pin-") { fail ftll.protocol.RpcError.bad_request("Choose a public model") }
+            if plan.projects.is_empty() {
+                let _ = session_config(project) catch {
+                    ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+                    _ => fail ftll.protocol.RpcError.internal("Could not check project trust")
+                }
+            }
+            let workspace = prepare_workspace(data,plan,project,title) catch {
+                ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+                _ => fail ftll.protocol.RpcError.internal("Could not prepare the workspace")
+            }
+            let prepared = prepare_in_workspace(project,title,model,history,mode,limit,now,workspace) catch {
                 std.sys.IoError { .. } | std.os.Errno { .. } => fail ftll.protocol.RpcError.internal("Could not prepare the session")
                 ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
                 e => fail backend_error(e)
             }
+            prepared.members = plan.projects.clone()
             .Created(move prepared)
         }
         .Send(project,thread,session,text,files,delivery,source) => {
