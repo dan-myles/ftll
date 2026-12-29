@@ -1,0 +1,27 @@
+Package {
+    ffi: Ffi {}
+    name: "ftll.cli"
+    entry: "ftll.cli.main"
+    caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler]
+    deps: [
+        Dep { name: "ftll.accounts", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.autopilot", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.captain", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.chief", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.client", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.construct", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.feedback", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.keychain", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.link", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.loadouts", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.protocol", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.satellite", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.scheduler", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.setup", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.slack", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.store", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.swarm", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.tools", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.vaults", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+    ]
+}

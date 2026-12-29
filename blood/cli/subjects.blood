@@ -1,0 +1,35 @@
+namespace ftll.cli
+
+priv fn subjects() -> ftll.construct.Subjects fails { ftll.construct.Rejected } {
+    let all = ftll.construct.Subjects.new()
+    all.register(ftll.accounts.subject())?
+    all.register(ftll.autopilot.subject())?
+    all.register(ftll.captain.subject())?
+    all.register(ftll.chief.subject())?
+    all.register(ftll.feedback.subject())?
+    all.register(ftll.loadouts.catalog_subject())?
+    all.register(ftll.loadouts.subject())?
+    all.register(ftll.loadouts.executor_subject())?
+    all.register(ftll.scheduler.subject())?
+    all.register(ftll.setup.subject())?
+    all.register(ftll.slack.subject())?
+    all.register(ftll.swarm.subject())?
+    all.register(ftll.tools.canvas_subject())?
+    all.register(ftll.tools.subject())?
+    all.register(ftll.tools.visual_subject())?
+    all.register(ftll.vaults.subject())?
+    move all
+}
+
+test "all construct migrations can share one registry and reopen it" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/commander.sqlite"
+        let registry = subjects()?
+        let db = ftll.construct.open(path,registry)?
+        ftll.store.close(move db)
+        let reopened = ftll.construct.open(path,registry)?
+        ftll.store.close(move reopened)
+    }
+}
