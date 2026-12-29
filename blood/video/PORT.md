@@ -13,7 +13,10 @@
 Provide VT. Feed splitter().push chunks into decoder().push, then present
 the current buffer to an external slot and draw mirror in a ui.View.
 Clear the slot on unmount and close the linear decoder. The decoder owns
-the retained picture, so keep it alive through present. There is no CPU
+the retained picture, so keep it alive through present. For a worker handoff,
+call Decoder.retain_pixel after a successful picture. Zero means no buffer.
+Every nonzero result owns one reference independent of the decoder. Release it
+exactly once with VT.release after binding, skipping or replacing that frame. There is no CPU
 RGBA readback API or live-session diagnostic yet.
 
 Run ftll.video.play.main with .snaps present. It decodes the Annex B fixture

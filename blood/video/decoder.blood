@@ -97,6 +97,12 @@ pub fn Decoder.push(mut d: Decoder, frame: Frame) -> Option<Picture> needs { VT 
     .None
 }
 
+// A nonzero handle owns one reference, independent of the decoder.
+// Release it with VT.release after binding or dropping the frame.
+pub fn Decoder.retain_pixel(d: Decoder) -> u64 needs { VT } {
+    if d.image == 0 { 0 } else { VT.retain(d.image) }
+}
+
 pub fn Decoder.present(d: Decoder, mut window: ui.Window, slot: ui.ExternalSlot) -> bool needs { ui.WindowHost, ui.MacUnsafeHost } {
     d.image != 0 && window.bind_external(slot,.PixelBuffer,d.image,true)
 }

@@ -12,6 +12,7 @@ pub fn main() fails { std.sys.IoError, ftll.video.Error } {
         let frames = splitter.push(stream)?
         let decoder = ftll.video.decoder()
         defer decoder.close()
+        if decoder.retain_pixel() != 0 { fail .AccessUnit }
         let scene = ui.Scene.open<u64>(16,360.0,780.0)
         let window = ui.Window.open(360.0,780.0,"Mirror",.Dark,.Headless {})
         defer window.close()
@@ -25,7 +26,11 @@ pub fn main() fails { std.sys.IoError, ftll.video.Error } {
             if picture is .Some(p) {
                 count += 1
                 total += ns
-                if !decoder.present(mut window,slot) { fail .Unsupported }
+                let pixel = decoder.retain_pixel()
+                if pixel == 0 { fail .Missing }
+                let bound = window.bind_external(slot,.PixelBuffer,pixel,true)
+                ftll.video.VT.release(pixel)
+                if !bound { fail .Unsupported }
                 scene.pending = .Rebuild(.Msg)
                 let update = scene.step_host_with(slot,mut window,draw)
                 let _ = window.flush_offscreen(scene.slab.v.decl.bytes.view_of(),update,false)
