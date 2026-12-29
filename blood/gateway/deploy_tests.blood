@@ -74,7 +74,7 @@ test "app deployment sends only a gateway capability and receipts retain neither
             assert publish(db,dir.path(),"example","publish")? == receipt
             let token = capability(db,dir.path(),"example",false)?
             defer token.zeroize()
-            for text in db.strings("SELECT json FROM events UNION ALL SELECT reply FROM catalog_receipts UNION ALL SELECT token FROM catalog_exposed",[])? {
+            for text in db.strings("SELECT json FROM events UNION ALL SELECT reply FROM catalog_receipts",[])? {
                 assert !text.contains(token) && !text.contains("synthetic-test")
             }
         }

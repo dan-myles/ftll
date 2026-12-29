@@ -26,8 +26,19 @@ and listening PID before authentication. This uses macOS ps and lsof.
 The Executor program owns its local keys.json. Keep its private data
 directory out of backups. This file is separate from the FTLL vault. Tail delivery needs the originating Live handle.
 
-At startup bind(dir) returns a loopback listener and migrates existing
-gateway tokens into the vault. The SQLite token field now holds a vault
-reference. Existing Executor URLs keep working. An old Rust commander
-cannot serve these migrated URLs. Run serve(dir, listener) on a dedicated
-worker or hand accepted sockets to connection(dir, move fd). The serve loop uses 16 workers with a limited environment. Shut down the listener on exit.
+During rollback support, bind(dir) seals a copy of each Rust gateway
+capability without replacing the live token. New registrations work on both
+versions. Rust can still copy the live credentials into its own backups.
+Blood snapshots with legacy registrations use an in-memory SQLite copy
+to replace those tokens with restore references before writing any pages.
+This can require memory the size of the commander database. A Blood
+restore needs the original vault or an imported bundle, then Blood startup
+to restore the live URLs before Rust can use them. Start Blood once before
+offline export of a Rust catalog so the sealed copies exist.
+
+After Rust rollback is retired, Z1 can set VAULT_ONLY in listener.blood to
+true. The first startup replaces live tokens in one transaction with vault
+references, clears old SQLite cells and checkpoints the WAL. Later starts
+skip converted rows. The command line and environment cannot enable it.
+Existing URLs keep working on Blood. The switch does not rewrite old
+backups. The listener uses 16 workers with a limited environment.

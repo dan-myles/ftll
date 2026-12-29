@@ -35,6 +35,8 @@ printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":
         let token = capability(db,dir.path(),"example",true)?
         defer token.zeroize()
         assert token == legacy
+        assert db.optional("SELECT token FROM catalog_exposed WHERE name='example'",[])? == .Some(legacy.clone())
+        prepare_catalog(db,dir.path(),true)?
         for file in ["commander.sqlite","commander.sqlite-wal"] {
             let raw = std.sys.Fs.read(dir.join(file)?)?
             defer raw.zeroize()
@@ -122,5 +124,47 @@ test "catalog carries the negotiated session on initialized and tools list and s
             std.tasks.Task.join(move server)?
             result?
         }
+    }
+}
+
+test "a Rust catalog survives a Blood snapshot and restore with its original URL" {
+    provide { std.sys.Host,std.os.Libc,ftll.secrets.Sodium,ftll.store.Sqlite,ftll.link.OpenSsl,ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("commander.sqlite")?
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef"
+        let saved = {
+            let subjects = ftll.construct.Subjects.new()
+            subjects.register(ftll.loadouts.catalog_subject())?
+            let db = ftll.construct.open(path,subjects)?
+            defer ftll.store.close(move db)
+            let _ = db.execute("INSERT INTO catalog_exposed VALUES('example','app','demo',?1,1)",[.Text(token.clone())])?
+            prepare_catalog(db,dir.path(),false)?
+            let backup = ftll.construct.take_backup(dir.path(),"manual",4)?
+            db.batch("DELETE FROM catalog_exposed")?
+            move backup
+        }
+        let folder = "${dir.path()}/backups/${saved.name}"
+        for file in std.sys.Fs.list(folder)? {
+            if file.kind != .File { continue }
+            let raw = std.sys.Fs.read("$folder/${file.name}")?
+            defer raw.zeroize()
+            if raw.len() >= token.len() {
+                for i in 0..=raw.len()-token.len() { assert !std.bytes.eq(raw[i..i+token.len()],token) }
+            }
+        }
+        let _ = ftll.construct.restore(dir.path(),saved.name)?
+        let db = ftll.store.connect(path,false)?
+        defer ftll.store.close(move db)
+        assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some("restore:catalog/example")
+        prepare_catalog(db,dir.path(),false)?
+        assert db.optional("SELECT token FROM catalog_exposed WHERE app='app'",[])? == .Some(token.clone())
+        prepare_catalog(db,dir.path(),true)?
+        prepare_catalog(db,dir.path(),true)?
+        assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some("vault:catalog/example")
+        let held = capability(db,dir.path(),"example",false)?
+        defer held.zeroize()
+        assert held == token
+        assert db.optional("SELECT token FROM catalog_exposed",[])? == .Some("vault:catalog/example")
     }
 }

@@ -33,6 +33,22 @@ python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --service
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --service --expect rollback
 ```
 
+To check the catalog across a rollback without installing an update, run
+
+```sh
+blood build ftll.cli.main --dev -o "$dir/ftll"
+python3 -B scripts/blood-release/catalog_roundtrip.py "$rust" "$dir/ftll"
+```
+
+In a disposable home, Rust creates a sealed endpoint, a vault secret, a
+global rule and an app on a loopback Executor stand-in. Blood rotates the
+secret and registers a second app. Rust reopens the same folder, then Blood
+opens it again. Each run calls the original deployed URLs against an
+authenticated local MCP server. The check also scans Blood backups for
+plaintext fixture values, restores one while stopped, then opens it in
+Blood and Rust and calls both URLs again. No provider or OpenCode
+installation is needed.
+
 For a nightly, pass the same tag to build.sh, install-test.sh and
 `rehearse.py --tag v99.0.0-nightly.202612290317.gabcdef0`. The client
 fixture uses version 99.0.0. It rejects a bad signature and a changed zip,

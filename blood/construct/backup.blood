@@ -120,10 +120,12 @@ priv fn copy_blobs(source: str, target: str) needs { std.sys.Fs } fails { std.sy
     }
 }
 
-priv fn snapshot(dir: str, stage: str, reason: str, at: i64) -> BackupInfo needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, std.sys.IoError, Rejected } {
+priv fn snapshot(dir: str, stage: str, reason: str, at: i64, restoring: bool = false) -> BackupInfo needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, std.sys.IoError, Rejected } {
     std.sys.Fs.create_dir_mode(stage, 448)?
     let path = "$stage/commander.sqlite"
-    let bytes = online_copy("$dir/commander.sqlite", path)?
+    // Restore stages become the live database. Retain legacy-only capabilities
+    // even when the current vault has never seen this older snapshot.
+    let bytes = if restoring { online_copy("$dir/commander.sqlite",path)? } else { commander_copy(dir,path)? }
     let copy = ftll.store.connect(path, false)?
     defer ftll.store.close(move copy)
     copy.batch("PRAGMA journal_mode=DELETE")?
@@ -193,7 +195,7 @@ priv fn restore_from(dir: str, source: str) -> Saved needs { ftll.store.Sqlite, 
     let before = take_backup(dir, "before-restore", std.u64.MAX)?
     let stage_name = ".restore-${now_ms()}"
     let stage = "$dir/backups/$stage_name"
-    let _ = snapshot(source, stage, "before-restore", now_ms())?
+    let _ = snapshot(source, stage, "before-restore", now_ms(),true)?
     std.sys.Fs.make_dir_all("$stage/mirrors")?
     copy_blobs("$source/blobs", "$dir/blobs")?
     sync_dir(stage)?

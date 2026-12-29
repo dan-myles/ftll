@@ -1,0 +1,30 @@
+namespace ftll.construct
+
+// Rust still needs plaintext capabilities in the live table. The gateway
+// seals each one before publishing it. Copy only a reference to that entry,
+// including for exports. Never write a temporary database with bearer URLs.
+priv fn commander_copy(dir: str, path: str) -> u64
+    needs { ftll.store.Sqlite,std.sys.Fs } fails { ftll.store.Error,std.sys.IoError,Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    // Serialize the empty-catalog fast path with the first publication.
+    let guard = std.sys.Fs.lock_path("$dir/catalog-register")?
+    defer std.sys.Fs.Lock.release(move guard)
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='catalog_exposed'",[])? == 0 ||
+        db.integer("SELECT count(*) FROM catalog_exposed WHERE token NOT LIKE 'vault:%' AND token NOT LIKE 'restore:%'",[])? == 0 {
+        return online_copy("$dir/commander.sqlite",path)?
+    }
+    let unavailable = Rejected { code: "conflict", message: "Start the construct to secure catalog URLs before backing up" }
+    let vault = ftll.store.connect("$dir/vault/vault.sqlite",false) catch { _ => fail unavailable }
+    defer ftll.store.close(move vault)
+    let copy = db.memory_copy()?
+    defer ftll.store.close(move copy)
+    copy.batch("PRAGMA secure_delete=ON")?
+    for name in copy.strings("SELECT name FROM catalog_exposed WHERE token NOT LIKE 'vault:%' AND token NOT LIKE 'restore:%'",[])? {
+        if !ftll.protocol.config.is_name(name) || vault.integer("SELECT count(*) FROM secrets WHERE name=?1 AND owner='catalog'",[.Text("catalog/$name")])? != 1 { fail unavailable }
+        let _ = copy.execute("UPDATE catalog_exposed SET token=?1 WHERE name=?2",[.Text("restore:catalog/$name"),.Text(name.clone())])?
+    }
+    let _ = copy.execute("VACUUM INTO ?1",[.Text(path.clone())])?
+    sync_file(path)?
+    std.sys.Fs.stat(path)?.len
+}
