@@ -7,6 +7,7 @@ pub struct Origin {
 }
 
 pub enum Op {
+    Progress(Offer, ftll.protocol.UpdateProgress)
     Transfer(Origin, Transfer)
     Follow(u64, ftll.protocol.PlainRequest)
     Unfollow(u64)
@@ -24,6 +25,10 @@ pub enum Op {
 }
 
 pub enum Update {
+    StageOffer(Offer)
+    Upgrade(Skew)
+    Restarted
+    InstallFailed(str)
     Stored(Origin, ftll.protocol.BlobId)
     Bytes(Origin, Vec<u8>)
     Feed(u64, ftll.protocol.StreamItem)
@@ -55,6 +60,7 @@ priv struct Pending {
 }
 
 priv struct State {
+    generation: u64 = 0
     jobs: Map<ftll.protocol.RequestId, TransferJob> = Map.new()
     feeds: Map<u64, ftll.protocol.PlainRequest> = Map.new()
     media: Map<Watch, Option<ftll.protocol.SceneUp>> = Map.new()
@@ -73,6 +79,7 @@ priv struct Flight {
 }
 
 priv struct Session {
+    offers: Map<u64, bool> = Map.new()
     uploads: Map<u64, Sender> = Map.new()
     downloads: Map<u64, Receiver> = Map.new()
     media: Map<u64, Media> = Map.new()
@@ -212,6 +219,11 @@ priv fn incoming(stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Fr
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     match move op {
+        .Progress(offer, progress) => {
+            if offer.generation != state.generation || live.offers.remove(offer.rpc).is_none() { return }
+            if progress is .AwaitingConsent { emit(out, .Upgrade(.App(offer.request.version.clone())))? }
+            write(stream, live.limit, .Reply(offer.rpc, std.bytes.of_str(std.json.encode(progress))))?
+        }
         .Transfer(origin, action) => {
             let blob = match action {
                 .Get(id) => id.clone()
@@ -354,7 +366,8 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    state.generation += 1
     let live = Session { limit: welcome.max_frame }
     resume(mut state, mut live, stream, welcome, out)?
     let idle = std.sys.Clock.now() + ftll.link.IDLE_NS
@@ -428,9 +441,21 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
                     emit(out, .Ended(lane.watch.clone()))?
                 }
             }
-            .Request(id, _, _) => {
-                let error = ftll.protocol.RpcError { code: .Internal, message: "Unsupported client request" }
-                write(stream, live.limit, .Error(id, std.bytes.of_str(std.json.encode(error))))?
+            .Cancel(id) => { let _ = live.offers.remove(id) }
+            .Request(id, _, bytes) => {
+                let request = authorize(welcome, paired, bytes) catch {
+                    error => {
+                        write(stream, live.limit, .Error(id, std.bytes.of_str(std.json.encode(error))))?
+                        continue
+                    }
+                }
+                if live.offers.len() >= 8 || live.offers.contains(id) {
+                    let error = ftll.protocol.RpcError { code: .Conflict, message: "Update already in progress" }
+                    write(stream, live.limit, .Error(id, std.bytes.of_str(std.json.encode(error))))?
+                    continue
+                }
+                live.offers.insert(id, true)
+                emit(out, .StageOffer(Offer { request, rpc: id, generation: state.generation }))?
             }
             _ => ()
         }
@@ -458,7 +483,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     defer stream.close()
     let welcome = stream.dial(greeting)?
     launched = false
-    serve(mut state, stream, welcome, ops, out)?
+    serve(mut state, stream, welcome, remote.is_some(), ops, out)?
 }
 
 pub struct Launch {
@@ -477,7 +502,7 @@ pub fn launch() -> Launch needs { std.sys.Env, std.sys.Fs, std.sys.Process, ftll
         if remote.is_none() { fail .Protocol("Pair with a Construct to connect") }
     }
     let env = std.sys.EnvMap.empty()
-    for key in ["HOME", "XDG_CONFIG_HOME", "FTLL_PORT"] {
+    for key in ["HOME", "XDG_CONFIG_HOME", "FTLL_PORT", "FTLL_CONFIG_DIR", "TZ"] {
         if std.sys.Env.var(key) is .Some(v) {
             env = env.set(key, v) catch { _ => fail .Protocol("Invalid environment") }
         }
@@ -508,6 +533,7 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
             .Ok(_) => return
             .Err(.PinMismatch) => { let _ = out.send(.Problem("Construct certificate changed. Connection refused")); return }
             .Err(.Refused(r)) => {
+                if skew(r) is .Some(change) { let _ = out.send(.Upgrade(move change)) }
                 let reason = match skew(r) {
                     .Some(.App(v)) => "Update FTLL to $v to connect"
                     .Some(.Construct(_)) => "Update the Construct to connect"

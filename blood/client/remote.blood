@@ -141,3 +141,13 @@ pub fn watch_nearby(events: std.sync.Channel<ftll.link.Seen>) needs {
         }
     }
 }
+
+// The link library reads base32 machine identities through Fs. Keep this
+// adapter entirely in memory, including when the OS keychain is in use.
+priv fn machine_key(secret: str) -> ftll.link.MachineKey needs { std.sys.Random } fails { ftll.link.LinkError } {
+    if !ftll.link.is_token(secret) { fail .Protocol("Invalid device key") }
+    provide { std.sys.MemFs } {
+        std.sys.write_text("identity", secret) catch { _ => fail .Protocol("Cannot read device identity") }
+        ftll.link.MachineKey.load_or_create("identity") catch { _ => fail .Protocol("Invalid device identity") }
+    }
+}

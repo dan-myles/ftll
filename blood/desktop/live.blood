@@ -1,9 +1,15 @@
 namespace ftll.desktop
 
-priv layer Live(move sender: std.sync.Sink<ftll.client.Op>): ftll.ui.Client {
+priv layer Live(move sender: std.sync.Sink<ftll.client.Op>, move upgrades: std.sync.Sink<ftll.client.Installation>): ftll.ui.Client {
     let sink: std.sync.Sink<ftll.client.Op> = move sender
     defer release_ops(move sink)
-    fn preferences(_request: ftll.ui.PreferenceRequest, _state: ftll.ui.Preferences) -> ftll.ui.PreferenceReply fails { ftll.ui.Unavailable } {
+    let installs: std.sync.Sink<ftll.client.Installation> = move upgrades
+    defer release_installations(move installs)
+    fn preferences(request: ftll.ui.PreferenceRequest, _state: ftll.ui.Preferences) -> ftll.ui.PreferenceReply fails { ftll.ui.Unavailable } {
+        if request is .Upgrade(version) {
+            if installs.try_send(.Consent(version.clone())).is_err() { fail ftll.ui.Unavailable { reason: "Updater is busy" } }
+            return .Completed
+        }
         fail ftll.ui.Unavailable { reason: "Live settings and setup are unavailable" }
     }
     fn dispatch(command: ftll.protocol.CoreCommand, context: ftll.ui.RequestContext) -> Vec<ftll.protocol.Event> fails { ftll.ui.Unavailable } {
@@ -77,6 +83,17 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
 
 priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
     match update {
+        .Upgrade(skew) => {
+            app.preferences.connection.visible = true
+            app.preferences.connection.phase = match skew {
+                .App(version) => .Upgrade { version: version.clone(), host: false, installing: false }
+                .Construct(version) => .Upgrade { version: version.clone(), host: true, installing: false }
+            }
+        }
+        .InstallFailed(version) => {
+            app.problem = "Could not install FTLL $version"
+            app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
+        }
         .Connected(reset) => {
             if reset { app = ftll.ui.App { theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
             app.connection = "Connected"
@@ -99,3 +116,5 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
 }
 
 priv fn release_ops(move sender: std.sync.Sink<ftll.client.Op>) { std.sync.Sink.release(move sender) }
+
+priv fn release_installations(move sender: std.sync.Sink<ftll.client.Installation>) { std.sync.Sink.release(move sender) }

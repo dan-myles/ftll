@@ -35,3 +35,60 @@ priv fn prepare(move command: ftll.protocol.CoreCommand) -> ftll.protocol.CoreCo
     }
     .MessageSend { thread: thread.clone(), text: text.clone(), attachments: move files, delivery }
 }
+
+pub enum DeviceRequest {
+    Read(Origin, str, u64)
+    Session(Origin, str)
+    SavePreferences(Origin, str)
+    InstallCli(Origin)
+}
+
+pub enum DeviceEvent {
+    Ready(Option<str>, Option<str>, str)
+    File(Origin, ftll.protocol.Attachment)
+    Session(Origin, Conversation)
+    Saved(Origin)
+    Installed(Origin, str)
+    Failed(Origin, str)
+}
+
+pub fn local_zone() -> str needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Env.var("TZ") is .Some(zone) && !zone.is_empty() { return zone.clone() }
+    let path = std.sys.Fs.read_link("/etc/localtime") ?? ""
+    if (try path.find("/zoneinfo/")) is .Ok(i) { return path[i+10..path.len()].clone() }
+    "UTC"
+}
+
+pub fn device(config: Launch, work: std.sync.Channel<DeviceRequest>, events: std.sync.Channel<DeviceEvent>) needs {
+    std.sys.Process, std.sys.Fs, ftll.link.OpenSsl
+} {
+    provide { std.sys.Env.Fixed(config.env.clone()) } {
+        let prefs: Option<str> = .None
+        if preferences_dir() is .Some(dir) { prefs = try std.sys.Fs.read_text("$dir/prefs.json") }
+        if events.send(.Ready(move prefs, bundled_build(), local_zone())).is_err() { return }
+        while !events.is_closed() {
+            let action = work.recv() catch { std.sync.ChannelClosed {} => return }
+            let event: DeviceEvent = match move action {
+                .Read(origin, path, left) => {
+                    let result: Option<ftll.protocol.Attachment> = try read_local(path, left)
+                    if result is .Some(file) { .File(move origin, move file) }
+                    else { .Failed(move origin, "Could not read the attachment within the message limit") }
+                }
+                .Session(origin, path) => {
+                    let result: Option<Conversation> = try session_file(path)
+                    if result is .Some(value) { .Session(move origin, move value) }
+                    else { .Failed(move origin, "Could not import this conversation") }
+                }
+                .SavePreferences(origin, json) => {
+                    let result: Option<()> = try save_preferences(json)
+                    if result.is_some() { .Saved(move origin) } else { .Failed(move origin, "Could not save preferences") }
+                }
+                .InstallCli(origin) => match try install_cli() {
+                    .Ok(message) => .Installed(move origin, move message)
+                    .Err(_) => .Failed(move origin, "Could not install the ftll command")
+                }
+            }
+            if events.send(move event).is_err() { return }
+        }
+    }
+}

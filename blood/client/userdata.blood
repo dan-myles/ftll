@@ -1,6 +1,6 @@
 namespace ftll.client
 
-@derive(Copy)
+@derive(Copy, Eq, Hash)
 pub enum AppFile { Keybindings, Window, Settings }
 
 priv fn AppFile.path(file: AppFile, dir: str) -> str {
@@ -33,4 +33,44 @@ pub fn AppFile.save(file: AppFile, dir: str, contents: str) needs { std.sys.Fs }
     std.sys.Fs.make_dir_all(dir)?
     std.sys.write_text("$target.partial", contents)?
     std.sys.Fs.rename("$target.partial", target)?
+}
+
+pub struct Save {
+    pub file: AppFile
+    pub contents: str
+    pub ticket: Option<u64> = .None
+}
+
+@derive(Copy)
+pub struct Written {
+    pub ticket: u64
+    pub saved: bool
+}
+
+// One consumer owns all replacements. Every queued save for the same
+// file observes the result of writing the newest complete contents.
+pub fn writer(dir: str, queue: std.sync.Channel<Save>, receipts: std.sync.Channel<Written>) needs { std.sys.Fs } {
+    loop {
+        let first = queue.recv() catch { std.sync.ChannelClosed {} => return }
+        let batch: Vec<Save> = [move first]
+        for _ in 0..255 {
+            let .Ok(next) = queue.try_recv() else { break }
+            batch.push(move next)
+        }
+        let newest: Map<AppFile, u64> = Map.new()
+        for i in 0..batch.len() { newest.insert(batch[i].file, i) }
+        let saved: Map<AppFile, bool> = Map.new()
+        for i in 0..batch.len() {
+            let file = batch[i].file
+            if newest.lookup(file) != .Some(i) { continue }
+            let result: Option<()> = try file.save(dir, batch[i].contents)
+            saved.insert(file, result.is_some())
+        }
+        for save in batch {
+            if save.ticket is .Some(ticket) {
+                let done = Written { ticket, saved: saved.lookup(save.file) ?? false }
+                if receipts.send(move done).is_err() { return }
+            }
+        }
+    }
 }

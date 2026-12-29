@@ -10,19 +10,19 @@ pub fn skew(refusal: ftll.protocol.Refusal) -> Option<Skew> {
         if info.dialer != ftll.protocol.PROTOCOL_VERSION { return .None }
         let .Ok(peer) = try semver.Version.parse(info.release) else { return .None }
         if info.acceptor < info.dialer { return .Some(.Construct(peer.to_str())) }
-        if info.acceptor > info.dialer && peer > current { return .Some(.App(peer.to_str())) }
+        if info.acceptor > info.dialer && peer.cmp_precedence(current) == .Greater { return .Some(.App(peer.to_str())) }
         return .None
     }
     let .Some(label) = refusal.software else { return .None }
     let .Ok(peer) = try ftll.release.version_of(label) else { return .None }
-    if peer < current { return .Some(.Construct(peer.to_str())) }
-    if peer > current { return .Some(.App(peer.to_str())) }
+    if peer.cmp_precedence(current) == .Less { return .Some(.Construct(peer.to_str())) }
+    if peer.cmp_precedence(current) == .Greater { return .Some(.App(peer.to_str())) }
     .None
 }
 
 test "only a newer version refusal offers an update" {
     let r = ftll.protocol.Refusal { code: .Version, reason: "version mismatch" }
-    for v in ["bad", "0.0.0", ftll.link.VERSION] {
+    for v in ["bad", "0.0.0", "${ftll.link.VERSION}+metadata", ftll.link.VERSION] {
         r.software = .Some("ftll $v (build 0123456789ab)")
         assert !(skew(r) is .Some(.App(_)))
     }
@@ -48,6 +48,9 @@ test "only a newer version refusal offers an update" {
     assert skew(r).is_none()
 }
 
+@derive(std.Json)
+priv struct VerifiedArchive { dir: str, digest: str }
+
 pub struct Download {
     priv at: str
     priv dir: str
@@ -61,7 +64,7 @@ pub fn download_app(api: str, version: str, at: str) -> Download needs {
     if !std.os.macos() || !at.ends_with(".app") { fail ftll.release.Error.Unpack }
     let wanted = semver.Version.parse(version) catch { _ => fail ftll.release.Error.NoRelease }
     let current = semver.Version.parse(ftll.link.VERSION) catch { _ => fail ftll.release.Error.NoRelease }
-    if wanted <= current { fail ftll.release.Error.NotNewer }
+    if wanted.cmp_precedence(current) != .Greater { fail ftll.release.Error.NotNewer }
     let release = ftll.release.release(api, "v${wanted.to_str()}")?
     release.require_newer(current, .Nightly)?
     let bytes = release.fetch(ftll.release.APP_ASSET)?
@@ -146,4 +149,130 @@ test "changing the staged archive prevents install and a failed launch restores 
         swap_app(at, new, |p| p == at)?
         assert std.sys.Fs.exists("$at/replacement")? && std.sys.Fs.exists("$at.prev/old")?
     }
+}
+
+pub fn bundle() -> Option<str> needs { std.sys.Process } {
+    if !std.os.macos() { return .None }
+    let .Ok(path) = try std.sys.Process.self_path() else { return .None }
+    let .Ok(dir) = try std.path.parent(path) else { return .None }
+    let suffix = "/Contents/MacOS"
+    if !dir.ends_with(".app$suffix") { return .None }
+    .Some(dir[0..dir.len()-suffix.len()].clone())
+}
+
+pub fn bundled_build() -> Option<str> needs { std.sys.Process, std.sys.Fs, ftll.link.OpenSsl } {
+    let .Some(at) = bundle() else { return .None }
+    let result: Option<str> = try ftll.link.file_digest("$at/Contents/MacOS/ftll")
+    let .Some(hash) = move result else { return .None }
+    .Some(hash[0..12].clone())
+}
+
+pub struct Offer {
+    pub request: ftll.protocol.StageApp
+    priv rpc: u64
+    priv generation: u64
+}
+
+pub enum Installation {
+    Stage(Offer)
+    Consent(str)
+}
+
+priv fn authorize(welcome: ftll.protocol.Welcome, paired: bool, bytes: Vec<u8>) -> ftll.protocol.StageApp fails { ftll.protocol.RpcError } {
+    let request = std.json.decode<ftll.protocol.StageApp>(std.text.from_utf8(bytes) ?? "") catch {
+        _ => fail ftll.protocol.RpcError { code: .Unsupported, message: "Unknown app request" }
+    }
+    if paired && welcome.role == .Commander && request.attempt != 0 && welcome.software is .Some(label) {
+        if (try ftll.release.version_of(label)) is .Ok(version) && version.to_str() == request.version { return move request }
+    }
+    fail ftll.protocol.RpcError { code: .Forbidden, message: "Only the connected Construct can offer its own release" }
+}
+
+// Verify is a process-local foreign service. The same executable stages
+// in a child process so signature verification never runs on the UI thread.
+// Only the parent holds the decision to install. No argument names a path.
+pub fn stage_child(version: str) -> u8 needs {
+    ftll.release.Verify, std.sys.Process, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl, std.sys.Stdio
+} {
+    let .Some(at) = bundle() else { return 2 }
+    let result: Option<Download> = try download_app(ftll.release.GITHUB_API, version, at)
+    let .Some(download) = move result else { return 2 }
+    std.sys.Stdio.write_out(std.json.encode(VerifiedArchive { dir: download.dir.clone(), digest: download.digest.clone() })) catch { std.sys.IoError { .. } => { download.discard() ?? (); return 2 } }
+    0
+}
+
+priv fn prepare_release(version: str, at: str) -> Option<Download> needs { std.sys.Process } {
+    let .Ok(exe) = try std.sys.Process.self_path() else { return .None }
+    let cmd = std.sys.command(exe)
+    cmd.args = ["--stage-release", version.clone()]
+    cmd.timeout_ns = 1800000000000
+    let result: Option<std.sys.BytesOutput> = try std.sys.run_bytes(cmd, 16384)
+    let .Some(result) = move result else { return .None }
+    if result.timed_out || result.truncated || result.status != (.Code { code: 0 }) { return .None }
+    let .Ok(archive) = try std.json.decode<VerifiedArchive>(result.stdout.to_str() ?? "") else { return .None }
+    let .Ok(parent) = try std.path.parent(at) else { return .None }
+    if (std.path.parent(archive.dir) ?? "") != parent || !archive.dir.starts_with("$parent/.ftll-update-") { return .None }
+    .Some(Download { at: at.clone(), dir: archive.dir.clone(), digest: archive.digest.clone(), version: version.clone() })
+}
+
+// One worker for all windows. A repeated fleet poll observes the same
+// staged bytes or failure until the Construct gives it a new attempt.
+pub fn installer(work: std.sync.Channel<Installation>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
+    std.sys.Process, std.sys.Fs, ftll.link.OpenSsl
+} {
+    let staged: Option<Download> = .None
+    let last: Option<ftll.protocol.StageApp> = .None
+    let progress: ftll.protocol.UpdateProgress = .Queued
+    while !out.is_closed() {
+        let action = work.recv() catch { std.sync.ChannelClosed {} => break }
+        match move action {
+            .Stage(offer) => {
+                if last != .Some(offer.request.clone()) {
+                    if std.mem.replace(mut staged, .None) is .Some(old) { old.discard() ?? () }
+                    last = .Some(offer.request.clone())
+                    if bundle() is .Some(at) {
+                        let result: Option<Download> = prepare_release(offer.request.version, at)
+                        match move result {
+                            .Some(download) => { staged = .Some(move download); progress = .AwaitingConsent }
+                            .None => progress = .Failed { reason: "Could not download and verify this release" }
+                        }
+                    } else { progress = .Failed { reason: "Only the installed Mac app can update itself" } }
+                }
+                if ops.send(.Progress(move offer, progress.clone())).is_err() { break }
+            }
+            .Consent(version) => {
+                if progress is .Restarting { continue }
+                if staged is .Some(download) && download.version != version {
+                    let _ = out.send(.Problem("The offered release changed. Review the update again"))
+                    continue
+                }
+                if staged.is_none() && bundle() is .Some(at) {
+                    staged = prepare_release(version, at)
+                }
+                let ready = std.mem.replace(mut staged, .None)
+                let installed: Option<()> = if ready is .Some(download) { try download.install() } else { .None }
+                if installed.is_some() {
+                    progress = .Restarting
+                    let _ = out.send(.Restarted)
+                } else {
+                    progress = .Failed { reason: "Could not install the verified app" }
+                    let _ = out.send(.InstallFailed(version.clone()))
+                }
+            }
+        }
+    }
+    if staged is .Some(old) { old.discard() ?? () }
+}
+
+test "only the paired Construct can stage its own advertised version" {
+    let peer = ftll.protocol.Welcome { name: "studio", role: .Commander, protocol: ftll.protocol.PROTOCOL_VERSION, software: .Some("ftll 99.0.0") }
+    let body = std.bytes.of_str(r#"{"version":"99.0.0","attempt":1}"#)
+    assert (try authorize(peer, true, body)).is_ok()
+    assert (try authorize(peer, false, body)).is_err()
+    assert (try authorize(peer, true, std.bytes.of_str(r#"{"version":"99.0.0","attempt":0}"#))).is_err()
+    peer.role = .Satellite
+    assert (try authorize(peer, true, body)).is_err()
+    peer.role = .Commander
+    peer.software = .Some("ftll 98.0.0")
+    assert (try authorize(peer, true, body)).is_err()
 }
