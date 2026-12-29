@@ -2,8 +2,8 @@ namespace ftll.ui
 
 priv fn setup_msg(move action: SetupAction) -> Msg { .Preferences(.Onboard(move action)) }
 
-priv fn setup_copy(t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32, title: str, body: str, tour: bool = false) {
-    let style = if tour { ftll.design.TOUR_TITLE } else { ftll.design.SETUP_HEADING }
+priv fn setup_copy(t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32, title: str, body: str, tour: bool = false, heading: ui.Font = ftll.design.SETUP_HEADING) {
+    let style = if tour { ftll.design.TOUR_TITLE } else { heading }
     let font = t.font(style)
     if tour || v.measure_text(title, font) > width {
         let lines: Vec<str> = []
@@ -23,7 +23,7 @@ priv fn setup_copy(t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32, title:
                 ftll.design.paragraph(mut v, t, "line-$i", lines[i], t.ink, style)
             }
         }
-    } else { ftll.design.paragraph(mut v, t, "title", title, t.ink, ftll.design.SETUP_HEADING) }
+    } else { ftll.design.paragraph(mut v, t, "title", title, t.ink, style) }
     v.describe_heading()
     if !body.is_empty() { ftll.design.paragraph(mut v, t, "lead", body, t.ink2, ftll.design.BRAND_BODY) }
 }
@@ -33,10 +33,16 @@ priv fn setup_choice(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, title:
     v.describe_click_label(title)
 }
 
+priv fn setup_hide(t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    ftll.design.button(mut v, t, "hide", if t.language == .Spanish { "Ocultar" } else { "Hide" }, .Minimize,
+        ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
+}
+
 priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, setup_msg(.Back))
     if !ob.busy.is_empty() {
-        if ob.checking && ob.fixing.is_none() { v.key(.Enter, ui.Mods {}, setup_msg(.Leave)) }
+        if setup_installing(ob) || ob.copying { v.key(.Enter, ui.Mods {}, .Minimize) }
+        else if ob.checking && ob.fixing.is_none() { v.key(.Enter, ui.Mods {}, setup_msg(.Leave)) }
         if ob.scanning { v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip)) }
         return
     }
@@ -270,7 +276,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             }
             .Tools => {
                 primary = setup_tools(p, t, mut v, form_width)
-                if ob.installing_tools && !ob.busy.is_empty() { return }
+                if ob.installing_tools && !ob.busy.is_empty() { setup_hide(t, mut v); return }
             }
             .Project => {
                 primary = setup_repository(p, t, mut v, form_width)
@@ -286,6 +292,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                     if es { setup_copy(t, mut v, form_width, "Configurando el inicio automático…", "FTLL está registrando el servicio de inicio de sesión en este Mac.") }
                     else { setup_copy(t, mut v, form_width, t.word("Setting up automatic start…"), t.word("FTLL is registering the login service on this Mac.")) }
                     setup_running(ob, t, mut v, if es { "Registrando el servicio…" } else { "Registering service…" })
+                    setup_hide(t, mut v)
                     return
                 } else if ob.login {
                     setup_login(p, t, mut v, form_width)
@@ -303,7 +310,11 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         let es = (ob.step == .Import || ob.step == .Accounts || ob.step == .Tools || ob.login) && t.language == .Spanish
         if ob.scanning { ftll.design.button(mut v, t, "skip", if es { "Omitir" } else { "Skip" }, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
-        if ob.copying { ftll.design.button(mut v, t, "stop", if es { "Dejar de esperar" } else { "Stop waiting" }, setup_msg(.StopWaiting)); return }
+        if ob.copying {
+            setup_hide(t, mut v)
+            ftll.design.button(mut v, t, "stop", if es { "Dejar de esperar" } else { "Stop waiting" }, setup_msg(.StopWaiting), ftll.design.Button { tone: .Quiet, hint: "Esc" })
+            return
+        }
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
         else {
             ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: if ob.tour.is_some() || (ob.step == .Accounts && p.accounts.is_empty()) { "" } else { "↵" } })

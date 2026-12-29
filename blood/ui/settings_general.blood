@@ -48,8 +48,12 @@ priv fn general_view(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     }
     v.spacer("footer-gap", .Fill, .Fixed(ftll.design.SPACE_X4))
     ftll.design.rule(mut v, t, "footer-rule")
-    v.row("footer", ui.Box { align: .Center, min_h: ftll.design.SIZE_INBOX_ROW }) { mut v =>
+    v.row("footer", ui.Box { gap: ftll.design.SPACE_X3, align: .Center, min_h: ftll.design.SIZE_INBOX_ROW }) { mut v =>
         ftll.design.label(mut v, t, "app", "FTLL", ftll.design.FONT_BODY_STRONG, t.ink)
+        if !app.version.is_empty() {
+            let version = if es { "Versión ${app.version}" } else { "Version ${app.version}" }
+            ftll.design.label(mut v, t, "version", version, ftll.design.TEXT_UI, t.ink2)
+        }
         v.spacer("gap", .Fill, .Hug)
         ftll.design.button(mut v, t, "again", if es { "Configurar de nuevo" } else { "Set up again" }, .Preferences(.Onboard(.Again)), ftll.design.Button { tone: .Quiet })
     }

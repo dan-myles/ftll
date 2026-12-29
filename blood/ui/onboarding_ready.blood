@@ -45,7 +45,7 @@ priv fn setup_ready(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
             if es { "Este Mac está emparejado. Esperando a que tu constructo vuelva a conectarse." } else { "This Mac is paired. Waiting for your construct to reconnect." }
         } else if es { "Conectado a tu constructo en ${p.construct}. FTLL es experimental. Haz un recorrido breve para ver dónde se ejecutan los agentes y cómo seguir su trabajo." }
             else { "Connected to your construct on ${p.construct}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work." }
-        setup_copy(t, mut v, width, t.word("You’re in."), body, true)
+        setup_copy(t, mut v, width, t.word("You’re in."), body, false, ftll.design.SETUP_GREETING)
     } else {
         let free = setup_free_models(p)
         let two = p.accounts.len() == 2 && p.accounts[0].integration != p.accounts[1].integration &&

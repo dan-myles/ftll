@@ -326,6 +326,10 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
     }
 }
 
+priv fn setup_installing(ob: Onboarding) -> bool {
+    !ob.busy.is_empty() && (ob.fixing.is_some() || ob.installing_tools || ob.login)
+}
+
 priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { Client } {
     let slide = p.setup.tour
     defer {
@@ -340,6 +344,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         p.setup.scanning = false
         p.setup.busy = ""
     }
+    if setup_installing(p.setup) && action is .Back { return }
     if p.setup.copying && action is .Back { stop_import(mut p); return }
     let background = p.setup.checking && p.setup.fixing.is_none() && action is .Leave
     if !p.setup.busy.is_empty() && !background && !(action is .Back || action is .StopWaiting) { return }

@@ -7,8 +7,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
 | settings/navigation.rs | settings_view, settings_directory, settings_search | Responsive tabs, two or four columns, translated search, Return to open a match and directory handoff. History and focus restoration differ. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
-| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. The shared shortcut_editor records, removes, filters and resets shortcuts. App version and some translations are missing. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
-| settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. Permissions, time format and delivery preview differ. |
+| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. The shared shortcut_editor records, removes, filters and resets shortcuts. The General footer reads the desktop version. Some translations remain incomplete. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
+| settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. English uses a 12-hour clock and Spanish keeps the 24-hour clock. Edits use the protocol clock format. Preset wrapping and pause layout differ. |
 | settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
 | settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider search matches names and IDs, with eight results and Return on a single match. Subscription methods are rechecked on the Construct. The provider sheet and custom model layout differ. |
 | settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
@@ -38,8 +38,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
 | onboarding/view.rs | onboarding_view, onboarding_tour, onboarding_pair, onboarding_ready | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Remote setup draws the fleet, handles refusal and retry, and confirms the six comparison words explicitly. Discovery latency, expiry and separate key verification progress are unavailable. Animated strands and artwork changes differ. Completion shows machine, model and account availability and defaults to the tour. |
 | onboarding/view/accounts.rs | onboarding_accounts, onboarding_view, settings_accounts, settings_vault | Inline subscription methods, additional accounts, usage, free models, API keys, endpoint and machine import. First endpoint confirmation, browser handoff and provider selection differ. Remote sign-in needs an end-to-end check. |
-| onboarding/view/agent.rs | onboarding_agent, onboarding, onboarding_view | Starting, checking, run in background, details, install, restart and retry. Timed progress on user-started work. No Hide during installation. Automatic checks resumed from disk may show a static indicator. |
-| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The copy indicator shows elapsed seconds. The host minimize action is missing. Blood exposes checked rows as switches. |
+| onboarding/view/agent.rs | onboarding_agent, onboarding, onboarding_view | Starting, checking, run in background, details, install, restart and retry. Timed progress on user-started work. Hide minimizes the window without interrupting installation. Automatic checks resumed from disk may show a static indicator. |
+| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The copy indicator shows elapsed seconds. Hide requests minimization of the originating window. Blood exposes checked rows as switches. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
@@ -65,11 +65,13 @@ A scripted offline exercise checked a double click, queued acknowledgement after
 
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
 
+The General capture displayed the host version. A temporary Blood scene sent Return during agent repair, Executor installation, login registration and import. Each requested minimization without changing the step or clearing the pending work. Escape left installations running and stopped waiting on the import. The desktop was logged out, so macOS window minimization remains unverified. The same run checked midnight, noon, Spanish time display, malformed times, focus requests, a saved edit and a rejected invalid edit.
+
 A temporary Blood scene exercised nearby selection with Down and Return, confirmation, tour entry and leaving with Escape. Intercepted host effects checked stale selections, refusal after comparison words were delivered, retry, switching to a link, cancellation, invalid link rejection and a late failure. A local completion check covered disabled providers, pending and failed copies, Return to tour and skipping to the shell. These checks used no real pairing or credentials. The revised flows have not been repeated in a native window since the desktop session ended.
 
 A scripted Tools exercise checked status on entry, no installation during inspection, a second read on Continue, reuse of an already running service, a stale running status, managed installation, stopped or unreachable startup and opting out. It only inspected queued commands. No installer or login item ran.
 
-A scripted agent exercise checked that a timeout requests a check, a missing agent requests installation and an unresponsive installation requests restart. It intercepted all commands. A repeated Return while busy did nothing, a completed report stopped the timer, and a report that arrived after Run in background was ignored.
+A scripted agent exercise checked that a timeout requests a check, a missing agent requests installation and an unresponsive installation requests restart. It intercepted all commands. A repeated Return sent no additional work, a completed report stopped the timer, and a report that arrived after Run in background was ignored.
 
 A temporary delayed-response exercise checked the two-second account deadline, an outstanding list request, no hidden-page refresh, a catalog with no models while a machine copy was pending, the second catalog after application, confirmation and protection of an existing default. A native scripted window selected a provider with Tab and Space, completed scripted sign-in and advanced to Import with Return. The first Settings harness sent Add account before opening its window, so it never reached the picker. A headless Blood scene opened the picker after layout and checked arrows, Return and Escape through subscription, key, endpoint and import, including Return to read the selected machine. A delayed Slack response after manual typing or Escape did not reopen the list. An active failure remained beside its field.
 
@@ -129,7 +131,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-agent | 5.29 | 4.68 | Report row spacing, lamps, header and progress |
 | ob-agent-checking | 5.73 | 5.13 | Report row spacing, lamps, header and progress |
 | ob-agent-failed | 5.52 | 4.91 | Report row spacing, lamps, header and progress |
-| ob-agent-fixing | 5.43 | 4.82 | Report row spacing, lamps, header and progress |
+| ob-agent-fixing | 4.8 | 4.18 | Report row spacing, lamps, header and progress |
 | ob-agent-missing | 5.16 | 4.56 | Report row spacing, lamps, header and progress |
 | ob-agent-restart | 5.09 | 4.48 | Report row spacing, lamps, header and progress |
 | ob-commander | 9.36 | 8.95 | Topology scale, background, title bar and copy |
@@ -137,17 +139,17 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-connect | 6.8 | 6.81 | Discovery latency missing, selection and paste affordance differ |
 | ob-connect-asking | 6.73 | 6.71 | Explicit approval confirmation, no expiration countdown |
 | ob-connect-busy | 4.67 | 4.5 | Animated indicator and text wrapping |
-| ob-connect-link | 6.18 | 6.17 | Empty masked field, text wrapping and missing latency |
+| ob-connect-link | 5.58 | 5.47 | Empty masked field, text wrapping and missing latency |
 | ob-connect-refused | 6.07 | 5.92 | Generic failure detail, retry button and spacing |
 | ob-connecting | 4.36 | 4.16 | No per-stage verification or fingerprint from desktop |
 | ob-done | 4.54 | 3.92 | Summary facts, login and tour actions |
 | ob-done-both | 4.73 | 4.1 | Summary facts, login and tour actions |
 | ob-done-free | 4.69 | 4.06 | Summary facts, login and tour actions |
-| ob-done-installing | 5.72 | 5.11 | Summary facts, login and tour actions |
+| ob-done-installing | 5.24 | 4.62 | Summary facts, login and tour actions |
 | ob-done-login | 6.85 | 6.25 | Summary facts, login and tour actions |
 | ob-done-one | 5.16 | 4.54 | Summary facts, login and tour actions |
 | ob-import | 7.96 | 7.81 | Secret hint wraps, title width and art texture |
-| ob-import-copying | 5.99 | 5.82 | Missing Hide, status glyphs differ |
+| ob-import-copying | 5.54 | 5.32 | Status glyphs, stop hint and spacing differ |
 | ob-import-done | 4.73 | 4.51 | Receipt spacing and status glyphs |
 | ob-import-empty | 3.77 | 3.53 | Status glyph, divider and heading width |
 | ob-launch | 7.77 | 7.29 | Settled frame only, no reveal captured |
@@ -155,11 +157,11 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-machines-joined | 8.97 | 9.33 | Link delivery, machine count and timing |
 | ob-machines-lan | 6.28 | 5.69 | Link delivery, machine count and timing |
 | ob-machines-pairing | 7.35 | 6.94 | Link delivery, machine count and timing |
-| ob-paired | 4.31 | 4.15 | Title size, texture and button spacing |
+| ob-paired | 4.54 | 4.38 | Title size, texture and button spacing |
 | ob-project | 4.69 | 4.43 | Repository field, workspace selector and copy |
 | ob-project-chosen | 4.07 | 3.85 | Repository field, workspace selector and copy |
-| ob-tools | 8.24 | 8.06 | Selection marker, panel background and Hide action |
-| ob-tools-installing | 5.33 | 5.05 | Selection marker, panel background and Hide action |
+| ob-tools | 8.24 | 8.06 | Selection marker, panel background and title bar |
+| ob-tools-installing | 4.41 | 4.19 | Selection marker, panel background and title bar |
 | ob-tour-autopilot | 8.35 | 8.38 | Illustration position, notes, type and navigation |
 | ob-tour-brief | 6.95 | 7.46 | Illustration position, notes, type and navigation |
 | ob-tour-builds | 7.02 | 7.71 | Illustration position, notes, type and navigation |
@@ -191,12 +193,12 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-diffs | 5.41 | 6.57 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs-split | 5.75 | 6.83 | Sidebar, tabs, type, controls and section spacing |
 | settings-directory | 7.55 | 7.66 | Sidebar, tabs, type, controls and section spacing |
-| settings-general | 6.71 | 7.78 | Sidebar, tabs, type, controls and section spacing |
+| settings-general | 6.76 | 7.83 | Sidebar, tabs, type, controls and section spacing |
 | settings-keybindings | 7.02 | 9.74 | Sidebar, tabs, type, controls and section spacing |
 | settings-machines | 7.27 | 8.48 | Machine list, network and role controls |
 | settings-machines-fixed | 8.24 | 9.46 | Machine list, network and role controls |
-| settings-notifications | 10.57 | 11.51 | Sidebar, tabs, type, controls and section spacing |
-| settings-notifications-hours | 10.63 | 12.0 | Sidebar, tabs, type, controls and section spacing |
+| settings-notifications | 10.21 | 11.17 | Sidebar, tabs, type, controls and section spacing |
+| settings-notifications-hours | 10.32 | 11.44 | Sidebar, tabs, type, controls and section spacing |
 | settings-prices | 10.19 | 10.67 | Price sheet and underlying usage report |
 | settings-providers | 7.82 | 8.9 | Sidebar, tabs, type, controls and section spacing |
 | settings-providers-text | 8.02 | 9.33 | Sidebar, tabs, type, controls and section spacing |

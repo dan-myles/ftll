@@ -61,10 +61,11 @@ priv fn setup_agent(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
     if ob.checking && !ob.busy.is_empty() {
         if ob.fixing is .Some(fix) {
             if es { setup_copy(t, mut v, width, "Configurando OpenCode…", "FTLL volverá a comprobar el agente al terminar.") }
-            else { setup_copy(t, mut v, width, t.word("Setting up OpenCode…"), t.word("FTLL will check the agent again when setup finishes.")) }
+            else { setup_copy(t, mut v, width, t.word("Setting up OpenCode…"), t.word("FTLL will check the agent again when setup finishes."), false, ftll.design.TOUR_TITLE) }
             let work = if fix == .RestartOpenCode { if es { "Reiniciando OpenCode" } else { "Restarting OpenCode" } }
                 else if es { "Instalando OpenCode" } else { "Installing OpenCode" }
             setup_running(ob, t, mut v, work)
+            setup_hide(t, mut v)
             return
         }
         if es { setup_copy(t, mut v, width, "Comprobando OpenCode…", "FTLL está comprobando si este Mac puede ejecutar agentes.") }
