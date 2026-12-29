@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct FilesArea {
+    answer_sends: Map<u64,str> = Map.new()
+    answered: Vec<str> = []
     recovery: FileRecovery = FileRecovery {}
     trust: Option<TrustReview> = .None
     private_sends: Vec<SensitiveEffect> = []
@@ -92,7 +94,7 @@ priv fn share_pending(mut files: FilesArea) {
 }
 
 priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: DecisionAction) {
-    let review = action is .ExpandPatch || action is .Patch || action is .Select || action is .Next || action is .Choose || action is .Write
+    let review = action is .ExpandPatch || action is .Patch || action is .Select || action is .Next || action is .Choose
     if !review && app.connection != "Connected" { return }
     if !inbox && app.files.thread != app.thread.value { return }
     if action is .DropFiles(field, paths) {
@@ -112,7 +114,11 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
     }
     let result = if inbox { decide(mut app.files.inbox, id, move action) } else { decide(mut app.files.inline, id, move action) }
     let .Some(command) = result else { return }
+    let key = if inbox && decision_index(app.files.inbox, id) is .Some(i) { app.files.inbox.rows[i].checkpoint.clone() }
+        else if !inbox && decision_index(app.files.inline, id) is .Some(i) { app.files.inline.rows[i].checkpoint.clone() }
+        else { "" }
     let serial = area_request(mut app, .Files, move command)
+    if !key.is_empty() { app.files.answer_sends.insert(serial, move key) }
     if inbox {
         if decision_index(app.files.inbox, id) is .Some(i) { app.files.inbox.rows[i].sending = .Some(serial) }
     } else if decision_index(app.files.inline, id) is .Some(i) { app.files.inline.rows[i].sending = .Some(serial) }
@@ -220,6 +226,7 @@ priv fn files_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
 }
 
 priv fn finish_request(mut app: App, id: u64, error: str) {
+    if app.files.answer_sends.remove(id) is .Some(key) && error.is_empty() { app.files.answered.push(move key) }
     let _ = decision_result(mut app.files.inline, id, error)
     let _ = decision_result(mut app.files.inbox, id, error)
 }

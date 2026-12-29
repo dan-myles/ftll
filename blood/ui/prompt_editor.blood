@@ -102,7 +102,8 @@ pub fn editor_cursor(app: App, rect: ui.Rect) -> ui.ImeCursor {
     let caret = if app.git.form.message.focused { app.git.form.message.ime }
         else if app.git.form.description.focused { app.git.form.description.ime }
         else if app.construct.swarm.goal.focused { app.construct.swarm.goal.ime }
-        else { app.prompt_editor.ime }
+        else if app.nav.page.is_some() { answer_cursor(app.files.inbox) ?? app.prompt_editor.ime }
+        else { answer_cursor(app.files.inline) ?? app.prompt_editor.ime }
     let at = ui.Rect { x: rect.x + caret.x.clamp(0.0,rect.w), y: rect.y + caret.y.clamp(0.0,std.num.max(0.0,rect.h - caret.h)),
         w: 1.5, h: std.num.max(1.0,caret.h) }
     ui.ImeCursor.at(at,caret.sel_start,caret.sel_end)

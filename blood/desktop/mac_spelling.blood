@@ -36,35 +36,57 @@ priv fn spelling_menu(handle: u64, checker: Object, word: Object) -> Option<str>
 }
 
 priv fn check_spelling(mut app: ftll.ui.App, handle: u64) -> bool needs { Cocoa } {
-    if !ftll.ui.spelling_enabled(app) || app.draft.is_empty() {
-        if !app.prompt_editor.spelling.checked { return false }
-        app.prompt_editor.spelling = ftll.ui.Spelling {}
+    let enabled = ftll.ui.spelling_enabled(app)
+    let rev = app.prompt_editor.doc.rev()
+    let changed = app.prompt_editor.doc.text() == app.draft && check_editor(mut app.prompt_editor, enabled, handle)
+    if rev != app.prompt_editor.doc.rev() { ftll.ui.corrected_prompt(mut app) }
+    let inbox = app.nav.page.is_some()
+    let .Some(i) = ftll.ui.answer_row(app, inbox) else { return changed }
+    let count = if inbox { app.files.inbox.rows[i].fields.len() } else { app.files.inline.rows[i].fields.len() }
+    for n in 0..count {
+        if inbox {
+            let before = app.files.inbox.rows[i].fields[n].editor.doc.rev()
+            changed = check_editor(mut app.files.inbox.rows[i].fields[n].editor, enabled, handle) || changed
+            if before != app.files.inbox.rows[i].fields[n].editor.doc.rev() { app.files.inbox.rows[i].edited = true }
+        } else {
+            let before = app.files.inline.rows[i].fields[n].editor.doc.rev()
+            changed = check_editor(mut app.files.inline.rows[i].fields[n].editor, enabled, handle) || changed
+            if before != app.files.inline.rows[i].fields[n].editor.doc.rev() { app.files.inline.rows[i].edited = true }
+        }
+    }
+    changed
+}
+
+priv fn check_editor(mut e: ftll.ui.PromptEditor, enabled: bool, handle: u64) -> bool needs { Cocoa } {
+    if !enabled || e.doc.text().is_empty() {
+        if !e.spelling.checked { return false }
+        e.spelling = ftll.ui.Spelling {}
         return true
     }
-    if app.prompt_editor.doc.text() != app.draft || !app.prompt_editor.marked.is_empty() { return false }
-    let revision = app.prompt_editor.doc.rev()
-    let clicked = std.mem.replace(mut app.prompt_editor.spelling.clicked, .None)
-    let current = app.prompt_editor.spelling.checked && app.prompt_editor.spelling.revision == revision
+    if !e.marked.is_empty() { return false }
+    let revision = e.doc.rev()
+    let clicked = std.mem.replace(mut e.spelling.clicked, .None)
+    let current = e.spelling.checked && e.spelling.revision == revision
     if current && clicked.is_none() { return false }
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
     let .Some(checker) = Cocoa.checker(Cocoa.spelling()) else { return false }
     if current && clicked is .Some(word) {
-        let text = native_text(app.draft[word.start()..word.end()])
+        let text = native_text(e.doc.text()[word.start()..word.end()])
         let .Some(choice) = spelling_menu(handle, checker, text) else { return false }
         if choice.is_empty() {
             Cocoa.learn(checker, text)
-            app.prompt_editor.spelling.words = Map.new()
-        } else { ftll.ui.correct_word(mut app, word, move choice); return true }
+            e.spelling.words = Map.new()
+        } else { ftll.ui.correct_word(mut e, word, move choice); return true }
     }
     let result = ftll.ui.Spelling { revision, checked: true }
     let check = Cocoa.sel_register(c"checkSpellingOfString:startingAt:")
-    for word in ftll.ui.prose_words(app.draft) {
-        let text = app.draft[word.start()..word.end()]
-        let wrong = app.prompt_editor.spelling.words.lookup(text) ?? (Cocoa.check_word(checker, check, native_text(text), 0).length > 0)
+    for word in ftll.ui.prose_words(e.doc.text()) {
+        let text = e.doc.text()[word.start()..word.end()]
+        let wrong = e.spelling.words.lookup(text) ?? (Cocoa.check_word(checker, check, native_text(text), 0).length > 0)
         result.words.insert(text.clone(), wrong)
         if wrong { result.errors.push(word) }
     }
-    app.prompt_editor.spelling = move result
+    e.spelling = move result
     true
 }

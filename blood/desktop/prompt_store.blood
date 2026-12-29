@@ -9,6 +9,7 @@ priv struct PromptOwner {
 }
 
 priv struct PromptSlot {
+    answer_revision: u64 = 0
     submit: Vec<PlannedSend> = []
     version: str = ""
     value: ftll.client.Prompt = ftll.client.Prompt {}
@@ -24,6 +25,7 @@ priv struct PromptSlot {
 priv struct PromptStore {
     delivery: Journal = Journal {}
     next: u64 = 0
+    answers: Map<u64, PromptOwner> = Map.new()
     active: Map<u64, PromptOwner> = Map.new()
     slots: Map<PromptOwner, PromptSlot> = Map.new()
     waiting: Map<u64, PromptOwner> = Map.new()
@@ -107,6 +109,11 @@ priv fn prompt_write(mut store: PromptStore, owner: PromptOwner, mut slot: Promp
 }
 
 priv fn prompt_leave(mut store: PromptStore, window: u64) {
+    answer_leave(mut store, window)
+    composer_leave(mut store, window)
+}
+
+priv fn composer_leave(mut store: PromptStore, window: u64) {
     let .Some(owner) = store.active.remove(window) else { return }
     let .Some(slot) = store.slots.remove(owner) else { return }
     prompt_write(mut store, owner, mut slot)
@@ -114,6 +121,7 @@ priv fn prompt_leave(mut store: PromptStore, window: u64) {
 }
 
 priv fn prompt_observe(mut store: PromptStore, mut page: Page, scope: str, now: u64) {
+    answer_observe(mut store, mut page, scope, now)
     if page.state.delivery.command.is_none() && !page.state.delivery.recover && store.active.get_view(page.id) is .Some(current) && current.key.scope == scope && current.key.thread == page.state.thread.value &&
         (!current.key.thread.is_empty() || (current.key.project == page.state.project_id.value && page.state.nav.page.is_none())) &&
         store.slots.get_view(current) is .Some(known) && !page.state.next_copy && (!known.dirty || known.pending || now < known.due) &&
@@ -121,7 +129,7 @@ priv fn prompt_observe(mut store: PromptStore, mut page: Page, scope: str, now: 
     let next = prompt_owner(page, scope)
     let entering = store.active.get_cloned(page.id) != next
     if entering {
-        prompt_leave(mut store, page.id)
+        composer_leave(mut store, page.id)
         page.state.recovered = 0
         page.state.next_copy = false
         if next is .Some(owner) {
@@ -189,6 +197,10 @@ priv fn prompt_done(mut desk: Desktop, move result: ftll.client.PromptResult) ne
     let .Some(slot) = desk.prompts.slots.remove(owner) else { return }
     slot.pending = false
     let saving = std.mem.replace(mut slot.saving, false)
+    if owner.key.scope.starts_with("answer/") {
+        answer_done(mut desk, owner, move slot, move result, saving)
+        return
+    }
     let active = desk.prompts.active.get_cloned(owner.window) == .Some(owner.clone())
     match move result {
         .Entries | .Prepared => return

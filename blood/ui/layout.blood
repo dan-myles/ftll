@@ -290,11 +290,19 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     if app.nav.sheet is .Some(r) && area_prepare(mut app, r.area, host, width, height) { changed = true }
     if app.nav.page is .Some(r) {
         app.transcript.host = host
+        let compact = if !app.sidebar || !ftll.design.room(width).sidebar { ftll.design.SIZE_SIDEBAR } else { 0.0 }
+        let room = width - sidebar - panel - compact - ftll.design.SPACE_X4 * 4.0
+        let mic = speech_available(app)
+        if answer_row(app, true).is_some() {
+            changed = prepare_answers(mut app.files.inbox, app.theme, host, room, mic) || changed
+        }
         return area_prepare(mut app, r.area, host, width - sidebar - panel, height) || changed
     }
     let pane = branch_width(app, width - sidebar - panel)
     app.transcript.split = pane > 0.0
     let margins = if pane > 0.0 { pane + ftll.design.SPACE_X6 * 2.0 } else if app.demo { ftll.design.SPACE_X8 } else { thread_margin(width - sidebar - panel) * 2.0 }
+    let mic = speech_available(app)
+    changed = prepare_answers(mut app.files.inline, app.theme, host, width - sidebar - panel - margins, mic) || changed
     let decision = if app.demo { 0 } else { ui.engine.units(files_inline_height(app)) }
     let working = !app.demo && app.run.is_some() && decision == 0
     app.transcript.working = working

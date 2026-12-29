@@ -143,6 +143,7 @@ pub enum Msg {
     Edit(str)
     SwarmGoal(ui.Id, ui.InputEvent)
     Mention(MentionAction)
+    AnswerInput(bool, u64, u64, ui.Id, ui.InputEvent)
     DraftInput(ui.Id, ui.InputEvent)
     WriteFollowup
     FailureDetails(u64,u64)
@@ -445,6 +446,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             editor_input(mut app.construct.swarm.goal, mut app.clipboard, app.transcript.host, move event)
         }
         .Mention(action) => mention_update(mut app,action,mut cmds)
+        .AnswerInput(inbox, id, n, field, event) => {
+            if event.kind is .Down { cmds.focus(field) }
+            if inbox { answer_input(mut app.files.inbox, id, n, mut app.clipboard, app.transcript.host, move event) }
+            else if app.files.thread == app.thread.value { answer_input(mut app.files.inline, id, n, mut app.clipboard, app.transcript.host, move event) }
+        }
         .DraftInput(field, event) => {
             if event.kind is .Down { cmds.focus(field) }
             let changed = !(event.kind is .Blur || event.kind is .Focus || event.kind is .Wheel)

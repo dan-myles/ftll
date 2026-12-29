@@ -68,11 +68,13 @@ priv fn spelling_click(mut editor: PromptEditor, x: f32, y: f32) {
     }
 }
 
-pub fn correct_word(mut app: App, word: ui.doc.Selection, move text: str) {
-    if app.prompt_editor.spelling.revision != app.prompt_editor.doc.rev() ||
-        !app.prompt_editor.marked.is_empty() || app.prompt_editor.doc.text() != app.draft { return }
-    draft_edit(mut app.prompt_editor, .Replace { selection: word, text: move text })
-    app.prompt_editor.follow = true
+pub fn correct_word(mut e: PromptEditor, word: ui.doc.Selection, move text: str) {
+    if e.spelling.revision != e.doc.rev() || !e.marked.is_empty() { return }
+    draft_edit(mut e, .Replace { selection: word, text: move text })
+    e.follow = true
+}
+
+pub fn corrected_prompt(mut app: App) {
     app.draft = app.prompt_editor.doc.to_str()
     if app.editing.is_none() { retain_mentions(mut app) }
     app.prompts.revision += 1

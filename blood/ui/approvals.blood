@@ -3,7 +3,7 @@ namespace ftll.ui
 priv struct FormAnswer {
     picked: Vec<u64> = []
     files: Vec<ftll.protocol.Attachment> = []
-    custom: str = ""
+    editor: PromptEditor = PromptEditor {}
 }
 
 priv enum Ask {
@@ -31,6 +31,8 @@ priv struct Ticket {
     secret: Option<str> = .None
     item: Option<ftll.protocol.TurnItem> = .None
     card: Option<ftll.protocol.Decision> = .None
+    checkpoint: str = ""
+    edited: bool = false
     fields: Vec<FormAnswer> = []
     highlight: Option<(u64, u64)> = .None
     choice: Option<u64> = .None
@@ -54,7 +56,6 @@ pub enum DecisionAction {
     Select
     Highlight(u64, u64)
     Choose(u64, u64)
-    Write(u64, str)
     Attach(u64)
     DropFiles(u64, Vec<str>)
     RemoveFile(u64, u64)
@@ -129,6 +130,7 @@ priv fn thread_request(mut r: Requests, mut revision: u64, item: ftll.protocol.T
     revision += 1
     let ticket = Ticket { revision, identity: std.json.encode(item), source: "", title: "", detail: "", meta: meta.clone(), ask: .Notice }
     decision_describe(mut ticket, item)
+    identify_answer(mut ticket)
     r.rows.push(move ticket)
     if r.selected.is_none() && r.notice.is_empty() { r.selected = .Some(revision) }
 }
@@ -142,7 +144,8 @@ priv fn decision_choose(mut t: Ticket, field: u64, index: u64) {
     if field >= q.len() || index >= q[field].options.len() { return }
     if !q[field].multiple {
         t.fields[field].picked = [index]
-        t.fields[field].custom = ""
+        t.fields[field].editor = PromptEditor {}
+        t.edited = true
         return
     }
     for i in 0..t.fields[field].picked.len() {
@@ -160,7 +163,8 @@ priv fn decision_answers(t: Ticket) -> Option<Map<str, Vec<str>>> {
     let answers: Map<str, Vec<str>> = Map.new()
     for i in 0..q.len() {
         let values = [q[i].options[n].value.clone() for n in t.fields[i].picked]
-        let text = t.fields[i].custom.trim()
+        if !t.fields[i].editor.marked.is_empty() { return .None }
+        let text = t.fields[i].editor.doc.text().trim()
         if !text.is_empty() { values.push(text.clone()) }
         if q[i].required && values.is_empty() && t.fields[i].files.is_empty() { return .None }
         if !values.is_empty() { answers.insert(q[i].key.clone(), move values) }

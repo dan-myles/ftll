@@ -125,16 +125,12 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                         if keys && i == 0 && n < 9 { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods { ctrl: true }, respond(inbox, id, .Choose(i, n))) }
                     }
                     if q.custom {
-                        let value = row.fields[i].custom
-                        let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line_strong), border_w: 1.0, radius: ftll.design.RADIUS_CARD,
-                            pad: ui.Insets.all(ftll.design.SPACE_X3), ..ftll.design.editor_style(t, value) })
-                        v.field("custom-$i", t.word("Or type your own"), value, ui.FieldSpec { style, h: .Fixed(if row.item.is_some() { 96.0 } else { 44.0 }) }, { move s => respond(inbox, id, .Write(i, move s)) })
+                        answer_editor(app, mut v, row, inbox, i)
                         if row.item.is_some() { answer_files(mut v, t, row, inbox, i) }
-                        v.on_key(.Enter, ui.Mods {}, respond(inbox, id, .Submit))
                     }
                 }
             }
-            if keys && !stops.is_empty() {
+            if keys && !row.fields.any(|f| f.editor.focused) && !stops.is_empty() {
                 let down = if row.highlight.is_some() { (cursor + 1) % stops.len() } else { 0 }
                 let up = (cursor + stops.len() - 1) % stops.len()
                 let (a, b) = stops[down]
@@ -165,7 +161,7 @@ priv fn decision_actions(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
         let ready = row.choice.is_some() || decision_answers(row).is_some()
         ftll.design.button(mut v, t, "send", if inbox && !(row.ask is .Questions) { t.word("Confirm") } else { t.word("Send answer") }, respond(inbox, id, .Submit),
             ftll.design.Button { tone: .Primary, look: if ready { .Rest } else { .Disabled }, hint: "↵" })
-        if ready && keys && row.highlight.is_none() { v.key(.Enter, ui.Mods {}, respond(inbox, id, .Submit)) }
+        if ready && keys && row.highlight.is_none() && !row.fields.any(|f| f.editor.focused) { v.key(.Enter, ui.Mods {}, respond(inbox, id, .Submit)) }
     }
 }
 

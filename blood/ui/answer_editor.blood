@@ -1,0 +1,136 @@
+namespace ftll.ui
+
+priv fn answer_height(e: PromptEditor) -> f32 {
+    if e.doc.text().is_empty() && e.marked.is_empty() { 44.0 } else { 96.0 }
+}
+
+priv fn answer_cursor(r: Requests) -> Option<ui.ImeCursor> {
+    let .Some(i) = decision_current(r) else { return .None }
+    for field in r.rows[i].fields {
+        if field.editor.focused { return .Some(field.editor.ime) }
+    }
+    .None
+}
+
+priv fn prepare_answers(mut r: Requests, t: ftll.design.Theme, host: u64, width: f32, mic: bool) -> bool needs { ui.WindowHost } {
+    if host == 0 { return false }
+    let .Some(i) = decision_current(r) else { return false }
+    let .Questions(q) = r.rows[i].ask else { return false }
+    let room = width - (if mic { ftll.design.SIZE_ROW } else { 0.0 })
+    let changed = false
+    for n in 0..q.len() {
+        if !q[n].custom { continue }
+        let h = answer_height(r.rows[i].fields[n].editor)
+        changed = draft_layout(mut r.rows[i].fields[n].editor, t, host, room, h) || changed
+    }
+    changed
+}
+
+priv fn answer_input(mut r: Requests, revision: u64, n: u64, mut clipboard: Option<str>, host: u64, move event: ui.InputEvent) needs { ui.WindowHost } {
+    let .Some(i) = decision_index(r, revision) else { return }
+    if r.selected != .Some(revision) && !(event.kind is .Blur) { return }
+    let .Questions(q) = r.rows[i].ask else { return }
+    if n >= q.len() || !q[n].custom || r.rows[i].stale || r.rows[i].sending.is_some() { return }
+    if event.kind is .Down { button: .Right, .. } {
+        spelling_click(mut r.rows[i].fields[n].editor, event.x, event.y)
+        return
+    }
+    let rev = r.rows[i].fields[n].editor.doc.rev()
+    editor_input(mut r.rows[i].fields[n].editor, mut clipboard, host, move event)
+    if r.rows[i].fields[n].editor.focused { r.rows[i].highlight = .None }
+    if rev == r.rows[i].fields[n].editor.doc.rev() { return }
+    r.rows[i].error = .None
+    r.rows[i].edited = true
+    if !q[n].multiple && !r.rows[i].fields[n].editor.doc.text().is_empty() { r.rows[i].fields[n].picked.clear() }
+}
+
+priv fn answer_editor(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool, n: u64) {
+    let e = row.fields[n].editor
+    let t = app.theme
+    let hint = t.word("Or type your own")
+    let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CARD,
+        border: .Some(if e.focused { t.line_strong } else { t.line }), border_w: 1.0 })
+    v.row("custom-$n", ui.Box { h: .Fixed(answer_height(e)), style }) { mut v =>
+        let field = v.scope_id().child("editor").child("edit")
+        v.col("editor", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draft_paint(e, mut v, t, hint)
+            let clear = ui.Color.clear()
+            let input = v.style(ui.Style { bg: .Some(clear), pressed_bg: .Some(clear), hover_bg: .Some(clear),
+                color: .Some(clear), font: t.font(ftll.design.TEXT_REPLY) })
+            v.platform_field("edit", hint, e.doc.text(), e.selection, e.doc.rev(), true, ui.FieldSpec { style: input, h: .Fill })
+            v.describe_label(hint)
+            v.on_input { move event =>
+                if e.marked.is_empty() && event.kind is .Key { key: .Enter, .. } && !event.mods.shift {
+                    return .Send(respond(inbox, row.revision, .Submit))
+                }
+                match draft_reply(e, field, move event) {
+                    .Send(.DraftInput(_, input)) => .Send(.AnswerInput(inbox, row.revision, n, field, move input))
+                    _ => .Pass
+                }
+            }
+        }
+        if speech_available(app) {
+            icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(field)))
+        }
+    }
+}
+
+pub fn answer_row(app: App, inbox: bool) -> Option<u64> {
+    if inbox {
+        let .Some(page) = app.nav.page else { return .None }
+        if page.path != "inbox" || (page.area != .Files && page.area != .Hub) { return .None }
+        if page.area == .Hub && app.hub.ticket.is_none() { return .None }
+        return decision_current(app.files.inbox)
+    }
+    if app.files.thread != app.thread.value { return .None }
+    decision_current(app.files.inline)
+}
+
+// The same question can appear inline and in the inbox. Include its full
+// revision in the digest so a replacement cannot inherit an old answer.
+priv fn identify_answer(mut row: Ticket) {
+    let .Questions(q) = row.ask else { return }
+    if !q.any(|field| field.custom) || row.secret.is_some() || row.review.hooks.is_some() { return }
+    let identity = if row.item is .Some(item) { std.json.encode(item) } else { row.identity.clone() }
+    row.checkpoint = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(identity)))
+}
+
+pub fn answer_key(app: App) -> str {
+    let inbox = app.nav.page.is_some()
+    let .Some(i) = answer_row(app, inbox) else { return "" }
+    if inbox { app.files.inbox.rows[i].checkpoint.clone() } else { app.files.inline.rows[i].checkpoint.clone() }
+}
+
+pub fn take_answer(mut app: App) -> Option<str> {
+    if app.nav.page.is_some() { answer_changes(mut app.files.inbox) } else { answer_changes(mut app.files.inline) }
+}
+
+priv fn answer_changes(mut r: Requests) -> Option<str> {
+    let .Some(i) = decision_current(r) else { return .None }
+    if r.rows[i].checkpoint.is_empty() || !std.mem.replace(mut r.rows[i].edited, false) { return .None }
+    let texts = [f.editor.doc.to_str() for f in r.rows[i].fields]
+    if texts.any(|s| !s.is_empty()) { .Some(std.json.encode(texts)) } else { .Some("") }
+}
+
+pub fn restore_answer(mut app: App, key: str, text: str) {
+    if key.is_empty() || text.is_empty() { return }
+    if app.nav.page.is_some() { fill_answer(mut app.files.inbox, key, text) }
+    else { fill_answer(mut app.files.inline, key, text) }
+}
+
+priv fn fill_answer(mut r: Requests, key: str, text: str) {
+    let .Some(i) = decision_current(r) else { return }
+    if r.rows[i].checkpoint != key || r.rows[i].edited || r.rows[i].sending.is_some() { return }
+    let .Questions(q) = r.rows[i].ask else { return }
+    let .Ok(texts) = try std.json.decode<Vec<str>>(text) else { return }
+    if texts.len() != q.len() { return }
+    for n in 0..q.len() {
+        if !q[n].custom || texts[n].is_empty() || (!q[n].multiple && !r.rows[i].fields[n].picked.is_empty()) { continue }
+        let e = r.rows[i].fields[n].editor
+        if !e.marked.is_empty() || !e.doc.text().is_empty() || e.doc.rev() != 0 { continue }
+        r.rows[i].fields[n].editor = PromptEditor {
+            doc: ui.doc.Document.new(texts[n].clone(), ui.doc.HistoryLimit {})
+            selection: collapse(texts[n].len()), focused: e.focused
+        }
+    }
+}

@@ -40,6 +40,7 @@ priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identi
         t.fields.push(FormAnswer {})
     } else if entry.in_thread == .Some(true) { t.ask = .Restricted("Answer this request in its thread") }
     if !entry.title.is_empty() { t.title = entry.title.clone() }
+    identify_answer(mut t)
     move t
 }
 
@@ -105,13 +106,6 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     if action is .Highlight(field, n) { r.rows[i].highlight = .Some((field, n)); return .None }
     r.rows[i].highlight = .None
     if action is .Choose(field, n) { decision_choose(mut r.rows[i], field, n); return .None }
-    if action is .Write(field, text) {
-        if r.rows[i].ask is .Questions(q) && field < q.len() && q[field].custom {
-            if !q[field].multiple && !text.is_empty() { r.rows[i].fields[field].picked.clear() }
-            r.rows[i].fields[field].custom = text.clone()
-        }
-        return .None
-    }
     let command = decision_response(r.rows[i], action)
     if command.is_none() { r.rows[i].error = .Local("Choose an answer for each required question.") }
     move command

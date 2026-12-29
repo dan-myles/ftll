@@ -214,7 +214,7 @@ Index: apps/daemon/src/store/checkpoint.rs
         apply(mut app, .Core(.ItemUpserted { item: request }))
         if name == "question-files" && app.files.inline.selected is .Some(id) {
             if decision_current(app.files.inline) is .Some(i) {
-                app.files.inline.rows[i].fields[0].custom = "FULL, see the trace"
+                app.files.inline.rows[i].fields[0].editor = PromptEditor { doc: ui.doc.Document.new("FULL, see the trace", ui.doc.HistoryLimit {}) }
                 decision_choose(mut app.files.inline.rows[i], 1, 1)
             }
             let _ = begin_file(mut app.files.inline, id, 0, 6)

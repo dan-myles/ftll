@@ -1,0 +1,83 @@
+namespace ftll.desktop
+
+// Question text uses the same versioned worker as prompts, in a separate
+// scope. It can never enter composer recovery or the outgoing journal.
+priv fn answer_leave(mut store: PromptStore, window: u64) {
+    let .Some(owner) = store.answers.remove(window) else { return }
+    let .Some(slot) = store.slots.remove(owner) else { return }
+    prompt_write(mut store, owner, mut slot)
+    if slot.pending { store.slots.insert(move owner, move slot) }
+}
+
+priv fn answer_observe(mut store: PromptStore, mut page: Page, scope: str, now: u64) {
+    if scope.is_empty() { answer_leave(mut store, page.id); return }
+    let cleared = std.mem.replace(mut page.state.files.answered, [])
+    for key in move cleared {
+        let owner = PromptOwner { window: page.id, key: ftll.client.PromptKey { scope: "answer/$scope", project: move key } }
+        if store.answers.get_cloned(page.id) == .Some(owner.clone()) { let _ = store.answers.remove(page.id) }
+        let _ = store.slots.remove(owner)
+        store.next += 1
+        store.waiting.insert(store.next, owner.clone())
+        store.queue.push(.Delete(store.next, owner.key.clone()))
+    }
+    let key = ftll.ui.answer_key(page.state)
+    if key.is_empty() { answer_leave(mut store, page.id); return }
+    let owner = PromptOwner { window: page.id, key: ftll.client.PromptKey { scope: "answer/$scope", project: key } }
+    let entering = store.answers.get_cloned(page.id) != .Some(owner.clone())
+    if entering {
+        answer_leave(mut store, page.id)
+        store.answers.insert(page.id, owner.clone())
+        if !store.slots.contains(owner) {
+            store.next += 1
+            store.waiting.insert(store.next, owner.clone())
+            store.queue.push(.Load(store.next, owner.key.clone()))
+            store.slots.insert(owner.clone(), PromptSlot { pending: true })
+        }
+    }
+    let revision = if page.state.nav.page.is_some() { page.state.files.inbox.selected ?? 0 } else { page.state.files.inline.selected ?? 0 }
+    let edit = ftll.ui.take_answer(mut page.state)
+    if !entering && edit.is_none() && store.slots.get_view(owner) is .Some(s) && s.answer_revision == revision && (!s.dirty || s.pending || now < s.due) { return }
+    let .Some(slot) = store.slots.remove(owner) else { return }
+    if move edit is .Some(text) {
+        slot.value.draft = move text
+        slot.dirty = true
+        slot.retried = false
+        slot.due = now + 350000000
+    } else if entering || slot.answer_revision != revision {
+        ftll.ui.restore_answer(mut page.state, owner.key.project, slot.value.draft)
+    }
+    slot.answer_revision = revision
+    if now >= slot.due { prompt_write(mut store, owner, mut slot) }
+    store.slots.insert(move owner, move slot)
+}
+
+priv fn answer_done(mut desk: Desktop, owner: PromptOwner, move slot: PromptSlot, move result: ftll.client.PromptResult, saving: bool) {
+    let active = desk.prompts.answers.get_cloned(owner.window) == .Some(owner.clone())
+    match move result {
+        .Saved(_, version) => slot.version = move version
+        .Loaded(_, copies) => {
+            for copy in move copies {
+                if copy.pending || copy.owner != .Some(owner.key.clone()) { continue }
+                slot.version = move copy.version
+                if active && !slot.dirty {
+                    slot.value = move copy.value
+                    for i in 0..desk.pages.len() {
+                        if desk.pages[i].id == owner.window {
+                            ftll.ui.restore_answer(mut desk.pages[i].state, owner.key.project, slot.value.draft)
+                        }
+                    }
+                }
+                break
+            }
+        }
+        .Failed(_, reason) => {
+            if saving && !slot.retried { slot.retried = true; slot.dirty = true }
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].id == owner.window { desk.pages[i].state.problem = .Raw(reason.clone()) }
+            }
+        }
+        _ => return
+    }
+    if !active || slot.dirty { prompt_write(mut desk.prompts, owner, mut slot) }
+    if active || slot.pending { desk.prompts.slots.insert(owner.clone(), move slot) }
+}
