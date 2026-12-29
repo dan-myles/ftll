@@ -8,6 +8,7 @@ pub struct Origin {
 }
 
 pub struct LinkInfo {
+    pub fingerprint: str = ""
     pub log: str = ""
     pub name: str
     pub software: Option<str>
@@ -502,7 +503,7 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Net } fails { ftll.link.LinkError } {
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, fingerprint: str, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Net } fails { ftll.link.LinkError } {
     let network: Option<ftll.link.NetworkWatch> = .None
     if conn.is_some() {
         if (try ftll.link.NetworkWatch.start()) is .Ok(watch) { network = .Some(move watch) }
@@ -516,7 +517,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     let live = Session { limit: welcome.max_frame }
     defer finish_submissions(live, out)
     resume(mut state, mut live, stream, welcome, out)?
-    let info = LinkInfo { log: if welcome.log is .Some(log) { log.value.clone() } else { "" }, name: welcome.name.clone(), software: welcome.software.clone(), route }
+    let info = LinkInfo { fingerprint: fingerprint.clone(), log: if welcome.log is .Some(log) { log.value.clone() } else { "" }, name: welcome.name.clone(), software: welcome.software.clone(), route }
     emit(out, .Link(info.clone()))?
     let sent: Option<u64> = .None
     let idle = std.sys.Clock.now() + ftll.link.IDLE_NS
@@ -657,6 +658,13 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let greeting = ftll.protocol.Hello { name: "FTLL desktop", protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, software: .Some("ftll-client ${ftll.link.VERSION}") }
+    // Display only the public prefix pinned by the local pairing, never a
+    // peer claim. The full digest remains inside the transport.
+    let fingerprint = if remote is .Some(peer) {
+        if peer.quic is .Some(route) { std.text.ascii_lower_str(route.target.id[0..10].clone()) }
+        else if peer.digest.len() == 32 { ftll.link.base32(peer.digest)[0..10].clone() }
+        else { "" }
+    } else { "" }
     let stream = if remote is .Some(peer) {
         greeting.auth = .Some("token:${peer.token}")
         if peer.quic is .Some(route) {
@@ -676,7 +684,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
                     let (prefix, bytes, used) = link.take_partial()
                     control = Packet { prefix, bytes, used }
                 }
-                try serve(mut state, io, welcome, true, .Some(conn), .Some(route_of(path)), .Some(paths), move control, ops, out, wake)
+                try serve(mut state, io, welcome, true, fingerprint, .Some(conn), .Some(route_of(path)), .Some(paths), move control, ops, out, wake)
             } catch {
                 std.os.Errno { code } => fail .Io(code)
                 std.sys.IoError { .. } => fail .Closed
@@ -705,7 +713,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     defer stream.close()
     let welcome = stream.dial(greeting)?
     launched = false
-    serve(mut state, stream, welcome, remote.is_some(), .None, .None, .None, Packet {}, ops, out, wake)?
+    serve(mut state, stream, welcome, remote.is_some(), fingerprint, .None, .None, .None, Packet {}, ops, out, wake)?
 }
 
 pub struct Launch {
