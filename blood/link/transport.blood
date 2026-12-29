@@ -42,6 +42,12 @@ priv fn wait_ready(fd: i32, interest: i16, until: u64) needs { std.os.Libc, std.
 pub fn Stream.read_exact(s: Stream, n: u64, until: u64) -> Vec<u8> needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {
     let bytes = Vec.filled<u8>(n, 0)
     let at: u64 = 0
+    fill_stream(s, mut bytes, mut at, until)?
+    bytes
+}
+
+priv fn fill_stream(s: Stream, mut bytes: Vec<u8>, mut at: u64, until: u64) needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {
+    let n = bytes.len()
     while at < n {
         if s.ssl is .Some(p) {
             if std.sys.Clock.now() >= until { fail .Timeout }
@@ -59,7 +65,6 @@ pub fn Stream.read_exact(s: Stream, n: u64, until: u64) -> Vec<u8> needs { std.o
         if got == 0 { fail .Closed }
         at += got.to_u64()
     }
-    bytes
 }
 
 pub fn Stream.write(s: Stream, bytes: [u8], until: u64) needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {

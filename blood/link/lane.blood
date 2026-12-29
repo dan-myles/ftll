@@ -49,7 +49,7 @@ pub fn Lanes.confirm(mut lanes: Lanes, id: u64, window: u32, now_ms: u64) -> Fra
     valid_window(window)?
     let .Some(lane) = lanes.live.lookup(id) else { return .LaneReset(id, "unknown or expired lane ticket") }
     let .Offered(deadline) = lane.stage else { fail .Protocol("lane accepted twice") }
-    if now_ms > deadline {
+    if now_ms >= deadline {
         let _ = lanes.live.remove(id)
         return .LaneReset(id, "expired lane ticket")
     }
@@ -65,7 +65,7 @@ pub fn Lanes.grant(mut lanes: Lanes, id: u64, n: u32, now_ms: u64) fails { LinkE
     match lane.stage {
         .Offered(_) => fail .Protocol("credit before acceptance"),
         .Accepting(deadline) => {
-            if now_ms > deadline { fail .LaneReset("accept timed out") }
+            if now_ms >= deadline { fail .LaneReset("accept timed out") }
             valid_window(n)?
             lane.stage = .Open
         },
@@ -124,4 +124,18 @@ pub fn Lanes.end(mut lanes: Lanes, id: u64, peer: bool) -> Option<Frame> fails {
 
 pub fn Lanes.reset(mut lanes: Lanes, id: u64) {
     let _ = lanes.live.remove(id)
+}
+
+pub fn Lanes.expire(mut lanes: Lanes, now_ms: u64) {
+    let expired: Vec<u64> = []
+    for id in lanes.live.keys_view() {
+        let .Some(lane) = lanes.live.lookup(id) else { continue }
+        match lane.stage {
+            .Offered(deadline) | .Accepting(deadline) => {
+                if now_ms >= deadline { expired.push(id) }
+            },
+            .Open => (),
+        }
+    }
+    for id in expired { lanes.reset(id) }
 }

@@ -57,3 +57,21 @@ test "optional frames are skipped and required unknown frames close a symmetric 
         assert((try left.next_frame(x)).is_err())
     }
 }
+
+test "a deadline mid-frame preserves the unread payload" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
+        let (a, b) = memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let sender = Stream.socket(a)?
+        defer sender.close()
+        let reader = Stream.socket(b)?
+        defer reader.close()
+        let link = Link.new(true, MIN_FRAME, MIN_FRAME)?
+        let until = std.sys.Clock.now() + HANDSHAKE_NS
+        sender.write([0,0,0,3,ftll.protocol.KIND_NOTIFY], until)?
+        assert((try read_control(mut link, reader, std.sys.Clock.now() + 10000000)) is .Err(.Timeout))
+        sender.write([42, 43], until)?
+        assert(link.next_frame(reader)? == .Notify([42,43]))
+    }
+}

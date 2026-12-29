@@ -28,13 +28,16 @@ int ftll_ssl_check(const unsigned char *cert, size_t clen, const unsigned char *
     return ok;
 }
 
-int ftll_ssl_generate(unsigned char *cert, size_t clen, unsigned char *key, size_t klen,
+int ftll_ssl_generate(const unsigned char *seed, size_t len, unsigned char *cert, size_t clen, unsigned char *key, size_t klen,
                       unsigned int *cn, unsigned int *kn) {
-    EVP_PKEY *p = EVP_EC_gen("prime256v1");
+    if (len != 0 && len != 32) return 0;
+    EVP_PKEY *p = len ? EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, len)
+                      : EVP_EC_gen("prime256v1");
     X509 *x = X509_new();
     X509_NAME *name = X509_NAME_new();
     PKCS8_PRIV_KEY_INFO *info = p ? EVP_PKEY2PKCS8(p) : NULL;
-    X509_EXTENSION *san = X509V3_EXT_conf_nid(NULL, NULL, NID_subject_alt_name, "DNS:ftll-commander");
+    X509_EXTENSION *san = X509V3_EXT_conf_nid(NULL, NULL, NID_subject_alt_name,
+        len ? "DNS:ftll-relay" : "DNS:ftll-commander");
     int ok = 0;
     if (!p || !name || !x || !info || !san || !X509_set_version(x, 2) ||
         !ASN1_INTEGER_set(X509_get_serialNumber(x), 1) ||
@@ -42,9 +45,9 @@ int ftll_ssl_generate(unsigned char *cert, size_t clen, unsigned char *key, size
         !X509_gmtime_adj(X509_getm_notAfter(x), 315360000L) ||
         !X509_set_pubkey(x, p) ||
         !X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
-                                    (const unsigned char *)"ftll-commander", -1, -1, 0) ||
+                                    (const unsigned char *)(len ? "ftll-relay" : "ftll-commander"), -1, -1, 0) ||
         !X509_set_subject_name(x, name) || !X509_set_issuer_name(x, name) ||
-        !X509_add_ext(x, san, -1) || X509_sign(x, p, EVP_sha256()) <= 0) goto done;
+        !X509_add_ext(x, san, -1) || X509_sign(x, p, len ? NULL : EVP_sha256()) <= 0) goto done;
     int a = i2d_X509(x, NULL), b = i2d_PKCS8_PRIV_KEY_INFO(info, NULL);
     if (a <= 0 || b <= 0 || (size_t)a > clen || (size_t)b > klen) goto done;
     if (i2d_X509(x, &cert) != a || i2d_PKCS8_PRIV_KEY_INFO(info, &key) != b) goto done;
@@ -60,6 +63,15 @@ done:
     return ok;
 }
 
+static int select_http(SSL *ssl, const unsigned char **out, unsigned char *len,
+                       const unsigned char *in, unsigned int n, void *arg) {
+    (void)ssl;
+    (void)arg;
+    static const unsigned char http[] = {8,'h','t','t','p','/','1','.','1'};
+    return SSL_select_next_proto((unsigned char **)out, len, http, sizeof(http), in, n)
+        == OPENSSL_NPN_NEGOTIATED ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+
 SSL *ftll_ssl_new(int fd, int server, const unsigned char *cert, size_t clen,
                   const unsigned char *key, size_t klen) {
     SSL_CTX *ctx = SSL_CTX_new(server ? TLS_server_method() : TLS_client_method());
@@ -67,6 +79,7 @@ SSL *ftll_ssl_new(int fd, int server, const unsigned char *cert, size_t clen,
     if (!ctx || !SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) ||
         !SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) ||
         (server && !identity(ctx, cert, clen, key, klen))) goto done;
+    if (server == 2) SSL_CTX_set_alpn_select_cb(ctx, select_http, NULL);
     ssl = SSL_new(ctx);
     if (!ssl || SSL_set_fd(ssl, fd) != 1 ||
         (!server && !SSL_set_tlsext_host_name(ssl, "ftll-commander"))) {

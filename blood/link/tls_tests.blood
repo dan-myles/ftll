@@ -47,3 +47,28 @@ test "a stored identity persists and never replaces a damaged key" {
         assert(std.sys.Fs.read("tls/cert.der")? == a.cert)
     }
 }
+
+test "a relay certificate proves the commander's machine key" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl, std.tasks.PoolTasks } {
+        let key = MachineKey.generate()?
+        let cert = key.relay_identity()?
+        let (a, b) = memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let pin = Pin.exact(sha256(cert.cert)?)?
+        scope {
+            let server = fork {
+                let stream = Stream.relay_server(b, cert) catch { std.os.Errno { code } => fail LinkError.Io(code), _ => ? }
+                defer stream.close()
+            }
+            let result = try { Stream.client_tls(a, mut pin) catch { std.os.Errno { code } => fail LinkError.Io(code), _ => ? } }
+            let served = std.tasks.Task.join(move server)
+            let client = result?
+            defer client.close()
+            served?
+            let .Some(p) = client.ssl else { assert(false); return }
+            assert(OpenSsl.relay_pin(p, std.enc.hex_decode_vec(key.id()?)?) == 1)
+            assert(OpenSsl.relay_pin(p, std.enc.hex_decode_vec(MachineKey.generate()?.id()?)?) == 0)
+        }
+    }
+}

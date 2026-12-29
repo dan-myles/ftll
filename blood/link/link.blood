@@ -11,6 +11,9 @@ pub struct Link {
     priv next: u64 = 1,
     priv pending: Map<u64, u64>,
     priv incoming: Map<u64, u64>,
+    priv partial: Vec<u8> = [0, 0, 0, 0],
+    priv at: u64 = 0,
+    priv prefix: bool = true,
     priv last_read: u64,
     priv next_ping: u64,
     priv closed: bool = false,
@@ -25,8 +28,37 @@ pub fn Link.new(dialer: bool, local_limit: u32, peer_limit: u32) -> Link needs {
         next_ping: now + KEEPALIVE_NS, lanes: Lanes.new(dialer, ftll.protocol.DEFAULT_WINDOW) }
 }
 
+priv fn control_only(s: Stream, frame: Frame) fails { LinkError } {
+    if s.quic.is_none() { return }
+    match frame {
+        .LaneData(_, _) | .LaneCredit(_, _) | .LaneReset(_, _) | .LaneEnd(_) | .LaneAccept(_, _) =>
+            fail .Protocol("lane frame on the control stream"),
+        _ => (),
+    }
+}
+
+// Keep a partial frame across a ping or a request timeout. Restarting at
+// the length prefix here would interpret payload bytes as a new frame.
+priv fn read_control(mut link: Link, s: Stream, until: u64) -> Frame needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
+    if link.prefix {
+        fill_stream(s, mut link.partial, mut link.at, until)?
+        let len = frame_length(link.partial, link.local_limit) catch { e => fail .InvalidFrame(e) }
+        link.partial = Vec.filled<u8>(len.to_u64(), 0)
+        link.prefix = false
+        link.at = 0
+    }
+    fill_stream(s, mut link.partial, mut link.at, until)?
+    let frame = decode_frame(link.partial, link.local_limit) catch { e => fail .InvalidFrame(e) }
+    link.prefix = true
+    link.at = 0
+    link.partial = [0, 0, 0, 0]
+    control_only(s, frame)?
+    move frame
+}
+
 pub fn Link.write(mut link: Link, s: Stream, frame: Frame) needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     if link.closed { fail .Closed }
+    control_only(s, frame)?
     s.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS) catch {
         e => { link.closed = true; fail e },
     }
@@ -118,12 +150,17 @@ pub fn Link.next_frame(mut link: Link, s: Stream) -> Frame needs { std.sys.Clock
             wake = std.num.min(wake, deadline)
         }
         if expired is .Some(id) { link.cancel(s, id)?; return .Cancel(id) }
-        let buffered = match s.ssl { .Some(p) => OpenSsl.pending(p) > 0, .None => false }
-        if !buffered { wait_ready(s.input, std.os.POLLIN, wake) catch {
+        let stale: Vec<u64> = []
+        for id in link.incoming.keys_view() {
+            let deadline = link.incoming.lookup(id) ?? 0
+            if deadline <= now { stale.push(id) } else { wake = std.num.min(wake, deadline) }
+        }
+        for id in stale { let _ = link.incoming.remove(id) }
+        link.lanes.expire(now / 1000000)
+        let frame = read_control(mut link, s, wake) catch {
             LinkError.Timeout => continue,
             e => { link.closed = true; fail e },
-        } }
-        let frame = s.read_frame(link.local_limit, idle) catch { e => { link.closed = true; fail e } }
+        }
         link.last_read = std.sys.Clock.now()
         let event = dispatch(mut link, s, move frame, link.last_read) catch { e => { link.closed = true; fail e } }
         if event is .Some(value) { return move value }

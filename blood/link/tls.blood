@@ -21,7 +21,7 @@ pub shareable extern service OpenSsl {
     priv fn events(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_events"
     priv fn create(fd: i32, server: i32, cert: [u8], key: [u8]) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_new"
     priv fn check(cert: [u8], key: [u8]) -> i32 = "ftll_ssl_check"
-    priv fn generate(mut cert: [u8], mut key: [u8], mut cn: u32, mut kn: u32) -> i32 = "ftll_ssl_generate"
+    priv fn generate(seed: [u8], mut cert: [u8], mut key: [u8], mut cn: u32, mut kn: u32) -> i32 = "ftll_ssl_generate"
     priv fn free(p: std.ffi.MutPtr<u8>) = "ftll_ssl_free"
     priv fn step(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_step"
     priv fn peer(p: std.ffi.MutPtr<u8>, mut out: [u8]) -> i32 = "ftll_ssl_peer"
@@ -48,11 +48,24 @@ pub fn ServerIdentity.load(move cert: Vec<u8>, move key: Vec<u8>) -> ServerIdent
 }
 
 pub fn ServerIdentity.generate() -> ServerIdentity needs { OpenSsl } fails { LinkError } {
+    certificate([])?
+}
+
+pub fn MachineKey.relay_identity(key: MachineKey) -> ServerIdentity needs { OpenSsl } fails { LinkError } {
+    certificate(key.seed)?
+}
+
+pub fn Stream.relay_server(fd: view std.os.Fd, identity: ServerIdentity) -> Stream from { fd } needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError, std.os.Errno } {
+    let unused = Pin.learn()
+    tls(fd, 2, identity.cert, identity.key, mut unused)?
+}
+
+priv fn certificate(seed: [u8]) -> ServerIdentity needs { OpenSsl } fails { LinkError } {
     let cert = Vec.filled<u8>(4096, 0)
     let key = Vec.filled<u8>(4096, 0)
     let cn: u32 = 0
     let kn: u32 = 0
-    if OpenSsl.generate(mut cert.items.slice_mut(0, 4096), mut key.items.slice_mut(0, 4096), mut cn, mut kn) != 1 { fail .Tls }
+    if OpenSsl.generate(seed, mut cert.items.slice_mut(0, 4096), mut key.items.slice_mut(0, 4096), mut cn, mut kn) != 1 { fail .Tls }
     ServerIdentity.load(cert.slice(0, cn.to_u64()), key.slice(0, kn.to_u64()))?
 }
 
