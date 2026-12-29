@@ -44,6 +44,13 @@ priv fn excerpt(body: str, limit: u64) -> str {
     out
 }
 
+priv fn marker(body: str) -> Option<str> {
+    let .Ok(pair) = try std.text.rsplit_once(body,"<!-- ftll-autopilot:") else { return .None }
+    let suffix = pair.after.trim()
+    if suffix.len() <= 4 || !suffix.ends_with(" -->") { return .None }
+    .Some(suffix[0..suffix.len()-4].clone())
+}
+
 priv fn reviews(pr: std.json.Value, login: str, started: i64, mut v: Observation) -> Option<bool> {
     let paths: Map<str,str> = Map.new()
     let authors: Map<str,str> = Map.new()
@@ -57,6 +64,7 @@ priv fn reviews(pr: std.json.Value, login: str, started: i64, mut v: Observation
         let path = string(thread,"path")?
         let key = "review/${string(thread,"id")?}"
         let body = string(last,"body")?
+        if author == login && marker(body) is .Some(evidence) { v.last_reply.insert(key.clone(),evidence.clone()) }
         if authors.get_view(path) is .Some(other) && other != author { let _ = disputed.insert(path.clone()) }
         authors.insert(path.clone(),author.clone())
         paths.insert(key.clone(),path.clone())
@@ -80,12 +88,18 @@ priv fn reviews(pr: std.json.Value, login: str, started: i64, mut v: Observation
     }
     for c in nodes(pr,"comments",true)? {
         let .Ok(at) = try std.time.parse_rfc3339(string(c,"createdAt")?) else { return .None }
-        if at.ns/1000000 < started || string(field(c,"author"),"login")? == login { continue }
+        if at.ns/1000000 < started { continue }
         let body = string(c,"body")?
+        if string(field(c,"author"),"login")? == login {
+            if marker(body) is .Some(id) { v.last_reply.insert("comment/$id",id.clone()) }
+            continue
+        }
         if !std.text.lower(body).contains("@ftll") { continue }
         let id = string(c,"id")?
         v.causes.push(Cause { key: "comment/$id", evidence: id, summary: excerpt(body,1000), ask: risky(body) })
     }
+    let answered = v.last_reply.keys()
+    v.causes.retain { c => !c.key.starts_with("comment/") || !answered.contains(c.key) }
     .Some(!changed && paths.is_empty())
 }
 

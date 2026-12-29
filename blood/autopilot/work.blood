@@ -5,7 +5,7 @@ priv fn current(db: ftll.store.Db, w: Work) -> bool needs { ftll.store.Sqlite, H
     let .Ok(b) = try Host.resolve(w.binding.thread) else { return false }
     if b != w.binding || (w.merge && !policy(db,b.repo.as_str())?) { return false }
     let .Some(j) = load(db,b)? else { return false }
-    if !j.active || j.paused || j.binding != b || j.generation != w.generation || confirmed(db,j)? != .Some(w.lease.epoch) { return false }
+    if !j.active || j.paused || !j.decisions.is_empty() || j.binding != b || j.generation != w.generation || confirmed(db,j)? != .Some(w.lease.epoch) { return false }
     let .Some(v) = j.view else { return false }
     if std.json.encode(v) != std.json.encode(w.view) { return false }
     if w.cause is .Some(c) && c.key == "base" && (!j.personal || !v.author_owned || !Host.exclusive(b)) { return false }
@@ -156,15 +156,17 @@ priv fn execute(db: ftll.store.Db, w: Work, now: i64) -> Outcome needs { Host, R
         return .Review(Proposal { oid: id, rewrite, workflow: workflow(candidate), summary: "Review the proposed change", files: candidate.paths.len(), lines: std.u64.saturating_add(candidate.deleted,candidate.added), deleted: candidate.deleted })
     }
     if !advance(db,w,if reviewed.is_some() { "claimed" } else { "accounted" },"checks",.Some(id.clone()),now)? { return .Hold }
+    if !Remote.transfer(w,id) || !current(db,w)? { return .Hold }
     let check = Remote.step(w.binding.machine,"${w.request}-checks",.Check { lease: w.lease.clone(), head: w.view.head.clone(), candidate: id.clone() })
     if !(check is .Checked) || !verify(db,w,rewrite)? || !same(db,w)? { return .Hold }
     if !advance(db,w,"checks","push",.Some(id.clone()),now)? { return .Hold }
     if !current(db,w)? || !Remote.publish(w,id) { return .Hold }
     let .Open(published) = Remote.read(w.binding,w.started) else { return .Hold }
     if published.head != id || published.id != w.view.id { return .Hold }
-    if !current(db,w)? { return .UpdateNeeded(id) }
+    if !advance(db,w,"push","update",.Some(id.clone()),now)? { return .UpdateNeeded(id) }
     let result = Remote.step(w.binding.machine,"${w.request}-update",.Update { lease: w.lease.clone(), head: w.view.head.clone(), candidate: id.clone() })
     if !(result is .Updated) { return .UpdateNeeded(id) }
+    if !respond(db,w,cause,id,now)? { return .Hold }
     .Pushed(id)
 }
 
@@ -214,7 +216,7 @@ pub fn recover(db: ftll.store.Db, now: i64) needs { Host, Remote, ftll.store.Sql
             let spent = match reply { .Proposal { tokens, .. } => tokens, _ => 50000 }
             let _ = account(db,w,spent,now)?
         }
-        if phase == "push" && row[2] is .Text(id) && !blocked(db)? {
+        if (phase == "push" || phase == "update") && row[2] is .Text(id) && !blocked(db)? {
             if Remote.read(w.binding,w.started) is .Open(v) && v.head == id && v.id == w.view.id { outcome = .UpdateNeeded(id.clone()) }
         }
         finish(db,w,outcome,now)?
@@ -263,4 +265,34 @@ pub fn handle(work: ftll.construct.Work) -> str needs { Host, Remote, ftll.store
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail conflict("Autopilot storage failed")
         _ => ?
     }
+}
+
+priv fn after_push(db: ftll.store.Db, w: Work, id: str) -> Option<Observation> needs { Host, Remote, ftll.store.Sqlite } fails { ftll.store.Error } {
+    if !current(db,w)? { return .None }
+    let .Open(v) = Remote.read(w.binding,w.started) else { return .None }
+    if v.head != id || v.base != w.view.base || v.id != w.view.id || !current(db,w)? { return .None }
+    .Some(v.clone())
+}
+
+priv fn respond(db: ftll.store.Db, w: Work, cause: Cause, id: str, now: i64) -> bool needs { Host, Remote, ftll.store.Sqlite } fails { ftll.store.Error } {
+    let inline = cause.key.starts_with("review/")
+    if !inline && !cause.key.starts_with("comment/") { return true }
+    let .Some(before) = after_push(db,w,id)? else { return false }
+    if !before.causes.contains(cause) || !ftll.protocol.is_plain(cause.evidence) { return false }
+    let body = "Updated in $id. Local checks passed.\n\n<!-- ftll-autopilot:${cause.evidence} -->"
+    if inline {
+        let thread = cause.key[7..cause.key.len()].clone()
+        if !advance(db,w,"update","reply",.Some(id.clone()),now)? { return false }
+        let _ = Remote.reply(w,.Some(thread.clone()),body)
+        let .Some(after) = after_push(db,w,id)? else { return false }
+        if after.last_reply.get_cloned(cause.key) != .Some(cause.evidence.clone()) { return false }
+        if !advance(db,w,"reply","resolve",.Some(id.clone()),now)? { return false }
+        let _ = Remote.resolve(w,thread)
+    } else {
+        if !advance(db,w,"update","comment",.Some(id.clone()),now)? { return false }
+        let _ = Remote.reply(w,.None,body)
+    }
+    let .Some(confirmed) = after_push(db,w,id)? else { return false }
+    for c in confirmed.causes { if c.key == cause.key { return false } }
+    true
 }

@@ -1,0 +1,130 @@
+namespace ftll.autopilot
+
+priv const PULL: str = r#"query($owner:String!,$repo:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$repo){defaultBranchRef{name} pullRequest(number:$number){updatedAt ...AutopilotFields}}}
+fragment AutopilotFields on PullRequest {
+      id number state isDraft isCrossRepository headRefName headRefOid baseRefName baseRefOid
+      mergeable mergeStateStatus reviewDecision author { login } viewerCanMergeAsAdmin
+      headRef { branchProtectionRule { id } }
+      baseRef { branchProtectionRule { requiresApprovingReviews requiresStatusChecks requiredStatusChecks { context app { slug } } } }
+      files(first:100) { pageInfo { hasNextPage } nodes { path deletions } }
+      commits(last:1) { nodes { commit { oid statusCheckRollup {
+        state contexts(first:100) { pageInfo { hasNextPage } nodes {
+          ... on CheckRun { id name status conclusion summary checkSuite { app { slug } } }
+          ... on StatusContext { context state }
+        } }
+      } } } }
+      reviewThreads(first:50) { pageInfo { hasNextPage } nodes {
+        id isResolved path comments(last:10) { pageInfo { hasPreviousPage } nodes {
+          id body author { login } createdAt
+        } }
+      } }
+      reviews(last:50) { pageInfo { hasPreviousPage } nodes { id state body author { login } } }
+      comments(last:50) { pageInfo { hasPreviousPage } nodes { id body author { login } createdAt } }
+}"#
+
+// Repository transport owns the per-mirror lock and the authenticated
+// satellite lane used to move an unpublished object to the checking machine.
+pub service Carry {
+    fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response
+    fn fetch(binding: Binding, head: str, base: str) -> bool
+    fn transfer(binding: Binding, candidate: str) -> bool
+    fn push(binding: Binding, base: str, lease: str, refspec: str) -> bool
+}
+
+priv fn call(args: Vec<str>) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command(std.sys.Env.var("FTLL_GH") ?? "gh")
+    cmd.args = ["api","--hostname","github.com"]
+    cmd.timeout_ns = 30000000000
+    cmd.stderr = .Null
+    for arg in args {
+        if arg.contains("\0") { return .None }
+        cmd.args.push(arg.clone())
+    }
+    let .Ok(output) = try std.sys.run_bytes(cmd,8388608) else { return .None }
+    if output.timed_out || output.truncated || output.status != (.Code { code: 0 }) { return .None }
+    let .Ok(raw) = try std.text.from_utf8_slice(output.stdout) else { return .None }
+    let .Ok(json) = try std.json.Value.parse(raw) else { return .None }
+    if json.get_view("errors").is_some() { return .None }
+    .Some(json.clone())
+}
+
+priv fn pull(b: Binding, query: str) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Env } {
+    if !binding_valid(b) { return .None }
+    let parts = b.repo.parts()
+    call(["graphql","-f","query=$query","-f","owner=${parts[1]}","-f","repo=${parts[2]}","-F","number=${b.number}"])
+}
+
+priv fn observe_remote(b: Binding, started: i64) -> Read needs { std.sys.Process, std.sys.Env } {
+    let .Some(graph) = pull(b,PULL) else { return .Incomplete }
+    let pr = field(field(field(graph,"data"),"repository"),"pullRequest")
+    if field(pr,"number").as_u64() != .Some(b.number) { return .Incomplete }
+    if string(pr,"state") == .Some("CLOSED") || string(pr,"state") == .Some("MERGED") { return .Closed }
+    let head = string(pr,"headRefOid") ?? ""
+    let base = string(pr,"baseRefOid") ?? ""
+    if !oid(head) || !oid(base) { return .Incomplete }
+    let .Some(compare) = call(["/repos/${b.repo.short()}/compare/$base...$head?per_page=1"]) else { return .Incomplete }
+    observation(b,graph,compare,started)
+}
+
+priv fn change(query: str, id: str, extra: Option<str>) -> bool needs { std.sys.Process, std.sys.Env } {
+    if id.is_empty() || id.len() > 256 || !ftll.protocol.is_plain(id) { return false }
+    let args: Vec<str> = ["graphql","-f","query=$query","-f","id=$id"]
+    if extra is .Some(value) { args.push("-f"); args.push("value=$value") }
+    call(args).is_some()
+}
+
+priv const READY: str = r#"mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}"#
+priv const MERGE: str = r#"mutation($id:ID!,$value:GitObjectID!){mergePullRequest(input:{pullRequestId:$id,expectedHeadOid:$value}){pullRequest{id merged}}}"#
+priv const MERGED: str = r#"query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id headRefOid merged}}}"#
+priv const REPLY: str = r#"mutation($id:ID!,$value:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$value}){comment{id}}}"#
+priv const COMMENT: str = r#"mutation($id:ID!,$value:String!){addComment(input:{subjectId:$id,body:$value}){clientMutationId}}"#
+priv const RESOLVE: str = r#"mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}"#
+
+priv fn pinned(dir: str, w: Work, id: str) -> bool needs { Git, Carry } fails { ftll.construct.Rejected } {
+    let b = w.binding.clone()
+    if !binding_valid(b) || !oid(id) || !oid(w.view.base) || !oid(w.view.head) { return false }
+    let root = std.r#test.TempDir.with_prefix("ftll-lease-") catch { _ => fail conflict("Cannot verify the candidate") }
+    defer root.close_quiet()
+    let i = Index { repo: "$dir/repos/${b.repo.as_str()}.git", dir: root.path() }
+    let branch = "refs/heads/${b.branch}"
+    if git(i,["rev-parse","--verify",branch.clone()])?.trim() != w.view.head || git(i,["rev-parse","--verify","refs/heads/${b.base}"])?.trim() != w.view.base { return false }
+    let rewrite = w.cause is .Some(c) && c.key == "base"
+    let parent = if rewrite { w.view.base.clone() } else { w.view.head.clone() }
+    let _ = git(i,["merge-base","--is-ancestor",parent,id.clone()])?
+    Carry.push(b,w.view.base,"--force-with-lease=$branch:${w.view.head}","$id:$branch")
+}
+
+pub layer GitHub(move dir: str): Remote needs { Git, Carry } {
+    fn read(b: Binding, started: i64) -> Read { observe_remote(b,started) }
+    fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response {
+        Carry.step(machine,request,step)
+    }
+    fn prepare(w: Work, scope: Vec<str>, patch: Option<str>) -> Option<Candidate> {
+        if !Carry.fetch(w.binding,w.view.head,w.view.base) { return .None }
+        let result: Option<Candidate> = try ftll.autopilot.prepare(dir,w,scope,patch ?? "")
+        result
+    }
+    fn inspect(b: Binding, parent: str, id: str, scope: Vec<str>) -> Option<Candidate> {
+        let result: Option<Candidate> = try check_object(dir,b,parent,id,scope)
+        result
+    }
+    fn transfer(w: Work, id: str) -> bool { oid(id) && Carry.transfer(w.binding,id) }
+    fn publish(w: Work, id: str) -> bool { pinned(dir,w,id) ?? false }
+    fn ready(w: Work) -> bool {
+        let _ = change(READY,w.view.id,.None)
+        let .Open(v) = observe_remote(w.binding,w.started) else { return false }
+        v.id == w.view.id && v.head == w.view.head && v.base == w.view.base && !v.draft
+    }
+    fn merge(w: Work) -> bool {
+        if !w.merge || !w.view.merge_allowed || !oid(w.view.head) { return false }
+        let _ = change(MERGE,w.view.id,.Some(w.view.head.clone()))
+        let .Some(graph) = pull(w.binding,MERGED) else { return false }
+        let pr = field(field(field(graph,"data"),"repository"),"pullRequest")
+        string(pr,"id") == .Some(w.view.id.clone()) && string(pr,"headRefOid") == .Some(w.view.head.clone()) && field(pr,"merged").as_bool() == .Some(true)
+    }
+    fn reply(w: Work, thread: Option<str>, body: str) -> bool {
+        if thread is .Some(t) { return change(REPLY,t,.Some(body.clone())) }
+        change(COMMENT,w.view.id,.Some(body.clone()))
+    }
+    fn resolve(_w: Work, thread: str) -> bool { change(RESOLVE,thread,.None) }
+}

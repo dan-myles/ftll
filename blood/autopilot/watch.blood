@@ -7,6 +7,9 @@ pub service Remote {
     fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response
     fn prepare(work: Work, scope: Vec<str>, patch: Option<str>) -> Option<Candidate>
     fn inspect(binding: Binding, parent: str, id: str, scope: Vec<str>) -> Option<Candidate>
+    fn transfer(work: Work, candidate: str) -> bool
+    fn reply(work: Work, thread: Option<str>, body: str) -> bool
+    fn resolve(work: Work, thread: str) -> bool
     fn publish(work: Work, candidate: str) -> bool
     fn ready(work: Work) -> bool
     fn merge(work: Work) -> bool

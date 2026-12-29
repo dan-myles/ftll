@@ -24,6 +24,9 @@ priv layer Changed: Remote {
     fn step(_machine: ftll.protocol.MachineId, _request: str, _step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response { .Uncertain }
     fn prepare(_work: Work, _scope: Vec<str>, _patch: Option<str>) -> Option<Candidate> { .None }
     fn inspect(_binding: Binding, _parent: str, _id: str, _scope: Vec<str>) -> Option<Candidate> { .None }
+    fn transfer(_work: Work, _candidate: str) -> bool { false }
+    fn reply(_work: Work, _thread: Option<str>, _body: str) -> bool { false }
+    fn resolve(_work: Work, _thread: str) -> bool { false }
     fn publish(_work: Work, _candidate: str) -> bool { false }
     fn ready(_work: Work) -> bool { false }
     fn merge(_work: Work) -> bool { false }
@@ -140,9 +143,17 @@ test "a private Git index prepares only the checked files without moving the bra
         let _ = git(i,["update-ref","refs/heads/fix",head.clone()])?
         let v = fixture()
         v.head = head.clone()
+        v.base = head.clone()
         let w = Work { request: "request", binding: b.clone(), lease: binding_lease(b,1), generation: "g", started: 1, view: v.clone(), cause: .Some(v.causes[0].clone()), merge: false }
         let patch = "diff --git a/file.rs b/file.rs\nnew file mode 100644\n--- /dev/null\n+++ b/file.rs\n@@ -0,0 +1 @@\n+fn sum() {}\n"
         let c = prepare(dir,w,v.files,patch)?
+        let _ = git(i,["update-ref","refs/heads/main",head.clone()])?
+        provide { LocalCarry } {
+            assert pinned(dir,w,c.oid)?
+            let _ = git(i,["update-ref","refs/heads/main",c.oid.clone()])?
+            assert !pinned(dir,w,c.oid)?
+            let _ = git(i,["update-ref","refs/heads/main",head.clone()])?
+        }
         assert c.paths == ["file.rs"] && c.added == 1 && c.deleted == 0
         assert git(i,["rev-parse","refs/heads/fix"])?.trim() == head
         assert check_object(dir,b,head,c.oid,v.files)?.changes == c.changes
@@ -182,5 +193,14 @@ test "review grants are single use, exact and expire when the observation change
         v.base = "dddddddddddddddddddddddddddddddddddddddd"
         choose(mut approved,v,106)?
         assert approved.reviews.is_empty()
+    }
+}
+
+priv layer LocalCarry: Carry {
+    fn step(_machine: ftll.protocol.MachineId, _request: str, _step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response { .Uncertain }
+    fn fetch(_b: Binding, _head: str, _base: str) -> bool { false }
+    fn transfer(_b: Binding, _id: str) -> bool { false }
+    fn push(b: Binding, base: str, lease: str, refspec: str) -> bool {
+        b.branch == "fix" && lease == "--force-with-lease=refs/heads/fix:$base" && refspec.ends_with(":refs/heads/fix")
     }
 }
