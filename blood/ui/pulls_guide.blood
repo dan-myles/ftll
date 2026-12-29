@@ -1,0 +1,95 @@
+namespace ftll.ui
+
+// A generated guide can name just a few paths. Keep all remaining files
+// in patch order and carry the reviewed marks across the reorder by path.
+fn guide_order(mut g: GitArea, suggestions: [ftll.protocol.PullsStop]) -> bool {
+    let seen = Set.new<str>()
+    for i in 0..g.reviews.stops.len() {
+        if g.reviews.visited.contains(i) { let _ = seen.insert(g.reviews.stops[i].path.clone()) }
+    }
+    let remaining = Set.new<str>()
+    for f in g.reader.files { let _ = remaining.insert(f.path.clone()) }
+    let order: Vec<ftll.protocol.PullsStop> = []
+    for stop in suggestions {
+        if remaining.remove(stop.path) { order.push(stop.clone()) }
+    }
+    if !suggestions.is_empty() && order.is_empty() { return false }
+    for file in g.reader.files {
+        if remaining.remove(file.path) { order.push(ftll.protocol.PullsStop { path: file.path.clone(), title: "", note: "" }) }
+    }
+    g.reviews.visited = Set.new()
+    for i in 0..order.len() {
+        if seen.contains(order[i].path) { let _ = g.reviews.visited.insert(i) }
+    }
+    g.reviews.stops = move order
+    true
+}
+
+priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView) {
+    let t = app.theme
+    let r = app.git.reviews
+    if r.stops.is_empty() {
+        if r.loaded { git_copy(mut v, t, "empty", "No changes to review") }
+        else { git_button(mut v, t, "retry", "Load diff", .Review(.Tab(.Guide))) }
+        return
+    }
+    let i = r.tour ?? 0
+    if i >= r.stops.len() { return }
+    let stop = r.stops[i]
+    let written = !r.stops[0].title.is_empty()
+    let oid = page.head_oid
+    let short = if oid.len() >= 8 && oid.is_char_boundary(8) { oid[0..8].clone() } else { oid.clone() }
+    v.row("progress", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "count", "${i+1} of ${r.stops.len()} · ${r.visited.len()} reviewed · $short", ftll.design.TEXT_UI_STRONG, t.ink2)
+        v.spacer("space", .Fill, .Hug)
+        if !app.thread.value.is_empty() {
+            ftll.design.button(mut v, t, "rewrite", if written { "Rewrite guide" } else { "Write guide" }, .Git(.Review(.Guide)))
+        }
+    }
+    v.row("step", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+        ftll.design.button(mut v, t, "diff", "Open diff", .Git(.Review(.Stop(i))))
+        git_button(mut v, t, "mark", if r.visited.contains(i) { "Reviewed ✓" } else { "Mark reviewed" }, .Review(.Visit(i)))
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "prev", "Previous", .Git(.Review(.GuideStep(if i == 0 { 0 } else { i-1 }))), ftll.design.Button {
+            tone: .Quiet, look: if i == 0 { .Disabled } else { .Rest }
+        })
+        ftll.design.button(mut v, t, "next", "Next", .Git(.Review(.GuideStep(i+1))), ftll.design.Button {
+            look: if i+1 >= r.stops.len() { .Disabled } else { .Rest }
+        })
+    }
+    if !written {
+        let hint = if app.thread.value.is_empty() { "Select a thread in this project to write a guide." }
+            else { "Write guide sends excerpts from up to 20 files to the thread’s text model for a reading order and review questions." }
+        ftll.design.paragraph(mut v, t, "hint", hint, t.ink2, ftll.design.TEXT_UI)
+    } else if stop.title.is_empty() { git_copy(mut v, t, "rest", "Remaining changes") }
+    else {
+        ftll.design.paragraph(mut v, t, "step-title", stop.title, t.ink, ftll.design.TEXT_TITLE)
+        ftll.design.paragraph(mut v, t, "note", stop.note, t.ink)
+    }
+    let reader = app.git.reader
+    if !r.loaded || reader.file >= reader.files.len() || reader.files[reader.file].path != stop.path {
+        git_copy(mut v, t, "missing", "Patch unavailable for ${stop.path}")
+        return
+    }
+    let file = reader.files[reader.file]
+    v.col("excerpt", ui.Box { style: v.style(ui.Style { border: .Some(t.line), border_w: 1.0, radius: ftll.design.RADIUS_CARD, clip_children: true }) }) { mut v =>
+        v.row("file", git_bar()) { mut v =>
+            ftll.design.icon(mut v, "icon", ftll.design.GLYPH_FILE_DIFF, t.ink2)
+            ftll.design.paragraph(mut v, t, "path", file.path, t.ink, ftll.design.TEXT_UI_STRONG)
+            ftll.design.label(mut v, t, "plus", "+${file.additions}", ftll.design.TEXT_CODE, t.ok)
+            ftll.design.label(mut v, t, "minus", "−${file.deletions}", ftll.design.TEXT_CODE, t.failure)
+        }
+        ftll.design.rule(mut v, t, "rule")
+        if file.patch is .Some(source) && reader.count() != 0 {
+            let language = ""
+            for part in file.path.split(".") { language = part.clone() }
+            let pitch = ftll.design.code_font(t, .Plain).line_height
+            let height = std.num.min(12.0, reader.top(reader.count()).to_f32()) * pitch
+            v.row("patch", ui.Box { h: .Fixed(height), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if reader.split { patch_column(mut v, t, reader, source, true, language) }
+                patch_column(mut v, t, reader, source, false, language)
+            }
+        } else { git_copy(mut v, t, "missing", "No text patch available") }
+    }
+    if r.cut { git_copy(mut v, t, "partial", "The machine returned a partial diff") }
+}

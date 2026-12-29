@@ -19,7 +19,7 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
         files.push(ftll.protocol.DiffFile { path: "docs/outbox.md", old_path: .Some("docs/old-outbox.md"), change: .Renamed, additions: 1, deletions: 1, binary: false, patch: .Some("@@ -1,3 +1,3 @@\n-# Outbox (draft)\n+# Outbox\n \n Answers go back to whoever asked.\n") })
         files.push(ftll.protocol.DiffFile { path: "assets/outbox-flow.png", change: .Added, additions: 0, deletions: 0, binary: true, patch: .None })
     }
-    if name == "git-commit-changes" || name == "git-review-comments" || name == "git-worktree-dirty" {
+    if name == "git-push-preview" || name == "git-commit-changes" || name == "git-review-comments" || name == "git-worktree-dirty" {
         files.clear()
         files.push(ftll.protocol.DiffFile { path: "git/panel.rs", change: .Modified, additions: 2, deletions: 1, binary: false, patch: .Some("@@ -121,7 +121,8 @@\n // Restore both panes together\n fn restore_anchor(view: &mut Diff) {\n     let line = view.active_line();\n     let top = view.top();\n     // Keep the active line visible.\n-    view.left.scroll_to(top);\n+    let anchor = top.min(line);\n+    view.scroll_to(anchor);\n }\n") })
         files.push(ftll.protocol.DiffFile { path: "git/panel_tests.rs", change: .Modified, additions: if name == "git-worktree-dirty" { 36 } else { 3 }, deletions: if name == "git-worktree-dirty" { 11 } else { 1 }, binary: false, patch: .Some("@@ -1,3 +1,5 @@\n fn keep_anchor() {\n-    assert_eq!(view.left.top(), 4);\n+    view.resize(560.);\n+    assert_eq!(view.left.top(), 4);\n+    assert_eq!(view.right.top(), 4);\n }\n") })
@@ -41,8 +41,14 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
 
 priv fn git_action_scene(mut app: App, name: str) {
     let w = GitWorkspace { current: "feat/outbox-delivery", checkout: .Some(ftll.protocol.Workspace { path: "ftll/feature", worktree: true }) }
+    if name == "git-push-preview" || name == "git-review-comments" || name == "git-commit-changes" { w.current = "ftll/diff-view" }
+    let tree = name == "git-worktree-dirty" || name == "git-worktree-bar"
+    w.status = .Some(ftll.protocol.GitStatus {
+        workspace: "ftll/feature", worktree: tree, repo: true, branch: .Some(w.current.clone()), upstream: .Some("origin/${w.current}"),
+        ahead: 2, behind: 0, staged: 0, unstaged: app.git.reader.files.len().to_u32(), untracked: 0, conflicted: 0, at: app.now_ms
+    })
     w.refs = [
-        ftll.protocol.GitRef { name: "feat/outbox-delivery", current: true, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 2, behind: 0 }) },
+        ftll.protocol.GitRef { name: w.current.clone(), current: true, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 2, behind: 0 }) },
         ftll.protocol.GitRef { name: "main", current: false, at: 0 },
         ftll.protocol.GitRef { name: "fix/session-replay", current: false, at: 0 }
     ]
@@ -93,7 +99,14 @@ priv fn git_action_scene(mut app: App, name: str) {
                 source: "feat/outbox-delivery", destination: "origin/feat/outbox-delivery", count: 1, files: 4, digest: "sample",
                 commits: [ftll.protocol.OutgoingCommit { short: "03d91af", subject: app.git.form.subject.clone(), author: "Dan", additions: 14, deletions: 4 }]
             })
-            if name != "git-push-preview" {
+            if name == "git-push-preview" {
+                app.git.form.preview = .Some(ftll.protocol.PushPreview {
+                    source: "ftll/diff-view", destination: "origin/ftll/diff-view", count: 2, files: 2, digest: "sample",
+                    commits: [ftll.protocol.OutgoingCommit { short: "54bd2e3", subject: "Keep the active line in view", author: "dan", additions: 2, deletions: 1 },
+                        ftll.protocol.OutgoingCommit { short: "b7c319e", subject: "Cover narrow panes", author: "dan", additions: 36, deletions: 11 }]
+                })
+                git_present(mut app, "push")
+            } else {
                 app.git.form.hooks = .Some(ftll.protocol.PushHooks { project: app.project_id.clone(), thread: .Some(app.thread.clone()),
                     destination: "origin/feat/outbox-delivery", names: ["pre-push"], digest: "sample-hook" })
             }

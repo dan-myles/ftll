@@ -107,6 +107,8 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Read(.Review) if app.git.screen == .Changes && !app.git.comments.is_empty() => git_present(mut app, "comments")
         .Edit(edit) => git_edit(mut app, move edit)
         .Review(action) => review_update(mut app, move action)
+        .Open(route) if route.path == "worktrees" => cmds.send(.Git(.Show(.Worktrees)))
+        .Open(route) if route.path == "branches" => cmds.send(.Git(.Show(.Branches)))
         .Open(route) if route.path == "pulls" || route.path == "issues" => {
             if route.place == .Panel { cmds.send(.Navigate(Route { area: .Git, path: route.path.clone() })) }
             else { review_list(mut app, route.path == "issues", 0) }

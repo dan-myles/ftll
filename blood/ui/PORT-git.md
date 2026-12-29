@@ -10,16 +10,21 @@ project and thread. The stable paths are changes, pulls, pulls/<number> and issu
 | scripts/review.rs | git_view and git_sheets. Local comments carry the file, line range and up to 4 KiB of selected code. Review queues them separately and keeps the composer draft intact. Unsent comments follow their thread in this window. Missing inline annotations, the composer chip and automatic attachment to the next message. The summary editor accepts one line. |
 | scripts/mod.rs (restore) | git_actions and git_workspace. Review paths, protect later edits, send the expected tree, keep the undo reference from the restore reply. |
 | git/autopilot.rs | git_pilot. Per-thread status, history, limits, rebase and merge settings, enable, pause and disable. Files owns candidate approvals. The fleet subscription gates configuration and global pause. Status refresh is manual. |
-| pulls/browser.rs, list_state.rs, mod.rs, view.rs, keys.rs, saved.rs | pulls, pulls_view and area_git. List filters, search, seven sort modes, in-window saved queries with filter and sort, refresh and keyboard command registry. Missing persisted named views and pagination. |
+| pulls/browser.rs, list_state.rs, mod.rs, view.rs, keys.rs, saved.rs | pulls, pulls_view and area_git. List filters, search, seven sort modes, in-window named views with filter and sort, refresh and keyboard command registry. Saved views do not persist across launches or thread changes. Missing pagination. |
 | pulls/detail.rs, review.rs, lines.rs, files.rs, preview.rs | pulls and pulls_view. Checks, remarks, tags, reviewers, replies, line ranges, reviews, close, reopen, ready and merge. Fresh view before review, inline comment or merge. Head and base changes invalidate consent. Select a line to see its comments or jump to it from Conversation. Descriptions use the transcript Markdown parser. PR, issue and check links open through the host over HTTPS. Comments remain plain text. The UI sends individual reviews. |
-| pulls/guide.rs, stack.rs, work.rs | Guide requests, previous and next stops, reviewed markers, stack layers and checkout in a new thread. An existing worktree must match both branch and head to appear. The first message waits for a PR link. A failed link leaves a draft. Missing swarm handoff. |
+| pulls/guide.rs, stack.rs, work.rs | pulls_guide and pulls. Guide requests, previous and next stops with excerpts from the head-pinned patch, reviewed markers, stack layers and checkout in a new thread. An existing worktree must match both branch and head to appear. The first message waits for a PR link. A failed link leaves a draft. Missing swarm handoff. |
 | pulls/issues.rs, issues_view.rs, scenes.rs | Issue list and detail, labels, assignees, comment, link, close and reopen. pulls_scenes supplies snapshots. |
 
-The UI dispatches protocol 156 through the host. The satellite currently
-handles refs, history, worktree lists, working tree, branch and commit diffs
-and push previews. Missing live verification of satellite writes, turn
-checkpoints, grouped diffs, pull requests, issues and Autopilot. Snapshot
-fixtures never run Git.
+A temporary driver passed the UI’s serialized commands through protocol 156
+to Blood ftll up. A local bare repository received the two commits from a
+reviewed preview. A selected commit included fruit.txt and left an untracked
+file alone. The UI ignored a stale preview digest. The driver ran the update
+and reply handlers, without clicking controls in a window.
+
+A second disposable build replaced the GitHub account HTTP layer with a
+read-only stand-in. PR list, detail with comments and requested reviewers,
+and the head-checked patch reached the reader. Live guide generation, hosted
+writes, turn checkpoints, grouped diffs, issues and Autopilot remain unverified.
 
 A separate temporary build passed the UI commands to ftll.worktree directly.
 It loaded a 50,000-line Git blob, committed the selected file and pushed it

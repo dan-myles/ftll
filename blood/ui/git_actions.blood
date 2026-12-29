@@ -50,6 +50,7 @@ pub enum GitEdit {
     Begin(ftll.protocol.GitAction)
     Details
     PushAfter(bool)
+    PushReviewed(str)
     Generate
     Draft
     Toggle(str)
@@ -163,7 +164,10 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Begin(kind) => {
             app.git.form = GitForm { action: kind }
             app.git.screen = .Actions
-            if kind == .Push { git_send(mut app, .Core(.GitPushPreview { thread })) }
+            if kind == .Push {
+                git_present(mut app, "push")
+                git_send(mut app, .Core(.GitPushPreview { thread }))
+            }
             else if kind.commits() {
                 app.git.form.loading_files = true
                 if !(app.git.scope is .Uncommitted) { app.git.reader = PatchReader { split: app.git.reader.split } }
@@ -172,6 +176,12 @@ fn git_edit(mut app: App, move edit: GitEdit) {
                 else { app.git.reader = PatchReader { split: app.git.reader.split } }
                 git_send(mut app, .Core(.GitDiff { thread, diff: .Uncommitted }))
             }
+        }
+        .PushReviewed(digest) => {
+            if !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "push") || action != .Push || app.git.form.hooks.is_some() { return }
+            let .Some(p) = app.git.form.preview else { return }
+            if p.count == 0 || digest.is_empty() || p.digest != digest { return }
+            review_confirm(mut app, .Core(.GitAction { thread, action, reviewed: .Some(move digest) }))
         }
         .Details => app.git.form.details = !app.git.form.details
         .PushAfter(push) => app.git.form.action = if push { .CommitPush } else { .Commit }
