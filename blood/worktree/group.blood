@@ -1,0 +1,33 @@
+namespace ftll.worktree
+
+pub fn encode_trees(members: [ftll.protocol.Repository], trees: [str]) -> str fails { Error } {
+    if members.is_empty() || members.len() != trees.len() || members.len() > ftll.protocol.MAX_REPOSITORIES { fail .Invalid }
+    let parts: Vec<Vec<str>> = []
+    for i in 0..trees.len() {
+        if trees[i].len() != 40 && trees[i].len() != 64 { fail .Invalid }
+        check_oid(trees[i])?
+        parts.push([members[i].project.value.clone(), members[i].folder.clone(), trees[i].clone()])
+    }
+    if trees.len() == 1 { trees[0].clone() } else { std.json.encode(parts) }
+}
+
+pub fn decode_trees(members: [ftll.protocol.Repository], value: str) -> Vec<str> fails { Error } {
+    if members.is_empty() || members.len() > ftll.protocol.MAX_REPOSITORIES || value.len() > 1048576 { fail .Invalid }
+    let trees: Vec<str> = []
+    if members.len() == 1 {
+        trees.push(value.clone())
+    } else {
+        let parts = std.json.decode<Vec<Vec<str>>>(value) catch { _ => fail .Invalid }
+        if parts.len() != members.len() { fail .Invalid }
+        for i in 0..parts.len() {
+            let row = parts[i]
+            if row.len() != 3 || row[0] != members[i].project.value || row[1] != members[i].folder { fail .Invalid }
+            trees.push(row[2].clone())
+        }
+    }
+    for tree in trees {
+        if tree.len() != 40 && tree.len() != 64 { fail .Invalid }
+        check_oid(tree)?
+    }
+    trees
+}

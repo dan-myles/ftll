@@ -14,15 +14,15 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
 | git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
 | git/workspace.rs | run.blood checks canonical paths and common repositories. Missing managed creation and removal. |
-| git/group.rs | Missing grouped checkpoint identity and multi-repository worktrees. Satellite core: ordered locks and ownership. |
-| git/cleanup.rs | Missing archive eligibility checks. Satellite core: scheduling and archive metadata. |
+| git/group.rs | group.blood validates grouped checkpoint identity. Missing grouped worktree creation. Satellite core: ordered locks and ownership. |
+| git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
 | git/retire.rs | Missing atomic retirement and administrative cleanup. |
 | git/watch.rs | Missing status watcher. Satellite core: subscription fanout and lifecycle. |
 | git/create.rs | Missing first-publication preflight. |
 | git/preview.rs | Missing outgoing range preview. |
 | git/publish.rs | Missing push bundle preparation and tracking ref updates. Satellite core: Construct transfer. |
 | git/pull.rs | Missing pull and initialization flow. |
-| git/upstream.rs | Missing upstream resolution. Satellite core: Construct routing. |
+| git/upstream.rs | repos.blood checks expanded and saved GitHub URLs. Satellite core: Construct routing. |
 | git/forge.rs | Missing forge commands and response parsing. |
 | git/gitlab.rs | Missing pinned GitLab project API. |
 | git/issues.rs | Missing issue commands. Satellite core: thread links. |
@@ -34,4 +34,4 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. Missing candidate preparation. |
 | git/autopilot/checks.rs | Missing trusted isolated checks. |
 | git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. |
-| repos.rs | Missing repository heads and bundle exchange. Satellite core: blob ownership, locks, registration and migration. |
+| repos.rs | repos.blood lists heads and applies bundles. Missing send and atomic staging. Satellite core: blob ownership, locks, registration and migration. |

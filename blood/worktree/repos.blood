@@ -1,0 +1,88 @@
+namespace ftll.worktree
+
+priv fn github(url: str) -> bool {
+    let start = if (try url.find("://")) is .Ok(i) { i + 3 } else { 0 }
+    let authority = url[start..url.len()].clone().split("/")[0].clone()
+    let pieces = authority.split("@")
+    let host = std.text.ascii_lower_str(pieces[pieces.len() - 1].split(":")[0])
+    let end = host.len()
+    while end > 0 && host.byte(end - 1) == 46 { end -= 1 }
+    host[0..end] == "github.com" || host[0..end] == "ssh.github.com"
+}
+
+// Check saved and expanded URLs before choosing the Construct route.
+pub fn upstream(dir: str, managed: bool) -> bool needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    let origins: Vec<str> = []
+    let other = false
+    for line in read(dir, ["remote", "-v"])?.lines() {
+        let .Ok(tab) = try line.find("\t") else { fail .Invalid }
+        let suffix = if line.ends_with(" (push)") { 7u64 } else if line.ends_with(" (fetch)") { 8u64 } else { fail .Invalid }
+        if tab + 1 >= line.len() - suffix { fail .Invalid }
+        let url = line[tab + 1..line.len() - suffix].clone()
+        if line[0..tab] == "origin" { origins.push(url) }
+        else if github(url) { other = true }
+    }
+    let saved = execute(dir, ["config", "--get", "remote.origin.url"], 20, [], 1048576, true)?.trim()
+    let route = github(saved)
+    for url in origins { if github(url) { route = true } }
+    if !route {
+        if other && !managed { fail .Invalid }
+        return managed
+    }
+    let .Some(key) = ftll.protocol.RepoKey.remote(saved) else { fail .Invalid }
+    if key.parts()[0] != "github.com" || origins.len() != 2 { fail .Invalid }
+    for url in origins { if ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) { fail .Invalid } }
+    true
+}
+
+pub fn heads(dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/.git")? { return [] }
+    let raw = git(dir, ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes/origin", "refs/tags"], 600, [])?
+    let seen = Set.new<str>()
+    let ids: Vec<str> = []
+    for line in raw.lines() {
+        if seen.insert(line.clone()) { ids.push(line.clone()) }
+    }
+    ids.sort()
+    ids.slice(0, std.num.min(ids.len(), ftll.protocol.MAX_HEADS))
+}
+
+// For first checkout the caller supplies a private staging directory beside the destination.
+pub fn apply_bundle(dir: str, key: ftll.protocol.RepoKey, url: str, blob_path: Option<str>,
+    branch: Option<str>, fresh: bool) needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    if ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) || url != url.trim() { fail .Invalid }
+    if fresh {
+        if blob_path.is_none() { fail .Invalid }
+        let _ = git(dir, ["init", "--quiet"], 600, [])?
+        let _ = git(dir, ["remote", "add", "origin", url.clone()], 600, [])?
+    } else {
+        let saved = read(dir, ["config", "--get", "remote.origin.url"])?.trim()
+        if saved != url && ftll.protocol.RepoKey.remote(saved) != .Some(key.clone()) { fail .Invalid }
+    }
+    if blob_path is .Some(path) {
+        if !path.starts_with("/") { fail .Invalid }
+        let _ = git(dir, ["fetch", "--quiet", "--", path.clone(), "+refs/heads/*:refs/remotes/origin/*",
+            "+refs/tags/*:refs/tags/*", "+refs/ftll/pr/*:refs/ftll/pr/*",
+            "+refs/ftll/candidates/*:refs/ftll/candidates/*"], 600, [])?
+    }
+    if branch is .Some(name) && ftll.protocol.branch_ok(name) {
+        let target = "refs/remotes/origin/$name"
+        let exists: Option<str> = try revision(dir, target)
+        if exists.is_some() {
+            let _ = git(dir, ["symbolic-ref", "refs/remotes/origin/HEAD", target.clone()], 600, [])?
+            if fresh { let _ = git(dir, ["checkout", "--quiet", "-B", name.clone(), "--track", target.clone()], 600, [])? }
+        }
+    }
+}
+
+pub fn removable(dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    if !read(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])?.is_empty() { return .None }
+    let branch = (read(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? "").trim()
+    if branch.is_empty() { return .None }
+    if (read(dir, ["rev-list", "--count", "@{upstream}..HEAD"]) ?? "").trim() == "0" { return .Some(branch) }
+    if base_branch(dir) is .Some(base) {
+        let merged: Option<str> = try read(dir, ["merge-base", "--is-ancestor", "--", "HEAD", base.clone()])
+        if merged.is_some() { return .Some(branch) }
+    }
+    .None
+}

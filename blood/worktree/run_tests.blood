@@ -46,3 +46,26 @@ test "literal selection leaves unrelated staged changes alone" {
         assert read(dir, ["show", "HEAD::(glob)*"])? == "only"
     }
 }
+
+test "a push URL cannot redirect a GitHub origin" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("origin")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let _ = read(dir, ["init", "-b", "main"])?
+        let _ = read(dir, ["remote", "add", "origin", "https://github.com/example/project.git"])?
+        assert upstream(dir, false)?
+        let _ = read(dir, ["remote", "set-url", "--push", "origin", "https://github.com/example/other"])?
+        let result: Option<bool> = try upstream(dir, false)
+        assert result.is_none()
+    }
+}
+
+test "checkpoint trees belong to the original layout" {
+    let a = ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p" }, folder: "src" }
+    let b = ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "q" }, folder: "docs" }
+    let tree = "0123456789012345678901234567890123456789"
+    let value = encode_trees([a.clone(), b.clone()], [tree.clone(), tree.clone()])?
+    assert decode_trees([a.clone(), b.clone()], value)?.len() == 2
+    assert (try decode_trees([b.clone(), a.clone()], value)).is_err()
+}
