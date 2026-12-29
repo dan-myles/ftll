@@ -86,7 +86,7 @@ test "agent opt-in requires a current human answer and holds block other fixes" 
         let id = ftll.protocol.ThreadId { value: "t" }
         let _ = tool_at(db,"t","start",r#"{"action":"on","thread":"other"}"#,1)?
         assert db.integer("SELECT count(*) FROM autopilot WHERE active=1",[])? == 0
-        let key = db.strings("SELECT key FROM autopilot_questions",[])?[0].clone()
+        let key = entries(db)?[0].key.clone()
         let yes = ftll.protocol.QueueAnswer.Text { text: "Turn on Autopilot" }
         answer(db,key,yes,2)?
         let stale: Option<()> = try answer(db,key,yes,3)

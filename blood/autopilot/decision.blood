@@ -45,6 +45,8 @@ pub fn answer(db: ftll.store.Db, key: str, response: ftll.protocol.QueueAnswer, 
         _ => fail conflict("Choose one of the offered actions")
     }
     let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,state,at,done_at) VALUES(?1,?2,?3,'done',?4,?4)",[.Text(key.clone()),.Text("Autopilot PR #${j.binding.number}"),.Text(std.json.encode(response)),.Integer(now)])?
+    let event = ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: response.clone() }
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?,NULL,0,?)",[.Integer(now),.Text(std.json.encode(event))])?
     save(db,j)?
     audit(db,key,"answer",j.binding,j.summary,now)?
     db.commit()?
@@ -86,4 +88,26 @@ priv fn preview(db: ftll.store.Db, thread: ftll.protocol.ThreadId, key: str) -> 
         return std.json.encode(ftll.protocol.autopilot.Reply.Candidate { entry: key.clone(), oid: c.oid.clone(), diff: c.changes.clone() })
     }
     fail stale
+}
+
+pub fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let out: Vec<ftll.protocol.QueueEntry> = []
+    for json in db.strings("SELECT entry FROM autopilot_questions ORDER BY at,key LIMIT 500",[])? {
+        out.push(std.json.decode<ftll.protocol.QueueEntry>(json) catch { _ => fail .Invalid })
+    }
+    out
+}
+
+pub fn snapshot(db: ftll.store.Db) -> Vec<ftll.protocol.autopilot.Status> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let global = policy(db,"")?
+    let chief = chief_paused(db)?
+    let out: Vec<ftll.protocol.autopilot.Status> = []
+    for row in db.query("SELECT a.status,coalesce(p.enabled,0) FROM autopilot a LEFT JOIN autopilot_policy p USING(repo) WHERE a.active=1 ORDER BY a.thread LIMIT 500",[])? {
+        let status = std.json.decode<ftll.protocol.autopilot.Status>(row[0].text()?) catch { _ => fail .Invalid }
+        status.merge_when_ready = row[1].integer()? != 0
+        status.globally_paused = global
+        status.chief_paused = chief
+        out.push(status)
+    }
+    out
 }

@@ -1,0 +1,75 @@
+namespace ftll.scheduler
+
+priv fn local4(a: u8, b: u8) -> bool {
+    a == 127 || a == 10 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168) ||
+        (a == 169 && b == 254) || (a == 100 && b >= 64 && b < 128)
+}
+
+/// Only the accepted socket establishes proximity. Ignore forwarding headers.
+pub fn nearby(peer: std.sys.SocketAddr) -> bool {
+    match peer.ip() {
+        .V4(ip) => local4(ip.octets()[0],ip.octets()[1])
+        .V6(ip) => {
+            let b = ip.octets()
+            if ip == std.sys.Ipv6Addr.LOCALHOST || b[0] == 252 || b[0] == 253 || (b[0] == 254 && b[1] >= 128 && b[1] < 192) { return true }
+            for i in 0..10 { if b[i] != 0 { return false } }
+            b[10] == 255 && b[11] == 255 && local4(b[12],b[13])
+        }
+    }
+}
+
+priv fn delivery_id(value: str) -> str needs { std.sys.Random } fails { ftll.store.Error } {
+    let raw = value.trim()
+    if raw.is_empty() || raw.len() > 128 {
+        let bytes = std.sys.Random.bytes(12) catch { _ => fail .Invalid }
+        return std.enc.hex_str(bytes)
+    }
+    let result = ""
+    for c in raw.chars() {
+        if c < 128 && (std.text.is_ascii_alnum(c.to_u8()) || c == 45 || c == 95 || c == 46 || c == 58) { result.push_byte(c.to_u8()) }
+        else { result.push("_") }
+    }
+    result
+}
+
+pub struct HttpReply { pub status: u16, pub json: str }
+
+priv fn refused(status: u16, reason: str) -> HttpReply {
+    HttpReply { status, json: "{\"error\":${std.json.encode(reason)}}" }
+}
+
+/// Pass the path without the query string and lower-case header names.
+/// The listener must also enforce MAX_HOOK_BODY while reading the request.
+pub fn post(db: ftll.store.Db, dir: str, peer: std.sys.SocketAddr, method: str, path: str, headers: Map<str,str>, body: str, now: i64) -> HttpReply needs { Host } fails { ftll.store.Error } {
+    if !nearby(peer) { return refused(403,"Forbidden") }
+    let missing = refused(404,"No such hook")
+    let .Ok(id) = try path.strip_prefix(ftll.protocol.automation.HOOK_PREFIX) else { return missing }
+    if id.is_empty() || id.len() > 64 { return missing }
+    for i in 0..id.len() { if !std.text.is_ascii_alnum(id.byte(i)) && id.byte(i) != '-' { return missing } }
+    if method != "POST" { return refused(405,"Use POST") }
+    if body.len() > ftll.protocol.automation.MAX_HOOK_BODY { return refused(413,"Payload too large") }
+    let auth = headers.get_cloned("authorization") ?? ""
+    defer auth.zeroize()
+    let secret = if (try auth.strip_prefix("Bearer ")) is .Ok(token) { token.trim() }
+        else { (headers.get_cloned("x-ftll-secret") ?? "").trim() }
+    defer secret.zeroize()
+    let delivery = delivery_id(headers.get_cloned("idempotency-key") ?? headers.get_cloned("x-github-delivery") ?? headers.get_cloned("x-request-id") ?? "")?
+    let hook = Hook { id: id.clone(), secret: secret.clone(), delivery: delivery.clone(), body: body.clone() }
+    defer hook.secret.zeroize()
+    let made = webhook(db,dir,hook,now) catch {
+        ftll.construct.Rejected { code: "forbidden", .. } => return refused(401,"Webhook refused")
+        ftll.construct.Rejected { code: "conflict", .. } => return refused(409,"Webhook paused or changed")
+        ftll.construct.Rejected { message, .. } => return refused(422,message)
+        _ => ?
+    }
+    HttpReply { status: if made { 202 } else { 200 }, json: "{\"fire\":\"$id/hook/$delivery\",\"new\":$made}" }
+}
+
+test "hook admission checks the peer and confines delivery ids to one key" {
+    provide { std.sys.Host } {
+        for ip in ["127.0.0.1","100.64.0.1","172.31.1.2","::1","fd00::1","fe80::1","::ffff:192.168.0.2"] { assert nearby(std.sys.SocketAddr.parse_ip(ip,80)?) }
+        for ip in ["100.128.0.1","172.32.1.2","::","::ffff:8.8.8.8","2001:db8::1"] { assert !nearby(std.sys.SocketAddr.parse_ip(ip,80)?) }
+        assert delivery_id("  a:b/c.é  ")? == "a:b_c._"
+        assert delivery_id("")?.len() == 24
+    }
+}

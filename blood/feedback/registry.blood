@@ -89,12 +89,24 @@ pub layer LocalVault(move dir: str): Vault needs { Secrets } {
     }
 }
 
+priv fn running(db: ftll.store.Db, dir: str) -> u32 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let n = db.integer("SELECT (SELECT count(*) FROM issues i JOIN swarm_batches b ON b.id=i.batch WHERE b.state='running')
+        + EXISTS(SELECT 1 FROM dream_runs d JOIN chief c ON c.project=d.project WHERE d.state IN ('starting','running'))",[])?
+    let active: Set<str> = Set.new()
+    for member in ftll.captain.crew(db,dir,"chief")? {
+        if member.status == .Running && active.insert(member.thread.value.clone()) { n += 1 }
+    }
+    for row in db.query("SELECT thread FROM chief_errands WHERE settled IS NULL",[])? {
+        if row[0] is .Text(id) && active.contains(id) { continue }
+        n += 1
+    }
+    n.to_u32()
+}
+
 priv fn enqueue(db: ftll.store.Db, dir: str, spec: ftll.protocol.swarm.Launch, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let project = spec.project.value
     let request = "cleanup/${spec.batch.value}"
-    let count = db.integer("SELECT count(*) FROM chief_reservations WHERE released=0 AND at>=?",[.Integer(now-7200000)])?
-    if count >= 6 { fail refused("Construct capacity reached") }
-    ftll.chief.reserve(db,request,.Threads(1),count.to_u32(),now)?
+    ftll.chief.reserve(db,request,.Threads(1),running(db,dir)?,now)?
     if db.integer("SELECT count(*) FROM hubs WHERE project=? AND enabled=1",[.Text(project.clone())])? == 0 {
         if db.integer("SELECT count(*) FROM cleanup_activation a JOIN issues i ON a.repo=i.repo WHERE a.approved=1 AND i.batch=? AND i.owner=?",[.Text(spec.batch.value.clone()),.Text(project.clone())])? != 1 { fail refused("Cleanup activation required") }
         let _ = db.execute("INSERT INTO hubs(project,updated) VALUES(?1,?2) ON CONFLICT(project) DO UPDATE SET enabled=1,updated=?2",[.Text(project.clone()),.Integer(now)])?
@@ -116,9 +128,9 @@ pub layer Workers(move dir: str): Cleanup needs { ftll.store.Sqlite, std.sys.Ran
             _ => ?
         }
     }
-    fn linked(worker: str) -> Option<ftll.protocol.ThreadPr> {
+    fn linked(worker: str, project: str) -> Option<ftll.protocol.ThreadPr> {
         let found: Option<ftll.captain.Located> = try located(dir,worker)
-        if found is .Some(w) { return w.thread.pr.clone() }
+        if found is .Some(w) && w.thread.project.value == project { return w.thread.pr.clone() }
         .None
     }
 }

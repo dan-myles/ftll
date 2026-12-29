@@ -79,6 +79,16 @@ priv fn feed(db: ftll.store.Db, dir: str, log: str, seq: u64, json: str, now: i6
     if found.log != log { return }
     let pm = db.integer("SELECT EXISTS(SELECT 1 FROM hubs WHERE pm=?1 UNION ALL SELECT 1 FROM captains WHERE thread=?1)",[.Text(actor.clone())])? != 0
     let source = Source { project: found.thread.project.value.clone(), title: found.thread.title.clone(), orchestrator: pm }
+    if kind == "thread_finished" && !pm {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        if mirror.optional("SELECT id FROM items WHERE thread=? AND json_extract(json,'$.body.type')='assistant_message' ORDER BY ordinal DESC LIMIT 1",[.Text(actor.clone())])? is .Some(id) {
+            if mirror.item(id)? is .Some(raw) {
+                let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+                if item.body is .AssistantMessage { text, .. } { source.last = text.clone() }
+            }
+        }
+    }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     let advanced = db.execute("INSERT INTO automation_feeds(log,fed) VALUES(?,?) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed WHERE fed<excluded.fed", [.Text(log.clone()),.Integer(seq.to_i64())])?
@@ -110,6 +120,8 @@ pub fn webhook(db: ftll.store.Db, dir: str, hook: Hook, now: i64) -> bool needs 
     let expected = unseal(db,dir,"automation:${hook.id}",bytes)?
     defer expected.zeroize()
     if !ftll.link.constant_time_equal(expected,hook.secret) { fail denied }
+    let changed = ftll.construct.Rejected { code: "conflict", message: "Webhook paused or changed" }
+    if rows[0][2].integer()? != 0 { fail changed }
     let json = rows[0][1].text()?
     let action = std.json.decode<ftll.protocol.automation.Action>(json) catch { _ => fail invalid("Invalid webhook action") }
     if action is .LaunchSwarm { value } && value.items_from.is_some() {
@@ -119,7 +131,7 @@ pub fn webhook(db: ftll.store.Db, dir: str, hook: Hook, now: i64) -> bool needs 
     }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
-    if db.integer("SELECT count(*) FROM automations WHERE id=? AND secret=? AND action=? AND paused=0 AND kind='webhook'", [.Text(hook.id.clone()),rows[0][0].clone(),.Text(json)])? != 1 { fail invalid("Webhook paused or changed") }
+    if db.integer("SELECT count(*) FROM automations WHERE id=? AND secret=? AND action=? AND paused=0 AND kind='webhook'", [.Text(hook.id.clone()),rows[0][0].clone(),.Text(json)])? != 1 { fail changed }
     let made = claim(db, Claim { id: hook.id.clone(), key: "${hook.id}/hook/${hook.delivery}", reason: "webhook", context: "Untrusted webhook data: ${quote(hook.body)}", action: .Text(std.json.encode(action)) }, now)?
     db.commit()?
     made

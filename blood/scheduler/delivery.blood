@@ -80,7 +80,8 @@ priv fn send(db: ftll.store.Db, dir: str, row: Vec<ftll.store.Value>, action: ft
     // Consult the original receipt before re-evaluating placement or defaults.
     let state = ftll.construct.outbox_state(db,request)?
     if state.is_none() {
-        if row[6].integer()? == 0 && row[3] is .Null && row[7].integer()? < std.i64.saturating_sub(now,86400000) { return .Failed("The machine was unavailable for a day") }
+        if row[6].integer()? != 0 { return .Failed("Delivery receipt expired. Check the thread before running again.") }
+        if row[3] is .Null && row[7].integer()? < std.i64.saturating_sub(now,86400000) { return .Failed("The machine was unavailable for a day") }
         let machine = ""
         let command: ftll.protocol.Command = match action {
             .StartThread { template } if create => {
@@ -121,12 +122,19 @@ priv fn send(db: ftll.store.Db, dir: str, row: Vec<ftll.store.Value>, action: ft
         }
         let .Core(core) = command else { fail .Invalid }
         state = .Some(ftll.captain.queue(db,request,machine,std.json.encode(core),now)?)
-        let _ = db.execute("UPDATE automation_fires SET machine=?,sent=1 WHERE key=?", [.Text(machine),.Text(key)])?
+        let _ = db.execute("UPDATE automation_fires SET machine=?,sent=1 WHERE key=?", [.Text(machine),.Text(key.clone())])?
     }
     match state {
         .Some(.Delivered(.Ok { reply })) => {
             let response = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
-            if !create { return .Done("") }
+            if !create {
+                return match response {
+                    .MessageSent { .. } => .Done("")
+                    .MessageQueued { .. } => .Done("queued behind the thread's current turn")
+                    .Queued { machine, .. } => .Done("queued until ${machine.value} is back")
+                    _ => .Failed("Unexpected message reply")
+                }
+            }
             let .Thread { thread } = response else { return .Failed("Unexpected thread creation reply") }
             if thread.project.value != project { return .Failed("Wrong project in creation reply") }
             if action is .StartThread { template } && template.captain is .Some(c) {
@@ -134,7 +142,19 @@ priv fn send(db: ftll.store.Db, dir: str, row: Vec<ftll.store.Value>, action: ft
             }
             .Created(thread.id.value.clone())
         }
-        .Some(.Delivered(.Err { .. })) => .Failed("Satellite refused the automation")
+        .Some(.Delivered(.Err { error })) => {
+            let code = (error.get("code") ?? .Null).as_str() ?? ""
+            if !create && code == "conflict" {
+                let _ = db.execute("UPDATE automation_fires SET attempt=attempt+1,sent=0 WHERE key=? AND attempt=?",[.Text(key.clone()),.Integer(attempt)])?
+                return .Unknown
+            }
+            if code == "unreachable" || code == "internal" || code == "backend" {
+                // A transport failure never authorizes a second request id.
+                let _ = db.execute("UPDATE outbox SET state='queued',outcome=NULL,finished_at=NULL WHERE request=? AND state='delivered'",[.Text(request.clone())])?
+                return .Unknown
+            }
+            .Failed("Satellite refused the automation")
+        }
         .Some(.Expired { .. }) => .Failed("Satellite delivery expired")
         _ => .Unknown
     }

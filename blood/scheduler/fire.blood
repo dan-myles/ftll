@@ -24,16 +24,29 @@ priv fn claim(db: ftll.store.Db, fire: Claim, now: i64) -> bool needs { ftll.sto
     true
 }
 
-pub fn claim_due(db: ftll.store.Db, now: i64) -> u64 needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn advance(json: str, slot: i64, now: i64) -> Option<i64> needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    let trigger = std.json.decode<ftll.protocol.automation.Trigger>(json) catch { _ => fail invalid("Invalid stored trigger") }
+    let .Schedule { schedule } = trigger else { fail invalid("Missing schedule") }
+    next_after(schedule,slot,now)?
+}
+
+pub fn claim_due(db: ftll.store.Db, now: i64) -> u64 needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error } {
     let rows = db.query("SELECT id,trigger,next_at FROM automations WHERE paused=0 AND next_at<=? ORDER BY next_at,id LIMIT 128", [.Integer(now)])?
     let count: u64 = 0
     for row in rows {
         let id = row[0].text()?
         let json = row[1].text()?
         let slot = row[2].integer()?
-        let trigger = std.json.decode<ftll.protocol.automation.Trigger>(json) catch { _ => fail invalid("Invalid stored trigger") }
-        let .Schedule { schedule } = trigger else { fail invalid("Missing schedule") }
-        let next = next_after(schedule, slot, now)?
+        let .Ok(next) = try advance(json,slot,now) else {
+            db.batch("BEGIN IMMEDIATE")?
+            errdefer db.rollback()
+            if db.execute("UPDATE automations SET paused=1,updated=? WHERE id=? AND trigger=? AND next_at=? AND paused=0",
+                [.Integer(now),.Text(id.clone()),.Text(json.clone()),.Integer(slot)])? == 1 {
+                emit(db,now,.Paused { automation: ftll.protocol.automation.AutomationId { value: id.clone() }, reason: "Check the schedule and time zone before resuming" })?
+            }
+            db.commit()?
+            continue
+        }
         let reason = if slot < std.i64.saturating_sub(now, 60000) { "missed while the construct was down, so it fired once now" } else { "on schedule" }
         db.batch("BEGIN IMMEDIATE")?
         errdefer db.rollback()

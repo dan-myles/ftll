@@ -172,6 +172,7 @@ pub fn file(db: ftll.store.Db, request: str, input: Filed, now: i64) -> Outcome 
     let r = Registry.reporter()?
     let repo = Registry.repository(r.project)?
     let s = scrubber()?
+    defer { for i in 0..s.known.len() { s.known[i].zeroize() } }
     let f = sanitize(input,s)?
     r.backend = clean(s,r.backend)
     r.model = clean_option(s,r.model)

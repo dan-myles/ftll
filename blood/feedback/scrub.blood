@@ -14,10 +14,8 @@ priv struct Scrubber {
 }
 
 priv fn scrubber() -> Scrubber needs { Vault } fails { ftll.construct.Rejected } {
-    let known: Vec<str> = []
-    for value in Vault.known()? {
-        if !value.is_empty() { known.push(value.clone()) }
-    }
+    let known = Vault.known()?
+    errdefer { for i in 0..known.len() { known[i].zeroize() } }
     let shapes: Vec<regex.Matcher> = []
     for pattern in [
         r#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"#
@@ -61,6 +59,7 @@ priv layer Fixture: Vault {
 test "redact report secrets without losing internal locations" {
     provide { Fixture } {
         let s = scrubber()?
+        defer { for i in 0..s.known.len() { s.known[i].zeroize() } }
         assert clean(s,"hidden-value at https://me:pass@internal/log") == "[redacted] at https://me:[redacted]@internal/log"
         assert clean(s,"password='not public' Bearer abcd1234567890") == "password=[redacted] Bearer [redacted]"
         assert clean(s,"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----") == "[redacted]"

@@ -25,11 +25,13 @@ test "a crash cannot separate the fire from advancing its clock" {
         let interrupted: Option<u64> = try claim_due(db, 604800002)
         assert interrupted.is_none()
         assert db.integer("SELECT next_at FROM automations", [])? == 60001
-        db.batch("DROP TRIGGER interrupt")?
+        db.batch("DROP TRIGGER interrupt; INSERT INTO automations(id,project,name,kind,trigger,action,next_at,created,updated)
+            VALUES('broken','p','bad','schedule','{}','{}',1,1,1)")?
         assert claim_due(db, 604800002)? == 1
         assert claim_due(db, 604800002)? == 0
         assert claim_due(db, 60001)? == 0
-        assert db.integer("SELECT next_at FROM automations", [])? == 604860001
+        assert db.integer("SELECT paused FROM automations WHERE id='broken'", [])? == 1
+        assert db.integer("SELECT next_at FROM automations WHERE id='job'", [])? == 604860001
         assert db.strings("SELECT key FROM automation_fires", [])? == ["job/at/60001"]
     }
 }
@@ -54,9 +56,18 @@ test "inbox and settlement roll back together and queued briefs survive replay" 
         tick(db,"",4)?
         assert db.strings("SELECT origin FROM hub_inbox",[])? == ["auto:wake"]
         assert db.strings("SELECT request FROM outbox",[])? == ["auto/created/brief/0"]
-        let reply = std.json.Value.parse(std.json.encode(ftll.protocol.CoreReply.Accepted))?
-        assert ftll.construct.delivered(db,"auto/created/brief/0",.Ok { reply },5)?
+        let error = std.json.Value.parse(r#"{"code":"unreachable","message":"offline"}"#)?
+        assert ftll.construct.delivered(db,"auto/created/brief/0",.Err { error },5)?
         tick(db,"",6)?
+        assert db.strings("SELECT request FROM outbox WHERE state='queued'",[])? == ["auto/created/brief/0"]
+        let busy = std.json.Value.parse(r#"{"code":"conflict","message":"busy"}"#)?
+        assert ftll.construct.delivered(db,"auto/created/brief/0",.Err { error: busy },7)?
+        tick(db,"",8)?
+        tick(db,"",9)?
+        assert db.strings("SELECT request FROM outbox WHERE state='queued'",[])? == ["auto/created/brief/1"]
+        let reply = std.json.Value.parse(std.json.encode(ftll.protocol.CoreReply.MessageSent { run: ftll.protocol.RunId { value: "r" },item: ftll.protocol.TurnItemId { value: "i" } }))?
+        assert ftll.construct.delivered(db,"auto/created/brief/1",.Ok { reply },10)?
+        tick(db,"",11)?
         assert db.integer("SELECT count(*) FROM automation_fires WHERE state='done'",[])? == 2
     }
 }

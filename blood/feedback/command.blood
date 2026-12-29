@@ -95,6 +95,7 @@ pub fn mutate(db: ftll.store.Db, request: str, command: ftll.protocol.feedback.C
     let cmd = command.clone()
     if command is .Comment { seq, body, workaround } {
         let s = scrubber()?
+        defer { for i in 0..s.known.len() { s.known[i].zeroize() } }
         cmd = .Comment { seq, body: clean(s,body.trim()), workaround }
         if actor is .Some(r) {
             let user = r.clone()
@@ -105,6 +106,7 @@ pub fn mutate(db: ftll.store.Db, request: str, command: ftll.protocol.feedback.C
     }
     if command is .Triage { seq, triage } && triage.tags is .Some(tags) {
         let s = scrubber()?
+        defer { for i in 0..s.known.len() { s.known[i].zeroize() } }
         let clean_tags: Vec<str> = []
         for tag in tags { clean_tags.push(clean(s,tag)) }
         let t = triage.clone()

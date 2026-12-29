@@ -59,3 +59,42 @@ test "a report is private, scrubbed before all projections and replayed once" {
         }
     }
 }
+
+priv layer Reviewed: Cleanup {
+    fn eligible(_project: ftll.protocol.ProjectId) -> bool { false }
+    fn queue(_db: ftll.store.Db, _launch: ftll.protocol.swarm.Launch, _now: i64) fails { ftll.construct.Rejected } { fail refused("No workers") }
+    fn linked(worker: str, project: str) -> Option<ftll.protocol.ThreadPr> {
+        if worker != "worker" || project != "p" { return .None }
+        .Some(ftll.protocol.ThreadPr { number: 42, url: "https://github.com/example/repo/pull/42", head: "fix", state: .Merged, checks: .Passing, review: .Approved })
+    }
+}
+
+test "a merged worker PR closes only the matching Board review" {
+    provide { Reporter, Fixture, Reviewed, std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.scheduler.subject())?
+        subjects.register(ftll.chief.subject())?
+        subjects.register(ftll.swarm.subject())?
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let report = tool_at(db,"report",r#"{"action":"report","title":"broken menu","intent":"open menu","details":"no menu appears"}"#,1)?
+        assert report.error != .Some(true)
+        let _ = task(db,1,"p",true,2)?
+        db.batch("INSERT INTO swarm_batches(id,project,owner,title,by,spec,placement,max_parallel,attempts,retry_failed,lost_after,collect,state,created)
+            VALUES('b','p','project','test','cleanup','{}','{}',1,1,0,0,'none','done',1);
+            INSERT INTO chief_reservations(request,tokens,at) VALUES('cleanup/b',100000,2);
+            UPDATE issues SET route='active',batch='b',worker='worker',repo='github.com/example/repo';
+            UPDATE board_tasks SET status='in_review',pr='https://github.com/example/repo/pull/42',branch='different'")?
+        reconcile(db,3)?
+        reconcile(db,4)?
+        assert db.integer("SELECT count(*) FROM issues WHERE route='waiting' AND decision='blocked' AND fixed_pr IS NULL",[])? == 1
+        assert db.integer("SELECT released FROM chief_reservations",[])? == 1
+        db.batch("UPDATE board_tasks SET branch='fix'")?
+        reconcile(db,5)?
+        reconcile(db,6)?
+        assert db.integer("SELECT count(*) FROM issues WHERE route='fixed' AND status='closed'",[])? == 1
+        assert db.integer("SELECT count(*) FROM board_tasks WHERE status='done'",[])? == 1
+        assert db.integer("SELECT count(*) FROM chief_audit WHERE action='cleanup.close'",[])? == 1
+    }
+}

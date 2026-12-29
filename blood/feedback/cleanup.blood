@@ -3,27 +3,64 @@ namespace ftll.feedback
 pub service Cleanup {
     fn eligible(project: ftll.protocol.ProjectId) -> bool
     fn queue(db: ftll.store.Db, launch: ftll.protocol.swarm.Launch, now: i64) fails { ftll.construct.Rejected }
-    fn linked(worker: str) -> Option<ftll.protocol.ThreadPr>
+    fn linked(worker: str, project: str) -> Option<ftll.protocol.ThreadPr>
 }
 
 priv fn ready(db: ftll.store.Db) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     db.integer("SELECT EXISTS(SELECT 1 FROM chief WHERE id=1 AND project IS NOT NULL AND paused=0)",[])? == 1
 }
 
+priv fn matching(row: Vec<ftll.store.Value>) -> Option<ftll.protocol.ThreadPr> needs { Cleanup } fails { ftll.store.Error } {
+    let .Text(worker) = row[3] else { return .None }
+    let .Some(pr) = Cleanup.linked(worker,row[1].text()?) else { return .None }
+    if pr.head.is_empty() || pr.number == 0 || pr.url.len() > 1024 || pr.url.contains("@") || !pr.url.starts_with("https://") { return .None }
+    let repo = row[5].text()?
+    let url = std.text.lower(pr.url)
+    if url != "https://$repo/pull/${pr.number}" && url != "https://$repo/-/merge_requests/${pr.number}" { return .None }
+    let status = row[7].text()?
+    if status != "in_review" && status != "done" { return .None }
+    if !(row[8] is .Text(link) && link == pr.url) || !(row[9] is .Text(head) && head == pr.head) { return .None }
+    .Some(pr.clone())
+}
+
 priv fn reconcile(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Cleanup } fails { ftll.store.Error } {
-    for row in db.query("SELECT i.batch,w.thread FROM issues i JOIN swarm_items w ON w.batch=i.batch WHERE i.route='queued' AND i.worker IS NULL AND w.thread IS NOT NULL",[])? {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    for row in db.query("SELECT i.batch,w.thread FROM issues i JOIN swarm_items w ON w.batch=i.batch AND w.idx=0 WHERE i.route='queued' AND i.worker IS NULL AND w.thread IS NOT NULL",[])? {
         created(db,row[0].text()?,row[1].text()?,now)?
     }
-    for row in db.query("SELECT seq,worker,repo FROM issues WHERE route='active' AND worker IS NOT NULL AND fixed_pr IS NULL",[])? {
-        let worker = row[1].text()?
-        let .Some(pr) = Cleanup.linked(worker) else { continue }
-        if pr.state != .Merged || pr.number == 0 || pr.url.contains("@") || !pr.url.starts_with("https://") { continue }
-        let repo = row[2].text()?
-        let url = std.text.lower(pr.url)
-        if url != "https://$repo/pull/${pr.number}" && url != "https://$repo/-/merge_requests/${pr.number}" { continue }
-        let _ = db.execute("UPDATE issues SET route='fixed',fixed_pr=?,status='closed',updated=? WHERE seq=? AND worker=? AND repo=? AND route='active'",
-            [.Text(pr.url.clone()),.Integer(now),row[0].clone(),.Text(worker),.Text(repo)])?
+    db.batch("UPDATE chief_reservations SET released=1 WHERE released=0 AND request IN
+        (SELECT 'cleanup/'||b.id FROM swarm_batches b JOIN issues i ON i.batch=b.id WHERE b.state!='running')")?
+    for row in db.query("SELECT i.seq,i.owner,i.task_seq,i.worker,b.state,i.repo,i.route,t.status,t.pr,t.branch
+        FROM issues i JOIN swarm_batches b ON b.id=i.batch JOIN board_tasks t ON t.project=i.owner AND t.seq=i.task_seq
+        WHERE (i.route IN ('active','queued') OR (i.route='waiting' AND i.decision='blocked' AND i.worker IS NOT NULL))
+        AND i.status!='closed' AND i.fixed_pr IS NULL",[])? {
+        let waiting = row[6].text()? == "waiting"
+        let args: Vec<ftll.store.Value> = [row[0].clone(),.Integer(now)]
+        if matching(row)? is .Some(pr) {
+            if pr.state == .Merged {
+                let seq = row[0].integer()?
+                if row[7].text()? == "in_review" {
+                    let _ = db.execute("UPDATE board_tasks SET status='done',review_waiting=0,result=?,updated=? WHERE project=? AND seq=?",
+                        [.Text("Merged ${pr.url}"),.Integer(now),row[1].clone(),row[2].clone()])?
+                    let event = ftll.protocol.hub.board.Event.TaskMoved { project: ftll.protocol.ProjectId { value: row[1].text()? },seq: row[2].integer()?.to_u64(),from_: .InReview,to: .Done,by: .System }
+                    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?,NULL,0,?)",[.Integer(now),.Text(std.json.encode(event))])?
+                }
+                let _ = db.execute("UPDATE issues SET route='fixed',fixed_pr=?,status='closed',decision=NULL,updated=? WHERE seq=?",
+                    [.Text(pr.url.clone()),.Integer(now),.Integer(seq)])?
+                ftll.chief.audit(db,ftll.chief.Audit { request: "cleanup/land/$seq",action: "cleanup.close",target: .Some("#$seq"),outcome: "Merged ${pr.url}" },now)?
+                continue
+            }
+            if pr.state.is_open() {
+                if waiting { let _ = db.execute("UPDATE issues SET route='active',decision=NULL,updated=?2 WHERE seq=?1",args)? }
+                continue
+            }
+        }
+        if !waiting && row[4].text()? != "running" {
+            let _ = db.execute("UPDATE issues SET route='waiting',decision='blocked',generation=generation+1,updated=?2 WHERE seq=?1",args)?
+        }
     }
+    db.commit()?
 }
 
 pub fn may_start(db: ftll.store.Db, batch: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
@@ -38,7 +75,20 @@ pub fn created(db: ftll.store.Db, batch: str, worker: str, now: i64) needs { ftl
     }
 }
 
-priv fn plan(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Registry, Cleanup } fails { ftll.store.Error, ftll.construct.Rejected } {
+pub fn stop(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for id in db.strings("SELECT b.id FROM swarm_batches b JOIN issues i ON i.batch=b.id WHERE b.state='running'",[])? {
+        let _ = ftll.swarm.command(db,"","cleanup/stop/$id",.Cancel { batch: ftll.protocol.swarm.BatchId { value: id.clone() } },now)?
+    }
+}
+
+priv fn plan(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Registry, Cleanup, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for id in db.strings("SELECT b.id FROM swarm_batches b JOIN issues i ON i.batch=b.id
+        LEFT JOIN board_tasks t ON t.project=i.owner AND t.seq=i.task_seq LEFT JOIN cleanup_settings s ON s.repo=i.repo
+        LEFT JOIN hubs h ON h.project=i.owner JOIN swarm_items w ON w.batch=b.id AND w.idx=0
+        WHERE b.state='running' AND ((i.status='closed' AND i.fixed_pr IS NULL) OR t.status='cancelled'
+        OR (NOT w.briefed AND (i.route='manual' OR NOT coalesce(s.enabled,1) OR NOT coalesce(h.enabled,0))))",[])? {
+        let _ = ftll.swarm.command(db,"","cleanup/cancel/$id",.Cancel { batch: ftll.protocol.swarm.BatchId { value: id.clone() } },now)?
+    }
     reconcile(db,now)?
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
@@ -64,7 +114,7 @@ priv fn plan(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Registry, C
             continue
         }
         let usage = ftll.chief.tokens(db,now)?
-        if db.integer("SELECT count(*) FROM issues WHERE repo=? AND started>=?",[.Text(repo),.Integer(now-now%86400000)])? >= 2 || usage.spent+usage.held > ftll.chief.BUDGET-ftll.chief.RESERVE || db.integer("SELECT count(*) FROM chief_reservations WHERE released=0 AND at>=?",[.Integer(now-7200000)])? >= 6 {
+        if db.integer("SELECT count(*) FROM issues WHERE repo=? AND started>=?",[.Text(repo),.Integer(now-now%86400000)])? >= 2 || usage.spent+usage.held > ftll.chief.BUDGET-ftll.chief.RESERVE {
             let _ = db.execute("UPDATE issues SET route='waiting',generation=generation+1,decision='budget',budget_reason='Cleanup limit reached',updated=? WHERE seq=?",[.Integer(now),.Integer(n)])?
             continue
         }
@@ -84,7 +134,7 @@ priv fn plan(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Registry, C
     db.commit()?
 }
 
-priv fn process(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Registry, Vault, Cleanup, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn process(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Registry, Vault, Cleanup, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
     let db = ftll.store.connect(Registry.path(),false)?
     defer ftll.store.close(move db)
     db.busy_timeout(5000)?
@@ -99,7 +149,7 @@ priv fn process(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Reg
     }
 }
 
-pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Registry, Vault, Cleanup, std.sys.Clock } fails { ftll.construct.Rejected } {
+pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Registry, Vault, Cleanup, std.sys.Random, std.sys.Clock } fails { ftll.construct.Rejected } {
     process(work) catch {
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail refused("Issue storage failed")
         _ => ?
