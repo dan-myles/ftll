@@ -30,6 +30,7 @@ test "one request admits one run and a busy thread queues later messages" {
         let expired = commit_message(db,ftll.protocol.RequestId { value: "c" },retry,.FirstBefore { deadline: 3 },3,.None)?
         assert expired.contains("expired")
         let binding = Binding { thread: thread.clone(), session: "s1" }
+        assert outstanding(db,binding)?[0].unconfirmed
         assert outstanding(db,binding)?.len() == 1
         let stale: Option<ftll.backend.SessionId> = try stop_delivery(db,thread,retry.run.id)
         assert stale.is_none()
@@ -77,6 +78,7 @@ test "automatic reads stay hidden, stale approvals release updates and restart r
         let conflict: Option<PendingAnswer> = try prepare_answer(db,thread,id,.Decision(.Reject))
         assert conflict.is_none()
         let restored = outstanding(db,bindings(db)?[0])?
+        assert !restored[0].unconfirmed
         assert restored.len() == 1 && restored[0].run == run
         assert restored[0].message.value == send.message && restored[0].prompt.replay
         let event = report("s1",run,.Item { key: "response", status: .Running, body: .AssistantMessage { text: "", streaming: true }, parent: .None })
@@ -100,6 +102,7 @@ test "automatic reads stay hidden, stale approvals release updates and restart r
         let .Some(raw) = db.item(saved.id.value)? else { fail ftll.store.Error.Invalid }
         let item = std.json.decode<ftll.protocol.TurnItem>(raw)?
         assert item.body is .AssistantMessage { text: "first second", streaming: false }
+        assert outbox(db,thread,false)?.is_empty()
         assert db.pending_requests("t1")?.is_empty()
     }
 }

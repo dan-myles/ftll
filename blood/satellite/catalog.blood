@@ -1,0 +1,29 @@
+namespace ftll.satellite
+
+@derive(Copy)
+pub enum Catalog { Models, Commands, Limits }
+
+priv fn catalog(path: str, request: Catalog) -> ftll.protocol.Reply
+    needs { ftll.backend.Backend } fails { ftll.backend.BackendError } {
+    let capabilities = ftll.backend.Backend.capabilities()
+    match request {
+        .Models => {
+            let found = ftll.backend.Backend.models(path)?
+            .Core(.Models { models: move found.models, default_: move found.default_model })
+        }
+        .Commands => {
+            let commands: Vec<ftll.protocol.SlashCommand> = []
+            if capabilities.slash_commands {
+                for command in ftll.backend.Backend.commands(path)? {
+                    if command.name == "goal" && command.skill.is_none() && !capabilities.persistent_goals { continue }
+                    commands.push(command.clone())
+                }
+            }
+            .Core(.SlashCommands { commands: move commands })
+        }
+        .Limits => {
+            let limits: Option<ftll.protocol.UsageLimits> = if capabilities.usage_limits { ftll.backend.Backend.usage_limits(path)? } else { .None }
+            .Core(.UsageLimits { limits: move limits })
+        }
+    }
+}

@@ -7,6 +7,8 @@ pub enum Preparation {
     Build(Option<FileRoot>,ftll.protocol.BuildCommand)
     Doctor(ftll.protocol.MachineId,Option<str>)
     Diagnose(DiagnosisCommand,ftll.protocol.MachineId)
+    Catalog(str,Catalog)
+    Search(FileRoot,ftll.protocol.FilesCommand)
     Git(GitQuery)
     Add(str)
     Files(FileRoot,ftll.protocol.FilesCommand)
@@ -22,6 +24,7 @@ pub enum Prepared {
     Interrupted
     Build(ftll.protocol.BuildReply)
     Diagnosis(ftll.protocol.Reply)
+    Catalog(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
     Project(ftll.protocol.Project)
     Files(ftll.protocol.Reply)
@@ -55,6 +58,13 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
+        .Core(.ModelList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Models)
+        .Core(.SlashCommandList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Commands)
+        .Core(.UsageLimits { project }) => .Catalog(project_record(db,project)?.path.clone(),.Limits)
+        .Core(.FileSearch { project, query, limit }) => {
+            let scope = ftll.protocol.FilesScope.Project(project.clone())
+            .Search(file_root(db,scope)?,.Find { scope: move scope, query: query.clone(), limit })
+        }
         .Core(.GitPushPreview { thread }) => thread_git(db,thread,.Preview)?
         .Core(.GitDiff { thread, diff }) => thread_git(db,thread,.Diff(diff.clone()))?
         .Core(.GitRefs { thread, query, limit }) => thread_git(db,thread,.Refs(query.clone() ?? "",limit))?
@@ -149,6 +159,13 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
         .Build(root,command) => .Build(build_request(data,root,command)?)
         .Doctor(machine,binary) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary) }))
         .Diagnose(doctor,machine) => .Diagnosis(doctor.run(machine)?)
+        .Catalog(path,request) => .Catalog(catalog(path,request) catch { e => fail backend_error(e) })
+        .Search(root,command) => {
+            let .Workspace(.Found { matches, .. }) = files_command(mut leases,data,root,command)? else {
+                fail ftll.protocol.RpcError.internal("File search returned an unexpected reply")
+            }
+            .Files(.Core(.Files { files: matches.clone() }))
+        }
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
         .Question(pending,questions,files) => {
@@ -213,7 +230,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             call.authorize()?
             "{\"Ok\":${std.json.encode(reply)}}"
         }
-        .Diagnosis(reply) | .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
+        .Catalog(reply) | .Diagnosis(reply) | .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
         .Files(reply) => {
             if call.command is .Files(.Write { .. }) || call.command is .Files(.Open { .. }) {
                 return transact(db,call.request,{ => .Ok(reply.clone()) })?

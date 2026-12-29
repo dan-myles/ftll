@@ -34,7 +34,7 @@ typed data for transfer landing when needed.
 | src/queue.rs | threads.blood and queue.blood |
 | src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. The delivery gate stays held until the backend finishes a send. Missing independent run scheduling. |
 | src/orchestrator/slots.rs | admission.blood reads the next durable ticket. drain.blood rechecks the oldest ticket or completed queue head before admitting a run. The no-agent role leaves queues untouched. |
-| src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Send now rechecks queued text and attachments. Missing retries, returning linked items, pinned logins and slash commands. |
+| src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Send now rechecks queued text and attachments. catalog.blood and dispatch.blood list models, usage limits and slash commands and search project files on workers. Missing manual retries, returning linked items, pinned logins and slash command execution. |
 | src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. dispatch.blood attaches question files before dispatch. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
@@ -54,7 +54,7 @@ The following files still need implementation or registration.
 | --- | --- |
 | src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for the supervised and --no-opencode roles. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Loopback and construct connections share a writer with separate reply queues. Missing remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
-| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. Missing full reconciliation |
+| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. recovery.blood and ftll.opencode.pump retry an unacknowledged first text prompt only at an unchanged idle checkpoint after trust checks. Missing full reconciliation of attachments, login pins, stopped sends and steers. |
 | src/deferred.rs | Missing deferred backend startup and recovery after installation. |
 | src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
 | src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. supervision.blood arms both watchdogs, rebinds the private endpoints and renews the authenticated hold on adoption. |
