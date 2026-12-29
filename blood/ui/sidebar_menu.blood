@@ -19,6 +19,9 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
         side_choice(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
     }
     if only {
+        if row.status == .Interrupted || row.status == .Failed {
+            side_choice(mut v, t, if t.language == .Spanish { "Reanudar" } else { "Resume" }, .Resume(row.id.clone(), row.sidebar.finished))
+        }
         side_choice(mut v, t, "Rename…", .Show(.Rename), "F2")
         if row.sidebar.can.predates_forks {
             side_choice(mut v, t, "Copy link", .Copy(.Link))

@@ -1,0 +1,77 @@
+namespace ftll.ui
+
+priv struct EditTarget {
+    thread: ftll.protocol.ThreadId
+    item: ftll.protocol.TurnItemId
+    run: Option<ftll.protocol.RunId>
+    ordinal: u64
+}
+
+priv fn current_item(app: App, item: ftll.protocol.TurnItemId) -> bool {
+    let .Some(ordinal) = app.ordinals.lookup(item) else { return false }
+    ordinal >= (app.composer.session_from ?? 0)
+}
+
+priv fn can_fork_reply(app: App, item: ftll.protocol.TurnItemId) -> bool {
+    if app.side.opening.is_some() || !current_item(app, item) { return false }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
+    let can = app.side.list.rows[i].data.sidebar.can
+    can.fork && !can.predates_forks
+}
+
+priv fn fork_reply(mut app: App, item: ftll.protocol.TurnItemId) {
+    if !can_fork_reply(app, item) { return }
+    let .Some(i) = app.items.lookup(item) else { return }
+    let row = app.transcript.messages[i]
+    if row.source_item != .Some(item.clone()) || row.reply.is_none() || row.reply == app.run { return }
+    let cmd = ftll.protocol.CoreCommand.ThreadFork { thread: app.thread.clone(), item: .Some(item.clone()) }
+    let serial = area_request(mut app, .Side, .Core(move cmd))
+    app.side.opening = .Some(serial)
+}
+
+priv fn edit_choices(app: App, mut v: ui.View<Msg>, i: u64) {
+    let row = app.transcript.messages[i]
+    let .Some(item) = row.source_item else { return }
+    if app.run.is_some() || !current_item(app, item) || app.construct.active { return }
+    for failed in app.composer.undelivered { if failed.item == item { return } }
+    let t = app.theme
+    let quiet = ftll.design.Button { tone: .Quiet }
+    v.row("edit-actions", ui.Box { h: .Fill, justify: .End, align: .Center }) { mut v =>
+        ftll.design.button(mut v, t, "edit", "Edit from here", .Side(.EditReply(item.clone(), false)), quiet)
+        if row.turn.is_some() {
+            ftll.design.button(mut v, t, "files", "Edit with files", .Side(.EditReply(item.clone(), true)), quiet)
+        }
+    }
+}
+
+priv fn edit_ready(app: App, target: EditTarget) -> bool {
+    if app.thread != target.thread || app.run.is_some() || app.pending_submit.is_some() || app.creating.is_some() ||
+        app.editing.is_some() || !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() ||
+        has_conversation(app) || has_excerpts(app) || git_review_count(app) != 0 || !current_item(app, target.item) { return false }
+    let .Some(row) = app.items.lookup(target.item) else { return false }
+    app.ordinals.lookup(target.item) == .Some(target.ordinal) && app.transcript.messages[row].turn == target.run &&
+        app.transcript.messages[row].source_item == .Some(target.item.clone()) && !app.transcript.messages[row].author
+}
+
+priv fn edit_reply(mut app: App, item: ftll.protocol.TurnItemId, files: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = app.items.lookup(item) else { return }
+    let .Some(ordinal) = app.ordinals.lookup(item) else { return }
+    let target = EditTarget { thread: app.thread.clone(), item: item.clone(), run: app.transcript.messages[i].turn.clone(), ordinal }
+    if !edit_ready(app, target) { app.problem = "Finish the current turn and put aside your draft before editing."; return }
+    if files {
+        let .Some(run) = target.run else { return }
+        let path = "restore-edit/${run.value}"
+        app.files.edit_target = .Some(move target)
+        cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path }))
+    } else { rewind_reply(mut app, target) }
+}
+
+priv fn rewind_reply(mut app: App, target: EditTarget) {
+    let .Some(i) = app.items.lookup(target.item) else { return }
+    let text = for block in app.transcript.messages[i].blocks { if block.kind == .User { break block.text.clone() } } else { "" }
+    let cmd = ftll.protocol.CoreCommand.ThreadRewind { thread: target.thread.clone(), item: target.item.clone() }
+    let _ = area_request(mut app, .Side, .Core(move cmd))
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+    app.draft = move text
+}

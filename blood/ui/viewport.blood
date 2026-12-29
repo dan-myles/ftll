@@ -148,10 +148,17 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             return
         }
         if line.kind == .Footer {
+            if !app.transcript.messages[i].author {
+                edit_choices(app, mut v, i)
+                return
+            }
             v.row("actions", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, "Copy reply", .Voice(.Copy(i)))
                 icon_button(mut v, theme, "speak", ftll.design.GLYPH_VOLUME_2, "Read aloud", .Voice(.Read(i)))
                 if app.transcript.messages[i].reply is .Some(run) {
+                    if app.transcript.messages[i].source_item is .Some(item) && can_fork_reply(app, item) {
+                        icon_button(mut v, theme, "fork", ftll.design.GLYPH_GIT_FORK, "Fork from here", .Side(.ForkReply(item.clone())))
+                    }
                     restore_choice(mut v, theme, run)
                     if app.construct.details is .Some(thread) && thread.id == app.thread {
                         reply_facts(mut v, app.theme, app.construct.totals, run)
@@ -184,6 +191,12 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             return
         }
         for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
+        if app.transcript.messages[i].stopped && i + 1 == app.transcript.messages.len() && stopped_after(app) is .Some(after) {
+            v.row("resume", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+                ftll.design.button(mut v, theme, "continue", if theme.language == .Spanish { "Reanudar" } else { "Resume" },
+                    .Side(.Resume(app.thread.clone(), after)))
+            }
+        }
         if line.call is .Some(info) { call_icons(mut v, theme, line, info) }
         if line.review is .Some(run) {
             v.row("changes", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -208,6 +221,10 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         }
     }
     v.describe_label(line.text[w.stops[w.starts[first]]..w.stops[w.starts[stop]]])
+    if app.transcript.messages[i].origin is .Some(origin) {
+        v.on_click(.Construct(.Origin(origin.clone())))
+        v.describe_click_label(line.text)
+    }
     if k == 0 && app.transcript.messages[i].wake && line.kind == .Disclosure {
         let verb = if line.expanded { "Collapse" } else { "Expand" }
         v.on_click(.Hub(.RevealWake(i, app.transcript.revision)))

@@ -12,6 +12,7 @@ pub struct FilesArea {
     output: ScriptOutput = ScriptOutput {}
     script_anchor: Option<ScriptAnchor> = .None
     scripts: ScriptPanel = ScriptPanel {}
+    edit_target: Option<EditTarget> = .None
     lookup: ThreadLookup = ThreadLookup {}
     image_width: u32 = 0
     image_height: u32 = 0
@@ -164,14 +165,22 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 if app.files.feedback.request.is_none() { feedback_list(mut app, 0) }
                 return
             }
-            let review = route.place == .Sheet && route.path.starts_with("restore/") && route.path.len() > 8
+            let edit = route.path.starts_with("restore-edit/") && route.path.len() > 13
+            let review = route.place == .Sheet && (edit || (route.path.starts_with("restore/") && route.path.len() > 8))
             if review || route.path == "script-menu" || route.path == "scripts" || route.path == "clone" {
                 let rev = app.files.scripts.revision + 1
                 let run: Option<ftll.protocol.RunId> = if app.files.thread == app.thread.value { app.files.scripts.run.clone() } else { .None }
                 let kept = if app.files.scripts.thread == app.thread.value { app.files.scripts.kept.clone() } else { "" }
                 app.files.scripts = ScriptPanel { thread: app.thread.value.clone(), revision: rev, cloning: route.path == "clone", run, kept }
                 if review {
-                    app.files.scripts.review = .Some(ftll.protocol.RunId { value: route.path[8..].clone() })
+                    let start: u64 = if edit { 13 } else { 8 }
+                    let run = ftll.protocol.RunId { value: route.path[start..].clone() }
+                    if edit {
+                        let .Some(target) = std.mem.replace(mut app.files.edit_target, .None) else { return }
+                        if target.thread != app.thread || target.run != .Some(run.clone()) { return }
+                        app.files.scripts.rewind = .Some(move target)
+                    }
+                    app.files.scripts.review = .Some(run)
                     script_action(mut app, rev, .Review, mut cmds)
                 } else { script_action(mut app, rev, .Refresh, mut cmds) }
                 return

@@ -7,6 +7,7 @@ priv struct ScriptPanel {
     scripts: Option<ftll.protocol.Scripts> = .None
     run: Option<ftll.protocol.RunId> = .None
     review: Option<ftll.protocol.RunId> = .None
+    rewind: Option<EditTarget> = .None
     restored: bool = false
     plan: Option<ftll.protocol.RestorePlan> = .None
     excluded: Vec<str> = []
@@ -141,6 +142,10 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             return
         }
         .Restore => {
+            if app.files.scripts.rewind is .Some(target) && !edit_ready(app, target) {
+                app.files.scripts.note = "Thread or draft changed. Review the message again."
+                return
+            }
             let .Some(plan) = app.files.scripts.plan else { return }
             let paths: Vec<str> = []
             for file in plan.files { if !app.files.scripts.excluded.contains(file.path) { paths.push(file.path.clone()) } }
@@ -193,6 +198,10 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
             app.files.scripts.restored = true
             app.files.scripts.kept = restored.kept.clone()
             app.files.scripts.note = "Restored ${restored.files} files"
+            if std.mem.replace(mut app.files.scripts.rewind, .None) is .Some(target) {
+                if edit_ready(app, target) { rewind_reply(mut app, target) }
+                else { app.files.scripts.note.push(". Thread or draft changed. Conversation kept.") }
+            }
         }
         .Core(.Accepted) => {
             if app.files.scripts.cloning { let machine = app.files.scripts.machine.clone(); script_request(mut app, .CloneList { machine }) }
@@ -253,7 +262,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                     v.on_click(.Files(.Script(rev, .Toggle(file.path.clone()))))
                 }
                 if plan.more > 0 { ftll.design.label(mut v, t, "more", "${plan.more} more files excluded", ftll.design.TEXT_UI, t.ink2) }
-                ftll.design.button(mut v, t, "apply", "Restore selected files", .Files(.Script(rev, .Restore)), ftll.design.Button { tone: .Destructive })
+                ftll.design.button(mut v, t, "apply", if state.rewind.is_some() { "Restore selected files and rewind" } else { "Restore selected files" }, .Files(.Script(rev, .Restore)), ftll.design.Button { tone: .Destructive })
             } else if state.scripts is .Some(data) {
                 if data.error is .Some(error) { ftll.design.paragraph(mut v, t, "error", error, t.failure) }
                 if !data.trusted {

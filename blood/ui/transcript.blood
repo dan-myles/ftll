@@ -35,6 +35,9 @@ pub struct Line {
 }
 
 pub struct Message {
+    origin: Option<ftll.protocol.ForkOrigin> = .None
+    stopped: bool = false
+    source_item: Option<ftll.protocol.TurnItemId> = .None
     plan: Vec<ftll.design.Status> = []
     wake: bool = false
     background: bool = false

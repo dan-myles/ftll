@@ -58,3 +58,5 @@ transfer progress and undo have been exercised with synthetic responses.
 No external repository was cloned or published during these checks.
 
 New project previews the destination and explains Git setup. All projects shows the recorded archive date on restore entries. The palette also reaches the This Mac command installer.
+
+Resume is available in the failed or interrupted thread menu and at the last stopped turn. Both send the finished-turn count. Reply footers offer a fork inside the current session. The first transcript line links back to the source of a fork. User messages offer conversation rewind or file review followed by rewind. The editor preserves existing drafts. A temporary request probe verified stale boundaries, restore failure, restore success, the Undo reference and the resulting rewind command. It did not run OpenCode.

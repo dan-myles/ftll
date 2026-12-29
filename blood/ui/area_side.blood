@@ -154,6 +154,9 @@ pub enum SideMsg {
     ProjectPin(u64)
     ProjectArchive(u64)
     Fork(bool)
+    Resume(ftll.protocol.ThreadId, u64)
+    ForkReply(ftll.protocol.TurnItemId)
+    EditReply(ftll.protocol.TurnItemId, bool)
     Move(u64)
 }
 
