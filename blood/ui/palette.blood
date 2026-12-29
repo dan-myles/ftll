@@ -7,6 +7,7 @@ pub enum Command {
     Model
     Effort
     Queue
+    SendAndMove(bool)
     Steer
     CopyPrompt
     Find
@@ -49,6 +50,8 @@ priv fn commands(app: App) -> Vec<CommandEntry> {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
         entries.push(CommandEntry { id: "composer.pickModel", title: "Choose a model", command: .Model, chord: 'm', shift: true, shortcut: "⇧⌘M" })
         entries.push(CommandEntry { id: "composer.pickEffort", title: "Choose an effort", command: .Effort, chord: 'e', shift: true, shortcut: "⇧⌘E" })
+        entries.push(CommandEntry { id: "composer.sendBackground", title: "Send and start a new thread", command: .SendAndMove(true) })
+        entries.push(CommandEntry { id: "composer.sendAndNextThread", title: "Send and go to the next thread", command: .SendAndMove(false) })
         entries.push(CommandEntry { id: "composer.copyPromptLink", title: "Copy prompt link", command: .CopyPrompt })
         entries.push(CommandEntry { id: "thread.find", title: "Find in thread", command: .Find, chord: 'f', shortcut: "⌘F" })
     }
@@ -94,6 +97,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
         .New => .Reset
         .Model => .Picker(.Model)
         .Effort => .Picker(.Effort)
+        .SendAndMove(fresh) => .SendAndMove(fresh)
         .Queue => .Submit
         .Steer => .Steer
         .CopyPrompt => .CopyPrompt

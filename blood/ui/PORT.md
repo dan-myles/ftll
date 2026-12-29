@@ -20,11 +20,11 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
 | composer/pickers.rs | pickers.blood, chrome.blood | Partial |
 | composer/popovers.rs | pickers.blood | Partial |
-| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model defaults and suggestions missing. |
+| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model for new threads. Variant and suggestions missing. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs |  | Missing |
 | composer/scenes.rs | scenes.blood | Partial |
-| composer/send_options.rs |  | Missing |
+| composer/send_options.rs | send_options.blood, ack.blood | Partial. Send and move after acceptance. Multi-model comparison missing. |
 | composer/suggestion.rs |  | Missing |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | copy.rs |  | Missing |

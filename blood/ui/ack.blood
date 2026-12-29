@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct Submission {
+    after: Option<AfterSend> = .None
+    revision: u64 = 0
     delivery: ftll.protocol.Delivery = .Queue
     conversation: Option<u64> = .None
     serial: u64
@@ -11,6 +13,7 @@ pub struct Submission {
 }
 
 pub struct Creation {
+    after_send: Option<u64> = .None
     serial: u64
     prompt: str
     project: ftll.protocol.ProjectId
@@ -19,6 +22,7 @@ pub struct Creation {
 priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     let .Some(pending) = std.mem.replace(mut app.creating, .None) else { return false }
     if pending.project != thread.project { app.problem = "Unexpected project in thread reply"; return false }
+    if pending.after_send is .Some(revision) && (app.prompts.revision != revision || !can_move_after_send(app)) { return false }
     switch_thread(mut app, thread.id.clone())
     leave_areas(mut app)
     app.watch = .None
@@ -30,11 +34,11 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     true
 }
 
-priv fn create_thread(mut app: App, prompt: str) needs { Client } {
+priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs { Client } {
     if app.creating.is_some() { return }
     if app.project_id.value.is_empty() { app.problem = "Select a project first"; return }
     app.serial += 1
-    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone() }
+    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone(), model: app.prompts.model.clone() }
     let context = RequestContext {
         thread: app.thread.clone(), window: app.transcript.host,
         running: false, serial: app.serial, ordinal: 0
@@ -42,7 +46,7 @@ priv fn create_thread(mut app: App, prompt: str) needs { Client } {
     let events = Client.dispatch(command, context) catch {
         Unavailable { reason } => { app.problem = move reason; return }
     }
-    app.creating = .Some(Creation { serial: app.serial, prompt: prompt.clone(), project: app.project_id.clone() })
+    app.creating = .Some(Creation { after_send: if after_send { .Some(app.prompts.revision) } else { .None }, serial: app.serial, prompt: prompt.clone(), project: app.project_id.clone() })
     for event in events {
         if event is .Core(.ThreadCreated { thread }) { let _ = created(mut app, thread) }
         apply(mut app, event)
@@ -80,7 +84,8 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         if sent.editing.is_none() && app.conversations.get_view(app.thread) is .Some(local) && sent.conversation == .Some(local.revision) {
             let _ = app.conversations.remove(app.thread)
         }
-        let unchanged = app.draft == sent.draft && app.attachments == sent.files && app.quote == sent.quote && app.editing == sent.editing
+        let after = sent.after.clone()
+        let unchanged = app.prompts.revision == sent.revision && app.draft == sent.draft && app.attachments == sent.files && app.quote == sent.quote && app.editing == sent.editing
         app.pending_submit = .None
         if unchanged {
             if app.editing.is_some() { cancel_edit(mut app) }
@@ -89,6 +94,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
                 app.quote = ""
                 app.attachments.clear()
                 app.transcript.follow = true
+                if move after is .Some(target) { move_after_send(mut app, move target) }
             }
         }
     }

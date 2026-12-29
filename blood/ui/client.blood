@@ -88,6 +88,7 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
         let conversation: Option<u64> = .None
         if app.conversations.get_view(app.thread) is .Some(local) { conversation = .Some(local.revision) }
         app.pending_submit = .Some(Submission {
+            revision: app.prompts.revision,
             delivery: match command { .MessageSend { delivery, .. } => delivery, _ => .Queue },
             conversation,
             serial: app.serial, draft: app.draft.clone(), quote: app.quote.clone(),

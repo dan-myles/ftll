@@ -62,7 +62,7 @@ priv fn has_conversation(app: App) -> bool {
     app.editing.is_none() && app.conversations.contains(app.thread)
 }
 
-priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, ui.WindowHost } {
+priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Option<AfterSend> = .None) needs { Client, ui.WindowHost } {
     if app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
     let thread = app.thread.clone()
     let text = ""
@@ -90,13 +90,21 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, u
         files.push(.Inline { name: "conversation.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(local.text) } })
     }
     let command: ftll.protocol.CoreCommand = .MessageSend { thread, text: move text, attachments: move files, delivery }
-    if !request(mut app, move command) || app.pending_submit.is_some() { return }
+    if !request(mut app, move command) { return }
+    if app.pending_submit.is_some() {
+        if std.mem.replace(mut app.pending_submit, .None) is .Some(sent) {
+            sent.after = move after
+            app.pending_submit = .Some(move sent)
+        }
+        return
+    }
     app.draft = ""
     app.quote = ""
     let _ = app.conversations.remove(app.thread)
     app.attachments.clear()
     app.transcript.follow = true
     refresh(mut app)
+    if move after is .Some(target) { move_after_send(mut app, move target) }
 }
 
 priv fn quote_selection(mut app: App) {

@@ -3,6 +3,7 @@ namespace ftll.ui
 pub struct PromptPrefs {
     mod_enter: bool = false
     steer: bool = false
+    model: Option<str> = .None
     stash: Vec<str> = []
     valid: bool = true
     pending: Option<StashChange> = .None
@@ -21,6 +22,8 @@ pub fn load_prompt_prefs(mut app: App, root: std.json.Value) {
     let prefs = root.get("composer") ?? .Null
     let send = prefs.get("send_key") ?? .Null
     let follow = prefs.get("follow_up") ?? .Null
+    let model = prefs.get("default_model") ?? .Null
+    app.prompts.model = model.as_str()
     app.prompts.mod_enter = send.as_str() == .Some("mod_enter")
     app.prompts.steer = follow.as_str() == .Some("steer")
     app.prompts.valid = prefs.is_object() || prefs is .Null
@@ -126,6 +129,7 @@ priv fn recall_prompt(mut app: App, older: bool) {
 }
 
 priv fn send_action(app: App, alternate: bool) -> Msg {
+    if alternate && app.run.is_none() && app.editing.is_none() { return .SendAndMove(false) }
     if app.run.is_some() && app.prompts.steer != alternate { .Steer } else { .Submit }
 }
 

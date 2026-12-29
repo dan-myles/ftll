@@ -1,0 +1,49 @@
+namespace ftll.ui
+
+pub enum AfterSend {
+    New(ftll.protocol.ProjectId)
+    Next(ftll.protocol.ThreadId)
+}
+
+// Decide before dispatch. A successful send can reorder the sidebar before
+// the acknowledgement returns.
+priv fn send_destination(app: App, fresh: bool) -> AfterSend {
+    if !fresh && !app.transcript.messages.is_empty() {
+        let found = false
+        for index in app.side.list.display {
+            let group = app.side.list.groups[index]
+            if !side_visible(group, app.side.list) || side_closed(group, app.side.list) { continue }
+            for entry in group.rows {
+                let row = app.side.list.rows[entry.slot]
+                if row.deleted { continue }
+                if row.data.id == app.thread { found = true }
+                else if found { return .Next(row.data.id.clone()) }
+            }
+        }
+    }
+    .New(app.project_id.clone())
+}
+
+priv fn can_move_after_send(app: App) -> bool {
+    app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && app.editing.is_none() &&
+        !has_conversation(app) && app.nav.page.is_none() && app.nav.sheet.is_none() && app.watch.is_none() &&
+        !app.preferences.open && app.creating.is_none() && app.pending_submit.is_none()
+}
+
+priv fn move_after_send(mut app: App, move target: AfterSend) needs { Client } {
+    if !can_move_after_send(app) { return }
+    match move target {
+        .New(project) => if project == app.project_id { create_thread(mut app, "", true) }
+        .Next(thread) => if app.side.list.index.contains(thread) { app.watch = .Some(move thread) }
+    }
+}
+
+priv fn send_and_move(mut app: App, fresh: bool) needs { Client, ui.WindowHost } {
+    if app.pending_submit.is_some() || app.creating.is_some() { return }
+    if app.run.is_some() || app.editing.is_some() {
+        app.problem = "Wait for the current turn or finish editing first."
+        return
+    }
+    let target = send_destination(app, fresh)
+    submit(mut app, .Queue, .Some(move target))
+}
