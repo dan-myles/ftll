@@ -1,0 +1,153 @@
+namespace ftll.canvas
+
+// The host owns subscription handles. A binding only reads data received
+// on these fixed feeds and never creates its own request.
+pub fn subscriptions() -> Vec<ftll.protocol.PlainRequest> {
+    [.SubscribeHub,.SubscribeFleet,.SubscribeQueue,.SubscribeCanvas {
+        conversation: ftll.protocol.captain.CaptainId { value: "chief" },
+    }]
+}
+
+pub struct Session {
+    pub state: State = State { doc: ftll.protocol.canvas.Document { revision: 0 },beside_chat: true },
+    pub chat: Conversation = Conversation {},
+    pub thread: Option<ftll.protocol.ThreadId> = .None,
+    priv assistant: Option<ftll.protocol.TurnItemId> = .None,
+}
+
+priv fn Live.forget(mut live: Live,prefix: str) {
+    for key in live.numbers.keys() { if key.starts_with(prefix) { let _ = live.numbers.remove(key) } }
+    for key in live.words.keys() { if key.starts_with(prefix) { let _ = live.words.remove(key) } }
+    for key in live.series.keys() { if key.starts_with(prefix) { let _ = live.series.remove(key) } }
+}
+
+priv fn Live.fleet(mut live: Live,f: ftll.protocol.machine.Fleet) {
+    live.forget("machine:")
+    let online: f32 = 0.0
+    let running: f32 = 0.0
+    for entry in f.machines {
+        if entry.machine.status is .Online { online += 1.0 }
+        if entry.machine.load is .Some(load) { running += load.running_runs.to_f32() }
+    }
+    live.numbers.insert("fleet:all.online",online)
+    live.numbers.insert("fleet:all.offline",f.machines.len().to_f32()-online)
+    live.numbers.insert("fleet:all.running",running)
+    for pass in 0..2 {
+        for entry in f.machines {
+            let m = entry.machine
+            let id = if pass == 0 { m.name.clone() } else { m.id.value.clone() }
+            live.words.insert("machine:$id.name",m.name.clone())
+            live.numbers.insert("machine:$id.online",if m.status is .Online { 1.0 } else { 0.0 })
+            let history: Vec<f32> = []
+            for point in entry.history { history.push(point.to_f32()) }
+            if m.load is .Some(load) {
+                live.numbers.insert("machine:$id.load",load.running_runs.to_f32())
+                live.numbers.insert("machine:$id.threads",load.running_threads.to_f32())
+                if !history.is_empty() { history.push(load.running_runs.to_f32()) }
+            } else { live.words.insert("machine:$id.load","Not reported") }
+            if !history.is_empty() { live.series.insert("machine:$id.load",history) }
+        }
+    }
+}
+
+priv fn Session.transcript(mut session: Session,item: ftll.protocol.TurnItem) {
+    if session.thread != .Some(item.thread.clone()) || item.parent.is_some() { return }
+    match item.body {
+        .UserMessage { text,.. } => {
+            session.chat.question = text.clone()
+            session.chat.reply = ""
+            session.assistant = .None
+        },
+        .AssistantMessage { text,.. } => {
+            session.chat.reply = text.clone()
+            session.assistant = .Some(item.id.clone())
+        },
+        _ => (),
+    }
+}
+
+// Returns the new thread subscription when the Hub changes the chief.
+pub fn Session.ingest(mut session: Session,item: ftll.protocol.StreamItem,now_ms: u64,size: ui.Size) -> Option<ftll.protocol.PlainRequest> fails { Refused } {
+    match item {
+        .Canvas(down) => { let _ = session.state.receive(down,now_ms,size)? },
+        .Plain(.Fleet { value }) => session.state.live.fleet(value),
+        .Plain(.Queue { value }) => {
+            session.state.queue = value.entries.clone()
+            session.state.live.forget("queue:")
+            session.state.live.numbers.insert("queue:all.waiting",value.entries.len().to_f32())
+            for entry in value.entries {
+                session.state.live.words.insert("queue:${entry.key}.title",entry.title.clone())
+                session.state.live.numbers.insert("queue:${entry.key}.waiting",1.0)
+            }
+            session.state.observe(now_ms)
+        },
+        .Plain(.Shell { value }) => {
+            session.state.live.forget("thread:")
+            for thread in value.threads {
+                let key = "thread:${thread.id.value}"
+                session.state.live.words.insert("$key.title",thread.title.clone())
+                session.state.live.numbers.insert("$key.running",if thread.status is .Running { 1.0 } else { 0.0 })
+                let waiting = thread.status is .NeedsApproval || thread.status is .NeedsInput
+                session.state.live.numbers.insert("$key.waiting",if waiting { 1.0 } else { 0.0 })
+            }
+        },
+        .Plain(.Hub { value }) => {
+            let next: Option<ftll.protocol.ThreadId> = .None
+            if value.chief is .Some(chief) {
+                session.chat.paused = chief.state is .Paused
+                next = chief.thread.clone()
+            }
+            if next != session.thread {
+                session.thread = next.clone()
+                session.assistant = .None
+                session.chat.question = ""
+                session.chat.reply = ""
+                session.state.working = .None
+                if next is .Some(thread) { return .Some(.SubscribeThread { thread: thread.clone() }) }
+            }
+        },
+        .Plain(.Thread { value }) if session.thread == .Some(value.thread.id.clone()) => {
+            session.chat.question = ""
+            session.chat.reply = ""
+            session.assistant = .None
+            for turn in value.items { session.transcript(turn) }
+            session.state.working = if value.thread.status is .Running { .Some(value.thread.activity.clone() ?? "Working") } else { Option<str>.None }
+        },
+        .Event(record) => match record.event {
+            .Core(.ItemUpserted { item: turn }) => session.transcript(turn),
+            .Core(.ItemTextAppended { thread,item: id,text }) if session.thread == .Some(thread.clone()) && session.assistant == .Some(id.clone()) => session.chat.reply.push(text),
+            .Core(.RunStarted { run }) if session.thread == .Some(run.thread.clone()) => session.state.working = .Some("Working"),
+            .Core(.RunFinished { thread,.. }) if session.thread == .Some(thread.clone()) => session.state.working = .None,
+            _ => (),
+        },
+        _ => (),
+    }
+    .None
+}
+
+pub enum Dispatch { Command(ftll.protocol.Command), Local(Control), Open(ftll.protocol.canvas.Source,str) }
+
+pub fn Session.update(mut session: Session,action: Control,now_ms: u64) -> Option<Dispatch> {
+    match action {
+        .Edit(text) => { session.chat.draft = text.clone()
+            .None },
+        .Send => {
+            let .Some(thread) = session.thread else { return .None }
+            if session.chat.draft.trim().is_empty() { return .None }
+            .Some(.Command(.Core(.MessageSend { thread: thread.clone(),text: session.chat.draft.clone() })))
+        },
+        .Pause => .Some(.Command(.Chief(if session.chat.paused { .Resume } else { .Pause {} }))),
+        .Canvas(event) => {
+            let .Some(effect) = session.state.handle(event,now_ms) else { return .None }
+            match effect.kind() {
+                .Say { node,revision } => .Some(.Command(.Canvas(.Act {
+                    conversation: ftll.protocol.captain.CaptainId { value: "chief" },node: node.clone(),revision,
+                }))),
+                .Answer { entry,option } => .Some(.Command(.Queue(.Answer { entry: entry.clone(),answer: .Text { text: option.clone() } }))),
+                .Review { entry } => .Some(.Local(.Review(entry.clone()))),
+                .Open { source,id } => .Some(.Open(source,id.clone())),
+            }
+        },
+        _ => .Some(.Local(action.clone())),
+    }
+}

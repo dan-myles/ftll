@@ -64,7 +64,7 @@ pub struct Geometry {
 pub fn Geometry.along(g: Geometry, t: f32) -> ui.canvas.Pt {
     if g.rim {
         let angle = mix(g.from_deg,g.to_deg,t)*std.f32.PI/180.0
-        let r = g.rect.w.min(g.rect.h)*0.5
+        let r = g.rect.w.min(g.rect.h)*0.39
         return point(g.rect.x+g.rect.w*0.5+r*angle.cos(),g.rect.y+g.rect.h*0.5+r*angle.sin())
     }
     if !g.curved { return point(mix(g.start.x,g.end.x,t),mix(g.start.y,g.end.y,t)) }
@@ -133,30 +133,27 @@ priv fn placed(doc: ftll.protocol.canvas.Document,n: ftll.protocol.canvas.Node, 
 
 pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<str,Geometry> {
     let known: Map<str,Geometry> = Map.new()
-    let inset = ftll.design.SPACE_X12
-    let gap = ftll.design.SPACE_X6
-    let column = ftll.design.SPACE_X5
-    let flow = work.y+inset
-    let edge = work.x+inset
-    let side = false
+    let inset = if work.w < 500.0 { ftll.design.SPACE_X5 } else { ftll.design.SPACE_X12 }
+    let compact = false
+    let compare = false
+    let tall = false
     for n in doc.nodes {
-        if n.id.parent().is_some() || !n.props.contains("at") { continue }
-        let large = match n.kind { "timeline" | "dial" | "graph" | "slabs" | "rect" => true, _ => false }
-        if !large || num(n,"h",live,work.h,work.h) < work.h*0.45 { continue }
-        let x = resolve(doc,n,"at",work,known,live,point(work.x,work.y)).x-work.x
-        let end = x+num(n,"w",live,work.w,work.w)
-        if end < work.w*0.62 || x >= work.w*0.48 {
-            side = true
-            if end < work.w*0.62 { edge = work.x+end.max(work.w*0.49)+gap }
-            flow = work.y+work.h*0.2
-            break
-        }
+        if n.kind == "compare" && !n.props.contains("at") && num(n,"w",live,work.w,work.w) < 320.0 { compare = true }
+        if n.id.parent().is_none() && num(n,"h",live,0.0,work.h) > work.h*0.42 { tall = true }
     }
+    compact = compare && tall
+    let gap = ftll.design.SPACE_X6
+    let column = if work.w < 500.0 { 8.0 } else { ftll.design.SPACE_X5 }
+    let flow = work.y+inset
+    let taken: Vec<Box> = []
+    let previous: Option<Box> = .None
     let row = work.x+inset
+    let edge = work.x+inset
     for n in doc.nodes {
         let .Some(b) = block(n.kind) else { continue }
         let parent_id = n.id.parent()
         let parent = work
+        if compact && n.props.contains("at") { parent.h *= 0.46 }
         if parent_id is .Some(id) {
             if known.lookup(id.as_str()) is .Some(g) { parent = g.rect }
         }
@@ -168,10 +165,25 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
             h = ftll.design.SIZE_CHIP
         }
         if w == 0.0 { w = if ground { parent.w } else { parent.w.min(260.0) } }
-        if h == 0.0 {
-            h = if ground { parent.h } else { match n.kind {
-                "compare" | "option" => 192.0, "whatif" => 126.0, "text" | "tag" => gap, _ => 56.0,
-            } }
+        if n.kind == "compare" && parent_id.is_none() {
+            w = w.max((work.w-inset*2.0).min(340.0)).min((work.w-inset-10.0).max(1.0))
+        }
+        if h == 0.0 { h = if ground { parent.h } else { estimate(n,w) } }
+        if n.kind == "compare" && !n.props.contains("h") {
+            let count: f32 = 0.0
+            for child in doc.nodes { if child.id.parent() == .Some(n.id.clone()) { count += 1.0 } }
+            let cw = ((w+column)/count.max(1.0)-column).max(1.0)
+            for child in doc.nodes {
+                if child.id.parent() != .Some(n.id.clone()) { continue }
+                let chars = words(child,1,live).char_count().to_f32()
+                let lines = (chars*7.6/(cw-32.0).max(60.0)).ceil().max(1.0)
+                for key in deltas() {
+                    if child.props.lookup(key) is .Some(v) {
+                        lines += (show_value(v,live).char_count().to_f32()*7.0/(cw-80.0).max(60.0)).ceil().max(1.0)
+                    }
+                }
+                h = h.max(132.0+24.0*lines)
+            }
         }
         let at = resolve(doc,n,"at",parent,known,live,point(parent.x,parent.y))
         let mut_pin = token(n,"pin")
@@ -197,8 +209,15 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
                 }
             } else if !ground {
                 rect.x = edge
-                rect.y = flow.min((work.y+work.h-inset-h).max(work.y))
-                if side { rect.w = rect.w.min((work.x+work.w-edge-inset).max(1.0)) }
+                rect.y = flow
+                if n.kind == "option" {
+                    if previous is .Some(prev) {
+                        if prev.x+prev.w+column+w <= work.x+work.w {
+                            rect.x = prev.x+prev.w+column
+                            rect.y = prev.y
+                        }
+                    }
+                }
                 if n.kind == "open" || n.kind == "say" || n.kind == "decide" {
                     rect.x = row
                     rect.y = work.y+work.h-inset-36.0
@@ -206,10 +225,38 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
                 }
             }
         }
-        if (!side || !n.props.contains("at")) && parent_id.is_none() && !ground && n.kind != "open" && n.kind != "say" && n.kind != "decide" {
+        if parent_id.is_none() && !ground && n.kind != "open" && n.kind != "say" && n.kind != "decide" {
+            if n.kind == "compare" || n.kind == "whatif" || n.kind == "deadline" || n.kind == "calm" {
+                rect.x = rect.x.max(work.x+8.0)
+                rect.w = rect.w.min((work.x+work.w-rect.x-8.0).max(1.0))
+                rect.y = rect.y.min((work.y+work.h-h-16.0).max(work.y))
+            }
+            if n.kind == "metric" && work.w < 500.0 && rect.x > work.x+work.w-100.0 {
+                rect.x = work.x+work.w-100.0
+            }
+            let bounds = rect
+            let chars = words(n,0,live).char_count().to_f32()
+            bounds.w = match n.kind {
+                "metric" => (chars*7.5).max(80.0).min(w),
+                "label" => (chars*7.5).min(w),
+                "text" => (chars*font(token(n,"style")).size_pt*0.56).min(w),
+                "tag" => (chars*8.0+32.0).min(w),
+                _ => w,
+            }
+            if !n.props.contains("at") || n.props.lookup("at") is .Some(.Pair(_)) {
+                bounds = clear_of(bounds,taken,work,gap)
+                rect.x = bounds.x
+                rect.y = bounds.y
+            }
+            previous = if n.kind == "option" && !n.props.contains("at") { .Some(rect) } else { Option<Box>.None }
+            taken.push(bounds)
             flow = flow.max(rect.y+rect.h+gap)
+            if compact && n.props.contains("at") { flow = flow.min(work.y+work.h*0.47) }
         }
         let g = placed(doc,n,rect,parent,known,live)
+        if n.kind == "strand" && n.props.lookup("from") is .Some(.Ref(_)) {
+            taken.push(Box { x: g.start.x-64.0,y: g.start.y-64.0,w: 128.0,h: 128.0 })
+        }
         if n.kind == "graph" {
             let d = graph(n,rect)
             for i in 0..d.points.len() {
@@ -222,4 +269,44 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
         known.insert(n.id.as_str().to_owned(),g)
     }
     known
+}
+
+priv fn estimate(n: ftll.protocol.canvas.Node,w: f32) -> f32 {
+    let chars: f32 = 0.0
+    for text in n.text { chars += text.char_count().to_f32() }
+    match n.kind {
+        "whatif" => 200.0,
+        "option" | "compare" => 180.0,
+        "tag" => 30.0,
+        "label" => 46.0,
+        "deadline" => 18.0+(chars*8.0/w.max(160.0)).ceil().max(1.0)*22.0,
+        "waiting" | "calm" => 52.0,
+        "text" => {
+            let f = font(token(n,"style"))
+            f.line_height*(chars*f.size_pt*0.56/w.max(160.0)).ceil().max(1.0)
+        },
+        _ => 40.0,
+    }
+}
+
+priv fn overlap(r: Box,taken: [Box]) -> Option<Box> {
+    for b in taken {
+        if r.x+r.w-4.0 > b.x && b.x+b.w-4.0 > r.x && r.y+r.h-4.0 > b.y && b.y+b.h-4.0 > r.y { return .Some(b) }
+    }
+    .None
+}
+
+priv fn clear_of(r: Box,taken: [Box],work: Box,gap: f32) -> Box {
+    let .Some(hit) = overlap(r,taken) else { return r }
+    let below = Box { y: hit.y+hit.h+gap,..r }
+    for _ in 0..taken.len() {
+        let .Some(b) = overlap(below,taken) else { break }
+        below.y = b.y+b.h+gap
+    }
+    if below.y+below.h <= work.y+work.h { return below }
+    let side = Box { x: hit.x+hit.w+gap,..r }
+    if side.x+side.w.min(240.0) <= work.x+work.w && side.y+side.h <= work.y+work.h && overlap(side,taken).is_none() { return side }
+    let above = Box { y: hit.y-gap-r.h,..r }
+    if above.y >= work.y && overlap(above,taken).is_none() { return above }
+    r
 }

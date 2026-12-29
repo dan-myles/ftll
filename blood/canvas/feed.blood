@@ -1,0 +1,89 @@
+namespace ftll.canvas
+
+// Called with the subscribed Construct stream. On refusal the previous frame
+// stays intact and the host must request a new snapshot.
+pub fn State.receive(mut s: State,down: ftll.protocol.canvas.Down,now_ms: u64,size: ui.Size) -> bool fails { Refused } {
+    let candidate = ftll.protocol.canvas.Document { revision: 0 }
+    let replayed = true
+    let routes: Map<str,ftll.protocol.canvas.Via> = Map.new()
+    match down {
+        .Snapshot { conversation,document } => {
+            if conversation.value != "chief" { return false }
+            candidate = document.clone()
+        },
+        .Patch { patch,replay } => {
+            if patch.conversation.value != "chief" { return false }
+            if std.json.encode(patch).len() > ftll.protocol.canvas.MAX_PATCH { fail Refused { why: "Oversized canvas patch." } }
+            candidate = s.doc.clone()
+            if (try candidate.apply(patch)).is_err() { fail Refused { why: "Canvas needs a new snapshot." } }
+            replayed = replay ?? false
+            for op in patch.ops {
+                if op is .Set { id,via_,.. } { routes.insert(id.as_str().to_owned(),via_ ?? .Settle) }
+            }
+        },
+    }
+    if candidate.nodes.len() > ftll.protocol.canvas.MAX_NODES || std.json.encode(candidate).len() > ftll.protocol.canvas.MAX_DOCUMENT {
+        fail Refused { why: "Oversized canvas." }
+    }
+    for n in candidate.nodes {
+        if block(n.kind).is_none() { fail Refused { why: "Unknown canvas block." } }
+        bounds(candidate,n)?
+        for key in n.props.keys_view() {
+            if n.props.lookup(key) is .Some(.List(items)) {
+                if items.len() > ftll.protocol.canvas.MAX_LIST { fail Refused { why: "Oversized canvas list." } }
+            }
+        }
+    }
+    if replayed || s.reduced_motion {
+        s.previous.clear()
+        s.fresh.clear()
+        s.since.clear()
+        s.steps.clear()
+    } else {
+        s.previous = frame(s,work_area(s,size))
+        s.changed_at = s.seconds
+    }
+    s.routes = routes
+    s.doc = move candidate
+    s.observe(now_ms,!replayed)
+    true
+}
+
+priv fn work_area(s: State,size: ui.Size) -> Box {
+    let work = Box { w: size.w,h: size.h }
+    if s.beside_chat {
+        let (chat,docked) = chat_place(s.doc.chat,s.hold,size)
+        if docked && chat.w+chat.x < size.w {
+            work.x = if chat.x+chat.w*0.5 < size.w*0.5 { chat.x+chat.w } else { 0.0 }
+            work.w = if work.x > 0.0 { size.w-work.x } else { chat.x }
+        }
+    }
+    work
+}
+
+priv fn frame(s: State,work: Box) -> Map<str,Geometry> {
+    let known = solve(s.doc,work,s.live)
+    if s.reduced_motion { return known }
+    for n in s.doc.nodes {
+        let key = n.id.as_str()
+        let .Some(g) = known.lookup(key) else { continue }
+        let age = (s.seconds-s.changed_at).max(0.0)
+        let spring = match s.routes.lookup(key) {
+            .Some(.Glide) => ftll.design.GLIDE,
+            .Some(.Snap) => ftll.design.SNAP,
+            _ => ftll.design.SETTLE,
+        }
+        if age < spring.duration*2.0 {
+            if s.previous.lookup(key) is .Some(old) {
+                let u = motion.sample(spring,0.0,0.0,1.0,age).x
+                g.rect = Box { x: mix(old.rect.x,g.rect.x,u),y: mix(old.rect.y,g.rect.y,u),
+                    w: mix(old.rect.w,g.rect.w,u),h: mix(old.rect.h,g.rect.h,u) }
+                g.start = lerp(old.start,g.start,u)
+                g.end = lerp(old.end,g.end,u)
+                g.bend = lerp(old.bend,g.bend,u)
+                known.insert(key.to_owned(),g)
+            }
+        }
+    }
+    known
+}

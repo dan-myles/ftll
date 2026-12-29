@@ -1,0 +1,125 @@
+namespace ftll.canvas
+
+priv fn track<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,n: ftll.protocol.canvas.Node,w: f32,send: |move Event| -> M) {
+    let .Some(.List(stops)) = n.props.lookup("stops") else { return }
+    if stops.is_empty() { return }
+    let step = std.num.min(current(s,n),stops.len()-1)
+    let pitch = w/stops.len().to_f32()
+    let copper = t.palette.copper
+    let labels: Vec<str> = []
+    let dense = pitch < 84.0
+    for stop in stops {
+        let text = show_value(stop,s.live)
+        let words = if (try text.split_once(":")) is .Ok(pair) { pair.after.trim() } else { text.trim() }
+        if words.char_count().to_f32()*7.0 > pitch*2.0 { dense = true }
+        labels.push(words)
+    }
+    let end = if dense { 9.0 } else { pitch*0.5 }
+    let spacing = (w-end*2.0).max(1.0)/(stops.len()-1).to_f32().max(1.0)
+    let thumb = end+spacing*step.to_f32()
+    v.col("slider",ui.Box {}) { mut v =>
+        v.stack("control",ui.Box.fixed(w,32.0)) { mut v =>
+            v.canvas_static("track",ui.Size.new(w,32.0)) { mut c =>
+                c.line(point(end,16.0),point(w-end,16.0),stroke(t.line_strong,2.0))
+                c.line(point(end,16.0),point(thumb,16.0),stroke(copper,2.0))
+                for i in 0..stops.len() {
+                    if dense && i > 0 && i+1 < stops.len() { continue }
+                    let p = point(end+spacing*i.to_f32(),16.0)
+                    c.arc(p,1.5,0.0,std.f32.TAU,stroke(if i <= step { copper } else { t.palette.sage },3.0))
+                }
+            }
+            v.col("offset",position(thumb-9.0,7.0)) { mut v =>
+                let style = v.style(ui.Style { radius: 9.0,bg: .Some(copper),animate: !s.reduced_motion,transition: t.transition(ftll.design.SNAP) })
+                v.row("thumb",ui.Box { align: .Center,justify: .Center,style,..ui.Box.fixed(18.0,18.0) }) { mut v =>
+                    v.rect("dot",ui.Box { style: v.style(ui.Style { bg: .Some(t.base),radius: 3.0 }),..ui.Box.fixed(6.0,6.0) })
+                }
+            }
+        }
+        v.on_drag() { drag =>
+            let index = ((drag.ratio_x()*w-end)/spacing).round().clamp(0.0,(stops.len()-1).to_f32()).to_u64()
+            .Some(send(.Preview { node: n.id.clone(),revision: n.rev,step: index }))
+        }
+        v.row("outcomes",ui.Box {}) { mut v =>
+            for i in 0..labels.len() {
+                if dense && i != step { continue }
+                let words = labels[i].clone()
+                if !dense {
+                    if (try words.split_once(", ")) is .Ok(pair) { words = "${pair.before},\n${pair.after}" }
+                }
+                let role = if dense { ftll.design.FONT_BODY } else { ui.Font { line_height: 18.0,..ftll.design.FONT_UI } }
+                v.text_box("$i",words,.Fixed(if dense { w } else { pitch }),.Hug,v.style(ui.Style {
+                    text_align: .Some(.Center),font: t.font(role),color: .Some(if dense { t.ink } else if i == step { copper } else { t.ink3 }),
+                }))
+                v.on_click(send(.Preview { node: n.id.clone(),revision: n.rev,step: i }))
+            }
+        }
+    }
+}
+
+priv struct Confirm {
+    node: ftll.protocol.canvas.NodeId,
+    revision: u64,
+    words: str,
+    step: Option<u64>,
+    primary: bool,
+}
+
+priv fn choices(s: State) -> Vec<Confirm> {
+    let active = focused(s)
+    let out: Vec<Confirm> = []
+    let picked = false
+    for n in s.doc.nodes {
+        if n.act.is_none() || root(s.doc,n) != active || !decisions().contains(n.kind) { continue }
+        let count = if n.kind == "whatif" { stop_count(n) } else { 1 }
+        for k in 0..count {
+            let step: Option<u64> = if n.kind == "whatif" { .Some(k) } else { Option<u64>.None }
+            let answer = if step.is_some() { confirm_chip(n,k,s.queue) } else { chip(n,s.queue) }
+            let .Some(ch) = answer else { continue }
+            let primary = !picked && ch.primary && (step.is_none() || k == current(s,n))
+            if primary { picked = true }
+            out.push(Confirm { node: n.id.clone(),revision: n.rev,step,words: ch.words.clone(),primary })
+        }
+    }
+    out
+}
+
+priv fn stop_count(n: ftll.protocol.canvas.Node) -> u64 {
+    if n.props.lookup("stops") is .Some(.List(items)) { return std.num.min(items.len(),256) }
+    0
+}
+
+pub fn confirms<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,width: f32,send: |move Event| -> M) {
+    let all = choices(s)
+    let seen: Map<str,bool> = Map.new()
+    let rows: Vec<Vec<u64>> = []
+    let used: f32 = 0.0
+    for pass in 0..2 {
+        for i in 0..all.len() {
+            let item = all[i]
+            if item.primary != (pass == 0) || seen.contains(item.words.trim()) { continue }
+            seen.insert(item.words.trim(),true)
+            let length = v.measure_text(item.words,t.font(ftll.design.FONT_LABEL))+24.0
+            if rows.is_empty() || used+length > width {
+                rows.push([])
+                used = 0.0
+            }
+            rows[rows.len()-1].push(i)
+            used += length+8.0
+        }
+    }
+    for j in 0..rows.len() {
+        v.row("options$j",ui.Box { gap: 8.0 }) { mut v =>
+            for i in rows[j] {
+                let item = all[i]
+                let fill = if item.primary { t.palette.signal_fill } else { t.base }
+                let st = ui.Style { radius: 18.0,border_w: if item.primary { 0.0 } else { 1.0 },
+                    border: .Some(t.ink3.scale_alpha(0.55)),..t.interactive(fill,.Rest) }
+                v.row("option$i",ui.Box { style: v.style(st),min_h: 36.0,w: .Hug,max_w: width,pad: ui.Insets.xy(12.0,0.0),align: .Center }) { mut v =>
+                    label(mut v,t,"answer",item.words,ftll.design.FONT_LABEL,if item.primary { t.on_signal } else { t.ink })
+                }
+                v.on_click(send(.Press { node: item.node.clone(),revision: item.revision,words: item.words.clone(),step: item.step }))
+                v.describe_click_label(item.words)
+            }
+        }
+    }
+}

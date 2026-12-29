@@ -1,0 +1,137 @@
+namespace ftll.canvas
+
+pub struct Conversation {
+    pub question: str = "",
+    pub reply: str = "",
+    pub draft: str = "",
+    pub mark: Option<ftll.design.Art> = .None,
+    pub project: str = "",
+    pub paused: bool = false,
+}
+
+// Shell controls are host events. A document can only produce Canvas events.
+pub enum Control { Canvas(Event), Edit(str), Send, Copy, Undo, Pause, Panel, Voice, Format, Navigate(u64), Review(str), Thread(str) }
+
+priv fn position(x: f32,y: f32) -> ui.Box {
+    ui.Box { w: .Hug,pad: ui.Insets { left: x.max(0.0),top: y.max(0.0) } }
+}
+
+priv fn shell_style(t: ftll.design.Theme,radius: f32) -> ui.Style {
+    ui.Style { radius,bg: .Some(t.raised.with_alpha(0.96)),border: .Some(t.line_strong),border_w: 1.0 }
+}
+
+priv fn chrome<M>(mut v: ui.View<M>,t: ftll.design.Theme,chat: Conversation,size: ui.Size,send: |move Control| -> M) {
+    v.col("lights",position(10.0,7.0)) { mut v =>
+        v.rect("glass",ui.Box { style: v.style(shell_style(t,18.0)),..ui.Box.fixed(80.0,36.0) })
+    }
+    ftll.design.traffic_lights(mut v,"traffic")
+    v.col("pause",position(size.w-130.0,7.0)) { mut v =>
+        v.row("bar",ui.Box { style: v.style(shell_style(t,18.0)),gap: 20.0,pad: ui.Insets.xy(16.0,0.0),align: .Center,w: .Hug,h: .Fixed(36.0) }) { mut v =>
+            label(mut v,t,"pause",if chat.paused { "Resume" } else { "Pause" },ftll.design.FONT_LABEL,t.ink2)
+            v.on_click(send(.Pause))
+            ftll.design.icon(mut v,"panel",ftll.design.GLYPH_PANEL_RIGHT,t.ink2)
+            v.on_click(send(.Panel))
+        }
+    }
+    v.col("rail",position(13.0,(size.h-302.0)*0.5)) { mut v =>
+        let icons = ["",ftll.design.GLYPH_RAIL_CODE,ftll.design.GLYPH_RAIL_SWARMS,ftll.design.GLYPH_RAIL_MACHINES,ftll.design.GLYPH_RAIL_ISSUES,ftll.design.GLYPH_RAIL_SETTINGS]
+        v.col("bar",ui.Box { style: v.style(shell_style(t,12.0)),pad: ui.Insets.xy(7.0,6.0),gap: 5.0,w: .Hug }) { mut v =>
+            for i in 0..icons.len() {
+                if i == 5 { ftll.design.rule(mut v,t,"rule") }
+                let st = if i == 0 { ui.Style { bg: .Some(t.palette.copper.scale_alpha(0.2)),radius: 8.0,border: .Some(t.palette.copper.scale_alpha(0.36)),border_w: 1.0 } } else { ui.Style {} }
+                v.row_ix(i,ui.Box { style: v.style(st),align: .Center,justify: .Center,..ui.Box.fixed(44.0,44.0) }) { mut v =>
+                    if i == 0 {
+                        if chat.mark is .Some(art) { ftll.design.artwork(mut v,"mark",art,28.0) }
+                    } else { ftll.design.icon(mut v,"icon",icons[i],t.ink3,20.0) }
+                }
+                v.on_click(send(.Navigate(i)))
+            }
+        }
+    }
+}
+
+priv fn pending<M>(mut v: ui.View<M>,t: ftll.design.Theme,item: ftll.protocol.QueueEntry,project: str,send: |move Control| -> M) {
+    v.row("pending",ui.Box { gap: 16.0 }) { mut v =>
+        v.rect("signal",ui.Box { style: v.style(ui.Style { bg: .Some(t.signal) }),w: .Fixed(2.0),h: .Fixed(174.0) })
+        v.col("question",ui.Box { gap: 12.0 }) { mut v =>
+            v.row("header",ui.Box { gap: 8.0 }) { mut v =>
+                label(mut v,t,"title",item.title,ftll.design.FONT_LABEL,t.signal)
+                v.spacer("space",.Fill,.Hug)
+                label(mut v,t,"project",project,ftll.design.FONT_META,t.ink3)
+            }
+            ftll.design.paragraph(mut v,t,"detail",item.detail,t.ink,ftll.design.FONT_SUBHEAD)
+            v.row("options",ui.Box { gap: 12.0 }) { mut v =>
+                for i in 0..std.num.min(item.options.len(),2) {
+                    ftll.design.button(mut v,t,"$i",item.options[i],send(.Review(item.key.clone())))
+                }
+            }
+            v.row("actions",ui.Box { gap: 12.0 }) { mut v =>
+                ftll.design.button(mut v,t,"review","Review decision",send(.Review(item.key.clone())))
+                if item.thread.is_some() { ftll.design.button(mut v,t,"open","Open thread",send(.Thread(item.key.clone())),ftll.design.Button { tone: .Quiet }) }
+            }
+        }
+    }
+}
+
+pub fn construct<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,chat: Conversation,size: ui.Size,send: |move Control| -> M) {
+    let (dock,_) = chat_place(s.doc.chat,s.hold,size)
+    let width = (dock.w-109.0).max(1.0)
+    let answers = !choices(s).is_empty()
+    let queue = !answers && !s.queue.is_empty()
+    let y = dock.y+((dock.h-420.0)*0.5-if queue { 38.0 } else if answers && choices(s).len() <= 2 { -22.0 } else { 0.0 }).max(48.0)
+    v.stack("construct",ui.Box.fixed(size.w,size.h)) { mut v =>
+        view(mut v,t,s,size) { move event => send(.Canvas(move event)) }
+        v.col("chat",position(dock.x+49.0,y)) { mut v =>
+            v.scroll("conversation",ui.Box.fixed(width+60.0,(dock.y+dock.h-y-12.0).max(1.0))) { mut v =>
+                v.col("body",ui.Box { gap: 0.0 }) { mut v =>
+                    v.row("prompt",ui.Box { gap: 16.0,align: .Center }) { mut v =>
+                        v.col("who",ui.Box { w: .Fixed(44.0),align: .Center }) { mut v =>
+                            label(mut v,t,"you","You",ftll.design.FONT_BODY_STRONG,t.ink2)
+                        }
+                        ftll.design.paragraph(mut v,t,"question",chat.question,t.ink2,ftll.design.FONT_LEAD)
+                    }
+                    v.spacer("before",.Hug,.Fixed(48.0))
+                    v.row("answer",ui.Box { gap: 16.0 }) { mut v =>
+                        v.col("who",ui.Box { w: .Fixed(44.0),align: .Center }) { mut v =>
+                            if chat.mark is .Some(art) { ftll.design.artwork(mut v,"mark",art,40.0) }
+                        }
+                        v.col("message",ui.Box { gap: 12.0,w: .Fixed(width) }) { mut v =>
+                            let i: u64 = 0
+                            for part in parts(chat.reply) {
+                                if part is .Text(text) {
+                                    for para in text.split("\n\n") {
+                                        if para.trim().is_empty() { continue }
+                                        ftll.design.paragraph(mut v,t,"para$i",para.trim(),t.ink,ui.Font { letter_spacing: -0.12,..ftll.design.FONT_HEADING })
+                                        i += 1
+                                    }
+                                }
+                            }
+                            v.row("tools",ui.Box { gap: 12.0 }) { mut v =>
+                                ftll.design.icon(mut v,"copy",ftll.design.GLYPH_COPY,t.ink2,14.0)
+                                v.on_click(send(.Copy))
+                                ftll.design.icon(mut v,"undo",ftll.design.GLYPH_UNDO_2,t.ink2,14.0)
+                                v.on_click(send(.Undo))
+                            }
+                            v.spacer("after",.Hug,.Fixed(20.0))
+                            v.col("compose",ui.Box { gap: 8.0 }) { mut v =>
+                                v.row("field",ui.Box { style: v.style(shell_style(t,24.0)),align: .Center,h: .Fixed(48.0),pad: ui.Insets.xy(16.0,0.0),gap: 12.0 }) { mut v =>
+                                    ftll.design.icon(mut v,"mic",ftll.design.GLYPH_MIC,t.ink3,14.0)
+                                    v.on_click(send(.Voice))
+                                    v.field("draft","Message your construct",chat.draft,ui.FieldSpec { font: .Some(t.font(ftll.design.FONT_BODY)),style: v.style(ui.Style { bg: .Some(t.raised),color: .Some(if chat.draft.is_empty() { t.ink3 } else { t.ink }) }) }) { move text => send(.Edit(move text)) }
+                                    label(mut v,t,"format",if chat.draft.is_empty() { "Aa" } else { "Send" },ftll.design.FONT_BODY_STRONG,t.ink3)
+                                    v.on_click(send(if chat.draft.is_empty() { .Format } else { .Send }))
+                                }
+                                confirms(mut v,t,s,width) { move event => send(.Canvas(move event)) }
+                            }
+                        }
+                    }
+                    if queue {
+                        v.spacer("space",.Hug,.Fixed(40.0))
+                        pending(mut v,t,s.queue[0],chat.project,send)
+                    }
+                }
+            }
+        }
+        chrome(mut v,t,chat,size,send)
+    }
+}

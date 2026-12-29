@@ -1,0 +1,125 @@
+namespace ftll.canvas
+
+// Only for explicit --scene requests. These documents never enter a live
+// session or its queue. Keep the names shared with the desktop host.
+pub fn reference_scene(name: str) -> State fails { Refused } {
+    let source = match name {
+        "canvas" | "canvas-today" | "canvas-working" => r#"ground drift
+title = text "Today" style=title at=48,44 w=420
+sub = text "Your construct keeps this current." style=caption at=48,80 w=420
+run = metric "Running" @fleet:all.running at=48,124
+wait = metric "Waiting on you" @queue:all.waiting at=220,124
+up = metric "Machines online" @fleet:all.online at=420,124
+fleet = strand from=0,78% to=100%,46% bend=55%,70% lanes=5 n=1800 spread=12 flow=@fleet:all.running
+"#,
+        "canvas-decision" => r#"clear
+ground drift
+forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow={.02 + .01*@machine:forge.load}
+atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
+load = metric "Forge runs" @machine:forge.load at=forge:88%+0,-24 pin=b
+pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=2 entry=chief:spread-ios
+due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"
+"#,
+        "canvas-composed" => r#"clear
+ground drift
+forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow={.02 + .01*@machine:forge.load}
+atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
+load = metric "Forge runs" @machine:forge.load at=forge:88%+0,-24 pin=b
+pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=2 entry=chief:spread-ios
+due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"
+pull -> value=1
+"#,
+        "canvas-moved" => r#"clear
+ground drift
+define mach(name, load, threads)
+  .n = text $name style=heading
+  .l = metric "Runs" $load at=0,32
+  .f = strand from=0,112 to=100%,112 lanes=1 n=160 flow={.02 + .01*$threads}
+end
+forge = mach name="Forge" load=@machine:forge.load threads=@machine:forge.threads at=8%,10% w=38%
+atlas = mach name="Atlas" load=@machine:atlas.load threads=@machine:atlas.threads at=54%,10% w=38%
+mini = mach name="mini-2" load=@machine:mini-2.cpu threads=@machine:mini-2.threads at=8%,46% w=38%
+studio = mach name="Studio" load=@machine:studio.load threads=@machine:studio.threads at=54%,46% w=38%
+quiet = calm "Nothing needs you." "I'll ask if forge passes 90%." at=8%,82%
+chat right w=380
+"#,
+        "canvas-grains" => r#"ground field
+orbit = grains n=4000 x={.5 + (.12 + .34*sqrt(hash(i)))*cos(i*2.39996 + t*.05)*(.8 + .4*noise(i*.01, t*.1))} y={.5 + (.12 + .34*sqrt(hash(i)))*sin(i*2.39996 + t*.05)*.62} size={.6 + 1.2*hash(i + 3)} fade={.15 + .7*hash(i + 7)} at=4%,6% w=88% h=88% for=30s
+core = grains n=2000 x={.5 + .2*cos(u*6.2832 + t*.2)*(.9 + .2*noise(i*.3))} y={.5 + .2*sin(u*6.2832 + t*.2)*.62*(.9 + .2*noise(i*.3, 2))} size={.9 + .8*hash(i)} fade={.5 + .5*hash(i + 1)} tone=copper at=4%,6% w=88% h=88% for=30s
+name = label "Release horizon · 4 swarms" "Web and Mobile wait on the API's signing" at=60,48
+"#,
+        "canvas-compare" => r#"clear
+ground drift
+runs = timeline ticks=20 now=1 events="15%:failed","35%:failed","60%:failed","90%:failed" at=6%,16% w=88%
+cap = label "relay::reconnect on main" "Failed 4 of its last 20 runs" at=6%,6%
+cmp = compare focus w=88%
+cmp.a = option "Rerun the checks" "Likely green" time="6 min" undo=undoable recommended entry=chief:pr-431 pick=0
+cmp.b = option "Quarantine the test" "Merges today" risk="hides a race" undo=costly entry=chief:pr-431 pick=1
+cmp.c = option "Merge as is" "Skips the check" risk="red main" undo=one-way entry=chief:pr-431 pick=2
+disk = option "Clear forge's build cache" "Branches merged last week" time="+6 min once" undo=costly entry=chief:forge-disk pick=0
+"#,
+        "canvas-quiet" => r#"clear
+ground drift
+orbit = grains n=1400 x={.5 + .34*cos(t*.08 + i*.0045)} y={.5 + .34*sin(t*.08 + i*.0045)*.56} size={.8 + noise(i, t*.1)} tone=faint for=20s at=14%,8% w=72% h=84%
+quiet = calm "Nothing needs you." "I'll ask when a swarm needs a decision or a machine drops." at=50%,44% pin=c
+"#,
+        "canvas-calm" => r#"clear
+ground drift
+quiet = calm "Nothing needs you." "I'll bring it here if forge's queue passes 10 or a review comes back." at=48,56 w=600
+fleet = strand from=0,80% to=100%,52% bend=55%,72% lanes=4 n=1200 spread=12 flow=@fleet:all.running
+"#,
+        "canvas-live" => r#"clear
+ground graphite
+chat left w=380
+title = text "iOS checkout fix" at=48,44 style=title w=420
+sub = text "Fix is ready. Review finishes tomorrow morning. Two tests on this path are flaky." at=48,80 style=body w=460 tone=muted
+cmp = compare at=48,140 w=84%
+cmp.a = option "Ship tonight" "Get the fix out before review lands" time="tonight" risk="Unreviewed change plus flaky tests on the same path" undo=costly entry=none
+cmp.b = option "Wait for review" "Ship after review and a clean test signal" time="tomorrow morning" risk="One-night delay" undo=undoable recommended
+due = deadline "If you do nothing" "The review lands tomorrow morning and you can ship with evidence" by="tomorrow morning"
+ask = text "If you need it tonight, the safest middle path is to ship only with the flaky tests isolated or rerun green and a reviewer on call." at=48,430 style=caption w=560 tone=muted
+ship = say "Ship the iOS checkout fix tonight anyway"
+wait = say "Wait for the review tomorrow morning"
+"#,
+        _ => fail Refused { why: "Unknown Construct scene." },
+    }
+    let s = state(ftll.protocol.canvas.Document { revision: 0 })
+    s.beside_chat = true
+    let c = compiler()
+    for line in source.lines() {
+        match c.line(s.doc,line) {
+            .Ops(ops) => apply_ops(mut s.doc,ops)?,
+            .Nothing => (),
+            .Refused(why) => {
+                // The recorded reply tried to duplicate the decision's confirms.
+                if name != "canvas-live" || !line.contains(" = say ") || why != "Use the decision's confirms." {
+                    fail Refused { why: why.clone() }
+                }
+            },
+        }
+    }
+    s.live.numbers.insert("fleet:all.running",13.0)
+    s.live.numbers.insert("queue:all.waiting",1.0)
+    s.live.numbers.insert("fleet:all.online",4.0)
+    s.live.numbers.insert("machine:forge.load",7.0)
+    s.live.numbers.insert("machine:atlas.load",1.0)
+    s.live.words.insert("machine:mini-2.cpu","Not reported")
+    s.live.numbers.insert("machine:studio.load",3.0)
+    if name == "canvas-working" { s.working = .Some("Reading forge's queue") }
+    if name == "canvas-compare" {
+        s.queue.push(ftll.protocol.QueueEntry { key: "chief:pr-431",kind: .Question,title: "#431's relay check is flaky. What now?",
+            at: 0,options: ["Rerun the checks","Quarantine the test","Merge as is"],recommended: .Some(0) })
+    }
+    if name == "canvas-composed" || name == "canvas-decision" {
+        let composed = name == "canvas-composed"
+        let options: Vec<str> = if composed { ["Move 2 threads to atlas","Keep them on forge"] }
+            else { ["Move 1 thread to atlas","Move 2 threads to atlas","Move 3 threads to atlas"] }
+        s.queue.push(ftll.protocol.QueueEntry { key: "chief:spread-ios",kind: .Question,at: 0,
+            title: "Move iOS threads from forge to atlas?",options,recommended: .Some(if composed { 0 } else { 2 }) })
+    }
+    if s.queue.is_empty() {
+        s.queue.push(ftll.protocol.QueueEntry { key: "pair",kind: .Question,at: 0,title: "Pair a new machine",
+            detail: "Allow pairing links to last 30 minutes instead of 15?",thread: .Some(ftll.protocol.ThreadId { value: "pair" }),options: ["Keep 15 minutes","Allow 30 minutes"] })
+    }
+    s
+}

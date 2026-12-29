@@ -142,3 +142,23 @@ test "replacing a preview invalidates its old stop and confirmation" {
     let after = Event.Press { node: id,revision: doc.nodes[0].rev,words: "One",step: .Some(0) }
     assert s.handle(after,1100).is_some()
 }
+
+test "streamed alternatives rearm together and stale patches cannot replace a decision" {
+    let session = Session {}
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    let c = compiler()
+    let .Ops(ops) = c.line(doc,r#"pick = whatif "Allocate" entry=choice:1 stops="1:One","2:Two" value=0"#) else { fail Refused { why: "No decision." } }
+    let change = ftll.protocol.StreamItem.Canvas(.Patch { patch: patch(doc,ops) })
+    let size = ui.Size.new(1180.0,760.0)
+    let _ = session.ingest(change,0,size)?
+    assert (try session.ingest(change,1,size)).is_err()
+    session.state.queue = [ftll.protocol.QueueEntry { key: "choice:1",kind: .Question,at: 0,title: "How many?",options: ["One","Two"] }]
+    session.state.observe(10)
+    let n = session.state.doc.nodes[0].clone()
+    let action = Control.Canvas(.Press { node: n.id.clone(),revision: n.rev,words: "Three",step: .Some(1) })
+    session.state.queue[0].options[1] = "Three"
+    assert session.update(action,500).is_none()
+    session.state.observe(510)
+    assert session.update(action,600).is_none()
+    assert session.update(action,910) is .Some(.Command(.Queue(.Answer { answer: .Text { text: "Three" },.. })))
+}

@@ -1,0 +1,62 @@
+namespace ftll.canvas
+
+priv fn radius_at(g: Geometry,u: f32,scale: f32) -> ui.canvas.Pt {
+    let p = g.along(u)
+    let r = g.rect
+    point(mix(r.x+r.w*0.5,p.x,scale),mix(r.y+r.h*0.5,p.y,scale))
+}
+
+priv fn gauge(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,g: Geometry,t: ftll.design.Theme,live: Live,mut budget: u64) {
+    let dial = n.kind == "dial"
+    let progress = num(n,if dial { "value" } else { "now" },live,0.0).clamp(0.0,1.0)
+    let accent = if n.props.contains("tone") { colour(t,token(n,"tone")) } else { t.palette.copper }
+    let silver = t.palette.silver
+    let ticks = num(n,"ticks",live,60.0).clamp(1.0,180.0).to_u64()
+    if g.rim {
+        let r = g.rect.w.min(g.rect.h)*0.39
+        let a = g.from_deg*std.f32.PI/180.0
+        let sweep = (g.to_deg-g.from_deg).clamp(-360.0,360.0)*std.f32.PI/180.0
+        let center = radius_at(g,0.0,0.0)
+        let width = r*0.16
+        c.arc(center,r,a,a+sweep,stroke(silver.scale_alpha(0.09),width))
+        if progress > 0.0 { c.arc(center,r,a,a+sweep*progress,stroke(accent.scale_alpha(0.12),width)) }
+        let count = std.num.min(budget,(r*sweep.abs()*4.0).min(4000.0).to_u64())
+        budget -= count
+        for i in 0..count {
+            let u = (i.to_f32()+hash(i.to_f32(),0.0,0.0))/count.to_f32()
+            let shift = hash(i.to_f32(),1.0,0.0)
+            let p = radius_at(g,u,0.92+shift*0.16)
+            let side = (width*0.06).clamp(0.6,1.6)
+            let ink = if u < progress { accent } else { silver }
+            quad(mut batch,Box { x: p.x-side/2.0,y: p.y-side/2.0,w: side,h: side },ink.scale_alpha(0.12+0.66*shift))
+        }
+    } else {
+        ticks = std.num.min(ticks,(g.rect.w/3.0).max(1.0).to_u64())
+        c.line(g.start,g.end,stroke(silver.scale_alpha(0.44),1.0))
+        c.line(g.start,g.along(progress),stroke(accent,2.0))
+    }
+    for i in 0..=ticks {
+        let u = i.to_f32()/ticks.to_f32()
+        let big = i%5 == 0 || i == ticks
+        let ink = if u <= progress { accent } else { silver }
+        if g.rim {
+            c.line(radius_at(g,u,1.115),radius_at(g,u,if big { 1.18 } else { 1.14 }),stroke(ink.scale_alpha(if big { 0.8 } else { 0.42 }),1.0))
+        } else {
+            let p = g.along(u)
+            c.line(p.translate(0.0,-4.0),p.translate(0.0,if big { -16.0 } else { -9.0 }),stroke(ink.scale_alpha(0.65),1.0))
+        }
+    }
+    if n.props.lookup(if dial { "marks" } else { "events" }) is .Some(.List(marks)) {
+        for i in 0..std.num.min(marks.len(),64) {
+            let .Ok(pair) = try show_value(marks[i],live).split_once(":") else { continue }
+            let a = (std.num.parse_f64(pair.before.replace("%","")) ?? std.f64.NAN).to_f32()
+            let u = if dial { (a-g.from_deg)/(g.to_deg-g.from_deg) } else { a/100.0 }
+            if !u.is_finite() || u < 0.0 || u > 1.0 { continue }
+            if g.rim { c.line(radius_at(g,u,0.87),radius_at(g,u,1.09),stroke(t.ink,1.5)) }
+            else { c.arc(g.along(u),1.5,0.0,std.f32.TAU,stroke(if u <= progress { accent } else { silver },3.0)) }
+        }
+    }
+    let end = if g.rim { radius_at(g,progress,1.12) } else { g.along(progress).translate(0.0,-20.0) }
+    c.line(if g.rim { radius_at(g,progress,0.82) } else { g.along(progress).translate(0.0,6.0) },end,stroke(accent,2.0))
+    c.arc(end,2.0,0.0,std.f32.TAU,stroke(accent,4.0))
+}

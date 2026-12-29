@@ -3,20 +3,24 @@ namespace ftll.canvas.gallery
 priv struct Gallery {
     state: ftll.canvas.State,
     theme: ftll.design.Theme,
+    size: ui.Size,
+    chat: ftll.canvas.Conversation = ftll.canvas.Conversation {},
     action: str = "",
 }
 
-priv fn shell(app: Gallery, mut sh: ui.app.Shell<u64,ftll.canvas.Event>) {
-    let spec = ui.app.WindowSpec.standard(1040.0,800.0)
+priv fn shell(app: Gallery, mut sh: ui.app.Shell<u64,ftll.canvas.Control>) {
+    let spec = ui.app.WindowSpec.standard(app.size.w,app.size.h)
     sh.window_with(1,"Canvas",ui.app.WindowSpec { theme: app.theme.mode(), ..spec })
 }
 
-priv fn draw(_id: u64, app: Gallery, mut v: ui.View<ftll.canvas.Event>) {
-    ftll.canvas.view(mut v,app.theme,app.state,ui.Size.new(1040.0,800.0)) { move event => move event }
+priv fn draw(_id: u64, app: Gallery, mut v: ui.View<ftll.canvas.Control>) {
+    ftll.canvas.construct(mut v,app.theme,app.state,app.chat,app.size) { move event => move event }
 }
 
-priv fn update(mut app: Gallery, move event: ftll.canvas.Event, mut _cmds: ui.Cmds<ftll.canvas.Event>) {
-    if app.state.handle(event,std.perf.now_ns()/1000000) is .Some(effect) {
+priv fn update(mut app: Gallery, move event: ftll.canvas.Control, mut _cmds: ui.Cmds<ftll.canvas.Control>) {
+    if event is .Edit(text) { app.chat.draft = text.clone() }
+    let .Canvas(action) = event else { return }
+    if app.state.handle(action,std.perf.now_ns()/1000000) is .Some(effect) {
         app.action = match effect.kind() {
             .Say { node,revision } => ftll.canvas.said(app.state.doc,node,revision) ?? "",
             .Answer { option,.. } => option.clone(),
@@ -26,42 +30,43 @@ priv fn update(mut app: Gallery, move event: ftll.canvas.Event, mut _cmds: ui.Cm
     }
 }
 
-priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool) -> bool needs { ui.WindowHost } {
-    let runner = ui.app.Runner.open_headless<u64,ftll.canvas.Event>(.Scale1x)
+priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool,narrow: bool,source: str) -> bool needs { ui.WindowHost,std.sys.Fs } {
+    let runner = ui.app.Runner.open_headless<u64,ftll.canvas.Control>(.Retina2x)
     defer runner.close()
     runner.set_fonts(ftll.design.fonts("blood/design/assets"))
     runner.set_idle_wait_ms(0)
-    let app = Gallery { state: ftll.canvas.state(doc),theme: ftll.design.theme(dark) }
-    if output.contains("scene-") { reference(mut app.state,output) }
+    let app = Gallery { size: ui.Size.new(if narrow { 860.0 } else { 1180.0 },760.0),state: ftll.canvas.state(doc),theme: ftll.design.theme(dark) }
+    app.state.beside_chat = true
+    for line in source.lines() {
+        if (try line.strip_prefix("# The user: ")) is .Ok(text) { app.chat.question = text.replace("\"","") }
+        if (try line.strip_prefix("# Iris: ")) is .Ok(text) { app.chat.reply = text.replace("\"","") }
+    }
+    if output.contains("scene-") {
+        let .Ok(pair) = try output.split_once("scene-") else { return false }
+        let .Ok(key) = try pair.after.split_once(".canvas") else { return false }
+        let .Ok(scene) = try ftll.canvas.reference_scene("canvas-${key.before}") else { return false }
+        if ftll.canvas.write(scene.doc) != ftll.canvas.write(doc) { return false }
+        app.state = move scene
+        app.chat.question = "What needs my attention before I leave?"
+        app.chat.reply = "One decision is holding up the pairing fix. The agent on Iris wants to change how long a pairing link stays valid.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here."
+        app.chat.project = "ftll · Iris"
+    }
     app.state.observe(std.perf.now_ns()/1000000)
     let _ = app.state.tick(0.0)
     if runner.next(mut app,shell,draw,update) {
+        let (chat,_) = ftll.canvas.chat_place(doc.chat,.None,app.size)
+        let .Ok(bytes) = try std.sys.Fs.read("blood/design/assets/brand/construct-48.png") else { return false }
+        let .Ok(pixels) = try image.decode(bytes,image.Caps {}) else { return false }
+        let .Some(ground) = ftll.design.construct_print(app.theme,app.size.w.to_u32(),app.size.h.to_u32(),ui.Rect.new(chat.x,chat.y,chat.w,chat.h)) else { return false }
+        let _ = runner.with_window(1) { mut window =>
+            app.state.backdrop = ftll.design.upload(mut window,ground)
+            app.chat.mark = ftll.design.upload(mut window,pixels)
+        }
+        runner.invalidate(1)
+        if !runner.next(mut app,shell,draw,update) { return false }
         let saved = false
         let _ = runner.with_window(1) { mut window => saved = window.screenshot(output) }
         return saved
     }
     false
-}
-
-// Data from the reference desktop scenes, only for a named scene snapshot.
-priv fn reference(mut s: ftll.canvas.State,output: str) {
-    s.live.numbers.insert("fleet:all.running",13.0)
-    s.live.numbers.insert("queue:all.waiting",1.0)
-    s.live.numbers.insert("fleet:all.online",4.0)
-    s.live.numbers.insert("machine:forge.load",7.0)
-    s.live.numbers.insert("machine:atlas.load",1.0)
-    s.live.numbers.insert("machine:mini-2.load",2.0)
-    s.live.numbers.insert("machine:studio.load",3.0)
-    if output.contains("scene-working") { s.working = .Some("Reading forge's queue") }
-    if output.contains("scene-compare") {
-        s.queue.push(ftll.protocol.QueueEntry { key: "chief:pr-431",kind: .Question,title: "#431's relay check is flaky. What now?",
-            at: 0,options: ["Rerun the checks","Quarantine the test","Merge as is"],recommended: .Some(0) })
-    }
-    if output.contains("scene-composed") || output.contains("scene-decision") {
-        let composed = output.contains("scene-composed")
-        let options: Vec<str> = if composed { ["Move 2 threads to atlas","Keep them on forge"] }
-            else { ["Move 1 thread to atlas","Move 2 threads to atlas","Move 3 threads to atlas"] }
-        s.queue.push(ftll.protocol.QueueEntry { key: "chief:spread-ios",kind: .Question,at: 0,
-            title: "Move iOS threads from forge to atlas?",options,recommended: .Some(if composed { 0 } else { 2 }) })
-    }
 }

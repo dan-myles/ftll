@@ -11,15 +11,15 @@
 | src/lang/parse.rs | lex.blood, parse.blood |
 | src/lang/write.rs | write.blood |
 | src/lang/today.canvas | examples/today.canvas |
-| src/view/mod.rs | view.blood, paint.blood, motion.blood |
+| src/view/mod.rs | view.blood, paint.blood, motion.blood, feed.blood |
 | src/view/layout.rs | layout.blood |
-| src/view/chat.rs | chat.blood |
-| src/view/confirms.rs | act.blood, view.blood |
+| src/view/chat.rs | chat.blood, construct.blood, session.blood |
+| src/view/confirms.rs | act.blood, decision.blood |
 | src/view/chart.rs, src/view/blocks/chart.rs | chart.blood, diagram.blood |
 | src/view/blocks/mod.rs | paint.blood, view.blood |
 | src/view/blocks/chips.rs, src/view/blocks/decision.rs | act.blood, view.blood |
 | src/view/blocks/circle.rs, src/view/blocks/line.rs | paint.blood |
-| src/view/blocks/dial.rs, src/view/blocks/timeline.rs | paint.blood, diagram.blood |
+| src/view/blocks/dial.rs, src/view/blocks/timeline.rs | paint.blood, diagram.blood, rim.blood |
 | src/view/blocks/graph.rs | diagram.blood, layout.blood, paint.blood |
 | src/view/blocks/grains.rs, src/view/blocks/strand.rs | paint.blood |
 | src/view/blocks/image.rs | view.blood, host supplies resolved image IDs |
@@ -38,10 +38,40 @@ milliseconds. Pass true as the third argument for a patch, leaving it false
 for snapshots. Call State.tick with elapsed seconds before drawing, requesting
 another frame only when it returns true. Draw view, feed events to State.handle and dispatch only the
 returned Effect. Revalidate Say with said before sending. The drawing does
-no I/O. The host draws chat at chat_place and sets beside_chat when mounted.
+no I/O.
+
+## Construct host
+
+Keep a Session per conversation. Pass each subscriptions() request to the
+client with Follow and a distinct handle. Feed Update.Feed items, Shell and
+the Construct thread to Session.ingest. For its SubscribeThread result, use
+Op.Watch(thread) and route Update.Thread and Update.Event into ingest.
+Op.Follow accepts the four initial feeds only. Ignore old thread updates
+once Session.thread changes. If a patch is refused, replace the canvas subscription with a fresh
+snapshot. A reconnect replay settles immediately. For a live change, call
+State.tick on the same elapsed clock before ingest and during animation.
+
+Call construct with Session.state and Session.chat. Resolve the chat rectangle
+with chat_place. On geometry, theme or texture changes, prepare
+ftll.design.construct_print on a worker and upload it once into State.backdrop.
+Set Conversation.mark from the bundled Construct asset. Map Control through
+Session.update. Dispatch Command through the authenticated connection, route
+Local and Open in the desktop shell, and clear the draft on acknowledgement.
+Binding reads never open a connection. The desktop must only supply images
+already available to the project.
+
+The desktop and UI packages belong to the host worker. They still need to
+mount view, place confirms below the message field and route local controls.
+Use client Op.Command or Op.Request for Chief, Canvas and Queue commands. The standalone
+construct view provides the gallery shell and latest exchange. The host can
+use its own rail, conversation, copy, undo, dictation and navigation instead.
+For explicit desktop scenes only, reference_scene accepts canvas and the
+nine canvas-* names and returns a State. Call observe after loading it.
+The generic queue card sends review
+requests for its alternatives. It cannot commit an approval.
 
 Build ftll.canvas.gallery.main and pass --snap --budgets followed by canvas
-paths. The runner writes light and dark pictures and JSON ops under .snaps,
+paths. Add --narrow for 860 × 760 instead of 1180 × 760. The runner writes light and dark pictures and JSON ops under .snaps,
 then prints p95 compile, apply and streamed line times. It replays the final
 newline separately. The gallery uses empty live data and queue by default. Paths beginning
 with scene- select reference fleet counts and queue entries in the example.
@@ -55,27 +85,28 @@ in item. The example saves reply.md, canvas.canvas and timings.json under
 the event fold and timing report. Opening a live Construct, seeding its
 project and sending the question require the missing client integration.
 
-## Differences seen in the standalone renders
+## Differences seen in the renders
 
-The reference pictures include the app rail, chat, live metrics, approvals and
-queue answers. The standalone drawing area excludes the host chrome and
-conversation. Unresolved live values show an ellipsis and missing queue entries
-offer no action. The references cover ten scenes, with no matching full app
-picture for each gallery file.
+The gallery draws the full conversation and field at 2x, with the reference
+dialogue only on scene inputs. Gallery files supply dialogue through comments.
+The desktop still needs a live comparison. The ten scene references do not
+include a matching picture for each of the sixteen authored gallery files.
 
-- Today, fleet, calm and grains have different background grain spacing, curves
-  and density. The host supplies elapsed time. The working layer and reduced
-  motion use State.working and State.reduced_motion. Strands use cubic controls,
-  bounded flow and draw-in timing. Host spring transitions remain incomplete.
-  Particle work stops at 400,000 instructions per frame. Expensive fields
-  can leave fewer grains for later layers.
-- Compare, decision and composed use different card widths, spacing, label
-  alignment and stop controls. Confirm buttons sit with their blocks. The host
-  still needs to place its separate confirmation row and conversation controls.
-- Dial, timeline, tree and slab labels use estimated widths. Dense marks can
-  overlap. Slabs lack the Rust edge outlines. Narrow windows can clip cards.
-- Chart corners and label anchors are approximations. After 256 strokes a block
-  uses the bounded mesh for long paths and series, with square scatter dots.
-  Concave custom path fills use a triangle fan.
-- The gallery verifies compilation and standalone drawing. Full app parity,
-  live client timing and the app's bindings are outstanding.
+- Decision and composed have the track, preview, queue-derived alternatives,
+  deadline, frosted panel and ordered design backdrop. Blood and Rune differ
+  in text weight, field tint, rounded corners and particle antialiasing.
+- Compare lacks the thin printed recommendation band. Live and dense narrow
+  options can wrap differently. Narrow layouts reserve room for comparisons
+  by reducing tall diagrams. Some absolute marks can still overlap or clip.
+- Today, moved, quiet, calm, grains and working use the latest exchange.
+  The generic queue card, rail and working layer differ from desktop chrome.
+  The conversation does not yet expose the complete transcript, chat drag
+  gesture or rich markdown. Fleet, machine load, thread and queue readings
+  come from received data. Swarm costs, PRs, builds, usage, run and move
+  readings still require host data in State.live.
+- Set, snap and glide interpolate geometry. Arrival uses the design settle
+  spring. Exit, stagger, pulse, per-word transitions and uninterrupted
+  velocity across retargets still differ. The host supplies elapsed time.
+- Chart corners, captions and label anchors are approximate. Long paths
+  use a bounded mesh with square scatter dots. Concave custom path fills
+  use a triangle fan. Particle work stops at 400,000 instructions per frame.

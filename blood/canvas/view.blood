@@ -8,10 +8,14 @@ pub struct State {
     pub steps: Map<str,u64> = Map.new(),
     pub working: Option<str> = .None,
     pub reduced_motion: bool = false,
+    priv previous: Map<str,Geometry> = Map.new(),
+    priv changed_at: f32 = 0.0,
+    priv routes: Map<str,ftll.protocol.canvas.Via> = Map.new(),
     priv started: Map<str,f32> = Map.new(),
     priv fresh: Map<str,bool> = Map.new(),
     priv focus: str = "",
     pub seconds: f32 = 0.0,
+    pub backdrop: Option<ftll.design.Art> = .None,
     pub beside_chat: bool = false,
     pub hold: Option<Hold> = .None,
     priv labels: Map<str,str> = Map.new(),
@@ -65,7 +69,15 @@ priv fn current(s: State, n: ftll.protocol.canvas.Node) -> u64 {
 }
 
 priv fn armed_label(s: State,n: ftll.protocol.canvas.Node) -> str {
-    let action = if n.kind == "whatif" { confirm_chip(n,current(s,n),s.queue) } else { chip(n,s.queue) }
+    if n.kind == "whatif" {
+        let signature = "${current(s,n)}:"
+        for k in 0..stop_count(n) {
+            let .Some(ch) = confirm_chip(n,k,s.queue) else { break }
+            signature.push("${ch.words.len()}:${ch.words}")
+        }
+        return signature
+    }
+    let action = chip(n,s.queue)
     if action is .Some(ch) { return ch.words.clone() }
     ""
 }
@@ -99,9 +111,9 @@ pub fn State.handle(mut s: State, event: Event, now_ms: u64) -> Option<Effect> {
             if !owner.is_empty() && owner != focused(s) { return .None }
             let .Some(start) = s.since.lookup(node.as_str()) else { return .None }
             if s.revisions.lookup(node.as_str()) != .Some(n.rev) || revision != n.rev || now_ms < start || now_ms-start < ARM_MS { return .None }
-            if s.labels.lookup(node.as_str()) != .Some(words.clone()) { return .None }
+            if s.labels.lookup(node.as_str()) != .Some(armed_label(s,n)) { return .None }
             if step is .Some(i) {
-                if current(s,n) != i { return .None }
+                if i >= stop_count(n) || (!s.beside_chat && current(s,n) != i) { return .None }
                 let .Some(label) = confirm_chip(n,i,s.queue) else { return .None }
                 if label.words != words { return .None }
                 return confirm(n,i,s.queue,true)
@@ -168,46 +180,49 @@ priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.pr
                     }
                 }
             }
-            label(mut v,t,"value","$number$suffix",ftll.design.FONT_DISPLAY,ink)
+            if number == "Not reported" { label(mut v,t,"missing",number,ftll.design.FONT_UI,t.ink3)
+                return }
+            label(mut v,t,"value","$number$suffix",ui.Font { face: 60,size_pt: 32.0,line_height: 36.0,..ftll.design.FONT_DISPLAY },ink)
             label(mut v,t,"delta",token(n,"delta"),ftll.design.FONT_UI,t.ink2)
         },
         "tag" => ftll.design.chip(mut v,t,"tag",first),
         "option" => {
-            label(mut v,t,"title",first,ftll.design.FONT_LABEL,ink)
-            label(mut v,t,"why",second,ftll.design.FONT_UI,t.ink2)
+            let title = if chip(n,s.queue) is .Some(ch) { ch.words.trim() != first.trim() } else { true }
+            if title { ftll.design.paragraph(mut v,t,"title",first,ink,ftll.design.FONT_SUBHEAD) }
+            if !second.is_empty() { ftll.design.paragraph(mut v,t,"why",second,if title { t.ink3 } else { t.ink },ftll.design.FONT_UI) }
             for key in deltas() {
                 if n.props.lookup(key) is .Some(value) {
                     let text = show_value(value,s.live)
-                    label(mut v,t,key,"$key   $text",ftll.design.FONT_UI,t.ink2)
+                    v.row(key,ui.Box { gap: 8.0 }) { mut v =>
+                        let name = match key { "risk" => "Risk","time" => "Time","cost" => "Cost","data" => "Data",_ => key.clone() }
+                        label(mut v,t,"name",name,ftll.design.FONT_UI,t.ink3)
+                        ftll.design.paragraph(mut v,t,"value",text,t.ink,ftll.design.FONT_UI)
+                    }
                 }
             }
             let undo = token(n,"undo")
-            let caption = match undo { "one-way" => "Cannot undo", "costly" => "Costly to undo", _ => "Can undo" }
-            label(mut v,t,"undo",caption,ftll.design.FONT_UI,if undo == "one-way" { t.failure } else { t.ok })
-        },
-        "whatif" => {
-            label(mut v,t,"title",first,ftll.design.FONT_LABEL,ink)
-            if n.props.lookup("stops") is .Some(.List(stops)) {
-                let step = current(s,n)
-                if step < stops.len() {
-                    let text = show_value(stops[step],s.live)
-                    if (try text.split_once(":")) is .Ok(pair) { label(mut v,t,"projection",pair.after,ftll.design.FONT_UI,t.ink2) }
-                }
-                v.row("steps",ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    for i in 0..stops.len() {
-                        let text = show_value(stops[i],s.live)
-                        let .Ok(pair) = try text.split_once(":") else { continue }
-                        let msg = send(.Preview { node: n.id.clone(),revision: n.rev,step: i })
-                        ftll.design.button(mut v,t,"$i",pair.before,move msg,ftll.design.Button { tone: if i == step { .Primary } else { .Quiet } })
-                    }
-                }
-                if !stops.is_empty() {
-                    v.on_drag() { drag =>
-                        let step = (drag.ratio_x()*(stops.len()-1).to_f32()).round().to_u64()
-                        .Some(send(.Preview { node: n.id.clone(),revision: n.rev,step }))
-                    }
+            let caption = match undo { "one-way" => "Cannot undo", "costly" => "Costly to undo", "undoable" => "Can undo", _ => "" }
+            v.row("status",ui.Box {}) { mut v =>
+                label(mut v,t,"undo",caption,ftll.design.FONT_UI,if undo == "one-way" { t.failure } else if undo == "costly" { t.ink3 } else { t.palette.sage })
+                if r.w >= 155.0 && suggested(n,s) {
+                    v.spacer("gap",.Fill,.Hug)
+                    label(mut v,t,"pick","Iris’s pick",ftll.design.FONT_UI,t.palette.copper)
                 }
             }
+        },
+        "whatif" => {
+            label(mut v,t,"title",first,ftll.design.FONT_SUBHEAD,ink)
+            track(mut v,t,s,n,(r.w-32.0).max(1.0),send)
+        },
+        "deadline" => {
+            v.row("deadline",ui.Box { gap: 8.0 }) { mut v =>
+                label(mut v,t,"title",first,ftll.design.FONT_UI,t.ink3)
+                if n.props.lookup("by") is .Some(value) {
+                    let by = show_value(value,s.live)
+                    label(mut v,t,"by","by $by",ftll.design.FONT_UI_STRONG,t.signal)
+                }
+            }
+            label(mut v,t,"outcome",second,ftll.design.FONT_BODY,t.ink)
         },
         "decided" => {
             let key = "items"
@@ -218,13 +233,20 @@ priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.pr
                 }
             }
         },
-        "label" | "waiting" | "deadline" | "calm" | "compare" => {
+        "calm" => {
+            let center = token(n,"pin") == "c"
+            let align: ui.TextAlign = if center { .Center } else { .Left }
+            v.text_box("line",first,.Fill,.Hug,v.style(ui.Style { font: t.font(ui.Font { size_pt: 24.0,line_height: 32.0,..ftll.design.FONT_HEADING }),color: .Some(ink),text_align: .Some(align) }))
+            v.text_box("watch",second,.Fill,.Hug,v.style(ui.Style { font: t.font(ftll.design.FONT_BODY),color: .Some(t.ink3),text_align: .Some(align) }))
+        },
+        "label" | "waiting" | "compare" => {
             label(mut v,t,"title",first,ftll.design.FONT_LEAD,ink)
             label(mut v,t,"second",second,ftll.design.FONT_UI,t.ink3)
             label(mut v,t,"by",token(n,"by"),ftll.design.FONT_UI,t.ink2)
         },
         _ => (),
     }
+    if s.beside_chat && decisions().contains(n.kind) { return }
     let step: Option<u64> = if n.kind == "whatif" { .Some(current(s,n)) } else { Option<u64>.None }
     let action = if step is .Some(i) { confirm_chip(n,i,s.queue) } else { chip(n,s.queue) }
     if action is .Some(ch) {
@@ -234,15 +256,19 @@ priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.pr
 }
 
 pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size, send: |move Event| -> M) {
-    let work = Box { w: size.w,h: size.h }
-    if s.beside_chat {
-        let (chat,docked) = chat_place(s.doc.chat,s.hold,size)
-        if docked {
-            work.x = if chat.x+chat.w*0.5 < size.w*0.5 { chat.x+chat.w } else { 0.0 }
-            work.w = if work.x > 0.0 { size.w-work.x } else { chat.x }
+    let work = work_area(s,size)
+    let known = frame(s,work)
+    let holes: Vec<Box> = []
+    for n in s.doc.nodes {
+        let .Some(g) = known.lookup(n.id.as_str()) else { continue }
+        match n.kind {
+            "text" | "label" | "metric" | "tag" | "say" | "decide" | "open" | "calm" | "deadline" | "waiting" | "decided" => {
+                let r = g.rect
+                holes.push(Box { x: r.x-12.0,y: r.y-12.0,w: r.w+24.0,h: r.h+24.0 })
+            },
+            _ => (),
         }
     }
-    let known = solve(s.doc,work,s.live)
     let overrides = projections(s)
     let active = focused(s)
     let time = if s.reduced_motion { 0.0 } else { s.seconds }
@@ -252,21 +278,16 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
         let instructions = FRAME_BUDGET
         let batch: Vec<ui.engine.TriInst> = []
         if s.doc.ground == .Field || s.doc.ground == .Drift {
-            for i in 0..1200 {
-                let j = i.to_f32()
-                let x = work.x+hash(j,0.0,3.0)*work.w
-                let y = work.y+hash(j,1.0,3.0)*work.h
-                quad(mut batch,Box { x,y,w: 1.0,h: 1.0 },t.ink3.scale_alpha(0.18))
-            }
+            if s.backdrop is .Some(art) { ftll.design.artwork(mut v,"ground",art,size.w) }
         }
         for n in s.doc.nodes {
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }
-            if !is_mark(n.kind) { continue }
+            if !is_mark(n.kind) || arrival(s,n) <= 0.0 { continue }
             let phase = motion(s,n)
             v.canvas_static("marks-${n.id.as_str()}",size) { mut c =>
                 if overrides.lookup(n.id.as_str()) is .Some(preview) {
-                    paint(mut c,mut batch,preview,g,t,s.live,phase,mut budget,mut instructions)
-                } else { paint(mut c,mut batch,n,g,t,s.live,phase,mut budget,mut instructions) }
+                    paint(mut c,mut batch,preview,g,t,s.live,phase,holes,mut budget,mut instructions)
+                } else { paint(mut c,mut batch,n,g,t,s.live,phase,holes,mut budget,mut instructions) }
             }
         }
         if s.working.is_some() {
@@ -279,7 +300,7 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
                 quad(mut batch,Box { x,y,w: side,h: side },t.palette.silver.scale_alpha(0.25+0.5*hash(j,4.0,0.0)))
             }
         }
-        v.tris(batch)
+        v.col("mesh",ui.Box.fixed(size.w,size.h)) { mut v => v.tris(batch) }
         if s.working is .Some(activity) {
             let pad = ui.Insets { left: work.x+ftll.design.SPACE_X12,top: (work.y+work.h-64.0).max(0.0),right: 0.0,bottom: 0.0 }
             v.col("working",ui.Box { pad,w: .Hug }) { mut v =>
@@ -288,20 +309,28 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
         }
         for n in s.doc.nodes {
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }
-            annotations(mut v,t,n,g,s.live)
+            if arrival(s,n) > 0.0 { annotations(mut v,t,n,g,s.live) }
         }
         for n in s.doc.nodes {
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }
             let owner = root(s.doc,n)
             if !owner.is_empty() && owner != active { continue }
             let r = g.rect
+            if n.kind == "whatif" { r.w = r.w.min((size.w-r.x-12.0).max(1.0)) }
             if r.x >= size.w || r.y >= size.h { continue }
+            let progress = arrival(s,n)
+            if progress <= 0.0 { continue }
+            if token(n,"enter") != "fade" { r.y += (1.0-progress)*ftll.design.MOTION_RISE }
+            if n.kind == "text" || n.kind == "label" || n.kind == "option" {
+                r.w = r.w.min((size.w-r.x-8.0).max(1.0))
+            }
             let pad = ui.Insets { left: r.x.max(0.0),top: r.y.max(0.0),right: 0.0,bottom: 0.0 }
             let card = n.kind == "option" || n.kind == "panel" || n.kind == "whatif"
             let st = ui.Style {}
             if card {
-                st.bg = .Some(t.raised)
-                st.radius = ftll.design.BRAND_RADIUS_CARD
+                st = ftll.design.glass_panel(t,.Frosted,true,ftll.design.BRAND_RADIUS_CARD)
+                st.border_w = 1.0
+                st.border = .Some(if n.kind == "option" && suggested(n,s) { t.palette.copper.scale_alpha(0.5) } else { t.line_strong })
                 st.pad = ui.Insets.all(ftll.design.SPACE_X4)
             }
             if n.kind == "rect" {
@@ -310,13 +339,21 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
                     st.border_w = 1.0 }
                 st.radius = if token(n,"r") == "pill" { r.h*0.5 } else { ftll.design.BRAND_RADIUS_CARD }
             }
-            let box = ui.Box { style: v.style(st), w: .Fixed(r.w), gap: ftll.design.SPACE_X2 }
+            st.opacity = progress
+            st.animate = !s.reduced_motion && !t.reduced_motion
+            st.transition = t.transition(ftll.design.SETTLE)
+            let gap: f32 = match n.kind { "metric" => 0.0, "option" => 12.0, "deadline" => 4.0, _ => ftll.design.SPACE_X2 }
+            let box = ui.Box { style: v.style(st), w: .Fixed(r.w), gap }
+            if n.kind == "option" && r.w < 160.0 {
+                box.gap = 6.0
+                box.pad = ui.Insets.all(8.0)
+            }
             if n.kind == "rect" || n.kind == "panel" { box.h = .Fixed(r.h) }
             v.col(n.id.as_str(),ui.Box { pad,w: .Hug }) { mut v =>
                 v.col("content",box) { mut v => content(mut v,t,s,n,r,send) }
             }
         }
-        let pad = ui.Insets { top: ftll.design.SPACE_X4,left: work.x+work.w*0.55,right: 0.0,bottom: 0.0 }
+        let pad = ui.Insets { top: 64.0,left: work.x+work.w*0.62,right: 0.0,bottom: 0.0 }
         v.col("other-decisions",ui.Box { pad,gap: ftll.design.SPACE_X2,w: .Hug }) { mut v =>
             for n in s.doc.nodes {
                 if n.id.as_str() == active || root(s.doc,n) != n.id.as_str() { continue }
@@ -329,6 +366,16 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
 }
 
 priv fn root(doc: ftll.protocol.canvas.Document,n: ftll.protocol.canvas.Node) -> str {
+    if n.kind == "option" && n.id.parent().is_none() {
+        let first = ""
+        for other in doc.nodes {
+            if other.id.parent().is_some() || !decisions().contains(other.kind) { continue }
+            if other.kind != "option" { first = ""
+                continue }
+            if first.is_empty() { first = other.id.as_str().to_owned() }
+            if other.id == n.id { return first }
+        }
+    }
     let id = if decisions().contains(n.kind) { n.id.as_str().to_owned() } else { "" }
     let parent = n.id.parent()
     while parent is .Some(p) {
@@ -377,4 +424,9 @@ priv fn projections(s: State) -> Map<str,ftll.protocol.canvas.Node> {
         }
     }
     out
+}
+
+priv fn suggested(n: ftll.protocol.canvas.Node,s: State) -> bool {
+    if chip(n,s.queue) is .Some(ch) { return ch.primary }
+    false
 }

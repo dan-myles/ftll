@@ -39,9 +39,21 @@ priv fn motion(s: State,n: ftll.protocol.canvas.Node) -> Motion {
 pub fn State.tick(mut s: State, seconds: f32) -> bool {
     if seconds.is_finite() { s.seconds = seconds.max(0.0) }
     if s.reduced_motion { return false }
+    if !s.previous.is_empty() {
+        if s.seconds-s.changed_at < ftll.design.GLIDE.duration*2.0 { return true }
+        s.previous.clear()
+    }
     if s.working.is_some() { return true }
     for n in s.doc.nodes {
-        if motion(s,n).moving { return true }
+        if arrival(s,n) < 1.0 || motion(s,n).moving { return true }
     }
     false
+}
+
+priv fn arrival(s: State,n: ftll.protocol.canvas.Node) -> f32 {
+    if s.reduced_motion || !s.fresh.contains(n.id.as_str()) { return 1.0 }
+    let age = s.seconds-(s.started.get(n.id.as_str()) ?? 0.0)-num(n,"delay",s.live,0.0)*0.001
+    if age <= 0.0 { return 0.0 }
+    if age >= ftll.design.SETTLE.duration*2.0 { return 1.0 }
+    motion.sample(ftll.design.SETTLE,0.0,0.0,1.0,age).x
 }
