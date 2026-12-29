@@ -58,6 +58,7 @@ priv struct Subscription {
     request: ftll.protocol.PlainRequest
     cursor: Option<ftll.protocol.Seq>
     last: Option<str> = .None
+    started: bool = false
 }
 
 priv fn notification(id: ftll.protocol.RequestId, move item: ftll.protocol.StreamItem) -> str {
@@ -103,11 +104,29 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
             }
         }
         .SubscribeQueue => {
-            let payload = notification(sub.id, .Plain(.Queue { value: combined_queue(db, listener.dir, now_ms(), Contributions.entries(db)?)? }))
+            let queue = combined_queue(db, listener.dir, now_ms(), Contributions.entries(db)?)?
+            queue.one_password_available = FleetExtras.one_password_available()
+            let payload = notification(sub.id, .Plain(.Queue { value: move queue }))
             if sub.last != .Some(payload.clone()) {
                 sub.last = .Some(payload.clone())
                 notices.push(move payload)
             }
+        }
+        .SubscribeCanvas { conversation, after } => {
+            if conversation.value != ftll.protocol.canvas.CHIEF {
+                fail Rejected { code: "not_found", message: "no such canvas" }
+            }
+            let base = if sub.started { sub.cursor.map { move seq => seq.value } } else { after }
+            let revision = base
+            for down in FleetExtras.canvas_since(db, base, !sub.started, now_ms())? {
+                revision = .Some(match down {
+                    .Snapshot { document, .. } => document.revision
+                    .Patch { patch, .. } => patch.revision
+                })
+                notices.push(notification(sub.id, .Canvas(down.clone())))
+            }
+            sub.cursor = revision.map { move value => ftll.protocol.Seq { value } }
+            sub.started = true
         }
         .SubscribeFlows => ()
         .SubscribeFleet => {
