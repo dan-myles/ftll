@@ -176,7 +176,7 @@ priv fn run_relay(move relay: Relay) -> bool
         }
         return false
     }
-    let slot: u64 = 0
+    let slot: u64 = RELAY_BASE
     let delay: u64 = 250000000
     loop {
         slot += 1

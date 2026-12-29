@@ -102,6 +102,11 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             complete(mut run,listener,request,result.outcome)?
             continue
         }
+        if !run.agents && pending.call.command is .Core(.RunInterrupt { .. }) {
+            let outcome = refusal(db,pending.call,unsupported_feature("OpenCode is unavailable"))?
+            complete(mut run,listener,request,outcome)?
+            continue
+        }
         let task = plan_command(db,pending.call,run.state.config) catch {
             ftll.protocol.RpcError { code, message } => {
                 let outcome = refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?

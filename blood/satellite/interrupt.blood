@@ -1,0 +1,18 @@
+namespace ftll.satellite
+
+// Persist the user's stop before touching the backend. A crash between
+// these steps must never turn an uncertain send back into a fresh prompt.
+priv fn stop_delivery(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId)
+    -> ftll.backend.SessionId needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let args: Vec<ftll.store.Value> = [.Text(thread.value.clone()),.Text(run.value.clone())]
+    let session = db.optional("SELECT s.session FROM sessions s JOIN runs r ON r.thread=s.thread WHERE s.thread=?1 AND r.id=?2 AND r.status='running'",args)?
+    let .Some(id) = session else {
+        fail ftll.protocol.RpcError { code: .Conflict, message: "This run is no longer active" }
+    }
+    let _ = db.execute("UPDATE outbox SET stopped=1 WHERE thread=?1 AND item IN (SELECT id FROM items WHERE thread=?1 AND run=?2)",args)?
+    let _ = db.execute("UPDATE outbox SET stopped=1 WHERE thread=?1 AND failed IS NULL AND discarded=0 AND queued IS NULL AND item IN (SELECT i.id FROM items i JOIN runs r ON r.id=i.run WHERE i.thread=?1 AND r.status!='running')",[.Text(thread.value.clone())])?
+    db.commit()?
+    ftll.backend.SessionId { value: move id }
+}

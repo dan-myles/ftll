@@ -3,6 +3,7 @@ namespace ftll.satellite
 // The state owner takes a short snapshot, hands it to a blocking worker
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
+    Interrupt(ftll.backend.SessionId,ftll.protocol.RunId)
     Build(Option<FileRoot>,ftll.protocol.BuildCommand)
     Doctor(ftll.protocol.MachineId,Option<str>)
     Diagnose(DiagnosisCommand,ftll.protocol.MachineId)
@@ -18,6 +19,7 @@ pub enum Preparation {
 }
 
 pub enum Prepared {
+    Interrupted
     Build(ftll.protocol.BuildReply)
     Diagnosis(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
@@ -105,6 +107,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
             .Send(move project,move owner,move bound,text.clone(),attachments.clone(),delivery,.None)
         }
+        .Core(.RunInterrupt { thread, run }) => .Interrupt(stop_delivery(db,thread,run)?,run.clone())
         .Core(.ApprovalRespond { thread, approval, decision }) => .Respond(prepare_answer(db,thread,approval,.Decision(decision))?)
         .Core(.QuestionRespond { thread, request, answers, files }) => {
             if files.is_empty() { return .Respond(prepare_answer(db,thread,request,.Answers(answers.clone()))?) }
@@ -139,6 +142,10 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
     fails { ftll.protocol.RpcError } {
     match work {
+        .Interrupt(session,run) => {
+            ftll.backend.Backend.interrupt(session,run) catch { e => fail backend_error(e) }
+            .Interrupted
+        }
         .Build(root,command) => .Build(build_request(data,root,command)?)
         .Doctor(machine,binary) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary) }))
         .Diagnose(doctor,machine) => .Diagnosis(doctor.run(machine)?)
@@ -201,6 +208,7 @@ priv fn refusal(db: ftll.store.Db, call: MachineCall, error: ftll.protocol.RpcEr
 pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now: i64, limit: Option<u64>)
     -> str needs { ftll.store.Sqlite, MachineServices } fails { ftll.store.Error, ftll.protocol.RpcError } {
     match prepared {
+        .Interrupted => transact(db,call.request,{ => .Ok(.Core(.Accepted)) })?
         .Build(reply) => {
             call.authorize()?
             "{\"Ok\":${std.json.encode(reply)}}"

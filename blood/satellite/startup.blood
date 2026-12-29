@@ -9,7 +9,7 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
     let info = registration(db,machine,software)?
     if config.listen == .Stdio { return uplink(config.data_dir,.None,move info)? }
     let target = construct_target(config,ftll.keychain.open(config.data_dir),.None)?
-    if target.is_some() {
+    if target.is_some() && config.listen == .Uplink {
         return uplink(config.data_dir,move target,move info)?
     }
     let .Port(port) = config.listen else { fail ftll.link.LinkError.Protocol("No construct configured") }
@@ -17,7 +17,13 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
     let identity = ftll.link.ServerIdentity.generate()?
     let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{})?
     let bound = std.sys.Net.local_port(socket) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
-    let host = listen(move socket,move identity,move local)?
+    let host = if target.is_some() {
+        let relay = uplink(config.data_dir,move target,move info) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
+        errdefer { let _ = Listener.close(move relay) }
+        let local_host = loopback_host(relay.jobs,move socket,move identity,move local)?
+        relay.local.push_linear(move local_host)
+        move relay
+    } else { listen(move socket,move identity,move local)? }
     errdefer { let _ = Listener.close(move host) }
     std.sys.Stdio.write_out(std.bytes.of_str("FTLL satellite listening on 127.0.0.1:$bound\n"))?
     move host

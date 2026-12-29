@@ -29,6 +29,15 @@ test "one request admits one run and a busy thread queues later messages" {
         assert db.integer("SELECT count(*) FROM thread_slots",[])? == 0
         let expired = commit_message(db,ftll.protocol.RequestId { value: "c" },retry,.FirstBefore { deadline: 3 },3,.None)?
         assert expired.contains("expired")
+        let binding = Binding { thread: thread.clone(), session: "s1" }
+        assert outstanding(db,binding)?.len() == 1
+        let stale: Option<ftll.backend.SessionId> = try stop_delivery(db,thread,retry.run.id)
+        assert stale.is_none()
+        assert outstanding(db,binding)?.len() == 1
+        assert stop_delivery(db,thread,send.run.id)?.value == "s1"
+        assert outstanding(db,binding)?.is_empty()
+        assert outbox(db,thread,true)?.len() == 1
+        assert db.integer("SELECT count(*) FROM queue",[])? == 1
         assert db.running_runs()?.len() == 1
     }
 }
