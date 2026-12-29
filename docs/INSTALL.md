@@ -14,16 +14,22 @@ curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh
 
 | Flag | What it adds |
 | --- | --- |
-| `--tag vX.Y.Z` | a given release instead of the latest |
+| `--tag vX.Y.Z` | override the release that supplied the installer |
 | `--cli` | on a Mac: only the `ftll` binary, for a headless Mac |
 | `--up` | `ftll service install --role up`: the construct and this machine's satellite, from login |
 | `--commander` | `ftll service install --role commander` |
+| `--listen lan` | let other machines connect to `--up` or `--commander` on the LAN |
 | `--satellite LINK` | `ftll join LINK`, then `ftll service install --role satellite` |
 | `--no-service` | prints the service command instead of running it |
 | `--prefix DIR` | where FTLL.app (or, with `--cli` and on Linux, `ftll`) goes |
 | `--from DIR` | installs from assets in DIR instead of downloading them |
 
 A service is a launchd agent on macOS or a systemd user unit on Linux.
+
+`releases/latest` selects the latest stable release. For a nightly, use the
+installer URL on its release page. For older installers, also pass the
+same tag with `--tag`. To run a Construct your other Macs can reach, pass
+`--up --listen lan` to an installer that supports `--listen`.
 
 **A client Mac** (a MacBook that uses a construct elsewhere) takes the app only. Open FTLL, choose
 "Connect to my construct", and paste a link from `ftll pair --role client` on the construct. See

@@ -7,7 +7,7 @@
 # daemon. On a Mac that's FTLL.app, which asks for the Mac's role when it first opens; on Linux
 # (and with --cli on a Mac) it's the `ftll` binary alone, in ~/.local/bin.
 #
-#   --tag vX.Y.Z  the release (default: the latest)
+#   --tag vX.Y.Z  override the release this installer came with
 #   --repo O/N    where the releases are (default dan-myles/ftll)
 #   --from DIR    take the assets from DIR instead of downloading them (SHA256SUMS still checked)
 #   --prefix DIR  where FTLL.app goes (default /Applications, or ~/Applications when that isn't
@@ -15,6 +15,7 @@
 #   --cli         on a Mac: only the `ftll` binary, for a headless Mac; no app
 #   --up          then run your construct and this machine's satellite from login
 #   --commander   then run a construct alone from login
+#   --listen lan  let other machines reach --up or --commander on the LAN
 #   --satellite LINK
 #                 then pair with a construct (ftll join LINK) and run a satellite from login
 #   --no-service  print the service command instead of running it
@@ -23,14 +24,15 @@
 set -euo pipefail
 
 repo=dan-myles/ftll
-tag=""
+tag="" # Set by scripts/blood-release/build.sh for release assets.
+listen=""
 from=""
 prefix=""
 cli=0
 role=""
 link=""
 service=1
-usage() { sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,23p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag) tag="${2:?--tag needs a value}"; shift ;;
@@ -40,6 +42,7 @@ while [ $# -gt 0 ]; do
     --cli) cli=1 ;;
     --up) role=up ;;
     --commander) role=commander ;;
+    --listen) listen="${2:?--listen needs lan or loopback}"; shift ;;
     --satellite) role=satellite; link="${2:?--satellite needs a link from ftll pair}"; shift ;;
     --no-service) service=0 ;;
     -h | --help) usage ;;
@@ -52,6 +55,11 @@ did=()
 note() { did+=("$*"); }
 run() { printf '+ %s\n' "$*"; "$@"; }
 die() { echo "install.sh: $*" >&2; exit 1; }
+
+if [ -n "$listen" ]; then
+  [[ $role == up || $role == commander ]] || die "--listen requires --up or --commander"
+  [[ $listen == lan || $listen == loopback ]] || die "--listen needs lan or loopback"
+fi
 
 # What this machine takes.
 case "$(uname -s)/$(uname -m)" in
@@ -163,6 +171,7 @@ if [ "$role" = satellite ]; then
 fi
 if [ -n "$role" ]; then
   cmd=("$ftll" service install --role "$role")
+  if [ -n "$listen" ]; then cmd+=(-- --listen "$listen"); fi
   if [ "$service" = 1 ]; then
     run "${cmd[@]}"
     note "runs ftll $role from login (ftll service install --role $role)"
