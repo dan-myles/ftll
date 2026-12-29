@@ -49,8 +49,8 @@ priv fn maintain(db: ftll.store.Db, owner: str, now: i64) needs { ftll.store.Sql
 
 // Recover a drain from its persisted target. The provider sees the stop or
 // delete only after the scheduler has stopped assigning new work.
-priv fn drain_pending(db: ftll.store.Db, owner: str) needs { ftll.store.Sqlite, Satellites, Runtime } fails { ftll.store.Error, ftll.construct.Rejected } {
-    let rows = db.query("SELECT id,machine,provider_status FROM provision_intents WHERE op='drain' AND json_extract(spec,'$.labels.\"ftll.commander\"')=?",[.Text(owner.clone())])?
+priv fn drain_pending(db: ftll.store.Db, owner: str) needs { ftll.store.Sqlite, Satellites, Runtime } fails { ftll.store.Error } {
+    let rows = db.query("SELECT id,machine,provider_status,updated_at FROM provision_intents WHERE op='drain' AND json_extract(spec,'$.labels.\"ftll.commander\"')=?",[.Text(owner.clone())])?
     for row in rows {
         let .Text(id) = row[0] else { fail ftll.store.Error.Invalid }
         let action = match row[2] {
@@ -62,13 +62,13 @@ priv fn drain_pending(db: ftll.store.Db, owner: str) needs { ftll.store.Sqlite, 
             }
         }
         if row[1] is .Text(machine) {
-            Satellites.cordon(machine,true)?
-            Satellites.drain(machine,3600) catch {
-                _ => {
-                    Satellites.cordon(machine,false)?
-                    let _ = db.execute("UPDATE provision_intents SET op=NULL,error='Could not drain the machine.' WHERE id=? AND op='drain'",[.Text(id.clone())])?
-                    continue
-                }
+            // A slow drain must not delay another machine's stop deadline.
+            // updated_at records the start even across provider observations.
+            let .Integer(started) = row[3] else { fail ftll.store.Error.Invalid }
+            if (try Satellites.cordon(machine,true)).is_err() { continue }
+            if Runtime.now() < started + 3600000 {
+                let .Ok(info) = try Satellites.inspect(machine) else { continue }
+                if !info.online || info.busy > 0 { continue }
             }
         }
         let _ = db.execute("UPDATE provision_intents SET op=?,updated_at=? WHERE id=? AND op='drain'",[.Text(action),.Integer(Runtime.now()),.Text(id.clone())])?

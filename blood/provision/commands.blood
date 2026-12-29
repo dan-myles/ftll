@@ -8,7 +8,6 @@ pub service Runtime {
     fn orphans() -> Vec<str>
     fn begin_reconcile() -> bool
     fn end_reconcile()
-    fn wake()
 }
 
 priv fn machines(db: ftll.store.Db, id: Option<str>, now: i64) -> Vec<ftll.protocol.provision.Rented> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
@@ -48,7 +47,6 @@ priv fn command(db: ftll.store.Db, request: str, cmd: ftll.protocol.provision.Co
         .Connect { key, .. } => {
             connect(db,key,now)?
             wake(db)?
-            Runtime.wake()
             return status(db, now, Runtime.orphans())?
         }
         .Disconnect { .. } => {
@@ -80,7 +78,6 @@ priv fn command(db: ftll.store.Db, request: str, cmd: ftll.protocol.provision.Co
     let items = machines(db, .Some(wanted), now)?
     if items.is_empty() { fail refuse("Unknown rental.") }
     wake(db)?
-    Runtime.wake()
     .Machine { machine: items[0].clone() }
 }
 

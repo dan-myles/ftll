@@ -1,0 +1,44 @@
+namespace ftll.provision
+
+// One shared controller per Construct. Conditions that must survive restarts
+// (including the wake generation) live in the ledger.
+pub struct Controller {
+    priv polling: bool = false
+    priv orphans: Vec<str> = []
+}
+
+pub fn controller() -> std.sync.Shared<std.sync.Mutex<Controller>> {
+    std.sync.Shared.new_mutex(Controller {})
+}
+
+pub fn close(move state: std.sync.Shared<std.sync.Mutex<Controller>>) { std.sync.Shared.release_mutex(move state) }
+
+pub layer Worker(state: view std.sync.Shared<std.sync.Mutex<Controller>>, file: str, owner: str): Runtime
+    needs { std.sys.Clock,ftll.store.Sqlite } {
+    fn path() -> str { file.clone() }
+    fn commander() -> str { owner.clone() }
+    fn now() -> i64 { now_ms() }
+    fn save_orphans(ids: Vec<str>) { std.sync.Shared.with_mutex(state) { mut s => s.orphans = ids.clone() } }
+    fn orphans() -> Vec<str> { std.sync.Shared.with_mutex(state) { mut s => s.orphans.clone() } }
+    fn begin_reconcile() -> bool {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            if s.polling { false } else { s.polling = true; true }
+        }
+    }
+    fn end_reconcile() { std.sync.Shared.with_mutex(state) { mut s => s.polling = false } }
+}
+
+pub bundle Host = { ftll.gateway.Network,ftll.secrets.Sodium,ftll.release.Verify,ftll.store.Sqlite,
+    std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Random }
+
+pub fn serve_connected(state: view std.sync.Shared<std.sync.Mutex<Controller>>,dir: str,work: ftll.construct.Work,live: Option<view ftll.construct.Live>)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let .Some(link) = live else { fail refuse("Rental operations require an active Construct.") }
+    let file = "$dir/commander.sqlite"
+    let db = ftll.store.connect(file,false) catch { _ => fail refuse("Cannot open the rental ledger.") }
+    defer ftll.store.close(move db)
+    let owner = db.log() catch { _ => fail refuse("Cannot identify the Construct.") }
+    provide { Worker(state,file,owner),BoatCredentials(dir),VaultKeys,BoatTransport(db,dir),Boat,RentedFleet(db,dir,link) } {
+        handle(work)?
+    }
+}

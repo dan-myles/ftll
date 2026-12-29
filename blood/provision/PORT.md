@@ -1,9 +1,8 @@
 # Construct rentals
 
 Call `register(mut all)` for the commander database. Route provision commands and
-the `reconcile` job to `handle`. This package requires FFI permission for the
-existing vault and SQLite dependencies. Keep Rust until the host supplies
-the services and verifies restart, cancellation and pairing together.
+the `reconcile` job through `serve_connected` with the same controller.
+The assembled CLI supplies the live Construct link and the encrypted vault.
 
 | Rust source | Blood | Coverage |
 | --- | --- | --- |
@@ -16,14 +15,13 @@ the services and verifies restart, cancellation and pairing together.
 | bootstrap.rs, pin.rs | bootstrap.blood | Signed release checksums, pinned OpenCode, restricted setup script, join and service installation. |
 | mock.rs | ledger_tests.blood, boat_tests.blood | Lost reply, adoption, ownership and transport fixtures. Operation faults and delayed starts. |
 
-The host supplies `Runtime` with one reconciliation lease, wakeups, clock
-and orphan state. Use `VaultKeys` with `Credentials` for the data directory
-and read-only key validation. Use `Boat` with a credential-bound `Transport`
-that enforces HTTPS, request deadlines and body limits, maps only a confirmed
-missing resource to None, and never logs credentials, stdin or response bodies.
-`Satellites` owns release discovery, short-lived pairing, health, cordoning,
-drain and revocation. All transport tests used mocks. There is no live
-provider client or live service install in this package.
+The worker holds one reconciliation lease and the current orphan list.
+The ledger persists wakeups. BoatTransport limits requests to Boat HTTPS
+with certificate verification, a 30 second deadline and a 4 MiB response
+limit. Only a GET of a single missing sandbox settles absence. Key validation
+lists one page of size one. It does not fetch the optional account profile.
+RentedFleet checks signed releases, creates pairing links, reads live health
+and load, cordons machines and revokes the satellite device.
 
 An ambiguous create keeps its reservation after cancellation until the machine
 is found. After the provider's 24-hour idempotency window it needs manual
@@ -51,11 +49,33 @@ Use `ftll.provision.register` to keep the shared schema at Rust version 3.
 The separate `provision_poll` subject takes ownership of the original Blood
 table in place only when the old version and exact table definition match.
 
-The CLI adapter `serve_work` reads status and writes guards. It refuses
-provider operations and reports outstanding rentals on reconciliation when
-the provider transport is unavailable. Existing rentals still need an active
-provider controller to enforce their deadlines.
+## Following a rental
 
-With the assembled Blood CLI on loopback, the Rust client read the initial
-guard, set one slot and a seven-dollar cap, and read those values back.
-The isolated ledger had no rental intents.
+Read the transition log in the Construct's commander.sqlite in insertion order.
+It includes the request, provider identity, operations, health and a failure
+flag. It excludes provider output, credentials, pairing links and setup scripts.
+
+```sql
+SELECT datetime(at/1000,'unixepoch'), intent, provider_id, state, op, health, failed
+FROM provision_history ORDER BY rowid;
+```
+
+## What the local mock showed
+
+A Rust CLI drove an assembled Blood `ftll up` with a disposable file vault.
+The test build trusted a temporary loopback HTTPS certificate, used a local
+Boat endpoint and substituted inert release pins. The mock accepted setup
+requests without executing the script. A fixture satellite registered over
+the live link and reported busy and idle loads.
+
+We killed the Construct with SIGKILL during the first list before create,
+after recording the create attempt, after the mock created the machine but
+withheld its reply, and during detached setup. Restarts found zero or one
+machine as expected and adopted the same ID. Cancellation left none.
+We also killed it while draining a busy satellite and after deletion before
+the reply arrived. Restart resumed the drain, then confirmed absence without
+creating a replacement. After downtime beyond a ten second TTL, the next
+reconciliation stopped the machine. The ledger and mock agreed at each end.
+
+No paid account, real rental, release download or remote service installation
+was exercised. Provider compatibility and installation on Boat remain unverified.

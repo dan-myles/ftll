@@ -4,10 +4,13 @@ priv bundle Workers = { std.sys.Threads, ftll.release.Verify, ftll.store.Sqlite,
     ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
+    move controller: std.sync.Shared<std.sync.Mutex<ftll.provision.Controller>>,
     move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>,
     move rollout: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>>,
     move retry_state: std.sync.Shared<std.sync.Mutex<ftll.loadouts.Delivery>>, move repositories: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>,
     move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>, move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>, move t: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
+    let rentals: std.sync.Shared<std.sync.Mutex<ftll.provision.Controller>> = move controller
+    defer ftll.provision.close(move rentals)
     let ssh: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>> = move hosts
     let updates: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>> = move rollout
     let repos: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>> = move repositories
@@ -24,6 +27,7 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
     defer ftll.accounts.close(move accounts)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
         provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief, ftll.construct.UpdateHost.Disabled } {
+            if subject == "provision" { return ftll.provision.serve_connected(rentals,config.data_dir,work,live)? }
             if subject == "ssh" { return ftll.ssh.serve(ssh,config,work,live)? }
             if subject == "config" && work is .Job { .. } { return ftll.loadouts.retry(delivery,config.data_dir,live)? }
             provide { Commands(config,environment,updates.share(),repos.share(),accounts.share(),gateway.share(),tools.share()) } {

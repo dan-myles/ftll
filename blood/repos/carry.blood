@@ -77,11 +77,39 @@ pub fn add(request: str, url: str, named: Option<ftll.protocol.MachineId>, desti
         result.machine = .Some(machine.clone())
         return std.json.encode(ftll.protocol.RepoReply.Clone { job: result })
     }
+    let project = receive_checkout(machine,url,key,existing)?
+    std.json.encode(ftll.protocol.CoreReply.Project { project })
+}
+
+priv fn receive_checkout(machine: ftll.protocol.MachineId, url: str, key: ftll.protocol.RepoKey, existing: Option<ftll.protocol.ProjectId>) -> ftll.protocol.Project
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
     let data = source(machine,url,key,false)?
     let receive = ftll.protocol.ReposCommand.Receive { repo: key.clone(), url: url.clone(), bundle: data.bundle.clone(), default_branch: data.default_branch.clone() }
     let .Checkout { path } = Checkouts.ask(machine,receive)? else { fail reject("Missing checkout path.") }
-    let project = Checkouts.attach(machine,path,existing)?
-    std.json.encode(ftll.protocol.CoreReply.Project { project })
+    Checkouts.attach(machine,path,existing)?
+}
+
+pub fn copy_for_thread(id: ftll.protocol.ProjectId, machine: ftll.protocol.MachineId)
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    for project in Checkouts.projects()? {
+        if project.id != id { continue }
+        let .Some(key) = project.repo else { return }
+        let .Some(url) = project.remote else { return }
+        if project.sidebar.scratch || ftll.protocol.RepoKey.remote(url) != project.repo { return }
+        Checkouts.lock(key)?
+        defer Checkouts.unlock(key)
+        for current in Checkouts.projects()? {
+            if current.id != id { continue }
+            if current.sidebar.scratch || current.repo != project.repo || current.remote != project.remote {
+                fail reject("The project changed. Choose it again.")
+            }
+            if (current.checkouts.any { c => c.machine == machine }) { return }
+            let _ = receive_checkout(machine,url,key,.Some(id.clone()))?
+            Checkouts.mirrored(machine,id)?
+            return
+        }
+        return
+    }
 }
 
 pub fn handle(work: ftll.construct.Work) -> str

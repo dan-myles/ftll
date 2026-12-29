@@ -49,7 +49,6 @@ pub service Satellites {
     fn inspect(machine: str) -> View fails { ftll.construct.Rejected }
     fn cordon(machine: str, enabled: bool) fails { ftll.construct.Rejected }
     fn forget(machine: str) fails { ftll.construct.Rejected }
-    fn drain(machine: str, seconds: u64) fails { ftll.construct.Rejected }
 }
 
 priv fn bootstrap(db: ftll.store.Db, id: str, provider: str, spec: Spec, now: i64) needs { ftll.store.Sqlite, Satellites, Provider } fails { ftll.store.Error, ftll.construct.Rejected } {
@@ -62,7 +61,7 @@ priv fn bootstrap(db: ftll.store.Db, id: str, provider: str, spec: Spec, now: i6
         let health = if !state.online { "offline" }
             else if state.healthy && state.ftll == Satellites.version() && state.opencode == OPENCODE { "healthy" }
             else { "degraded" }
-        let _ = db.execute("UPDATE provision_intents SET machine=?2,health=?3,op=CASE WHEN ?3='healthy' AND op IN ('create','bootstrap','resume') THEN NULL ELSE op END,error=CASE WHEN ?3!='healthy' THEN error END,updated_at=?4 WHERE id=?1 AND provider_state='running' AND coalesce(op,'') NOT IN ('delete','cancel')", [.Text(id.clone()),.Text(machine.clone()),.Text(health),.Integer(now)])?
+        let _ = db.execute("UPDATE provision_intents SET machine=?2,health=?3,op=CASE WHEN ?3='healthy' AND op IN ('create','bootstrap','resume') THEN NULL ELSE op END,error=CASE WHEN ?3!='healthy' THEN error END,updated_at=CASE WHEN op='drain' THEN updated_at ELSE ?4 END WHERE id=?1 AND provider_state='running' AND coalesce(op,'') NOT IN ('delete','cancel')", [.Text(id.clone()),.Text(machine.clone()),.Text(health),.Integer(now)])?
         return
     }
     let rows = db.query("SELECT duties FROM provision_intents WHERE id=? AND op='bootstrap' AND health='pending' AND provider_state='running' AND error IS NULL", [.Text(id.clone())])?

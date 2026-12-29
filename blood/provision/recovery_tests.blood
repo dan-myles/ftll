@@ -8,7 +8,6 @@ priv layer LocalRuntime(move file: str, move at: i64): Runtime {
     fn orphans() -> Vec<str> { [] }
     fn begin_reconcile() -> bool { true }
     fn end_reconcile() {}
-    fn wake() {}
 }
 
 priv layer Registered: Satellites {
@@ -20,7 +19,6 @@ priv layer Registered: Satellites {
     }
     fn cordon(_machine: str, _enabled: bool) fails { ftll.construct.Rejected } { fail refuse("Unexpected cordon.") }
     fn forget(_machine: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected revocation.") }
-    fn drain(_machine: str, _seconds: u64) fails { ftll.construct.Rejected } { fail refuse("Unexpected drain.") }
 }
 
 test "a reopened provision job adopts the labelled machine and refuses to cancel it once ready" {
@@ -49,6 +47,41 @@ test "a reopened provision job adopts the labelled machine and refuses to cancel
                 let cancel = ftll.protocol.provision.Command.Cancel { id: ready.id.clone() }
                 assert (try handle(.Command { request: "cancel",device: .None,json: std.json.encode(cancel) })).is_err()
             }
+        }
+    }
+}
+
+priv layer Busy: Satellites {
+    fn version() -> str { "fixture" }
+    fn verified() -> Pins fails { ftll.construct.Rejected } { fail refuse("Unexpected download.") }
+    fn pair(_machine: str, _duties: Vec<str>, _ttl: u64) -> str fails { ftll.construct.Rejected } { fail refuse("Unexpected pairing.") }
+    fn inspect(_machine: str) -> View fails { ftll.construct.Rejected } {
+        View { registered: true,online: true,ftll: "fixture",opencode: OPENCODE,healthy: true,busy: 1 }
+    }
+    fn cordon(machine: str, enabled: bool) fails { ftll.construct.Rejected } { assert machine.starts_with("boat-") && enabled }
+    fn forget(_machine: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected revocation.") }
+}
+
+test "a busy drain keeps its original deadline through health and provider updates" {
+    provide { std.sys.Host,ftll.store.Sqlite,Busy,LostReply } {
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        for step in subject().steps { db.batch(step)? }
+        set_guard(db,defaults())?
+        db.batch("UPDATE provision_providers SET secret='fixture'")?
+        let now: i64 = 1706743800000
+        let id = record(db,"owner","one",.Add { provider: "boat",size: "small",ttl_secs: .Some(7200) },now)?
+        db.batch("UPDATE provision_intents SET machine=json_extract(spec,'$.name'),op='drain',provider_state='running',provider_status='draining for stop',health='healthy'")?
+        let vm = Vm { id: "vm",intent: id,owner: "owner",state: "running",status: "ready" }
+        provide { LocalRuntime("",now+3599000) } {
+            drain_pending(db,"owner")?
+            observe(db,vm,Runtime.now())?
+            update_health(db,"owner",Runtime.now())?
+            assert db.integer("SELECT updated_at FROM provision_intents WHERE op='drain'",[])? == now
+        }
+        provide { LocalRuntime("",now+3600000) } {
+            drain_pending(db,"owner")?
+            assert db.integer("SELECT count(*) FROM provision_intents WHERE op='stop'",[])? == 1
         }
     }
 }

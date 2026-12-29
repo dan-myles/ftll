@@ -1,0 +1,58 @@
+namespace ftll.provision
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns()/1000000 }
+
+priv fn fleet_view(db: ftll.store.Db, live: ftll.construct.Live, machine: str) -> View
+    needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.construct.Rejected,ftll.store.Error } {
+    let view_ = View { registered: false,online: false,healthy: false,ftll: "",opencode: "",busy: 0 }
+    for item in ftll.construct.machines(db)? {
+        if item.id.value != machine { continue }
+        view_.registered = true
+        view_.online = live.online()?.contains(machine)
+        let version = item.software.split(" ")
+        if version.len() >= 2 && version[0] == "ftll" { view_.ftll = version[1].clone() }
+        if view_.online && live.health(machine)? is .Some(backend) {
+            view_.healthy = backend.healthy
+            view_.opencode = backend.version.clone().unwrap_or("")
+        }
+        let builds = db.integer("SELECT count(*) FROM builds WHERE host=? AND state IN ('syncing','running')",[.Text(machine.clone())])?
+        view_.busy = builds.to_u32()
+        if view_.online {
+            let .Some(load) = live.load(machine)? else { fail refuse("Rental load is unavailable.") }
+            view_.busy += std.num.min(std.u32.MAX-view_.busy,load.running_runs)
+        }
+        break
+    }
+    view_
+}
+
+pub layer RentedFleet(db: ftll.store.Db,dir: str,live: view ftll.construct.Live): Satellites
+    needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random,std.sys.Env,std.sys.Process,ftll.release.Verify } {
+    fn version() -> str { ftll.link.VERSION.clone() }
+    fn verified() -> Pins fails { ftll.construct.Rejected } {
+        let release = ftll.release.release(ftll.release.github(),"v${ftll.link.VERSION}") catch { _ => fail refuse("Cannot find the matching FTLL release.") }
+        pins(release,ftll.link.VERSION)?
+    }
+    fn pair(machine: str, duties: Vec<str>, ttl: u64) -> str fails { ftll.construct.Rejected } {
+        let roles = std.json.decode<Vec<ftll.protocol.fleet.Duty>>(std.json.encode(duties)) catch { _ => fail refuse("Unknown rental role.") }
+        live.pair_satellite(machine,ttl,.Some(roles))?.link
+    }
+    fn inspect(machine: str) -> View fails { ftll.construct.Rejected } {
+        fleet_view(db,live,machine) catch { _ => fail refuse("Cannot check the rental in the fleet.") }
+    }
+    fn cordon(machine: str, enabled: bool) fails { ftll.construct.Rejected } {
+        let level = ftll.protocol.settings.Level.Machine { machine: ftll.protocol.MachineId { value: machine.clone() } }
+        let settings = ftll.construct.settings(db) catch { _ => fail refuse("Cannot read the fleet settings.") }
+        if settings.get(ftll.protocol.fleet.CORDON,level) is .Some(saved) && saved.as_bool() == .Some(enabled) { return }
+        let command = ftll.protocol.settings.Command.Set { key: ftll.protocol.fleet.CORDON.clone(),level,
+            value: .Some(.Bool { value: enabled }),expect: .Some(settings.rev) }
+        let request = std.Uuid.v4() catch { _ => fail refuse("Cannot identify the cordon change.") }
+        let _ = ftll.construct.settings_request(db,dir,"provision-cordon-${request.text()}",command,now_ms()) catch { _ => fail refuse("Cannot change the rental cordon.") }
+    }
+    fn forget(machine: str) fails { ftll.construct.Rejected } {
+        let ids = db.strings("SELECT id FROM devices WHERE role='satellite' AND name=?",[.Text(machine.clone())]) catch { _ => fail refuse("Cannot find the rental device.") }
+        for id in ids {
+            let _ = ftll.construct.revoke(db,id,now_ms()) catch { _ => fail refuse("Cannot revoke the rental device.") }
+        }
+    }
+}

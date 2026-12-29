@@ -1,0 +1,106 @@
+namespace ftll.provision
+
+// No configurable base, redirects, response diagnostics or command output.
+// Only a missing individual sandbox can settle its deletion in the ledger.
+priv fn endpoint(method: str, path: str, key: Option<str>, confirm: Option<str>) -> http.Method
+    fails { ftll.construct.Rejected } {
+    if method == "POST" && path == "/sandboxes" {
+        let .Some(id) = key else { fail refuse("Missing create key.") }
+        if !id.starts_with("ftll-") || !ftll.protocol.is_plain(id) || confirm.is_some() { fail refuse("Invalid create key.") }
+        return .Post
+    }
+    if key.is_some() { fail refuse("Unexpected create key.") }
+    if method == "GET" && path.starts_with("/sandboxes?limit=") && confirm.is_none() {
+        for c in path.chars() { if c < 33 || c > 126 || c == 35 || c == 92 { fail refuse("Invalid Boat query.") } }
+        return .Get
+    }
+    let parts = path.split("/")
+    if parts.len() < 3 || !parts[0].is_empty() || parts[1] != "sandboxes" { fail refuse("Invalid Boat endpoint.") }
+    checked(parts[2])?
+    if method == "DELETE" && parts.len() == 3 && confirm == .Some(parts[2].clone()) { return .Delete }
+    if confirm.is_some() { fail refuse("Unexpected deletion confirmation.") }
+    if parts.len() == 3 {
+        if method == "GET" { return .Get }
+        if method == "PATCH" { return .Patch }
+    }
+    if parts.len() == 4 && method == "POST" && (parts[3] == "stop" || parts[3] == "resume" || parts[3] == "commands") { return .Post }
+    if parts.len() == 5 && parts[3] == "commands" && process_id(parts[4]) {
+        if method == "GET" { return .Get }
+        if method == "DELETE" { return .Delete }
+    }
+    fail refuse("Invalid Boat operation.")
+}
+
+priv fn process_id(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 95 && b != 45 { return false }
+    }
+    true
+}
+
+priv fn send_request(token: str, method: str, path: str, key: Option<str>, confirm: Option<str>, body: str) -> Option<str>
+    needs { ftll.gateway.Network } fails { ftll.construct.Rejected } {
+    let verb = endpoint(method,path,key,confirm)?
+    if token.is_empty() { fail refuse("Missing Boat key.") }
+    let req = http.ClientRequest.new(verb,"$API$path").with_timeout(http.ClientTimeout { connect_ms: 10000,total_ms: 30000 })
+    if key is .Some(id) { req = req.with_header("Idempotency-Key",id) catch { _ => fail refuse("Invalid create key.") } }
+    if confirm is .Some(id) { req = req.with_header("X-Ascii-Confirm-Delete",id) catch { _ => fail refuse("Invalid deletion confirmation.") } }
+    req = req.with_bearer(token) catch { _ => fail refuse("Invalid Boat key.") }
+    if !body.is_empty() { req = req.with_json_body(body) }
+    defer http.internal.zeroize_client_request(mut req)
+    provide { ftll.gateway.Verified,http.DnsLookup } {
+        let stream = http.HttpStream.open(req,http.StreamConfig { allow_http: false,allow_private_ips: false,max_body_bytes: .Some(4194304) }) catch { _ => fail refuse("Boat did not respond.") }
+        defer http.HttpStream.close(move stream)
+        let status = stream.status()
+        if status == 404 && method == "GET" && path.starts_with("/sandboxes/") && path.split("/").len() == 3 { return .None }
+        if status == 401 || status == 403 { fail refuse("Boat refused this key or permission.") }
+        if status == 429 || status == 503 { fail refuse("Boat is busy. Retry later.") }
+        if !stream.is_ok() { fail refuse("Boat refused the operation.") }
+        let bytes = stream.read_all_bytes() catch { _ => fail refuse("Incomplete Boat response.") }
+        defer bytes.zeroize()
+        .Some(std.text.from_utf8(bytes) catch { _ => fail refuse("Invalid Boat response.") })
+    }
+}
+
+pub layer BoatCredentials(dir: str): Credentials needs { ftll.gateway.Network } {
+    fn data() -> str { dir.clone() }
+    fn check(key: ftll.protocol.credential.Secret) -> Option<str> fails { ftll.construct.Rejected } {
+        let .Some(reply) = send_request(key.expose(),"GET","/sandboxes?limit=1",.None,.None,"")? else { fail refuse("Cannot validate Boat key.") }
+        let _ = std.json.decode<Page>(reply) catch { _ => fail refuse("Invalid Boat list.") }
+        .None
+    }
+}
+
+pub layer BoatTransport(db: ftll.store.Db, dir: str): Transport
+    needs { ftll.gateway.Network,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Fs,std.sys.Random } {
+    fn request(method: str, path: str, body: str, idempotency: Option<str>, confirm_delete: Option<str>) -> Option<str> fails { ftll.construct.Rejected } {
+        let .Some(info) = connection(db) catch { _ => fail refuse("Cannot read Boat connection.") } else { fail refuse("Connect Boat first.") }
+        let vault = ftll.secrets.open(dir) catch { _ => fail refuse("Cannot open the vault.") }
+        defer ftll.secrets.close(move vault)
+        let value = vault.resolve(info.secret) catch { _ => fail refuse("Cannot read the Boat key.") }
+        defer ftll.secrets.wipe(move value)
+        let bytes: Vec<u8> = []
+        defer bytes.zeroize()
+        for b in value.expose() { bytes.push(b) }
+        let token = std.text.from_utf8(bytes) catch { _ => fail refuse("Invalid Boat key.") }
+        defer token.zeroize()
+        send_request(token,method,path,idempotency,confirm_delete,body)?
+    }
+    fn setting_up(observed: Vm) -> bool fails { ftll.construct.Rejected } {
+        ftll.provision.setting_up(db,observed,std.time.wall_ns()/1000000)?
+    }
+    fn wait(seconds: u64) fails { ftll.construct.Rejected } { std.sys.Clock.sleep(std.time.millis(seconds.to_i64()*1000)) }
+}
+
+test "Boat routes require the exact delete target and a separate create key" {
+    let id = "bx_23456789"
+    let path = "/sandboxes/$id"
+    let _ = endpoint("DELETE",path,.None,.Some(id.clone()))?
+    assert (try endpoint("DELETE",path,.None,.None)).is_err()
+    assert (try endpoint("DELETE",path,.None,.Some("bx_98765432"))).is_err()
+    assert (try endpoint("POST","/sandboxes",.None,.None)).is_err()
+    assert (try endpoint("DELETE","$path/commands/..",.None,.None)).is_err()
+    assert (try endpoint("GET","//example.com",.None,.None)).is_err()
+}

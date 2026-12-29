@@ -139,6 +139,12 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail reject("Cannot open the project registry.") }
     defer ftll.store.close(move db)
     provide { Routed(state,config,db,link) } {
+        if work is .Job { name } && (try std.text.strip_prefix(name,"checkout:")) is .Ok(data) {
+            let ids = std.json.decode<Vec<str>>(data) catch { _ => fail reject("Invalid checkout destination.") }
+            if ids.len() != 2 || ids[0].is_empty() || ids[1].is_empty() { fail reject("Missing checkout destination.") }
+            copy_for_thread(ftll.protocol.ProjectId { value: ids[0].clone() },ftll.protocol.MachineId { value: ids[1].clone() })?
+            return ""
+        }
         if work is .Job { name: "refresh" } {
             let task: Option<Clone> = std.sync.Shared.with_mutex(state) { mut s =>
                 if s.clones.is_empty() { .None } else { .Some(s.clones[0].clone()) }

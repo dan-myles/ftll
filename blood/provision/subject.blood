@@ -26,6 +26,29 @@ pub fn register(mut all: ftll.construct.Subjects) fails { ftll.construct.Rejecte
     })?
     all.register(subject())?
     all.register(poll_subject())?
+    // Record the transition in the same transaction as the intent. Polls
+    // that only change timestamps do not add entries. Never copy job output.
+    all.register(ftll.construct.Subject {
+        name: "provision_history"
+        steps: [r#"CREATE TABLE provision_history(
+            at INTEGER NOT NULL, intent TEXT NOT NULL, provider_id TEXT,
+            state TEXT NOT NULL, op TEXT, health TEXT NOT NULL, failed INTEGER NOT NULL
+        );
+        CREATE TRIGGER provision_requested AFTER INSERT ON provision_intents BEGIN
+            INSERT INTO provision_history VALUES(NEW.created_at,NEW.id,NEW.provider_id,
+                NEW.provider_state,NEW.op,NEW.health,NEW.error IS NOT NULL);
+        END;
+        CREATE TRIGGER provision_changed AFTER UPDATE ON provision_intents
+        WHEN OLD.provider_id IS NOT NEW.provider_id OR OLD.provider_state IS NOT NEW.provider_state
+          OR OLD.op IS NOT NEW.op OR OLD.health IS NOT NEW.health
+          OR (OLD.error IS NULL) != (NEW.error IS NULL)
+          OR (OLD.provider_status='' AND NEW.provider_status='creating')
+        BEGIN
+            INSERT INTO provision_history VALUES(CAST(unixepoch('subsec')*1000 AS INTEGER),
+                NEW.id,NEW.provider_id,NEW.provider_state,NEW.op,NEW.health,NEW.error IS NOT NULL);
+        END;"#]
+        commands: [],events: [],jobs: []
+    })?
 }
 
 pub fn poll_subject() -> ftll.construct.Subject {

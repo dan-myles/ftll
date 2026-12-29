@@ -164,11 +164,7 @@ pub layer Boat: Provider needs { Transport } {
         let started = std.json.Value.parse(data) catch { _ => fail refuse("Invalid Boat setup reply.") }
         let .Ok(pid) = try started.get("processId") else { fail refuse("Missing Boat process.") }
         let token = if pid.as_u64() is .Some(n) { "$n" } else { pid.as_str().unwrap_or("") }
-        if token.is_empty() || token.len() > 128 { fail refuse("Invalid Boat process.") }
-        for i in 0..token.len() {
-            let b = token.byte(i)
-            if !std.text.is_ascii_alnum(b) && b != 95 && b != 45 { fail refuse("Invalid Boat process.") }
-        }
+        if !process_id(token) { fail refuse("Invalid Boat process.") }
         let remaining: u64 = 1200
         let delay: u64 = 2
         while remaining > 0 {
