@@ -41,7 +41,7 @@ priv fn sidebar(mut app: ftll.ui.App) {
 
 priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client, Cocoa } {
     if update is .Reply(origin, reply) {
-        let confirmed = reply is .Core(.MessageSent | .MessageQueued | .Queued)
+        let confirmed = ftll.ui.message_confirmed(reply)
         if settle_delivery(mut desk, origin, confirmed) && !confirmed {
             deliver(mut desk, ops, .Failed(origin.clone(), "Unexpected reply to message"))
             return
@@ -151,7 +151,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
                 if desk.pages[i].state.preferences.host.pending.get_view(origin.serial) is .Some(.Resend(id)) {
                     let key = id.clone()
                     if reply is .Core(.Queued) { ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Queued(move key)) }
-                    else if reply is .Core(.MessageSent { .. } | .MessageQueued { .. }) {
+                    else if ftll.ui.message_confirmed(reply) {
                         ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Completed)
                     } else { ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, "Could not confirm the message") }
                     return

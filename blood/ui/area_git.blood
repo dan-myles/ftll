@@ -325,7 +325,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             app.problem = "Could not remove the empty thread. $reason"
         }
         .Reply(id, reply) if app.git.sending_comments.contains(id) => {
-            git_comments_received(mut app.git, id, reply is .Core(.MessageSent | .MessageQueued | .Queued))
+            git_comments_received(mut app.git, id, message_confirmed(reply))
         }
         .Failed(id, _) if app.git.sending_comments.contains(id) => git_comments_received(mut app.git, id, false)
         .Feed(id, .Plain(.Fleet { value })) if id == app.git.fleet && id != 0 => {

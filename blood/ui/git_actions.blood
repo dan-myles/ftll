@@ -325,11 +325,11 @@ fn git_edit(mut app: App, move edit: GitEdit) {
 fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
     let sent = std.mem.replace(mut app.git.sent, .None)
     match reply {
-        .Core(.MessageSent | .MessageQueued | .Queued) if sent is .Some(.Core(.MessageSend { .. })) => {
+        _ if message_confirmed(reply) && sent is .Some(.Core(.MessageSend { .. })) => {
             app.git.comments.clear()
             app.git.summary = ""
             git_dismiss(mut app)
-            app.git.result = if reply is .Core(.MessageSent) { "Review sent to thread" } else { "Review queued" }
+            app.git.result = if reply is .Core(.MessageSent | .Accepted) { "Review sent to thread" } else { "Review queued" }
         }
         .Core(.GitRefs { refs, truncated }) if app.nav.sheet is .Some(s) && s.area == .Git && s.path == "pr" => {
             app.git.form.bases = .Some(pr_bases(app.git.workspace, refs))

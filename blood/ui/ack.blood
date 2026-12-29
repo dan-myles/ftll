@@ -1,5 +1,10 @@
 namespace ftll.ui
 
+// Steering an active run returns Accepted without starting another run.
+pub fn message_confirmed(reply: ftll.protocol.Reply) -> bool {
+    reply is .Core(.MessageSent | .Accepted | .MessageQueued | .Queued)
+}
+
 pub struct Submission {
     slash: bool = false
     after: Option<AfterSend> = .None
@@ -117,7 +122,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         reject(mut app, serial, "Expected a new thread")
         return false
     }
-    git_review_ack(mut app, serial, reply is .Core(.MessageSent | .MessageQueued | .Queued))
+    git_review_ack(mut app, serial, message_confirmed(reply))
     if app.pending_submit is .Some(sent) && sent.serial == serial {
         if sent.slash {
             if !(reply is .Core(.Accepted) || reply is .Core(.MessageSent)) {
@@ -133,7 +138,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
             app.pending_submit = .None
             return false
         }
-        if sent.editing.is_none() && reply is .Core(.MessageSent | .MessageQueued | .Queued) {
+        if sent.editing.is_none() && message_confirmed(reply) {
             consume_excerpts(mut app, serial)
         }
         if sent.editing.is_none() && app.conversations.get_view(app.thread) is .Some(local) && sent.conversation == .Some(local.revision) {
