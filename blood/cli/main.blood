@@ -54,9 +54,23 @@ pub fn main() -> u8 {
                     e => problem(e)
                 }
             }
+            "loadout" | "loadouts" => {
+                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(LOADOUT_USAGE) }
+                loadouts(parse("loadout",rest)?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $LOADOUT_USAGE"); 2 }
+                    e => problem(e)
+                }
+            }
             "mcp" if !rest.is_empty() && rest[0] == "serve" => {
                 mcp_serve(parse("serve",rest[1..])?) catch {
                     Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $SERVE_USAGE"); 2 }
+                }
+            }
+            "mcp" => {
+                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line("$MCP_USAGE\n$SERVE_USAGE") }
+                catalog(parse("mcp",rest)?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $MCP_USAGE"); 2 }
+                    e => problem(e)
                 }
             }
             "call" => {

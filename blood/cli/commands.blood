@@ -34,6 +34,8 @@ priv struct Args {
     local: Local
     command: str
     words: Vec<str> = []
+    rest: Vec<str> = []
+    repeated: Map<str,Vec<str>> = Map.new()
     flags: Map<str,str> = Map.new()
     scopes: Option<Vec<ftll.protocol.machine.Scope>> = .None
     json: bool = false
@@ -43,24 +45,44 @@ priv fn parse(command: str, args: [str]) -> Args needs { std.sys.Env } fails { U
     let dir = ftll.construct.default_data_dir() catch { e => fail Usage { message: e.message.clone() } }
     let port = std.num.parse_u16(std.sys.Env.var("FTLL_PORT") ?? "7420") catch { _ => fail Usage { message: "FTLL_PORT needs a number" } }
     let options = Args { command: command.clone(), local: Local { dir,port } }
+    let common = command != "machines" && command != "devices"
+    let switches: Vec<str> = ["--global","--dry-run","--yes","--no-secrets","--stdin","--all","--wait"]
     let i: u64 = 0
     while i < args.len() {
-        let flag = args[i]
+        let flag = args[i].clone()
         i += 1
-        if !flag.starts_with("--") { options.words.push(flag.clone()); continue }
-        if command == "machines" && (flag == "--install" || flag == "--no-copy") { options.flags.insert(flag.clone(),""); continue }
-        if command == "providers" && (flag == "--wait" || flag == "--all") { options.flags.insert(flag.clone(),""); continue }
-        if flag == "--json" && (command == "role" || command == "backup" || command == "settings" || command == "secret" || command == "accounts" || command == "providers") { options.json = true; continue }
-        if i == args.len() { fail Usage { message: "$flag needs a value" } }
-        let value = args[i]
-        i += 1
+        if !flag.starts_with("--") { options.words.push(move flag); continue }
+        if common && flag == "--" {
+            while i < args.len() { options.rest.push(args[i].clone()); i += 1 }
+            break
+        }
+        if common && flag == "--json" { options.json = true; continue }
+        if (common && switches.contains(flag)) || (command == "machines" && (flag == "--install" || flag == "--no-copy")) {
+            options.flags.insert(move flag,"")
+            continue
+        }
+        let value = ""
+        if common && (try flag.split_once("=")) is .Ok(pair) {
+            value = pair.after.clone()
+            flag = pair.before.clone()
+        } else {
+            if i == args.len() { fail Usage { message: "$flag needs a value" } }
+            value = args[i].clone()
+            i += 1
+        }
         match flag {
             "--port" => options.local.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
             "--data-dir" => options.local.dir = value.clone()
-            _ if (command == "accounts" || command == "providers" || command == "settings" || command == "secret" || command == "role") => options.flags.insert(flag.clone(),value.clone())
-            "--agent" if command == "call" || command == "serve" => options.flags.insert(flag.clone(),value.clone())
             "--ssh" | "--name" | "--remote-dir" if command == "machines" => options.flags.insert(flag.clone(),value.clone())
             "--scopes" if command == "devices" => options.scopes = .Some(parse_scopes(value)?)
+            _ if common => {
+                if flag == "--env" || flag == "--header" || flag == "--broker" {
+                    let list = options.repeated.remove(flag) ?? []
+                    list.push(value.clone())
+                    options.repeated.insert(flag.clone(),move list)
+                }
+                options.flags.insert(flag.clone(),value.clone())
+            }
             _ => fail Usage { message: "unknown argument $flag" }
         }
     }
@@ -76,6 +98,7 @@ priv fn rpc(local: Local, name: str, move command: ftll.protocol.Command) -> ftl
 }
 
 priv fn call(args: Args) -> u8 needs { PairHost } fails { Usage, ftll.link.LinkError } {
+    only(args,["--agent"])?
     if args.words.is_empty() || args.words.len() > 2 { fail Usage { message: "give a tool and, optionally, its arguments as JSON" } }
     let tool = args.words[0]
     let arguments = if args.words.len() == 2 { args.words[1].clone() } else { "{}" }

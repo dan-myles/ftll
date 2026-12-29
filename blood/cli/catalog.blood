@@ -1,0 +1,214 @@
+namespace ftll.cli
+
+priv fn catalog_call(args: Args,move command: ftll.protocol.catalog.Command) -> ftll.protocol.catalog.Reply needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(args.local,"ftll mcp",.Catalog(move command))?
+    std.json.decode_bytes<ftll.protocol.catalog.Reply>(bytes) catch { _ => fail .Protocol("Expected a catalog reply") }
+}
+
+priv fn describe_server(server: ftll.protocol.config.McpServer) -> str {
+    match server.transport {
+        .Local { command,.. } => "local: ${std.text.join(command," ")}"
+        .Remote { url,.. } => "remote: $url"
+        .Executor => "the construct's Executor"
+    }
+}
+
+priv fn show_server(entry: ftll.protocol.config.Catalogued,exposed: Option<ftll.protocol.catalog.Exposed>) -> u8 needs { std.sys.Stdio } {
+    let server = entry.server
+    let text = "${server.name} (r${entry.revision.value})\n  server: ${describe_server(server)}"
+    match server.transport {
+        .Local { env,cwd,.. } => {
+            let keys = env.keys()
+            keys.sort()
+            for key in keys { text.push("\n  env $key=${env.get_cloned(key) ?? ""}") }
+            if cwd is .Some(path) { text.push("\n  in $path") }
+        }
+        .Remote { headers,.. } => {
+            let keys = headers.keys()
+            keys.sort()
+            for key in keys { text.push("\n  header $key: ${headers.get_cloned(key) ?? ""}") }
+        }
+        .Executor => ()
+    }
+    if exposed is .Some(e) { text.push("\n  in Executor as tools.${e.slug} (app ${e.app})") }
+    else { text.push("\n  not in Executor; register it with `ftll mcp to-executor ${server.name}`") }
+    if !entry.used_by.is_empty() { text.push("\n  referenced by loadouts ${std.text.join(entry.used_by,", ")}") }
+    print_line(text)
+}
+
+priv fn catalog_entries(args: Args,move cmd: ftll.protocol.config.Command) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    let reply = config_request(args.local,"ftll mcp",move cmd)?
+    let .Exposures { exposed } = catalog_call(args,.Exposed)? else { fail .Protocol("Expected catalog exposures") }
+    match reply {
+        .McpServers { servers } => {
+            if args.json { return pretty("{\"exposed\":${std.json.encode(exposed)},\"servers\":${std.json.encode(servers)}}") }
+            if servers.is_empty() { return print_line("The catalog is empty. Add a server with `ftll mcp add`, or copy this machine's with `ftll mcp import`.") }
+            let rows: Vec<Vec<str>> = [["NAME","SERVER","IN EXECUTOR","LOADOUTS"]]
+            for entry in servers {
+                let server = entry.server
+                let registration = if exposed.get_view(server.name) is .Some(e) { "tools.${e.slug}" } else { "not registered" }
+                let used = if entry.used_by.is_empty() { "-" } else { std.text.join(entry.used_by,", ") }
+                rows.push([server.name.clone(),describe_server(server),move registration,move used])
+            }
+            print_line(columns(rows))
+        }
+        .McpServer { entry } => {
+            let exposure = exposed.get_cloned(entry.server.name)
+            if args.json { return pretty("{\"entry\":${std.json.encode(entry)},\"exposed\":${std.json.encode(exposure)}}") }
+            show_server(entry,exposure)
+        }
+        _ => fail .Protocol("Unexpected catalog response")
+    }
+}
+
+priv fn register_server(args: Args,name: str,testing: bool) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    let reply = catalog_call(args,if testing { .Test { name: name.clone() } } else { .ToExecutor { name: name.clone() } })?
+    if args.json { return pretty(std.json.encode(reply)) }
+    match reply {
+        .Tested { tools } => {
+            let plural = if tools.len() == 1 { "" } else { "s" }
+            let text = "$name answered on the construct with ${tools.len()} tool$plural:"
+            for tool in tools {
+                let description = ""
+                let n: u64 = 0
+                for c in tool.description.chars() {
+                    if n == 80 || c == 10 || c == 13 { break }
+                    description.push_scalar(c)
+                    n += 1
+                }
+                text.push("\n  ${tool.name}")
+                if !description.is_empty() { text.push("  $description") }
+            }
+            print_line(text)
+        }
+        .Exposed { exposed,tools } => {
+            let plural = if tools.len() == 1 { "" } else { "s" }
+            let text = "Registered $name with Executor as tools.${exposed.slug} (${tools.len()} tool$plural):"
+            for tool in tools { text.push("\n  $tool") }
+            print_line("$text\nAgents reach it through the one `executor` server: `search` finds these, `call` runs them. Give every machine that server with `ftll loadout assign executor --global`.")
+        }
+        _ => fail .Protocol("Unexpected catalog response")
+    }
+}
+
+priv fn confirm(question: str,default: bool) -> bool needs { std.sys.Stdio } fails { ftll.link.LinkError } {
+    if !std.sys.Stdio.is_tty(0) { fail .Protocol("$question needs an answer, and this isn't a terminal; pass --yes") }
+    let prompt = if default { "Y/n" } else { "y/N" }
+    std.sys.Stdio.write_out(std.bytes.of_str("$question [$prompt] ")) catch { _ => fail .Closed }
+    let line = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in_max(mut line,1) catch { _ => fail .Closed }) != 0 {
+        if line.byte(line.len()-1) == 10 { break }
+        if line.len() >= 4096 { fail .Protocol("answer too long") }
+    }
+    let answer = (std.bytes.to_str(line) ?? "").trim()
+    if answer.is_empty() { default } else { answer.starts_with("y") || answer.starts_with("Y") }
+}
+
+priv fn executor_command(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    let command: ftll.protocol.executor.Command = if w.len() == 1 || (w.len() == 2 && w[1] == "status") {
+        only(args,[])?
+        .Status
+    } else if w.len() == 2 && w[1] == "off" {
+        only(args,[])?
+        .Configure { mode: .Off }
+    } else if w.len() == 2 && w[1] == "install" {
+        only(args,["--yes"])?
+        let question = "Install Executor ${ftll.protocol.executor.PINNED} (npm package ${ftll.protocol.executor.PACKAGE}) on the machine running your construct, in its own folder? It doesn't touch any Executor of yours."
+        if !args.flags.contains("--yes") && !confirm(question,true)? { return print_line("Nothing was installed.") }
+        let _ = print_line("Installing Executor on the construct; the first install downloads its runtime, so it takes a minute.")
+        .Install
+    } else if w.len() == 3 && w[1] == "use" {
+        only(args,["--key-secret"])?
+        let key = args.flags.get_cloned("--key-secret")
+        let mode: ftll.protocol.executor.Mode = match w[2] {
+            "managed" => .Managed
+            "cloud" => {
+                let .Some(secret) = key else { fail Usage { message: "Executor Cloud needs --key-secret NAME: a personal access token you stored with `ftll secret set NAME`" } }
+                .Cloud { key: secret.clone() }
+            }
+            url if url.starts_with("http://") || url.starts_with("https://") => .Attach { url: url.clone(),key: move key }
+            _ => fail Usage { message: "use takes managed, cloud or an Executor's MCP URL, not ${std.json.encode(w[2])}" }
+        }
+        .Configure { mode: move mode }
+    } else { fail Usage { message: "unknown mcp command ${std.json.encode(std.text.join(w," "))}" } }
+    let bytes = request(args.local,"ftll mcp",.Executor(move command))?
+    let .Ok(.Status { status }) = try std.json.decode_bytes<ftll.protocol.executor.Reply>(bytes) else { fail ftll.link.LinkError.Protocol("Expected Executor status") }
+    if args.json { return pretty(std.json.encode(status)) }
+    let text = executor_summary(status)
+    if status.detail is .Some(detail) { text.push("\n  $detail") }
+    if status.next is .Some(next) { text.push("\n  next: $next") }
+    if status.state == .Running { text.push("\n  Every machine gets it as the `executor` MCP server once the built-in loadout is assigned: `ftll loadout assign executor --global`.") }
+    print_line(text)
+}
+
+priv struct PendingSecret { name: str,value: str }
+
+priv fn server_spec(args: Args,name: str,mut moved: Vec<PendingSecret>) -> ftll.protocol.config.McpServer fails { Usage,ftll.link.LinkError } {
+    if !ftll.protocol.config.is_name(name) { fail Usage { message: "${std.json.encode(name)} can't name an MCP server" } }
+    let remote = args.flags.get_cloned("--url")
+    if remote.is_some() && !args.rest.is_empty() { fail Usage { message: "give --url or a command, not both" } }
+    if remote.is_none() && args.rest.is_empty() { fail Usage { message: "an MCP server needs `-- COMMAND [ARGS...]` or --url URL" } }
+    let flag = if remote.is_some() { "--header" } else { "--env" }
+    let pairs = args.repeated.get_cloned(flag) ?? []
+    let values = Map.new<str,str>()
+    for entry in pairs {
+        let .Ok(pair) = try entry.split_once("=") else { fail Usage { message: "$flag takes KEY=VALUE" } }
+        if ftll.loadouts.looks_secret(pair.before,pair.after) {
+            let key = std.text.ascii_upper_str(ftll.imports.item_name("${name}_${pair.before}")).replace("-","_").replace(".","_")
+            moved.push(PendingSecret { name: key.clone(),value: pair.after.clone() })
+            values.insert(pair.before.clone(),"secret:$key")
+        } else { values.insert(pair.before.clone(),pair.after.clone()) }
+    }
+    let transport: ftll.protocol.config.Transport = if remote is .Some(url) { .Remote { url: url.clone(),headers: move values } }
+        else { .Local { command: args.rest.clone(),env: move values,cwd: args.flags.get_cloned("--cwd") } }
+    let server = ftll.protocol.config.McpServer { name: name.clone(),transport: move transport,disabled: false,broker: [] }
+    server.validate() catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) }
+    move server
+}
+
+priv fn save_secrets(args: Args,secrets: [PendingSecret]) needs { Client } fails { ftll.link.LinkError } {
+    for s in secrets {
+        let value = ftll.protocol.config.SecretValue { value: s.value.clone() }
+        let _ = config_request(args.local,"ftll ${args.command}",.SecretSet { name: s.name.clone(),value: move value })?
+    }
+}
+
+priv fn catalog_change(args: Args,name: str,add: bool) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let secrets: Vec<PendingSecret> = []
+    defer { for i in 0..secrets.len() { secrets[i].value.zeroize() } }
+    let cmd: ftll.protocol.config.Command = if add {
+        only(args,["--env","--header","--cwd","--url"])?
+        let server = server_spec(args,name,mut secrets)?
+        save_secrets(args,secrets)?
+        .McpPut { server: move server,expect: .Any }
+    } else {
+        only(args,[])?
+        .McpDelete { name: name.clone() }
+    }
+    let reply = config_request(args.local,"ftll mcp",move cmd)?
+    if args.json {
+        let json = std.json.encode(reply)
+        return pretty(if add { "[$json]" } else { json.clone() })
+    }
+    let .Changed { rev,changed } = reply else { fail ftll.link.LinkError.Protocol("Expected a catalog change") }
+    let text = ""
+    for secret in secrets { text.push("Stored a value that looked like a secret as secret:${secret.name}, encrypted on the construct.\n") }
+    let done = if add { "Added $name to the catalog" } else { "Removed $name from the catalog" }
+    text.push(if changed { "$done (r${rev.value})." } else { "Nothing to change: it already was so (r${rev.value})." })
+    if add { text.push("\nCheck it with `ftll mcp test $name`, then give agents its tools through Executor with `ftll mcp to-executor $name`.") }
+    print_line(text)
+}
+
+priv fn catalog(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    if w.is_empty() || (w.len() == 1 && w[0] == "list") { only(args,[])?; return catalog_entries(args,.McpList)? }
+    if w[0] == "executor" { return executor_command(args)? }
+    if w.len() == 2 {
+        if w[0] == "add" || w[0] == "rm" { return catalog_change(args,w[1],w[0] == "add")? }
+        only(args,[])?
+        if w[0] == "show" { return catalog_entries(args,.McpGet { name: w[1].clone() })? }
+        if w[0] == "test" || w[0] == "to-executor" { return register_server(args,w[1],w[0] == "test")? }
+    }
+    fail Usage { message: "unknown mcp command ${std.json.encode(std.text.join(w," "))}" }
+}

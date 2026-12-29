@@ -1,0 +1,197 @@
+namespace ftll.cli
+
+priv fn scope_text(scope: ftll.protocol.config.Scope) -> str {
+    match scope {
+        .Global => "global"
+        .Machine { machine } => "machine ${machine.value}"
+        .Project { project } => "project ${project.value}"
+    }
+}
+
+priv fn assigned(scopes: [ftll.protocol.config.Scope]) -> str {
+    if scopes.is_empty() { return "not assigned" }
+    let names: Vec<str> = []
+    for scope in scopes { names.push(scope_text(scope)) }
+    std.text.join(names,", ")
+}
+
+priv fn item_counts(items: Map<str,u32>) -> str {
+    let counts: Vec<str> = []
+    for kind in ftll.protocol.config.Kind.all() {
+        let name = kind.name()
+        if items.get_cloned(name) is .Some(n) { counts.push("$n $name") }
+    }
+    if counts.is_empty() { "empty" } else { std.text.join(counts,", ") }
+}
+
+priv fn machine_names(machines: [ftll.protocol.MachineId]) -> str {
+    let names: Vec<str> = []
+    for machine in machines { names.push(machine.value.clone()) }
+    std.text.join(names,", ")
+}
+
+priv fn status_note(state: ftll.protocol.config.MachineState) -> str {
+    if state.error is .Some(message) { return "error: $message" }
+    let note = match state.took {
+        .Some(.Live) => "live"
+        .Some(.Restarted) => "OpenCode restarted"
+        .Some(.NoBackend) => "no agent backend"
+        .Some(.RestartWaiting { runs }) => if runs == 1 { "OpenCode restarts when 1 run ends" } else { "OpenCode restarts when $runs runs end" }
+        .None => "-"
+    }
+    if !state.in_sync && !state.online { note = "converges when it's back" }
+    if state.deadbolt is .Some(info) { note.push("; $info") }
+    move note
+}
+
+priv fn item_detail(item: ftll.protocol.config.Item) -> str {
+    match item {
+        .Mcp(server) => if server.transport is .Executor { "the construct's Executor, through FTLL" } else { describe_server(server) }
+        .McpRef(_) => "from the MCP catalog"
+        .Setting(setting) => std.json.encode(setting.value)
+        .Agent(agent) => agent.description.clone() ?? (if agent.mode == .Primary { "primary agent" } else { "subagent" })
+        .Rule(rule) => "${rule.text.lines().len()} lines"
+        .Skill(skill) => {
+            let bytes: u64 = 0
+            for file in skill.files { bytes += file.size }
+            "${skill.files.len()} files, ${file_size(bytes)}"
+        }
+    }
+}
+
+priv fn effective_set(what: str,effective: ftll.protocol.config.Effective) -> u8 needs { std.sys.Stdio } {
+    if effective.items.is_empty() { return print_line("Nothing applies to $what.") }
+    let rows: Vec<Vec<str>> = [["ITEM","FROM","WHAT"]]
+    for entry in effective.items {
+        let via = if entry.loadout == entry.defined_in { "" } else { "${entry.defined_in} via " }
+        rows.push([entry.item.reference(),"${via}${entry.loadout} (${scope_text(entry.scope)})",item_detail(entry.item)])
+    }
+    let text = "Effective set for $what:\n${columns(rows)}"
+    for line in effective.overridden { text.push("\nReplaced: $line.") }
+    for name in effective.missing_secrets { text.push("\nMissing secret $name: set it with `ftll secret set $name`.") }
+    print_line(text)
+}
+
+priv fn print_config(args: Args,reply: ftll.protocol.config.Reply,what: str) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    if args.json { return pretty(std.json.encode(reply)) }
+    match reply {
+        .Changed { rev,changed } => {
+            if !changed { return print_line("Nothing to change: it already was so (r${rev.value}).") }
+            print_line("Done: the config is at r${rev.value} now.")
+        }
+        .Loadouts { loadouts } => {
+            if loadouts.is_empty() { return print_line("No loadouts yet. Make one with `ftll loadout new NAME`, or copy what this machine has with `ftll loadout import --dry-run`.") }
+            let rows: Vec<Vec<str>> = [["LOADOUT","ITEMS","EXTENDS","ASSIGNED","CHANGED"]]
+            for l in loadouts {
+                let parents = if l.extends.is_empty() { "-" } else { std.text.join(l.extends,", ") }
+                rows.push([l.name.clone(),item_counts(l.items),move parents,assigned(l.assigned),"r${l.revision.value}"])
+            }
+            print_line(columns(rows))
+        }
+        .Loadout { saved } => {
+            let json = std.json.encode(saved.loadout)
+            let body = std.json.format_pretty(json) ?? json.clone()
+            print_line("# ${saved.loadout.name} \u{2014} changed at r${saved.revision.value}, ${assigned(saved.assigned)}\n$body")
+        }
+        .Effective { effective } => effective_set(what,effective)
+        .Status { rev,machines } => {
+            let text = "Config is at r${rev.value}."
+            if machines.is_empty() { return print_line("$text No machine has linked to this construct yet.") }
+            let rows: Vec<Vec<str>> = [["MACHINE","STATE","APPLIED","ITEMS","NOTE"]]
+            for m in machines {
+                let state = if m.in_sync { "in sync" } else if m.online { "drift" } else { "offline, pending" }
+                let applied = if m.applied is .Some(a) { "r${a.value}" } else { "none" }
+                if !m.in_sync || m.applied.is_none() { applied.push(" (wants r${m.wanted.value})") }
+                rows.push([m.machine.value.clone(),move state,move applied,item_counts(m.items),status_note(m)])
+            }
+            print_line("$text\n${columns(rows)}")
+        }
+        .Synced { pushed,offline } => {
+            let lines: Vec<str> = []
+            if !pushed.is_empty() { lines.push("Pushing the config to ${machine_names(pushed)} now. `ftll loadout status` shows when it's applied.") }
+            if !offline.is_empty() {
+                let verb = if offline.len() == 1 { "is" } else { "are" }
+                lines.push("${machine_names(offline)} $verb offline; it gets the config when it's back.")
+            }
+            print_line(if lines.is_empty() { "No machine has linked to this construct yet." } else { std.text.join(lines,"\n") })
+        }
+        _ => fail .Protocol("Unexpected loadout response")
+    }
+}
+
+priv fn project_id(args: Args) -> Option<ftll.protocol.ProjectId> needs { Client } fails { ftll.link.LinkError } {
+    let .Some(wanted) = args.flags.get_cloned("--project") else { return .None }
+    let .Projects { projects } = rpc(args.local,"ftll loadout",.Core(.ProjectList))? else { fail .Protocol("the construct didn't list its projects") }
+    let path: Option<str> = try std.sys.Fs.resolve(wanted)
+    let result: Option<ftll.protocol.ProjectId> = .None
+    for project in projects {
+        let matches = project.id.value == wanted || project.name == wanted
+        if path is .Some(dir) {
+            if dir == project.path { matches = true }
+            for checkout in project.checkouts { if checkout.path == dir { matches = true } }
+        }
+        if !matches { continue }
+        if result.is_some() { fail .Protocol("more than one project is named $wanted; give its id") }
+        result = .Some(project.id.clone())
+    }
+    if result.is_none() { fail .Protocol("no project is $wanted; give its id, name or folder") }
+    move result
+}
+
+priv fn assign_loadout(args: Args,name: str,on: bool) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    only(args,["--global","--machine","--project"])?
+    if args.flags.len() > 1 { fail Usage { message: "give one of --global, --project or --machine" } }
+    let scope: ftll.protocol.config.Scope = if project_id(args)? is .Some(project) { .Project { project } }
+        else if selected_machine(args) is .Some(machine) { .Machine { machine } } else { .Global }
+    let what = scope_text(scope)
+    let assignment = ftll.protocol.config.Assignment { loadout: name.clone(),scope: move scope }
+    let reply = config_request(args.local,"ftll loadout",if on { .Assign { assignment: move assignment } } else { .Unassign { assignment: move assignment } })?
+    if args.json { return pretty(std.json.encode(reply)) }
+    let .Changed { rev,changed } = reply else { fail ftll.link.LinkError.Protocol("Expected a config change") }
+    if !changed { return print_line("$name already was assigned to $what.") }
+    if on { return print_line("Assigned $name to $what (r${rev.value}). Machines it applies to get it now, offline ones when they're back.") }
+    print_line("Unassigned $name from $what (r${rev.value}). Machines drop what it brought.")
+}
+
+priv fn loadouts(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    let what = ""
+    let command: ftll.protocol.config.Command = if w.is_empty() || (w.len() == 1 && w[0] == "list") {
+        only(args,[])?
+        .LoadoutList
+    } else if w.len() == 2 && w[0] == "show" {
+        only(args,[])?
+        .LoadoutGet { name: w[1].clone() }
+    } else if w.len() == 2 && w[0] == "new" {
+        only(args,["--extends","--description"])?
+        let entry = ftll.protocol.config.Loadout { name: w[1].clone(),description: args.flags.get_cloned("--description") ?? "" }
+        if args.flags.get_cloned("--extends") is .Some(parents) {
+            for name in parents.split(",") { if !name.trim().is_empty() { entry.extends.push(name.trim()) } }
+        }
+        entry.validate() catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) }
+        .LoadoutPut { loadout: move entry,expect: .New }
+    } else if w.len() == 2 && w[0] == "delete" {
+        only(args,[])?
+        .LoadoutDelete { name: w[1].clone() }
+    } else if w.len() == 2 && (w[0] == "assign" || w[0] == "unassign") {
+        return assign_loadout(args,w[1],w[0] == "assign")?
+    } else if w.len() == 1 && w[0] == "status" {
+        only(args,[])?
+        .Status
+    } else if w.len() == 1 && w[0] == "sync" {
+        only(args,["--machine"])?
+        .Sync { machine: selected_machine(args) }
+    } else if w.len() == 1 && w[0] == "resolve" {
+        only(args,["--machine","--project"])?
+        let machine = selected_machine(args)
+        let project = project_id(args)?
+        what = if machine is .Some(m) { "machine ${m.value}" } else { "" }
+        if project is .Some(p) {
+            if !what.is_empty() { what.push(" in ") }
+            what.push("project ${p.value}")
+        }
+        if what.is_empty() { what = "every machine (global)" }
+        .Resolve { machine: move machine,project: move project }
+    } else { fail Usage { message: "unknown loadout command ${std.json.encode(std.text.join(w," "))}" } }
+    print_config(args,config_request(args.local,"ftll loadout",move command)?,what)?
+}

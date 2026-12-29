@@ -37,11 +37,16 @@ priv fn request(local: Local, name: str, move command: ftll.protocol.Command) ->
     fails { ftll.link.LinkError } {
     let (stream,link) = local_link(local,name)?
     defer stream.close()
-    let taking_backup = command is .Backup(.Now)
+    let timeout: u32 = match command {
+        .Backup(.Now) => 1800000
+        .Executor(.Install) => 960000
+        .Catalog(.Test { .. }) | .Catalog(.ToExecutor { .. }) | .Executor(.Configure { .. }) => 360000
+        _ if name == "ftll accounts" => 90000
+        _ => 60000
+    }
     let request = ftll.protocol.ClientRequest { id: request_id()?, request: .Command(move command) }
     let payload = std.json.encode(request)
     defer payload.zeroize()
-    let timeout: u32 = if taking_backup { 1800000 } else if name == "ftll accounts" { 90000 } else { 60000 }
     exchange(mut link,stream,payload,timeout)?
 }
 

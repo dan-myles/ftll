@@ -51,3 +51,29 @@ ftll backup [list] | now | restore NAME [--port N] [--data-dir PATH] [--json]
 ftll up | construct … --override    start a construct that was exported with --move
 ftll update [--channel stable|nightly] [--check] [--label LABEL]   the channel's newest signed release
 ftll update --from BINARY|CHECKOUT [--label LABEL]   put another build in place of the service's"#
+
+priv const MCP_USAGE: str = r#"ftll mcp list | show NAME | rm NAME | test NAME | to-executor NAME
+ftll mcp add NAME [--env K=V]... [--cwd DIR] -- COMMAND [ARGS...]
+ftll mcp add NAME --url URL [--header K=V]...
+ftll mcp import [--from claude|opencode|codex|cursor|all] [--dry-run] [--yes] [--no-secrets]
+ftll mcp executor [status] | install [--yes] | off
+ftll mcp executor use managed | use URL [--key-secret NAME] | use cloud --key-secret NAME
+(each takes --port N, --data-dir D and --json)
+
+The recommended setup: keep MCP servers here, in the catalog on the construct, register each with
+Executor (`ftll mcp to-executor NAME`), and give every machine only `executor`
+(`ftll loadout assign executor --global`). Servers that must run on each machine (local file
+tools) can still go in a loadout (`ftll loadout add LOADOUT mcp NAME`)."#
+
+priv const LOADOUT_USAGE: str = r#"ftll loadout list | show NAME | new NAME [--extends a,b] [--description TEXT] | edit NAME | delete NAME
+ftll loadout add NAME mcp SERVER [--env K=V]... [--cwd DIR] -- COMMAND [ARGS...]
+ftll loadout add NAME mcp SERVER --url URL [--header K=V]...
+ftll loadout add NAME skill DIR | agent FILE.md | rule FILE.md|- [--name N] | setting KEY=VALUE | deadbolt-mcp
+ftll loadout add NAME mcp SERVER --broker 'ALIAS=URL,bearer=deadbolt://...,env=KEY[,base-env=NAME]' -- COMMAND
+ftll loadout rm NAME ITEM
+ftll loadout assign|unassign NAME [--global | --project P | --machine M]
+ftll loadout resolve [--machine M] [--project P]
+ftll loadout status | sync [--machine M]
+ftll loadout import [--from claude|opencode|codex|cursor|all] [--name N] [--dry-run] [--yes] [--no-secrets]
+ftll loadout export NAME DIR | apply-dir DIR
+(each takes --port N, --data-dir D and --json)"#
