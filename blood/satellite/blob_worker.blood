@@ -24,13 +24,7 @@ priv fn lane_write(rpc: ConstructRpc, slot: u64, id: u64, bytes: [u8], deadline:
     }
 }
 
-priv fn upload_channel() -> std.sync.Channel<ftll.link.Frame> { std.sync.Channel.new<ftll.link.Frame>(1) }
-
-priv fn close_uploads(move channel: std.sync.Channel<ftll.link.Frame>) { std.sync.Channel.release(move channel) }
-
 priv layer BlobLink(move rpc: ConstructRpc, slot: u64): ftll.blobs.Transfer needs { std.sys.Clock } {
-    let uploads: std.sync.Channel<ftll.link.Frame> = upload_channel()
-    defer close_uploads(move uploads)
     let client: ConstructRpc = move rpc
     defer ConstructRpc.release(move client)
     fn accept(ticket: ftll.protocol.LaneTicket) fails { ftll.blobs.Error } {
@@ -64,13 +58,6 @@ priv layer BlobLink(move rpc: ConstructRpc, slot: u64): ftll.blobs.Transfer need
     }
     fn reply(id: u64, response: ftll.protocol.CoreReply) fails { ftll.blobs.Error } {
         let _ = lane_call(client,slot,.Answer(answer(id,.Core(response.clone()))),lane_limit())?
-    }
-    fn put(blob: ftll.protocol.BlobId, size: u64, ticket: ftll.protocol.LaneTicket, deadline: u64) -> u64 fails { ftll.blobs.Error } {
-        begin_artifact(client,slot,blob,size,ticket,deadline,uploads)?
-        ticket.lane.value
-    }
-    fn accepted(id: u64, deadline: u64) -> bool fails { ftll.blobs.Error } {
-        artifact_saved(uploads,deadline)?
     }
 }
 

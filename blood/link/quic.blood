@@ -159,27 +159,6 @@ pub linear struct LaneStream {
     pub id: u64,
 }
 
-pub fn Quic.accept_ticket(conn: view Quic, mut link: Link, ticket: ftll.protocol.LaneTicket) -> LaneStream from { conn } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
-    let io = conn.stream(false)?
-    errdefer io.close()
-    let frame = link.lanes.accept(ticket, std.sys.Clock.now() / 1000000)?
-    io.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS)?
-    LaneStream { io, id: ticket.lane.value }
-}
-
-pub fn Quic.incoming_lane(conn: view Quic, mut link: Link) -> LaneStream from { conn } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
-    let io = conn.stream(true)?
-    errdefer io.close()
-    let first = io.read_frame(link.local_limit, std.sys.Clock.now() + HANDSHAKE_NS)?
-    let .LaneAccept(id, window) = first else { link.closed = true; fail .Protocol("expected lane accept") }
-    let response = link.lanes.confirm(id, window, std.sys.Clock.now() / 1000000) catch {
-        e => { link.closed = true; fail e },
-    }
-    io.send(response, link.peer_limit, std.sys.Clock.now() + WRITE_NS)?
-    if response is .LaneReset(_, reason) { fail .LaneReset(move reason) }
-    LaneStream { io, id }
-}
-
 priv fn check_lane(frame: Frame, expected: u64) fails { LinkError } {
     match frame {
         .LaneData(id, _) | .LaneCredit(id, _) | .LaneEnd(id) | .LaneReset(id, _) => {

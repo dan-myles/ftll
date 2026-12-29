@@ -433,15 +433,6 @@ pub fn Relay.serve(r: Relay, quic_port: u16, capacity: u64, stop: std.sync.WaitF
     pump_routes(r,sockets,capacity,quic_port,"",paths,.None,stop)?
 }
 
-pub fn Relay.serve_paths(r: Relay, quic_port: u16, capacity: u64, paths: Paths, key: MachineKey, stop: std.sync.WaitFlag)
-    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
-    fails { LinkError, std.os.Errno, std.sys.IoError } {
-    if capacity == 0 || capacity > 4096 { fail .Protocol("invalid relay listener capacity") }
-    let sockets: Vec<std.os.Fd> = []
-    defer close_bridges(move sockets)
-    pump_routes(r,sockets,capacity,quic_port,"",paths,.Some(key.clone()),stop)?
-}
-
 /// Forward only to the local address the QUIC listener actually bound.
 /// For a wildcard listener the caller supplies its loopback address.
 pub fn Relay.serve_at(r: Relay, local: std.sys.SocketAddr, capacity: u64, paths: Paths, key: MachineKey, stop: std.sync.WaitFlag)
@@ -470,12 +461,6 @@ pub fn RelayBridge.address(bridge: RelayBridge) -> std.sys.SocketAddr needs { st
 
 pub fn RelayBridge.close(move bridge: RelayBridge) needs { std.sys.Net } {
     match bridge { RelayBridge { sockets } => close_bridges(move sockets) }
-}
-
-pub fn Relay.dial_paths(r: Relay, bridge: RelayBridge, quic_port: u16, peer: str, paths: Paths, key: MachineKey, stop: std.sync.WaitFlag)
-    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
-    fails { LinkError, std.os.Errno, std.sys.IoError } {
-    pump_routes(r,bridge.sockets,1,quic_port,peer,paths,.Some(key.clone()),stop)?
 }
 
 priv fn pump_routes(r: Relay, sockets: Vec<std.os.Fd>, capacity: u64, quic_port: u16, fixed: str, paths: Paths, mobility: Option<MachineKey>, stop: std.sync.WaitFlag)

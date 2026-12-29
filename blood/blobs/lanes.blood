@@ -8,9 +8,7 @@ pub service Transfer {
     fn finish(lane: ftll.protocol.LaneId) fails { Error }
     fn reset(lane: ftll.protocol.LaneId)
     fn get(blob: ftll.protocol.BlobId, deadline: u64) -> ftll.protocol.CoreReply fails { Error }
-    fn put(blob: ftll.protocol.BlobId, size: u64, ticket: ftll.protocol.LaneTicket, deadline: u64) -> u64 fails { Error }
     fn reply(id: u64, response: ftll.protocol.CoreReply) fails { Error }
-    fn accepted(id: u64, deadline: u64) -> bool fails { Error }
 }
 
 priv fn deadline(size: u64) -> u64 needs { std.sys.Clock } fails { Error } {
@@ -92,14 +90,4 @@ pub fn Blobs.put(b: Blobs, request: u64, ticket: ftll.protocol.LaneTicket, id: f
     Transfer.accept(ticket)?
     if b.has(id) { Transfer.reset(ticket.lane) } else { b.take(ticket.lane,id,size,until)? }
     Transfer.reply(request,.Accepted)?
-}
-
-pub fn Blobs.push_to(b: Blobs, id: ftll.protocol.BlobId, size: u64) needs { Transfer,std.sys.Fs,std.sys.Clock } fails { Error,std.sys.IoError } {
-    let until = deadline(size)?
-    let fd = std.sys.Fs.open(b.path(id),.ReadNonBlockNoFollow)?
-    defer std.sys.Fs.close_quiet(move fd)
-    let ticket = Transfer.offer(size)?
-    let request = Transfer.put(id,size,ticket,until)?
-    let _sent: Option<()> = try send_file(ticket.lane,fd,size,until)
-    if !Transfer.accepted(request,until)? { fail Error.Closed }
 }
