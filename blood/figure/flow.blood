@@ -1,0 +1,122 @@
+namespace ftll.figure
+
+priv fn blanks(s: str,mut i: u64) {
+    while byte(s,i) == 32 || byte(s,i) == 9 { i += 1 }
+}
+
+// Only an unquoted delimiter ends the label. Brackets and semicolons
+// inside quoted prose belong to the label, not the language.
+priv fn boundary(s: str,start: u64,delimiter: str) -> u64 fails { Unsupported } {
+    let quoted = false
+    let i = start
+    while i < s.len() {
+        if byte(s,i) == 92 && byte(s,i+1) == 34 { i += 2; continue }
+        if byte(s,i) == 34 { quoted = !quoted }
+        if !quoted && byte(s,i) == delimiter.byte(0) && s[i..s.len()].starts_with(delimiter) { return i }
+        i += 1
+    }
+    fail Unsupported {}
+}
+
+priv fn statements(source: str) -> Vec<str> fails { Unsupported } {
+    let out: Vec<str> = []
+    for raw in source.lines() {
+        if out.len() >= 128 { fail Unsupported {} }
+        let s = raw.trim()
+        if s.starts_with("%%") { out.push(""); continue }
+        let start: u64 = 0
+        let quoted = false
+        for i in 0..s.len() {
+            if s.byte(i) == 34 && (i == 0 || s.byte(i-1) != 92) { quoted = !quoted }
+            if quoted || s.byte(i) != ';' { continue }
+            out.push(s[start..i].clone())
+            if out.len() >= 128 { fail Unsupported {} }
+            start = i+1
+        }
+        if start < s.len() || start == 0 { out.push(s[start..s.len()].clone()) }
+    }
+    move out
+}
+
+priv fn flow_node(mut g: Graph,s: str,mut i: u64) -> u64 fails { Unsupported } {
+    let start = i
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '-' && (byte(s,i+1) == '-' || byte(s,i+1) == '.') { break }
+        if c <= 32 || c == '(' || c == '[' || c == '{' || c == '=' || c == '<' || c == ':' || c == '&' { break }
+        i += 1
+    }
+    let id = s[start..i]
+    blanks(s,mut i)
+    let rest = s[i..s.len()]
+    for (open,close,form) in [("[[","]]",Shape.Double),("[(",")]",Shape.Cylinder),("([","])",Shape.Pill),("((","))",Shape.Circle),("{{","}}",Shape.Hex),("[","]",Shape.Rect),("(",")",Shape.Rounded),("{","}",Shape.Diamond)] {
+        if !rest.starts_with(open) { continue }
+        let a = i+open.len()
+        let b = boundary(s,a,close)?
+        i = b+close.len()
+        return node(mut g,id,form,s[a..b])?
+    }
+    node(mut g,id)?
+}
+
+priv fn endpoints(mut g: Graph,s: str,mut i: u64) -> Vec<u64> fails { Unsupported } {
+    let ids: Vec<u64> = []
+    loop {
+        blanks(s,mut i)
+        let n = flow_node(mut g,s,mut i)?
+        if ids.len() >= 40 { fail Unsupported {} }
+        ids.push(n)
+        blanks(s,mut i)
+        while s[i..s.len()].starts_with(":::") {
+            i += 3
+            let a = i
+            while i < s.len() {
+                let c = s.byte(i)
+                if c == '-' && (byte(s,i+1) == '-' || byte(s,i+1) == '.') { break }
+                if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) && c != '_' && c != '-' { break }
+                i += 1
+            }
+            if i == a { fail Unsupported {} }
+            g.nodes[n].class_name = s[a..i].clone()
+            blanks(s,mut i)
+        }
+        if byte(s,i) != '&' { break }
+        i += 1
+    }
+    move ids
+}
+
+priv fn flow(mut g: Graph,s: str) fails { Unsupported } {
+    let i: u64 = 0
+    let from = endpoints(mut g,s,mut i)?
+    while i < s.len() {
+        let rest = s[i..s.len()]
+        let text = ""
+        let op = ""
+        for arrow in ["<-->","-.->","-->","==>","---","-.-","==="] {
+            if rest.starts_with(arrow) { op = arrow.clone(); i += arrow.len(); break }
+        }
+        if op.is_empty() {
+            for (prefix,close) in [("-- ","-->"),("-. ",".->"),("== ","==>")] {
+                if !rest.starts_with(prefix) { continue }
+                let a = i+prefix.len()
+                let b = boundary(s,a,close)?
+                text = s[a..b].trim().clone()
+                i = b+close.len()
+                op = close.clone()
+                break
+            }
+        }
+        if op.is_empty() { fail Unsupported {} }
+        blanks(s,mut i)
+        if byte(s,i) == '|' {
+            let b = boundary(s,i+1,"|")?
+            text = s[i+1..b].clone()
+            i = b+1
+        }
+        let to = endpoints(mut g,s,mut i)?
+        if from.len()*to.len() > 56-g.edges.len() { fail Unsupported {} }
+        for a in from { for b in to { edge(mut g,a,b,op,text)? } }
+        from = move to
+    }
+}

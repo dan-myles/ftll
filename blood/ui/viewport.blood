@@ -18,7 +18,7 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
         for item in line.figures {
             if item.start == span.start && item.end == span.end && item.picture is .Some(p) {
                 let scale = inline_scale(p,w.width,w.font)
-                p.paint(mut v,theme,x,y+(w.font.line_height-p.h*scale)*0.5,scale)
+                p.paint(mut v,theme,x,y+w.font.line_height*0.5-p.axis*scale,scale)
                 return
             }
         }

@@ -1,0 +1,59 @@
+namespace ftll.figure
+
+priv struct Styles {
+    definitions: Map<str,ui.Color> = Map.new()
+    assigned: Map<str,str> = Map.new()
+    nodes: Map<str,ui.Color> = Map.new()
+    links: Map<str,ui.Color> = Map.new()
+}
+
+// Keep a tint only. Fonts, CSS, URLs and other declarations have no effect.
+priv fn tint(s: str) -> Option<ui.Color> {
+    let value: Option<ui.Color> = .None
+    for pair in s.split(",") {
+        let .Ok(property) = try pair.split_once(":") else { continue }
+        let key = property.before.trim()
+        if key != "stroke" && key != "fill" { continue }
+        let hex = property.after.trim()
+        if !hex.starts_with("#") || (hex.len() != 4 && hex.len() != 7) { continue }
+        let rgb: u32 = 0
+        let valid = for i in 1..hex.len() {
+            let c = hex.byte(i)
+            let n = if c >= '0' && c <= '9' { c-48 } else if c >= 'A' && c <= 'F' { c-55 }
+                else if c >= 'a' && c <= 'f' { c-87 } else { break false }
+            rgb = if hex.len() == 4 { rgb*256+n.to_u32()*17 } else { rgb*16+n.to_u32() }
+        } else { true }
+        if valid {
+            value = .Some(ui.Color.from_rgb(rgb,1.0))
+            if key == "stroke" { break }
+        }
+    }
+    value
+}
+
+priv fn styling(mut styles: Styles,s: str,classes: bool) -> bool {
+    if !(s.starts_with("style ") || s.starts_with("classDef ") || s.starts_with("linkStyle ") ||
+        (!classes && s.starts_with("class "))) { return false }
+    if s.len() > 512 { return true }
+    let .Ok(head) = try s.split_once(" ") else { return true }
+    let .Ok(body) = try head.after.trim().split_once(" ") else { return true }
+    let color = tint(body.after)
+    for id in body.before.split(",") {
+        if id.is_empty() { continue }
+        if head.before == "class" { styles.assigned.insert(id.clone(),body.after.trim().clone()) }
+        else if color is .Some(c) {
+            match head.before {
+                "style" => styles.nodes.insert(id.clone(),c),
+                "linkStyle" => styles.links.insert(id.clone(),c),
+                _ => styles.definitions.insert(id.clone(),c),
+            }
+        }
+    }
+    true
+}
+
+priv fn node_color(styles: Styles,n: Node) -> Option<ui.Color> {
+    if styles.nodes.lookup(n.id) is .Some(c) { return .Some(c) }
+    let name = styles.assigned.lookup(n.id) ?? n.class_name.clone()
+    styles.definitions.lookup(if name.is_empty() { "default" } else { name })
+}

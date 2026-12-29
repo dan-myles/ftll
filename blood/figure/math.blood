@@ -324,6 +324,7 @@ priv fn formula(source: str,inline: bool) -> Picture fails { Unsupported } {
     let p = move b.ink
     for i in 0..p.marks.len() { p.marks[i].y += b.up }
     p.w = b.w
+    p.axis = b.up
     p.h = b.up+b.down
     move p
 }

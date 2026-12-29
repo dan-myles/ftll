@@ -47,7 +47,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     let f = base_font
     if line.kind == .Body {
         for item in line.figures {
-            if item.picture is .Some(p) { f.line_height = f.line_height.max(p.h*inline_scale(p,width,f)) }
+            if item.picture is .Some(p) { f.line_height = f.line_height.max(p.axis.max(p.h-p.axis)*2.0*inline_scale(p,width,f)) }
         }
     }
     let same = line.layout.width == width && line.layout.font == f && line.layout.paragraph_gap == gap

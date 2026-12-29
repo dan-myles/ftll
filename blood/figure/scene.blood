@@ -6,18 +6,21 @@ pub struct Unsupported {}
 pub enum Kind { Diagram, Formula, Inline }
 
 priv struct Mark {
+    tint: Option<ui.Color> = .None
     x: f32, y: f32, w: f32, h: f32
     text: str = "", size: f32 = 0.0, radius: f32 = 0.0
-    frame: bool = false, fill: bool = false
+    frame: bool = false, fill: bool = false, caption: bool = false
 }
 
 @derive(Copy)
 priv struct Path {
+    tint: Option<ui.Color> = .None
     x: f32, y: f32, u: f32, v: f32
     curve: bool = false, vertical: bool = false
 }
 
 pub struct Picture {
+    pub axis: f32 = 0.0
     pub w: f32 = 0.0, pub h: f32 = 0.0
     priv marks: Vec<Mark> = []
     priv slices: Vec<Slice> = []
@@ -27,7 +30,13 @@ pub struct Picture {
 priv fn byte(s: str,i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
 
 priv fn label(mut p: Picture,x: f32,y: f32,w: f32,size: f32,s: str) {
-    p.marks.push(Mark { x,y,w,h: size*1.32,size,text: s.clone() })
+    if s.contains("\n") {
+        let rows = s.lines()
+        for j in 0..rows.len() {
+            let top = y+(j.to_f32()-(rows.len().to_f32()-1.0)*0.5)*size*1.32
+            p.marks.push(Mark { x,y: top,w,h: size*1.32,size,text: rows[j].clone() })
+        }
+    } else { p.marks.push(Mark { x,y,w,h: size*1.32,size,text: s.clone() }) }
 }
 
 priv fn rule(mut p: Picture,x: f32,y: f32,w: f32,h: f32) {
@@ -42,11 +51,17 @@ pub fn Picture.paint<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,x: f32
     for m in p.marks {
         let at = ui.Rect.new(x+m.x*scale,y+m.y*scale,m.w*scale,m.h*scale)
         if m.size > 0.0 {
+            if m.caption { let _ = v.paint_rect(ui.PaintRect { at,fill: t.well,radius: 2.0 }) }
             let font = ui.Font { size_pt: m.size*scale,line_height: at.h,align: .Center,..ftll.design.TEXT_REPLY }
             let _ = v.paint_text(m.text,ui.PaintText { at,font,color: t.ink })
         } else {
             let fill = if m.frame { if m.fill { t.raised } else { ui.Color.clear() } } else { t.ink }
-            let _ = v.paint_rect(ui.PaintRect { at,fill,radius: m.radius*scale,border_w: if m.frame { 1.0 } else { 0.0 },border_color: t.ink3.scale_alpha(0.6) })
+            let border = t.ink3.scale_alpha(0.6)
+            if m.tint is .Some(color) {
+                fill = color.scale_alpha(0.14)
+                border = ui.Color.mix_srgb(t.ink2,color,0.7)
+            }
+            let _ = v.paint_rect(ui.PaintRect { at,fill,radius: m.radius*scale,border_w: if m.frame { 1.0 } else { 0.0 },border_color: border })
         }
     }
 }
@@ -59,8 +74,9 @@ pub fn Picture.view<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,scale: 
         }
         if !p.paths.is_empty() {
             v.canvas_static("links",size) { mut c =>
-                let pen = ui.canvas.StrokeStyle { ink: t.ink2.scale_alpha(0.8),width: scale.clamp(1.0,2.0) }
                 for path in p.paths {
+                    let ink = if path.tint is .Some(c) { ui.Color.mix_srgb(t.ink2,c,0.7) } else { t.ink2.scale_alpha(0.8) }
+                    let pen = ui.canvas.StrokeStyle { ink,width: scale.clamp(1.0,2.0) }
                     let a = ui.canvas.Pt.new(path.x*scale,path.y*scale)
                     let b = ui.canvas.Pt.new(path.u*scale,path.v*scale)
                     if path.curve {

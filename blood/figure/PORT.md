@@ -6,7 +6,7 @@ the Rune Mermaid and math renderers for the transcript.
 
 | Source | Blood |
 | --- | --- |
-| Mermaid flowchart, state, class and entity relationship diagrams | diagram.blood parses declarations and links. graph.blood ranks nodes, sizes fields and draws paths. |
+| Mermaid flowchart, state, class and entity relationship diagrams | diagram.blood parses declarations. flow.blood reads grouped endpoints and quoted labels. groups.blood places nested clusters. graph.blood ranks nodes, sizes fields and draws paths. |
 | Mermaid sequence diagrams | diagram.blood and graph.blood handle participants, aliases, messages, self calls, numbering, notes over participants and a single level of alternatives, loops or options. |
 | Mermaid pie | pie.blood lays out up to eight positive slices with a legend. |
 | Inline and display math | source.blood recognizes dollar pairs. math.blood composes fractions, roots, Greek symbols, scripts, limits, paired delimiters, matrices, cases and aligned rows. |
@@ -27,8 +27,14 @@ expansion. A request has at most 8192 bytes, 128 diagram lines, 40 nodes,
 at most 12 inline formulas. Unsupported blocks stay in the named source frame.
 Unsupported inline math retains its literal source in a code span.
 
-This is a subset. Gantt and other Mermaid families, nested subgraphs,
-nested sequence fragments, graph styling, composite states, full class
+Flowchart labels accept explicit line breaks and literal comparisons. The
+styles.blood parser reads hex stroke or fill tints from style, classDef,
+class, inline class suffixes and linkStyle. It ignores other declarations.
+Nested subgraphs share the outer direction. Links to a group use its first
+or last declared member.
+
+This is a subset. Gantt, Git graphs and other Mermaid families,
+nested sequence fragments, composite states, full class
 generics, arbitrary LaTeX environments and macro definitions are missing.
 Graph layout uses estimated label widths. Dense crossings, long labels,
 subgraph boundaries and parallel links can overlap. Line patterns, some

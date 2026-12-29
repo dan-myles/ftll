@@ -1,6 +1,10 @@
 namespace ftll.figure
 
-priv fn width(s: str) -> f32 { s.char_count().to_f32()*7.35 }
+priv fn width(s: str) -> f32 {
+    let longest: u64 = 0
+    for line in s.lines() { longest = std.num.max(longest,line.char_count()) }
+    longest.to_f32()*7.35
+}
 
 priv fn frame(mut p: Picture,x: f32,y: f32,w: f32,h: f32,radius: f32,fill: bool = false) {
     p.marks.push(Mark { x,y,w,h,radius,frame: true,fill })
@@ -98,7 +102,7 @@ priv fn draw_node(mut p: Picture,n: Node) {
         if n.shape == .Double { frame(mut p,x+4.0,y+3.0,n.w-8.0,n.h-6.0,2.0) }
         if n.shape == .Cylinder { frame(mut p,x,y,n.w,12.0,6.0) }
     }
-    let center = if n.fields.is_empty() { n.y } else { y+17.0 }
+    let center = if n.shape == .Cylinder { n.y+5.0 } else if n.fields.is_empty() { n.y } else { y+17.0 }
     label(mut p,x,center-9.0,n.w,13.5,n.name)
     if !n.fields.is_empty() {
         segment(mut p,x,y+33.0,x+n.w,y+33.0)
@@ -128,6 +132,16 @@ priv fn ranks(mut g: Graph) -> u64 {
             g.nodes[e.b].rank = std.num.max(g.nodes[e.b].rank,rank+1)
         }
     }
+    // An entity declared without a parent belongs just above its first
+    // dependent table, even if another foreign key has a longer chain.
+    if g.entity {
+        for i in 0..n {
+            if g.nodes[i].rank != 0 { continue }
+            let first = n
+            for e in g.edges { if e.a == i { first = std.num.min(first,g.nodes[e.b].rank) } }
+            if first > 0 && first < n { g.nodes[i].rank = first-1 }
+        }
+    }
     high+1
 }
 
@@ -145,34 +159,59 @@ priv fn cardinality(mut p: Picture,part: str,x: f32,y: f32,dx: f32,dy: f32) {
     else { segment(mut p,u-dy*5.0,v+dx*5.0,u+dy*5.0,v-dx*5.0) }
 }
 
-// Route return transitions and edges spanning several ranks outside the
-// occupied layers, so their labels and arrowheads stay distinct.
-priv fn bypass(mut p: Picture,g: Graph,e: Edge,lane: f32) {
+// Long links reach the outer lane through the gaps between ranks. A direct
+// horizontal exit from a middle node would cut through the rest of its row.
+priv fn bypass(mut p: Picture,g: Graph,e: Edge,lane: f32,sizes: [f32],gap: f32) {
     let a = g.nodes[e.a]
     let b = g.nodes[e.b]
     let w = width(e.text)+8.0
+    let direction: f32 = if g.reverse == (a.rank < b.rank) { -1.0 } else { 1.0 }
+    let start = (sizes[a.rank]*0.5+gap*0.32)*direction
+    let end = (sizes[b.rank]*0.5+gap*0.32)*direction
     if g.horizontal {
-        let y = a.y+a.h*0.5
-        let v = b.y+b.h*0.5
-        segment(mut p,a.x,y,a.x,lane)
-        segment(mut p,a.x,lane,b.x,lane)
-        segment(mut p,b.x,lane,b.x,v)
-        if e.arrow.ends_with(">") { arrow(mut p,b.x,v,0.0,-1.0) }
-        if e.arrow.starts_with("<") { arrow(mut p,a.x,y,0.0,-1.0) }
+        let x = a.x+a.w*0.5*direction
+        let u = b.x-b.w*0.5*direction
+        segment(mut p,x,a.y,a.x+start,a.y)
+        segment(mut p,a.x+start,a.y,a.x+start,lane)
+        segment(mut p,a.x+start,lane,b.x-end,lane)
+        segment(mut p,b.x-end,lane,b.x-end,b.y)
+        segment(mut p,b.x-end,b.y,u,b.y)
+        if e.arrow.ends_with(">") { arrow(mut p,u,b.y,direction,0.0) }
+        if e.arrow.starts_with("<") { arrow(mut p,x,a.y,-direction,0.0) }
         if !e.text.is_empty() { label(mut p,(a.x+b.x-w)*0.5,lane+1.0,w,12.5,e.text) }
     } else {
-        let x = a.x+a.w*0.5
-        let u = b.x+b.w*0.5
-        segment(mut p,x,a.y,lane,a.y)
-        segment(mut p,lane,a.y,lane,b.y)
-        segment(mut p,lane,b.y,u,b.y)
-        if e.arrow.ends_with(">") { arrow(mut p,u,b.y,-1.0,0.0) }
-        if e.arrow.starts_with("<") { arrow(mut p,x,a.y,-1.0,0.0) }
+        let y = a.y+a.h*0.5*direction
+        let v = b.y-b.h*0.5*direction
+        segment(mut p,a.x,y,a.x,a.y+start)
+        segment(mut p,a.x,a.y+start,lane,a.y+start)
+        segment(mut p,lane,a.y+start,lane,b.y-end)
+        segment(mut p,lane,b.y-end,b.x,b.y-end)
+        segment(mut p,b.x,b.y-end,b.x,v)
+        if e.arrow.ends_with(">") { arrow(mut p,b.x,v,0.0,direction) }
+        if e.arrow.starts_with("<") { arrow(mut p,a.x,y,0.0,-direction) }
         if !e.text.is_empty() { label(mut p,lane+4.0,(a.y+b.y)*0.5-9.0,w,12.5,e.text) }
     }
 }
 
-priv fn connect(mut p: Picture,g: Graph,e: Edge) {
+// Distribute foreign keys along the table edge so two relationships
+// pointing at one table do not share a cardinality marker.
+priv fn port(g: Graph,index: u64,incoming: bool) -> f32 {
+    let id = if incoming { g.edges[index].b } else { g.edges[index].a }
+    let n = g.nodes[id]
+    let length = if g.horizontal { n.h } else { n.w }
+    let before: f32 = 0.0
+    let count: f32 = 0.0
+    for i in 0..g.edges.len() {
+        let end = if incoming { g.edges[i].b } else { g.edges[i].a }
+        if end != id { continue }
+        count += 1.0
+        if i < index { before += 1.0 }
+    }
+    length*((before+1.0)/(count+1.0)-0.5)
+}
+
+priv fn connect(mut p: Picture,g: Graph,index: u64) {
+    let e = g.edges[index]
     let a = g.nodes[e.a]
     let b = g.nodes[e.b]
     let across = g.horizontal
@@ -183,6 +222,8 @@ priv fn connect(mut p: Picture,g: Graph,e: Edge) {
     let y = a.y+dy*a.h*0.5
     let v: f32 = b.y-dy*b.h*0.5
     if g.entity {
+        if across { y += port(g,index,false); v += port(g,index,true) }
+        else { x += port(g,index,false); u += port(g,index,true) }
         segment(mut p,x,y,x+dx*20.0,y+dy*20.0)
         segment(mut p,u,v,u-dx*20.0,v-dy*20.0)
         let .Ok(pair) = try e.arrow.replace("..","--").split_once("--") else { return }
@@ -209,56 +250,78 @@ priv fn connect(mut p: Picture,g: Graph,e: Edge) {
     }
     if !e.text.is_empty() {
         let w = width(e.text)+10.0
-        let left = if across { (x+u-w)*0.5 } else { (x+u)*0.5+4.0 }
+        let left = if across { (x+u-w)*0.5 }
+            else if g.entity { if u > x { x-w-4.0 } else { x+4.0 } }
+            else if u > x { (x+u)*0.5+10.0 }
+            else if u < x { (x+u)*0.5-w-10.0 }
+            else { x+8.0 }
         let top = (y+v)*0.5-if across { if y > v { 24.0 } else { -7.0 } } else { 9.0 }
-        label(mut p,left,top,w,12.5,e.text)
+        label(mut p,left.clamp(0.0,(p.w-w).max(0.0)),top,w,12.5,e.text)
     }
+}
+
+priv fn wrap_label(text: str) -> str {
+    if text.char_count() <= 26 || text.contains("\n") { return text.clone() }
+    let out = ""
+    let col: u64 = 0
+    for word in text.split(" ") {
+        let n = word.char_count()
+        if col > 0 {
+            if col+1+n > 26 { out.push("\n"); col = 0 }
+            else { out.push(" "); col += 1 }
+        }
+        out.push(word)
+        col += n
+    }
+    move out
 }
 
 priv fn ranked(mut g: Graph) -> Picture fails { Unsupported } {
     let count = ranks(mut g)
     let sizes = Vec.filled<f32>(count,0.0)
-    let cross = Vec.filled<f32>(count,0.0)
     let gap: f32 = if g.horizontal { 58.0 } else if g.entity { 76.0 } else { 56.0 }
-    let margin: f32 = if g.groups.is_empty() { 16.0 } else { 44.0 }
-    let spacing: f32 = if g.groups.is_empty() { 32.0 } else { 64.0 }
+    let depth: f32 = 0.0
+    for group in g.groups { depth = depth.max(group.depth.to_f32()) }
+    let margin = 16.0+depth*35.0
+    if depth > 0.0 { gap = gap.max(24.0+depth*50.0) }
+    let spacing: f32 = if g.groups.is_empty() { 32.0 } else { 18.0+depth*50.0 }
     let side: f32 = 0.0
     for e in g.edges {
         if g.horizontal { gap = gap.max(width(e.text)+28.0) }
-        else { side = side.max(width(e.text)) }
+        else { side = side.max(width(e.text)); gap = gap.max(e.text.lines().len().to_f32()*18.0+26.0) }
     }
     for i in 0..g.nodes.len() {
+        g.nodes[i].name = wrap_label(g.nodes[i].name)
         let n = g.nodes[i]
         let w = (width(n.name)+28.0).max(54.0)
         let h: f32 = 36.0
         for field in n.fields { w = w.max(width(field)+24.0) }
         if !n.fields.is_empty() { h = 44.0+n.fields.len().to_f32()*20.0 }
         if n.shape == .Diamond { w *= 1.52; h = 64.0 }
-        if n.shape == .Circle { h = w }
-        if n.shape == .Cylinder { h = 56.0 }
+        let rows = n.name.lines().len().to_f32().max(1.0)
+        h += (rows-1.0)*if n.shape == .Diamond { 34.0 } else { 19.0 }
+        if n.shape == .Circle { h = h.max(w); w = h }
+        if n.shape == .Cylinder { h += 20.0 }
         if n.shape == .Start { w = 16.0; h = 16.0 }
         let rank = n.rank
         sizes[rank] = sizes[rank].max(if g.horizontal { w } else { h })
-        cross[rank] += (if g.horizontal { h } else { w })+spacing
         g.nodes[i].w = w
         g.nodes[i].h = h
     }
     let long = margin*2.0-gap
-    let short: f32 = 0.0
-    for j in 0..count { long += sizes[j]+gap; short = short.max(cross[j]-spacing) }
-    short += margin*2.0
+    let (centers,breadth) = lanes(g,count,spacing)
+    let short = breadth+margin*2.0
+    for j in 0..count { long += sizes[j]+gap }
     let p = if g.horizontal { Picture { w: long,h: short } } else { Picture { w: short+side,h: long } }
     let along = margin
     for j in 0..count {
-        let at = (short-cross[j]+spacing)*0.5
         for i in 0..g.nodes.len() {
             if g.nodes[i].rank != j { continue }
-            let size = if g.horizontal { g.nodes[i].h } else { g.nodes[i].w }
+            let at = margin+centers[i]
             let center = along+sizes[j]*0.5
             if g.reverse { center = long-center }
-            g.nodes[i].x = if g.horizontal { center } else { at+size*0.5 }
-            g.nodes[i].y = if g.horizontal { at+size*0.5 } else { center }
-            at += size+spacing
+            g.nodes[i].x = if g.horizontal { center } else { at }
+            g.nodes[i].y = if g.horizontal { at } else { center }
         }
         along += sizes[j]+gap
     }
@@ -267,27 +330,46 @@ priv fn ranked(mut g: Graph) -> Picture fails { Unsupported } {
         let y = p.h
         let u: f32 = 0.0
         let v: f32 = 0.0
+        let layers = depth-g.groups[j].depth.to_f32()+1.0
         for n in g.nodes {
-            if n.group != j+1 { continue }
-            x = x.min(n.x-n.w*0.5-12.0)
-            y = y.min(n.y-n.h*0.5-34.0)
-            u = u.max(n.x+n.w*0.5+12.0)
-            v = v.max(n.y+n.h*0.5+12.0)
+            if !inside(g,n.group,j+1) { continue }
+            x = x.min(n.x-n.w*0.5-12.0*layers)
+            y = y.min(n.y-n.h*0.5-34.0*layers)
+            u = u.max(n.x+n.w*0.5+12.0*layers)
+            v = v.max(n.y+n.h*0.5+12.0*layers)
         }
         if u <= x || v <= y { fail Unsupported {} }
         frame(mut p,x,y,u-x,v-y,8.0)
-        label(mut p,x,y+6.0,u-x,13.0,g.groups[j])
+        label(mut p,x,y+6.0,u-x,13.0,g.groups[j].name)
     }
     let lane = short+8.0
-    for e in g.edges {
-        if g.nodes[e.a].rank+1 == g.nodes[e.b].rank { connect(mut p,g,e) }
+    for i in 0..g.edges.len() {
+        let e = g.edges[i]
+        let first = p.paths.len()
+        let captions = p.marks.len()
+        if g.nodes[e.a].rank+1 == g.nodes[e.b].rank { connect(mut p,g,i) }
         else {
             if g.entity { fail Unsupported {} }
-            bypass(mut p,g,e,lane)
+            bypass(mut p,g,e,lane,sizes,gap)
             lane += if g.horizontal { 26.0 } else { width(e.text)+24.0 }
             if g.horizontal { p.h = lane } else { p.w = p.w.max(lane) }
         }
+        if !e.text.is_empty() {
+            for j in captions..p.marks.len() {
+                if p.marks[j].size > 0.0 { p.marks[j].caption = true }
+            }
+        }
+        let tint = g.styles.links.lookup("$i")
+        if tint.is_none() { tint = g.styles.links.lookup("default") }
+        for j in first..p.paths.len() { p.paths[j].tint = tint }
     }
-    for n in g.nodes { draw_node(mut p,n) }
+    for n in g.nodes {
+        let first = p.marks.len()
+        let start = p.paths.len()
+        draw_node(mut p,n)
+        let tint = node_color(g.styles,n)
+        if first < p.marks.len() && p.marks[first].frame { p.marks[first].tint = tint }
+        for j in start..p.paths.len() { p.paths[j].tint = tint }
+    }
     move p
 }

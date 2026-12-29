@@ -16,3 +16,24 @@ test "hostile or unsupported figures never request executable content or exceed 
     assert (try layout(.Formula,r#"\begin{matrix}1&2\\3\end{matrix}"#)).is_err()
     assert (try layout(.Formula,r#"\frac{\sum_{i=1}^n i}{\sqrt{n}}"#)).is_ok()
 }
+
+test "grouped endpoints and nested frames stay bounded with untrusted styles" {
+    let group = "graph LR\n"
+    for _ in 0..9 { group.push("subgraph Outer\n") }
+    group.push("A --> B\n")
+    for _ in 0..9 { group.push("end\n") }
+    assert (try layout(.Diagram,group)).is_err()
+    assert (try layout(.Diagram,"graph TD\nA&B&C&D&E&F&G&H --> I&J&K&L&M&N&O&P")).is_err()
+    let picture = layout(.Diagram,r#"graph TD
+subgraph Cloud
+subgraph Workers
+A["task[1]; input<br/>x < 2"]:::job & B --> C
+end
+end
+classDef job fill:url(https://example.org),stroke:#d46
+style C fill:#abcdef
+linkStyle 0 stroke:#113355"#)?
+    assert picture.paths.len() == 6
+    assert picture.paths[0].tint.is_some()
+    assert (try layout(.Diagram,"graph LR\nA[\"incomplete] --> B")).is_err()
+}

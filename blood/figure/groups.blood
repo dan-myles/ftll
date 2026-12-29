@@ -1,0 +1,101 @@
+namespace ftll.figure
+
+priv struct Group { id: str,name: str,parent: u64,depth: u64 }
+
+priv fn begin_group(mut g: Graph,group: str) fails { Unsupported } {
+    if g.groups.len() >= 8 { fail Unsupported {} }
+    let depth = if g.group == 0 { 1 } else { g.groups[g.group-1].depth+1 }
+    let name = group.trim().clone()
+    let id = name.clone()
+    if (try name.split_once("[")) is .Ok(parts) && parts.after.ends_with("]") {
+        id = parts.before.trim().clone()
+        name = parts.after[0..parts.after.len()-1].clone()
+    }
+    g.groups.push(Group { id,name: clean(name)?,parent: g.group,depth })
+    g.group = g.groups.len()
+}
+
+priv fn inside(g: Graph,member: u64,target: u64) -> bool {
+    let i = member
+    while i != 0 {
+        if i == target { return true }
+        i = g.groups[i-1].parent
+    }
+    false
+}
+
+// A link can name a subgraph before its declaration. Resolve the endpoint
+// after parsing, without introducing a duplicate box for its identifier.
+priv fn group_links(mut g: Graph) fails { Unsupported } {
+    let nodes: Vec<Node> = []
+    let entry = Vec.filled<u64>(g.nodes.len(),0)
+    let exit = Vec.filled<u64>(g.nodes.len(),0)
+    let alias = Vec.filled<u64>(g.nodes.len(),0)
+    for i in 0..g.nodes.len() {
+        for j in 0..g.groups.len() {
+            if g.groups[j].id == g.nodes[i].id && !inside(g,g.nodes[i].group,j+1) { alias[i] = j+1; break }
+        }
+        if alias[i] > 0 { continue }
+        entry[i] = nodes.len()
+        exit[i] = nodes.len()
+        nodes.push(g.nodes[i].clone())
+    }
+    for i in 0..alias.len() {
+        if alias[i] == 0 { continue }
+        let found = false
+        for j in 0..nodes.len() {
+            if !inside(g,nodes[j].group,alias[i]) { continue }
+            if !found { entry[i] = j; found = true }
+            exit[i] = j
+        }
+        if !found { fail Unsupported {} }
+    }
+    for i in 0..g.edges.len() {
+        let a = exit[g.edges[i].a]
+        let b = entry[g.edges[i].b]
+        if a == b { fail Unsupported {} }
+        g.edges[i].a = a
+        g.edges[i].b = b
+    }
+    g.nodes = move nodes
+}
+
+// Give subgraphs that coexist on a rank distinct lanes. A group can reuse
+// another's lane once its last rank is past.
+priv fn lanes(g: Graph,count: u64,spacing: f32) -> (Vec<f32>,f32) {
+    let groups = g.groups.len()+1
+    let lengths = Vec.filled<f32>(count*groups,0.0)
+    let first = Vec.filled<u64>(groups,count)
+    let last = Vec.filled<u64>(groups,0)
+    let breadth = Vec.filled<f32>(groups,0.0)
+    let band = Vec.filled<f32>(groups,0.0)
+    for n in g.nodes {
+        let id = n.group
+        let key = n.rank*groups+id
+        first[id] = std.num.min(first[id],n.rank)
+        last[id] = std.num.max(last[id],n.rank)
+        lengths[key] += (if g.horizontal { n.h } else { n.w })+spacing
+        breadth[id] = breadth[id].max(lengths[key]-spacing)
+    }
+    let total: f32 = 0.0
+    for i in 0..groups {
+        if first[i] == count { continue }
+        for j in 0..i {
+            if first[j] > last[i] || last[j] < first[i] { continue }
+            band[i] = band[i].max(band[j]+breadth[j]+spacing)
+        }
+        total = total.max(band[i]+breadth[i])
+    }
+    for k in 0..lengths.len() {
+        let id = k%groups
+        lengths[k] = band[id]+(breadth[id]+spacing-lengths[k])*0.5
+    }
+    let centers: Vec<f32> = []
+    for n in g.nodes {
+        let key = n.rank*groups+n.group
+        let size = if g.horizontal { n.h } else { n.w }
+        centers.push(lengths[key]+size*0.5)
+        lengths[key] += size+spacing
+    }
+    (move centers,total)
+}
