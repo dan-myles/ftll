@@ -18,7 +18,7 @@ rows block cutover.
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and relays unverified |
-| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and backup export needs live verification |
+| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link statistics and forced reconnect pending |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
@@ -87,3 +87,9 @@ isolated storage. The first snapshot caught the initial reconnect notice.
 A second launch read the saved role and displayed the local project and
 transcript. A fresh local launch now allows four backoff attempts before
 showing a reconnect notice.
+
+The Rust reference refused backup.export from the paired read and operate
+client. The local client created and exported a 13,729,587 byte backup.
+The saved file had mode 0600 and its OpenSSL SHA-256 matched the archive ID.
+The link recovery test also checks the exact replayed command, rejection of
+a stale reply and cursor invalidation after changing logs.

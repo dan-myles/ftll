@@ -453,6 +453,8 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
 priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     let pipes = Vec.new_linear<Pipe>()
     defer close_pipes(move pipes)
+    let saves = Vec.new_linear<SaveFile>()
+    defer abort_files(move saves)
     state.generation += 1
     let live = Session { limit: welcome.max_frame }
     resume(mut state, mut live, stream, welcome, out)?
@@ -495,11 +497,9 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             .LaneCredit(id, amount) => live.lanes.grant(id, amount, now / 1000000)?
             .LaneData(id, data) => {
                 if !live.lanes.receive(id, data.len())? { continue }
-                if live.downloads.remove(id) is .Some(receiver) {
-                    if data.len() > receiver.size - receiver.bytes.len() { fail .Protocol("Download exceeded its declared size") }
-                    receiver.bytes.append_copy(data)
-                    receiver.deadline = now + ftll.link.REQUEST_MS.to_u64() * 1000000
-                    live.downloads.insert(id, move receiver)
+                if live.downloads.contains(id) {
+                    chunk(mut state, mut live, mut saves, id, data, now, out)?
+                    if !live.downloads.contains(id) { continue }
                 }
                 if live.terminals.remove(id) is .Some(terminal) {
                     terminal_data(mut state, mut terminal, data, out)?
@@ -512,7 +512,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
                 if live.lanes.consume(id, data.len())? is .Some(credit) { live.outgoing.push(move credit) }
             }
             .LaneEnd(id) | .LaneReset(id, _) => {
-                if live.downloads.remove(id) is .Some(receiver) { received(mut state, move receiver, complete, out)? }
+                if live.downloads.remove(id) is .Some(receiver) { received(mut state, mut saves, id, move receiver, complete, out)? }
                 if complete && live.uploads.contains(id) { let _ = live.lanes.end(id, true)?; continue }
                 let _ = live.uploads.remove(id)
                 live.lanes.reset(id)

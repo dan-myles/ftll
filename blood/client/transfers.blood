@@ -16,6 +16,8 @@ priv struct Receiver {
     id: ftll.protocol.RequestId
     size: u64
     bytes: Vec<u8> = []
+    count: u64 = 0
+    checksum: std.crypto.Sha256 = std.crypto.Sha256.new()
     deadline: u64
 }
 
@@ -53,7 +55,7 @@ priv fn transfer_reply(mut state: State, mut live: Session, id: ftll.protocol.Re
         return
     }
     let .Core(.Blob { size, ticket }) = reply else { fail .Protocol("Expected a blob") }
-    if size > ftll.protocol.MAX_BLOB || ticket.kind != .Blob || (ticket.size.is_some() && ticket.size != .Some(size)) {
+    if (size > ftll.protocol.MAX_BLOB && !(job.action is .Backup)) || ticket.kind != .Blob || (ticket.size.is_some() && ticket.size != .Some(size)) {
         fail .Protocol("Invalid blob size or ticket")
     }
     if job.action is .Backup(archive, _) && archive.bytes != size { fail .Protocol("Backup size changed. Export it again") }
@@ -101,16 +103,75 @@ priv fn flush_uploads(state: State, mut live: Session) needs { std.sys.Clock } f
     }
 }
 
-priv fn received(mut state: State, move receiver: Receiver, complete: bool, out: std.sync.Channel<Update>) needs { std.sys.Fs, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
-    let .Some(job) = state.jobs.remove(receiver.id) else { return }
-    if !complete || receiver.bytes.len() != receiver.size || std.enc.hex_str(ftll.link.sha256(receiver.bytes)?) != job.blob.as_str() {
-        emit(out, .Failed(job.origin.clone(), "Download interrupted or checksum mismatch"))?
+// The descriptor belongs to the connection. Disconnecting aborts any
+// incomplete save before the job can start again on a different lane.
+priv linear struct SaveFile {
+    lane: u64
+    file: std.sys.AtomicFile
+}
+
+priv fn abort_file(move save: SaveFile) needs { std.sys.Fs } {
+    let SaveFile { file, .. } = move save
+    std.sys.AtomicFile.abort(move file)
+}
+
+priv fn abort_files(move saves: Vec<SaveFile>) needs { std.sys.Fs } {
+    Vec.drain_with(move saves) { move save => abort_file(move save) }
+}
+
+priv fn save_chunk(mut saves: Vec<SaveFile>, lane: u64, path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..saves.len() {
+        if saves[i].lane != lane { continue }
+        saves[i].file.write_all(bytes)?
         return
     }
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    file.write_all(bytes) catch { e => { std.sys.AtomicFile.abort(move file); fail e } }
+    saves.push_linear(SaveFile { lane, file })
+}
+
+priv fn finish_save(mut saves: Vec<SaveFile>, lane: u64, publish: bool) -> bool needs { std.sys.Fs } {
+    for i in 0..saves.len() {
+        if saves[i].lane != lane { continue }
+        let save = saves.swap_remove(i) catch { std.NotFound {} => return false }
+        if !publish { abort_file(move save); return false }
+        let SaveFile { file, .. } = move save
+        return (try std.sys.AtomicFile.commit_durable(move file, .Stable)).is_ok()
+    }
+    false
+}
+
+priv fn chunk(mut state: State, mut live: Session, mut saves: Vec<SaveFile>, lane: u64, data: Vec<u8>, now: u64, out: std.sync.Channel<Update>) needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let .Some(receiver) = live.downloads.remove(lane) else { return }
+    if data.len() > receiver.size - receiver.count { fail .Protocol("Download exceeded its declared size") }
+    let .Some(job) = state.jobs.get_view(receiver.id) else { fail .InvalidHandshake }
     if job.action is .Backup(_, path) {
-        ftll.link.write_private(path, receiver.bytes) catch {
-            std.sys.IoError { .. } => { emit(out, .Failed(job.origin.clone(), "Cannot save the backup"))?; return }
+        if (try save_chunk(mut saves, lane, path, data)).is_err() {
+            let _ = finish_save(mut saves, lane, false)
+            live.lanes.reset(lane)
+            live.outgoing.push(.LaneReset(lane, "Save failed"))
+            emit(out, .Failed(job.origin.clone(), "Cannot save the backup"))?
+            let _ = state.jobs.remove(receiver.id)
+            return
         }
-        emit(out, .Stored(job.origin.clone(), job.blob.clone()))?
+        receiver.checksum.update(data)
+    } else { receiver.bytes.append_copy(data) }
+    receiver.count += data.len()
+    receiver.deadline = now + ftll.link.REQUEST_MS.to_u64() * 1000000
+    live.downloads.insert(lane, move receiver)
+}
+
+priv fn received(mut state: State, mut saves: Vec<SaveFile>, lane: u64, move receiver: Receiver, complete: bool, out: std.sync.Channel<Update>) needs { std.sys.Fs, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let .Some(job) = state.jobs.remove(receiver.id) else { return }
+    let whole = complete && receiver.count == receiver.size
+    if job.action is .Backup(_, path) {
+        let valid = whole && std.enc.hex_str(receiver.checksum.finish()) == job.blob.as_str()
+        if valid && receiver.size == 0 { save_chunk(mut saves, lane, path, []) ?? () }
+        let saved = finish_save(mut saves, lane, valid)
+        if !valid { emit(out, .Failed(job.origin.clone(), "Backup interrupted or checksum mismatch"))? }
+        else if !saved { emit(out, .Failed(job.origin.clone(), "Cannot save the backup"))? }
+        else { emit(out, .Stored(job.origin.clone(), job.blob.clone()))? }
+    } else if !whole || std.enc.hex_str(ftll.link.sha256(receiver.bytes)?) != job.blob.as_str() {
+        emit(out, .Failed(job.origin.clone(), "Download interrupted or checksum mismatch"))?
     } else { emit(out, .Bytes(job.origin.clone(), move receiver.bytes))? }
 }
