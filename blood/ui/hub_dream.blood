@@ -1,0 +1,160 @@
+namespace ftll.ui
+
+priv struct DreamReview {
+    expanded: Option<u64> = .None
+    confirm: bool = false
+    request: u64 = 0
+    editing: bool = false
+    idle: bool = false
+    nightly: bool = false
+    fields: Vec<str> = []
+    older: Vec<ftll.protocol.hub.dream.Run> = []
+}
+
+pub enum DreamAction {
+    Toggle(u64)
+    Restore(u64)
+    Edit
+    Idle
+    Nightly
+    Field(u64, str)
+    Save
+    More
+    Start
+    Stop(u64)
+}
+
+priv fn dream_update(mut app: App, move action: DreamAction) {
+    let project = app.hub.project.clone()
+    let view = app.hub.dream
+    if view.request != 0 { return }
+    let cmd: ftll.protocol.hub.dream.Command = match move action {
+        .Toggle(id) => {
+            let expand = view.expanded != .Some(id)
+            app.hub.dream.expanded = if expand { .Some(id) } else { .None }
+            app.hub.dream.confirm = false
+            return
+        }
+        .Edit => {
+            if view.editing { app.hub.dream.editing = false; return }
+            for hub in app.hub.snapshot.hubs {
+                if hub.project != project { continue }
+                let c = hub.dream.config.clone()
+                app.hub.dream.fields = ["${c.idle_minutes}", "${c.min_events}", c.nightly_at.clone(), c.timezone.clone() ?? "", "${c.cap_minutes}", c.model.clone() ?? ""]
+                app.hub.dream.idle = c.idle
+                app.hub.dream.nightly = c.nightly
+                app.hub.dream.editing = true
+                return
+            }
+            return
+        }
+        .Idle => { app.hub.dream.idle = !view.idle; return }
+        .Nightly => { app.hub.dream.nightly = !view.nightly; return }
+        .Field(i, text) => { if i < view.fields.len() { app.hub.dream.fields[i] = move text }; return }
+        .Save => {
+            if !view.editing || view.fields.len() != 6 { return }
+            let f = view.fields
+            let config = ftll.protocol.hub.dream.Config {
+                idle: view.idle, nightly: view.nightly, nightly_at: f[2].clone(),
+                idle_minutes: std.num.min(std.num.parse_u64(f[0]) ?? 0, 10081).to_u32(),
+                min_events: std.num.min(std.num.parse_u64(f[1]) ?? 0, 10001).to_u32(),
+                cap_minutes: std.num.min(std.num.parse_u64(f[4]) ?? 0, 241).to_u32(),
+                timezone: if f[3].trim().is_empty() { .None } else { .Some(f[3].clone()) },
+                model: if f[5].trim().is_empty() { .None } else { .Some(f[5].clone()) }
+            }
+            config.check() catch { ftll.protocol.hub.dream.Invalid { message } => { app.hub.problem = move message; return } }
+            .Configure { project: move project, config: move config }
+        }
+        .Restore(run) => {
+            if view.expanded != .Some(run) { return }
+            if !view.confirm { app.hub.dream.confirm = true; return }
+            app.hub.dream.confirm = false
+            .Revert { project: move project, run }
+        }
+        .Start => .Start { project: move project }
+        .Stop(run) => .Stop { project: move project, run }
+        .More => .List { project: move project }
+    }
+    app.hub.problem = ""
+    let serial = area_request(mut app, .Hub, .Dream(move cmd))
+    app.hub.dream.request = serial
+}
+
+priv fn dream_settings(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let view = app.hub.dream
+    v.key(.Escape, ui.Mods {}, .Hub(.Dream(.Edit)))
+    v.col("config", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        let names = ["Idle minutes", "Minimum events", "Nightly time", "Time zone", "Maximum minutes", "Model"]
+        for i in 0..names.len() {
+            if i == 0 || i == 2 {
+                let name = if i == 0 { "Dream when idle" } else { "Dream nightly" }
+                v.row("switch-$i", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                    ftll.design.switch(mut v, t, "toggle", name, if i == 0 { view.idle } else { view.nightly }, .Hub(.Dream(if i == 0 { .Idle } else { .Nightly })))
+                    ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_UI_STRONG, t.ink)
+                }
+            }
+            v.row("field-$i", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "name", names[i], ftll.design.TEXT_UI, t.ink2)
+                ftll.design.field(mut v, t, "value", names[i], view.fields[i], |move s| .Hub(.Dream(.Field(i, move s))))
+            }
+        }
+        ftll.design.button(mut v, t, "save", "Save settings", .Hub(.Dream(.Save)), ftll.design.Button { tone: .Primary })
+    }
+}
+
+priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Run) {
+    let t = app.theme
+    let expanded = app.hub.dream.expanded == .Some(run.id)
+    v.col("dream-${run.id}", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.row(mut v, t, "state", "Dream #${run.id}", ftll.design.Row {
+            detail: "${run.trigger.name()} · ${run.state.name()} · ${run.inputs} inputs", meta: hub_age(app.now_ms, run.started)
+        })
+        v.on_click(.Hub(.Dream(.Toggle(run.id))))
+        v.describe_click_label(if expanded { "Collapse dream ${run.id}" } else { "Review dream ${run.id}" })
+        if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink) }
+        if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2) }
+        if expanded || run.state.live() {
+            if run.model is .Some(model) { ftll.design.label(mut v, t, "model", model, ftll.design.TEXT_UI, t.ink2) }
+            for i in 0..run.steps.len() {
+                let step = run.steps[i]
+                let state = if step.state == .Reading { "Reading" } else if step.writes == 0 { "Read" } else { "Revision ${step.before} → ${step.after}" }
+                ftll.design.row(mut v, t, "step-$i", step.path, ftll.design.Row { meta: state })
+            }
+            for task in run.tasks {
+                ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: "Proposed task #${task.seq}" })
+                v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
+            }
+            for habit in run.habits {
+                ftll.design.row(mut v, t, "habit-${habit.id}", habit.text, ftll.design.Row { detail: "Proposed habit" })
+                v.on_click(.Navigate(Route { area: .Hub, path: "memory" }))
+            }
+            if run.thread is .Some(id) { ftll.design.button(mut v, t, "open", "Open thread", .WatchThread(id.clone())) }
+            if (run.state == .Finished || run.state == .Partial) && !run.revised().is_empty() {
+                ftll.design.button(mut v, t, "revert", if app.hub.dream.confirm { "Confirm revert" } else { "Revert changes" }, .Hub(.Dream(.Restore(run.id))))
+            }
+        }
+    }
+}
+
+priv fn dream_view(app: App, mut v: ui.View<Msg>, dreams: ftll.protocol.hub.dream.Dreams) {
+    let t = app.theme
+    let review = app.hub.dream
+    v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.heading(mut v, t, "heading", "Dreams", "${dreams.waiting} waiting")
+        ftll.design.button(mut v, t, "settings", if review.editing { "Cancel" } else { "Settings" }, .Hub(.Dream(.Edit)))
+        if !review.editing {
+            if dreams.live() is .Some(run) { ftll.design.button(mut v, t, "stop", "Stop dream", .Hub(.Dream(.Stop(run.id)))) }
+            else { ftll.design.button(mut v, t, "start", "Start dream", .Hub(.Dream(.Start))) }
+        }
+    }
+    if review.editing { dream_settings(app, mut v); return }
+    for run in dreams.runs { dream_run(app, mut v, run) }
+    for run in review.older {
+        let duplicate = for live in dreams.runs { if live.id == run.id { break true } } else { false }
+        if !duplicate { dream_run(app, mut v, run) }
+    }
+    if dreams.runs.len() >= ftll.protocol.hub.dream.SHOWN && review.older.is_empty() {
+        ftll.design.button(mut v, t, "list", "Load earlier dreams", .Hub(.Dream(.More)))
+    }
+}

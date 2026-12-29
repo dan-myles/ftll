@@ -10,7 +10,7 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 | hub/board | hub_board.blood | Partial. Server paging, facets, sort, task detail with dependency and artifact links, user status changes by drag or button, create task, post, reply and review actions. Missing advanced task fields and full keyboard shortcuts. |
 | hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_bridge.blood | Partial. See below. |
 | hub/memory.rs, hub/memory | hub_memory.blood | Partial. File listing, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Missing full multiline editor. |
-| hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood | Partial. Snapshot wakes, sessions, metrics, dream status and start or stop. Missing detailed run review and configuration. |
+| hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_dream.blood | Partial. Snapshot wakes, sessions, metrics, dream scheduling and model settings, run review, linked proposals, start, stop and confirmed revert. Missing tool filters and full timeline. |
 | hub/outbox.rs | decision_view.blood, area_files.blood | Partial. Uses the shared inbox for answers. |
 | hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Missing edit, scheduling and webhooks. |
 | hub/notify.rs, hub/threads.rs, hub/turn.rs, hub/workspace.rs | | Missing |

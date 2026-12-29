@@ -22,22 +22,7 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
         }
         return
     }
-    if path == "dreams" {
-        v.row("title", ui.Box { align: .Center }) { mut v =>
-            ftll.design.heading(mut v, t, "heading", "Dreams", app.hub.name)
-            if hub.dream.live() is .Some(run) { ftll.design.button(mut v, t, "stop", "Stop dream", .Hub(.Dream(.Some(run.id)))) }
-            else { ftll.design.button(mut v, t, "start", "Start dream", .Hub(.Dream(.None))) }
-        }
-        for run in hub.dream.runs {
-            v.col("dream-${run.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.heading(mut v, t, "state", run.state.name(), hub_age(app.now_ms, run.started))
-                if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink) }
-                if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2) }
-                if run.thread is .Some(id) { ftll.design.button(mut v, t, "open", "Open thread", .WatchThread(id.clone())) }
-            }
-        }
-        return
-    }
+    if path == "dreams" { dream_view(app, mut v, hub.dream); return }
     ftll.design.heading(mut v, t, "heading", "History", if hub.turns == 1 { "1 turn" } else { "${hub.turns} turns" })
     for entry in hub.pending {
         ftll.design.row(mut v, t, "pending-${entry.id}", entry.summary, ftll.design.Row { meta: "Pending" })

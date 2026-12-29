@@ -8,6 +8,7 @@ pub struct HubArea {
     manage: bool = false
     goal: str = ""
     confirm_stop: bool = false
+    dream: DreamReview = DreamReview {}
     rules: ProjectRules = ProjectRules {}
     memory: ProjectMemory = ProjectMemory {}
     board: ProjectBoard = ProjectBoard {}
@@ -33,7 +34,7 @@ pub enum HubMsg {
     Ticket(u64)
     Rule(RuleAction)
     Memory(MemoryAction)
-    Dream(Option<u64>)
+    Dream(DreamAction)
     Board(BoardAction)
     Open(Route)
     Close(Place)
@@ -103,11 +104,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .Rule(action) => rule_update(mut app, move action)
         .Memory(action) => memory_update(mut app, move action)
-        .Dream(run) => {
-            let project = app.hub.project.clone()
-            let cmd: ftll.protocol.hub.dream.Command = if run is .Some(id) { .Stop { project: move project, run: id } } else { .Start { project: move project } }
-            let _ = area_request(mut app, .Hub, .Dream(move cmd))
-        }
+        .Dream(action) => dream_update(mut app, move action)
         .Board(action) => board_update(mut app, move action)
         .Open(route) => {
             if route.path == "issues" { cmds.send(.Navigate(Route { area: .Git, path: "issues" })); return }
@@ -122,8 +119,12 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 app.hub.name = app.project.clone()
             }
             if route.path == "memory" { app.hub.memory = ProjectMemory {}; memory_update(mut app, .List) }
-            if route.path == "board" {
+            if route.path == "board" || route.path.starts_with("board/") {
                 app.hub.board = ProjectBoard { query: ftll.protocol.hub.board.BoardView.tasks(app.hub.project, 50) }
+                if route.path.starts_with("board/") {
+                    app.hub.board.query.open = (try std.num.parse_u64(route.path[6..])).ok()
+                    app.nav.page = .Some(Route { area: .Hub, path: "board" })
+                }
                 board_follow(mut app)
             }
             app.hub.problem = ""
@@ -157,6 +158,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             artifact_request(mut app, move cmd)
         }
         .Close(_) => {
+            app.hub.dream = DreamReview {}
             let feed = app.hub.rules.feed
             if feed != 0 { area_unfollow(mut app, feed); app.hub.rules = ProjectRules {} }
             reader_reset(mut app.hub)
@@ -225,7 +227,16 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.rules.name = ""
             app.hub.rules.hint = ""
         }
+        .Reply(serial, .Dream(reply)) => if serial == app.hub.dream.request {
+            app.hub.dream.request = 0
+            match reply {
+                .Runs { runs, project, .. } => if project == app.hub.project { app.hub.dream.older = runs.clone() }
+                .Reverted { .. } => app.hub.dream.older.clear()
+                .Started { run, .. } => app.hub.dream.expanded = .Some(run)
+            }
+        }
         .Reply(serial, .Core(.Accepted)) => {
+            if serial == app.hub.dream.request { app.hub.dream.request = 0; app.hub.dream.editing = false }
             if serial == app.hub.rules.pending { app.hub.rules.pending = 0 }
             if serial == app.hub.memory.request { app.hub.memory.request = 0; memory_update(mut app, .List) }
             if serial != app.hub.board.pending { return }
@@ -242,6 +253,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(serial, .Artifact(reply)) => artifact_reply(mut app, serial, reply)
         .Failed(serial, reason) => {
+            if serial == app.hub.dream.request { app.hub.dream.request = 0 }
             if serial == app.hub.rules.pending { app.hub.rules.pending = 0 }
             if app.hub.memory.request == serial { app.hub.memory.request = 0 }
             if app.hub.board.pending == serial { app.hub.board.pending = 0 }
