@@ -1,0 +1,196 @@
+namespace ftll.ui
+
+// The first word is the language. Preserve the full info string on the header.
+priv struct Fence {
+    lexer: syntax.Lexer
+    mode: str
+    close: str = ""
+    tag: bool = false
+    continuation: bool = false
+}
+
+priv fn fence(info: str) -> Fence {
+    let end: u64 = 0
+    while end < info.len() && info.byte(end) > 32 { end += 1 }
+    let name = std.text.lower(info[0..end])
+    let alias = match name {
+        "golang" => "go"
+        "htm" => "html"
+        "md" | "mdown" | "gfm" => "markdown"
+        "docker" | "containerfile" => "dockerfile"
+        "shellscript" | "shell-session" | "bash-session" => "sh"
+        "jsonl" | "ndjson" => "json"
+        "javascriptreact" => "jsx"
+        "typescriptreact" => "tsx"
+        "hh" => "cpp"
+        "generic" => "text"
+        _ => name.clone()
+    }
+    Fence { lexer: syntax.start(if alias == "dockerfile" { "sh" } else { alias }), mode: move alias }
+}
+
+priv fn docker_line(mut f: Fence, mut line: Line) {
+    let text = line.text
+    let start: u64 = 0
+    while start < text.len() && text.byte(start) <= 32 { start += 1 }
+    if start == text.len() || text.byte(start) == 35 {
+        if start < text.len() { line.spans.push(syntax.Span { start: 0, end: text.len(), tone: .Comment }) }
+        return
+    }
+    if f.continuation { syntax.lex_line(mut f.lexer, text, mut line.spans) }
+    else {
+        let end = start
+        while end < text.len() && text.byte(end) > 32 { end += 1 }
+        let token = std.text.lower(text[start..end])
+        match token {
+            "add" | "arg" | "cmd" | "copy" | "entrypoint" | "env" | "expose" | "from" | "healthcheck" |
+            "label" | "maintainer" | "onbuild" | "run" | "shell" | "stopsignal" | "user" | "volume" | "workdir" => {
+                line.spans.push(syntax.Span { start: 0, end, tone: .Keyword })
+                f.lexer = syntax.start(if text[end..text.len()].trim().starts_with("[") { "json" } else { "sh" })
+                let spans: Vec<syntax.Span> = []
+                syntax.lex_line(mut f.lexer, text[end..text.len()], mut spans)
+                for span in spans {
+                    line.spans.push(syntax.Span { start: end + span.start, end: end + span.end, tone: span.tone })
+                }
+            }
+            _ => ()
+        }
+    }
+    f.continuation = text.trim().ends_with("\\")
+}
+
+priv fn markdown_line(mut f: Fence, mut line: Line) {
+    let text = line.text
+    let clean = text.trim()
+    let tone: syntax.Tone = .Plain
+    if !f.close.is_empty() {
+        tone = .StringLit
+        if clean.starts_with(f.close) { f.close = "" }
+    } else if clean.starts_with("```") || clean.starts_with("~~~") {
+        f.close = clean[0..3].clone()
+        tone = .StringLit
+    } else if clean.starts_with("#") { tone = .Keyword }
+    else if clean.starts_with(">") { tone = .Comment }
+    if tone != .Plain {
+        if !text.is_empty() { line.spans.push(syntax.Span { start: 0, end: text.len(), tone }) }
+        return
+    }
+    let at: u64 = 0
+    let plain: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == 96 || c == 42 || c == 95 || c == 91 || c == 126 {
+            let start = at
+            at += 1
+            while c != 91 && at < text.len() && text.byte(at) == c { at += 1 }
+            let width = at - start
+            let closer = if c == 91 { 93u8 } else { c }
+            let run: u64 = 0
+            while at < text.len() && run < width {
+                run = if text.byte(at) == closer { run + 1 } else { 0 }
+                at += 1
+            }
+            if run != width { break }
+            if plain < start { line.spans.push(syntax.Span { start: plain, end: start, tone: .Plain }) }
+            plain = at
+            let style: syntax.Tone = if c == 96 { .StringLit } else if c == 91 { .Function } else { .Keyword }
+            line.spans.push(syntax.Span { start, end: at, tone: style })
+        } else { at += 1 }
+    }
+    if plain < at { line.spans.push(syntax.Span { start: plain, end: at, tone: .Plain }) }
+}
+
+priv fn go_word(word: str, call: bool) -> syntax.Tone {
+    match word {
+        "break" | "default" | "func" | "interface" | "select" | "case" | "defer" | "go" | "map" | "struct" |
+        "chan" | "else" | "goto" | "package" | "switch" | "const" | "fallthrough" | "if" | "range" | "type" |
+        "continue" | "for" | "import" | "return" | "var" => .Keyword
+        "bool" | "byte" | "complex64" | "complex128" | "error" | "float32" | "float64" | "int" | "int8" |
+        "int16" | "int32" | "int64" | "rune" | "string" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" |
+        "uintptr" | "any" | "comparable" => .Type
+        "true" | "false" | "nil" | "iota" => .Constant
+        _ => if call { .Function } else { .Plain }
+    }
+}
+
+priv fn fence_word(c: u8) -> bool {
+    c >= 128 || c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+}
+
+// The standard syntax package handles the remaining languages. Keep state
+// for multiline comments, HTML attributes and raw Go strings across lines.
+priv fn fence_line(mut f: Fence, mut line: Line) {
+    match f.mode {
+        "dockerfile" => { docker_line(mut f, mut line); return }
+        "markdown" => { markdown_line(mut f, mut line); return }
+        "go" | "html" | "css" => ()
+        _ => { syntax.lex_line(mut f.lexer, line.text, mut line.spans); return }
+    }
+    let html = f.mode == "html"
+    let css = f.mode == "css"
+    let text = line.text
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        let c = text.byte(at)
+        let tone: syntax.Tone = .Plain
+        if f.close.is_empty() {
+            if html && text[at..text.len()].starts_with("<!--") { f.close = "-->"; at += 4 }
+            else if !html && text[at..text.len()].starts_with("/*") { f.close = "*/"; at += 2 }
+            else if !html && !css && c == 96 { f.close = "`"; at += 1 }
+        }
+        if !f.close.is_empty() {
+            tone = if f.close == "`" { .StringLit } else { .Comment }
+            if (try text[at..text.len()].find(f.close)).ok() is .Some(n) {
+                at += n + f.close.len()
+                f.close = ""
+            } else { at = text.len() }
+        } else if html && c == 60 {
+            f.tag = true
+            at += 1
+            if at < text.len() && (text.byte(at) == 47 || text.byte(at) == 33) { at += 1 }
+            while at < text.len() && (fence_word(text.byte(at)) || text.byte(at) == 45) { at += 1 }
+            tone = .Keyword
+        } else if html && c == 62 {
+            f.tag = false
+            tone = .Keyword
+            at += 1
+        } else if html && !f.tag {
+            let bytes: [u8] = text
+            at = std.bytes.find_byte(bytes, at, text.len(), 60)
+        } else if c == 34 || c == 39 {
+            at += 1
+            while at < text.len() {
+                let b = text.byte(at)
+                at += 1
+                if b == c { break }
+                if !html && b == 92 && at < text.len() { at += 1 }
+            }
+            tone = .StringLit
+        } else if !html && !css && text[at..text.len()].starts_with("//") {
+            tone = .Comment
+            at = text.len()
+        } else if c <= 32 {
+            at += 1
+            while at < text.len() && text.byte(at) <= 32 { at += 1 }
+            tone = .Space
+        } else if fence_word(c) || (css && (c == 35 || c == 46 || c == 45 || c == 64)) {
+            at += 1
+            while at < text.len() && (fence_word(text.byte(at)) || ((html || css) && text.byte(at) == 45)) { at += 1 }
+            let call = at < text.len() && text.byte(at) == 40
+            if html { tone = .Property }
+            else if c >= 48 && c <= 57 { tone = .Number }
+            else if css {
+                if c == 64 { tone = .Keyword }
+                else if c == 35 { tone = .Constant }
+                else if call { tone = .Function }
+                else if at < text.len() && text.byte(at) == 58 { tone = .Property }
+                else { tone = .Type }
+            } else { tone = go_word(text[start..at],call) }
+        } else {
+            tone = .Punctuation
+            at += 1
+        }
+        line.spans.push(syntax.Span { start, end: at, tone })
+    }
+}

@@ -171,7 +171,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
             .Code { info, text } => {
                 let language = std.text.from_utf8_slice(info.slice(batch.text)) ?? ""
                 let name = language.trim()
-                let lexer = syntax.start(name)
+                let lexer = fence(name)
                 place(mut m, mut at, Line {
                     text: if name.is_empty() { "text" } else { name.clone() },
                     kind: .CodeHeader, source, indent
@@ -184,7 +184,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                         text: std.text.from_utf8_slice(range.slice(batch.text)) ?? "",
                         source: shifted(batch.source_span(range), base), indent, kind: .Code
                     }
-                    syntax.lex_line(mut lexer, line.text, mut line.spans)
+                    fence_line(mut lexer, mut line)
                     place(mut m, mut at, move line)
                     pos = nl + 1
                 }

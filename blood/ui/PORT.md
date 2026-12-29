@@ -71,7 +71,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | speech.rs | voice.blood, ../desktop/speech.blood | Partial. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
 | thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood, subagents.blood | Partial. Expand a delegation to see its prompt and child steps. The result stays visible unless repeated by an expanded reply. Nested delegations use indented text. |
 | thread/links.rs | markdown.blood, file_links.blood | Inline paths, line and column suffixes, Markdown line anchors, workspace confinement and draft guard. |
-| thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
+| thread/markdown.rs | markdown.blood, fences.blood, disclosures.blood | Partial. Code fences use Blood syntax plus Go, HTML, CSS, Markdown and Dockerfile. Unknown languages keep their label and Copy with plain text. Rune has a larger lexer set. |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
 | thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Expansion keeps the full output. Terminal styling differs. |
 | thread/quote.rs | composer.blood | Partial |
