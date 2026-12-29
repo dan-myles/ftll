@@ -57,6 +57,7 @@ priv fn wipe_json(move json: std.json.Value) {
 }
 
 priv fn config(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, project: str) needs { std.sys.Fs,std.sys.Env } {
+    watch(mut scan,path)
     let .Some(text) = text_file(path,16777216) else { return }
     defer text.zeroize()
     let json = if source == .Codex {
@@ -97,7 +98,11 @@ priv fn config(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, pr
 }
 
 pub fn scan(home: str, project: str, machine: str, sources: Vec<ftll.protocol.setup.Source>) -> Scan needs { std.sys.Env,std.sys.Fs } {
-    let result = Scan { home: home.clone(),shown: ftll.protocol.setup.Scan { machine: machine.clone(),found: [] },candidates: [] }
+    discover(home,project,machine,sources,.None)
+}
+
+priv fn discover(home: str, project: str, machine: str, sources: Vec<ftll.protocol.setup.Source>, move inputs: Option<Vec<Input>>) -> Scan needs { std.sys.Env,std.sys.Fs } {
+    let result = Scan { inputs: move inputs,home: home.clone(),shown: ftll.protocol.setup.Scan { machine: machine.clone(),found: [] },candidates: [] }
     for source in sources {
         match source {
             .Claude => {

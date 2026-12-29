@@ -7,9 +7,11 @@ priv fn clear(state: std.sync.Shared<std.sync.Mutex<Option<Scan>>>) {
 
 // Each setup command gets a private scan. Only the display model crosses
 // the wire, and blobs are staged only for the selected skill.
-priv layer Local(move home: str, move dir: str, move machine: str): ftll.setup.Import needs { std.sys.Env,std.sys.Fs,std.sys.Random } {
+priv layer Local(move shared: std.sync.Shared<std.sync.Mutex<Option<Preview>>>, move home: str, move dir: str, move machine: str): ftll.setup.Import needs { std.sys.Env,std.sys.Fs,std.sys.Random } {
+    let cache: std.sync.Shared<std.sync.Mutex<Option<Preview>>> = move shared
     let state: std.sync.Shared<std.sync.Mutex<Option<Scan>>> = std.sync.Shared.new_mutex<Option<Scan>>(.None)
     defer clear(state)
+    defer close_previews(move cache)
 
     fn begin() fails { ftll.construct.Rejected } {
         if home.is_empty() || !home.starts_with("/") { fail invalid() }
@@ -17,6 +19,10 @@ priv layer Local(move home: str, move dir: str, move machine: str): ftll.setup.I
     }
 
     fn end() { clear(state) }
+
+    fn preview(sources: Vec<ftll.protocol.setup.Source>) -> ftll.protocol.setup.Scan {
+        cached_preview(cache,home,machine,sources)
+    }
 
     fn scan(sources: Vec<ftll.protocol.setup.Source>) -> ftll.protocol.setup.Scan fails { ftll.construct.Rejected } {
         clear(state)
@@ -43,10 +49,10 @@ priv layer Local(move home: str, move dir: str, move machine: str): ftll.setup.I
     }
 }
 
-pub fn serve_setup(dir: str, machine: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+pub fn serve_setup(cache: std.sync.Shared<std.sync.Mutex<Option<Preview>>>, dir: str, machine: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
     -> str needs { ftll.loadouts.Host } fails { ftll.construct.Rejected } {
     let home = std.sys.Env.var("HOME") ?? ""
-    provide { Local(move home,dir.clone(),machine.clone()) } {
+    provide { Local(cache.share(),move home,dir.clone(),machine.clone()) } {
         let before = ftll.loadouts.before_edit(dir)?
         let reply = ftll.setup.handle_at(dir,work,link)?
         ftll.loadouts.after_edit(dir,before,link)?

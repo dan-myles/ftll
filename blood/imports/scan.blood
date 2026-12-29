@@ -18,6 +18,7 @@ priv struct Candidate {
 pub struct Scan {
     pub shown: ftll.protocol.setup.Scan
     priv candidates: Vec<Candidate>
+    priv inputs: Option<Vec<Input>> = .None
     priv home: str
 }
 

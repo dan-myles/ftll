@@ -14,6 +14,7 @@ priv fn forward(live: Option<view ftll.construct.Live>, machine: str, request: s
 pub service Import {
     fn begin() fails { ftll.construct.Rejected }
     fn end()
+    fn preview(sources: Vec<ftll.protocol.setup.Source>) -> ftll.protocol.setup.Scan
     fn scan(sources: Vec<ftll.protocol.setup.Source>) -> ftll.protocol.setup.Scan fails { ftll.construct.Rejected }
     fn item(index: u64) -> ftll.protocol.config.Item fails { ftll.construct.Rejected }
     fn secret(index: u64, name: str) -> ftll.protocol.config.SecretValue fails { ftll.construct.Rejected }
@@ -114,7 +115,7 @@ pub fn command(live: Option<view ftll.construct.Live>, db: ftll.store.Db, dir: s
         .ImportScan { sources: selected } => {
             Import.begin()?
             defer Import.end()
-            .Scan { scan: Import.scan(sources(selected))? }
+            .Scan { scan: Import.preview(sources(selected)) }
         }
         .ImportApply { sources: selected, items } => {
             Import.begin()?

@@ -9,6 +9,8 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
     move rollout: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>>,
     move retry_state: std.sync.Shared<std.sync.Mutex<ftll.loadouts.Delivery>>, move repositories: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>,
     move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>, move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>, move t: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
+    let previews: std.sync.Shared<std.sync.Mutex<Option<ftll.imports.Preview>>> = ftll.imports.previews()
+    defer ftll.imports.close_previews(move previews)
     let rentals: std.sync.Shared<std.sync.Mutex<ftll.provision.Controller>> = move controller
     defer ftll.provision.close(move rentals)
     let ssh: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>> = move hosts
@@ -30,6 +32,7 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
             if subject == "provision" { return ftll.provision.serve_connected(rentals,config.data_dir,work,live)? }
             if subject == "ssh" { return ftll.ssh.serve(ssh,config,work,live)? }
             if subject == "config" && work is .Job { .. } { return ftll.loadouts.retry(delivery,config.data_dir,live)? }
+            if subject == "setup" { return ftll.imports.serve_setup(previews,config.data_dir,config.name,work.clone(),live)? }
             provide { Commands(config,environment,updates.share(),repos.share(),accounts.share(),gateway.share(),tools.share()) } {
                 if live is .Some(link) {
                     if subject == "autopilot" && work is .Job { .. } { return ftll.autopilot.serve_job(repos,config,work,link)? }
@@ -73,7 +76,6 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
                 "config" => ftll.loadouts.serve(dir,work.clone(),live)?
                 "secrets" => ftll.loadouts.serve_secrets(dir,config.name,work.clone(),live)?
                 "catalog" => ftll.gateway.serve_catalog(dir,work.clone())?
-                "setup" => ftll.imports.serve_setup(dir,config.name,work.clone(),live)?
                 "scheduler" => ftll.scheduler.serve_work(dir,work,live)?
                 "autopilot" => ftll.autopilot.serve_work(dir,work,live)?
                 "issues" => ftll.feedback.serve_work(dir,work,live)?

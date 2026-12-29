@@ -42,7 +42,7 @@ bearer_token_env_var = "FTLL_FAKE_MISSING_TEST_VAR"
         subjects.register(ftll.vaults.subject())?
         let db = ftll.construct.open("$home/commander.sqlite",subjects)?
         defer ftll.store.close(move db)
-        provide { Local(home.clone(),home.clone(),"one") } {
+        provide { Local(previews(),home.clone(),home.clone(),"one") } {
             let work = ftll.construct.Work.Command { request: "apply",device: .None,json: r#"{"command":"setup.import_apply","sources":["claude"],"items":["mcp:test","skill:docs"]}"# }
             let response = ftll.setup.handle_at(home,work,.None)?
             assert response.contains("TEST_API_KEY") && !response.contains("synthetic-test")

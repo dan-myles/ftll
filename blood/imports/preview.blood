@@ -1,0 +1,70 @@
+namespace ftll.imports
+
+// One listener serves one home. Remember only the last display model.
+// A fresh apply always reads the sources again, including private values.
+pub struct Preview {
+    priv home: str
+    priv machine: str
+    priv sources: Vec<ftll.protocol.setup.Source>
+    priv shown: ftll.protocol.setup.Scan
+    priv inputs: Vec<Input>
+}
+
+pub fn previews() -> std.sync.Shared<std.sync.Mutex<Option<Preview>>> {
+    std.sync.Shared.new_mutex<Option<Preview>>(.None)
+}
+
+@derive(Eq)
+priv struct Stamp {
+    modified: i64
+    bytes: u64
+    inode: u64
+    mode: u16
+}
+
+priv struct Input {
+    path: str
+    stamp: Option<Stamp>
+}
+
+priv fn stamp(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let .Ok(meta) = try std.sys.Fs.lstat(path) else { return .None }
+    .Some(Stamp { modified: meta.modified.ns,bytes: meta.len,inode: meta.inode,mode: meta.mode })
+}
+
+priv fn watch(mut scan: Scan, path: str) needs { std.sys.Fs } {
+    if scan.inputs.take() is .Some(inputs) {
+        if inputs.len() >= 16384 { scan.inputs = .None; return }
+        inputs.push(Input { path: path.clone(),stamp: stamp(path) })
+        scan.inputs = .Some(move inputs)
+    }
+}
+
+priv fn cached_preview(cache: std.sync.Shared<std.sync.Mutex<Option<Preview>>>, home: str, machine: str, sources: Vec<ftll.protocol.setup.Source>)
+    -> ftll.protocol.setup.Scan needs { std.sys.Fs,std.sys.Env } {
+    // Never hold the shared lock across filesystem calls.
+    let prior = std.sync.Shared.with_mutex(cache) { mut slot => slot.take() }
+    if move prior is .Some(old) && old.home == home && old.machine == machine && old.sources == sources {
+        let fresh = true
+        for file in old.inputs {
+            if stamp(file.path) != file.stamp { fresh = false; break }
+        }
+        if fresh {
+            let shown = old.shown.clone()
+            std.sync.Shared.with_mutex(cache) { mut slot => slot = .Some(move old) }
+            return move shown
+        }
+    }
+    let scan = discover(home,home,machine,sources,.Some([]))
+    let shown = scan.shown.clone()
+    if scan.inputs.take() is .Some(inputs) {
+        let saved = Preview { home: home.clone(),machine: machine.clone(),sources: sources.clone(),shown: shown.clone(),inputs: move inputs }
+        std.sync.Shared.with_mutex(cache) { mut slot => slot = .Some(move saved) }
+    }
+    close(move scan)
+    move shown
+}
+
+pub fn close_previews(move cache: std.sync.Shared<std.sync.Mutex<Option<Preview>>>) {
+    std.sync.Shared.release_mutex(move cache)
+}
