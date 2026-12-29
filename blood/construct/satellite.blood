@@ -1,0 +1,117 @@
+namespace ftll.construct
+
+priv fn registration(db: ftll.store.Db, caller: Caller, bytes: Vec<u8>) -> ftll.protocol.machine.Registration needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
+    let json = std.json.Value.parse(text) catch { _ => fail bad_request() }
+    if field(json, "uplink")? != "machine.register" { fail bad_request() }
+    let reg = std.json.decode<ftll.protocol.machine.Registration>(text) catch { _ => fail bad_request() }
+    if caller is .Device { id, .. } {
+        let bound = db.optional("SELECT name FROM devices WHERE id=?1 AND role='satellite' AND status='active'", [.Text(id.clone())])?
+        if bound != .Some(reg.machine.value.clone()) {
+            fail Rejected { code: "forbidden", message: "Register as the machine you paired as" }
+        }
+    }
+    if !plain(reg.log.value) { fail bad_request() }
+    reg
+}
+
+priv fn send_next(db: ftll.store.Db, machine: str, mut link: ftll.link.Link, stream: ftll.link.Stream) -> Option<(u64, str)> needs { ftll.store.Sqlite, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.link.LinkError } {
+    let .Some(entry) = outbox_next(db, machine, now_ms())? else { return .None }
+    let command = std.json.decode<ftll.protocol.Command>(entry.command) catch { _ => fail .Invalid }
+    let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: entry.request.clone() }, .Command(move command))
+    let id = link.request(stream, std.bytes.of_str(std.json.encode(request)), 60000)?
+    .Some((id, entry.request.clone()))
+}
+
+priv fn feed(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, cursor: Cursor, mut feeds: Feeds, mut link: ftll.link.Link, stream: ftll.link.Stream) needs { ftll.store.Sqlite, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.link.LinkError } {
+    let log = mirror.log()?
+    let subscription = "mirror:$log:${cursor.generation}"
+    let subscribe: Option<u64> = .None
+    if !cursor.diverged {
+        let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: subscription.clone() }, .Plain(.SubscribeLog { after: .Some(ftll.protocol.Seq { value: cursor.seq.to_u64() }), at: cursor.at }))
+        subscribe = .Some(link.request(stream, std.bytes.of_str(std.json.encode(request)), ftll.link.REQUEST_MS)?)
+    }
+    let pending = send_next(db, machine, mut link, stream)?
+    loop {
+        let frame = link.next_frame(stream)?
+        match frame {
+            .Goodbye(_) => return
+            .Cancel(id) => {
+                if subscribe == .Some(id) { fail ftll.link.LinkError.Timeout }
+                if pending is .Some((sent, _)) {
+                    if id == sent { pending = send_next(db, machine, mut link, stream)? }
+                }
+            }
+            .Request(id, _, _) => link.answer(stream, id, std.bytes.of_str(std.json.encode(unsupported())), true)?
+            .Notify(bytes) => {
+                let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
+                let .Ok(notice) = try std.json.decode<ftll.protocol.Notification>(text) else { continue }
+                if notice is .Stream { subscription: sub, item: .Event(record) } {
+                    if sub.value == subscription && !cursor.diverged {
+                        let _ = feeds.ingest(db, mirror, cursor.generation, [record.clone()], now_ms()) catch {
+                            Rejected { .. } => fail ftll.link.LinkError.Closed
+                            _ => ?
+                        }
+                    }
+                }
+            }
+            .Reply(id, bytes) | .Error(id, bytes) => {
+                let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
+                if subscribe == .Some(id) {
+                    subscribe = .None
+                    if frame is .Error(_, _) {
+                        let error = std.json.decode<Rejected>(text) catch { _ => fail .InvalidHandshake }
+                        if error.code != "conflict" { fail ftll.link.LinkError.Closed }
+                        let divergence = ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: cursor.seq.to_u64() }, reason: error.message.clone() }
+                        record_machine(db, .Diverged { machine: ftll.protocol.MachineId { value: machine.clone() }, diverged: divergence }, now_ms())?
+                        fail ftll.link.LinkError.Closed
+                    }
+                    let reply = std.json.decode<ftll.protocol.CoreReply>(text) catch { _ => fail .InvalidHandshake }
+                    if !(reply is .Subscribed) { fail ftll.link.LinkError.Closed }
+                    continue
+                }
+                let .Some((expected, request)) = pending else { fail ftll.link.LinkError.Closed }
+                if id != expected { fail ftll.link.LinkError.Closed }
+                let value = std.json.Value.parse(text) catch { _ => fail .InvalidHandshake }
+                let outcome: Outcome = if frame is .Error(_, _) {
+                    let _ = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .InvalidHandshake }
+                    .Err { error: move value }
+                } else {
+                    let _ = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail .InvalidHandshake }
+                    .Ok { reply: move value }
+                }
+                let _ = delivered(db, request, outcome, now_ms())?
+                pending = send_next(db, machine, mut link, stream)?
+            }
+            _ => fail ftll.link.LinkError.Protocol("Unexpected satellite frame")
+        }
+    }
+}
+
+priv fn serve_satellite(db: ftll.store.Db, dir: str, caller: Caller, name: str, mut link: ftll.link.Link, stream: ftll.link.Stream) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.link.LinkError } {
+    let .Request(id, _, bytes) = link.next_frame(stream)? else { fail ftll.link.LinkError.InvalidHandshake }
+    let reg = registration(db, caller, bytes) catch {
+        Rejected { code, message } => {
+            link.answer(stream, id, std.bytes.of_str(std.json.encode(Rejected { code, message })), true)?
+            fail ftll.link.LinkError.Closed
+        }
+        _ => ?
+    }
+    let log = reg.log.value
+    let machine = reg.machine.value
+    let path = mirror_path(dir, log) catch { _ => fail .InvalidHandshake }
+    let create = db.integer("SELECT count(*) FROM mirrors WHERE log=?1 AND relayed>0", [.Text(log.clone())])? == 0
+    let mirror = ftll.store.open_mirror(path, log, create)?
+    defer ftll.store.close(move mirror)
+    let feeds = Feeds.new()
+    let current = ftll.protocol.machine.Machine {
+        id: reg.machine.clone(), name: name.clone(), os: reg.os.clone(), arch: reg.arch.clone(), software: reg.software.clone(),
+        log: reg.log.clone(), status: .Online, last_seen: now_ms(), load: .Some(reg.load)
+    }
+    apply_duties(db, reg)?
+    let cursor = feeds.register(db, mirror, current, now_ms())?
+    errdefer { let _ = try feeds.disconnect(db, machine, log, cursor.generation, now_ms()) }
+    link.answer(stream, id, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted)), false)?
+    feed(db, mirror, machine, cursor, mut feeds, mut link, stream)?
+    feeds.disconnect(db, machine, log, cursor.generation, now_ms())?
+}

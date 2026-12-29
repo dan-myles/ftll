@@ -41,3 +41,20 @@ test "pending devices have no access until approval and remote plaintext is refu
         assert refused(db, client("token:$token"), Peer { remote: true, secure: false })?
     }
 }
+
+test "satellite registration uses the paired identity even when hello omits its machine" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let code = issue(db, .Owner, .Satellite, [], 60, 0, .None)?
+        let hello = ftll.protocol.Hello { protocol: 156, name: "home", role: .Satellite, auth: .Some("code:$code:${fresh(32)?}") }
+        let caller = admit(db, hello, Peer { remote: true, secure: true }, "", 1)?
+        let payload = r#"{"uplink":"machine.register","machine":"home","log":"log_a","os":"macos","arch":"aarch64","software":"test","load":{"running_runs":0}}"#
+        assert registration(db, caller, std.bytes.of_str(payload))?.machine.value == "home"
+        let denied = try { let _ = registration(db, caller, std.bytes.of_str(payload.replace("home", "other")))?; false } catch {
+            Rejected { code: "forbidden", .. } => true
+            _ => ?
+        }
+        assert denied
+    }
+}

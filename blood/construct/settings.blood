@@ -71,3 +71,39 @@ pub fn settings_request(db: ftll.store.Db, dir: str, id: str, command: ftll.prot
     db.commit()?
     settings_reply(values)
 }
+
+priv fn apply_duties(db: ftll.store.Db, reg: ftll.protocol.machine.Registration) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let granted: Option<Vec<ftll.protocol.fleet.Duty>> = .None
+    if db.optional("SELECT fleet FROM (SELECT fleet FROM devices WHERE name=?1 AND role='satellite' AND status='active' ORDER BY created DESC LIMIT 1) WHERE fleet IS NOT NULL", [.Text(reg.machine.value.clone())])? is .Some(text) {
+        let list: Vec<ftll.protocol.fleet.Duty> = []
+        for word in text.split(",") {
+            if word.is_empty() { continue }
+            let duty = std.json.decode<ftll.protocol.fleet.Duty>(std.json.encode(word)) catch { _ => fail .Invalid }
+            list.push(duty)
+        }
+        granted = .Some(move list)
+    }
+    let .Some(duties) = ftll.protocol.fleet.settle(granted, reg.fleet) else { db.commit()?; return }
+    let values = settings(db)?
+    let level = ftll.protocol.settings.Level.Machine { machine: reg.machine.clone() }
+    let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES]
+    for key in keys {
+        if values.get(key, level).is_some() { db.commit()?; return }
+    }
+    let mac = false
+    let xcode = false
+    let android = false
+    for label in reg.labels {
+        if label.key == "os" && label.value == .Some("macos") { mac = true }
+        if label.key == "xcode" { xcode = true }
+        if label.key == "android-sdk" { android = true }
+    }
+    let on = [duties.contains(.Threads), duties.contains(.Builds), duties.contains(.Devices) && ((mac && xcode) || android)]
+    for i in 0..keys.len() {
+        let _ = db.execute("INSERT INTO settings_values(key,level,value) VALUES(?1,?2,?3)", [.Text(keys[i].clone()), .Text(std.json.encode(level)), .Text(std.json.encode(on[i]))])?
+    }
+    let _ = db.execute("INSERT OR REPLACE INTO settings_rev(id,rev) VALUES(1,?1)", [.Integer(values.rev.to_i64()+1)])?
+    db.commit()?
+}

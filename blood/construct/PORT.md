@@ -1,0 +1,82 @@
+# Construct port inventory
+
+Paths are relative to `native/crates/ftll-commander/src`. This is a work in progress. A row with a target describes only the behavior present there. Missing work blocks cutover.
+
+| Reference | Blood files | Coverage |
+| --- | --- | --- |
+| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Live link cancellation and iroh remain. |
+| `auth/devices.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood) | SQLite pairing codes, approvals, token hashes and key revocation. |
+| `auth/scopes.rs` | [scopes.blood](scopes.blood) | Command and request scope checks. Descriptive text remains. |
+| `auth/tests.rs` | [auth_tests.blood](auth_tests.blood), [scopes_tests.blood](scopes_tests.blood) | Coverage includes pairing replay, approvals, revocation, scope and registration checks. Live races remain. |
+| `backup.rs` | [backup.blood](backup.blood), [config.blood](config.blood) | Local snapshots, retention, restores and startup checks. Nightly work and remote commands remain. |
+| `backup/archive.rs` |  | Missing |
+| `backup/bundle.rs` |  | Missing |
+| `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies and restartable restore. Bundle verification remains. |
+| `blobs.rs` | [blobs.blood](blobs.blood) | Shared ftll.blobs store rooted in the construct folder. |
+| `config.rs` | [config.blood](config.blood) | TCP flags and paths. Full relay URL validation remains. |
+| `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live feeds and snapshots remain. |
+| `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
+| `fleet.rs` |  | Missing |
+| `flows.rs` |  | Missing |
+| `hub/artifact.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/artifact/kv.rs` |  | Missing |
+| `hub/artifact/page.rs` |  | Missing |
+| `hub/artifact/share.rs` |  | Missing |
+| `hub/artifact/tool.rs` |  | Missing |
+| `hub/board/mod.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/board/queue.rs` |  | Missing |
+| `hub/board/tool.rs` |  | Missing |
+| `hub/board/view.rs` |  | Missing |
+| `hub/bootstrap.rs` |  | Missing |
+| `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
+| `hub/context.rs` |  | Missing |
+| `hub/dream.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/dream/drift.rs` |  | Missing |
+| `hub/dream/queue.rs` |  | Missing |
+| `hub/dream/tool.rs` |  | Missing |
+| `hub/federation.rs` |  | Missing |
+| `hub/grooming.rs` |  | Missing |
+| `hub/inbox.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/memory.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/memory/diff.rs` |  | Missing |
+| `hub/memory/disk.rs` |  | Missing |
+| `hub/memory/tool.rs` |  | Missing |
+| `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. Hub commands and runtime remain. |
+| `hub/outbox.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |
+| `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads. Ingestion remains. |
+| `hub/wake.rs` | [schema.blood](schema.blood) | Tables only. |
+| `lib.rs` | [config.blood](config.blood), [subjects.blood](subjects.blood) | Startup, lock and subject interface. Full task lifecycle remains. |
+| `listen.rs` | [listen.blood](listen.blood), [config.blood](config.blood) | Loopback and LAN TCP. Additional specific addresses and inherited listeners remain. |
+| `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |
+| `network.rs` | [config.blood](config.blood) | Network flags only. No iroh endpoint. |
+| `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic maintenance remains. |
+| `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | Home selection and common checkout check. Thread placement and decoration remain. |
+| `push.rs` |  | Missing |
+| `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | Decision claims and pending records. Queue view and driver remain. |
+| `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | Approvals and input. Other decision sources and routing remain. |
+| `reach.rs` | [config.blood](config.blood) | Startup reads saved choice. Live rebind remains. |
+| `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay remains. |
+| `relay.rs` |  | Missing |
+| `release.rs` |  | Missing |
+| `release/apps.rs` |  | Missing |
+| `release/fleet.rs` |  | Missing |
+| `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
+| `search/mod.rs` |  | Missing |
+| `server/agents.rs` |  | Missing |
+| `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Streaming and lane handlers remain. |
+| `server/files.rs` |  | Missing |
+| `server/fleet.rs` |  | Missing |
+| `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | TCP handshake and dispatch. Concurrent links remain. |
+| `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | Machine list, pairing, settings, extensions and offline home commands. General forwarding remains. |
+| `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription and outbox delivery. Notices and relays remain. |
+| `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |
+| `server/screens.rs` |  | Missing |
+| `server/subscriptions.rs` |  | Missing |
+| `server/terminals.rs` |  | Missing |
+| `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. Downstream notifications, MCP and thread policy remain. |
+| `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |
+| `settings/usage.rs` |  | Missing |
+| `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | Move tables and holder checks only. |
+| `update.rs` |  | Missing |
+| `wake.rs` |  | Missing |

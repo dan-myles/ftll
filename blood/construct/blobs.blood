@@ -1,0 +1,5 @@
+namespace ftll.construct
+
+pub fn blobs(dir: str) -> ftll.blobs.Blobs {
+    ftll.blobs.Blobs { dir: "$dir/blobs" }
+}

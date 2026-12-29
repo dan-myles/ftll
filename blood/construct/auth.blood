@@ -53,6 +53,7 @@ priv fn normalized(role: str, scopes: Vec<ftll.protocol.machine.Scope>, defaults
 pub fn issue(db: ftll.store.Db, issuer: Caller, role: ftll.protocol.Role, scopes: Vec<ftll.protocol.machine.Scope>, ttl_secs: i64, now: i64, fleet: Option<str>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if ttl_secs < 1 || ttl_secs > 86400 { fail Rejected { code: "bad_request", message: "A pairing link lasts between 1 second and 1 day" } }
     let name = role_name(role)?
+    if fleet.is_some() && role != .Satellite { fail bad_request() }
     let grants = normalized(name, scopes, scopes.is_empty())?
     if issuer is .Device { scopes: held, .. } {
         if !held.contains("admin") { fail Rejected { code: "forbidden", message: "Pairing needs admin" } }
