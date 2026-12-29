@@ -18,13 +18,13 @@ Use `std.json.encode(value)` and `std.json.decode<T>(text)?` throughout.
 Implement the same `std.Json` trait for exceptional representations such as
 untagged unions and unknown variant fallbacks. Keep shared helpers in
 `blood/protocol/wire.blood`. For ordinary records use `@derive(std.Json)`.
-Match serde with `@std.Json(tag: "command", rename_all: "snake_case")`
+Use `@std.Json(tag: "command", rename_all: "snake_case")`
 on internally tagged enums, `@std.Json(flatten)` on nested record fields,
 and `@std.Json(transparent)` on single-field IDs with a public `value`.
 Declare missing-field defaults explicitly. Use `@std.Json(omit_empty)`
-only where serde skips the empty value. Unknown object fields are ignored by default.
+only where the wire omits the empty value. Unknown object fields are ignored by default.
 
-For flags and counts that serde skips when false or zero, use `.None` for
+For flags and counts that the wire omits when false or zero, use `.None` for
 that default and `.Some(value)` otherwise. Blood writes `.Some(false)` and
 `.Some(0)` literally. Keep an explicit false when the wire distinguishes it
 from an absent value, as in `Project.git`.
@@ -34,7 +34,7 @@ from an absent value, as in `Project.git`.
 Run from the root. Blood 0.0.26 has no format command.
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS=4
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS=3
 blood pkg lock
 blood check blood/protocol
 blood lint blood/protocol
@@ -95,7 +95,7 @@ run. To check interoperability locally, use `--satellite` to select
 a second binary. Both roles use a temporary home and a file keychain.
 
 ```sh
-python3 scripts/blood-linux-smoke.py ./ftll --satellite ./ftll-reference --opencode "$(command -v opencode)"
+python3 scripts/blood-linux-smoke.py ./ftll --satellite ./other-ftll --opencode "$(command -v opencode)"
 ```
 
 ## Protocol API

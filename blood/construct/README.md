@@ -13,7 +13,7 @@ A subject can set `events_when` to an SQL query returning zero only when
 it can safely advance its cursor without processing any events in the batch.
 This keeps construct independent of the feature packages.
 
-- Use the Rust migration subject name and ordered SQL steps verbatim. For a
+- Keep each migration subject name and its ordered SQL steps stable. For a
   subject without tables, use its package name and an empty steps vector.
   Register additional migration subjects separately. Startup reads
   `subjects.all()` in registration order and migrates before starting jobs.

@@ -17,7 +17,7 @@ macOS (Apple silicon) and Linux. It installs FTLL and nothing else. Roles, flags
 
 ## More
 
-To build it or work on it, start at [docs/](docs/).
+Build with Blood. See [docs/](docs/).
 
 ## Licence
 

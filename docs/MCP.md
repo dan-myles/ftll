@@ -6,7 +6,7 @@ talk to them, wait for their results, and use projects, git, files, terminals, s
 automations, settings and accounts. Agents in different threads, and outside agents, can message
 each other.
 
-The design is in [COMMANDER.md](COMMANDER.md) §3.7. This page is how to use it.
+See [the Construct guide](COMMANDER.md) for routing and permissions.
 
 ## Who gets it
 
@@ -92,7 +92,7 @@ construct.
 ## The tools
 
 Each tool takes an `action`. Most actions are one protocol command each, taking that command's own
-fields, exactly as the app sends them (`native/crates/ftll-mcp/src/tools/commands.rs`); `ftll tools --json`
+fields, exactly as the app sends them (`blood/mcp`); `ftll tools --json`
 documents every field.
 
 | Tool | Actions |

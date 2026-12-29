@@ -1,31 +1,11 @@
 # Transcript figures
 
-The Markdown hooks in native/crates/ftll-ui/src/thread/markdown.rs now live in
-blood/ui/markdown.blood and blood/ui/figures.blood. This package replaces
-the Rune Mermaid and math renderers for the transcript.
-
-| Source | Blood |
-| --- | --- |
-| Mermaid flowchart, state, class and entity relationship diagrams | diagram.blood parses declarations. flow.blood reads grouped endpoints and quoted labels. groups.blood places nested clusters. graph.blood ranks nodes, sizes fields and draws paths. |
-| Mermaid sequence diagrams | diagram.blood and graph.blood handle participants, aliases, messages, self calls, numbering, notes over participants and a single level of alternatives, loops or options. |
-| Mermaid Git graph | git.blood lays out branch lanes, commits, merges, checkout, tags and cherry-picks. |
-| Mermaid Gantt | gantt.blood resolves dates, dependencies, durations, milestones, sections and exclusions in local civil minutes. |
-| Mermaid mind maps, journeys and timelines | stories.blood preserves the indented tree, section changes, actor lists and continuation events. |
-| Mermaid XY and quadrant charts | plots.blood reads axes, ranges, categories, grouped bars, lines and points. |
-| Mermaid Sankey | sankey.blood parses quoted CSV and draws proportional bands between ranked columns. |
-| Mermaid blocks | blocks.blood measures nested grids, wraps cells, spans columns, leaves spaces and connects shapes. |
-| Mermaid requirements and C4 | cards.blood reads requirement fields and relationships, C4 cards, nested boundaries and numbered dynamic links. |
-| Mermaid pie | pie.blood lays out up to eight positive slices with a legend. |
-| Inline and display math | source.blood recognizes dollar pairs. math.blood composes fractions, roots, Greek symbols, scripts, limits, paired delimiters, matrices, cases and aligned rows. |
-| Themed drawing | scene.blood paints native text, boxes, curves and meshes. |
-
 The transcript keeps the original code lines and assigns closed fences to the
 desktop picture worker as they become visible. Only the headless snapshot path
 uses the synchronous picture dispatcher. A serial identifies the pending line.
 The height index retains the scroll anchor and the source remains available to
 search, selection and Copy source. Click a rendered figure to enlarge it.
-Use the desktop's `--scene diagrams` with `--light` or `--dark` to compare the
-reconnect example with Rune.
+Run `scripts/ui-snaps.sh diagrams` for both themes.
 
 There is no HTML interpreter, external loader, click directive or TeX macro
 expansion. A request has at most 8192 bytes, 128 diagram lines, 40 nodes,
@@ -40,7 +20,7 @@ class, inline class suffixes and linkStyle. It ignores other declarations.
 Nested subgraphs share the outer direction. Links to a group use its first
 or last declared member.
 
-All Rune Mermaid families have a renderer. Syntax and layout are a subset.
+All 17 Mermaid families have a renderer. Syntax and layout are a subset.
 Mind maps grow to the right and omit icons. Journeys show numeric scores
 and actor names on each row. Timelines run vertically. XY series need
 matching lengths and explicit ranges clip outliers. Ticks use five stops.

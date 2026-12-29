@@ -11,24 +11,10 @@ prepared statements. Each use clears the bindings before returning a statement
 to that connection. Closing the connection finalizes its cached statements.
 Use `db.begin()?`, `errdefer db.rollback()`, then `db.commit()?` in one scope.
 
-| ftll-store | Blood |
-| --- | --- |
-| Cargo.toml | package.blood |
-| src/lib.rs | sqlite.blood, migrations.blood, log.blood and reads.blood |
-| src/migrations.rs | migrations.blood and sqlite_tests.blood |
-
-vendor/sqlite3.c is the unchanged public-domain SQLite amalgamation from
-libsqlite3-sys 0.35.0 in Cargo.lock. Blood 0.0.26 bsqlite rejects the FTS5
+vendor/sqlite3.c is the unchanged public-domain SQLite amalgamation 3.50.2. Blood 0.0.26 bsqlite rejects the FTS5
 prefix indexes used by log steps 3 and 5. SQLite remains serialized. We
 disable its optional global allocation statistics to avoid taking the same
 mutex in every worker on every SQLite allocation.
-
-| ftll-store | Blood |
-| --- | --- |
-| src/projections.rs | projections.blood and composer.blood |
-| src/approvals.rs | projections.blood and reads.blood |
-| src/search.rs | search.blood and projections.blood |
-| src/tests.rs | log_tests.blood |
 
 Pass validated protocol JSON in LogRow with the protocol event's thread,
 shell flag and timestamp. Db.append assigns a sequence, Db.mirror preserves

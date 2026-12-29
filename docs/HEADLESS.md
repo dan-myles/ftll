@@ -2,7 +2,7 @@
 
 The usual construct and satellites are always-on machines with no app: a Mac mini, a Linux box, a
 build host. Each runs the one `ftll` binary and is set up from a terminal. The MacBook you work
-on is a client: it runs only the app (COMMANDER.md §1.6). Satellites are macOS and Linux only.
+on is a client: it runs only the app. Satellites are macOS and Linux only.
 
 ## The construct
 
@@ -60,3 +60,15 @@ the app's first screen asks what the Mac is for. Choose "Connect to my construct
 
 The client starts no `ftll up`, no OpenCode and no service, and listens on no port. It keeps
 `role.json` and `commander.json` in `~/.ftll/client`, with its token and key in the keychain.
+
+## Mac login sessions
+
+Run `ftll service status` to see the launchd domain. A launch agent defaults
+to Aqua. Bootstrapping it in the user domain before login can fail with
+error 5 unless its session type is Background. FTLL marks that fallback
+only when no desktop is available. A later managed restart with a desktop
+returns the marked job to Aqua. It preserves a Background choice you made
+yourself. Do not bootstrap a second copy in a different domain.
+
+For a machine with multiple installations, specify `--label` on local
+service updates. FTLL refuses to guess when more than one service exists.

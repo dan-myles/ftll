@@ -1,21 +1,7 @@
 # Canvas gallery
 
-Example canvases in the language of [GENERATIVE-CANVAS.md](../../GENERATIVE-CANVAS.md) §3, one
-real FTLL situation each. Every one is a decision: the situation, the options with what they
-change and whether they can be undone, Iris's recommendation, and one confirm, which an `option`,
-`compare` or `whatif` carries itself. Two have nothing to decide and say so with `calm`. Iris
-never loads these files; they are for checking the compiler and making snaps. Iris's skill, with
-three of these inline, is
-[`ftll-commander/src/canvas/skill.md`](../../../native/crates/ftll-commander/src/canvas/skill.md)
-(2,452 tokens).
-
-Each file starts with `#` comments: what the user asked and what Iris answered in the chat.
-Everything after that is the canvas block. Tokens are counted with `o200k_base` and leave out the
-comments. Run them all through the Construct's compiler with:
-
-```sh
-cargo run -p ftll-canvas --no-default-features --example gallery -- docs/canvas/gallery/*.canvas
-```
+Each example starts with a commented conversation. The remaining lines
+are the [canvas document](../../GENERATIVE-CANVAS.md). Token counts exclude comments.
 
 | File | The decision | Shape | Tokens |
 | --- | --- | --- | --- |

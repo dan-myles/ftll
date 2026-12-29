@@ -7,30 +7,12 @@ reference, scope and value from one row. Vault.resolve, put, put_scoped,
 rotate, set_scope, import_value, accepts, list, tried, mark_tried and delete
 operate on the same database.
 
-| ftll-secrets | Blood |
-| --- | --- |
-| Cargo.toml | package.blood |
-| src/lib.rs | vault.blood, crypto.blood |
-| src/vault.rs | vault.blood, files.blood, crypto.blood, owner.c |
-| tests/it/main.rs | dropped, Blood discovers tests |
-| tests/it/contract.rs | provider_tests.blood and vault_tests.blood |
-| tests/it/vault.rs | vault_tests.blood and crypto_tests.blood |
-
 owner.c supplies the owner check absent from Blood Stat. The archive is
 libsodium 1.0.23 for macOS arm64, built from the upstream release tarball
 (SHA-256 7a43b97568d3a6b6dbfe1ccef8f13a7a0a04d8ec06499c0353014d5bfe47adf4).
 Run configure with MACOSX_DEPLOYMENT_TARGET=15.0, --disable-shared
 --enable-static --disable-dependency-tracking, then make. Copy
 src/libsodium/.libs/libsodium.a to vendor/libftllsodium.a. See vendor/LICENSE.
-
-| ftll-secrets | Blood |
-| --- | --- |
-| src/memory.rs | memory.blood |
-| src/keychain.rs | providers.blood, backed by ftll.keychain strict operations |
-| src/process.rs | process.blood |
-| src/deadbolt.rs | providers.blood |
-| src/helper.rs | providers.blood |
-| tests/fixtures/fake-vault.py | fixtures/fake-vault.py, test only |
 
 Provider covers strict keychain, operator helper and Deadbolt calls. Provide
 ProviderHost and use status, put, resolve, rotate and delete. Provider tests

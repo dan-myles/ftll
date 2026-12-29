@@ -203,7 +203,7 @@ including after a restart.
    the disposable checkout under the capped mode. Deny outward tools before grants and
    throughout recovery. Run trusted checks separately on the reviewed commit. Discard
    every checkout after use.
-3. **Rebase.** The ordinary [G1 push](REPOS.md) stays fast-forward only. A rebase needs its own
+3. **Rebase.** The ordinary [push](REPOS.md) stays fast-forward only. A rebase needs its own
    one-use authorization for the bound repo, PR, branch, generation, old head, base and candidate.
    Require a branch created for this thread, an explicit personal-branch declaration, a matching
    GitHub owner, no other FTLL owner and proof the branch is unprotected. Otherwise escalate.

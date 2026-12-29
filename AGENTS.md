@@ -1,64 +1,40 @@
 # FTLL
 
-A native coding-agent client in Rust on Rune, built around a commander machine. Read
-[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the layout and commands,
-[docs/STYLE.md](docs/STYLE.md) for the code and writing style, and
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/COMMANDER.md](docs/COMMANDER.md) before
-structural changes. [docs/README.md](docs/README.md) indexes every doc.
+FTLL is a native Blood app and the `ftll` command. Start with [the contributor guide](docs/CONTRIBUTING.md)
+and [architecture](docs/ARCHITECTURE.md). The [website](web/AGENTS.md) is a separate Bun workspace.
 
-## Commands
+## Work from the repository root
 
 ```sh
-scripts/check.sh           # format, lint, build and test the workspace (docs/CHECKS.md)
-cargo test --workspace
-cargo lint                 # clippy, warnings are errors
-cargo fmt --all
-cargo desktop -- --snap ftll.png --scene demo   # look at the UI without a window
-cargo ftll up                                   # run this machine's FTLL on 127.0.0.1:7420
+scripts/blood-check.sh                # packages changed since origin/main
+scripts/check.sh                      # full checks in a temporary home
+scripts/ui-snaps.sh demo sidebar      # inspect both themes on macOS
 ```
 
-Run `cargo fmt --all`, then `scripts/check.sh`, before calling work done.
+Use Blood 0.0.26. Run the full checks before shipping. For Linux use
+`scripts/blood-linux.sh` to select the correct native archives.
+Run FTLL exercises with a temporary HOME and FTLL_DATA_DIR and FTLL_KEYCHAIN=file.
+Never point tests at someone's service, login keychain, or working data.
+Do not copy system executables into test installations on macOS.
 
-## Rules
+## Boundaries
 
-- `web/` is a separate Bun workspace with its own rules in [web/AGENTS.md](web/AGENTS.md). Nothing in
-  `native/` depends on it.
+- Declare dependencies and capabilities in each package manifest. Regenerate
+  package.lock with `blood pkg lock` after a dependency change.
+- Keep host integration in desktop, state and views in ui, and connections in
+  client. Send workspace operations through the protocol. The Construct
+  routes work to satellites and never imports a backend.
+- Resolve the caller and permissions from the authenticated link. Never
+  accept caller identity in tool arguments. Keep secrets out of ordinary
+  retries, logs and saved drafts.
+- Preserve wire tags and defaults. Update protocol fixtures with a wire change.
+  Bump PROTOCOL_VERSION if an older peer would misread the message.
+- Add migration steps to the owning subject. Never change a published step.
+- Put backend differences behind capabilities. Keep platform bindings small
+  and explain why a native shim is needed. Ship every required library.
+- Check UI changes with snapshots. Keep permanent tests for critical contracts
+  such as wire formats, migrations, security, restart and update safety.
+  Wait on conditions with deadlines. Hold reserved ports until handoff.
 
-- Dependencies point down: hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `native/apps/cli` → roles
-  (`ftll-satellite`, `ftll-commander`) → `ftll-store`, `ftll-mcp`; `ftll-satellite` → backends →
-  `ftll-backend`.
-  `ftll-ui` never depends on a role or a backend.
-- The commander never depends on a backend crate.
-- The UI never touches the machine: no filesystem, git or process calls in `ftll-ui` or `native/apps/desktop`.
-  Ask the commander through the protocol. `ftll-client` is the only app-side crate that reaches a
-  machine (connecting, and starting the local `ftll up`).
-- A hub or captain tool resolves its caller from the link, never from arguments.
-- Migrations belong to a subject (`ftll_store::Subject`). A step on main never changes; add one.
-- Hosts in `native/apps/` stay thin; app logic goes in `ftll-ui`.
-- Changing a message in `ftll-protocol` is a protocol change: bump `PROTOCOL_VERSION` if old clients
-  or daemons would misread it.
-- A feature only one backend has goes behind a `Capabilities` flag, not a new trait method.
-- One subject per crate, named `ftll-<subject>` under `native/crates/`. No catch-all crates.
-- Rune: change the rev only in `Cargo.toml`, every `[patch.crates-io]` entry with it, in its own commit.
-- UI changes: check them with `--snap`.
-- Workspace dependencies only: add versions to the root `[workspace.dependencies]`, then
-  `dep.workspace = true` in the crate.
-- No `unsafe`: the only unsafe is ftll-video's VideoToolbox FFI (`native/crates/ftll-video/src/vt.rs`).
-
-## Tests and build time
-
-- Prototype phase: tests only for critical contracts (protocol wire and version, security, storage migrations, update safety). No UI, animation, e2e, simulation or perf tests.
-- One integration-test binary per crate: `tests/it/main.rs`, with a module per subject in
-  `tests/it/<module>.rs`. Never add a file directly under `tests/`; each one is another binary
-  that links the whole crate graph. Run one module with `cargo test -p <crate> --test it <module>::`.
-  A test that starts this binary as a child picks its entry with `--exact <module>::<name>`; an
-  entry several modules share goes in `main.rs`.
-- Prefer a few high-value tests over many tiny ones. Test behaviour at the highest level that is
-  still fast and deterministic, and don't repeat an assertion another test already makes.
-- No sleeps in tests. Wait on an event or a condition, and give every wait a generous limit (60 s)
-  that only a real hang reaches. Hold a port you reserve until the code under test takes it.
-
-## Agent setup
-
-- Repo skills live in `.agents/skills/`; `.claude/skills` is a symlink to it. Don't duplicate skills.
-- `.mcp.json` and `.codex/config.toml` list the same MCP servers; keep them in sync.
+Keep repository skills under .agents/skills. The .claude/skills link shares
+them. Keep .mcp.json and .codex/config.toml in sync.

@@ -16,7 +16,7 @@ v.text("name", "Construct", label)
 ```
 
 Use `t.palette` for Paper roles, `t.status(.Waiting)` for lamps, and `t.word("Cancel")` for translated labels.
-The role names match Rust with the module as prefix, for example `SPACE_X2`, `SIZE_ROW`,
+Role names use the module as a prefix, for example `SPACE_X2`, `SIZE_ROW`,
 `RADIUS_CARD`, `FONT_BODY`, `TEXT_REPLY`, `BRAND_PAGE_TITLE`. Springs like `PRESS` and `GLIDE` are
 `motion.Spring` values. The macOS font loader takes a file per weight. The fixed faces are instances
 of the adjacent OFL variable fonts. See Rich text for the weight adjustments.
@@ -221,6 +221,8 @@ Use `GLYPH_INLINE_*` for the small 14 pt paths inside controls.
 
 ## Motion captures
 
+The desktop uses [timed scenes](MOTION.md). The gallery uses frame numbers.
+
 Use `--frame 7` with `--snap` for an intermediate frame. Live links use the source
 WebP timing. Launch, dream and reveal use the design clock at 12 frames per
 second. For `motion/` and `perf/thread-streaming`, a frame is also 1/12 second.
@@ -231,6 +233,10 @@ The gallery queues at most one prepared image and replaces a single window image
 Finite examples return to the ordinary event loop when finished.
 
 ## Setup tour
+
+The desktop loads each slide’s images into the window that draws them.
+Pass those handles to `mount_setup` and use `setup_launch_frame` for the
+launch animation. Keep file reads in the host.
 
 Use `Tour.assets()` for the ordered PNG names relative to the asset root, without
 extensions. Supply the uploaded images in that order. If `page.link()` is nonempty,

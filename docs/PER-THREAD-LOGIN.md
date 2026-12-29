@@ -1,4 +1,4 @@
-# Per-thread login (b54R)
+# Per-thread login
 
 A thread follows the machine default until the user pins a login.
 Threads can use different logins for one provider at once. At a limit, the user switches
@@ -91,6 +91,3 @@ running work, answer pending requests and clear the queue before switching.
    forwarding. New satellite processes issue new loopback credentials.
 6. Keep the public model in the transcript and on the wire. Moves, retries and
    background actions that cannot confirm the saved pin must fail closed.
-
-The previous Rust release used CLIProxyAPI between two loopback listeners.
-Blood packages need neither that executable nor its license command.

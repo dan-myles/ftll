@@ -1,24 +1,11 @@
 # Issues agents file
 
-Status: built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue` with scrubbing and
-dedup, the per-turn nudge (#75), the Issues screen (#79), and the swarm, hub, automation and Board
-links.
+Agents report friction in the Construct. Repeated reports can share one
+issue. A captain can turn it into a Board task. Reporting an issue does
+not publish it to a forge. Notifications identify it by number so private
+details stay in the app.
 
-The user, 2026-12-15: "we want this in our swarm implementation! a way to file issues!"
-
-## 1. What it is
-
-Agents hit friction all day: a tool that fails, a missing permission, a stale shim, a flaky
-command, config that fights other config, an FTLL bug. Without somewhere to put it, that friction
-is lost when the turn ends. An issue is the agent saying "this got in my way, here's what I did
-about it". It's written once, deduplicated, and triaged by a person or a captain. Across a fleet,
-the issues become the to-do list for the harness and the machines.
-
-Issues are not Board tasks. A task is project work an orchestrator assigns; an issue is friction a
-worker reports. They link: an issue can become a Board task (PR 3). They are not GitHub issues
-either (`ftll_protocol::issues`, N3): these stay on the construct.
-
-## 2. The agent's side: `ftll_issue`
+## The agent's side: `ftll_issue`
 
 Every thread agent on every satellite gets it, listed with the other `ftll_*` tools.
 
@@ -54,7 +41,7 @@ PR link. Set `regression` only after reproducing the problem on a revision with 
 friction outside your task once with `ftll_issue`, with the workaround if you found one, then
 carry on.
 
-## 3. Secrets out, traces in
+## Secrets out, traces in
 
 Before anything is stored, every text field of a report or comment is scrubbed:
 1. **Known values.** Every secret the construct holds: those kept by reference (K2's store), the
@@ -68,7 +55,7 @@ Before anything is stored, every text field of a report or comment is scrubbed:
 
 Internal names, hosts and paths stay: they make a failure traceable.
 
-## 4. The people's side: `feedback.*`
+## The people's side: `feedback.*`
 
 `issue.*` on the wire is already N3's GitHub issues, so these commands are `feedback.*`.
 - `feedback.list {query}` and `feedback.get {seq}` need `read`. A page carries the counts beside
@@ -82,7 +69,7 @@ Internal names, hosts and paths stay: they make a failure traceable.
 Statuses are triage, todo, in progress, blocked and closed. Priorities go from 0 (urgent) to 3
 (low).
 
-## 5. The Issues screen
+## The Issues screen
 
 It has its own rail entry, after Machines. That's a reversible call: a screen of its own, because
 issues span every project and machine.
@@ -100,7 +87,7 @@ issues span every project and machine.
 - Answers are bound to their request: an older list answer never replaces a newer one, and an
   issue's answer shows only while that issue is open. A change reads the list again.
 
-## 6. Issues in swarms
+## Issues in swarms
 
 - **The hub hears of it.** A new issue (not another report of an open one) is an `issue_filed`
   event in its project hub's inbox, only when that hub is on. The PM wakes as it does for other
@@ -141,12 +128,8 @@ A worker's message or a completed task alone cannot close the issue. Construct w
 the worker's linked PR to merge, then records the link. Agents see that fix when they search or
 report the same problem again. The original report stays private.
 
-## 7. Not built (on purpose)
+## Not built (on purpose)
 
 - **Exporting an issue to GitHub.** It's outward-facing, so it would happen only when a person
   presses it, only to the project's own repository, and never automatically.
 - **Sharing issues across constructs.** One construct's issues stay on that construct.
-
-## 8. Tests
-
-- `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.
