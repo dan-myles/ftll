@@ -15,6 +15,7 @@ pub struct Wrap {
 }
 
 priv fn estimate(line: Line) -> f32 {
+    if line.call.is_some() && !line.expanded && line.fold_end == 0 { return ftll.design.SIZE_ITEM }
     if line.kind == .Disclosure && line.failed { return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 }
     match line.kind {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
@@ -33,6 +34,7 @@ priv fn estimate(line: Line) -> f32 {
 }
 
 priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
+    if line.call.is_some() && !line.expanded && line.fold_end == 0 { return theme.font(ftll.design.FONT_META) }
     if styled_text(line.kind) || line.kind == .Code { return ftll.design.rich_style(theme, rich_role(line, .Plain)).font }
     theme.font(match line.kind {
         .Command => if line.expanded && line.fold_end == 0 { ftll.design.BRAND_CODE } else { ftll.design.TEXT_UI }
@@ -94,7 +96,8 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     w.left += line.indent.to_f32() * ftll.design.SPACE_X4
     w.hang = if line.marker > 0 { advance(w, line.marker) } else { 0.0 }
     let trailing = if line.review.is_some() { 84.0 } else if line.call.is_some() {
-        if line.fold_end > 0 || line.expanded { ftll.design.SIZE_ROW } else { 136.0 }
+        if line.fold_end > 0 || line.expanded { ftll.design.SIZE_ROW }
+        else if line.call is .Some(info) && info.result.len() <= 8 { 86.0 } else { 136.0 }
     } else { 0.0 }
     let available = width - trailing - if bubble { pad * 2.0 } else { w.left }
     w.starts.push(lo)
@@ -239,11 +242,11 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     prepare_visual_overlay(mut app, width)
     let sidebar = navigation_width(app, width)
     let panel = panel_width(app, width) ?? 0.0
-    let changed = false
+    let changed = side_branch(mut app)
     if app.nav.panel is .Some(r) {
         let w = if panel > 0.0 { panel } else { width }
         changed = if r.area == .Construct { construct_panel_prepare(mut app, w) }
-            else { area_prepare(mut app, r.area, host, w, height) }
+            else { area_prepare(mut app, r.area, host, w, height) } || changed
     }
     if app.nav.sheet is .Some(r) && area_prepare(mut app, r.area, host, width, height) { changed = true }
     if app.nav.page is .Some(r) {

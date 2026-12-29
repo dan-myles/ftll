@@ -44,6 +44,8 @@ pub struct SideThread {
 }
 
 pub struct SideList {
+    branch_thread: Option<ftll.protocol.ThreadId> = .None
+    branch: str = ""
     revision: u64 = 0
     archived: u64 = 0
     seq: u64 = 0
@@ -182,6 +184,24 @@ priv fn side_root(s: SideList, i: u64) -> u64 {
     root
 }
 
+// Reindex only the rows whose height changed. Holding a drag defers
+// relocation until release, just like an incoming thread update.
+priv fn side_branch(mut app: App) -> bool {
+    let name = ""
+    if app.git.thread == app.thread.value && app.git.project == app.project_id.value && app.git.workspace.status is .Some(status)
+        && status.repo && status.branch is .Some(branch) { name = branch.clone() }
+    let next: Option<ftll.protocol.ThreadId> = if name.is_empty() { .None } else { .Some(app.thread.clone()) }
+    if app.side.list.branch == name && app.side.list.branch_thread == next { return false }
+    let previous = std.mem.replace(mut app.side.list.branch_thread, next.clone())
+    app.side.list.branch = move name
+    if previous != next {
+        for thread in [previous, next] {
+            if thread is .Some(id) && app.side.list.index.lookup(id) is .Some(slot) { app.side.list.relocate(slot) }
+        }
+    }
+    true
+}
+
 pub fn SideList.relocate(mut s: SideList, i: u64) {
     if s.held { s.pending.insert(i, true); return }
     s.place_one(i)
@@ -219,7 +239,7 @@ priv fn SideList.place_one(mut s: SideList, i: u64) {
     let entry = SideEntry {
         slot: i, root, location, child_at: t.updated_at, pinned: ranked && parent.sidebar.shelf is .Pinned,
         rank: if ranked && parent.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
-        at: parent.updated_at, tall: (s.rows[i].moving is .Some(progress) && progress.step != .Done) || t.status is .Failed || t.resume_at.is_some() || t.pr.is_some() || s.page != .Threads
+        at: parent.updated_at, tall: (s.rows[i].moving is .Some(progress) && progress.step != .Done) || t.status is .Failed || t.resume_at.is_some() || t.pr.is_some() || s.page != .Threads || (s.branch_thread is .Some(id) && t.id == id)
     }
     if s.rows[i].section == section && s.rows[i].entry == .Some(entry) { return }
     if s.rows[i].section is .Some(old) && s.rows[i].entry is .Some(prev) {

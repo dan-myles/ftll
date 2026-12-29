@@ -138,8 +138,8 @@ excluding scene preparation, image encoding and display latency.
 
 | Theme | Mean CPU per step | Mean elapsed per step | Idle draws |
 | --- | ---: | ---: | ---: |
-| Dark | 1.99 ms | 6.86 ms | 0 |
-| Light | 1.96 ms | 6.10 ms | 0 |
+| Dark | 1.81 ms | 3.57 ms | 0 |
+| Light | 1.75 ms | 3.75 ms | 0 |
 
 ```sh
 blood run ftll.gallery.main -- --measure --scene gallery/busy --theme dark --size 1440x900

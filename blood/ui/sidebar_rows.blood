@@ -87,9 +87,10 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let stamp = row.revision * 64 + (if selected { 1 } else { 0 }) + (if dragging { 2 } else { 0 }) +
         (if e.tall { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
     let machine = side_machine_name(app, thread.machine)
+    let branch = if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { s.branch.clone() } else { "" }
     let key = "thread-${thread.id.value}"
     let spanish = t.language == .Spanish
-    if v.begin_memo("$key-$machine-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
+    if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
         let fill = if dragging { t.press } else if selected && e.location { t.line_strong } else if selected { t.select } else { t.row_ground }
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
             fade_exit: false, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.SETTLE), clip_children: true,
@@ -124,6 +125,12 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                         let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
                         if row.moving is .Some(progress) && progress.step != .Done {
                             ftll.design.label(mut v, t, "transfer", side_transfer_text(progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink2 })
+                        } else if !branch.is_empty() && thread.pr.is_none() && thread.resume_at.is_none() && thread.status != .Failed {
+                            v.row("branch", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+                                ftll.design.icon(mut v, "mark", ftll.design.GLYPH_GIT_BRANCH, t.palette.copper, ftll.design.ICON_SMALL)
+                                v.text_box("name", branch, .Fill, .Fixed(ftll.design.TEXT_LIST_META.line_height),
+                                    v.style(ui.Style { font: t.font(ftll.design.TEXT_LIST_META), color: .Some(t.palette.copper) }))
+                            }
                         } else { side_detail(mut v, t, thread, age, name, row.limited && thread.status == .Failed, app.zone_seconds) }
                     }
                 }

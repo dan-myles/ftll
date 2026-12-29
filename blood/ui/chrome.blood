@@ -147,6 +147,9 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         v.row("controls", ui.Box { h: .Fixed(ftll.design.SIZE_SEND), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 } }) { mut v =>
             icon_button(mut v, t, "attach", ftll.design.GLYPH_PLUS, t.word("Attach files"), .Attach)
             let name = if app.model.is_empty() { t.word("Model") } else { app.model.clone() }
+            if name == app.models.id && name.contains("/") {
+                for part in app.model.split("/") { if !part.is_empty() { name = part.clone() } }
+            }
             if compact && v.measure_text(name, t.font(ftll.design.TEXT_UI)) > 142.0 {
                 for part in app.model.split("/") { if !part.is_empty() { name = part.clone() } }
                 let end = name.floor_char_boundary(std.num.min(name.len(), 64))
@@ -158,22 +161,28 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             ftll.design.composer_choice(mut v, t, "model", name, "", app.models.picker == .Model)
             v.on_click(.Picker(.Model))
             v.describe_label(t.word("Choose a model"))
+            let extras = 0.0
             if active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty() || (app.models.catalog.is_none() && !app.models.variant.is_empty()) {
-                ftll.design.composer_choice(mut v, t, "effort", if app.models.variant.is_empty() { t.word("Default") } else { app.models.variant.clone() }, "", app.models.picker == .Effort)
+                let effort = if app.models.variant.is_empty() { t.word("Default") } else { app.models.variant.clone() }
+                extras += v.measure_text(effort,t.font(ftll.design.TEXT_UI)) + ftll.design.SIZE_PILL
+                ftll.design.composer_choice(mut v, t, "effort", effort, "", app.models.picker == .Effort)
                 v.on_click(.Picker(.Effort))
                 v.describe_label(t.word("Choose an effort"))
             }
-            login_chip(app, mut v)
+            extras += login_chip(app, mut v)
             host_chip(app,mut v,compact)
-            let mode = match app.runtime_mode {
+            let label = match app.runtime_mode {
                 .ApprovalRequired => t.word("Ask before changes")
                 .AutoAcceptEdits => t.word("Auto-accept edits")
                 .Auto => t.word("Automatic")
                 .FullAccess => t.word("Full access")
             }
-            ftll.design.composer_choice(mut v, t, "permissions", if compact { "" } else { t.word(mode) }, ftll.design.GLYPH_SHIELD)
+            let budget = width - v.measure_text(name, t.font(ftll.design.TEXT_UI)) - extras - 196.0
+            let short = compact && budget < v.measure_text(label, t.font(ftll.design.TEXT_UI))
+            let open = app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "permissions"
+            ftll.design.composer_choice(mut v, t, "permissions", if short { "" } else { label.clone() }, ftll.design.GLYPH_SHIELD, open)
             v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
-            v.describe_click_label(t.word("Change permissions"))
+            v.describe_click_label("${t.word("Change permissions")} · $label")
             v.spacer("fill", .Fill, .Hug)
             if length > 0 {
                 ftll.design.label(mut v, t, "length", "$length / ${ftll.protocol.MAX_PROMPT_CHARS}", ftll.design.TEXT_CAPTION, if too_long { t.failure } else { t.ink2 })

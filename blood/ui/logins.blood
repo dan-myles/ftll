@@ -76,9 +76,9 @@ priv fn choose_login(mut app: App, k: u64) needs { Client } {
     if !request(mut app, move command) { app.models.accounts.changing = .None }
 }
 
-priv fn login_chip(app: App, mut v: ui.View<Msg>) {
+priv fn login_chip(app: App, mut v: ui.View<Msg>) -> f32 {
     let a = app.models.accounts
-    if a.choices.is_empty() && a.current.pin.is_none() && a.running.is_none() { return }
+    if a.choices.is_empty() && a.current.pin.is_none() && a.running.is_none() { return 0.0 }
     let label = if a.changing.is_some() { app.theme.word("Changing account…") }
         else if login_index(a) is .Some(i) { if i == 0 { app.theme.word("Machine default") } else { login_label(a, i - 1) } }
         else if a.read.is_some() { app.theme.word("Checking account…") }
@@ -87,9 +87,12 @@ priv fn login_chip(app: App, mut v: ui.View<Msg>) {
     let enabled = can_switch(app)
     let t = app.theme
     v.row("login", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_CAPTION, t.ink2)
-        if enabled { ftll.design.icon(mut v, "list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2) }
+        ftll.design.icon(mut v, "account", ftll.design.GLYPH_RAIL_ACCOUNT, t.ink2, ftll.design.ICON_SMALL)
+        ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_UI, t.ink)
+        if enabled { ftll.design.icon(mut v, "list", ftll.design.GLYPH_INLINE_DOWN, t.ink3, ftll.design.SIZE_MARK) }
     }
     if enabled { v.on_click(.Picker(.Login)); v.describe_click_label(t.word("Account for this thread")); v.describe_label("Account for this thread, $label") }
     else { v.describe_label(if app.run.is_some() { "Running with $label" } else { t.word("Send or discard pending messages before switching accounts.") }) }
+    v.measure_text(label,t.font(ftll.design.TEXT_UI)) + ftll.design.ICON_SMALL + ftll.design.SPACE_X2 +
+        if enabled { ftll.design.SIZE_MARK + ftll.design.SPACE_X1 } else { 0.0 }
 }

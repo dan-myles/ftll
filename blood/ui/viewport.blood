@@ -233,7 +233,13 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                     .Side(.Resume(app.thread.clone(), after)))
             }
         }
-        if line.call is .Some(info) { call_icons(mut v, theme, line, info) }
+        if line.call is .Some(info) {
+            if k == 0 && i + 1 < app.transcript.messages.len() && !app.transcript.messages[i+1].blocks.is_empty() &&
+               app.transcript.messages[i+1].blocks[0].call.is_some() && app.transcript.messages[i+1].turn == app.transcript.messages[i].turn {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height - 1.0, w: w.width, h: 1.0 }, fill: theme.line })
+            }
+            call_icons(mut v, theme, line, info)
+        }
         if line.review is .Some(run) {
             v.row("changes", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 if line.kind == .Disclosure { ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3) }

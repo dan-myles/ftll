@@ -47,6 +47,17 @@ Twenty-two names duplicate an earlier reference pair in both themes.
   succeeded here. The Secrets access, add and helper views all passed
   the visual threshold in both themes.
 
+### Follow-up captures
+
+These targeted runs came after the inventory and do not change its totals.
+The overview now shows worker models, machine names and start times. Its
+block errors dropped from 13.56 and 14.90 to 7.71 and 9.56 in dark and
+light at `b7981fa24`. The narrow split still puts usage before the crew.
+At `29f4b0e5b` the action palette measured 3.66 and 5.05, and the search
+palette measured 5.72 and 7.77. Search results include thread, branch,
+pull request and message details. The input field, clipping of long
+snippets, sidebar ordering and overlay corners still differ.
+
 ### Timed scenes
 
 On the desktop binary, use `--scene motion-mentions --snap out.png

@@ -4,11 +4,14 @@ priv fn code_checkout(mut app: App, mut s: ftll.protocol.ThreadSnapshot, dirty: 
     s.thread.project.value = "ftll"
     s.thread.machine = .Some(ftll.protocol.MachineId { value: "This Mac" })
     s.thread.model = .Some("openai/gpt-5.4")
+    let pin = ftll.protocol.credential.Pin { account: ftll.protocol.credential.AccountId { value: "acc_work" }, version: 7 }
+    s.thread.login = .Some(ftll.protocol.credential.ThreadLogin { revision: 0, pin: .Some(pin.clone()) })
     s.thread.runtime_mode = .AutoAcceptEdits
     s.thread.workspace = .Some(ftll.protocol.Workspace { path: "~/worktrees/first-token", worktree: true })
     app.thread = s.thread.id.clone()
     app.project = "ftll"
     app.now_ms = SAMPLE_TIME
+    app.zone_seconds = -21600
     app.connection = "Connected"
     let projects = ["ftll", "website", "rune"]
     let shell = ftll.protocol.ShellSnapshot { seq: s.seq, projects: [], threads: [s.thread.clone()] }
@@ -27,6 +30,10 @@ priv fn code_checkout(mut app: App, mut s: ftll.protocol.ThreadSnapshot, dirty: 
     area_receive(mut app, .Shell(move shell))
     restore(mut app, s)
     area_receive(mut app, .Thread(s.clone()))
+    app.models.available = [ftll.protocol.ModelInfo { provider_name: "OpenAI", provider: "openai", name: "GPT-5.4",
+        id: "openai/gpt-5.4", context: .Some(400000), variants: [], images: true }]
+    app.models.accounts.choices = [ftll.protocol.credential.LoginChoice { pin, label: "Work", active: true }]
+    update_model(mut app)
     app.git.workspace.current = "feat/first-token"
     app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/worktrees/first-token", worktree: true, repo: true,
         branch: .Some("feat/first-token"), upstream: .Some("origin/feat/first-token"), ahead: 0, behind: 0, staged: 0,

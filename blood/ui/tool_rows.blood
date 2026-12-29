@@ -251,7 +251,7 @@ priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: 
         ftll.design.icon(mut v, "mark", info.glyph, t.ink2)
         v.spacer("fill", .Fill, .Hug)
         if !info.result.is_empty() && !line.expanded {
-            ftll.design.label(mut v, t, "result", call_result(t, info.result), ftll.design.TEXT_CAPTION, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
+            ftll.design.label(mut v, t, "result", call_result(t, info.result), ftll.design.FONT_META_SMALL, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
         }
         if !line.detail.is_empty() || line.fold_end > 0 || line.kind == .Disclosure {
             ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, t.ink3)
