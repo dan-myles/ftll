@@ -1,0 +1,11 @@
+Package {
+    name: "ftll.desktop"
+    entry: "ftll.desktop.main"
+    caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "ftll.design", allow_ffi: true }
+        Dep { name: "ftll.ui", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+}

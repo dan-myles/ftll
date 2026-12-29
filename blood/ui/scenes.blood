@@ -1,0 +1,12 @@
+namespace ftll.ui
+
+pub fn transcript_scene(dark: bool) -> App {
+    let app = App { theme: ftll.design.theme(dark), pitch: ftll.design.TEXT_REPLY.line_height, status: "Transcript" }
+    let lexer = syntax.start("blood")
+    for i in 0..10000 {
+        if i % 3 == 0 { app.transcript.lines.push(prose("**Construct** · Message $i")) }
+        else if i % 3 == 1 { app.transcript.lines.push(prose("Select across *messages*, including `code` and café.")) }
+        else { app.transcript.code(mut lexer, "let number = $i") }
+    }
+    move app
+}

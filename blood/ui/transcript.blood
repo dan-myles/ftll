@@ -1,0 +1,91 @@
+namespace ftll.ui
+
+@derive(Copy)
+pub struct Point { row: u64 = 0, byte: u64 = 0 }
+
+pub struct Line {
+    text: str
+    code: bool = false
+    spans: Vec<syntax.Span> = []
+}
+
+pub struct Transcript {
+    lines: Vec<Line> = []
+    scroll: f32 = 0.0
+    anchor: Point = Point {}
+    head: Point = Point {}
+    dragging: bool = false
+}
+
+priv fn ordered(t: Transcript) -> (Point, Point) {
+    let a = t.anchor
+    let b = t.head
+    if a.row < b.row || (a.row == b.row && a.byte <= b.byte) { (a, b) } else { (b, a) }
+}
+
+priv fn bounds(t: Transcript, i: u64) -> (u64, u64) {
+    let (a, b) = ordered(t)
+    if i < a.row || i > b.row { return (0, 0) }
+    let s = t.lines[i].text
+    let lo = if i == a.row { a.byte } else { 0 }
+    let hi = if i == b.row { b.byte } else { s.len() }
+    (s.floor_char_boundary(std.num.min(lo, s.len())), s.floor_char_boundary(std.num.min(hi, s.len())))
+}
+
+pub fn Transcript.selected_text(t: Transcript) -> str {
+    let (a, b) = ordered(t)
+    let result = ""
+    for i in a.row..std.num.min(b.row + 1, t.lines.len()) {
+        if i != a.row { result.push("\n") }
+        let (lo, hi) = bounds(t, i)
+        result.push(t.lines[i].text[lo..hi])
+    }
+    result
+}
+
+pub fn Transcript.select_all(mut t: Transcript) {
+    if t.lines.is_empty() { return }
+    let row = t.lines.len() - 1
+    t.anchor = Point {}
+    t.head = Point { row, byte: t.lines[row].text.len() }
+}
+
+pub fn Transcript.code(mut t: Transcript, mut lexer: syntax.Lexer, move text: str) {
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, text, mut spans)
+    t.lines.push(Line { code: true, text: move text, spans: move spans })
+}
+
+priv fn append_span(mut line: Line, bytes: [u8], tone: syntax.Tone) {
+    let start = line.text.len()
+    line.text.push(std.text.from_utf8_slice(bytes) ?? "�")
+    line.spans.push(syntax.Span { start, end: line.text.len(), tone })
+}
+
+pub fn prose(source: str) -> Line {
+    let line = Line { text: "" }
+    let depth: u64 = 0
+    md.parse_events(source, .Gfm) { batch, mut inl =>
+        for event in batch.events {
+            match event {
+                .Para { text, .. } | .Heading { text, .. } => {
+                    inl.parse(text.slice(batch.text)) { part =>
+                        match part {
+                            .Open | .Link => depth += 1
+                            .Close | .EndLink => depth -= 1
+                            .Text { text: raw } => append_span(mut line, raw, if depth > 0 { .Keyword } else { .Plain })
+                            .Code { text: raw } => append_span(mut line, raw, .StringLit)
+                            .Autolink { text: raw, .. } => append_span(mut line, raw, .Function)
+                            .Html { text: raw } => append_span(mut line, raw, .Plain)
+                            .Break => append_span(mut line, " ", .Space)
+                            _ => ()
+                        }
+                    }
+                }
+                _ => ()
+            }
+        }
+    }
+    if line.spans.is_empty() { return Line { text: source.clone() } }
+    move line
+}

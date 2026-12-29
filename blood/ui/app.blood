@@ -1,0 +1,77 @@
+namespace ftll.ui
+
+pub struct App {
+    transcript: Transcript = Transcript {}
+    draft: str = ""
+    clipboard: Option<str> = .None
+    status: str = ""
+    quit_until: u64 = 0
+    second: bool = false
+    theme: ftll.design.Theme
+    pitch: f32
+}
+
+pub enum Msg {
+    Start(Point)
+    Extend(Point)
+    Release
+    Scroll { dy: f32, height: f32 }
+    All
+    Copy
+    Middle
+    Context
+    Edit(str)
+    Window
+    Quit
+    ClearQuit
+}
+
+pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Start(p) => {
+            app.transcript.anchor = p
+            app.transcript.head = p
+            app.transcript.dragging = true
+        }
+        .Extend(p) => app.transcript.head = p
+        .Release => app.transcript.dragging = false
+        .Scroll { dy, height } => {
+            let max_y = std.num.max(0.0, app.transcript.lines.len().to_f32() * app.pitch - height)
+            app.transcript.scroll = std.num.clamp(app.transcript.scroll + dy, 0.0, max_y)
+        }
+        .All => app.transcript.select_all()
+        .Copy => {
+            let text = app.transcript.selected_text()
+            if !text.is_empty() { app.clipboard = .Some(move text) }
+        }
+        .Middle => app.status = "Middle click"
+        .Context => app.status = "Right click"
+        .Edit(value) => app.draft = move value
+        .Quit => {
+            let now = std.perf.now_ns()
+            if now < app.quit_until { cmds.quit() }
+            else {
+                app.quit_until = now + 1500000000
+                cmds.after(std.time.millis(1500), .ClearQuit)
+            }
+        }
+        .ClearQuit => {
+            if std.perf.now_ns() >= app.quit_until { app.quit_until = 0 }
+        }
+        .Window => app.second = !app.second
+    }
+}
+
+pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Window)
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    v.key(.Hotkey { id: 1 }, ui.Mods {}, .Window)
+    let surface = v.style(ui.Style { bg: .Some(app.theme.base), pad: ui.Insets.all(ftll.design.SPACE_X4) })
+    v.col("thread", ui.Box { h: .Fill, style: surface, gap: ftll.design.SPACE_X2 }) { mut v =>
+        let title = v.style(ui.Style { font: app.theme.font(ftll.design.FONT_UI_STRONG), color: .Some(app.theme.ink) })
+        v.label_styled(app.status, title)
+        transcript_view(app, mut v)
+        if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+        v.field("composer", "Message Construct", app.draft, ui.FieldSpec {}, |move value| .Edit(move value))
+    }
+}

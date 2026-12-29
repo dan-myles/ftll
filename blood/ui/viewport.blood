@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+priv fn ink(t: ftll.design.Theme, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword | .Function => t.action
+        .StringLit | .Number => t.ok
+        .Comment => t.ink3
+        .Type => t.merged
+        _ => t.ink
+    }
+}
+
+priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
+    theme.font(if line.code { ftll.design.BRAND_CODE } else { ftll.design.TEXT_REPLY })
+}
+
+priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, lo: u64, hi: u64) {
+    let a = std.num.clamp(lo, span.start, span.end)
+    let b = std.num.clamp(hi, span.start, span.end)
+    let normal = ui.Style { font: font(theme, line), color: .Some(ink(theme, span.tone)) }
+    let st = v.style(normal)
+    if a > span.start { v.label_styled(line.text[span.start..a], st) }
+    if b > a {
+        let mark = v.style(ui.Style { bg: .Some(theme.text_select), ..normal })
+        v.hstack_box(ui.Box { w: .Hug, style: mark }) { mut v => v.label_styled(line.text[a..b], st) }
+    }
+    if b < span.end { v.label_styled(line.text[b..span.end], st) }
+}
+
+priv fn hit(app: App, mut v: ui.View<Msg>, x: f32, y: f32) -> Point {
+    let count = app.transcript.lines.len()
+    if count == 0 { return Point {} }
+    let row = std.num.min(count - 1, (std.num.max(0.0, y + app.transcript.scroll) / app.pitch).to_u64())
+    let s = app.transcript.lines[row].text
+    let byte: u64 = 0
+    let left: f32 = 0.0
+    for ch in s.chars() {
+        let next = byte + if ch < 128 { 1 } else if ch < 2048 { 2 } else if ch < 65536 { 3 } else { 4 }
+        let right = v.measure_text(s[0..next], font(app.theme, app.transcript.lines[row]))
+        if x < (left + right) / 2.0 { break }
+        byte = next
+        left = right
+    }
+    Point { row, byte }
+}
+
+priv fn input(app: App, mut v: ui.View<Msg>, e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Down { button: .Middle, .. } => .Send(.Middle)
+        .Down { button: .Right, .. } => .Send(.Context)
+        .Down => .Send(.Start(hit(app, mut v, e.x, e.y)))
+        .Move if app.transcript.dragging => .Send(.Extend(hit(app, mut v, e.x, e.y)))
+        .Up | .Cancel => .Send(.Release)
+        .Wheel { dy, .. } => .Send(.Scroll { dy, height: e.rect.h })
+        .Key { key: .Char { ch: 'a' }, .. } if e.mods.cmd => .Send(.All)
+        .Key { key: .Char { ch: 'c' }, .. } if e.mods.cmd => .Send(.Copy)
+        _ => .Pass
+    }
+}
+
+pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.transcript
+    let first = (t.scroll / app.pitch).to_u64()
+    let count = t.lines.len()
+    let end = std.num.min(count, first + (v.height() / app.pitch).to_u64() + 2)
+    let at = ui.ListAt { first, end, count, anchor: first, top: first.to_f32() * app.pitch - t.scroll, sticky: .None }
+    v.col("viewport", ui.Box { h: .Fill }) { mut v =>
+        v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
+            for i in first..end {
+                v.row_ix(i, ui.Box { h: .Fixed(app.pitch) }) { mut v =>
+                    let line = t.lines[i]
+                    let (lo, hi) = bounds(t, i)
+                    if line.spans.is_empty() {
+                        run(mut v, app.theme, line, syntax.Span { start: 0, end: line.text.len(), tone: .Plain }, lo, hi)
+                    } else {
+                        for span in line.spans { run(mut v, app.theme, line, span, lo, hi) }
+                    }
+                }
+            }
+        }
+    }
+    let mask = ui.InputMask.all()
+    if ui.engine.mark_input_last(mut v, mask) {
+        if ui.engine.take_input_event(mut v, mask) is .Some(e) {
+            let reply = input(app, mut v, e)
+            ui.engine.record_input_reply(mut v, move reply)
+        }
+    }
+}

@@ -1,0 +1,83 @@
+namespace ftll.desktop
+
+priv fn shell(app: ftll.ui.App, mut sh: ui.app.Shell<u64, ftll.ui.Msg>) {
+    let spec = ui.app.WindowSpec.standard(1280.0, 800.0)
+    sh.window_with(1, "FTLL", ui.app.WindowSpec { theme: if app.theme.dark { .Dark } else { .Light }, ..spec })
+    if app.second { sh.window(2, "FTLL", 800.0, 600.0) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let start = std.perf.now_ns()
+        let snap = args.len() >= 2 && args[0] == "--snap"
+        if !args.contains("--transcript") {
+            std.sys.Stdio.eprintln("Only the --transcript demo is available")
+            return 2
+        }
+        let app = ftll.ui.transcript_scene(!args.contains("--light"))
+        if args.contains("--selection") {
+            app.transcript.anchor = ftll.ui.Point { row: 2, byte: 8 }
+            app.transcript.head = ftll.ui.Point { row: 0, byte: 4 }
+            std.sys.Stdio.eprintln(app.transcript.selected_text())
+        }
+        let profile = args.contains("--profile")
+        let frames: u64 = 0
+        let draws: u64 = 0
+        let elapsed: u64 = 0
+        let since: u64 = 0
+        let r = if snap { ui.app.Runner.open_headless<u64, ftll.ui.Msg>(.Scale1x) } else { ui.app.Runner.open<u64, ftll.ui.Msg>() }
+        defer r.close()
+        if snap { r.set_idle_wait_ms(0) }
+        r.set_fonts(ftll.design.fonts("blood/design/assets"))
+        let registered = false
+        while r.next(mut app, shell, |id, state, mut v| {
+            draws += 1
+            ftll.ui.draw(id, state, mut v)
+        }, ftll.ui.update) {
+            if profile {
+                let now = std.perf.now_ns()
+                if frames == 0 { std.sys.Stdio.eprintln("first turn ns: ${now - start}") }
+                else { elapsed += now - since }
+                if frames == 120 || frames == 240 || frames == 260 {
+                    std.sys.Stdio.eprintln("turns: $frames, total ns: $elapsed, draw calls: $draws")
+                    elapsed = 0
+                    draws = 0
+                }
+                if frames < 240 {
+                    since = std.perf.now_ns()
+                    if frames < 120 { app.transcript.scroll += app.pitch }
+                    else {
+                        let row = (app.transcript.scroll / app.pitch).to_u64()
+                        app.transcript.lines[row] = ftll.ui.prose("Streaming **reply** with `code` $frames")
+                    }
+                    r.invalidate(1)
+                } else { since = std.perf.now_ns() }
+                if frames < 260 {
+                    frames += 1
+                    continue
+                }
+            }
+            if snap {
+                let saved = false
+                let _ = r.with_window(1) { mut w => saved = w.screenshot(args[1]) }
+                if !saved { return 2 }
+                return 0
+            }
+            if !registered {
+                registered = r.with_window(1) { mut w =>
+                    if !w.register_hotkey(1, 45, ui.Mods { cmd: true, opt: true, ctrl: true }) {
+                        std.sys.Stdio.eprintln("Global shortcut unavailable")
+                    }
+                }
+            }
+            if std.mem.replace(mut app.clipboard, .None) is .Some(text) {
+                let _ = r.with_window(1) { mut w =>
+                    if !w.clipboard_write(text) { std.sys.Stdio.eprintln("Could not write the clipboard") }
+                }
+            }
+        }
+        if r.open_error_count() > 0 { return 2 }
+        0
+    }
+}

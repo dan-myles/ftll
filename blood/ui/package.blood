@@ -1,0 +1,10 @@
+Package {
+    name: "ftll.ui"
+    caps: []
+    deps: [
+        Dep { name: "ftll.design", allow_ffi: true }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}
