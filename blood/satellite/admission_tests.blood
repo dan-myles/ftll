@@ -466,3 +466,31 @@ test "retry restores an interrupted reply under its original run or leaves the o
         assert db.integer("SELECT count(*) FROM items WHERE json->>'$.body.text'='first second'",[])? == 1
     }
 }
+
+test "startup without an agent expires requests and keeps undelivered prompts and queue entries once" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.DefaultRuntimeModeSet { mode: .FullAccess },1)?
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "first" },send,.Queue,2,.None)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "second" },prepared(db)?,.Queue,3,.None)?
+        upsert_item(db,thread,.Some(send.run.id.clone()),"card",.Running,edit_card("one","src/main.rs"),.None,4)?
+        db.batch("UPDATE outbox SET sent=1")?
+        cap_default(db,.Some(.AutoAcceptEdits),5)?
+        recover_disabled(db,5)?
+        let seq = db.last_seq()?
+        cap_default(db,.Some(.AutoAcceptEdits),6)?
+        recover_disabled(db,6)?
+        assert db.last_seq()? == seq && db.running_runs()?.is_empty()
+        assert mode_for_creation(db)? == .AutoAcceptEdits
+        assert thread_record(db,thread)?.status == .Interrupted && db.open_items()?.is_empty()
+        assert db.integer("SELECT count(*) FROM outbox WHERE failed IS NOT NULL AND refused=0 AND sent=0",[])? == 1
+        assert db.integer("SELECT count(*) FROM queue",[])? == 1
+        let .Retry(plan) = retry_plan(db,thread,send.item,.None)? else { fail ftll.store.Error.Invalid }
+        assert plan.replay && plan.message == send.message
+    }
+}

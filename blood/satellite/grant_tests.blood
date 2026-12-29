@@ -16,8 +16,12 @@ test "Always allow covers only matching cards on that thread and revocation wins
         upsert_item(db,thread,.None,"two",.Running,edit_card("two","src/lib.rs"),.None,3)?
         upsert_item(db,thread,.None,"three",.Running,edit_card("three","docs/file"),.None,4)?
         let first = prepare_answer(db,thread,ftll.protocol.ApprovalId { value: "one" },.Decision(.Always))?
+        let ack = ftll.protocol.TurnItemBody.ApprovalRequest { approval: first.id.clone(), action: "edit",
+            resources: ["src/main.rs"], always: ["src/*"], decision: .Some(.Once) }
+        upsert_item(db,thread,.None,"one",.Completed,ack,.None,5)?
         let receipt = commit_answer(db,ftll.protocol.RequestId { value: "allow" },first,5)?
         assert receipt.contains("accepted")
+        assert prepare_answer(db,thread,first.id,.Decision(.Always))?.settled
         let run = Scheduler { state: Orchestrator {} }
         schedule_covered(mut run,db,first)?
         assert run.waiting.len() == 1

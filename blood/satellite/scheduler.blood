@@ -204,7 +204,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             complete(mut run,listener,request,outcome)?
             continue
         }
-        if !run.agents && pending.call.command is .Core(.ThreadSuggest { .. }) {
+        if !run.agents && pending.call.command is .Core(.ThreadSuggest { .. } | .ThreadLogins { .. } | .ThreadLoginSet { .. }) {
             let outcome = refusal(db,pending.call,repair_error("OpenCode is unavailable"))?
             complete(mut run,listener,request,outcome)?
             continue
@@ -283,7 +283,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             db.save_receipt(request.value,uncertain_repair())?
             run.restarting = true
         }
-        if !run.agents && (task is .Send(_,_,_,_,_,_,_) || task is .Command(_) || task is .Retry(_) || task is .Create(_,_,_,_,_,_) || task is .Relocate(_,_,_) || task is .Scratch(_,_)) {
+        if !run.agents && (task is .Catalog(_,_) || task is .Send(_,_,_,_,_,_,_) || task is .Command(_) || task is .Retry(_) || task is .Create(_,_,_,_,_,_) || task is .Relocate(_,_,_) || task is .Scratch(_,_)) {
             let outcome = refusal(db,pending.call,repair_error("OpenCode is unavailable. Check this machine in Setup."))?
             complete(mut run,listener,request,outcome)?
             continue

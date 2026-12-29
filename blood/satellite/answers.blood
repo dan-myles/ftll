@@ -80,7 +80,14 @@ pub fn commit_answer(db: ftll.store.Db, request: ftll.protocol.RequestId, pendin
         let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => return .Err(.Store(.Invalid)) }
         let current = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(pending.thread.value.clone())]) catch { e => return .Err(.Store(e)) }
         if current != .Some(pending.session.value.clone()) { return .Err(conflict("The session changed")) }
-        if item.status == .Running {
+        // OpenCode implements Always as Once. Its acknowledgement can
+        // arrive first, while FTLL owns the persistent grant and decision.
+        let acknowledged = item.status == .Completed && pending.answer is .Decision(.Always) &&
+            item.body is .ApprovalRequest { decision: .Some(.Once), .. }
+        if !pending.grants.is_empty() && item.status != .Running && !acknowledged {
+            return .Err(conflict("The approval changed before the grant was recorded"))
+        }
+        if item.status == .Running || acknowledged {
             apply_answer(mut item,pending.answer) catch { e => return .Err(.Refused(e)) }
             let _ = append_event(db,.ItemUpserted(move item),now) catch { e => return .Err(.Store(e)) }
             refresh_status(db,pending.thread,now,false) catch { e => return .Err(.Store(e)) }

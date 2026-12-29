@@ -59,6 +59,11 @@ pub fn run_with_home(move config: Config,move home: Option<std.sync.Shared<std.s
     defer ftll.store.close(move db)
     restore_scratch(db,config.data_dir) catch { _ => std.sys.Stdio.eprintln("Could not check scratch folders") }
     let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
+    let now = std.sys.Clock.wall().ns/1000000
+    cap_default(db,mode,now) catch { _ => { std.sys.Stdio.eprintln("Cannot apply the managed runtime limit"); return 1 } }
+    if config.opencode.is_none() {
+        recover_disabled(db,now) catch { _ => { std.sys.Stdio.eprintln("Cannot recover interrupted deliveries"); return 1 } }
+    }
     let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }
     if home is .Some(gate) {
