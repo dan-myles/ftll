@@ -1,0 +1,68 @@
+namespace ftll.protocol.backup
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Reason {
+    Nightly,
+    Manual,
+    BeforeRestore,
+}
+
+@derive(std.Json)
+pub struct Backup {
+    pub name: str,
+    @std.Json(rename: "at") pub at_: i64,
+    pub reason: Reason,
+    pub bytes: u64,
+}
+
+@derive(std.Json, Copy)
+pub struct Progress {
+    pub completed: u64,
+    pub total: u64,
+}
+
+@derive(std.Json)
+pub struct Archive {
+    pub name: str,
+    pub path: str,
+    pub blob: ftll.protocol.BlobId,
+    pub bytes: u64,
+}
+
+@derive(std.Json)
+pub struct Status {
+    pub folder: str,
+    pub backups: Vec<Backup>,
+    pub keep: u32,
+    pub nightly: bool,
+    pub running: bool = false,
+    @std.Json(omit_empty) pub progress: Option<Progress> = .None,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "backup.list")
+    List,
+    @std.Json(rename: "backup.now")
+    Now,
+    @std.Json(rename: "backup.export")
+    Export {
+        name: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "backup.status")
+    Status {
+        status: Status,
+    },
+    @std.Json(rename: "backup.exported")
+    Exported {
+        archive: Archive,
+    },
+}

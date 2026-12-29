@@ -1,0 +1,24 @@
+namespace ftll.protocol.backup
+
+test "serde backup Command" {
+    for line in [
+        r#"{"command":"backup.list"}"#,
+        r#"{"command":"backup.now"}"#,
+        r#"{"command":"backup.export","name":"example"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde backup Reply" {
+    for line in [
+        r#"{"reply":"backup.status","status":{"folder":"example","backups":[],"keep":1,"nightly":true,"running":false}}"#,
+        r#"{"reply":"backup.exported","archive":{"name":"example","path":"example","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":1}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
