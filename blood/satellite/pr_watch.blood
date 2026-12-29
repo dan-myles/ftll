@@ -58,3 +58,43 @@ priv fn snippet_for_watch(value: str) -> str {
     }
     result
 }
+
+// Rust persisted Watch follow-ups before calling message.send. Replay its
+// request ID through the composer so a crash after acceptance cannot start
+// a second turn. New Blood notifications already commit with their queue row.
+priv fn recover_watch(mut run: Scheduler, db: ftll.store.Db, now: u64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    run.watch_due = std.u64.MAX
+    let seen: Set<ftll.protocol.ThreadId> = Set.new()
+    for wake in pr_wakes(db)? {
+        let thread = wake.thread
+        let request = ftll.protocol.RequestId { value: "prwake-${wake.id}-${wake.attempt}" }
+        if db.receipt(request.value)? is .Some(saved) {
+            if replay(0,saved)? is .Error(_,bytes) {
+                let error = std.json.decode_bytes<ftll.protocol.RpcError>(bytes) catch { _ => fail .Invalid }
+                // A persisted refusal would replay forever under the old ID.
+                if error.code == .Conflict || error.code == .Internal {
+                    PrChange.Retry { id: wake.id.clone() }.write(db)?
+                    run.watch_due = now+5000000000
+                    let _ = seen.insert(thread.clone())
+                    continue
+                }
+            }
+            PrChange.Done { id: wake.id.clone() }.write(db)?
+            continue
+        }
+        run.watch_due = now+5000000000
+        if !seen.insert(thread.clone()) || run.pending.len() >= 256 || run.pending.contains(request) ||
+            run.state.inflight.contains(thread) || run.delivering.contains(thread) || run.draining == .Some(thread.clone()) { continue }
+        if pilot_binding(db,thread)? is .Some(.Bind { active: true,.. }) { continue }
+        let owner = changing(db,thread) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
+        if owner.status.is_running() || owner.sidebar.shelf == .Archived { continue }
+        let project = project_record(db,owner.project) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
+        if project.trust != .Trusted || project.sidebar.archived { continue }
+        if db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?.is_none() { continue }
+        let call = MachineCall { peer: .Client, request: request.clone(),
+            command: .Core(.MessageSend { thread: thread.clone(), text: wake.text.clone() }) }
+        run.pending.insert(request.clone(),WaitingCall { call: move call,thread: thread.clone(),replies: [] })
+        run.waiting.push_back(move request)
+    }
+}

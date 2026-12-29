@@ -1,0 +1,30 @@
+namespace ftll.satellite
+
+test "pending Rust Watch deliveries retry conflicts and replay accepted sends after restart" {
+    provide { std.sys.Host,ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        PrChange.Wake { id: "old",thread: thread.clone(),text: "Review requested",at: 1 }.write(db)?
+        let first = ftll.protocol.RequestId { value: "prwake-old-0" }
+        let _ = refuse_call(db,first,move_conflict("Busy"))?
+        let run = Scheduler { state: Orchestrator {},agents: true }
+        recover_watch(mut run,db,0)?
+        recover_watch(mut run,db,1)?
+        assert run.pending.is_empty() && wake_pending(db,thread)?
+        let _ = append_event(db,.ProjectTrustSet { project: ftll.protocol.ProjectId { value: "p1" }, trust: .Trusted },2)?
+        recover_watch(mut run,db,2)?
+        recover_watch(mut run,db,3)?
+        let request = ftll.protocol.RequestId { value: "prwake-old-1" }
+        assert run.pending.len() == 1 && run.pending.contains(request)
+        let message = prepared(db)?
+        message.text = "Review requested"
+        let _ = commit_message(db,request,message,.Queue,4,.None)?
+        let fresh = Scheduler { state: Orchestrator {},agents: true }
+        recover_watch(mut fresh,db,5)?
+        assert fresh.pending.is_empty() && !wake_pending(db,thread)?
+        assert db.integer("SELECT count(*) FROM runs",[])? == 1
+    }
+}

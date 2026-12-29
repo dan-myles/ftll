@@ -10,6 +10,7 @@ priv struct WaitingCall {
 
 priv struct Scheduler {
     suggesting: Set<ftll.protocol.ThreadId> = Set.new()
+    watch_due: u64 = 0
     resume_wake: u64 = 0
     idle: Idle = Idle {}
     settle_on_merge: bool = true

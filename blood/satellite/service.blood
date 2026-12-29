@@ -193,10 +193,11 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         sample_git(mut run.watches,db,queue,now)?
         advance_scripts(mut shells,listener,db,now)?
         let ports = std.num.min(shells.scripts.deadline,poll_scripts(mut shells,queue,now)?)
-        if run.agents && run.resume_wake <= now {
+        if run.agents && (run.resume_wake <= now || run.watch_due <= now) {
             let before_resume = db.last_seq()?
             let wall = std.sys.Clock.wall().ns/1000000
-            due_resumes(mut run,db,now,wall)?
+            if run.watch_due <= now { recover_watch(mut run,db,now)? }
+            if run.resume_wake <= now { due_resumes(mut run,db,now,wall)? }
             schedule(mut run,db,listener,queue,wall)?
             if db.last_seq()? != before_resume {
                 observe_commits(mut run,db,before_resume,now)?
@@ -211,7 +212,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         wake = std.num.min(wake,run.watches.wake)
         wake = std.num.min(wake,run.shelf_wake)
         wake = std.num.min(wake,run.clone_scan)
-        if run.agents { wake = std.num.min(wake,run.resume_wake) }
+        if run.agents { wake = std.num.min(wake,std.num.min(run.resume_wake,run.watch_due)) }
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
         }
