@@ -32,6 +32,7 @@ priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
     for level in p.targets { if level is .Machine { machine } { machines.push(machine.clone()) } }
     if p.setup.open && p.setup.report is .Some(report) && !machines.contains(report.machine) { machines.push(report.machine.clone()) }
     if machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines available.", t.ink2) }
+    if !machines.is_empty() && p.vault.source.is_none() { v.key(.Enter, ui.Mods {}, vault_msg(.Inspect(machines[0].clone()))) }
     for machine in machines {
         ftll.design.button(mut v, t, "from-${machine.value}", machine.value, vault_msg(.Inspect(machine.clone())))
     }
@@ -44,7 +45,8 @@ priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
     }
     if !p.vault.picked.is_empty() {
         ftll.design.paragraph(mut v, t, "scope", "Imported accounts will be available on all machines.", t.ink2)
-        ftll.design.button(mut v, t, "import", "Import selected accounts", vault_msg(.ConfirmImport), ftll.design.Button { tone: .Primary })
+        v.key(.Enter, ui.Mods { cmd: true }, vault_msg(.ConfirmImport))
+        ftll.design.button(mut v, t, "import", "Import selected accounts", vault_msg(.ConfirmImport), ftll.design.Button { tone: .Primary, hint: "⌘↵" })
     }
     ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
 }

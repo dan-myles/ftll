@@ -180,7 +180,9 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.revision.is_some() || text.is_empty() { return }
             let max = if p.login.wait.is_some() { ftll.protocol.provider.MAX_CODE } else if editing_account(p) { ftll.protocol.credential.MAX_VALUE } else { ftll.protocol.config.MAX_SECRET }
             if text.len() > max - p.vault.bytes.len() || text.contains("\n") || text.contains("\r") {
-                clear_vault(mut p.vault)
+                p.vault.bytes.zeroize()
+                p.vault.ends.clear()
+                p.vault.bytes = std.bytes.Bytes.with_capacity(max)
                 p.error = "Enter a single value within the size limit."
                 return
             }

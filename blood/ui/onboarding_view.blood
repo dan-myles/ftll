@@ -179,6 +179,10 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                     setup_copy(t, mut v, "Your setup is ready.", "Brought ${receipt.items.len()} items from ${p.construct}.")
                     if receipt.items.len() < ob.chosen.len() { ftll.design.paragraph(mut v, t, "changed", "Some selected items were no longer available. Scan again to check what changed.", t.ink2) }
                     for name in receipt.unset { ftll.design.paragraph(mut v, t, name, "Add $name in Secrets.", t.ink2) }
+                } else if p.remote.live && !ob.scanned {
+                    setup_copy(t, mut v, "Look for an agent setup.", "Check this machine for tools and instructions you can bring into FTLL.")
+                    primary = "Scan again"
+                    skip = "Skip for now"
                 } else if ob.found.is_empty() {
                     setup_copy(t, mut v, "Start fresh.", "No agent setup was found on ${p.construct}.")
                 } else {

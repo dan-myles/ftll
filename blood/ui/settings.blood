@@ -222,7 +222,16 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Connection(event) => connection_update(mut p, move event, mut cmds)
         .Service(request) => service_request(mut p, move request)
         .Tool(edit) => tool_edit(mut p, move edit)
-        .Vault(event) => vault_update(mut p, move event)
+        .Vault(event) => {
+            let opening = event is .Import && !p.setup.open
+            vault_update(mut p, move event)
+            if opening {
+                let form = ui.key("page").child("preferences").child("settings").child("body").child("sheet").child("center").child("scroll").child("form")
+                for level in p.targets {
+                    if level is .Machine { machine } { cmds.focus(form.child("from-${machine.value}")); break }
+                }
+            }
+        }
         .Onboard(event) => onboarding_update(mut p, move event)
         .Open => { p.open = true
             let page = p.page

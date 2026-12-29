@@ -1,0 +1,159 @@
+namespace ftll.ui
+
+@derive(Copy)
+pub enum SetupWait {
+    Resume
+    Save(ftll.protocol.setup.Step, bool)
+    Doctor
+    Accounts
+    Scan
+    Apply
+    Configure
+    Install
+    Assign
+    Project
+    Lan
+}
+
+priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait: SetupWait, move label: str) {
+    p.setup.busy = move label
+    p.remote.queue(move command, .Setup(wait))
+}
+
+// Called only after the host confirms that the selected local Construct is running.
+pub fn setup_local_ready(mut app: App, move name: str) {
+    if !app.preferences.setup.open || !app.preferences.setup.here || name.is_empty() || !app.preferences.setup.busy.is_empty() { return }
+    if app.preferences.setup.step != .Welcome && app.preferences.setup.step != .Commander { return }
+    app.preferences.error = ""
+    app.preferences.construct = move name
+    app.preferences.local = true
+    app.preferences.remote.live = true
+    ask_setup(mut app.preferences, .Setup(.State), .Resume, "Reading setup")
+    send_settings(mut app)
+}
+
+priv fn save_setup(mut p: Preferences, move text: str, finish: bool = false) {
+    let step = p.setup.step
+    let next = if finish { step } else { step.next() }
+    let facts = p.setup.facts.clone()
+    if !finish {
+        facts.retain { fact => fact.step != step }
+        facts.push(ftll.protocol.setup.Fact { step, text: move text })
+    }
+    let progress = ftll.protocol.setup.Progress { step: next, finished: finish, facts: move facts, folder: p.setup.folder.clone() }
+    ask_setup(mut p, .Setup(.Save { progress: move progress }), .Save(next, finish), "Saving setup")
+}
+
+priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress) {
+    p.setup.folder = progress.folder.clone()
+    p.setup.facts = progress.facts.clone()
+    if progress.finished { p.setup.open = false; return }
+    p.setup.step = progress.step
+    match progress.step {
+        .Welcome | .Commander => {
+            p.setup.step = .Commander
+            let text = "${p.construct} runs your construct"
+            save_setup(mut p, move text)
+        }
+        .Agent => ask_setup(mut p, .Setup(.Doctor {}), .Doctor, "Checking OpenCode")
+        .Accounts => {
+            p.accounts_loaded = false
+            ask_setup(mut p, .Account(.List), .Accounts, "Reading accounts")
+        }
+        .Import => {
+            p.setup.found.clear()
+            p.setup.chosen.clear()
+            p.setup.imported = .None
+            p.setup.scanned = false
+            ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Looking for agent setups")
+        }
+        .Done => p.setup.login = true
+        _ => ()
+    }
+}
+
+priv fn advance_setup(mut p: Preferences, skip: bool) {
+    match p.setup.step {
+        .Welcome | .Commander => ask_setup(mut p, .Setup(.State), .Resume, "Reading setup")
+        .Agent => {
+            let .Some(report) = p.setup.report else {
+                ask_setup(mut p, .Setup(.Doctor {}), .Doctor, "Checking OpenCode")
+                return
+            }
+            if report.first_failure() is .Some(check) {
+                if check.fix is .Some(fix) { ask_setup(mut p, .Setup(.Fix { fix }), .Doctor, "Checking OpenCode") }
+                else { ask_setup(mut p, .Setup(.Doctor {}), .Doctor, "Checking OpenCode") }
+                return
+            }
+            let harness = report.harness.clone() ?? "OpenCode"
+            save_setup(mut p, "$harness is ready")
+        }
+        .Accounts => {
+            if p.vault.open || p.login.listing { return }
+            if !p.accounts_loaded { ask_setup(mut p, .Account(.List), .Accounts, "Reading accounts"); return }
+            let text = if p.accounts.is_empty() { "Using free models" } else { "${p.accounts.len()} accounts connected" }
+            save_setup(mut p, move text)
+        }
+        .Import => {
+            if p.setup.imported is .Some(receipt) {
+                let text = "Brought ${receipt.items.len()} items from ${p.construct}"
+                save_setup(mut p, move text)
+            } else if !skip && !p.setup.scanned {
+                ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Looking for agent setups")
+            } else if skip || p.setup.chosen.is_empty() { save_setup(mut p, "Started fresh") }
+            else {
+                let items = p.setup.chosen.clone()
+                ask_setup(mut p, .Setup(.ImportApply { sources: ftll.protocol.setup.Source.all(), items }), .Apply, "Importing selected items")
+            }
+        }
+        .Tools => {
+            if skip || !p.setup.managed { save_setup(mut p, "Tools stay per machine") }
+            else { ask_setup(mut p, .Executor(.Configure { mode: .Managed }), .Configure, "Configuring Executor") }
+        }
+        .Project => {
+            if skip { save_setup(mut p, "No project yet"); return }
+            let url = p.setup.repo.trim()
+            if url.is_empty() { p.error = "Enter a repository URL or owner/name."; return }
+            if url.contains("@") && url.contains("://") { p.error = "Remove credentials from the repository URL."; return }
+            ask_setup(mut p, .Placement(.RepoAdd { url }), .Project, "Adding project")
+        }
+        .Machines => {
+            let text = if p.setup.joined.is_empty() { "Only ${p.construct}, for now" } else { "${p.setup.joined} joined" }
+            save_setup(mut p, move text)
+        }
+        .Done => save_setup(mut p, "", true)
+    }
+}
+
+priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.Reply) {
+    p.setup.busy = ""
+    if !p.setup.open || !p.setup.here || !p.local { return }
+    match reply {
+        .Setup(.Progress { progress }) if wait is .Resume => enter_setup(mut p, progress)
+        .Setup(.Progress { progress }) if wait is .Save(step, done) && progress.step == step && progress.finished == done => enter_setup(mut p, progress)
+        .Setup(.Report { report }) if wait is .Doctor => p.setup.report = .Some(report.clone())
+        .Account(.Accounts { accounts }) if wait is .Accounts => {
+            p.accounts = accounts.clone()
+            p.accounts_loaded = true
+            if !accounts.is_empty() { p.remote.queue(.Account(.Usage), .Allowance) }
+        }
+        .Setup(.Scan { scan }) if wait is .Scan => {
+            p.setup.found = scan.found.clone()
+            p.setup.notes = scan.notes.clone()
+            p.setup.chosen = [item.item.clone() for item in scan.found]
+            p.setup.scanned = true
+        }
+        .Setup(.Imported { imported }) if wait is .Apply => p.setup.imported = .Some(imported.clone())
+        .Executor(.Status { status }) if wait is .Configure && status.mode is .Managed =>
+            ask_setup(mut p, .Executor(.Install), .Install, "Installing Executor")
+        .Executor(.Status { status }) if wait is .Install && status.mode is .Managed && status.version.is_some() =>
+            ask_setup(mut p, .Config(.Assign { assignment: ftll.protocol.config.Assignment { loadout: "executor", scope: .Global } }), .Assign, "Assigning Executor")
+        .Config(.Changed { .. }) if wait is .Assign => save_setup(mut p, "Executor holds your tools")
+        .Core(.Project { project }) if wait is .Project => {
+            p.setup.project = project.name.clone()
+            save_setup(mut p, "${project.name} is the first project")
+        }
+        .Core(.Network { network }) if wait is .Lan && network.reach == .Some(.Lan) => p.setup.lan = true
+        _ => p.error = "The Construct did not confirm this step. Try again."
+    }
+}

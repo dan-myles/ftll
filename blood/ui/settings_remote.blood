@@ -3,6 +3,7 @@ namespace ftll.ui
 // Only commands that can safely use the client's ordinary retry queue belong here.
 // A pending reply keeps only the information required to verify its result.
 pub enum SettingsAwait {
+    Setup(SetupWait)
     Read
     Write(str, ftll.protocol.settings.Level, Option<std.json.Value>, u64)
     Machines
@@ -68,6 +69,7 @@ priv fn load_remote_page(mut p: Preferences) {
 
 priv fn stream_key(asked: SettingsAwait) -> str {
     match asked {
+        .Setup(_) => "setup"
         .Read => "settings"
         .Machines => "machines"
         .Local(_) => "local"
@@ -112,6 +114,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if asked is .Write { app.preferences.remote.saving = false }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
+        if asked is .Setup { app.preferences.setup.busy = "" }
         app.preferences.error = reason.clone()
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
     } else if input is .Reply(_, reply) {
@@ -121,6 +124,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
 }
 
 priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.protocol.Reply) {
+    if asked is .Setup(wait) { setup_result(mut p, wait, reply); return }
     match reply {
         .Settings(.Values { values }) => {
             if asked is .Write(key, level, value, before) {
