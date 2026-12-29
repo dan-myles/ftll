@@ -50,39 +50,51 @@ priv fn lane_event(mut bridge: Bridge, frame: ftll.link.Frame) {
 
 priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Link, stream: ftll.link.Stream)
     -> Option<LaneResult> needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let frames: Vec<ftll.link.Frame> = []
+    let step = lane_transition(mut bridge,action,mut link.lanes,mut frames)?
+    for frame in frames {
+        if action is .Answer(_) {
+            write_reply(mut link,stream,frame) catch {
+                ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout => fail ftll.link.LinkError.LaneReset("Request closed")
+                e => fail e
+            }
+        } else { link.write(stream,frame)? }
+    }
+    move step
+}
+
+priv fn lane_transition(mut bridge: Bridge, action: LaneAction, mut lanes: ftll.link.Lanes, mut frames: Vec<ftll.link.Frame>)
+    -> Option<LaneResult> needs { std.sys.Clock } fails { ftll.link.LinkError } {
     let now = std.sys.Clock.now()/1000000
     match action {
         .Offer(kind,size) => {
             if bridge.buffers.len() >= 64 { fail .LaneReset("Too many lanes") }
-            let ticket = link.lanes.offer(kind,size,now)
+            let ticket = lanes.offer(kind,size,now)
             bridge.buffers.insert(ticket.lane.value,LaneBuffer {})
             return .Some(.Offered(ticket.lane.value))
         }
         .Accept(ticket) => {
             if bridge.buffers.len() >= 64 { fail .LaneReset("Too many lanes") }
-            let accept = link.lanes.accept(ticket,now)?
+            let accept = lanes.accept(ticket,now)?
             bridge.buffers.insert(ticket.lane.value,LaneBuffer {})
-            link.write(stream,accept)?
+            frames.push(accept)
         }
-        .Answer(frame) => write_reply(mut link,stream,frame) catch {
-            ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout => fail ftll.link.LinkError.LaneReset("Request closed")
-            e => fail e
-        }
+        .Answer(frame) => frames.push(frame.clone())
         .Reset(id) => {
             if bridge.buffers.remove(id).is_some() {
-                link.lanes.reset(id)
-                link.write(stream,.LaneReset(id,"Transfer closed"))?
+                lanes.reset(id)
+                frames.push(.LaneReset(id,"Transfer closed"))
             }
         }
         .Send(id,bytes) => {
             if !bridge.buffers.contains(id) { fail .LaneReset("Lane closed") }
-            let .Some(chunk) = link.lanes.send(id,bytes)? else { return .None }
-            link.write(stream,chunk)?
+            let .Some(chunk) = lanes.send(id,bytes)? else { return .None }
+            frames.push(chunk)
         }
         .Receive(id) | .PollInput(id) => {
             let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }
             if buffer.chunks.pop_front() is .Some(bytes) {
-                if link.lanes.consume(id,bytes.len())? is .Some(grant) { link.write(stream,grant)? }
+                if lanes.consume(id,bytes.len())? is .Some(grant) { frames.push(grant) }
                 bridge.buffers.insert(id,move buffer)
                 return .Some(.Data(move bytes))
             }
@@ -106,7 +118,7 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
             // The downstream capture ended. Drop any pending control read
             // even if the viewer already ended its half of the stream.
             let _ = bridge.buffers.remove(id)
-            if link.lanes.end(id,false)? is .Some(frame) { link.write(stream,frame)? }
+            if lanes.end(id,false)? is .Some(frame) { frames.push(frame) }
         }
         .Finish(id) => {
             let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }
@@ -114,13 +126,14 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
             if ready { buffer.finished = true }
             bridge.buffers.insert(id,move buffer)
             if !ready { return .None }
-            if link.lanes.end(id,false)? is .Some(frame) { link.write(stream,frame)? }
+            if lanes.end(id,false)? is .Some(frame) { frames.push(frame) }
         }
     }
     .Some(.Done)
 }
 
 priv linear struct LaneJob {
+    slot: u64
     action: LaneAction
     until: u64
     answer: std.sync.Sink<LaneResult>
@@ -140,7 +153,7 @@ priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge
     jobs.reverse()
     while !jobs.is_empty_linear() {
         let job = jobs.pop_linear() catch { _ => fail ftll.link.LinkError.Closed }
-        let LaneJob { action, until, answer } = move job
+        let LaneJob { slot, action, until, answer } = move job
         if std.sys.Clock.now() >= until { end_lane_job(move answer); continue }
         let step = lane_step(mut bridge,action,mut link,stream) catch {
             ftll.link.LinkError.LaneReset(_) => { end_lane_job(move answer); continue }
@@ -156,7 +169,7 @@ priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge
             let _ = answer.try_send(frame.clone())
             end_lane_job(move answer)
         } else {
-            std.sync.Shared.with_mutex(calls) { mut state => state.lanes.push_linear(LaneJob { action: action.clone(), until, answer: answer.share() }) }
+            std.sync.Shared.with_mutex(calls) { mut state => state.lanes.push_linear(LaneJob { slot, action: action.clone(), until, answer: answer.share() }) }
             std.sync.Sink.release(move answer)
         }
     }
@@ -175,8 +188,8 @@ priv fn lane_call(rpc: ConstructRpc, slot: u64, action: LaneAction, until: u64) 
 
 priv fn queue_lane(rpc: ConstructRpc, slot: u64, action: LaneAction, until: u64, reply: view std.sync.Channel<LaneResult>) -> bool {
     let ok = std.sync.Shared.with_mutex(rpc.calls) { mut state =>
-        if slot == 0 || state.slot != slot || state.lanes.len_linear() >= 128 { return false }
-        state.lanes.push_linear(LaneJob { action: action.clone(), until, answer: reply.sink() })
+        if slot == 0 || (slot >= RELAY_BASE && state.slot != slot) || (slot < RELAY_BASE && !state.local) || state.lanes.len_linear() >= 128 { return false }
+        state.lanes.push_linear(LaneJob { slot, action: action.clone(), until, answer: reply.sink() })
         true
     }
     if ok { rpc.wake.wake() }

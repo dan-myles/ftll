@@ -7,6 +7,7 @@ priv linear struct Outgoing {
 }
 
 priv linear struct Calls {
+    local: bool = false
     scenes: Map<str,LocalScene> = Map.new()
     searches: Set<str> = Set.new()
     revoked: bool = false

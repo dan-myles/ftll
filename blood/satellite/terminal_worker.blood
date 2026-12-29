@@ -16,11 +16,18 @@ priv linear struct ShellWorker {
     args: Vec<str> = ["-l"]
     calls: std.sync.Channel<TerminalCall>
     output: std.sync.Sink<ReadJob>
+    local: Option<ConstructRpc> = .None
     rpc: ConstructRpc
 }
 
+priv fn terminal_rpc(worker: ShellWorker, slot: u64) -> view ConstructRpc from { worker } {
+    if slot < RELAY_BASE && worker.local is .Some(client) { return client }
+    worker.rpc
+}
+
 priv fn release_shell(move worker: ShellWorker) {
-    let ShellWorker { calls, output, rpc, .. } = move worker
+    let ShellWorker { calls, output, rpc, local, .. } = move worker
+    if move local is .Some(client) { ConstructRpc.release(move client) }
     calls.close()
     std.sync.Channel.release(move calls)
     std.sync.Sink.release(move output)
@@ -54,7 +61,7 @@ priv fn terminal_control(worker: ShellWorker, mut views: Vec<TerminalView>, mut 
         shell_reply(worker,call,failure(call.request,move_conflict("Too many terminal viewers")))
         return
     }
-    let offered = terminal_action(worker.rpc,call.slot,.Offer(.Terminal,.None),lane_limit())
+    let offered = terminal_action(terminal_rpc(worker,call.slot),call.slot,.Offer(.Terminal,.None),lane_limit())
     if offered.is_none() {
         drop_response(move offered)
         shell_reply(worker,call,failure(call.request,move_conflict("Cannot offer a terminal lane")))
@@ -70,9 +77,10 @@ priv fn pump_views(worker: ShellWorker, mut views: Vec<TerminalView>, session: f
     while index != 0 {
         index -= 1
         let viewer = views.swap_remove(index) catch { std.NotFound { .. } => return }
-        let ok = terminal_output(mut viewer,worker.rpc,session,info,closing)
+        let slot = viewer.slot
+        let ok = terminal_output(mut viewer,terminal_rpc(worker,slot),session,info,closing)
         if ok && !closing && info.status is .Running && viewer.phase is .Stream {
-            ok = terminal_input(mut viewer,worker.rpc,writer)
+            ok = terminal_input(mut viewer,terminal_rpc(worker,slot),writer)
         }
         if ok { views.push_linear(move viewer) }
         else {
@@ -80,7 +88,7 @@ priv fn pump_views(worker: ShellWorker, mut views: Vec<TerminalView>, session: f
                 let err = failure(viewer.request,move_conflict("Could not open the terminal lane"))
                 let _ = worker.output.send(.Read(.Frames(viewer.slot,[move err],false)))
             }
-            drop_view(worker.rpc,move viewer)
+            drop_view(terminal_rpc(worker,slot),move viewer)
         }
     }
 }
@@ -88,7 +96,7 @@ priv fn pump_views(worker: ShellWorker, mut views: Vec<TerminalView>, session: f
 priv fn run_shell(worker: ShellWorker, mut session: ftll.terminals.Session, writer: ftll.terminals.Writer)
     needs { std.sys.Clock, pty.PtySys, std.os.Libc, ftll.terminals.JobControl } {
     let views = Vec.new_linear<TerminalView>()
-    defer Vec.drain_with(move views) { move viewer => drop_view(worker.rpc,move viewer) }
+    defer Vec.drain_with(move views) { move viewer => let slot = viewer.slot; drop_view(terminal_rpc(worker,slot),move viewer) }
     let info = session.info()
     shell_status(worker,info)
     while !worker.calls.is_closed() {

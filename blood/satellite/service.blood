@@ -194,7 +194,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             continue
         }
         if job is .Read(.Blob(slot,id,request)) && terminal_request(request) {
-            if run.fleet.commander != .Some(slot) { continue }
+            if !run.clients.contains(slot) { continue }
             let result = terminal_call(mut shells,listener,db,slot,id,request) catch {
                 ftll.protocol.RpcError { code, message } => {
                     listener.deliver(.Frames(slot,[failure(id,ftll.protocol.RpcError { code, message: message.clone() })],false))?

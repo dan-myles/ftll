@@ -103,7 +103,11 @@ priv fn terminal_call(mut shells: Shells, listener: Listener, db: ftll.store.Db,
     let calls = std.sync.Channel.new<TerminalCall>(64)
     let sender = calls.sink()
     let _ = sender.try_send(move call)
-    let worker = ShellWorker { info: info.clone(), root: move root, program: move shell, calls: move calls,
+    let local: Option<ConstructRpc> = if !listener.local.is_empty_linear() {
+        let host = listener.local.view_linear()[0]
+        .Some(ConstructRpc { calls: host.calls.share(), wake: host.wake.share() })
+    } else { .None }
+    let worker = ShellWorker { local: move local, info: info.clone(), root: move root, program: move shell, calls: move calls,
         output: listener.events(), rpc: listener.rpc() }
     match std.sys.Thread.spawn(move worker,{ move input => shell_thread(move input) }) {
         .Ok(handle) => shells.live.push_linear(ShellHandle { info: move info, sender: move sender, worker: move handle })

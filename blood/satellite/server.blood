@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv linear struct Server {
+    calls: std.sync.Shared<std.sync.Mutex<Calls>>
     socket: std.os.Fd
     identity: ftll.link.ServerIdentity
     welcome: ftll.protocol.Welcome
@@ -12,6 +13,7 @@ priv linear struct Server {
 priv const RELAY_BASE: u64 = 9223372036854775808
 
 priv linear struct Loopback {
+    calls: std.sync.Shared<std.sync.Mutex<Calls>>
     worker: std.sys.Thread<bool>
     results: std.sync.Sink<ReadResult>
     wake: std.sys.Waker
@@ -27,7 +29,8 @@ pub linear struct Listener {
 }
 
 priv fn close_server(move server: Server) needs { std.sys.Net } {
-    let Server { socket, jobs, results, ready, .. } = move server
+    let Server { calls, socket, jobs, results, ready, .. } = move server
+    release_calls(move calls)
     jobs.close()
     ready.close()
     std.sync.Sink.release(move jobs)
@@ -52,6 +55,7 @@ priv fn drive(server: Server) needs { std.sys.Poll, std.sys.Clock, std.os.Libc, 
         }
         return
     }
+    let peers = Map.new<u64,LocalLanes>()
     loop {
         let events = host.wait(server.socket,server.identity,server.welcome,std.u64.MAX) { raw => peek_byte(raw) }?
         if server.results.is_closed() { return }
@@ -63,20 +67,30 @@ priv fn drive(server: Server) needs { std.sys.Poll, std.sys.Clock, std.os.Libc, 
                     if refusal.is_none() && server.jobs.try_send(.Open(slot,.Client,hello.max_frame)) is .Err(_) {
                         refusal = .Some(ftll.protocol.Refusal { code: .Machine, reason: "Satellite is busy" })
                     }
+                    if refusal.is_none() { peers.insert(slot,LocalLanes {}) }
                     host.admit(slot,server.welcome,refusal)?
                 }
-                .Left(slot) => if server.jobs.try_send(.Left(slot)) is .Err(_) {
-                    if server.results.is_closed() { return }
-                    fail ftll.link.LinkError.Closed
+                .Left(slot) => {
+                    let _ = peers.remove(slot)
+                    if server.jobs.try_send(.Left(slot)) is .Err(_) {
+                        if server.results.is_closed() { return }
+                        fail ftll.link.LinkError.Closed
+                    }
                 }
                 .Drained(slot) => if server.jobs.try_send(.Refresh(slot)) is .Err(_) { host.disconnect(slot) }
                 .Message(slot,.Request(id,_,data)) => {
                     if server.jobs.try_send(.Request(slot,id,data.clone())) is .Err(_) { host.disconnect(slot) }
                 }
                 .Message(_,.Cancel(_)) => ()
-                .Message(slot,_) => host.disconnect(slot)
+                .Message(slot,frame) => {
+                    let .Some(peer) = peers.remove(slot) else { host.disconnect(slot); continue }
+                    let valid: Option<()> = try local_input(mut host,slot,mut peer,frame)
+                    if valid.is_none() { host.disconnect(slot) }
+                    else { peers.insert(slot,move peer) }
+                }
             }
         }
+        local_jobs(server,mut host,mut peers)?
         loop {
             let received = server.results.try_recv()
             if received is .Err(.Closed) { return }
@@ -110,8 +124,8 @@ pub fn listen(move socket: std.os.Fd, move identity: ftll.link.ServerIdentity, m
     -> Listener needs { std.sys.Threads, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, Socket, ftll.link.OpenSsl } fails { std.sys.IoError } {
     let jobs = std.sync.Channel.new<ReadJob>(256)
     errdefer std.sync.Channel.release(move jobs)
-    let Loopback { worker, results, wake } = loopback_host(jobs,move socket,move identity,move local)?
-    Listener { calls: new_calls(), worker: move worker, jobs: move jobs, results: move results, wake: move wake }
+    let Loopback { calls, worker, results, wake } = loopback_host(jobs,move socket,move identity,move local)?
+    Listener { calls: move calls, worker: move worker, jobs: move jobs, results: move results, wake: move wake }
 }
 
 priv fn loopback_host(jobs: std.sync.Channel<ReadJob>, move socket: std.os.Fd, move identity: ftll.link.ServerIdentity, move local: ftll.protocol.Welcome)
@@ -121,13 +135,16 @@ priv fn loopback_host(jobs: std.sync.Channel<ReadJob>, move socket: std.os.Fd, m
     let results = std.sync.Channel.new<ReadResult>(256)
     let sender = results.sink()
     errdefer std.sync.Sink.release(move sender)
-    let server = Server { socket: move socket, identity: move identity, welcome: move local, jobs: jobs.sink(), results: move results, ready: ready.sink() }
+    let calls = new_calls()
+    errdefer release_calls(move calls)
+    std.sync.Shared.with_mutex(calls) { mut state => state.local = true }
+    let server = Server { calls: calls.share(), socket: move socket, identity: move identity, welcome: move local, jobs: jobs.sink(), results: move results, ready: ready.sink() }
     let worker = match std.sys.Thread.spawn(move server,{ move input => run_host(move input) }) {
         .Ok(handle) => move handle
         .Err(error) => { close_server(move error.arg); fail error.error }
     }
     let wake = ready.recv() catch { _ => { let _ = std.sys.Thread.join(move worker); fail std.sys.io(.Invalid,"Satellite listener") } }
-    Loopback { worker: move worker, results: move sender, wake: move wake }
+    Loopback { calls: move calls, worker: move worker, results: move sender, wake: move wake }
 }
 
 pub fn Listener.close(move listener: Listener) -> bool {
@@ -140,7 +157,8 @@ pub fn Listener.close(move listener: Listener) -> bool {
     std.sys.Waker.release(move wake)
     std.sync.Sink.release(move results)
     Vec.drain_with(move local) { move loopback =>
-        let Loopback { worker: local_worker, results: output, wake: signal } = move loopback
+        let Loopback { calls: local_calls, worker: local_worker, results: output, wake: signal } = move loopback
+        release_calls(move local_calls)
         output.close()
         signal.wake()
         let ok = std.sys.Thread.join(move local_worker)

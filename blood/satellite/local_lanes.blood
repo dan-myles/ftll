@@ -1,0 +1,64 @@
+namespace ftll.satellite
+
+// The host multiplexes local sockets on a single poller. Each socket
+// has its own ticket space and credit accounting, just like the uplink.
+priv struct LocalLanes {
+    lanes: ftll.link.Lanes = ftll.link.Lanes.new(false,ftll.protocol.DEFAULT_WINDOW)
+    bridge: Bridge = Bridge {}
+}
+
+priv fn local_input(mut host: ftll.link.Host, slot: u64, mut peer: LocalLanes, frame: ftll.link.Frame)
+    needs { std.sys.Clock, std.sys.Poll } fails { ftll.link.LinkError, std.sys.IoError } {
+    let now = std.sys.Clock.now()/1000000
+    match frame {
+        .LaneAccept(id,credit) => {
+            let reply = peer.lanes.confirm(id,credit,now)?
+            host.send(slot,reply)?
+            if reply is .LaneReset(_,_) { return }
+        }
+        .LaneCredit(id,credit) => peer.lanes.grant(id,credit,now)?
+        .LaneData(id,bytes) => if !peer.lanes.receive(id,bytes.len())? { return }
+        .LaneEnd(id) => { let _ = peer.lanes.end(id,true)? }
+        .LaneReset(id,_) => peer.lanes.reset(id)
+        _ => fail ftll.link.LinkError.Closed
+    }
+    lane_event(mut peer.bridge,frame)
+}
+
+priv fn local_step(mut host: ftll.link.Host, slot: u64, mut peer: LocalLanes, action: LaneAction) -> Option<LaneResult>
+    needs { std.sys.Clock, std.sys.Poll } fails { ftll.link.LinkError } {
+    if host.pause(slot) && action is .Send(_,_) { return .None }
+    let frames: Vec<ftll.link.Frame> = []
+    let step = lane_transition(mut peer.bridge,action,mut peer.lanes,mut frames)?
+    for frame in frames { host.send(slot,frame) catch { std.sys.IoError { .. } => fail ftll.link.LinkError.Closed, e => fail e } }
+    move step
+}
+
+priv fn local_jobs(server: Server, mut host: ftll.link.Host, mut peers: Map<u64,LocalLanes>)
+    needs { std.sys.Clock, std.sys.Poll } fails { ftll.link.LinkError } {
+    let jobs = std.sync.Shared.with_mutex(server.calls) { mut state => std.mem.replace(mut state.lanes,Vec.new_linear<LaneJob>()) }
+    defer close_lane_jobs(move jobs)
+    jobs.reverse()
+    while !jobs.is_empty_linear() {
+        let job = jobs.pop_linear() catch { _ => fail ftll.link.LinkError.Closed }
+        let LaneJob { slot, action, until, answer } = move job
+        if std.sys.Clock.now() >= until { end_lane_job(move answer); continue }
+        let .Some(peer) = peers.remove(slot) else { end_lane_job(move answer); continue }
+        let result = try local_step(mut host,slot,mut peer,action)
+        peers.insert(slot,move peer)
+        match result {
+            .Err(ftll.link.LinkError.LaneReset(_)) => end_lane_job(move answer)
+            .Err(_) => { host.disconnect(slot); end_lane_job(move answer) }
+            .Ok(.Some(value)) => {
+                let _ = answer.try_send(value.clone())
+                end_lane_job(move answer)
+            }
+            .Ok(.None) => {
+                std.sync.Shared.with_mutex(server.calls) { mut state =>
+                    state.lanes.push_linear(LaneJob { slot, action: action.clone(), until, answer: answer.share() })
+                }
+                std.sync.Sink.release(move answer)
+            }
+        }
+    }
+}
