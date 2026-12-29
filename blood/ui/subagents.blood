@@ -56,7 +56,6 @@ priv fn card_title(mut m: Message, count: u64) {
     card.count = count
     m.blocks[0].text = delegation_title(card, m.blocks[0].caption_language)
     m.blocks[0].layout = Wrap {}
-    m.blocks[0].until = 2
     m.delegation = .Some(move card)
 }
 

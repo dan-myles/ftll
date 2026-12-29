@@ -466,18 +466,29 @@ fn git_plan(app: App, mut v: ui.View<Msg>) {
     let done: u64 = 0
     for todo in todos { if todo.status == .Completed { done += 1 } }
     v.scroll("plan", git_stack()) { mut v =>
-        git_title(mut v, t, "Plan")
+        ftll.design.paragraph(mut v, t, "title", if app.status.is_empty() { t.word("Plan") } else { app.status.clone() }, t.ink, ftll.design.BRAND_PAGE_TITLE)
         if todos.is_empty() { git_copy(mut v, t, "empty", t.word("No plan in this thread")); return }
-        v.row("progress", git_bar()) { mut v =>
-            ftll.design.meter(mut v, t, "meter", done.to_f32() / todos.len().to_f32(), t.ok, t.line)
-            git_copy(mut v, t, "count", if t.language == .Spanish { "Completados: $done de ${todos.len()}" } else { "$done of ${todos.len()} completed" })
+        v.row("progress", ui.Box { h: .Fixed(ftll.design.SPACE_X3), gap: 2.0 }) { mut v =>
+            for i in 0..40 {
+                let ink = if i * todos.len() < done * 40 { t.ok } else { t.line_strong }
+                v.rect("step-$i", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) })
+            }
         }
+        v.describe_label(if t.language == .Spanish { "Completados: $done de ${todos.len()}" } else { "$done of ${todos.len()} completed" })
         for i in 0..todos.len() {
             let todo = todos[i]
             let label = match todo.status { .InProgress => t.word("In progress"), .Completed => t.word("Done"), .Cancelled => t.word("Cancelled"), .Pending => t.word("Pending") }
             let ink = match todo.status { .InProgress => t.ink, .Completed => t.ok, _ => t.ink3 }
-            ftll.design.label(mut v, t, "status-$i", label, ftll.design.TEXT_UI_STRONG, ink)
-            ftll.design.label(mut v, t, "todo-$i", todo.content, ftll.design.TEXT_READ, t.ink2)
+            ftll.design.rule(mut v, t, "line-$i")
+            v.row_ix(i, ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                if todo.status == .InProgress { ftll.design.activity(mut v, t, "active") }
+                else if todo.status == .Completed { ftll.design.icon(mut v, "done", ftll.design.GLYPH_CHECK, ink) }
+                else { v.spacer("pending", .Fixed(ftll.design.SPACE_X4), .Hug) }
+                v.col("step", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    ftll.design.paragraph(mut v, t, "todo", todo.content, t.ink, ftll.design.TEXT_READ)
+                    ftll.design.label(mut v, t, "status", label, ftll.design.TEXT_UI, t.ink2)
+                }
+            }
         }
     }
 }

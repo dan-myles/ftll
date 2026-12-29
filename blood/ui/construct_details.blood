@@ -52,7 +52,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             v.spacer("gap", .Fill, .Hug)
             if !has_panel_strip(app, .Panel) { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close details"), .CloseArea(.Panel)) }
         } }
-        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else if app.construct.details is .Some(current) && current.id == app.thread { current.title.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_DISPLAY)
+        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else if app.construct.details is .Some(current) && current.id == app.thread { current.title.clone() } else { app.status.clone() }, t.ink, ftll.design.BRAND_PAGE_TITLE)
         if project_only { for project in app.construct.swarm.projects {
             if project.id != app.project_id { continue }
             ftll.design.paragraph(mut v, t, "path", project.path, t.ink2)
@@ -72,7 +72,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         detail_row(mut v, app, "project", t.word("Project"), app.project)
         if app.construct.details is .Some(thread) && thread.id == app.thread {
             let name = t.word("This machine")
-            let agent = thread.backend.clone()
+            let agent = if thread.backend == "opencode" { "OpenCode" } else { thread.backend.clone() }
             if thread.machine is .Some(machine) {
                 name = machine.value.clone()
                 if app.machines.fleet is .Some(fleet) {

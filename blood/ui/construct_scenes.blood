@@ -98,9 +98,9 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         sample_item(mut s, .Usage { usage: ftll.protocol.TokenUsage { input: 5712, output: 1099, cost: 0.25, cache_read: 34272, reasoning: 0, cache_write: 0 } })
         let studio = fixture_machine("studio", false)
         studio.backend = .Some(ftll.protocol.machine.BackendHealth { id: "opencode", healthy: true, version: .Some("2.4.6") })
-        app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", admin: true, machines: [fixture_machine("Iris", false), studio] })
         sample_restore(mut app, s)
         app.git.workspace.linked = s.thread.pr.clone()
+        app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", admin: true, machines: [fixture_machine("Iris", false), studio] })
         app.git.workspace.current = "ftll/search-branches"
         app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/.ftll/worktrees/ftll/search-branches", worktree: true, repo: true,
             branch: .Some("ftll/search-branches"), upstream: .Some("origin/ftll/search-branches"), ahead: 2, behind: 0, staged: 0,

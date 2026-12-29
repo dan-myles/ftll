@@ -9,6 +9,7 @@ pub struct FilesArea {
     private_reply: PrivateReply = PrivateReply {}
     overview: Overview = Overview {}
     one_password: bool = false
+    default_mode: Option<ftll.protocol.RuntimeMode> = .None
     permissions: ThreadPermissions = ThreadPermissions {}
     feedback: FeedbackPanel = FeedbackPanel {}
     output: ScriptOutput = ScriptOutput {}
@@ -169,7 +170,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                     held: .Settings, warning: "Project configuration can run plugins, MCP servers and formatter commands outside the agent’s permission controls." })
                 return
             }
-            if route.path == "permissions" { return }
+            if route.path == "permissions" { app.files.permissions.managing = false; return }
             if route.path == "feedback" {
                 if app.files.feedback.request.is_none() { feedback_list(mut app, 0) }
                 return
@@ -249,7 +250,10 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.browser.grep = .None
             app.files.browser.status = .Detail("Partial results.", reason.clone())
         }
-        .Shell(_) => follow_inbox(mut app)
+        .Shell(shell) => {
+            app.files.default_mode = .Some(shell.default_runtime_mode)
+            follow_inbox(mut app)
+        }
         .Thread(snapshot) => {
             if snapshot.thread.id != app.thread { return }
             if app.files.thread != app.thread.value { app.files.permissions = ThreadPermissions {} }

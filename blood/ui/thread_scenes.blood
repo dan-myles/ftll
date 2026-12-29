@@ -32,12 +32,12 @@ priv fn sample_reply(mut s: ftll.protocol.ThreadSnapshot, text: str) {
     sample_item(mut s, .AssistantMessage { text: text.clone(), streaming: false })
 }
 
-priv fn sample_restore(mut app: App, s: ftll.protocol.ThreadSnapshot) {
+priv fn sample_restore(mut app: App, s: ftll.protocol.ThreadSnapshot, long_running: bool = false) {
     app.thread = s.thread.id.clone()
     app.project = "ftll"
     app.connection = "Connected"
     app.now_ms = s.thread.updated_at + 14400000
-    if s.thread.status == .Running { app.now_ms = s.runs[s.runs.len()-1].started_at + 14000 }
+    if s.thread.status == .Running && !long_running { app.now_ms = s.runs[s.runs.len()-1].started_at + 14000 }
     app.zone_seconds = -21600
     let shell = ftll.protocol.ShellSnapshot { seq: s.seq, projects: [
         ftll.protocol.Project { id: s.thread.project.clone(), name: "ftll", path: "~/src/ftll", created_at: 0 }
@@ -264,7 +264,7 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
             sample_reply(mut s, SAMPLE_DIAGRAMS)
         }
     }
-    sample_restore(mut app, s)
+    sample_restore(mut app, s, name == "tools" || name == "subagent" || name == "subagent-plan")
     if name == "diff" {
         let row = app.transcript.messages.len() - 1
         for k in 0..app.transcript.messages[row].blocks.len() {
@@ -278,7 +278,7 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
     if name == "tools-failures" { filter_calls(mut app.transcript,.HideSuccessful) }
     if name == "tools-hidden" { filter_calls(mut app.transcript,.None) }
     if name == "reasoning" { toggle_detail(mut app.transcript, Point { row: 2 }) }
-    if name == "tools" || name == "subagent" || name == "subagent-plan" { app.now_ms = SAMPLE_TIME + 14400000 }
+
     if name == "tools" { toggle_detail(mut app.transcript, Point { row: 6 }) }
     if name == "quote" || name == "quote-chip" {
         app.transcript.anchor = Point { row: 1, byte: 4 }

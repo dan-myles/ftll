@@ -297,12 +297,14 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
 priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: Call) {
     let w = line.layout
     v.row("call", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap, left: if info.review_file { 8.0 } else { 0.0 }, right: if info.review_file { 12.0 } else { 0.0 } } }) { mut v =>
-        ftll.design.icon(mut v, "mark", info.glyph, t.ink2)
+        if info.operation && info.result == "Running" && info.output_at > 0 {
+            ftll.design.mark(mut v, t, "mark", .Running)
+        } else { ftll.design.icon(mut v, "mark", info.glyph, t.ink2) }
         v.spacer("fill", .Fill, .Hug)
         if info.added + info.removed > 0 && (info.review_file || info.paths.len() == 1) {
             ftll.design.label(mut v, t, "added", "+${info.added}", ftll.design.FONT_META, t.ok)
             ftll.design.label(mut v, t, "removed", "−${info.removed}", ftll.design.FONT_META, t.failure)
-        } else if !info.result.is_empty() && (!line.expanded || line.kind == .Disclosure) {
+        } else if !info.result.is_empty() && !(info.output_at > 0 && info.result == "Running") && (!line.expanded || line.kind == .Disclosure) {
             ftll.design.label(mut v, t, "result", call_result(t, info.result), ftll.design.FONT_META_SMALL, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
         }
         if !line.detail.is_empty() || line.fold_end > 0 || line.kind == .Disclosure {

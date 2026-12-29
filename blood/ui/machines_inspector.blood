@@ -139,7 +139,7 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
     let row = app.side.list.rows[i].data
     let busy = row.status.is_running() || app.run.is_some()
     v.col("move-thread",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
-        machine_heading(t,t.word("Move thread to another machine"),mut v)
+        ftll.design.label(mut v, t, "heading", t.word("Move thread to another machine"), ftll.design.TEXT_READ_STRONG, t.ink)
         if app.git.thread == app.thread.value && app.git.workspace.status is .Some(git) && git.branch is .Some(branch) {
             let changes = git.staged + git.unstaged + git.untracked + git.conflicted
             let status = if changes > 0 { if t.language == .Spanish { "$changes cambios" } else { "$changes changed" } }
@@ -155,7 +155,7 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
                 let reason = thread_host_issue(app,m.id)
                 let meta = if here { t.word("Current") } else if !reason.is_empty() { reason.clone() } else if !allowed { t.word("Unavailable") } else { t.word("Available") }
                 if allowed && !here && m.load is .Some(load) && load.running_runs > 0 {
-                    meta = t.count(load.running_runs.to_u64(), "run", "runs")
+                    meta = if t.language == .Spanish { "${load.running_runs} en curso" } else { "${load.running_runs} runs going" }
                 }
                 if s.selected == m.id.value { meta.push("   ✓") }
                 ftll.design.row(mut v,t,m.id.value,m.display_name(),ftll.design.Row { height: 42.0, glyph: ftll.design.GLYPH_SERVER, meta, selected: s.selected == m.id.value })

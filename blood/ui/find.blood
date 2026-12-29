@@ -48,7 +48,8 @@ priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
     refresh(mut app)
 }
 
-priv fn find_reveal(mut app: App, p: Point) {
+priv fn find_reveal(mut app: App, target: Point) {
+    let p = target
     if app.transcript.messages[p.row].work_owner is .Some(row) { toggle_work(mut app.transcript,row) }
     if app.transcript.tools != .All && (hidden_message(app.transcript.tools,app.transcript.messages[p.row]) ||
         hidden_call(app.transcript.tools,app.transcript.messages[p.row].blocks[p.block])) {
@@ -60,6 +61,9 @@ priv fn find_reveal(mut app: App, p: Point) {
         fold_calls(mut app.transcript, p.row)
     }
     app.find.revision = app.transcript.revision
+    if p.block >= 3 && app.transcript.messages[p.row].delegation.is_some() && !app.transcript.messages[p.row].blocks[0].expanded {
+        toggle_card(mut app.transcript.messages[p.row])
+    }
     for i in 0..p.block {
         let line = app.transcript.messages[p.row].blocks[i]
         if line.kind == .Disclosure && !line.expanded && line.until > p.block {
@@ -68,7 +72,12 @@ priv fn find_reveal(mut app: App, p: Point) {
     }
     let line = app.transcript.messages[p.row].blocks[p.block]
     if !line.detail.is_empty() && !(line.kind == .Thought && line.expanded) && !std.text.lower(line.text).contains(std.text.lower(app.find.query.trim())) {
+        let before = app.transcript.messages[p.row].blocks.len()
         toggle_detail(mut app.transcript, p)
+        if app.transcript.messages[p.row].blocks.len() > before {
+            search(mut app.find, app.transcript, false)
+            if current(app.find) is .Some(hit) && hit.row == p.row { p = hit }
+        }
     }
     app.find.revision = app.transcript.revision
     sync_height(mut app.transcript, p.row)

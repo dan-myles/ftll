@@ -192,12 +192,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             }
             extras += login_chip(app, mut v)
             host_chip(app,mut v,compact)
-            let label = match app.runtime_mode {
-                .ApprovalRequired => t.word("Ask before changes")
-                .AutoAcceptEdits => t.word("Auto-accept edits")
-                .Auto => t.word("Automatic")
-                .FullAccess => t.word("Full access")
-            }
+            let label = mode_label(t, app.runtime_mode)
             let budget = width - v.measure_text(name, t.font(ftll.design.TEXT_UI)) - extras - 196.0
             let short = compact && budget < v.measure_text(label, t.font(ftll.design.TEXT_UI))
             let open = app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "permissions"
@@ -315,7 +310,6 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
         name = if spanish { "$count repositorios" } else { "$count repositories" }
     } else if s.worktree {
         name = t.word("Worktree")
-        for part in s.workspace.split("/") { if !part.is_empty() { name = part.clone() } }
     }
     let n = s.staged.to_u64() + s.unstaged.to_u64() + s.untracked.to_u64() + s.conflicted.to_u64()
     let summary = if spanish { if n == 0 { "Sin cambios" } else { "$n con cambios" } }
@@ -328,7 +322,7 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
         }
         if s.checkouts.is_empty() { v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "worktrees" })) }
         else { v.on_click(.Git(.Command(7))) }
-        v.describe_click_label(name)
+        v.describe_click_label(if s.worktree { "$name · ${s.workspace}" } else { name.clone() })
         v.row("changes", ui.Box { w: .Hug, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_CAPTION, t.ink2)
             if n > 0 { ftll.design.icon(mut v, "panel", ftll.design.GLYPH_PANEL_RIGHT, t.ink3) }
@@ -362,7 +356,7 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
         if welcome {
             v.col("welcome", ui.Box { h: .Fixed(ftll.design.SIZE_BAND - ftll.design.SPACE_X3), gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
                 let title = if t.language == .Spanish { "¿En qué quieres trabajar?" } else { "What do you want to work on?" }
-                let role = if app.transcript.width < 480.0 { ftll.design.TEXT_TITLE } else { ftll.design.TEXT_DISPLAY }
+                let role = if app.transcript.width < 480.0 { ftll.design.TEXT_TITLE } else { ftll.design.BRAND_PAGE_TITLE }
                 ftll.design.label(mut v, t, "question", title, role, t.ink)
                 ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_READ, t.ink2)
             }

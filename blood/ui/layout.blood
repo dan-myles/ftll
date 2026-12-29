@@ -16,7 +16,7 @@ pub struct Wrap {
 
 priv fn estimate(line: Line) -> f32 {
     if line.review.is_some() { return ftll.design.SIZE_ROW_TWO }
-    if line.call.is_some() && !line.expanded && line.fold_end == 0 { return ftll.design.SIZE_ITEM }
+    if line.call.is_some() && (!line.expanded || line.kind == .Disclosure) && line.fold_end == 0 { return ftll.design.SIZE_ITEM }
     if line.kind == .Disclosure && line.failed { return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 }
     match line.kind {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
@@ -35,7 +35,7 @@ priv fn estimate(line: Line) -> f32 {
 }
 
 priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
-    if line.call.is_some() && !line.expanded && line.fold_end == 0 { return theme.font(ftll.design.FONT_META) }
+    if line.call.is_some() && (!line.expanded || line.kind == .Disclosure) && line.fold_end == 0 { return theme.font(ftll.design.FONT_META) }
     if styled_text(line.kind) || line.kind == .Code { return ftll.design.rich_style(theme, rich_role(line, .Plain)).font }
     theme.font(match line.kind {
         .Command => if line.expanded && line.fold_end == 0 { ftll.design.BRAND_CODE } else { ftll.design.TEXT_UI }
@@ -107,7 +107,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     w.left += line.indent.to_f32() * ftll.design.SPACE_X4
     w.hang = if line.marker > 0 { advance(w, line.marker) } else { 0.0 }
     let trailing = if line.review.is_some() { 84.0 } else if line.call.is_some() {
-        if line.fold_end > 0 || line.expanded { ftll.design.SIZE_ROW }
+        if line.fold_end > 0 || (line.expanded && line.kind != .Disclosure) { ftll.design.SIZE_ROW }
         else if line.call is .Some(info) && info.result.len() <= 8 { 86.0 } else { 136.0 }
     } else { 0.0 }
     let available = width - trailing - if bubble { pad * 2.0 } else { w.left }
@@ -140,7 +140,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     }
     if line.kind == .Code { w.height += ftll.design.SPACE_X1 }
     if prompt { w.height = content + ftll.design.SPACE_X10 }
-    if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X2 }
+    if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X4 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     w.inset = (w.height - content) / 2.0
     w.paragraph_gap = gap
@@ -244,6 +244,7 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         if k > 0 && line.kind != .Code && t.messages[i].blocks[k-1].kind == .Code { gap = ftll.design.SPACE_X4 }
         if line.kind == .CodeHeader && k > 0 && t.messages[i].blocks[k-1].kind == .Quote { gap = ftll.design.SPACE_X4 }
         if line.review.is_some() { gap = ftll.design.SPACE_X4 }
+        if k == 0 && i > 0 && line.kind == .User && !construct { gap += ftll.design.SPACE_X6 }
         if t.messages[i].delegation.is_some() {
             if k == 0 { gap += ftll.design.SPACE_X4 }
             else { gap = ftll.design.SPACE_X3 }

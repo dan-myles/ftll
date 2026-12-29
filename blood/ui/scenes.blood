@@ -102,6 +102,8 @@ priv fn sample_language(name: str, dark: bool) -> Option<App> {
         refresh_motion(mut app.machines)
     }
     if name == "mode-picker" {
+        app.files.default_mode = .Some(.ApprovalRequired)
+        if app.side.list.project_index.lookup(app.project_id) is .Some(i) { app.side.list.projects[i].trust = .Trusted }
         app.files.thread = app.thread.value.clone()
         app.runtime_mode = .AutoAcceptEdits
         app.files.permissions.grants = [ftll.protocol.PermissionGrant { action: "shell", pattern: "git push *" },

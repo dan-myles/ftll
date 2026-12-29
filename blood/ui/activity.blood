@@ -48,6 +48,9 @@ priv fn expand_output(mut m: Message) -> bool {
     if m.blocks.len() != 1 { return false }
     let .Some(info) = m.blocks[0].call else { return false }
     if !info.completed || info.output_at == 0 || info.output_at > m.blocks[0].detail.len() { return false }
+    // Very large outputs use the existing single wrapped buffer. Allocating
+    // a layout and selection index for every newline would dwarf the text.
+    if m.blocks[0].detail.len() > 65536 { return false }
     let code_end = info.code_end
     let output_at = info.output_at
     let tests = info.heading.contains("cargo test")
@@ -57,7 +60,7 @@ priv fn expand_output(mut m: Message) -> bool {
         for line in detail[0..code_end].lines() { m.push(Line { text: line.clone(), kind: .Code }) }
         for line in detail[code_end..output_at-1].trim().lines() { m.push(Line { text: line.clone(), kind: .Command }) }
     }
-    let output = detail[output_at..].trim_end()
+    let output = detail[output_at..]
     if !output.is_empty() {
         m.push(Line { text: if tests { "Test output" } else { "Output" }, kind: .CodeHeader })
         for line in output.lines() { m.push(Line { text: line.clone(), kind: .Code }) }
@@ -150,18 +153,18 @@ priv fn file_changes(item: ftll.protocol.TurnItem, diffs: Vec<ftll.protocol.File
 priv fn inline_patch(mut m: Message, patch: str) {
     let index = patch_index(patch)
     if index.lines.is_empty() { m.push(Line { text: patch.clone(), kind: .Code }); return }
-    let fold = m.blocks.len()
-    for n in 0..index.lines.len() {
-        if n == 14 { fold = m.blocks.len(); m.push(Line { text: "Show ${index.lines.len()-14} more lines", columns: index.lines.len()-14, kind: .Disclosure, expanded: true }) }
+    let start: u64 = if index.lines[0].kind == .Hunk && index.lines[0].gap == 0 { 1 } else { 0 }
+    let fold = m.blocks.len() + 14
+    for n in start..index.lines.len() {
+        if n == start + 14 { m.push(Line { text: "Show ${index.lines.len()-n} more lines", columns: index.lines.len()-n, kind: .Disclosure, expanded: true }) }
         let row = index.lines[n]
-        if row.kind == .Hunk && row.gap == 0 && n == 0 { continue }
         let old = if row.old == 0 { " " } else { "${row.old}" }
         let new = if row.new == 0 { " " } else { "${row.new}" }
         let sign = if row.kind == .Add { "+" } else if row.kind == .Remove { "−" } else { " " }
         let text = "$old   $new   $sign ${patch[row.start..row.end]}"
         m.push(Line { text, kind: .Code, passed: row.kind == .Add, failed: row.kind == .Remove })
     }
-    if index.lines.len() > 14 {
+    if index.lines.len() > start + 14 {
         m.push(Line { text: "" })
         m.blocks[fold].until = m.blocks.len()
         disclose(mut m,fold)

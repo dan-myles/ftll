@@ -161,6 +161,17 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             failure_view(app,mut v,i,kind)
             return
         }
+        if line.kind == .Code || line.kind == .CodeHeader {
+            for x in [0.0f32, w.width - 1.0] {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: 1.0, h: w.height }, fill: theme.line })
+            }
+            if line.kind == .CodeHeader || k == 0 || app.transcript.messages[i].blocks[k-1].kind != .Code {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w: w.width, h: 1.0 }, fill: theme.line })
+            }
+            if k+1 == app.transcript.messages[i].blocks.len() || app.transcript.messages[i].blocks[k+1].kind != .Code {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height-1.0, w: w.width, h: 1.0 }, fill: theme.line })
+            }
+        }
         if line.kind == .Plan {
             let steps = app.transcript.messages[i].plan
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.paragraph_gap, w: w.width, h: w.height - w.paragraph_gap }, fill: theme.raised })
@@ -276,6 +287,12 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             }
         }
         if line.call is .Some(info) {
+            if k == 0 && info.output_at > 0 && !info.completed && !info.failed && !line.expanded && w.starts.len() > 2 {
+                let top = w.inset + w.font.line_height
+                if top < w.height {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: 1.0 }, fill: theme.line })
+                }
+            }
             if k == 0 && !line.expanded {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height - 1.0, w: w.width, h: 1.0 }, fill: theme.line })
             }
