@@ -1,0 +1,121 @@
+namespace ftll.link
+
+pub fn base32(bytes: [u8]) -> str {
+    std.text.ascii_lower_str(std.enc.base32_str(bytes, .StandardNoPad))
+}
+
+pub fn decode_base32(text: str) -> Option<Vec<u8>> {
+    let upper = std.text.ascii_upper_str(text)
+    let bytes = std.enc.base32_decode_vec(std.bytes.of_str(upper), .StandardNoPad) catch { std.Malformed { .. } => return .None }
+    if base32(bytes) != text { return .None }
+    .Some(move bytes)
+}
+
+pub fn new_code() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    base32(std.sys.Random.bytes(16)?)
+}
+
+pub fn new_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    base32(std.sys.Random.bytes(32)?)
+}
+
+pub fn is_code(text: str) -> bool { text.len() == 26 && decode_base32(text).is_some() }
+pub fn is_token(text: str) -> bool { text.len() == 52 && decode_base32(text).is_some() }
+
+pub fn secret_hash(secret: str) -> Vec<u8> needs { OpenSsl } fails { LinkError } {
+    let input = std.bytes.Bytes.new()
+    input.push_str("ftll-secret-v1")
+    input.push_byte(0)
+    input.push_str(secret)
+    sha256(input)?
+}
+
+pub fn fingerprint(text: str) -> Option<Vec<u8>> {
+    let value = text.trim()
+    if decode_base32(value) is .Some(bytes) {
+        if bytes.len() == 32 { return .Some(move bytes) }
+        return .None
+    }
+    let hex = value.replace(":", "")
+    if hex.len() != 64 { return .None }
+    try std.enc.hex_decode_vec(hex)
+}
+
+pub fn phrase(commander: [u8], device: [u8], keys: bool) -> str needs { OpenSsl } fails { LinkError } {
+    if commander.len != 32 || device.len != 32 { fail .InvalidHandshake }
+    let input = std.bytes.Bytes.new()
+    input.push_str(if keys { "ftll-compare-v2" } else { "ftll-compare-v1" })
+    input.push_byte(0)
+    input.push_bytes(commander)
+    input.push_bytes(device)
+    let digest = sha256(input)?
+    let words = comparison_words()
+    let result: Vec<str> = []
+    for i in 0..6 { result.push(words[digest[i].to_u64()].clone()) }
+    std.text.join(result, " ")
+}
+
+pub fn read_local_token(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        e => fail e,
+    }
+    let token = text.trim()
+    if is_token(token) { .Some(move token) } else { .None }
+}
+
+pub fn account(identity: str, role: ftll.protocol.Role, name: str) -> str {
+    let kind = match role { .Client => "client", .Satellite => "satellite", .Commander => "commander" }
+    "$identity.$kind.$name"
+}
+
+priv fn comparison_words() -> Vec<str> {
+    [
+        "acorn", "actor", "alarm", "album", "alpha", "amber", "angle", "apple", "arena", "arrow", "atlas", "audio", "autumn", "bacon", "badge", "bamboo",
+        "banjo", "barge", "basil", "basin", "beach", "beacon", "berry", "bison", "blade", "blaze", "bloom", "board", "bottle", "brain", "brass", "bread",
+        "brick", "bridge", "broom", "brush", "bucket", "cabin", "cable", "cactus", "camel", "candle", "canoe", "canyon", "carbon", "cargo", "carpet", "castle",
+        "cedar", "cello", "chalk", "charm", "cherry", "chess", "chief", "cider", "cinema", "circus", "citrus", "clay", "cliff", "clock", "cloud", "clover",
+        "coast", "cobra", "cocoa", "comet", "coral", "cotton", "cougar", "crane", "crater", "crayon", "creek", "cricket", "crown", "cumin", "daisy", "dance",
+        "delta", "denim", "desert", "diamond", "dolphin", "donkey", "dragon", "drum", "eagle", "easel", "echo", "eclipse", "elbow", "ember", "empire", "engine",
+        "falcon", "fern", "ferry", "fiddle", "field", "finch", "flame", "flute", "focus", "forest", "fossil", "fox", "frost", "fudge", "galaxy", "garden",
+        "garlic", "gecko", "ginger", "glacier", "globe", "goose", "grape", "gravel", "guitar", "hammer", "harbor", "hazel", "helmet", "heron", "hollow", "honey",
+        "hornet", "husky", "igloo", "iris", "island", "ivory", "jacket", "jaguar", "jelly", "jungle", "kayak", "kettle", "kiwi", "koala", "ladder", "lagoon",
+        "lamp", "lantern", "laser", "lemon", "lilac", "lion", "lizard", "llama", "lobster", "lotus", "lunar", "magnet", "mango", "maple", "marble", "meadow",
+        "melon", "meteor", "mint", "mirror", "monkey", "mosaic", "moss", "muffin", "nectar", "needle", "nickel", "noodle", "nutmeg", "oasis", "ocean", "olive",
+        "onion", "opal", "orbit", "orchid", "otter", "owl", "paddle", "palm", "panda", "paper", "parrot", "pasta", "peach", "pebble", "pepper", "piano",
+        "pickle", "pilot", "planet", "plum", "pocket", "polar", "pony", "poppy", "prism", "pumpkin", "puzzle", "quartz", "quill", "rabbit", "radar", "radio",
+        "raven", "reef", "ribbon", "river", "robin", "rocket", "rose", "ruby", "saddle", "salmon", "sandal", "satin", "scarf", "shadow", "shell", "silver",
+        "sketch", "sloth", "snow", "sonar", "spice", "spider", "spruce", "squid", "stamp", "stone", "storm", "sugar", "summit", "sunset", "swan", "tango",
+        "tiger", "timber", "toast", "topaz", "torch", "tulip", "tundra", "turtle", "velvet", "violet", "walnut", "walrus", "willow", "wizard", "yogurt", "zebra",
+    ]
+}
+
+@derive(std.Json)
+pub struct Joined {
+    pub commander: str,
+    pub fingerprint: str,
+    pub name: str,
+    pub role: ftll.protocol.Role,
+    pub joined: i64,
+    @std.Json(omit_empty) pub endpoint: Option<str> = .None,
+    @std.Json(omit_empty) pub relay: Option<str> = .None,
+    @std.Json(omit_empty) pub addrs: Vec<str> = [],
+    @std.Json(omit_empty) pub fleet: Option<Vec<ftll.protocol.fleet.Duty>> = .None,
+}
+
+pub fn Joined.load(dir: str) -> Option<Joined> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text("$dir/commander.json") catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        e => fail e,
+    }
+    .Some(std.json.decode<Joined>(text)?)
+}
+
+pub fn Joined.save(record: Joined, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    write_private("$dir/commander.json", std.bytes.of_str(std.json.encode(record)))?
+}
+
+pub fn Joined.account(record: Joined) -> str {
+    account(record.endpoint.clone() ?? record.fingerprint.clone(), record.role, record.name)
+}

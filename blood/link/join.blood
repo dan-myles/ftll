@@ -1,0 +1,133 @@
+namespace ftll.link
+
+@derive(Copy, Eq)
+pub enum BadLink { TooLong, NoPort, BadPort, BadHost, MissingFingerprint, BadCode, BadFingerprint, BadRelay, BadAddress, BadKey, BadEscape }
+
+@derive(Eq)
+pub struct Endpoint {
+    pub host: str,
+    pub port: u16,
+}
+
+pub fn Endpoint.parse(text: str) -> Endpoint fails { BadLink } {
+    let colon = std.text.rfind(text, ":") catch { NotFound { .. } => fail .NoPort }
+    let host = text[0..colon].clone()
+    if host.starts_with("[") {
+        if !host.ends_with("]") { fail .BadHost }
+        host = host[1..host.len()-1].clone()
+    }
+    if host.is_empty() || host.len() > 253 { fail .BadHost }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != 46 && c != 45 && c != 58 && c != 95 && c != 37 { fail .BadHost }
+    }
+    let port = std.num.parse_u64(text[colon+1..text.len()]) ?? 0
+    if port == 0 || port > 65535 { fail .BadPort }
+    Endpoint { host, port: port.to_u16() }
+}
+
+pub fn Endpoint.addr(e: Endpoint) -> str {
+    if e.host.contains(":") { "[${e.host}]:${e.port}" } else { "${e.host}:${e.port}" }
+}
+
+@derive(Eq)
+pub enum RelayHint { Off, N0, Commander(str), Public(str) }
+
+priv fn strip_slashes(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end-1) == 47 { end -= 1 }
+    text[0..end].clone()
+}
+
+pub fn RelayHint.parse(text: str) -> RelayHint fails { BadLink } {
+    if text == "" || text == "off" { return .Off }
+    if text == "n0" { return .N0 }
+    let public = text.starts_with("pub:")
+    let url = if public { text[4..text.len()].clone() } else { text.clone() }
+    if !url.starts_with("https://") && !url.starts_with("http://") { fail .BadRelay }
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => fail .BadRelay }
+    let value = strip_slashes(parsed.href())
+    if public { .Public(move value) } else { .Commander(move value) }
+}
+
+priv fn escape(text: str) -> str {
+    text.replace("%","%25").replace("&","%26").replace("#","%23").replace("=","%3D").replace("?","%3F").replace(" ","%20").replace("+","%2B")
+}
+
+@derive(Eq)
+pub struct IrohTarget {
+    pub id: str,
+    pub relay: RelayHint,
+    pub addrs: Vec<str>,
+}
+
+pub fn IrohTarget.parse(id: str, query: str) -> IrohTarget fails { BadLink } {
+    if id.len() != 64 || (try std.enc.hex_decode_vec(id)).is_err() { fail .BadKey }
+    let relay = RelayHint.Off
+    let addrs: Vec<str> = []
+    for pair in query.split("&") {
+        let at = pair.find("=") ?? pair.len()
+        let key = pair[0..at]
+        let value = ""
+        if at < pair.len() {
+            std.enc.push_percent_decode(mut value, pair[at+1..pair.len()]) catch { std.Malformed { .. } => fail .BadEscape }
+        }
+        if key == "relay" { relay = RelayHint.parse(value)? }
+        if key == "addr" && addrs.len() < 8 {
+            let addr = std.sys.SocketAddr.parse(value) catch { std.Malformed { .. } => fail .BadAddress }
+            addrs.push(addr.text())
+        }
+    }
+    IrohTarget { id: std.text.ascii_lower_str(id), relay, addrs }
+}
+
+pub fn IrohTarget.link(target: IrohTarget) -> str {
+    let params: Vec<str> = []
+    match target.relay {
+        .Off => (),
+        .N0 => params.push("relay=n0"),
+        .Commander(url) => params.push("relay=${escape(url)}"),
+        .Public(url) => params.push("relay=pub:${escape(url)}"),
+    }
+    for addr in target.addrs { params.push("addr=${escape(addr)}") }
+    let text = "ftll://${target.id}"
+    if !params.is_empty() { text.push("?"); text.push(std.text.join(params, "&")) }
+    text
+}
+
+@derive(Eq)
+pub enum Join { Ask(Endpoint), Link(Endpoint, str, Vec<u8>), IrohAsk(IrohTarget), Iroh(IrohTarget, str) }
+
+pub fn Join.link(join: Join) -> str {
+    match join {
+        .Ask(e) => "ftll://${e.addr()}",
+        .Link(e, code, digest) => "ftll://${e.addr()}/#$code.${base32(digest)}",
+        .IrohAsk(target) => target.link(),
+        .Iroh(target, code) => "${target.link()}#$code",
+    }
+}
+
+pub fn Join.parse(input: str) -> Join fails { BadLink } {
+    let text = input.trim()
+    if text.len() > 1024 { fail .TooLong }
+    let start: u64 = if text.starts_with("ftll://") { 7 } else { 0 }
+    let hash = text.find("#") ?? text.len()
+    let fragment = if hash < text.len() { text[hash+1..text.len()].clone() } else { "" }
+    let authority = text[start..hash]
+    let q = authority.find("?") ?? authority.len()
+    let id = strip_slashes(authority[0..q])
+    if id.len() == 64 && (try std.enc.hex_decode_vec(id)).is_ok() {
+        let query = if q < authority.len() { authority[q+1..authority.len()].clone() } else { "" }
+        let target = IrohTarget.parse(id, query)?
+        if fragment.is_empty() { return .IrohAsk(move target) }
+        if !is_code(fragment) { fail .BadCode }
+        return .Iroh(move target, move fragment)
+    }
+    let endpoint = Endpoint.parse(strip_slashes(authority))?
+    if fragment.is_empty() { return .Ask(move endpoint) }
+    let dot = fragment.find(".") catch { NotFound { .. } => fail .MissingFingerprint }
+    let code = fragment[0..dot]
+    if !is_code(code) { fail .BadCode }
+    let .Some(pin) = fingerprint(fragment[dot+1..fragment.len()]) else { fail .BadFingerprint }
+    .Link(move endpoint, code.clone(), move pin)
+}

@@ -1,0 +1,63 @@
+namespace ftll.link
+
+test "comparison phrases bind both identities, with six distinct dictionary slots" {
+    provide { OpenSsl } {
+        let words = comparison_words()
+        let set = Set.new<str>()
+        for word in words {
+            assert(word.len() <= 7)
+            for i in 0..word.len() { assert(std.text.is_ascii_lower(word.byte(i))) }
+            assert(set.insert(word.clone()))
+        }
+        assert(set.len() == 256)
+        let zero = Vec.filled<u8>(32, 0)
+        let a = Vec.filled<u8>(32, 7)
+        let b = Vec.filled<u8>(32, 8)
+        assert(phrase(zero, zero, false)? == "cliff glacier empire polar bacon forest")
+        for keys in [true, false] {
+            let text = phrase(a, b, keys)?
+            assert(text.split(" ").len() == 6)
+            assert(text == phrase(a, b, keys)?)
+            assert(text != phrase(a, zero, keys)?)
+            assert(text != phrase(zero, b, keys)?)
+        }
+    }
+}
+
+test "canonical codes and pins survive IPv4 and IPv6 links" {
+    provide { std.sys.Host, OpenSsl } {
+        let code = new_code()?
+        assert(is_code(code))
+        assert(is_token(new_token()?))
+        assert(!is_code(std.text.ascii_upper_str(code)))
+        assert(!is_code("aaaaaaaaaaaaaaaaaaaaaaaaab"))
+        let pin = sha256(std.bytes.of_str("cert"))?
+        for addr in ["192.168.1.4:7420", "[fd7a:115c::1]:9"] {
+            let link = Join.Link(Endpoint.parse(addr)?, code.clone(), pin.clone())
+            assert(link.link().starts_with("ftll://$addr/#"))
+            assert(Join.parse(link.link())? == link)
+            assert(Join.parse("$addr/")? == .Ask(Endpoint.parse(addr)?))
+        }
+        assert((try Join.parse("ftll://host/#x.y")) is .Err(.NoPort))
+        assert((try Join.parse("ftll://host:0/")) is .Err(.BadPort))
+        assert((try Join.parse("ftll://ho st:1/")) is .Err(.BadHost))
+        assert((try Join.parse("ftll://h:1/#$code")) is .Err(.MissingFingerprint))
+        assert((try Join.parse("ftll://h:1/#short.x")) is .Err(.BadCode))
+        assert((try Join.parse("ftll://h:1/#$code.zz")) is .Err(.BadFingerprint))
+    }
+}
+
+test "iroh links preserve relay trust, address hints and code-free approvals" {
+    provide { std.sys.Host } {
+        let code = new_code()?
+        let id = "5866666666666666666666666666666666666666666666666666666666666666"
+        for relay in ["off", "https://192.168.1.4:7421", "n0", "pub:https://relay.example.com"] {
+            let target = IrohTarget.parse(id, "relay=$relay&addr=127.0.0.1:9&addr=[::1]:10")?
+            let link = Join.Iroh(target.clone(), code.clone())
+            assert(Join.parse(link.link())? == link)
+            assert(Join.parse(target.link())? == .IrohAsk(target))
+        }
+        assert((try Join.parse("ftll://$id#nope")) is .Err(.BadCode))
+        assert((try Join.parse("ftll://$id?relay=gopher://x")) is .Err(.BadRelay))
+    }
+}
