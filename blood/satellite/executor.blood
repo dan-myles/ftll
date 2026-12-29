@@ -117,6 +117,32 @@ priv fn executor_reply(mut socket: http.Socket, rpc: ConstructRpc, slot: u64, re
     if executor_write(mut socket,std.bytes.of_str(head)) { let _ = executor_write(mut socket,std.bytes.of_str(reply.body)) }
 }
 
+priv fn executor_chunks(mut socket: http.Socket, mut rx: std.bytes.Bytes, head: http.RequestHead, end: u64, token: str, deadline: u64)
+    -> Result<ftll.protocol.executor.McpRequest,u16> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, ftll.link.OpenSsl } {
+    let empty = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 0 } }
+    let request = match executor_request(rx.view_of(),empty,token) {
+        .Err(status) => return .Err(status)
+        .Ok(value) => value.clone()
+    }
+    let decoder = http.ChunkedDecoder.new()
+    let body = std.bytes.Bytes.new()
+    defer body.zeroize()
+    let start = end
+    loop {
+        let _ = decoder.feed_bounded(rx.view_of()[start..rx.len()],mut body,ftll.protocol.executor.MAX_REQUEST) catch {
+            http.BodyTooLarge { .. } => return .Err(413)
+            _ => return .Err(400)
+        }
+        if decoder.is_done() { break }
+        rx.zeroize()
+        rx.clear()
+        start = 0
+        if (socket.read(mut rx,16384,deadline) ?? 0) == 0 { return .Err(400) }
+    }
+    request.body = body.to_str() catch { _ => return .Err(400) }
+    .Ok(move request)
+}
+
 pub fn executor_connection(move fd: std.os.Fd, endpoint: ftll.mcp.Endpoint, rpc: ConstructRpc, data: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, ftll.link.OpenSsl, ftll.store.Sqlite } {
     let .Ok(socket) = try http.Socket.from_fd(move fd) else { return }
@@ -129,6 +155,12 @@ pub fn executor_connection(move fd: std.os.Fd, endpoint: ftll.mcp.Endpoint, rpc:
         if (socket.read(mut rx,16384,deadline) ?? 0) == 0 { return }
         let result: Result<ftll.protocol.executor.McpRequest,u16> = match http.next_request(rx.view_of(),mut scan,ftll.protocol.executor.MAX_REQUEST) {
             .More => continue
+            .Refused { status: 501, .. } => {
+                let fresh: u64 = 0
+                let .Whole { head, end } = http.next_head(rx.view_of(),mut fresh) else { return }
+                if head.chunked { executor_chunks(mut socket,mut rx,head,end,endpoint.token,deadline) }
+                else { .Err(501) }
+            }
             .Refused { status, .. } => .Err(status)
             .Whole { req } => executor_request(rx.view_of(),req,endpoint.token)
         }

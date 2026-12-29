@@ -76,13 +76,14 @@ pub fn transfer_brief(thread: ftll.protocol.Thread, items: Vec<ftll.protocol.Tur
 
 pub enum MoveInput {
     Replay(ftll.protocol.TransferReply)
-    Export(MoveManifest,ftll.protocol.Project,Option<str>)
+    Export(MoveManifest,ftll.protocol.Project,Option<str>,Vec<ftll.protocol.Project>)
     Import(Vec<ftll.protocol.Project>)
 }
 
 pub struct Landing {
     pub manifest: MoveManifest
     pub project: ftll.protocol.Project
+    pub members: Vec<ftll.protocol.Project> = []
     pub session: ftll.backend.ImportedSession
     pub backend: str
 }
@@ -109,7 +110,27 @@ pub fn exported_manifest(db: ftll.store.Db, id: ftll.protocol.ThreadId, transfer
         incoming.attachments.push(MovedFile { item: ftll.protocol.TurnItemId { value: row[0].text()? }, position: row[1].integer()?.to_u32(),
             name: row[2].text()?, mime: row[3].text()?, data: std.enc.base64_str(data,.Standard) })
     }
-    .Export(move incoming,move project,move session)
+    let members: Vec<ftll.protocol.Project> = []
+    if snap.thread.workspace is .Some(ws) && !ws.repositories.is_empty() {
+        ftll.protocol.check_layout(project.id,ws.repositories) catch { _ => fail move_conflict("Invalid repository layout") }
+        for member in ws.repositories { members.push(project_record(db,member.project)?) }
+        let group = MovedGroup { history: [], parts: [] }
+        let latest = db.last_run(id.value)?
+        let ready = latest.is_none()
+        for row in db.query("SELECT run,tree FROM git_checkpoints WHERE thread=?1 ORDER BY seq LIMIT 2049",[.Text(id.value.clone())])? {
+            if group.history.len() == 2048 { fail move_conflict("Too many checkpoints to move together") }
+            let run: Option<ftll.protocol.RunId> = .None
+            if !(row[0] is .Null) {
+                let key = row[0].text()?
+                if latest == .Some(key.clone()) { ready = true }
+                run = .Some(ftll.protocol.RunId { value: key })
+            }
+            group.history.push(ftll.protocol.Pair { first: run, second: row[1].text()? })
+        }
+        if !ready { fail move_conflict("Wait for the last turn's checkpoint before moving this thread") }
+        incoming.group = .Some(move group)
+    }
+    .Export(move incoming,move project,move session,move members)
 }
 
 pub fn prior_landing(db: ftll.store.Db, transfer: str) -> Option<ftll.protocol.TransferReply>

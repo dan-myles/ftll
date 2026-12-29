@@ -22,7 +22,7 @@ priv fn checked_oid(id: str) fails { ftll.protocol.RpcError } {
     }
 }
 
-priv fn export_tree(dir: str, transfer: str, worktree: bool, file: str) -> Option<MovedGit>
+priv fn export_tree(dir: str, transfer: str, worktree: bool, file: str, history: bool) -> Option<MovedGit>
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
     check_move_id(transfer)?
     let tip: Option<str> = try ftll.worktree.revision(dir,"HEAD^{commit}")
@@ -43,6 +43,7 @@ priv fn export_tree(dir: str, transfer: str, worktree: bool, file: str) -> Optio
         refs.push("$hidden/edits")
         edits = .Some(move oid)
     }
+    if history { refs.push("--glob=$hidden/history/*") }
     let prerequisite: Option<str> = .None
     if (try move_git(dir,["merge-base",head.clone(),"refs/remotes/origin/HEAD"])) is .Ok(base) && (head != base || edits.is_some()) {
         refs.push("^$base")
@@ -54,41 +55,54 @@ priv fn export_tree(dir: str, transfer: str, worktree: bool, file: str) -> Optio
 
 priv fn import_tree(root: str, project: ftll.protocol.Project, manifest: MoveManifest, part: MovedGit, file: str)
     -> ftll.protocol.Workspace needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
-    check_move_id(manifest.transfer)?
+    let dir = project.path
+    fetch_move(dir,manifest.transfer,part,file)?
+    std.sys.Fs.make_dir_all(root) catch { _ => fail move_conflict("Cannot create the worktree folder") }
+    let request = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: manifest.thread.title.clone(), branch_prefix: "ftll/",
+        base: .Some(part.head.clone()), request: ftll.protocol.RequestId { value: "transfer-${manifest.transfer}" } }
+    let workspace = ftll.worktree.create_worktree(dir,root,request) catch { _ => fail move_conflict("Cannot prepare the destination worktree") }
+    restore_edits(workspace.path,part)?
+    move workspace
+}
+
+priv fn fetch_move(dir: str, transfer: str, part: MovedGit, file: str)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    check_move_id(transfer)?
     checked_oid(part.head)?
     if part.edits is .Some(oid) { checked_oid(oid)? }
-    let dir = project.path
-    let hidden = "refs/ftll/transfer/${manifest.transfer}"
-    let _ = move_git(dir,["bundle","verify","--quiet",file.clone()])?
-    let list = move_git(dir,["bundle","list-heads",file.clone()])?
-    let fetch: Vec<str> = ["fetch","--quiet","--no-tags","--",file.clone()]
-    for name in ["head","edits"] {
-        let reference = "$hidden/$name"
-        for line in list.split("\n") {
-            if line.ends_with(" $reference") { fetch.push("+$reference:$reference") }
+    if part.prerequisite is .Some(base) {
+        checked_oid(base)?
+        let known: Option<str> = try ftll.worktree.revision(dir,"$base^{commit}")
+        if known.is_none() {
+            let _ = move_git(dir,["fetch","--quiet","--no-tags","origin"])?
         }
     }
-    if fetch.len() > 5 { let _ = move_git(dir,fetch)? }
+    let hidden = "refs/ftll/transfer/${transfer}"
+    let _ = move_git(dir,["bundle","verify","--quiet",file.clone()])?
+    let _ = move_git(dir,["fetch","--quiet","--no-tags","--",file.clone(),"+$hidden/*:$hidden/*"])?
+    if move_git(dir,["rev-parse","${part.head}^{commit}"])? != part.head { fail move_conflict("A repository commit did not arrive") }
     let _ = move_git(dir,["update-ref","$hidden/head",part.head.clone()])?
     if part.edits is .Some(edits) {
         if move_git(dir,["rev-parse","$hidden/edits"])? != edits || move_git(dir,["rev-parse","$edits^"])? != part.head {
             fail move_conflict("The edits did not arrive with their original commit")
         }
     }
-    std.sys.Fs.make_dir_all(root) catch { _ => fail move_conflict("Cannot create the worktree folder") }
-    let request = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: manifest.thread.title.clone(), branch_prefix: "ftll/",
-        base: .Some(part.head.clone()), request: ftll.protocol.RequestId { value: "transfer-${manifest.transfer}" } }
-    let workspace = ftll.worktree.create_worktree(dir,root,request) catch { _ => fail move_conflict("Cannot prepare the destination worktree") }
-    if move_git(workspace.path,["rev-parse","HEAD"])? != part.head { fail move_conflict("The destination worktree changed during the move") }
+}
+
+priv fn restore_edits(path: str, part: MovedGit)
+    needs { std.sys.Process, std.sys.Random, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    if move_git(path,["rev-parse","HEAD"])? != part.head { fail move_conflict("The destination worktree changed during the move") }
     if part.edits is .Some(edits) {
-        let current = ftll.worktree.capture(workspace.path) catch { _ => fail move_conflict("Cannot capture the destination worktree") }
-        let expected = move_git(dir,["rev-parse","$edits^{tree}"])?
+        let current = ftll.worktree.capture(path) catch { _ => fail move_conflict("Cannot capture the destination worktree") }
+        let expected = move_git(path,["rev-parse","$edits^{tree}"])?
         if current != expected {
-            if current != move_git(dir,["rev-parse","${part.head}^{tree}"])? { fail move_conflict("The destination worktree has local changes") }
-            let _ = move_git(workspace.path,["restore","--source=$edits","--worktree","--","."])?
-            let restored = ftll.worktree.capture(workspace.path) catch { _ => fail move_conflict("Cannot check the restored worktree") }
+            if current != move_git(path,["rev-parse","${part.head}^{tree}"])? { fail move_conflict("The destination worktree has local changes") }
+            let _ = move_git(path,["restore","--source=$edits","--worktree","--","."])?
+            let restored = ftll.worktree.capture(path) catch { _ => fail move_conflict("Cannot check the restored worktree") }
             if restored != expected { fail move_conflict("The worktree does not match its saved edits") }
         }
+    } else {
+        let current = ftll.worktree.capture(path) catch { _ => fail move_conflict("Cannot check the destination worktree") }
+        if current != move_git(path,["rev-parse","HEAD^{tree}"])? { fail move_conflict("The destination worktree has local changes") }
     }
-    move workspace
 }

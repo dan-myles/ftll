@@ -50,7 +50,7 @@ test "landing fails atomically, retries once and cannot outrun abandon" {
         let _ = append_event(src,.ItemUpserted(move item),1)?
         src.batch("INSERT INTO message_refs VALUES ('i1','m1'); INSERT INTO attachment_blobs(owner,position,name,mime,data) VALUES('item:i1',0,'a','text/plain',X'61')")?
         let _ = commit_move(src,move_call("freeze",.Freeze { thread: thread.clone(), transfer: "m", to: ftll.protocol.MachineId { value: "there" } }),2)?
-        let .Export(snapshot,project,_) = exported_manifest(src,thread,"m")? else { fail ftll.store.Error.Invalid }
+        let .Export(snapshot,project,_,_) = exported_manifest(src,thread,"m")? else { fail ftll.store.Error.Invalid }
         let manifest = std.json.decode<MoveManifest>(std.json.encode(snapshot))?
         verify_manifest(manifest,"m",.None)?
         let _ = append_event(dst,.ProjectAdded(project.clone()),1)?
@@ -91,7 +91,7 @@ test "a retried bundle restores tracked and untracked edits without touching the
         let _ = move_git(root,["clone","--quiet",source.clone(),target.clone()])?
         std.sys.write_text("$source/a","changed")?
         std.sys.write_text("$source/b","new")?
-        let .Some(part) = export_tree(source,"travel",true,bundle)? else { fail ftll.store.Error.Invalid }
+        let .Some(part) = export_tree(source,"travel",true,bundle,false)? else { fail ftll.store.Error.Invalid }
         let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p" }, name: "example", path: target.clone(), created_at: 1 }
         let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: project.id.clone(), title: "Work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
         let manifest = MoveManifest { version: 1, transfer: "travel", thread, runs: [], items: [], backend: "opencode", usage: .None, session_from: .None }
@@ -102,5 +102,50 @@ test "a retried bundle restores tracked and untracked edits without touching the
         assert move_git(target,["status","--porcelain"])?.is_empty()
         std.sys.write_text("${first.path}/b","later edit")?
         assert (try import_tree("$root/work",project,manifest,part,bundle)).is_err()
+    }
+}
+
+test "group replay preserves checkpoint trees and refuses edits made after landing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let base = std.sys.Fs.resolve(tmp.path())?
+        let blobs = ftll.blobs.Blobs { dir: "$base/blobs" }
+        let members: Vec<ftll.protocol.Repository> = [
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p" }, folder: "apps/p" },
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "q" }, folder: "q" }
+        ]
+        let sources: Vec<str> = []
+        let targets: Vec<str> = []
+        for member in members {
+            let source = "$base/${member.project.value}"
+            let target = "$source-copy"
+            let _ = move_git(base,["init","--quiet",source.clone()])?
+            std.sys.write_text("$source/a","base")?
+            let _ = move_git(source,["add","a"])?
+            let _ = move_git(source,["commit","-m","base"])?
+            let _ = move_git(base,["clone","--quiet",source.clone(),target.clone()])?
+            sources.push(move source)
+            targets.push(move target)
+        }
+        let ws = ftll.worktree.prepare_group(base,ftll.worktree.GroupRequest { request: ftll.protocol.RequestId { value: "original" },
+            members: members.clone(), projects: sources.clone(), branch_prefix: "test/" })?
+        std.sys.write_text("${ws.path}/q/a","checkpoint only")?
+        let history = ftll.worktree.capture_group(ws.path,members)?
+        std.sys.write_text("${ws.path}/q/a","base")?
+        std.sys.write_text("${ws.path}/apps/p/new","untracked")?
+        let group = MovedGroup { parts: [], history: [ftll.protocol.Pair { first: .None, second: history.clone() }] }
+        let file = blobs.staged_file("group")?
+        pack_group(blobs,file,ws,sources,"travel",mut group)?
+        let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: members[0].project.clone(), workspace: .Some(ws.clone()),
+            title: "Work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
+        let manifest = MoveManifest { version: 1, transfer: "travel", thread, runs: [], items: [], backend: "opencode", usage: .None, session_from: .None, group: .Some(group.clone()) }
+        let first = unpack_group(blobs,file,base,targets,manifest,group)?
+        assert ftll.worktree.capture_group(first.path,members)? == ftll.worktree.capture_group(ws.path,members)?
+        assert move_git(targets[1],["rev-parse","refs/ftll/transfer/travel/history/0"])? == ftll.worktree.decode_trees(members,history)?[1]
+        assert unpack_group(blobs,file,base,targets,manifest,group)?.path == first.path
+        std.sys.write_text("${first.path}/q/a","later edit")?
+        let changed: Option<ftll.protocol.Workspace> = try unpack_group(blobs,file,base,targets,manifest,group)
+        assert changed.is_none()
     }
 }

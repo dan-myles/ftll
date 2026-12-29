@@ -1,7 +1,8 @@
 namespace ftll.satellite
 
-priv fn move_export(blobs: ftll.blobs.Blobs, move manifest: MoveManifest, project: ftll.protocol.Project, session: Option<str>)
+priv fn move_export(state: Equipment, members: Vec<ftll.protocol.Project>, move manifest: MoveManifest, project: ftll.protocol.Project, session: Option<str>)
     -> MachineResult needs { ftll.backend.Backend, std.sys.Process, std.sys.Random, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let blobs = state.loadout.blobs
     manifest.backend = ftll.backend.Backend.id()
     if session is .Some(value) && ftll.backend.Backend.capabilities().session_transfer {
         if (try ftll.backend.Backend.export_session(ftll.backend.SessionId { value: value.clone() })) is .Ok(bytes) {
@@ -11,16 +12,26 @@ priv fn move_export(blobs: ftll.blobs.Blobs, move manifest: MoveManifest, projec
     let dir = project.path.clone()
     let worktree = false
     if manifest.thread.workspace is .Some(work) {
-        if !work.repositories.is_empty() { fail unsupported_feature("This thread needs a grouped move") }
         dir = work.path.clone()
         worktree = work.worktree
     }
     let file = blobs.staged_file("bundle") catch { _ => fail move_conflict("Cannot stage the Git bundle") }
     defer { std.sys.Fs.remove(file) ?? () }
-    manifest.git = export_tree(dir,manifest.transfer,worktree,file)?
+    if manifest.group is .Some(saved) && manifest.thread.workspace is .Some(ws) {
+        let paths: Vec<str> = []
+        for member in members { paths.push(resolve_project(member.path)?) }
+        let guard = writer_lock(state.data,resolve_project(ws.path)?) catch { _ => fail move_conflict("Cannot lock the repository group") }
+        defer std.os.close_quiet(move guard)
+        let group = saved.clone()
+        pack_group(blobs,file,ws,paths,manifest.transfer,mut group) catch {
+            ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+            _ => fail move_conflict("Cannot pack repository bundles")
+        }
+        manifest.group = .Some(move group)
+    } else { manifest.git = export_tree(dir,manifest.transfer,worktree,file,false)? }
     let bundle: Option<ftll.protocol.BlobId> = .None
     let bundle_size: u64 = 0
-    if manifest.git.is_some() {
+    if manifest.git.is_some() || manifest.group.is_some() {
         let (id,size) = blobs.store_file(file) catch { _ => fail move_conflict("Cannot save the Git bundle") }
         bundle = .Some(move id)
         bundle_size = size
@@ -55,20 +66,54 @@ priv fn move_import(state: Equipment, call: MachineCall, projects: Vec<ftll.prot
         if project.id == manifest.thread.project { break .Some(project.clone()) }
     } else { .None }
     let .Some(project) = target else { fail ftll.protocol.RpcError { code: .NotFound, message: "Add a checkout of the project here before moving the thread" } }
-    if manifest.group.is_some() || (manifest.thread.workspace is .Some(work) && !work.repositories.is_empty()) {
-        fail unsupported_feature("This thread needs a grouped move")
+    let members: Vec<ftll.protocol.Project> = []
+    let paths: Vec<str> = []
+    if manifest.thread.workspace is .Some(work) && !work.repositories.is_empty() {
+        ftll.protocol.check_layout(project.id,work.repositories) catch { _ => fail move_conflict("Invalid repository layout") }
+        for member in work.repositories {
+            let found: Option<ftll.protocol.Project> = for candidate in projects {
+                if candidate.id == member.project { break .Some(candidate.clone()) }
+            } else { .None }
+            let .Some(record) = found else { fail move_conflict("Add a checkout of every member repository here first") }
+            paths.push(resolve_project(record.path)?)
+            members.push(move record)
+        }
     }
+    if manifest.group.is_some() != !members.is_empty() || (manifest.group.is_some() && manifest.git.is_some()) { fail move_conflict("Invalid repository set") }
     let enabled = match project.trust {
         .Trusted => true
         .WithoutProjectConfig => false
         .Undecided => (session_config(project) catch { _ => fail move_conflict("Review project config on this machine first") }) && manifest.thread.project_config
     }
-    let workspace: Option<ftll.protocol.Workspace> = if manifest.git is .Some(part) {
+    for member in members {
+        if member.trust != .Trusted { enabled = false }
+    }
+    let workspace: Option<ftll.protocol.Workspace> = if manifest.git.is_some() || manifest.group.is_some() {
         let .Some(blob) = bundle else { fail move_conflict("Missing Git bundle") }
         let path = blobs.path(blob)
         let digest = ftll.link.file_digest(path) catch { _ => fail move_conflict("Missing Git bundle") }
         if digest != blob.as_str() { fail move_conflict("The Git bundle is damaged") }
-        .Some(import_tree(state.worktrees,project,manifest,part,path)?)
+        if manifest.group is .Some(group) {
+            let stripes: Map<str,str> = Map.new()
+            for dir in paths {
+                let hash = ftll.files.hash_hex(std.bytes.of_str(dir))
+                stripes.insert(hash[0..2].clone(),dir.clone())
+            }
+            let keys = stripes.keys()
+            keys.sort()
+            let locks = Vec.new_linear<std.os.Fd>()
+            defer Vec.drain_with(move locks) { move fd => std.os.close_quiet(move fd) }
+            for key in keys {
+                if stripes.lookup(key) is .Some(dir) {
+                    locks.push_linear(writer_lock(state.data,dir) catch { _ => fail move_conflict("Cannot lock the repository group") })
+                }
+            }
+            .Some(unpack_group(blobs,path,state.worktrees,paths,manifest,group) catch {
+                ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+                _ => fail move_conflict("Cannot unpack repository bundles")
+            })
+        } else if manifest.git is .Some(part) { .Some(import_tree(state.worktrees,project,manifest,part,path)?) }
+        else { fail move_conflict("Missing repository metadata") }
     } else { .None }
     let backend = ftll.backend.Backend.id()
     let export: Option<Vec<u8>> = if manifest.backend == backend && manifest.session is .Some(raw) {
@@ -87,7 +132,7 @@ priv fn move_import(state: Equipment, call: MachineCall, projects: Vec<ftll.prot
     manifest.thread.sidebar.can = ftll.protocol.Abilities { generate_title: caps.generate_title, fork: caps.fork }
     if manifest.thread.status.is_running() { manifest.thread.status = .Idle }
     let reply = ftll.protocol.TransferReply.Imported { carried: session.carried, note: session.note.clone() }
-    MachineResult { reply: .Transfer(move reply), landing: .Some(Landing { manifest, project, session, backend }) }
+    MachineResult { reply: .Transfer(move reply), landing: .Some(Landing { manifest, project, members, session, backend }) }
 }
 
 priv fn prepare_move(state: Equipment, call: MachineCall) -> MachineResult
@@ -96,7 +141,7 @@ priv fn prepare_move(state: Equipment, call: MachineCall) -> MachineResult
     let .Some(input) = call.move_input else { fail unsupported_feature("The move has no prepared snapshot") }
     match input {
         .Replay(reply) => MachineResult { reply: .Transfer(reply.clone()) }
-        .Export(manifest,project,session) => move_export(state.loadout.blobs,manifest.clone(),project,session)?
+        .Export(manifest,project,session,members) => move_export(state,members,manifest.clone(),project,session)?
         .Import(projects) => move_import(state,call,projects)?
     }
 }

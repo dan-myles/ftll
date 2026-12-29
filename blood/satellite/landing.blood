@@ -7,6 +7,10 @@ priv fn landed(db: ftll.store.Db, landing: Landing, now: i64) -> ftll.protocol.R
     let thread = manifest.thread
     let current = project_record(db,thread.project)?
     if current.path != landing.project.path || current.trust != landing.project.trust { fail move_conflict("The checkout changed during the move") }
+    for member in landing.members {
+        let found = project_record(db,member.id)?
+        if found.path != member.path || found.trust != member.trust { fail move_conflict("A member checkout changed during the move") }
+    }
     if db.thread(thread.id.value)?.is_some() { fail move_conflict("The destination already has this thread") }
     for run in manifest.runs {
         if db.optional("SELECT id FROM runs WHERE id=?1",[.Text(run.id.value.clone())])?.is_some() { fail move_conflict("Run id already in use") }

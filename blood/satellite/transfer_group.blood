@@ -1,0 +1,101 @@
+namespace ftll.satellite
+
+priv fn copy_bundle(input: std.os.Fd, output: std.os.Fd, start: u64, size: u64)
+    needs { std.sys.Fs } fails { std.sys.IoError, ftll.protocol.RpcError } {
+    let data = std.bytes.Bytes.with_capacity(262144)
+    let at: u64 = 0
+    while at < size {
+        data.clear()
+        let n = std.sys.Fs.read_at(input,start+at,std.num.min(size-at,262144),mut data)?
+        if n == 0 { fail move_conflict("Incomplete Git bundle") }
+        std.sys.Fs.write_all(output,data)?
+        at += n
+    }
+}
+
+priv fn pin_history(ws: ftll.protocol.Workspace, group: MovedGroup, transfer: str)
+    needs { std.sys.Process, std.sys.Env } fails { ftll.protocol.RpcError } {
+    for i in 0..group.history.len() {
+        let trees = ftll.worktree.decode_trees(ws.repositories,group.history[i].second) catch { _ => fail move_conflict("Invalid checkpoint layout") }
+        for j in 0..trees.len() {
+            let dir = "${ws.path}/${ws.repositories[j].folder}"
+            let tree = trees[j]
+            if move_git(dir,["rev-parse","$tree^{tree}"])? != tree { fail move_conflict("Missing checkpoint tree") }
+            let _ = move_git(dir,["update-ref","refs/ftll/transfer/$transfer/history/$i",tree.clone()])?
+        }
+    }
+}
+
+priv fn no_ignored(dir: str) needs { std.sys.Process, std.sys.Env } fails { ftll.protocol.RpcError } {
+    if !move_git(dir,["ls-files","--others","--ignored","--exclude-standard","--directory"])?.is_empty() {
+        fail move_conflict("Move ignored files out of the worktrees before transferring this thread")
+    }
+}
+
+priv fn pack_group(blobs: ftll.blobs.Blobs, file: str, ws: ftll.protocol.Workspace, paths: Vec<str>, transfer: str, mut group: MovedGroup)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { std.sys.IoError, ftll.protocol.RpcError } {
+    let _ = ftll.worktree.parkable(ws,paths,.Force) catch { _ => fail move_conflict("The repository group has changed") }
+    pin_history(ws,group,transfer)?
+    let output = std.sys.Fs.open(file,.ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move output)
+    let left = ftll.protocol.MAX_BLOB
+    for member in ws.repositories {
+        let dir = "${ws.path}/${member.folder}"
+        no_ignored(dir)?
+        let tmp = blobs.staged_file("part") catch { _ => fail move_conflict("Cannot stage repository bundle") }
+        defer { std.sys.Fs.remove(tmp) ?? () }
+        let .Some(part) = export_tree(dir,transfer,true,tmp,!group.history.is_empty())? else { fail move_conflict("Every repository needs a commit") }
+        let input = std.sys.Fs.open(tmp,.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move input)
+        let size = std.sys.Fs.stat_fd(input)?.len
+        if size == 0 || size > left { fail move_conflict("The repositories exceed the move size limit") }
+        copy_bundle(input,output,0,size)?
+        left -= size
+        group.parts.push(ftll.protocol.Pair { first: part, second: size })
+    }
+    std.sys.Fs.sync(output,.Stable)?
+}
+
+priv fn unpack_group(blobs: ftll.blobs.Blobs, file: str, home: str, paths: Vec<str>, manifest: MoveManifest, group: MovedGroup)
+    -> ftll.protocol.Workspace needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { std.sys.IoError, ftll.protocol.RpcError } {
+    let invalid = move_conflict("Incomplete repository set")
+    let .Some(ws) = manifest.thread.workspace else { fail invalid.clone() }
+    if paths.len() < 2 || paths.len() != group.parts.len() || group.history.len() > 2048 { fail invalid.clone() }
+    let input = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let left = std.sys.Fs.stat_fd(input)?.len
+    if left > ftll.protocol.MAX_BLOB { fail invalid.clone() }
+    let heads: Vec<str> = []
+    for pair in group.parts {
+        if pair.second == 0 || pair.second > left || !pair.first.worktree { fail invalid.clone() }
+        checked_oid(pair.first.head)?
+        if pair.first.edits is .Some(oid) { checked_oid(oid)? }
+        heads.push(pair.first.head.clone())
+        left -= pair.second
+    }
+    if left != 0 { fail invalid.clone() }
+    let offset: u64 = 0
+    for i in 0..paths.len() {
+        let pair = group.parts[i]
+        let tmp = blobs.staged_file("part") catch { _ => fail move_conflict("Cannot stage repository bundle") }
+        defer { std.sys.Fs.remove(tmp) ?? () }
+        let output = std.sys.Fs.open(tmp,.ReadWriteCreateNew)?
+        defer std.sys.Fs.close_quiet(move output)
+        copy_bundle(input,output,offset,pair.second)?
+        fetch_move(paths[i],manifest.transfer,pair.first,tmp)?
+        offset += pair.second
+    }
+    std.sys.Fs.make_dir_all(home)?
+    let request = ftll.worktree.GroupRequest { request: ftll.protocol.RequestId { value: "move/${manifest.transfer}/${manifest.thread.id.value}" },
+        branch_prefix: "ftll/", members: ws.repositories.clone(), projects: paths.clone(), imported: .Some(move heads) }
+    let arrived = ftll.worktree.prepare_group(resolve_project(home)?,request) catch { _ => fail move_conflict("Cannot prepare the repository group") }
+    for i in 0..paths.len() {
+        let dir = "${arrived.path}/${arrived.repositories[i].folder}"
+        no_ignored(dir)?
+        restore_edits(dir,group.parts[i].first)?
+    }
+    pin_history(arrived,group,manifest.transfer)?
+    move arrived
+}
