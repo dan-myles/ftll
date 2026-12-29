@@ -1,0 +1,93 @@
+namespace ftll.tools
+
+priv fn git_read(db: ftll.store.Db,dir: str,call: Call,action: str) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite,std.sys.Random,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let t = lookup(db,dir,field(call.args,"thread"))?
+    reach(db,call.agent,t,false)?
+    let id = std.json.encode(t.id)
+    if action=="pr" {
+        if t.pr.is_some() { return rendered("{\"thread\":$id,\"pr\":${std.json.encode(t.pr)}}")? }
+        return rendered("{\"thread\":$id,\"pr\":null,\"note\":\"No pull request is linked. `link_pr` links one; `act` with create_pr opens one.\"}")?
+    }
+    let machine = machine_of(t)?
+    for item in Router.collect(machine,call.request,.SubscribeLive { thread: t.id.clone() },1)? {
+        if item is .Plain(.Git { value }) {
+            return rendered("{\"thread\":$id,\"machine\":${std.json.encode(machine)},\"git\":${std.json.encode(value)}}")?
+        }
+    }
+    fail invalid("$machine sent no git status for ${t.id.value} in time. Try again.")
+}
+
+@derive(std.Json)
+priv struct SearchArgs {
+    scope: ftll.protocol.FilesScope
+    pattern: str
+    regex: bool = false
+    case_sensitive: bool = false
+    limit: Option<u32> = .None
+}
+
+@derive(std.Json)
+priv struct Line { line: u32, text: str }
+
+@derive(std.Json)
+priv struct FileMatches { path: str, lines: Vec<Line> = [] }
+
+@derive(std.Json)
+priv struct Searched { files: Vec<FileMatches> = [], lines: u64 = 0, complete: bool = false }
+
+priv fn grep(db: ftll.store.Db,dir: str,call: Call) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite,std.sys.Random,ftll.link.OpenSsl,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let args = std.json.decode<SearchArgs>(call.args.encode()) catch { _ => fail invalid("Call grep with scope and pattern.") }
+    if args.pattern.trim().is_empty() || args.pattern.len()>1024 { fail invalid("`pattern` is 1 to 1024 bytes.") }
+    let limit = std.num.clamp(args.limit ?? 200,1,500).to_u64()
+    let probe = ftll.protocol.Command.Files(.Editors { scope: args.scope.clone() })
+    let _ = allow(db,dir,call,probe)?
+    let .Some(machine) = ftll.construct.destination(db,dir,mut probe)? else { fail invalid("No machine holds this checkout.") }
+    let query = ftll.protocol.GrepQuery { pattern: args.pattern.clone(),regex: .Some(args.regex),case_sensitive: .Some(args.case_sensitive) }
+    let result = Searched {}
+    for item in Router.collect(machine,call.request,.SubscribeGrep { scope: args.scope.clone(),query },limit)? {
+        let .Plain(.Grep { value }) = item else { continue }
+        for file in value.files {
+            if result.lines>=limit { break }
+            let matches = FileMatches { path: file.path.clone() }
+            for line in file.matches {
+                if result.lines>=limit { break }
+                matches.lines.push(Line { line: line.line,text: line.text.clone() })
+                result.lines+=1
+            }
+            result.files.push(move matches)
+        }
+        if value.done is .Some(done) { result.complete = done.stopped.is_none() && done.partial!=.Some(true) && result.lines<limit }
+    }
+    ftll.protocol.ToolResult.json(result)
+}
+
+@derive(std.Json)
+priv struct AccountState { account: str,label: str,in_use: bool,problem: Option<str> }
+
+@derive(std.Json)
+priv struct ProviderState { provider: str,name: str,ready: bool,disabled: bool,accounts: Vec<AccountState> = [] }
+
+@derive(std.Json)
+priv struct AccountList { machine: ftll.protocol.MachineId,harness: str,default_model: Option<str>,providers: Vec<ProviderState> = [] }
+
+priv fn accounts(db: ftll.store.Db,dir: str,call: Call) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite,std.sys.Random,ftll.link.OpenSsl,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let name = field(call.args,"machine")
+    let machine: Option<ftll.protocol.MachineId> = if name.is_empty() { .None } else { .Some(ftll.protocol.MachineId { value: name.clone() }) }
+    let command = ftll.protocol.Command.Provider(.List { machine: machine.clone() })
+    let _ = allow(db,dir,call,command)?
+    let target = if machine.is_some() { name.clone() } else { ftll.construct.home_machine(ftll.construct.machines(db)?,.None)? }
+    let json = Router.satellite(target,"${call.request}/accounts",.Command(command))?
+    let .Ok(.Catalog { catalog }) = try std.json.decode<ftll.protocol.provider.Reply>(json) else { fail invalid("Invalid provider catalog.") }
+    let result = AccountList { machine: catalog.machine.clone(),harness: catalog.harness.clone(),default_model: catalog.default_model.clone() }
+    for p in catalog.providers {
+        let provider = ProviderState { provider: p.id.clone(),name: p.name.clone(),ready: p.ready,disabled: p.disabled ?? false }
+        for a in p.accounts {
+            provider.accounts.push(AccountState { account: a.id.clone(),label: a.label.clone(),in_use: a.active ?? false,problem: a.problem.clone() })
+        }
+        result.providers.push(move provider)
+    }
+    ftll.protocol.ToolResult.json(result)
+}

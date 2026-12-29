@@ -56,6 +56,16 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         if changes { return keep(db, call, result)? }
         return result
     }
+    if call.tool=="account" && action=="list" { return accounts(db,dir,call)? }
+    if call.agent is .Outside { .. } && action=="list" {
+        if call.tool=="automation" { return rendered(std.json.encode(ftll.scheduler.snapshot(db,dir,.None)?))? }
+        if call.tool=="swarm" {
+            let hubs = ftll.construct.hub_snapshot(db,dir,call.now)?
+            return rendered(std.json.encode(ftll.swarm.fleet(db,dir,hubs,call.now)?))?
+        }
+    }
+    if call.tool=="files" && action=="grep" { return grep(db,dir,call)? }
+    if call.tool=="git" && (action=="status" || action=="pr") { return git_read(db,dir,call,action)? }
     if call.tool == "inbox" { return inbox(db, call, action)? }
     if call.tool == "terminal" { return terminal(db,dir,call,action)? }
     if call.tool == "thread" { return thread_action(db, dir, call, action)? }
@@ -113,6 +123,9 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
         }
         if input.tool=="project_memory" {
             provide { ftll.chief.DreamChief } { return ftll.construct.project_memory_with_chief(db,dir,t,input,now)? }
+        }
+        if input.tool=="project_hub" && field(arguments(input.arguments)?,"action")=="bootstrap_project" {
+            provide { CheckedHtml } { return ftll.construct.bootstrap_project(db,dir,t,input,now)? }
         }
         if input.tool=="project_hub" && field(arguments(input.arguments)?,"action")=="trigger_dream" {
             if db.integer("SELECT count(*) FROM hubs WHERE enabled=1 AND project=?1",[.Text(t.project.value.clone())])?==0 {

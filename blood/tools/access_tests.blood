@@ -1,6 +1,8 @@
 namespace ftll.tools
 
 priv layer Inspect: Router {
+    fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { fail refused("unexpected stream") }
+    fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { fail refused("unexpected terminal") }
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } { .None }
     fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { Map.new() }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
@@ -62,6 +64,11 @@ test "link ownership precedes replay and command targets come from the typed act
         assert handle(db, dir, link, 10)?.contains("child")
         assert invoke(db, dir, "m", "mode", r#"{"action":"launch","brief":"go","runtime_mode":"full_access"}"#)?.text.contains("stricter")
         assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
+        let terminal_call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "terminal" },caller: ftll.protocol.ThreadId { value: "t" },tool: "terminal",arguments: r#"{"action":"run","thread":"sibling","input":"hello"}"# }
+        assert uplink(db,dir,"m",terminal_call,10)?.text.contains("only change")
+        terminal_call.tool = "files"
+        terminal_call.arguments = r#"{"action":"grep","scope":{"project":"other"},"pattern":"text"}"#
+        assert uplink(db,dir,"m",terminal_call,10)?.text.contains("outside")
         let phone = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "status" },caller: ftll.protocol.ThreadId { value: "t" }, tool: "device",arguments: r#"{"action":"status","thread":"sibling"}"# }
         let ask = ftll.protocol.fleet.DeviceAsk { platform: .Ios }
         let claim = device_claim(db,phone.caller,"host",ask,1)?

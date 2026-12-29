@@ -2,6 +2,8 @@ namespace ftll.tools
 
 priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
     needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { live.collect(machine,request,action,15000,limit)? }
+    fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { attach_terminal(live,machine,request,action,input,wait_ms)? }
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } {
         wait_question(db,question) catch { _ => fail invalid("Could not read the answer.") }
     }

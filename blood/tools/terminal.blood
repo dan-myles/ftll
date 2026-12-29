@@ -10,11 +10,107 @@ priv fn terminal(db: ftll.store.Db,dir: str,call: Call,action: str) -> ftll.prot
         let .Ok(.Terminals { terminals }) = try std.json.decode<ftll.protocol.CoreReply>(reply) else { fail invalid("Invalid terminal list.") }
         return rendered("{\"terminals\":${std.json.encode(terminals)}}")?
     }
-    if action!="close" { fail invalid("Terminal lanes are unavailable.") }
     if receipt(db,call)? is .Some(saved) { return saved.clone() }
     let name = if call.args.get_view("terminal").is_some() { field(call.args,"terminal") } else { "agent" }
     let .Some(id) = ftll.protocol.TerminalId.parse(name) else { fail invalid("A terminal's name is 1 to 128 letters, digits, `.`, `_` or `-`.") }
+    if action!="close" {
+        let args = std.json.decode<AttachArgs>(call.args.encode()) catch { _ => fail invalid("Invalid terminal arguments.") }
+        let opening: Option<ftll.protocol.TerminalOpen> = match action {
+            "read" => .None
+            "open" => .Some(ftll.protocol.TerminalOpen { command: args.command.clone() })
+            "run" => .Some(ftll.protocol.TerminalOpen {})
+            _ => fail invalid("Use list, open, run, read or close.")
+        }
+        if action=="run" && args.input.is_none() { fail invalid("run takes input.") }
+        let input: Option<str> = if action=="run" { args.input.clone() } else { .None }
+        let request = ftll.protocol.PlainRequest.TerminalAttach { thread: t.id.clone(),terminal: id.clone(),size: ftll.protocol.TerminalSize { cols: 120,rows: 40 },open: opening,after: if action=="read" { args.after } else { .None } }
+        let result = Router.attach(machine,"${call.request}/attach",request,input,std.num.min(args.wait_ms ?? 2000,30000))?
+        if action=="run" { return keep(db,call,result)? }
+        return result
+    }
     let reply = Router.satellite(machine,"${call.request}/close",.Plain(.TerminalClose { thread: t.id.clone(),terminal: id.clone() }))?
     let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(reply) else { fail invalid("The machine did not confirm the close.") }
     keep(db,call,rendered("{\"terminal\":${std.json.encode(id)},\"status\":\"closed\"}")?)?
+}
+
+@derive(std.Json)
+priv struct AttachArgs {
+    input: Option<str> = .None
+    command: Option<str> = .None
+    after: Option<u64> = .None
+    wait_ms: Option<u64> = .None
+}
+
+priv struct Screen {
+    offset: u64
+    bytes: Vec<u8> = []
+    status: str = "\"running\""
+    decoder: ftll.protocol.TerminalDecoder = ftll.protocol.TerminalDecoder.new()
+}
+
+priv fn plain(bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
+    let out = ""
+    let state: u8 = 0
+    let cr = false
+    for c in text.chars() {
+        if state==1 { state = if c=='[' { 2 } else if c==']' { 3 } else { 0 }; continue }
+        if state==2 { if c>=64 && c<=126 { state=0 }; continue }
+        if state==3 { if c==7 { state=0 } else if c==27 { state=4 }; continue }
+        if state==4 { state=0; continue }
+        if cr { cr=false; if c==10 { continue } }
+        if c==27 { state=1 }
+        else if c==13 { out.push("\n"); cr=true }
+        else if c==9 || c==10 || (c>=32 && (c<127 || c>159)) { std.text.push_char(mut out,c) }
+    }
+    if out.len()<=32768 { return out }
+    let start = out.len()-32768
+    while !std.text.is_char_boundary(out,start) { start+=1 }
+    "… ${out[start..out.len()]}"
+}
+
+priv fn drain(live: ftll.construct.Live,reader: ftll.construct.Reader,mut screen: Screen,wait_ms: u64,quiet_ms: u64)
+    needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let deadline = std.sys.Clock.now()+wait_ms*1000000
+    let until = deadline
+    while std.sys.Clock.now()<until {
+        let .Some(chunk) = live.read_tail(reader)? else { return }
+        if chunk.is_empty() { std.sys.Clock.sleep(std.time.millis(15)); continue }
+        until = std.num.min(deadline,std.sys.Clock.now()+quiet_ms*1000000)
+        screen.decoder.push(chunk)
+        loop {
+            let frame = screen.decoder.next_frame() catch { _ => fail invalid("Invalid terminal frame.") }
+            let .Some(item) = frame else { break }
+            match item {
+                .Output(bytes) => {
+                    screen.offset+=bytes.len()
+                    screen.bytes.append_copy(bytes)
+                    let n = screen.bytes.len()
+                    if n>65536 { screen.bytes = screen.bytes.slice(n-32768,n) }
+                }
+                .Reset { offset,.. } => { screen.offset=offset; screen.bytes.clear() }
+                .Exited(code) => { screen.status="{\"exited\":${std.json.encode(code)}}"; return }
+                .Closed => return
+                .Resized(_) => ()
+            }
+        }
+    }
+}
+
+priv fn attach_terminal(live: ftll.construct.Live,machine: str,request: str,action: ftll.protocol.PlainRequest,input: Option<str>,wait_ms: u64) -> ftll.protocol.ToolResult
+    needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let .TerminalAttach { thread,terminal,.. } = action else { fail invalid("Expected a terminal request.") }
+    let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Plain(action.clone()))
+    let (reply,reader) = live.attach_terminal(machine,std.bytes.of_str(std.json.encode(envelope)),30000)?
+    defer { let _ = try live.close_tail(reader) }
+    let .TerminalAttached { terminal: info,from_,.. } = reply else { fail invalid("Invalid terminal reply.") }
+    if info.thread!=thread || info.id!=terminal { fail refused("The terminal changed.") }
+    let screen = Screen { offset: from_ }
+    if input is .Some(line) {
+        drain(live,reader,mut screen,2000,150)?
+        screen.bytes.clear()
+        live.write_terminal(reader,std.bytes.of_str("$line\r"),30000)?
+    }
+    drain(live,reader,mut screen,wait_ms,400)?
+    rendered("{\"terminal\":${std.json.encode(info.id)},\"label\":${std.json.encode(info.label)},\"status\":${screen.status},\"offset\":${screen.offset},\"output\":${std.json.encode(plain(screen.bytes))}}")?
 }
