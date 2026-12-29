@@ -29,15 +29,7 @@ pub struct Spending {
 pub const PRICES: str = "usage.prices"
 
 pub fn UsagePrice.valid(price: UsagePrice) -> bool {
-    let model = price.model
-    if model.len() > 256 || model.starts_with("ftll-pin-") { return false }
-    let slash = model.find("/") ?? 0
-    if slash == 0 || slash > 128 || slash + 1 == model.len() { return false }
-    for i in 0..slash {
-        let b = model.byte(i)
-        if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' && b != '_' && b != ':' && b != '@' { return false }
-    }
-    if model.contains("\u{b}") || std.text.join(std.text.split_whitespace(model), "") != model { return false }
+    if !ftll.protocol.settings.is_model(price.model) { return false }
     for value in [price.input, price.output, price.cache_read, price.cache_write] {
         if !(value >= 0.0 && value <= 1000000.0) { return false }
     }

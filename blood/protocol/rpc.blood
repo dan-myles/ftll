@@ -125,6 +125,8 @@ pub enum PlainStreamItem {
     Shell { @std.Json(flatten) value: ShellSnapshot },
     Thread { @std.Json(flatten) value: ThreadSnapshot },
     Git { @std.Json(flatten) value: GitStatus },
+    Fleet { @std.Json(flatten) value: ftll.protocol.machine.Fleet },
+    Hub { @std.Json(flatten) value: ftll.protocol.hub.project.Hubs },
     Grep { @std.Json(flatten) value: GrepBatch },
     Automations { @std.Json(flatten) value: ftll.protocol.automation.Automations },
     Queue { @std.Json(flatten) value: Queue },

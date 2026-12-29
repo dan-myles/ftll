@@ -324,6 +324,7 @@ pub enum Command {
     Transfer(TransferCommand),
     Pulls(PullsCommand),
     Issues(IssuesCommand),
+    Build(BuildCommand),
     Fleet(ftll.protocol.fleet.Command),
     Device(ftll.protocol.fleet.Device),
     Provision(ftll.protocol.provision.Command),
@@ -366,6 +367,7 @@ impl std.Json for Command {
             .Transfer(value) => std.Json.to_json(value, mut out, mut at),
             .Pulls(value) => std.Json.to_json(value, mut out, mut at),
             .Issues(value) => std.Json.to_json(value, mut out, mut at),
+            .Build(value) => std.Json.to_json(value, mut out, mut at),
             .Fleet(value) => std.Json.to_json(value, mut out, mut at),
             .Device(value) => std.Json.to_json(value, mut out, mut at),
             .Provision(value) => std.Json.to_json(value, mut out, mut at),
@@ -410,6 +412,7 @@ impl std.Json for Command {
         if read_variant<TransferCommand>(bytes, mut at, depth) is .Some(value) { return .Transfer(move value) }
         if read_variant<PullsCommand>(bytes, mut at, depth) is .Some(value) { return .Pulls(move value) }
         if read_variant<IssuesCommand>(bytes, mut at, depth) is .Some(value) { return .Issues(move value) }
+        if read_variant<BuildCommand>(bytes, mut at, depth) is .Some(value) { return .Build(move value) }
         if read_variant<ftll.protocol.fleet.Command>(bytes, mut at, depth) is .Some(value) { return .Fleet(move value) }
         if read_variant<ftll.protocol.fleet.Device>(bytes, mut at, depth) is .Some(value) { return .Device(move value) }
         if read_variant<ftll.protocol.provision.Command>(bytes, mut at, depth) is .Some(value) { return .Provision(move value) }
@@ -534,6 +537,9 @@ pub enum CoreReply {
     ExecutorMcp {
         response: ftll.protocol.executor.McpResponse,
     },
+    HubContext {
+        @std.Json(omit_empty) context: Option<ftll.protocol.hub.project.Context> = .None,
+    },
     MessageQueued {
         id: QueuedId,
     },
@@ -569,6 +575,7 @@ pub enum Reply {
     Executor(ftll.protocol.executor.Reply),
     Catalog(ftll.protocol.catalog.Reply),
     Setup(ftll.protocol.setup.Reply),
+    Settings(ftll.protocol.settings.Reply),
     Provider(ftll.protocol.provider.Reply),
     Workspace(FilesReply),
     Automation(ftll.protocol.automation.Reply),
@@ -586,6 +593,7 @@ pub enum Reply {
     Captain(ftll.protocol.captain.Reply),
     Backup(ftll.protocol.backup.Reply),
     Transfer(TransferReply),
+    Build(BuildReply),
     Swarm(ftll.protocol.swarm.Reply),
     Pulls(PullsReply),
     Issues(IssuesReply),
@@ -602,6 +610,7 @@ impl std.Json for Reply {
             .Executor(value) => std.Json.to_json(value, mut out, mut at),
             .Catalog(value) => std.Json.to_json(value, mut out, mut at),
             .Setup(value) => std.Json.to_json(value, mut out, mut at),
+            .Settings(value) => std.Json.to_json(value, mut out, mut at),
             .Provider(value) => std.Json.to_json(value, mut out, mut at),
             .Workspace(value) => std.Json.to_json(value, mut out, mut at),
             .Automation(value) => std.Json.to_json(value, mut out, mut at),
@@ -619,6 +628,7 @@ impl std.Json for Reply {
             .Captain(value) => std.Json.to_json(value, mut out, mut at),
             .Backup(value) => std.Json.to_json(value, mut out, mut at),
             .Transfer(value) => std.Json.to_json(value, mut out, mut at),
+            .Build(value) => std.Json.to_json(value, mut out, mut at),
             .Swarm(value) => std.Json.to_json(value, mut out, mut at),
             .Pulls(value) => std.Json.to_json(value, mut out, mut at),
             .Issues(value) => std.Json.to_json(value, mut out, mut at),
@@ -637,6 +647,7 @@ impl std.Json for Reply {
         if read_variant<ftll.protocol.executor.Reply>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
         if read_variant<ftll.protocol.catalog.Reply>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
         if read_variant<ftll.protocol.setup.Reply>(bytes, mut at, depth) is .Some(value) { return .Setup(move value) }
+        if read_variant<ftll.protocol.settings.Reply>(bytes, mut at, depth) is .Some(value) { return .Settings(move value) }
         if read_variant<ftll.protocol.provider.Reply>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
         if read_variant<FilesReply>(bytes, mut at, depth) is .Some(value) { return .Workspace(move value) }
         if read_variant<ftll.protocol.automation.Reply>(bytes, mut at, depth) is .Some(value) { return .Automation(move value) }
@@ -654,6 +665,7 @@ impl std.Json for Reply {
         if read_variant<ftll.protocol.captain.Reply>(bytes, mut at, depth) is .Some(value) { return .Captain(move value) }
         if read_variant<ftll.protocol.backup.Reply>(bytes, mut at, depth) is .Some(value) { return .Backup(move value) }
         if read_variant<TransferReply>(bytes, mut at, depth) is .Some(value) { return .Transfer(move value) }
+        if read_variant<BuildReply>(bytes, mut at, depth) is .Some(value) { return .Build(move value) }
         if read_variant<ftll.protocol.swarm.Reply>(bytes, mut at, depth) is .Some(value) { return .Swarm(move value) }
         if read_variant<PullsReply>(bytes, mut at, depth) is .Some(value) { return .Pulls(move value) }
         if read_variant<IssuesReply>(bytes, mut at, depth) is .Some(value) { return .Issues(move value) }

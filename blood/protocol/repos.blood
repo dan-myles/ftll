@@ -115,3 +115,30 @@ impl std.Json for RepoKey {
         fail std.json.Bad { at: 0, expected: "repository key", found: .Missing }
     }
 }
+
+test "every way of writing a remote names the same repository" {
+    let expected = RepoKey.parse("github.com/org/repo")
+    assert(expected.is_some())
+    for url in [
+        "https://github.com/Org/Repo.git", "https://user:sample@github.com/org/repo/",
+        "https://github.com:443/org/repo", "ssh://git@github.com/org/repo.git",
+        "ssh://git@github.com:22/org/repo", "git@github.com:org/repo.git", "github.com/org/repo",
+    ] {
+        assert(RepoKey.parse(url) == expected)
+    }
+    assert(RepoKey.parse("file:///srv/git/Org/App.git") == RepoKey.parse("local/org/app"))
+    let .Some(port) = RepoKey.parse("ssh://git@git.example.com:2222/a/b") else { assert(false); return }
+    assert(port.as_str() == "git.example.com:2222/a/b")
+    for bad in [
+        "", "/tmp/repo", "file:///repo", "https://github.com/org", "https://github.com/org/repo/extra",
+        "https://github.com/../repo", "git@github.com:org/re po", "https://github.com/org/..",
+    ] { assert(RepoKey.parse(bad).is_none()) }
+    let .Some(parsed) = RepoKey.parse("git@github.com:org/repo.git") else { assert(false); return }
+    assert(parsed.parts() == ["github.com", "org", "repo"])
+    assert(parsed.short() == "org/repo")
+    assert(RepoKey.remote("ssh://git@github.com/org/repo.git") == expected)
+    for bad in [
+        "https://user:sample@github.com/org/repo", "https://sample@github.com/org/repo",
+        "ssh://user:sample@github.com/org/repo", "github.com/org/repo",
+    ] { assert(RepoKey.remote(bad).is_none()) }
+}

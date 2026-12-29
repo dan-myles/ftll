@@ -61,6 +61,16 @@ test "Rust Command fixtures round trip" {
         r#"{"command":"issue.view","project":"sample","number":1}"#,
         r#"{"command":"issue.act","project":"sample","number":1,"act":"comment","body":"sample"}"#,
         r#"{"command":"issue.link","thread":"sample","number":null}"#,
+        r#"{"command":"build.cancel","build":"sample"}"#,
+        r#"{"command":"build.logs","build":"sample","after":0}"#,
+        r#"{"command":"build.snapshot","thread":"sample","build":"sample"}"#,
+        r#"{"command":"build.bundle","thread":"sample","build":"sample","commit":"sample","not":[]}"#,
+        r#"{"command":"build.place","thread":"sample","into":"sample","files":[]}"#,
+        r#"{"command":"build.have","project":"sample","commit":"sample"}"#,
+        r#"{"command":"build.start","build":"sample","project":"sample","slot":1,"commit":"sample","spec":{"command":"sample","timeout_secs":1}}"#,
+        r#"{"command":"build.watch","build":"sample","after":1}"#,
+        r#"{"command":"build.status","build":"sample"}"#,
+        r#"{"command":"build.stop","build":"sample"}"#,
         r#"{"command":"project.add","path":"sample"}"#,
         r#"{"command":"project.list"}"#,
         r#"{"command":"thread.import","project":"sample","model":null,"messages":[]}"#,
@@ -131,6 +141,7 @@ test "Rust Command fixtures round trip" {
         r#"{"command":"project.attach","project":"sample","path":"sample"}"#,
         r#"{"command":"thread.login_set","thread":"sample","revision":1,"selection":"default"}"#,
         r#"{"command":"tool.secret_answer","question":"sample","value":"example","one_password":false}"#,
+        r#"{"command":"build.secret_run","thread":"sample","line":"sample","env":{},"timeout_secs":1}"#,
     ] {
         let message = decode<Command>(line)?
         assert(std.json.encode(message) == line)

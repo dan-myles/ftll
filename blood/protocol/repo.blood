@@ -373,3 +373,105 @@ pub fn project_slug(name: str) -> Option<str> {
     if start == end || end - start > MAX_PROJECT_NAME { return .None }
     .Some(slug[start..end].clone())
 }
+
+pub fn RepoCommand.is_read(command: RepoCommand) -> bool {
+    match command {
+        .ScriptsList { .. } => true,
+        .CloneList { .. } => true,
+        .CloneRepos { .. } => true,
+        .GitRestorePlan { .. } => true,
+        .GitPublishOwners { .. } => true,
+        .GitHookPreview { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn RepoCommand.machine(command: RepoCommand) -> Option<view MachineId> {
+    match command {
+        .CloneStart { machine: .Some(id), .. } => .Some(id),
+        .CloneList { machine: .Some(id) } => .Some(id),
+        .CloneCancel { machine: .Some(id), .. } => .Some(id),
+        .CloneRepos { machine: .Some(id), .. } => .Some(id),
+        .ProjectCreate { machine: .Some(id), .. } => .Some(id),
+        _ => .None,
+    }
+}
+
+pub enum RepoTarget {
+    Thread(ThreadId),
+    Project(ProjectId),
+    Home,
+}
+
+pub fn RepoCommand.target(command: RepoCommand) -> RepoTarget {
+    match command {
+        .ScriptsList { thread } => .Thread(ThreadId { value: thread.value.clone() }),
+        .ScriptsRun { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
+        .ScriptsStop { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
+        .GitPull { thread } => .Thread(ThreadId { value: thread.value.clone() }),
+        .GitRestorePlan { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
+        .GitRestore { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
+        .GitRestoreUndo { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
+        .GitHookPreview { hooks, .. } => match hooks.thread {
+            .Some(thread) => .Thread(ThreadId { value: thread.value.clone() }),
+            .None => .Project(ProjectId { value: hooks.project.value.clone() }),
+        },
+        .GitInit { project, .. } => .Project(ProjectId { value: project.value.clone() }),
+        .GitPublish { project, .. } => .Project(ProjectId { value: project.value.clone() }),
+        .GitPublishOwners { project } => .Project(ProjectId { value: project.value.clone() }),
+        _ => .Home,
+    }
+}
+
+pub struct InvalidRepoConfig { pub message: str }
+
+pub fn parse_config(file: str, text: str) -> RepoConfig fails { InvalidRepoConfig } {
+    let .Ok(value) = try decode<JsonValue>(text) else {
+        fail InvalidRepoConfig { message: "$file isn't valid JSON" }
+    }
+    let config = RepoConfig { file: file.clone(), scripts: [] }
+    let bytes = std.bytes.of_str(value.text)
+    let root = std.json.Cursor.new(bytes)
+    let .Some(entries) = root.get_field("scripts") ?? .None else { return config }
+    let .Ok(items) = try entries.decode<Vec<JsonValue>>() else {
+        fail InvalidRepoConfig { message: "$file: \"scripts\" is a list" }
+    }
+    for i in 0..items.len() {
+        if config.scripts.len() >= MAX_SCRIPTS {
+            config.skipped.push("$file names more than $MAX_SCRIPTS scripts; the rest are left out")
+            break
+        }
+        let raw = std.bytes.of_str(items[i].text)
+        let entry = std.json.Cursor.new(raw)
+        let name = (entry.str_or("name", "") ?? "").trim()
+        let command = (entry.str_or("command", "") ?? "").trim()
+        if name.is_empty() || command.is_empty() {
+            config.skipped.push("script ${i + 1} needs a name and a command")
+            continue
+        }
+        if std.text.char_count(name) > MAX_SCRIPT_NAME || command.len() > MAX_SCRIPT_COMMAND || command.contains("\u{0}") {
+            config.skipped.push("“$name” is too long")
+            continue
+        }
+        let icon: RepoIcon = try { entry.field("icon")?.decode<RepoIcon>()? } catch { std.json.Bad { .. } => .Play }
+        let url = (entry.str_or("previewUrl", "") ?? "").trim()
+        let preview: Option<str> = if url.len() <= MAX_URL && (url.starts_with("http://") || url.starts_with("https://")) {
+            .Some(move url)
+        } else { .None }
+        let base = script_id(name)
+        let id = base.clone()
+        let n: u64 = 2
+        while config.script(id).is_some() {
+            id = "$base-$n"
+            n += 1
+        }
+        config.scripts.push(RepoScript {
+            id: move id, name: move name, command: move command, icon: icon,
+            run_on_worktree_create: entry.bool_or("runOnWorktreeCreate", false) ?? false,
+            run_on_settle: entry.bool_or("runOnSettle", false) ?? false,
+            stop_on_settle: entry.bool_or("stopOnSettle", false) ?? false,
+            preview_url: move preview,
+        })
+    }
+    config
+}

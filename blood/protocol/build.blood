@@ -1,0 +1,230 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+pub struct BlobRef {
+    pub blob: BlobId,
+    pub size: u64,
+}
+
+@derive(std.Json)
+pub struct BuildStart {
+    pub build: str,
+    pub project: ProjectId,
+    pub slot: u32,
+    pub commit: str,
+    @std.Json(omit_empty) pub bundle: Option<BlobId> = .None,
+    @std.Json(omit_empty) pub diff: Option<BlobId> = .None,
+    @std.Json(omit_empty) pub untracked: Option<BlobId> = .None,
+    pub spec: BuildSpec,
+}
+
+@derive(std.Json)
+pub struct HostStatus {
+    pub build: str,
+    pub running: bool,
+    @std.Json(omit_empty) pub exit_code: Option<i32> = .None,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+    pub cancelled: bool = false,
+    pub log_len: u64,
+    pub artifacts: Vec<ftll.protocol.fleet.Artifact> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum BuildReply {
+    @std.Json(rename: "build.secret_output") SecretOutput {
+        code: Option<i32> = .None,
+        output: str,
+        truncated: bool,
+    },
+    @std.Json(rename: "build.snapshot") Snapshot {
+        commit: str,
+        @std.Json(omit_empty) diff: Option<BlobRef> = .None,
+        @std.Json(omit_empty) untracked: Option<BlobRef> = .None,
+    },
+    @std.Json(rename: "build.bundle") Bundle {
+        bundle: BlobRef,
+    },
+    @std.Json(rename: "build.placed") Placed {
+        files: Vec<Pair<str, u64>>,
+    },
+    @std.Json(rename: "build.have") Have {
+        has: bool,
+        heads: Vec<str>,
+    },
+    @std.Json(rename: "build.status") Status { @std.Json(flatten) value: HostStatus },
+    @std.Json(rename: "build.watching") Watching {
+        ticket: LaneTicket,
+    },
+    @std.Json(rename: "build.one") One {
+        build: ftll.protocol.fleet.Build,
+    },
+    @std.Json(rename: "build.log") Log {
+        build: str,
+        text: str,
+        @std.Json(rename: "from") from_: u64,
+        next: u64,
+        len: u64,
+    },
+}
+
+@derive(std.Json)
+pub struct BuildSpec {
+    pub command: str,
+    @std.Json(omit_empty) pub target: Option<str> = .None,
+    @std.Json(omit_empty) pub labels: Vec<str> = [],
+    @std.Json(omit_empty) pub host: Option<MachineId> = .None,
+    @std.Json(omit_empty) pub dir: Option<str> = .None,
+    @std.Json(omit_empty) pub env: Vec<Pair<str, str>> = [],
+    @std.Json(omit_empty) pub artifacts: Vec<str> = [],
+    pub timeout_secs: u64,
+}
+
+pub const MAX_BUILD_COMMAND: u64 = 8 * 1024
+pub const MAX_ENV: u64 = 32
+pub const MAX_ARTIFACT_GLOBS: u64 = 16
+pub const MAX_WANTS: u64 = ftll.protocol.fleet.MAX_LABELS
+pub const MAX_ENV_VALUE: u64 = 4096
+pub const MAX_BUILD_KEY: u64 = 128
+pub const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60
+pub const MAX_TIMEOUT_SECS: u64 = 4 * 60 * 60
+pub const MAX_BUILDS_PER_THREAD: u64 = 4
+pub const MAX_QUEUED_BUILDS: u64 = 64
+pub const LOG_PAGE: u64 = 32768
+pub const MAX_DIRTY: u64 = 64 * 1024 * 1024
+pub const MAX_ARTIFACT: u64 = 1 << 30
+pub const MAX_ARTIFACTS_TOTAL: u64 = 4 << 30
+pub const MAX_ARTIFACT_FILES: u64 = 256
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum BuildCommand {
+    @std.Json(rename: "build.secret_run") SecretRun {
+        thread: ThreadId, line: str, env: Map<str, ftll.protocol.credential.Secret>, timeout_secs: u64,
+    },
+    @std.Json(rename: "build.cancel") Cancel { build: str },
+    @std.Json(rename: "build.logs") Logs { build: str, after: u64 = 0 },
+    @std.Json(rename: "build.snapshot") Snapshot { thread: ThreadId, build: str },
+    @std.Json(rename: "build.bundle") Bundle {
+        thread: ThreadId, build: str, commit: str, @std.Json(rename: "not") excluded: Vec<str> = [],
+    },
+    @std.Json(rename: "build.place") Place { thread: ThreadId, into: str, files: Vec<ftll.protocol.fleet.Artifact> },
+    @std.Json(rename: "build.have") Have { project: ProjectId, commit: str },
+    @std.Json(rename: "build.start") Start { @std.Json(flatten) value: BuildStart },
+    @std.Json(rename: "build.watch") Watch { build: str, after: u64 },
+    @std.Json(rename: "build.status") Status { build: str },
+    @std.Json(rename: "build.stop") Stop { build: str },
+}
+
+pub fn BuildCommand.from_clients(command: BuildCommand) -> bool {
+    command is .Cancel { .. } || command is .Logs { .. }
+}
+
+pub fn BuildCommand.changes(command: BuildCommand) -> bool { !(command is .Logs { .. }) }
+
+pub struct InvalidBuild { pub message: str }
+
+pub fn relative(path: str) fails { InvalidBuild } {
+    if path.is_empty() || path.len() > 1024 || path.contains("\u{0}") {
+        fail InvalidBuild { message: "it is empty, too long or holds a NUL" }
+    }
+    if path.starts_with("/") || path.starts_with("\\") || (path.len() > 1 && path.byte(1) == ':') {
+        fail InvalidBuild { message: "it must be relative to the checkout" }
+    }
+    if path.replace("\\", "/").split("/").contains("..") {
+        fail InvalidBuild { message: "it may not climb out of the checkout with .." }
+    }
+}
+
+pub fn BuildSpec.has_secrets(spec: BuildSpec) -> bool {
+    spec.env.any { pair => pair.second.starts_with("secret:") }
+}
+
+pub fn BuildSpec.check(spec: BuildSpec) fails { InvalidBuild } {
+    if spec.command.trim().is_empty() { fail InvalidBuild { message: "A build needs a command." } }
+    if spec.command.len() > MAX_BUILD_COMMAND {
+        fail InvalidBuild { message: "The command is longer than $MAX_BUILD_COMMAND bytes." }
+    }
+    if spec.target is .Some(name) {
+        if name.trim().is_empty() || name.len() > 128 || has_control(name) {
+            fail InvalidBuild { message: "A build target needs a single line of up to 128 bytes." }
+        }
+    }
+    if spec.timeout_secs == 0 || spec.timeout_secs > MAX_TIMEOUT_SECS {
+        fail InvalidBuild { message: "The timeout is 1 to $MAX_TIMEOUT_SECS seconds (four hours)." }
+    }
+    if spec.env.len() > MAX_ENV {
+        fail InvalidBuild { message: "A build takes at most $MAX_ENV environment variables." }
+    }
+    for pair in spec.env {
+        let name = pair.first
+        let value = pair.second
+        if value.starts_with("secret:") && !ftll.protocol.config.is_secret_name(value[7..value.len()]) {
+            fail InvalidBuild { message: "Use secret:NAME for a secret environment variable." }
+        }
+        if name.is_empty() || name.len() > MAX_BUILD_KEY || std.text.is_ascii_digit(name.byte(0))
+            || !valid_env_key(name) {
+            fail InvalidBuild { message: "$name isn't an environment variable name." }
+        }
+        if value.len() > MAX_ENV_VALUE || value.contains("\u{0}") {
+            fail InvalidBuild { message: "The value of $name is too long or holds a NUL." }
+        }
+    }
+    if spec.has_secrets() && !spec.artifacts.is_empty() {
+        fail InvalidBuild { message: "A build using secrets cannot publish artifacts. Package them in a separate build." }
+    }
+    if spec.artifacts.len() > MAX_ARTIFACT_GLOBS {
+        fail InvalidBuild { message: "A build takes at most $MAX_ARTIFACT_GLOBS artifact globs." }
+    }
+    for glob in spec.artifacts {
+        if (try relative(glob)) is .Err(why) { fail InvalidBuild { message: "Artifact glob $glob: ${why.message}" } }
+    }
+    if spec.dir is .Some(dir) {
+        if (try relative(dir)) is .Err(why) { fail InvalidBuild { message: "dir $dir: ${why.message}" } }
+    }
+    if spec.labels.len() > MAX_WANTS { fail InvalidBuild { message: "A build asks for at most $MAX_WANTS labels." } }
+    for label in spec.labels {
+        let _ = BuildWant.parse(label)?
+    }
+}
+
+pub enum BuildWant {
+    Has(str),
+    Is(str, str),
+    AtLeast(str, str),
+}
+
+priv fn valid_env_key(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '_' { return false }
+    }
+    true
+}
+
+pub fn BuildWant.parse(text: str) -> BuildWant fails { InvalidBuild } {
+    let bad = InvalidBuild { message: "$text isn't a label requirement: use key, key=value or key>=version" }
+    if text.len() > ftll.protocol.fleet.MAX_LABEL_LEN + 1 { fail bad }
+    let ge = text.contains(">=")
+    let parts = text.split(if ge { ">=" } else { "=" })
+    if parts.len() > 2 || parts[0].is_empty() { fail bad }
+    for i in 0..parts[0].len() {
+        let b = parts[0].byte(i)
+        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '-' { fail bad }
+    }
+    if parts.len() == 1 { return .Has(parts[0].clone()) }
+    if parts[1].is_empty() { fail bad }
+    for c in parts[1].chars() {
+        if c < 33 || c > 126 || c == '=' || c == ',' { fail bad }
+    }
+    if ge { return .AtLeast(parts[0].clone(), parts[1].clone()) }
+    .Is(parts[0].clone(), parts[1].clone())
+}
+
+pub fn BuildSpec.wants(spec: BuildSpec) -> Vec<BuildWant> {
+    let wants: Vec<BuildWant> = []
+    for label in spec.labels {
+        if (try BuildWant.parse(label)) is .Ok(want) { wants.push(move want) }
+    }
+    wants
+}

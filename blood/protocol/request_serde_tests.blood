@@ -2,6 +2,7 @@ namespace ftll.protocol
 
 test "Rust Request fixtures round trip" {
     for line in [
+        r#"{"kind":"command","command":"board.post","project":"p1","channel":"general","post_kind":"question","body":"Which icon set?","task":3}"#,
         r#"{"kind":"subscribe_shell","after":4}"#,
         r#"{"kind":"subscribe_thread","thread":"thr_1","after":2,"log":"log_1"}"#,
         r#"{"kind":"unsubscribe","subscription":"r1"}"#,
@@ -24,6 +25,7 @@ test "Rust Request fixtures round trip" {
         r#"{"kind":"scene_watch","thread":"t1"}"#,
         r#"{"kind":"subscribe_board","view":{"project":"p1","tab":"tasks","sort":"priority","offset":0,"limit":20}}"#,
         r#"{"kind":"subscribe_canvas","conversation":"chief","after":41}"#,
+        r#"{"kind":"command","command":"canvas.act","conversation":"chief","node":"alt","revision":41}"#,
     ] {
         let message = decode<Request>(line)?
         assert(std.json.encode(message) == line)

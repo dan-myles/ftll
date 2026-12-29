@@ -33,6 +33,14 @@ test "Rust Reply fixtures round trip" {
         r#"{"reply":"pr.diff","files":[]}"#,
         r#"{"reply":"issue.list","rows":[],"me":null}"#,
         r#"{"reply":"issue.view","view":{"row":{"number":1,"title":"sample","author":null,"state":"open","updated":1,"labels":[],"assignees":[]},"url":"sample","body":"sample","comments":[],"me":null}}"#,
+        r#"{"reply":"build.secret_output","code":null,"output":"sample","truncated":true}"#,
+        r#"{"reply":"build.snapshot","commit":"sample"}"#,
+        r#"{"reply":"build.bundle","bundle":{"blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1}}"#,
+        r#"{"reply":"build.placed","files":[]}"#,
+        r#"{"reply":"build.have","has":true,"heads":[]}"#,
+        r#"{"reply":"build.status","build":"sample","running":true,"cancelled":false,"log_len":1,"artifacts":[]}"#,
+        r#"{"reply":"build.watching","ticket":{"lane":1,"kind":"blob","route":"link"}}"#,
+        r#"{"reply":"build.log","build":"sample","text":"sample","from":1,"next":1,"len":1}"#,
         r#"{"reply":"project","project":{"id":"sample","name":"sample","path":"sample","created_at":1,"sidebar":{"pinned":false,"archived":false,"scratch":false,"color":"mint"},"trust":"undecided"}}"#,
         r#"{"reply":"projects","projects":[]}"#,
         r#"{"reply":"thread","thread":{"id":"sample","project":"sample","title":"sample","backend":"sample","model":null,"variant":null,"status":"idle","created_at":1,"updated_at":1,"sidebar":{"shelf":{"shelf":"active"},"rank":null,"unread":false,"finished":0,"placed_at":null,"title_revision":0,"title_source":"auto","placement_revision":0,"can":{"generate_title":false,"fork":false,"predates_forks":false}},"runtime_mode":"approval_required","grants":[],"project_config":true}}"#,
@@ -60,6 +68,7 @@ test "Rust Reply fixtures round trip" {
         r#"{"reply":"questions","questions":[]}"#,
         r#"{"reply":"terminal_attached","terminal":{"thread":"sample","id":"sample","label":"sample","cwd":"sample","size":{"cols":1,"rows":1},"status":{"state":"running"},"created_at":1},"ticket":{"lane":1,"kind":"blob","route":"link"},"from":1,"reset":true}"#,
         r#"{"reply":"terminals","terminals":[]}"#,
+        r#"{"reply":"hub_context"}"#,
         r#"{"reply":"message_queued","id":"sample"}"#,
         r#"{"reply":"models","models":[],"default":null}"#,
         r#"{"reply":"suggestion","text":null}"#,
@@ -75,6 +84,7 @@ test "Rust Reply fixtures round trip" {
         r#"{"reply":"network","network":{"transport":"local"}}"#,
         r#"{"reply":"diagnosis","diagnosis":{"machine":"sample","at":1,"findings":[]}}"#,
         r#"{"reply":"thread_logins","current":{"revision":0,"pin":null},"choices":[]}"#,
+        r#"{"reply":"build.one","build":{"id":"sample","thread":"sample","command":"sample","labels":[],"commit":"","dirty":false,"state":"queued","queued_at":1,"artifacts":[],"log_len":0,"project":"sample"}}"#,
     ] {
         let message = decode<Reply>(line)?
         assert(std.json.encode(message) == line)

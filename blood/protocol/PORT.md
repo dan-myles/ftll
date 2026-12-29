@@ -7,10 +7,10 @@
 | src/link.rs | link.blood | Handshake, version refusals, frame limits and KIND_ constants. |
 | src/lane.rs | lane.blood | Lane tickets, transfer limits and validated blob IDs. |
 | src/model.rs | model.blood | Turn items, approvals, permissions, outcomes and statuses. Project, Thread and Run included. |
-| src/composer.rs | composer.blood | Attachment codecs, delivery, model and usage records. Queue records included. Event folding pending. |
+| src/composer.rs | composer.blood | Attachment codecs, delivery, model and usage records. Queue records and event folding included. |
 | src/event.rs | event.blood | Event records and routing for available core and machine events. More subjects pending. |
 | src/command.rs | command.blood | Core tags with available payloads, settings and provider dispatch. Further variants pending. |
-| src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, all subscriptions, thread, shell and queue snapshots. Fleet and hub snapshots pending. |
+| src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, all subscriptions, thread, shell and queue snapshots. Fleet and hub snapshots included. |
 | src/sidebar.rs | sidebar.blood | Placement, status, naming and search records. |
 | src/transcript.rs | transcript.blood | Imported messages and validation. |
 | src/git.rs | git.blood | Workspace validation, status, branch, diff, commit, push and pull request types and actions. |
@@ -28,5 +28,8 @@
 | src/pulls.rs | pulls.blood, git.blood | Pull requests, flattened actions and validation. |
 | src/issues.rs | issues.blood | Issue views, flattened actions and validation. |
 | src/shell.rs | shell.blood | Shell snapshot and legacy defaults. |
-| src/repo.rs | repo.blood | Script, clone and restore messages, names and URLs. Config parsing and routing pending. |
+| src/repo.rs | repo.blood | Script, clone and restore messages, names and URLs. Config parsing and routing included. |
 | src/repos.rs | repos.blood | Repository keys and branches. Clone, publish and review messages pending. |
+| src/build.rs | build.blood | Build messages, environment and path validation, label requirements and artifact limits. |
+| tests/it/approvals.rs | model.blood, event.blood, thread.blood, shell.blood | Legacy approval fields and defaults. |
+| tests/it/wire.rs | request_serde_tests.blood, command_serde_tests.blood | All request variants and core command round trips. |

@@ -213,3 +213,126 @@ pub fn DeliveryState.discarded(state: DeliveryState) -> DeliveryState {
         .Discarded { .. } => state,
     }
 }
+
+priv fn ComposerState.queued(state: ComposerState, id: QueuedId) -> Option<u64> {
+    for i in 0..state.queue.len() {
+        if state.queue[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn ComposerState.clear_item(mut state: ComposerState, item: TurnItemId) {
+    state.undelivered.retain { row => row.item != item }
+}
+
+priv fn ComposerState.discard(mut state: ComposerState, item: TurnItemId) {
+    for i in 0..state.undelivered.len() {
+        if state.undelivered[i].item == item {
+            state.undelivered[i].state = state.undelivered[i].state.discarded()
+            return
+        }
+    }
+    for queued in state.queue {
+        if queued.item is .Some(old) && old == item {
+            state.undelivered.push(Undelivered {
+                item: TurnItemId { value: item.value.clone() },
+                error: "",
+                state: .Discarded { maybe_received: queued.maybe_received ?? false },
+            })
+            return
+        }
+    }
+}
+
+priv fn rewound(id: TurnItemId, ordinal: TurnItemId -> Option<u64>, start: u64) -> bool {
+    if ordinal(id) is .Some(at) { return at >= start }
+    false
+}
+
+pub fn ComposerState.apply(mut state: ComposerState, event: Event, ordinal: TurnItemId -> Option<u64>) fails { NotFound } {
+    let .Core(core) = event else { return }
+    match core {
+        .ThreadUsage { usage, .. } => { state.usage = .Some(usage) },
+        .ItemsRemoved { ordinal: start, .. } => {
+            for i in 0..state.queue.len() {
+                if state.queue[i].item is .Some(id) && rewound(id, ordinal, start) {
+                    state.queue[i].item = .None
+                    state.queue[i].maybe_received = .None
+                }
+            }
+            state.undelivered.retain { row => !rewound(row.item, ordinal, start) }
+        },
+        .QueueAdded { message, .. } => state.queue.push(message.clone()),
+        .QueueReturned { message, .. } => {
+            if message.item is .Some(item) { state.clear_item(item) }
+            state.queue.insert(0, message.clone())?
+        },
+        .ItemWithdrawn { item, .. } => state.clear_item(item),
+        .QueueUpdated { id, text, .. } => {
+            if state.queued(id) is .Some(i) {
+                state.queue[i].text = text.clone()
+                state.queue[i].error = .None
+            }
+        },
+        .QueueRemoved { id, .. } => state.queue.retain { row => row.id != id },
+        .QueueWaiting { id, .. } => {
+            if state.queued(id) is .Some(i) {
+                state.queue[i].waiting_for_slot = .Some(true)
+                state.queue[i].error = .None
+            }
+        },
+        .QueueFailed { id, message, .. } => {
+            if state.queued(id) is .Some(i) {
+                state.queue[i].waiting_for_slot = .None
+                state.queue[i].error = .Some(message.clone())
+            }
+        },
+        .ThreadSessionStarted { ordinal: start, .. } => {
+            state.session_from = .Some(start)
+            for i in 0..state.undelivered.len() {
+                state.undelivered[i].state = state.undelivered[i].state.discarded()
+            }
+        },
+        .DeliveryFailed { item, error, refused, .. } => {
+            state.clear_item(item)
+            state.undelivered.push(Undelivered {
+                item: TurnItemId { value: item.value.clone() },
+                error: error.clone(),
+                state: if refused { .Refused } else { .Unconfirmed },
+            })
+        },
+        .DeliveryDiscarded { item, .. } => state.discard(item),
+        .DeliveryRetrying { item, .. } => state.clear_item(item),
+        .DeliveryCleared { item, .. } => state.clear_item(item),
+        .QueueMoved { id, to, .. } => {
+            if state.queued(id) is .Some(i) {
+                let message = state.queue.remove(i)?
+                let dest = std.num.min(to.to_u64(), state.queue.len())
+                state.queue.insert(dest, move message)?
+            }
+        },
+        _ => (),
+    }
+}
+
+pub fn ComposerState.changes(event: Event) -> bool {
+    let .Core(core) = event else { return false }
+    match core {
+        .ThreadUsage { .. } => true,
+        .ItemsRemoved { .. } => true,
+        .QueueAdded { .. } => true,
+        .QueueReturned { .. } => true,
+        .ItemWithdrawn { .. } => true,
+        .QueueUpdated { .. } => true,
+        .QueueRemoved { .. } => true,
+        .QueueWaiting { .. } => true,
+        .QueueFailed { .. } => true,
+        .ThreadSessionStarted { .. } => true,
+        .DeliveryFailed { .. } => true,
+        .DeliveryDiscarded { .. } => true,
+        .DeliveryRetrying { .. } => true,
+        .DeliveryCleared { .. } => true,
+        .QueueMoved { .. } => true,
+        _ => false,
+    }
+}
