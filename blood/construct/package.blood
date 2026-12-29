@@ -1,1 +1,7 @@
-Package { name: "ftll.construct" }
+Package {
+    name: "ftll.construct"
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.store", allow_ffi: true }
+    ]
+}

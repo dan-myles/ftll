@@ -1,0 +1,147 @@
+namespace ftll.construct
+
+pub const MAX_TTL: i64 = 604800000
+pub const MAX_QUEUED: i64 = 1000
+
+@derive(std.Json)
+@std.Json(tag: "outcome", rename_all: "snake_case")
+pub enum Outcome {
+    Ok { reply: std.json.Value }
+    Err { error: std.json.Value }
+}
+
+pub enum State {
+    Queued { machine: str, expires_at: i64 }
+    Delivered(Outcome)
+    Expired { machine: str }
+}
+
+pub struct Entry {
+    pub request: str
+    pub machine: str
+    pub command: str
+    pub sent_before: i64
+}
+
+pub fn outbox_state(db: ftll.store.Db, request: str) -> Option<State> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT machine,state,expires_at,outcome FROM outbox WHERE request=?1", [.Text(request.clone())])?
+    if rows.is_empty() { return .None }
+    let row = rows[0]
+    let .Text(machine) = row[0] else { fail .Invalid }
+    let .Text(state) = row[1] else { fail .Invalid }
+    let .Integer(expires_at) = row[2] else { fail .Invalid }
+    if state == "queued" { return .Some(.Queued { machine: machine.clone(), expires_at }) }
+    if state == "expired" { return .Some(.Expired { machine: machine.clone() }) }
+    if state != "delivered" { fail .Invalid }
+    let .Text(json) = row[3] else { fail .Invalid }
+    let outcome = std.json.decode<Outcome>(json) catch { _ => fail .Invalid }
+    .Some(.Delivered(move outcome))
+}
+
+pub fn outbox_waiting(db: ftll.store.Db, machine: str) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT count(*) FROM outbox WHERE machine=?1 AND state='queued'", [.Text(machine.clone())])?
+}
+
+pub fn outbox_machines(db: ftll.store.Db) -> Vec<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<str> = []
+    for row in db.query("SELECT DISTINCT machine FROM outbox WHERE state='queued' ORDER BY machine", [])? {
+        let .Text(id) = row[0] else { fail .Invalid }
+        result.push(id.clone())
+    }
+    result
+}
+
+@derive(Copy)
+priv enum Transition { Queued, Expired, Delivered }
+
+priv fn placement_event(change: Transition, request: str, machine: str, extra: str) -> str {
+    let kind = match change { .Queued => "queued", .Expired => "expired", .Delivered => "delivered" }
+    "{\"event\":\"placement.$kind\",\"request\":${std.json.encode(request)},\"machine\":${std.json.encode(machine)}$extra}"
+}
+
+pub fn enqueue(db: ftll.store.Db, request: str, machine: str, command: std.json.Value, thread: Option<str>, ttl: i64, now: i64) -> State needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if outbox_state(db, request)? is .Some(state) {
+        db.commit()?
+        return state
+    }
+    if ttl < 1 || ttl > MAX_TTL {
+        fail Rejected { code: "bad_request", message: "a queued command's ttl is 1 to $MAX_TTL ms, not $ttl" }
+    }
+    if outbox_waiting(db, machine)? >= MAX_QUEUED {
+        fail Rejected { code: "conflict", message: "$machine already has $MAX_QUEUED commands waiting for it" }
+    }
+    let expires_at = std.i64.saturating_add(now, ttl)
+    let extra = ",\"expires_at\":$expires_at"
+    if thread is .Some(id) { extra.push(",\"thread\":${std.json.encode(id)}") }
+    append_event(db, now, placement_event(.Queued, request, machine, extra))?
+    let _ = db.execute("INSERT INTO outbox(request,machine,command,queued_at,expires_at) VALUES (?1,?2,?3,?4,?5)",
+        [.Text(request.clone()), .Text(machine.clone()), .Text(command.encode()), .Integer(now), .Integer(expires_at)])?
+    db.commit()?
+    .Queued { machine: machine.clone(), expires_at }
+}
+
+priv fn expire_one(db: ftll.store.Db, request: str, machine: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let n = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE request=?1 AND sent=0 AND state='queued' AND expires_at<=?2",
+        [.Text(request.clone()), .Integer(now)])?
+    if n != 1 { fail .Invalid }
+    append_event(db, now, placement_event(.Expired, request, machine, ""))?
+}
+
+pub fn outbox_next(db: ftll.store.Db, machine: str, now: i64) -> Option<Entry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    loop {
+        let rows = db.query("SELECT request,command,expires_at,sent FROM outbox WHERE machine=?1 AND state='queued' ORDER BY id LIMIT 1", [.Text(machine.clone())])?
+        if rows.is_empty() {
+            db.commit()?
+            return .None
+        }
+        let .Text(request) = rows[0][0] else { fail .Invalid }
+        let .Text(command) = rows[0][1] else { fail .Invalid }
+        let .Integer(expires) = rows[0][2] else { fail .Invalid }
+        let .Integer(sent) = rows[0][3] else { fail .Invalid }
+        if sent == 0 && expires <= now {
+            expire_one(db, request, machine, now)?
+            continue
+        }
+        let _ = std.json.Value.parse(command) catch { _ => fail .Invalid }
+        let _ = db.execute("UPDATE outbox SET sent=sent+1 WHERE request=?1", [.Text(request.clone())])?
+        db.commit()?
+        return .Some(Entry { request: request.clone(), machine: machine.clone(), command: command.clone(), sent_before: sent })
+    }
+}
+
+pub fn delivered(db: ftll.store.Db, request: str, outcome: Outcome, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let .Some(.Queued { machine, .. }) = outbox_state(db, request)? else {
+        db.commit()?
+        return false
+    }
+    let extra = match outcome {
+        .Ok { .. } => ""
+        .Err { error } => ",\"error\":${error.encode()}"
+    }
+    append_event(db, now, placement_event(.Delivered, request, machine, extra))?
+    let _ = db.execute("UPDATE outbox SET state='delivered',outcome=?2,finished_at=?3 WHERE request=?1",
+        [.Text(request.clone()), .Text(std.json.encode(outcome)), .Integer(now)])?
+    db.commit()?
+    true
+}
+
+pub fn outbox_expire(db: ftll.store.Db, now: i64) -> Vec<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let ids: Vec<str> = []
+    for row in db.query("SELECT request,machine FROM outbox WHERE state='queued' AND sent=0 AND expires_at<=?1 ORDER BY id", [.Integer(now)])? {
+        let .Text(request) = row[0] else { fail .Invalid }
+        let .Text(machine) = row[1] else { fail .Invalid }
+        expire_one(db, request, machine, now)?
+        ids.push(request.clone())
+    }
+    let _ = db.execute("DELETE FROM outbox WHERE state!='queued' AND finished_at<?1", [.Integer(std.i64.saturating_sub(now, MAX_TTL))])?
+    db.commit()?
+    ids
+}

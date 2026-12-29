@@ -1,0 +1,46 @@
+namespace ftll.construct
+
+test "send survives restart, expiry skips sent commands and the first answer wins" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("commander.sqlite")?
+        let cmd = std.json.Value.parse(r#"{"command":"thread.restore","thread":"t"}"#)?
+        {
+            let db = open(path, Subjects.new())?
+            defer ftll.store.close(move db)
+            let _ = enqueue(db, "first", "m", cmd, .Some("t"), 10, 100)?
+            let _ = enqueue(db, "second", "m", cmd, .Some("t"), 10, 100)?
+            let replay = enqueue(db, "first", "other", cmd, .None, 25, 101)?
+            assert replay is .Queued { machine: "m", expires_at: 110 }
+            assert outbox_waiting(db, "m")? == 2
+            assert outbox_next(db, "m", 101)? is .Some(Entry { request: "first", sent_before: 0, .. })
+        }
+        let db = open(path, Subjects.new())?
+        defer ftll.store.close(move db)
+        assert outbox_expire(db, 110)? == ["second"]
+        assert outbox_next(db, "m", 111)? is .Some(Entry { request: "first", sent_before: 1, .. })
+        let reply = std.json.Value.parse(r#"{"reply":"ok"}"#)?
+        assert delivered(db, "first", .Ok { reply }, 112)?
+        assert !delivered(db, "first", .Err { error: cmd.clone() }, 113)?
+        assert enqueue(db, "first", "m", cmd, .None, 20, 114)? is .Delivered(.Ok { .. })
+        assert outbox_machines(db)?.is_empty()
+        assert db.integer("SELECT count(*) FROM events WHERE json_valid(json) AND shell=0", [])? == 4
+    }
+}
+
+test "a failed queue write rolls its event back" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TRIGGER stop BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'full'); END;")?
+        let cmd = std.json.Value.parse(r#"{"command":"project.add","path":"p"}"#)?
+        let failed = try { let _ = enqueue(db, "r", "m", cmd, .None, 10, 0)?; false } catch {
+            ftll.store.Error.Sql(_) => true
+            _ => ?
+        }
+        assert failed
+        assert db.integer("SELECT count(*) FROM events", [])? == 0
+        assert outbox_waiting(db, "m")? == 0
+    }
+}

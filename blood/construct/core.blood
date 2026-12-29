@@ -1,0 +1,35 @@
+namespace ftll.construct
+
+pub fn open(path: str, subjects: Subjects) -> ftll.store.Db needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let schemas: Vec<ftll.store.Subject> = []
+    let names: Set<str> = Set.new()
+    for item in core_subjects() {
+        let _ = names.insert(item.name.clone())
+        schemas.push(ftll.store.Subject { name: item.name.clone(), steps: item.steps.clone(), legacy: [] })
+    }
+    for item in subjects.all() {
+        if !names.insert(item.name.clone()) || item.name == "log" {
+            fail Rejected { code: "bad_request", message: "Duplicate schema ${item.name}" }
+        }
+        if !item.steps.is_empty() {
+            schemas.push(ftll.store.Subject { name: item.name.clone(), steps: item.steps.clone(), legacy: [] })
+        }
+    }
+    ftll.store.open(path, schemas)?
+}
+
+priv fn append_event(db: ftll.store.Db, now: i64, json: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO events(at, thread, shell, json) VALUES (?1, NULL, 0, ?2)", [.Integer(now), .Text(json.clone())])?
+}
+
+pub fn machines(db: ftll.store.Db) -> Vec<ftll.protocol.machine.Machine> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let list: Vec<ftll.protocol.machine.Machine> = []
+    for row in db.query("SELECT id, json FROM machines ORDER BY id", [])? {
+        let .Text(id) = row[0] else { fail .Invalid }
+        let .Text(json) = row[1] else { fail .Invalid }
+        let machine = std.json.decode<ftll.protocol.machine.Machine>(json) catch { _ => fail .Invalid }
+        if machine.id.value != id { fail .Invalid }
+        list.push(move machine)
+    }
+    list
+}
