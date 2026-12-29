@@ -43,6 +43,8 @@ pub fn start(info: ftll.protocol.TerminalInfo, program: str, args: [str]) -> Ses
     Session { shell: move shell, history: History.new(), info: move state }
 }
 
+pub fn Session.pid(session: Session) -> u32 { session.shell.process_id().raw() }
+
 pub fn Session.info(session: Session) -> ftll.protocol.TerminalInfo { session.info.clone() }
 
 pub fn Session.input(mut session: Session, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
