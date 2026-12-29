@@ -133,6 +133,10 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         return
     }
     let (lo, hi) = bounds(app.transcript, i, k)
+    if k == 0 && app.transcript.messages[i].wake && lo == hi {
+        wake_view(app, mut v, i, line)
+        return
+    }
     if app.construct.active && line.kind == .User {
         v.col_ix(k, ui.Box { h: .Fixed(w.height), justify: .Center }) { mut v =>
             ftll.design.paragraph(mut v, app.theme, "ask", line.text, app.theme.ink, ftll.design.FONT_LEAD)

@@ -472,7 +472,13 @@ priv fn hub_chat_fixture(mut app: App, name: str) {
     app.nav.panel = .Some(Route { area: .Hub, place: .Panel, path: "overview" })
     app.hub.all_activity = name == "hub-all"
     if name == "hub-split" { app.hub.split = .Some(454.0) }
-    if name != "hub-split" { app.files.inbox.rows.clear() }
+    if name != "hub-split" {
+        refresh_inbox(mut app.files.inbox, mut app.files.revision, [
+            ftll.protocol.QueueEntry { key: "approval:move", kind: .Approval, at: app.now_ms - 420000,
+                thread: .Some(app.hub.snapshot.hubs[0].workers[2].thread.clone()), project: .Some(app.hub.project.clone()),
+                title: "Move rpc.rs", options: ["Allow once", "Deny"] }
+        ])
+    }
     app.thread = ftll.protocol.ThreadId { value: "t-pm" }
     let thread = ftll.protocol.Thread { id: app.thread.clone(), project: app.hub.project.clone(), title: "ftll swarm",
         backend: "opencode", model: .Some("opencode/big-pickle"), status: .Running, created_at: 0, updated_at: app.now_ms }
@@ -497,7 +503,7 @@ priv fn hub_chat_fixture(mut app: App, name: str) {
         let slot: u64 = if i < 2 { 0 } else if i < 5 { 1 } else { 2 }
         let run = snap.runs[slot]
         snap.items.push(ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "hub-$i" }, ordinal: i, thread: app.thread.clone(),
-            run: .Some(run.id.clone()), body: bodies[i].clone(), started_at: .Some(run.started_at), ended_at: run.ended_at,
+            run: .Some(run.id.clone()), body: bodies[i].clone(), started_at: .Some(if i == 2 || i == 5 { app.now_ms - 420000 } else { run.started_at }), ended_at: run.ended_at,
             status: if i == 6 { .Running } else { .Completed } })
     }
     let hub = app.hub.snapshot.hubs[0].clone()

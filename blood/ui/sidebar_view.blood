@@ -60,7 +60,7 @@ priv fn side_link(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: st
         if !meta.is_empty() { ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_LIST_META, if key == "inbox" { t.palette.copper } else { t.ink3 }) }
     }
     v.on_click(.Side(move action))
-    v.describe_click_label(title)
+    v.describe_click_label(if key == "inbox" && !meta.is_empty() { "$title, $meta" } else { title.clone() })
 }
 
 priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Option<str>, state: ftll.protocol.hub.project.HubState,
@@ -132,19 +132,22 @@ priv fn move_swarm(mut app: App, key: str, dy: f32) {
     }
 }
 
-priv fn side_swarms(app: App, mut v: ui.View<Msg>) {
+priv fn side_swarms(app: App, mut v: ui.View<Msg>, count: u64) {
     let hubs = app.hub.snapshot
-    let heading = false
+    let t = app.theme
+    v.row("heading", ui.Box { h: .Fixed(ftll.design.SIZE_ROW + ftll.design.SPACE_X3), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SIZE_LIST_INSET, 0.0) }) { mut v =>
+        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_BOT, t.ink2)
+        ftll.design.label(mut v, t, "swarms", t.word("Swarms"), ftll.design.TEXT_SECTION, t.ink3)
+        ftll.design.label(mut v, t, "count", "$count", ftll.design.TEXT_CAPTION, t.ink3)
+    }
     for entry in swarm_order(app) {
         let hub = hubs.hubs[entry.hub]
         let p = entry.project
-        if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink3); heading = true }
         let paused = hub.paused || (hub.alert is .Some(alert) && alert.kind.stops())
         side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, paused)
     }
     for captain in hubs.captains {
         if captain.archived == .Some(true) { continue }
-        if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink3); heading = true }
         side_swarm(app, mut v, captain.id.value, captain.name, captain.settings.goal, captain.state, captain.thread, captain.crew, 0, false)
     }
 }
@@ -165,8 +168,8 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
     if s.page == .Threads && !app.side.filter {
         let count = if s.held { s.held_swarms } else { s.swarm_count }
         if count > 0 {
-            let height = std.num.min(v.height() * 0.25, ftll.design.SIZE_ROW + ftll.design.SIZE_THREAD_TWO * count.to_f32())
-            v.scroll("swarms", ui.Box { h: .Fixed(height) }) { mut v => side_swarms(app, mut v) }
+            let height = std.num.min(v.height() * 0.25, ftll.design.SIZE_ROW + ftll.design.SPACE_X3 + ftll.design.SIZE_THREAD_TWO * count.to_f32())
+            v.scroll("swarms", ui.Box { h: .Fixed(height) }) { mut v => side_swarms(app, mut v, count) }
         }
         v.row("projects", ui.Box { h: .Fixed(58.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
             ftll.design.label(mut v, t, "title", if s.order == .Project { t.word("Projects") } else { t.word("Threads") }, ftll.design.TEXT_SECTION, t.ink3)

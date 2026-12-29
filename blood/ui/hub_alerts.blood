@@ -144,7 +144,7 @@ priv fn hub_wake(text: str) -> Option<Message> {
     let title = if wake.rotation { "Fresh session. " } else { "" }
     let n = wake.events.len()
     if n < 2 {
-        title.push(if n == 0 { "Woke" } else { "Woke · ${wake.events[0]}" })
+        title.push(if n == 0 { "Woke" } else { "Woke: ${wake.events[0]}" })
         let message = single(Line { kind: .Body, text: move title })
         message.wake = true
         message.fresh_session = wake.rotation

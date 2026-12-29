@@ -638,7 +638,10 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
                 let start = row * per_row
                 let end = std.num.min(start + per_row, paths.len())
                 let selected = if current >= start { current - start } else { paths.len() }
-                ftll.design.tabs(mut v, t, "pages-$row", labels[start..end], selected) { i => .Navigate(Route { area: .Hub, path: paths[start + i].clone() }) }
+                v.row_ix(row, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.tabs(mut v, t, "pages-$row", labels[start..end], selected) { i => .Navigate(Route { area: .Hub, path: paths[start + i].clone() }) }
+                    if end == paths.len() { hub_board_marker(app, mut v) }
+                }
             }
         }
         ftll.design.rule(mut v, t, "tabs-rule")

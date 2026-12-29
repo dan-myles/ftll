@@ -280,6 +280,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         tool_images(mut message, item.id, images)
     }
     message.author = !(item.body is .UserMessage || item.body is .SystemNotice || item.body is .Compaction)
+    if message.wake { message.wake_at = item.started_at }
     if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
     if item.parent.is_none() && item.body is .AssistantMessage { text, .. } {
         message.reply_source = text.clone()

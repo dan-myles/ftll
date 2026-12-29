@@ -52,6 +52,14 @@ priv fn thread_root(root: ui.Id) -> ui.Id {
 
 priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    if app.transcript.manager && app.nav.page.is_none() {
+        for hub in app.hub.snapshot.hubs {
+            if hub.is_pm(app.thread) {
+                hub_bar_status(mut v, t, hub)
+                return
+            }
+        }
+    }
     if files_waiting(app) {
         let question = decision_current(app.files.inline) is .Some(i) && app.files.inline.rows[i].ask is .Questions
         ftll.design.mark(mut v, t, "waiting", .Waiting)
@@ -80,6 +88,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
     let compact = width < 540.0
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 }, pad: ui.Insets.xy(if compact { ftll.design.SPACE_X2 } else { ftll.design.SPACE_X5 }, 0.0) }) { mut v =>
         if !app.sidebar && !tabbed(app, v.width()) { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
+        if app.transcript.manager && app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Hub && hub_chat_bar(app, mut v, width) { return }
         if tabbed(app, v.width()) {
             ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
             ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)

@@ -46,7 +46,7 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     })
 }
 
-priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, prompt: bool = false) -> bool needs { ui.WindowHost } {
+priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, prompt: bool = false, wake: bool = false) -> bool needs { ui.WindowHost } {
     if line.caption != .None && line.caption_language != theme.language { localize_caption(mut line, theme) }
     if line.kind == .Thought || line.call.is_some() { localize_activity(mut line, theme.language) }
     let f = base_font
@@ -133,6 +133,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
         lo = hi
     }
     if last == 0 { w.starts.push(0) }
+    if wake { w.starts = [0, last]; w.left = ftll.design.ICON_SIZE + ftll.design.SPACE_X2 }
     let content = (w.starts.len() - 1).to_f32() * f.line_height
     w.height = if line.kind == .Rule { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X10 } else if line.marker > 0 { ftll.design.SPACE_X1 } else { 0.0 }) }
     if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture is .Some(p) {
@@ -142,6 +143,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     if prompt { w.height = content + ftll.design.SPACE_X10 }
     if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X4 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
+    if wake { w.height = std.num.max(ftll.design.SIZE_THREAD, f.line_height) }
     w.inset = (w.height - content) / 2.0
     w.paragraph_gap = gap
     w.inset += gap
@@ -263,7 +265,9 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
             else if k <= t.messages[i].plan.len() && t.messages[i].plan[k - 1] == .Running { f = theme.font(ftll.design.TEXT_UI_STRONG) }
         } else if i > 0 && k == 0 && !t.messages[i - 1].plan.is_empty() { gap += ftll.design.SPACE_X4 }
         let quoted = t.messages[i].quoted_prompt.is_some() && t.messages[i].blocks[k].kind == .Quote
-        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap, quoted, prompt) {
+        let wake = k == 0 && t.messages[i].wake
+        if wake { f = theme.font(ftll.design.TEXT_UI) }
+        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap, quoted, prompt, wake) {
             changed = true
             let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
             t.messages[i].heights.set(k, size)
@@ -345,6 +349,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         chrome += app.prompt_editor.height - ftll.design.SIZE_CONTROL_LG
     }
     if tabbed(app, width) { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
+    if app.nav.panel is .Some(panel) && panel.area == .Hub { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
     if has_checkout(app) { chrome += ftll.design.SIZE_ROW }
     if app.side_parent.is_some() { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_BAR + ftll.design.SIZE_PIXEL }
     chrome += goal_height(app)

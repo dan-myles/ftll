@@ -95,3 +95,28 @@ priv fn hub_reveal(mut t: Transcript, row: u64) {
         i += 1
     }
 }
+
+priv fn wake_view(app: App, mut v: ui.View<Msg>, row: u64, line: Line) {
+    let t = app.theme
+    let message = app.transcript.messages[row]
+    let age = if message.wake_at is .Some(at) { hub_age(t, app.now_ms, at) } else { "" }
+    let meta = if message.background && app.transcript.focused {
+        let handled = if t.language == .Spanish { "resuelto" } else { "handled" }
+        if age.is_empty() { handled } else { "$handled · $age" }
+    } else { age }
+    let glyph = if line.kind != .Disclosure { ftll.design.GLYPH_BOT }
+        else if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }
+    let w = line.layout
+    v.row_ix(0, ui.Box { h: .Fixed(w.height), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap } }) { mut v =>
+        find_marks(mut v, app, line, row, 0, 1)
+        ftll.design.icon(mut v, "event", glyph, t.ink3)
+        v.text_box("summary", line.text, .Fill, .Fixed(w.font.line_height), v.style(ui.Style { font: w.font, color: .Some(t.ink2) }))
+        if !meta.is_empty() { ftll.design.label(mut v, t, "when", meta, ftll.design.TEXT_CAPTION, t.ink3) }
+    }
+    let label = if meta.is_empty() { line.text.clone() } else { "${line.text}, $meta" }
+    if line.kind == .Disclosure {
+        let verb = if line.expanded { t.word("Collapse") } else { t.word("Expand") }
+        v.on_click(.Hub(.RevealWake(row, app.transcript.revision)))
+        v.describe_click_label("$verb $label")
+    } else { v.describe_label(label) }
+}

@@ -53,6 +53,7 @@ pub struct Message {
     source_item: Option<ftll.protocol.TurnItemId> = .None
     plan: Vec<ftll.design.Status> = []
     wake: bool = false
+    wake_at: Option<i64> = .None
     fresh_session: bool = false
     background: bool = false
     folded: bool = false
