@@ -59,12 +59,14 @@ priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64
             if event is .ThreadTitled { row.data.sidebar.title_source = .User }
         }
         .RunStarted { run } => {
+            row.limited = false
             row.runs.push(run.id.clone())
             row.data.status = .Running
             row.data.activity = .None
             row.data.sidebar.wake()
         }
         .RunFinished { run, outcome_, .. } => {
+            row.limited = outcome_ is .Failed { message } && classify_failure(message) == .Limit
             for i in 0..row.runs.len() {
                 if row.runs[i] == run { let _ = row.runs.swap_remove(i) catch { std.NotFound {} => break }; break }
             }

@@ -170,6 +170,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
         }
         .RunStarted { run } => {
             if run.thread == app.thread {
+                retire_failure(mut app.transcript)
                 app.suggestion = .None
                 app.models.accounts.running = run.login.clone()
                 app.models.accounts.refresh = run.login.is_some() || app.models.accounts.refresh
@@ -270,7 +271,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
     if item.body is .Tool { images, .. } && !images.is_empty() {
         tool_images(mut message, item.id, images)
     }
-    message.author = !(item.body is .UserMessage || item.body is .Error || item.body is .SystemNotice || item.body is .Compaction)
+    message.author = !(item.body is .UserMessage || item.body is .SystemNotice || item.body is .Compaction)
     if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
     if !inherited && item.parent.is_none() {
         if item.body is .AssistantMessage { message.source_item = .Some(item.id.clone()) }
@@ -314,6 +315,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         app.items.insert(item.id.clone(), app.transcript.messages.len())
         app.transcript.push(move message)
     }
+    if item.body is .Error && item.parent.is_none() && !inherited { app.transcript.last_error = app.items.lookup(item.id) }
     if item.body is .UserMessage && !app.composer.undelivered.is_empty() { delivery_notice(mut app, item.id) }
     if item.body is .AssistantMessage { streaming: true, .. } {
         if app.items.lookup(item.id) is .Some(row) { app.open_items.insert(item.id.clone(), row) }
@@ -400,7 +402,16 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
             finish_calls(mut app.transcript, id, duration)
             reply_footer(mut app.transcript, id)
             hub_finish_turn(mut app.transcript, id)
-            lifecycle(mut app.transcript,id,status)
+            if status != .Failed || (snapshot.thread.status == .Failed && !snapshot.runs.is_empty() && snapshot.runs[snapshot.runs.len()-1].id == id) {
+                lifecycle(mut app.transcript,id,status)
+            }
+        }
+    }
+    if app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.sidebar.finished == snapshot.thread.sidebar.finished {
+        let paused = limit_card(app)
+        if paused != app.side.list.rows[i].limited {
+            app.side.list.rows[i].limited = paused
+            app.side.list.rows[i].revision += 1
         }
     }
     if app.project_id != snapshot.thread.project { app.models = Models {} }

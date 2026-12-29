@@ -1,0 +1,135 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum FailureKind { Stopped, Login, Key, Limit, Other }
+
+// A port, invoice number or path containing 401 or 429 is not a gateway status.
+priv fn gateway_status(text: str, code: str) -> bool {
+    let offset: u64 = 0
+    while offset < text.len() {
+        let .Some(found) = (try text[offset..text.len()].find(code)).ok() else { break }
+        let i = offset + found
+        offset = i + code.len()
+        if offset < text.len() {
+            let b = text.byte(offset)
+            if !(b == 32 || (b >= 9 && b <= 13) || b == 58 || b == 44 || b == 46 || b == 41) { continue }
+        }
+        let stop = i
+        while stop > 0 {
+            let b = text.byte(stop - 1)
+            if b != 32 && b != 58 && b != 61 { break }
+            stop -= 1
+        }
+        if stop == 0 { return true }
+        let prefix = text[0..stop]
+        for label in ["http", "status", "status code", "gateway returned"] {
+            if !prefix.ends_with(label) { continue }
+            if stop == label.len() { return true }
+            let b = text.byte(stop - label.len() - 1)
+            if b == 32 || (b >= 9 && b <= 13) { return true }
+        }
+    }
+    false
+}
+
+priv fn classify_failure(message: str) -> FailureKind {
+    let s = std.text.lower(message.trim())
+    if s.starts_with("opencode stopped unexpectedly") || s.starts_with("opencode stopped before this run finished") { return .Stopped }
+    if s.starts_with("sign in to ") && s.contains(" again:") { return .Login }
+    if gateway_status(s,"401") || s.contains("invalid api key") || s.contains("invalid_api_key") ||
+        (s.contains(" refused the key ") && s.ends_with("replace it in accounts.")) { return .Key }
+    if gateway_status(s,"429") || s.contains("too many requests") || s.contains("rate limit exceeded") { return .Limit }
+    .Other
+}
+
+// A newer run retires the action even before its first item arrives.
+priv fn retire_failure(mut t: Transcript) {
+    let .Some(i) = std.mem.replace(mut t.recovery, .None) else { return }
+    if i >= t.messages.len() || t.messages[i].failure.is_none() { return }
+    let raw = t.messages[i].blocks[1].text.clone()
+    t.messages[i].failure = .None
+    t.messages[i].blocks.clear()
+    t.messages[i].heights = Heights {}
+    t.messages[i].push(Line { text: raw, kind: .Quote, failed: true })
+    t.revision += 1
+    sync_height(mut t,i)
+}
+
+priv fn offer_recovery(mut t: Transcript, id: ftll.protocol.RunId) -> bool {
+    let .Some(i) = t.last_error else { return false }
+    if i >= t.messages.len() || t.messages[i].turn != .Some(id.clone()) || i < t.inherited { return false }
+    if t.messages[i].failure.is_some() { return true }
+    if !t.messages[i].blocks[0].failed || t.messages[i].blocks[0].kind != .Quote { return false }
+    let raw = t.messages[i].blocks[0].text.clone()
+    t.messages[i].failure = .Some(classify_failure(raw))
+    t.messages[i].blocks.clear()
+    t.messages[i].heights = Heights {}
+    t.messages[i].push(Line { text: "", kind: .Disclosure, expanded: true, until: 3, failed: true })
+    t.messages[i].push(Line { text: raw, kind: .Quote, failed: true })
+    t.messages[i].push(Line { text: "" })
+    disclose(mut t.messages[i],0)
+    t.recovery = .Some(i)
+    t.revision += 1
+    sync_height(mut t,i)
+    true
+}
+
+priv fn limit_card(app: App) -> bool {
+    app.transcript.recovery is .Some(i) && i < app.transcript.messages.len() && app.transcript.messages[i].failure == .Some(.Limit)
+}
+
+priv fn failure_action(app: App, kind: FailureKind, raw: str) -> (str,str,str,Msg) {
+    let es = app.theme.language == .Spanish
+    let when = app.allowance.clock
+    let after = stopped_after(app)
+    match kind {
+        .Stopped => (if es { "OpenCode se detuvo" } else { "OpenCode stopped" },
+            if es { "El agente se cerró inesperadamente. FTLL lo reinicia automáticamente." } else { "The agent exited unexpectedly. FTLL restarts it automatically." },
+            if es { "Escribir un seguimiento" } else { "Write a follow-up" }, .WriteFollowup)
+        .Login => (if es { "Inicia sesión" } else { "Sign-in required" },
+            if es { "Vuelve a iniciar sesión para reanudar este hilo." } else { "Sign in again to resume this thread." },
+            if es { "Iniciar sesión" } else { "Sign in" }, .Preferences(.Page(.Accounts)))
+        .Key => (if es { "El proveedor denegó el acceso" } else { "The provider refused access" },
+            if es { "Comprueba la clave de API del proveedor en Cuentas." } else { "Check the provider’s API key in Accounts." },
+            if es { "Abrir Cuentas" } else { "Open Accounts" }, .Preferences(.Page(.Accounts)))
+        .Limit => {
+            if !when.is_empty() && allowance_time(app) is .Some(at) && after is .Some(n) {
+                if resume_time(app).is_some() {
+                    (if es { "Se reanudará a las $when" } else { "Resuming at $when" },
+                        if es { "FTLL lo reintentará cuando se restablezca el límite." } else { "FTLL will retry when the allowance resets." },
+                        if es { "Cancelar reintento" } else { "Cancel retry" }, .ScheduleRetry(n,at,true))
+                } else {
+                    (if es { "Esperando disponibilidad" } else { "Waiting for capacity" },
+                        if es { "El límite se restablece a las $when." } else { "The next allowance resets at $when." },
+                        if es { "Reanudar a las $when" } else { "Resume at $when" }, .ScheduleRetry(n,at,false))
+                }
+            } else {
+                (if es { "Se alcanzó el límite de uso" } else { "Usage limit reached" },
+                    if es { "El proveedor no ha indicado cuándo se restablecerá la cuota." } else { "The provider hasn’t reported a reset time." },
+                    if es { "Cambiar modelo" } else { "Change model" }, .Picker(.Model))
+            }
+        }
+        .Other => (if es { "Falló la ejecución" } else { "Run failed" }, raw[0..(raw.find("\n") ?? raw.len())].clone(),
+            if es { "Reintentar" } else { "Retry" }, .Side(.Resume(app.thread.clone(),after ?? 0)))
+    }
+}
+
+priv fn failure_view(app: App, mut v: ui.View<Msg>, i: u64, kind: FailureKind) {
+    let t = app.theme
+    let es = t.language == .Spanish
+    let expanded = app.transcript.messages[i].blocks[0].expanded
+    let (heading,hint,action,msg) = failure_action(app,kind,app.transcript.messages[i].blocks[1].text)
+    ftll.design.rule(mut v,t,"top")
+    v.row("action",ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.lamp(mut v,t,"error",if kind == .Limit && resume_time(app).is_some() { .Live } else { .Signal },7.0)
+        v.col("copy",ui.Box { w: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
+            let f = t.font(ftll.design.TEXT_UI_STRONG)
+            v.text_box("heading",heading,.Fill,.Fixed(f.line_height),v.style(ui.Style { font: f, color: .Some(t.ink) }))
+            v.text_box("detail",hint,.Fill,.Fixed(f.line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
+        }
+        if stopped_after(app).is_some() { ftll.design.button(mut v,t,"next",action,move msg) }
+        let details = if expanded { if es { "Ocultar detalles" } else { "Hide details" } } else if es { "Ver detalles" } else { "Show details" }
+        ftll.design.button(mut v,t,"details",details,.FailureDetails(i,app.transcript.revision),ftll.design.Button { tone: .Quiet })
+    }
+    ftll.design.rule(mut v,t,"bottom")
+}

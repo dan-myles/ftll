@@ -35,6 +35,7 @@ pub struct Line {
 }
 
 pub struct Message {
+    failure: Option<FailureKind> = .None
     delegation: Option<Delegation> = .None
     origin: Option<ftll.protocol.ForkOrigin> = .None
     stopped: bool = false
@@ -54,6 +55,8 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    last_error: Option<u64> = .None
+    recovery: Option<u64> = .None
     steps: Map<ftll.protocol.TurnItemId, StepLocation> = Map.new()
     keyboard_focus: bool = false
     inherited: u64 = 0

@@ -14,7 +14,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/context.rs | composer.blood, ../desktop/prompt_store.blood | Partial. terminal_excerpt.blood adds removable selections to the next message. Up to eight excerpts stay with the thread in memory. Restored prompts include quote, file paths and conversation. Switch draft cycles through conflicting copies. |
 | composer/input.rs | prompt_editor.blood, prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial. Shared multiline editor, IME preedit, selection, undo and clipboard. Spellcheck, native candidate placement and height animation remain. |
 | composer/keys.rs | prompt_editor.blood, prompt_prefs.blood | Partial |
-| composer/limits.rs | allowance.blood, ../desktop/assets.blood | Partial. Fullest meter and scheduled retry. Missing account tooltip and error card integration. |
+| composer/limits.rs | allowance.blood, ../desktop/assets.blood | Partial. Fullest meter and scheduled retry. The retry action moves into a failed turn when the provider reports a limit. Missing account tooltip. |
 | composer/logins.rs | logins.blood, pickers.blood, client.blood | Partial |
 | composer/mentions.rs | mentions.blood, composer.blood | Thread, project, model and file choices. Only picked paths become workspace attachments. |
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
@@ -25,7 +25,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/references.rs | references.blood, mentions.blood | Linked and open pull requests, past requests and local filtering by number, branch, author or title. |
 | composer/scenes.rs | scenes.blood | Partial |
 | composer/send_options.rs | send_options.blood, ack.blood | Partial. Send and move after acceptance. Multi-model comparison missing. |
-| composer/suggestion.rs | suggestion.blood, prompt_editor.blood, ../desktop/suggestion.blood | One immediate request per completed run across watching windows. Tab or Right accepts the hint. Verified on scripted events only, without spending model quota. |
+| composer/suggestion.rs | suggestion.blood, chrome.blood, ../desktop/suggestion.blood | One immediate request per completed run across watching windows. Tab or Right accepts the hint. Verified on scripted events only, without spending model quota. |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | copy.rs | sidebar_view.blood, swarms.blood | Partial. Both use Swarms. The label is still repeated. |
 | i18n/es.rs | ../design/theme.blood, settings_general.blood | Partial. Spanish lookup covers shared labels and settings. Many views still have English strings. |
@@ -75,7 +75,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
 | thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Expansion keeps the full output. Terminal styling differs. |
 | thread/quote.rs | composer.blood | Partial |
-| thread/recovery.rs |  | Missing |
+| thread/recovery.rs | failed_turn.blood, activity.blood, allowance.blood | Partial. Latest failure actions and expandable provider details. Sidebar limit status follows run events and snapshots. Missing resuming animation. |
 | thread/scenes.rs | scenes.blood, thread_scenes.blood, thread_samples.blood | Partial |
 | thread/side.rs | side_chat.blood, layout.blood, viewport.blood, ../desktop/side_chat.blood | Partial. Fork questions and quotes open a new window. The two panes share measured rows with independent scrolling. Nested parent paths, quote styling and live fork verification remain. |
 | thread/state.rs | transcript.blood, selection.blood | Partial |

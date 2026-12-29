@@ -90,8 +90,10 @@ priv fn sample_failure(mut app: App, name: str) -> bool {
     }
     if name == "state-resuming" { s.thread.resume_at = .Some(ftll.protocol.ResumeAt { after: 1, at: reset }) }
     sample_restore(mut app, s)
-    if !retry {
-        apply(mut app, .Core(.RunFinished { thread: s.thread.id.clone(), run: s.runs[0].id.clone(), outcome_: .Failed { message: why } }))
+    app.model = "Big pickle"
+    if name == "state-error-details" && app.transcript.recovery is .Some(row) {
+        disclose(mut app.transcript.messages[row],0)
+        sync_height(mut app.transcript,row)
     }
     if name == "es-limited" { app.theme.language = .Spanish }
     if name == "state-limited" || name == "state-resuming" || name == "es-limited" {

@@ -75,7 +75,7 @@ priv fn allowance_height(app: App) -> f32 {
     if !shows_allowance(app) { return 0.0 }
     let .Some(meter) = app.allowance.meter else { return 0.0 }
     if !meter.limited && meter.percent < 75.0 { return 0.0 }
-    if meter.limited && !app.allowance.clock.is_empty() && allowance_time(app).is_some() && stopped_after(app).is_some() {
+    if !limit_card(app) && meter.limited && !app.allowance.clock.is_empty() && allowance_time(app).is_some() && stopped_after(app).is_some() {
         return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SPACE_X3
     }
     ftll.design.TEXT_UI.line_height * app.theme.text_scale
@@ -92,7 +92,7 @@ priv fn allowance_view(app: App, mut v: ui.View<Msg>) {
     let title = if meter.limited { if es { "Se alcanzó el límite de $label" } else { "$label limit reached" } }
         else if es { "$label $percent% usado" } else { "$label $percent% used" }
     let when = app.allowance.clock
-    if meter.limited && !when.is_empty() && allowance_time(app) is .Some(at) && stopped_after(app) is .Some(after) {
+    if !limit_card(app) && meter.limited && !when.is_empty() && allowance_time(app) is .Some(at) && stopped_after(app) is .Some(after) {
         let cancel = resume_time(app).is_some()
         let heading = if cancel { if es { "Se reanudará a las $when" } else { "Resuming at $when" } } else { title.clone() }
         let detail = if cancel { if es { "FTLL lo reintentará cuando se restablezca el límite." } else { "FTLL will retry when the allowance resets." } }

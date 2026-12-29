@@ -15,6 +15,7 @@ pub struct Wrap {
 }
 
 priv fn estimate(line: Line) -> f32 {
+    if line.kind == .Disclosure && line.failed { return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 }
     match line.kind {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
         .Delivery => if line.delivery is .Some(failed) && failed.state is .Discarded { ftll.design.SIZE_ROW } else { ftll.design.SIZE_NEW_THREAD_ROW }

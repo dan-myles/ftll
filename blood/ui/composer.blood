@@ -163,6 +163,7 @@ priv fn prompt_counter(draft: str) -> u64 {
 
 priv fn context_height(app: App) -> f32 {
     let n: u64 = 0
+    if suggested(app) { n += 1 }
     if app.delivery.checking || app.delivery.lost > 0 { n += 1 }
     if has_excerpts(app) { n += std.num.min(2, app.excerpts.len()) }
     if git_review_count(app) > 0 { n += 1 }

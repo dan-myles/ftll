@@ -39,7 +39,7 @@ priv fn side_tabs(app: App, mut v: ui.View<Msg>) {
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, clip_children: true, ..t.interactive(if active { t.select } else { t.row_ground }, .Rest) })
         v.row("tab-${id.value}", ui.Box { w: .Fixed(196.0), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), gap: ftll.design.SPACE_X1, style }) { mut v =>
             side_title(mut v, t, thread.title, active || thread.sidebar.unread, 130.0)
-            if thread.status != .Idle { side_status(mut v, t, thread, "") }
+            if thread.status != .Idle { side_status(mut v, t, thread, "", s.list.rows[i].limited && thread.status == .Failed) }
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close tab", .Side(.CloseTab(n)))
         }
         v.on_click(.WatchThread(id.clone()))

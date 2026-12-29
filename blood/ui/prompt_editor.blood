@@ -114,8 +114,7 @@ priv fn draft_view(app: App, mut v: ui.View<Msg>, hint: str) {
     let t = app.theme
     let clip = v.style(ui.Style { clip_children: true })
     v.col("editor", ui.Box { h: .Fixed(e.height), style: clip }) { mut v =>
-        if app.suggestion is .Some(s) && suggested(app) { draft_paint(e, mut v, t, s.text) }
-        else { draft_paint(e, mut v, t, hint) }
+        draft_paint(e, mut v, t, hint)
         let clear = ui.Color.clear()
         let input = v.style(ui.Style {
             bg: .Some(clear), pressed_bg: .Some(clear), hover_bg: .Some(clear)

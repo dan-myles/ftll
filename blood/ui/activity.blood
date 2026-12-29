@@ -84,6 +84,7 @@ priv fn show_thought(mut message: Message, open: bool) {
 
 priv fn lifecycle(mut t: Transcript, id: ftll.protocol.RunId, status: ftll.protocol.RunStatus) {
     if status != .Interrupted && status != .Failed { return }
+    if status == .Failed && offer_recovery(mut t,id) { return }
     let text = if status == .Interrupted { "Turn interrupted" } else { "Turn failed" }
     let message = single(Line { text, kind: .Command, failed: status == .Failed })
     message.stopped = true

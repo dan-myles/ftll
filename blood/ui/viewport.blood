@@ -139,6 +139,11 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if k == 0 && !app.construct.active && turn_author(app.transcript, i) {
             paint_author(app, mut v, i)
         }
+        if k == 0 && app.transcript.messages[i].failure is .Some(kind) {
+            if w.paragraph_gap > 0.0 { v.spacer("author-gap",.Hug,.Fixed(w.paragraph_gap)) }
+            failure_view(app,mut v,i,kind)
+            return
+        }
         if line.kind == .Plan {
             let steps = app.transcript.messages[i].plan
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.paragraph_gap, w: w.width, h: w.height - w.paragraph_gap }, fill: theme.raised })

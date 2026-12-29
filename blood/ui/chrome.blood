@@ -302,6 +302,13 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
         transport(app, mut v)
         offline_message(app, mut v)
         allowance_view(app, mut v)
+        if app.suggestion is .Some(s) && suggested(app) {
+            v.row("next-prompt",ui.Box { h: .Fixed(ftll.design.SIZE_ROW), gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                let font = t.font(ftll.design.TEXT_UI)
+                v.text_box("hint",s.text,.Fill,.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink2) }))
+                ftll.design.button(mut v,t,"accept","Tab",.AcceptSuggestion(s.serial))
+            }
+        }
         composer(app, mut v)
         checkout_strip(app, mut v)
     }

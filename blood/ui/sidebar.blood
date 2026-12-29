@@ -30,6 +30,7 @@ pub struct SideSection {
 }
 
 pub struct SideThread {
+    limited: bool = false
     data: ftll.protocol.Thread
     moving: Option<ftll.protocol.TransferMove> = .None
     runs: Vec<ftll.protocol.RunId> = []

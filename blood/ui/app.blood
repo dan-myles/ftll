@@ -131,6 +131,8 @@ pub enum Msg {
     SwarmGoal(ui.Id, ui.InputEvent)
     Mention(MentionAction)
     DraftInput(ui.Id, ui.InputEvent)
+    WriteFollowup
+    FailureDetails(u64,u64)
     ScheduleRetry(u64, i64, bool)
     Suggestions
     AcceptSuggestion(u64)
@@ -417,6 +419,14 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if changed { mention_refresh(mut app) }
         }
         .Edit(value) => { app.prompts.revision += 1; app.prompts.recall = .None; app.draft = move value; if app.editing.is_none() { retain_mentions(mut app) } }
+        .WriteFollowup => cmds.focus(composer_field(app))
+        .FailureDetails(i,rev) => {
+            if app.transcript.revision == rev && app.transcript.recovery == .Some(i) && i < app.transcript.messages.len() && app.transcript.messages[i].failure.is_some() {
+                disclose(mut app.transcript.messages[i],0)
+                sync_height(mut app.transcript,i)
+                refresh(mut app)
+            }
+        }
         .ScheduleRetry(after, at, cancel) => schedule_retry(mut app, after, at, cancel)
         .Suggestions => toggle_suggestions(mut app)
         .DismissSuggestion => app.suggestion = .None
