@@ -1,0 +1,62 @@
+namespace ftll.client
+
+priv struct Terminal {
+    thread: ftll.protocol.ThreadId
+    buffer: Vec<u8> = []
+}
+
+priv fn terminal_data(mut state: State, mut terminal: Terminal, data: Vec<u8>, out: std.sync.Channel<Update>) fails { ftll.link.LinkError } {
+    terminal.buffer.append_copy(data)
+    let at: u64 = 0
+    while terminal.buffer.len() - at >= 5 {
+        let n = std.bytes.load_u32_le(terminal.buffer, at + 1).to_u64()
+        if n > ftll.protocol.MAX_TERMINAL_FRAME { fail .Protocol("Terminal frame exceeds limit") }
+        let start = at + 5
+        let end = start + n
+        if end > terminal.buffer.len() { break }
+        let frame: ftll.protocol.TerminalFrame = match terminal.buffer[at] {
+            0 => .Output(terminal.buffer.slice(start, end))
+            1 if n >= 8 => .Reset { offset: std.bytes.load_u64_le(terminal.buffer, start), preamble: terminal.buffer.slice(start + 8, end) }
+            2 if n == 5 => .Exited(if terminal.buffer[start] == 1 { .Some(std.bytes.load_u32_le(terminal.buffer, start + 1).to_i32()) } else { .None })
+            3 if n == 4 => .Resized(ftll.protocol.TerminalSize { cols: std.bytes.load_u16_le(terminal.buffer, start), rows: std.bytes.load_u16_le(terminal.buffer, start + 2) })
+            4 if n == 0 => .Closed
+            _ => fail .Protocol("Malformed terminal frame")
+        }
+        if state.shells.remove(terminal.thread) is .Some(pty) {
+            match frame {
+                .Output(bytes) => pty.offset = .Some((pty.offset ?? 0) + bytes.len())
+                .Reset { offset, .. } => pty.offset = .Some(offset)
+                _ => ()
+            }
+            state.shells.insert(terminal.thread.clone(), move pty)
+        }
+        emit(out, .Terminal(terminal.thread.clone(), move frame))?
+        at = end
+    }
+    if at > 0 { terminal.buffer = terminal.buffer.slice(at, terminal.buffer.len()) }
+}
+
+priv struct Pty {
+    terminal: ftll.protocol.TerminalId
+    size: ftll.protocol.TerminalSize = ftll.protocol.TerminalSize { cols: 75, rows: 32 }
+    offset: Option<u64> = .None
+    input: Vec<u8> = []
+}
+
+priv fn attach(mut live: Session, stream: ftll.link.Stream, thread: ftll.protocol.ThreadId, pty: Pty) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let _ = plain(mut live, stream, .TerminalAttach { thread: thread.clone(), terminal: pty.terminal.clone(),
+        size: pty.size, after: pty.offset, open: .Some(ftll.protocol.TerminalOpen {}) }, .Terminal(thread.clone()))?
+}
+
+priv fn flush_input(mut state: State, mut live: Session, stream: ftll.link.Stream) needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    for id in live.terminals.keys_view() {
+        let .Some(t) = live.terminals.get_view(id) else { continue }
+        if state.shells.get_view(t.thread) is .Some(entry) && entry.input.is_empty() { continue }
+        let .Some(pty) = state.shells.remove(t.thread) else { continue }
+        if live.lanes.send(id, pty.input)? is .Some(frame) {
+            pty.input.clear()
+            write(stream, live.limit, move frame)?
+        }
+        state.shells.insert(t.thread.clone(), move pty)
+    }
+}

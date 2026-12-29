@@ -1,0 +1,37 @@
+# Blood app client
+
+Use ftll.client.launch before opening the window. Pass its Launch and two
+bounded channels to run on a scoped worker. Send Op values without blocking
+and drain Update values in order on the host. Close the update channel and
+cancel the task when the last window closes. Root providers are std.sys.Host,
+std.os.Libc, std.tasks.PoolTasks, ftll.link.OpenSsl and ftll.keychain.Security.
+The desktop uses Scripted only with an explicit scene. A fresh installation
+can select local startup with --run-here or pipe a TLS client pairing link
+to --pair-stdin. No pairing link belongs in process arguments.
+
+Paths below are relative to native/crates/ftll-client/src. Partial or missing
+rows block cutover.
+
+| Rust | Blood | Coverage |
+| --- | --- | --- |
+| lib.rs | connection.blood, local.blood | Launch and local configuration |
+| role.rs | role.blood | Role discovery, choice and service detection |
+| local.rs | local.blood | Partial. Detached startup and handover checks. Service install missing |
+| remote.rs | remote.blood | Partial. TLS code pairing, saved pin and forget. Missing QUIC, ask and LAN browser |
+| connection.rs | connection.blood | Partial. Shell and thread resume, command retry, terminal lanes. Missing fleet streams, grep and blob transfers |
+| store.rs | store.blood, connection.blood, ../ui/client.blood | Partial. Shell and selected thread. Missing ancillary views |
+| store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Partial. Queue and snapshot, missing some delivery events |
+| store/sidebar.rs | store.blood | Partial. Projects, thread lifecycle and status, missing organization events |
+| terminal.rs | terminal.blood, connection.blood | Partial. Attach, output, input, resize and reconnect. Missing list, close, multiple terminals |
+| device.rs | device.blood | Partial. Bounded attachments, missing device operations |
+| session_file.rs | session_file.blood | Selected file import and format allowlists |
+| userdata.rs | userdata.blood | Partial. Bounded reads and atomic replacement, missing writer batching |
+| userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
+| app_update.rs | app_update.blood | Partial. Version refusal, missing staging and consent |
+| this_mac.rs | missing | Survey and removal |
+| stage.rs | missing | Scene lanes |
+| screen.rs | missing | Screen lanes |
+
+needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
+needs ftll.ui: asynchronous preference replies, navigation by thread ID and
+a live connection label in chrome. Live preferences currently return Unavailable.

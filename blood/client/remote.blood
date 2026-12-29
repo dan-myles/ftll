@@ -115,3 +115,15 @@ test "a pinned pairing returns the matching release before trust" {
         }
     }
 }
+
+pub fn pair_stdin() needs {
+    ftll.keychain.Security, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock,
+    std.sys.Random, std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl
+} fails { ftll.link.LinkError } {
+    let .Some(dir) = root() else { fail .Protocol("Cannot locate the FTLL data folder") }
+    let bytes = std.sys.Stdio.read_all_bytes(1025) catch { _ => fail .Protocol("Cannot read pairing link") }
+    let link = bytes.to_str() catch { _ => fail .Protocol("Invalid pairing link") }
+    let data = "$dir/client"
+    let _ = pair(data, ftll.keychain.open(data), link, "FTLL desktop")?
+    choose(dir, Choice { role: .Client }) catch { _ => fail .Protocol("Cannot save role") }
+}

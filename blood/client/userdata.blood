@@ -1,0 +1,36 @@
+namespace ftll.client
+
+@derive(Copy)
+pub enum AppFile { Keybindings, Window, Settings }
+
+priv fn AppFile.path(file: AppFile, dir: str) -> str {
+    match file {
+        .Keybindings => "$dir/keybindings.json"
+        .Window => "$dir/window.json"
+        .Settings => "$dir/settings.json"
+    }
+}
+
+priv const MAX_FILE: u64 = 256 * 1024
+
+pub fn AppFile.read(file: AppFile, dir: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ftll.link.LinkError } {
+    let fd = std.sys.Fs.open(file.path(dir), .Read) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => ?
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = std.bytes.Bytes.new()
+    while data.len() <= MAX_FILE {
+        if std.sys.Fs.read_some_max(fd, mut data, MAX_FILE + 1 - data.len())? == 0 { break }
+    }
+    if data.len() > MAX_FILE { fail .Protocol("App file exceeds 256 KB") }
+    .Some(data.to_str()?)
+}
+
+pub fn AppFile.save(file: AppFile, dir: str, contents: str) needs { std.sys.Fs } fails { std.sys.IoError, ftll.link.LinkError } {
+    if contents.len() > MAX_FILE { fail .Protocol("App file exceeds 256 KB") }
+    let target = file.path(dir)
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$target.partial", contents)?
+    std.sys.Fs.rename("$target.partial", target)?
+}

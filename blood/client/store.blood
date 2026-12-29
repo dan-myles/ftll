@@ -1,0 +1,53 @@
+namespace ftll.client
+
+pub struct Store {
+    pub projects: Vec<ftll.protocol.Project> = []
+    pub threads: Vec<ftll.protocol.Thread> = []
+}
+
+pub fn Store.reset(mut store: Store, move shell: ftll.protocol.ShellSnapshot) {
+    store.projects = move shell.projects
+    store.threads = move shell.threads
+}
+
+pub fn Store.apply(mut store: Store, record: ftll.protocol.EventRecord) {
+    let .Core(event) = record.event else { return }
+    match event {
+        .ProjectAdded { project } | .ProjectUpdated { project } => {
+            for i in 0..store.projects.len() {
+                if store.projects[i].id == project.id { store.projects[i] = project.clone(); return }
+            }
+            store.projects.push(project.clone())
+        }
+        .ThreadCreated { thread } | .ThreadImported { thread, .. } => {
+            store.forget(thread.id)
+            store.threads.insert(0, thread.clone()) ?? ()
+        }
+        .ThreadDeleted { thread } => store.forget(thread)
+        _ => {
+            let .Some(id) = record.event.thread() else { return }
+            for i in 0..store.threads.len() {
+                if store.threads[i].id != id { continue }
+                match event {
+                    .ThreadRenamed { title, .. } | .ThreadTitled { title, .. } => store.threads[i].title = title.clone()
+                    .ThreadStatusChanged { status, activity, .. } => {
+                        store.threads[i].status = status
+                        store.threads[i].activity = activity.clone()
+                    }
+                    .RunStarted { .. } => store.threads[i].status = .Running
+                    .RunFinished { .. } => store.threads[i].status = .Idle
+                    .ThreadRuntimeModeSet { mode, .. } => store.threads[i].runtime_mode = mode
+                    _ => return
+                }
+                store.threads[i].updated_at = record.at
+                return
+            }
+        }
+    }
+}
+
+priv fn Store.forget(mut store: Store, id: ftll.protocol.ThreadId) {
+    for i in 0..store.threads.len() {
+        if store.threads[i].id == id { let _ = store.threads.remove(i) catch { std.NotFound {} => return }; return }
+    }
+}

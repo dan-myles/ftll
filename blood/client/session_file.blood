@@ -1,0 +1,105 @@
+namespace ftll.client
+
+pub struct Conversation {
+    pub agent: str = ""
+    pub path: str
+    pub messages: Vec<ftll.protocol.TranscriptMessage> = []
+    pub shortened: bool = false
+}
+
+priv struct Entry {
+    source: str
+    role: ftll.protocol.TranscriptRole
+    text: str
+    session: Option<str> = .None
+}
+
+priv fn extract(row: std.json.Cursor) -> Option<Entry> fails { std.json.Bad } {
+    if row.str_or("method", "")? == "session/update" {
+        let params = row.field("params")?
+        let update = params.field("update")?
+        let role: ftll.protocol.TranscriptRole = match update.str_or("sessionUpdate", "")? {
+            "user_message_chunk" => .User
+            "agent_message_chunk" => .Assistant
+            _ => return .None
+        }
+        let part = update.field("content")?
+        if part.str_or("type", "")? != "text" { return .None }
+        return .Some(Entry { source: "ACP", role, text: part.field("text")?.as_str()?, session: params.opt_str("sessionId")? })
+    }
+    let kind = row.str_or("type", "")?
+    let message = match kind {
+        "user" | "assistant" | "message" => {
+            if row.bool_or("isMeta", false)? || row.bool_or("isSidechain", false)? { return .None }
+            row.field("message")?
+        }
+        "response_item" => {
+            let payload = row.field("payload")?
+            if payload.str_or("type", "")? != "message" { return .None }
+            payload
+        }
+        _ => return .None
+    }
+    let role: ftll.protocol.TranscriptRole = match message.str_or("role", "")? {
+        "user" => .User
+        "assistant" => .Assistant
+        _ => return .None
+    }
+    let source = match kind { "message" => "Pi", "response_item" => "Codex", _ => "Claude Code" }
+    let content = message.field("content")?
+    let text = content.as_str() catch {
+        std.json.Bad { .. } => {
+            let parts: Vec<str> = []
+            while content.next_elem()? is .Some(part) {
+                match part.str_or("type", "") ?? "" {
+                    "text" | "input_text" | "output_text" => if (try part.opt_str("text")) is .Ok(.Some(value)) { parts.push(move value) }
+                    _ => ()
+                }
+            }
+            std.text.join(parts, "\n")
+        }
+    }
+    .Some(Entry { source, role, text })
+}
+
+pub fn session_file(path: str) -> Conversation needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, ftll.link.LinkError, ftll.protocol.InvalidTranscript, std.json.Bad } {
+    let .Inline { data, .. } = read_local(path, ftll.protocol.MAX_ATTACHMENT_BYTES)? else { fail .Protocol("Choose a session file") }
+    let preview = path.clone()
+    if std.sys.Env.var("HOME") is .Some(home) && path.starts_with("$home/") { preview = "~${path[home.len()..path.len()]}" }
+    let result = Conversation { path: "" }
+    for c in preview.chars() { if c >= 32 && (c < 127 || c > 159) { std.text.push_char(mut result.path, c) } }
+    let docs = std.json.Cursor.new(data.bytes)
+    let messages = std.VecDeque.new<ftll.protocol.TranscriptMessage>()
+    let used: u64 = 0
+    let session: Option<str> = .None
+    let chunked = false
+    while docs.next_doc()? is .Some(row) {
+        let .Some(entry) = extract(row) ?? .None else { continue }
+        let chunk = entry.source == "ACP"
+        if entry.text.is_empty() || (!chunk && entry.text.trim().is_empty()) { continue }
+        if entry.session is .Some(id) {
+            if session is .Some(prior) && id != prior { fail .Protocol("Choose an ACP log with a single session") }
+            session = .Some(id.clone())
+        }
+        if result.agent.is_empty() { result.agent = entry.source.clone() }
+        else if result.agent != entry.source { result.agent = "Mixed" }
+        used += entry.text.len()
+        if chunk && chunked && messages.back() is .Some(last) && last.role == entry.role {
+            let .Some(previous) = messages.pop_back() else { fail .Protocol("Missing conversation") }
+            previous.text.push(entry.text)
+            messages.push_back(move previous)
+        } else {
+            messages.push_back(ftll.protocol.TranscriptMessage { role: entry.role, text: entry.text.clone() })
+        }
+        chunked = chunk
+        while used > ftll.protocol.MAX_TRANSCRIPT_TEXT || messages.len() > ftll.protocol.MAX_MESSAGES {
+            if messages.len() == 1 { fail .Protocol("A message exceeds 256 KB") }
+            let .Some(first) = messages.pop_front() else { fail .Protocol("Missing conversation") }
+            used -= first.text.len()
+            result.shortened = true
+        }
+    }
+    while messages.pop_front() is .Some(m) { if !m.text.trim().is_empty() { result.messages.push(move m) } }
+    ftll.protocol.validate_transcript(result.messages)?
+    move result
+}

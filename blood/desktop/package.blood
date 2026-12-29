@@ -5,6 +5,10 @@ Package {
     deps: [
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ftll.design", allow_ffi: true }
+        Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.link", allow_ffi: true }
+        Dep { name: "ftll.keychain", allow_ffi: true }
+        Dep { name: "ftll.client", allow_ffi: true, caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ftll.ui", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

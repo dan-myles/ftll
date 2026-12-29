@@ -1,0 +1,37 @@
+namespace ftll.client
+
+pub fn read_local(path: str, left: u64) -> ftll.protocol.Attachment needs { std.sys.Fs } fails { std.sys.IoError, ftll.link.LinkError } {
+    let info = std.sys.Fs.stat(path)?
+    if info.kind == .Dir { return .Path { path: path.clone() } }
+    if info.kind != .File { fail .Protocol("Choose a regular file") }
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let limit = std.num.min(left, ftll.protocol.MAX_ATTACHMENT_BYTES)
+    let data = std.bytes.Bytes.new()
+    while data.len() <= limit {
+        if std.sys.Fs.read_some_max(fd, mut data, std.num.min(65536, limit + 1 - data.len()))? == 0 { break }
+    }
+    if data.len() > limit { fail .Protocol("Attachment exceeds the message limit") }
+    let name = std.path.file_name(path) ?? "attachment"
+    let mime = ftll.protocol.mime_for(name, data)
+    .Inline { name, mime, data: ftll.protocol.InlineBytes { bytes: std.bytes.Bytes.into_vec(move data) } }
+}
+
+priv fn prepare(move command: ftll.protocol.CoreCommand) -> ftll.protocol.CoreCommand needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let .MessageSend { thread, text, attachments, delivery } = command else { return move command }
+    if attachments.len() > ftll.protocol.MAX_ATTACHMENTS { fail .Protocol("Too many attachments") }
+    let files: Vec<ftll.protocol.Attachment> = []
+    let left = ftll.protocol.MAX_MESSAGE_BYTES
+    for file in attachments {
+        let value = match file {
+            .Path { path } => read_local(path, left) catch { std.sys.IoError { .. } => fail .Protocol("Cannot read attachment"), _ => ? }
+            _ => file.clone()
+        }
+        if value is .Inline { data, .. } {
+            if data.bytes.len() > left { fail .Protocol("Message exceeds the attachment limit") }
+            left -= data.bytes.len()
+        }
+        files.push(move value)
+    }
+    .MessageSend { thread: thread.clone(), text: text.clone(), attachments: move files, delivery }
+}

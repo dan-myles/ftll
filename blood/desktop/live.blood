@@ -1,0 +1,86 @@
+namespace ftll.desktop
+
+priv layer Live(move sender: std.sync.Sink<ftll.client.Op>): ftll.ui.Client {
+    let sink: std.sync.Sink<ftll.client.Op> = move sender
+    defer release_ops(move sink)
+    fn preferences(_request: ftll.ui.PreferenceRequest, _state: ftll.ui.Preferences) -> ftll.ui.PreferenceReply fails { ftll.ui.Unavailable } {
+        fail ftll.ui.Unavailable { reason: "Live settings and setup are unavailable" }
+    }
+    fn dispatch(command: ftll.protocol.CoreCommand, context: ftll.ui.RequestContext) -> Vec<ftll.protocol.Event> fails { ftll.ui.Unavailable } {
+        if context.thread.value.is_empty() { fail ftll.ui.Unavailable { reason: "Select a thread first" } }
+        let origin = ftll.client.Origin { window: context.window, thread: context.thread.clone(), serial: context.serial }
+        if sink.try_send(.Send(move origin, command.clone())).is_err() { fail ftll.ui.Unavailable { reason: "Client busy. Try again" } }
+        []
+    }
+}
+
+priv fn sidebar(mut app: ftll.ui.App, store: ftll.client.Store, ops: std.sync.Channel<ftll.client.Op>) {
+    let selected: u64 = 0
+    for i in 0..store.threads.len() {
+        if store.threads[i].id == app.thread { selected = i; break }
+    }
+    app.recent.clear()
+    if store.threads.is_empty() {
+        app.status = "No threads"
+        if !store.projects.is_empty() { app.project = store.projects[0].name.clone() }
+        return
+    }
+    let thread = store.threads[selected]
+    if thread.id != app.thread {
+        if ops.try_send(.Watch(thread.id.clone())).is_err() { app.problem = "Cannot subscribe to thread"; return }
+        app.thread = thread.id.clone()
+        app.draft = ""
+        app.attachments.clear()
+        app.serial += 1
+    }
+    app.status = thread.title.clone()
+    for project in store.projects { if project.id == thread.project { app.project = project.name.clone() } }
+    for row in store.threads {
+        if row.id == thread.id { continue }
+        let title = row.title.clone()
+        if row.project != thread.project {
+            for project in store.projects { if project.id == row.project { title = "${project.name} / $title"; break } }
+        }
+        app.recent.push(move title)
+    }
+}
+
+priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) {
+    match move update {
+        .Shell(snapshot) => {
+            desk.store.reset(move snapshot)
+            for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
+        }
+        .Sidebar(record) => {
+            desk.store.apply(record)
+            for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
+        }
+        other => {
+            for i in 0..desk.pages.len() { deliver_page(mut desk.pages[i].state, other) }
+        }
+    }
+}
+
+priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
+    match update {
+        .Connected(reset) => {
+            if reset { app = ftll.ui.App { theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+            app.problem = ""
+        }
+        .Problem(reason) => app.problem = reason.clone()
+        .Failed(origin, reason) => {
+            if origin.thread == app.thread && origin.window == app.transcript.host && origin.serial == app.serial {
+                app.problem = reason.clone()
+            }
+        }
+        .Thread(snapshot) => ftll.ui.restore(mut app, snapshot)
+        .Event(record) => ftll.ui.apply(mut app, record.event)
+        .Terminal(thread, frame) => {
+            if app.thread != thread { return }
+            ftll.ui.terminal_frame(mut app, frame)
+        }
+        _ => ()
+    }
+}
+
+priv fn release_ops(move sender: std.sync.Sink<ftll.client.Op>) { std.sync.Sink.release(move sender) }

@@ -8,6 +8,8 @@ pub service Client {
 pub struct Unavailable { reason: str }
 
 pub struct RequestContext {
+    window: u64 = 0
+    thread: ftll.protocol.ThreadId = ftll.protocol.ThreadId { value: "" }
     running: bool
     ordinal: u64
     serial: u64
@@ -61,7 +63,7 @@ pub layer Scripted: Client {
 
 priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool needs { Client } {
     app.serial += 1
-    let ctx = RequestContext { running: app.run.is_some(), ordinal: app.items.len(), serial: app.serial }
+    let ctx = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: app.items.len(), serial: app.serial }
     if command is .QueueSendNow { id, .. } {
         for row in app.composer.queue { if row.id == id { ctx.queued = .Some(row.clone()); break } }
     }
@@ -174,4 +176,21 @@ priv fn sync_height(mut transcript: Transcript, row: u64) {
     transcript.heights.set(row, size)
     if transcript.follow { transcript.scroll = transcript.bottom() }
     else if old <= transcript.scroll { transcript.scroll += transcript.heights.top(row + 1) - old }
+}
+
+pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
+    if snapshot.thread.id != app.thread { return }
+    app.transcript = Transcript { host: app.transcript.host }
+    app.items.clear()
+    app.ordinals.clear()
+    app.open_items.clear()
+    app.run = .None
+    app.composer = ftll.protocol.ComposerState {
+        queue: snapshot.queue.clone(), usage: snapshot.usage.clone(),
+        session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
+    }
+    for item in snapshot.items { upsert(mut app, item) }
+    for run in snapshot.runs { if run.status is .Running { app.run = .Some(run.id.clone()) } }
+    app.status = snapshot.thread.title.clone()
+    app.model = snapshot.thread.model.clone() ?? snapshot.thread.backend.clone()
 }
