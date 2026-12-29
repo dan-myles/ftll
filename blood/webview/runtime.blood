@@ -1,5 +1,8 @@
 namespace ftll.webview
 
+@repr(C)
+priv struct Frame { x: f64,y: f64,w: f64,h: f64 }
+
 pub extern service WebKit {
     priv fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
     priv fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
@@ -9,7 +12,7 @@ pub extern service WebKit {
     priv fn three(obj: u64, sel: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
     priv fn four(obj: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
     priv fn data(obj: u64, sel: u64, @ptr bytes: [u8], n: u64) -> u64 = "objc_msgSend"
-    priv fn frame(obj: u64, sel: u64, move rect: objc.CgRect, config: u64) -> u64 = "objc_msgSend"
+    priv fn frame(obj: u64, sel: u64, move rect: Frame, config: u64) -> u64 = "objc_msgSend"
     priv fn utf8(obj: u64, sel: u64) -> Option<str> = "objc_msgSend"
     priv fn allocate(parent: u64, name: std.ffi.CStr, extra: u64) -> u64 = "objc_allocateClassPair"
     priv fn add(cls: u64, sel: u64, imp: u64, encoding: std.ffi.CStr) -> bool = "class_addMethod"

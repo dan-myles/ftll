@@ -47,7 +47,7 @@ pub fn open(parent: u64,w: f64,h: f64,page: Page) -> Studio needs { WebKit } fai
     let controller = get(config,c"userContentController")
     let _ = WebKit.two(controller,WebKit.sel(c"addScriptMessageHandler:name:"),handler,ns("ipc"))
     let request = serve(handler,controller,page)?
-    let view = WebKit.frame(get(WebKit.cls(c"WKWebView"),c"alloc"),WebKit.sel(c"initWithFrame:configuration:"),objc.CgRect.new(0.0,0.0,w,h),config)
+    let view = WebKit.frame(get(WebKit.cls(c"WKWebView"),c"alloc"),WebKit.sel(c"initWithFrame:configuration:"),Frame { x: 0.0,y: 0.0,w,h },config)
     if view == 0 { fail .Unavailable }
     set(view,c"setNavigationDelegate:",handler)
     set(view,c"setUIDelegate:",handler)
