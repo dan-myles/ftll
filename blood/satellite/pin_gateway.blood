@@ -253,20 +253,15 @@ priv fn busy_chat(move socket: std.os.Fd) needs { ftll.link.OpenSsl, std.os.Libc
 }
 
 priv fn serve_logins(socket: std.os.Fd, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>)
-    needs { std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Threads, std.tasks.Tasks } {
+    needs { std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Threads } {
     // A parallel loop has at most 64 lanes in this runtime. Keep one
     // acceptor independent of the streams so overload gets a reply.
     let active = Vec.new_linear<std.sys.Thread<()>>()
     defer Vec.drain_with(move active) { move worker => std.sys.Thread.join(move worker) }
-    let backoff: i64 = 5
+    let turn = ftll.link.accept_turn()
+    defer turn.release()
     while !std.tasks.scope_cancelled() {
-        let .Ok(fd) = try std.sys.Net.accept(socket) else {
-            if std.tasks.scope_cancelled() { break }
-            std.sys.Clock.sleep(std.time.millis(backoff))
-            backoff = std.num.min(backoff*2,250)
-            continue
-        }
-        backoff = 5
+        let .Some(fd) = ftll.link.accept(turn,socket) else { break }
         let index: u64 = 0
         while index < active.len_linear() {
             if !std.sys.Thread.is_finished(active.view_linear()[index]) { index += 1; continue }

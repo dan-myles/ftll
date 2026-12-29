@@ -178,9 +178,11 @@ priv fn scene_available(data: str, env: std.sys.EnvMap) -> bool needs { std.sys.
 // here so tools/list follows a live setup or settings change.
 priv fn serve_tools(socket: std.os.Fd, endpoint: ftll.mcp.Endpoint, data: str, env: std.sys.EnvMap)
     needs { ftll.mcp.Host, ftll.link.OpenSsl, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let turn = ftll.link.accept_turn()
+    defer turn.release()
     let _ = std.tasks.for_n_bounded(64,64) { _ =>
         while !std.tasks.scope_cancelled() {
-            let .Ok(fd) = try std.sys.Net.accept(socket) else { break }
+            let .Some(fd) = ftll.link.accept(turn,socket) else { break }
             let available = scene_available(data,env)
             ftll.mcp.connection(move fd,endpoint,available) ?? ()
         }
