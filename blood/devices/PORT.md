@@ -11,9 +11,9 @@ Run machine operations on blocking workers. Setup takes installer bytes and chec
 | build/secret.rs | Missing merged output pipe and streaming redaction. Do not run secret builds. |
 | build/mod.rs | Satellite core: slot assignment, cancellation, transfer, build records and routing. |
 | devices/mod.rs | Satellite core: lease ownership, subscription routing and recovery. Missing catalog conversion. |
-| devices/screen.rs | Missing screen and input framing. Satellite core: lane relay. |
+| devices/screen.rs | screen.blood opens streams and decodes input frames. Missing WebSocket transmission. Satellite core: lane relay. |
 | devices/setup.rs | Missing Simlock setup and verification. |
-| devices/simlock.rs | Missing loopback client, lease operations and tool execution. |
+| devices/simlock.rs | simlock.blood restricts calls to loopback, manages leases and reads bounded tool output from SSE. |
 | baku/auto.rs | baku.blood checks automatic installation eligibility. Satellite core: schedule and consent. |
 | baku/mod.rs | fleet.blood and baku.blood locate the binary and detect version and GPU. |
 | baku/setup.rs | baku.blood verifies and runs a supplied installer and checks the installed version. Missing download. |

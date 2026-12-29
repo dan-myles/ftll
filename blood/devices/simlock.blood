@@ -1,0 +1,209 @@
+namespace ftll.devices
+
+pub bundle Network = { std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup }
+
+@derive(Copy, Eq)
+pub enum DeviceError { Invalid, Transport, Refused(u16), Taken, Timeout, Failed }
+
+pub struct Simlock {
+    priv base: str,
+    priv token: Option<str>,
+}
+
+pub fn Simlock.new(url: str, token: Option<str>) -> Simlock fails { DeviceError } {
+    let raw = std.text.strip_prefix(url, "http://") catch { _ => fail .Invalid }
+    let end = raw.len()
+    while end > 0 && raw.byte(end - 1) == 47 { end -= 1 }
+    let addr = raw[0..end].clone()
+    for host in ["127.0.0.1", "localhost", "[::1]"] {
+        if addr != host && !addr.starts_with("$host:") { continue }
+        let ip = if host == "localhost" { "127.0.0.1" } else { host.clone() }
+        let port: u64 = 80
+        if addr != host {
+            let tail = addr[host.len() + 1..addr.len()].clone()
+            for i in 0..tail.len() { if !std.text.is_ascii_digit(tail.byte(i)) { fail .Invalid } }
+            port = std.num.parse_u64(tail) ?? 0
+            if port == 0 || port > 65535 { fail .Invalid }
+        }
+        return Simlock { base: "http://$ip:$port/v1", token: token.clone() }
+    }
+    fail .Invalid
+}
+
+priv fn segment(id: str) fails { DeviceError } {
+    if id.is_empty() || id.len() > 256 || !ftll.protocol.is_plain(id) || id == "." || id == ".." { fail .Invalid }
+}
+
+priv fn request(client: Simlock, method: http.Method, path: str, body: str, key: str, ms: u64) -> http.ClientRequest
+    fails { DeviceError } {
+    let req = http.ClientRequest.new(method, "${client.base}/$path")
+        .with_timeout(http.ClientTimeout { connect_ms: 5000, total_ms: ms, headers_ms: ms, idle_ms: ms })
+    if client.token is .Some(token) { req = req.with_bearer(token) catch { _ => fail .Invalid } }
+    if !key.is_empty() { req = req.with_header("Idempotency-Key", key) catch { _ => fail .Invalid } }
+    if !body.is_empty() { req = req.with_json_body(body) }
+    req
+}
+
+priv fn field(obj: std.json.Value, key: str) -> std.json.Value { obj.get(key) ?? std.json.Value.Null }
+priv fn string(obj: std.json.Value, key: str) -> str { field(obj, key).as_str() ?? "" }
+
+priv fn call(client: Simlock, method: http.Method, path: str, body: str, key: str, ms: u64) -> std.json.Value
+    needs { Network } fails { DeviceError } {
+    provide { http.TlsNone } {
+        let req = request(client, method, path, body, key, ms)?
+        let stream = http.HttpStream.open(req, http.StreamConfig {
+            allow_http: true, allow_private_ips: true, max_body_bytes: .Some(1048576),
+        }) catch { _ => fail .Transport }
+        defer http.HttpStream.close(move stream)
+        let bytes = stream.read_all_bytes() catch { _ => fail .Transport }
+        let value = std.json.Value.parse_bytes(bytes) ?? std.json.Value.Null
+        if stream.status() == 409 && string(field(value, "error"), "code") == "LEASE_ID_TAKEN" { fail .Taken }
+        if !stream.is_ok() { fail .Refused(stream.status()) }
+        value
+    }
+}
+
+pub fn Simlock.catalog(client: Simlock) -> std.json.Value needs { Network } fails { DeviceError } {
+    call(client, .Get, "catalog", "", "", 30000)?
+}
+
+pub fn Simlock.held(client: Simlock) -> Vec<str> needs { Network } fails { DeviceError } {
+    let reply = call(client, .Get, "leases", "", "", 30000)?
+    let ids: Vec<str> = []
+    if field(reply, "leases") is .List { items } {
+        for i in 0..items.len() {
+            let id = string(items[i], "id")
+            if id.starts_with("ftll-") { ids.push(id) }
+        }
+    }
+    ids
+}
+
+priv fn millis(text: str) -> i64 fails { DeviceError } {
+    let stamp = std.time.parse_rfc3339(text) catch { _ => fail .Invalid }
+    stamp.ns / 1000000
+}
+
+pub fn Simlock.renew(client: Simlock, id: str) -> i64 needs { Network } fails { DeviceError } {
+    segment(id)?
+    let body = "{\"ttlMs\":${ftll.protocol.fleet.LEASE_TTL_MS}}"
+    let reply = call(client, .Post, "leases/$id/renew", body, "", 30000)?
+    millis(string(reply, "expiresAt"))?
+}
+
+pub fn Simlock.release(client: Simlock, id: str) needs { Network } fails { DeviceError } {
+    segment(id)?
+    let _ = call(client, .Delete, "leases/$id", "", "", 30000) catch {
+        DeviceError.Refused(404) => return,
+        _ => ?
+    }
+}
+
+@derive(std.Json)
+priv struct Metadata { thread: str }
+
+@derive(std.Json)
+priv struct LeaseRequest {
+    platform: ftll.protocol.fleet.Platform,
+    @std.Json(rename: "leaseId") id: str,
+    label: str = "ftll",
+    @std.Json(rename: "ttlMs") ttl: u64 = ftll.protocol.fleet.LEASE_TTL_MS,
+    metadata: Metadata,
+    @std.Json(omit_empty) device: Option<str> = .None,
+    @std.Json(omit_empty) os: Option<str> = .None,
+    @std.Json(omit_empty) physical: Option<bool> = .None,
+}
+
+priv fn lease_of(value: std.json.Value, thread: ftll.protocol.ThreadId, host: ftll.protocol.MachineId, physical: bool)
+    -> ftll.protocol.fleet.Lease needs { std.sys.Clock } fails { DeviceError } {
+    let id = string(value, "id")
+    segment(id)?
+    let model = string(value, "device")
+    if model.is_empty() { fail .Invalid }
+    let platform: ftll.protocol.fleet.Platform = match string(value, "platform") {
+        "ios" => .Ios, "android" => .Android, _ => fail .Invalid,
+    }
+    ftll.protocol.fleet.Lease { id, thread: thread.clone(), host: host.clone(), platform, model,
+        os: string(value, "os"), physical, since: millis(string(value, "createdAt")) ?? (std.time.wall_ns() / 1000000),
+        expires: millis(string(value, "expiresAt")) ?? 0 }
+}
+
+pub fn Simlock.lease(client: Simlock, id: str, thread: ftll.protocol.ThreadId, host: ftll.protocol.MachineId, ask: ftll.protocol.fleet.DeviceAsk)
+    -> ftll.protocol.fleet.Lease needs { Network } fails { DeviceError } {
+    segment(id)?
+    let physical = ask.physical ?? false
+    let body = std.json.encode(LeaseRequest { platform: ask.platform, id: id.clone(), metadata: Metadata { thread: thread.value.clone() },
+        device: ask.model.clone(), os: ask.os.clone(), physical: if physical { .Some(true) } else { .None } })
+    let reply = call(client, .Post, "lease-requests", body, id, 30000) catch {
+        DeviceError.Taken => {
+            let existing = call(client, .Get, "leases/$id", "", "", 30000)?
+            return lease_of(field(existing, "lease"), thread, host, physical)?
+        },
+        _ => ?
+    }
+    let current = field(reply, "request")
+    let rid = string(current, "id")
+    segment(rid)?
+    let end = std.perf.now_ns() + 600000000000
+    loop {
+        match string(current, "state") {
+            "granted" => return lease_of(field(current, "lease"), thread, host, physical)?,
+            "failed" => fail .Failed,
+            _ => {},
+        }
+        let now = std.perf.now_ns()
+        if now >= end {
+            let _ = call(client, .Delete, "lease-requests/$rid", "", "", 30000)?
+            fail .Timeout
+        }
+        let remaining = std.num.min(60000, (end - now) / 1000000 + 1)
+        let poll = call(client, .Get, "lease-requests/$rid?wait=30", "", "", remaining)?
+        current = field(poll, "request")
+    }
+}
+
+priv fn append_tail(mut output: str, text: str) -> bool {
+    output.push(text)
+    if output.len() <= ftll.protocol.fleet.MAX_RUN_OUTPUT { return false }
+    let at = output.len() - ftll.protocol.fleet.MAX_RUN_OUTPUT
+    while !output.is_char_boundary(at) { at += 1 }
+    output = output[at..output.len()].clone()
+    true
+}
+
+pub fn Simlock.run(client: Simlock, id: str, tool: str, args: Vec<str>) -> ftll.protocol.fleet.Ran
+    needs { Network } fails { DeviceError } {
+    segment(id)?
+    if (tool != "simctl" && tool != "adb" && tool != "devicectl") || args.len() > ftll.protocol.fleet.MAX_RUN_ARGS { fail .Invalid }
+    let body = "{\"tool\":${std.json.encode(tool)},\"args\":${std.json.encode(args)}}"
+    let req = request(client, .Post, "leases/$id/exec", body, "", 660000)?
+    provide { http.TlsNone } {
+        let stream = http.HttpStream.open(req, http.StreamConfig { allow_http: true, allow_private_ips: true }) catch { _ => fail .Transport }
+        defer http.HttpStream.close(move stream)
+        if !stream.is_ok() { fail .Refused(stream.status()) }
+        let parser = http.SseParser.new()
+        let ran = ftll.protocol.fleet.Ran { exit_code: -1, stdout: "", stderr: "" }
+        loop {
+            let item = stream.next_sse(mut parser) catch { _ => fail .Transport }
+            let .Some(event) = item else { fail .Failed }
+            let value = std.json.Value.parse(event.data) ?? std.json.Value.Null
+            match event.event {
+                "output" => {
+                    let text = string(value, "chunk")
+                    if string(value, "encoding") == "base64" {
+                        text = std.text.from_utf8_lossy(std.enc.base64_decode_vec(text, .Standard) ?? [])
+                    }
+                    let clipped = if string(value, "stream") == "stderr" { append_tail(mut ran.stderr, text) }
+                        else { append_tail(mut ran.stdout, text) }
+                    if clipped { ran.truncated = true }
+                },
+                "exit" => {
+                    ran.exit_code = (field(value, "exitCode").as_i64() ?? -1).to_i32()
+                    return ran
+                },
+                "error" => fail .Failed,
+                _ => {},
+            }
+        }
+    }
+}

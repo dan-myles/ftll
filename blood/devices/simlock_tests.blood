@@ -1,0 +1,27 @@
+namespace ftll.devices
+
+test "Simlock credentials only travel to loopback" {
+    for url in ["https://localhost", "http://localhost.evil", "http://127.0.0.1@host", "http://[::1]:80@host",
+        "http://127.0.0.1:0", "http://localhost:65536", "http://localhost/path", "http://localhost:80\n"] {
+        assert (try Simlock.new(url, .None)).is_err()
+    }
+    let client = Simlock.new("http://localhost:4701/", .None)?
+    assert client.base == "http://127.0.0.1:4701/v1"
+    assert Simlock.new("http://[::1]:4701", .None)?.base == "http://[::1]:4701/v1"
+    assert (try segment("../leases")).is_err()
+}
+
+test "device input length is checked before buffering the payload" {
+    let input: ftll.protocol.fleet.Input = .Key { down: true, usage: 42 }
+    let frame = input.framed()
+    for split in 0..frame.len() {
+        let decoder = Inputs.new()
+        let at: u64 = 0
+        assert decoder.next(frame[0..split], mut at)?.is_none()
+        at = 0
+        assert decoder.next(frame[split..frame.len()], mut at)? == .Some(input.simlock())
+    }
+    let decoder = Inputs.new()
+    let at: u64 = 0
+    assert (try decoder.next([0, 1, 0, 1], mut at)).is_err()
+}

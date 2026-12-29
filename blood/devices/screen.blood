@@ -1,0 +1,30 @@
+namespace ftll.devices
+
+pub fn Simlock.screen(client: Simlock, id: str) -> http.HttpStream needs { Network, http.Tls } fails { DeviceError } {
+    segment(id)?
+    let req = request(client, .Get, "leases/$id/stream", "", "", 30000)?.with_timeout(http.ClientTimeout.streaming())
+    let stream = http.HttpStream.open(req, http.StreamConfig { allow_http: true, allow_private_ips: true }) catch { _ => fail .Transport }
+    errdefer http.HttpStream.close(move stream)
+    if !stream.is_ok() { fail .Refused(stream.status()) }
+    stream
+}
+
+pub struct Inputs { priv pending: Vec<u8> = [] }
+
+pub fn Inputs.new() -> Inputs { Inputs {} }
+
+// Consume at most one message at a time so a lane chunk cannot grow the pending buffer.
+pub fn Inputs.next(mut inputs: Inputs, bytes: [u8], mut at: u64) -> Option<Vec<u8>> fails { DeviceError } {
+    while at < bytes.len() {
+        inputs.pending.push(bytes[at])
+        at += 1
+        if inputs.pending.len() < 4 { continue }
+        let n = std.bytes.load_u32_be(inputs.pending, 0).to_u64()
+        if n > ftll.protocol.fleet.MAX_INPUT { fail .Invalid }
+        if inputs.pending.len() < n + 4 { continue }
+        let message: Option<ftll.protocol.fleet.Input> = try std.json.decode_bytes<ftll.protocol.fleet.Input>(inputs.pending[4..n + 4])
+        inputs.pending.clear()
+        if message is .Some(input) { return .Some(input.simlock()) }
+    }
+    .None
+}
