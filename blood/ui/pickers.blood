@@ -240,5 +240,7 @@ priv fn delivery_button(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, sto
         } else { ftll.design.icon(mut v, "up", ftll.design.GLYPH_ARROW_UP, if enabled { t.on_action } else { t.ink3 }) }
     }
     if enabled { v.on_click(if stop { .Stop } else { send_action(app, false) }) }
-    v.describe_click_label(if stop { t.word("Stop") } else { t.word("Send") })
+    let label = if stop { t.word("Stop") } else { t.word("Send") }
+    v.describe_click_label(label)
+    v.describe_label(label)
 }

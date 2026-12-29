@@ -23,11 +23,13 @@ priv fn shell_style(t: ftll.design.Theme,radius: f32) -> ui.Style {
 // Relative to the design asset root. Decode and upload once per window.
 pub fn mark_asset(size: f32 = 40.0) -> str { "brand/${ftll.design.construct_asset(size)}.png" }
 
-pub fn chrome<M>(mut v: ui.View<M>,t: ftll.design.Theme,chat: Conversation,size: ui.Size,send: |move Control| -> M) {
-    v.col("lights",position(10.0,7.0)) { mut v =>
-        v.rect("glass",ui.Box { style: v.style(shell_style(t,18.0)),..ui.Box.fixed(80.0,36.0) })
+pub fn chrome<M>(mut v: ui.View<M>,t: ftll.design.Theme,chat: Conversation,size: ui.Size,send: |move Control| -> M, draw_lights: bool = true) {
+    if draw_lights {
+        v.col("lights",position(10.0,7.0)) { mut v =>
+            v.rect("glass",ui.Box { style: v.style(shell_style(t,18.0)),..ui.Box.fixed(80.0,36.0) })
+        }
+        ftll.design.traffic_lights(mut v,"traffic")
     }
-    ftll.design.traffic_lights(mut v,"traffic")
     v.col("pause",position(size.w-130.0,7.0)) { mut v =>
         v.row("bar",ui.Box { style: v.style(shell_style(t,18.0)),gap: 20.0,pad: ui.Insets.xy(16.0,0.0),align: .Center,w: .Hug,h: .Fixed(36.0) }) { mut v =>
             label(mut v,t,"pause",if chat.paused { "Resume" } else { "Pause" },ftll.design.FONT_LABEL,t.ink2)
