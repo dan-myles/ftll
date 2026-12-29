@@ -1,0 +1,86 @@
+namespace ftll.satellite
+
+pub struct GitDraft {
+    project: ftll.protocol.Project
+    query: GitQuery
+    thread: ftll.protocol.Thread
+    session: ftll.backend.SessionId
+    action: ftll.protocol.GitAction
+}
+
+priv fn plan_draft(db: ftll.store.Db, id: ftll.protocol.ThreadId, action: ftll.protocol.GitAction) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Git(query) = thread_git(db,id,.Preview)? else { fail ftll.store.Error.Invalid }
+    let thread = changing(db,id)?
+    .GitDraft(GitDraft { project: project_record(db,thread.project)?, query: query.clone(),
+        session: bound_session(db,thread)?, thread: move thread, action })
+}
+
+priv fn draft_model(data: str, job: GitDraft, dir: str) -> Option<str>
+    needs { ftll.backend.Backend, std.sys.Fs, MachineServices } fails { ftll.protocol.RpcError } {
+    if selected_login(job.thread).is_some() {
+        bind_copy(job.thread,job.session,job.thread.status.is_running())?
+        return .None
+    }
+    if checkout_settings(data)?.get("models.text",.None).as_str() is .Some(model) && !model.is_empty() {
+        if !ftll.protocol.settings.is_model(model) { fail ftll.protocol.RpcError.bad_request("Choose a valid text model") }
+        return .Some(model.clone())
+    }
+    let .Ok(listed) = try ftll.backend.Backend.models(dir) else { return .None }
+    let choice = job.thread.model.clone()
+    if choice.is_none() { choice = listed.default_model.clone() }
+    let .Some(chosen) = choice else { return .None }
+    let parts = chosen.split("/")
+    if parts.len() < 2 { return .None }
+    for model in listed.models {
+        if model.provider != parts[0] { continue }
+        let names = model.id.split("/")
+        let name = std.text.ascii_lower_str(names[names.len()-1])
+        for word in ["haiku","mini","flash","small"] {
+            if name.contains(word) { return .Some(model.id.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn write_draft(job: GitDraft, model: Option<str>, prompt: str, pull: bool, mut message: ftll.protocol.GitMessage)
+    -> (str,str) needs { ftll.backend.Backend } {
+    match try ftll.backend.Backend.generate_text(job.session,prompt,model) {
+        .Ok(answer) => {
+            if ftll.worktree.written(answer.text,pull) is .Some(pair) { return pair.clone() }
+            if message.unwritten.is_none() { message.unwritten = .Some("The model returned no message") }
+        }
+        .Err(_) => if message.unwritten.is_none() {
+            message.unwritten = .Some("The model could not write a draft. Choose a text model or finish it by hand.")
+        }
+    }
+    ("","")
+}
+
+priv fn git_draft(data: str, job: GitDraft, limit: Option<ftll.protocol.RuntimeMode>) -> Prepared
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc, ftll.backend.Backend, MachineServices } fails { ftll.protocol.RpcError } {
+    if ftll.backend.Backend.id() == "disabled" { fail ftll.protocol.RpcError { code: .Backend, message: "OpenCode is unavailable" } }
+    check_generation(job.project,job.thread,limit)?
+    let project = resolve_project(job.query.project)?
+    let dir = job.query.checkout ?? project.clone()
+    ftll.worktree.validate_workspace(project,dir) catch { _ => fail move_conflict("The checkout is unavailable") }
+    let message = ftll.protocol.GitMessage {}
+    if !ftll.backend.Backend.capabilities().generate_text {
+        if job.action.commits() { message.commit = .Some(ftll.protocol.CommitMessage { subject: "" }) }
+        if job.action.opens_pr() { message.pr = .Some(ftll.protocol.PrText { title: "" }) }
+        message.unwritten = .Some("This thread's agent can't write messages, so write one here.")
+    } else {
+        let model = draft_model(data,job,dir)?
+        let status = ftll.worktree.status(dir,job.query.checkout.is_some(),0)
+        if job.action.commits() {
+            let (subject,body) = write_draft(job,model,ftll.worktree.commit_prompt(dir,status),false,mut message)
+            message.commit = .Some(ftll.protocol.CommitMessage { subject,body })
+        }
+        if job.action.opens_pr() {
+            let prompt = ftll.worktree.pull_prompt(dir,status,message.commit)
+            let (title,body) = write_draft(job,model,prompt,true,mut message)
+            message.pr = .Some(ftll.protocol.PrText { title,body })
+        }
+    }
+    .Git(.Core(.GitMessage { message: move message }))
+}

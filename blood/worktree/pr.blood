@@ -77,6 +77,15 @@ pub fn pull_info(raw: str, watch: bool) -> (ftll.protocol.PrInfo, ftll.protocol.
     summarize(pr, watch)
 }
 
+pub fn pull_tip(raw: str, number: u64) -> str fails { ForgeError } {
+    if raw.len() > 8388608 { fail .TooLarge }
+    let pr = std.json.decode<Pull>(raw) catch { _ => fail .Invalid }
+    if pr.number != number { fail .Invalid }
+    let .Some(oid) = pr.oid else { fail .Invalid }
+    check_oid(oid) catch { _ => fail ForgeError.Invalid }
+    oid.clone()
+}
+
 priv fn summarize(pr: Pull, watch: bool) -> (ftll.protocol.PrInfo, ftll.protocol.ThreadPr) {
     let state: ftll.protocol.PrState = match std.text.ascii_lower_str(pr.state) {
         "merged" => .Merged, "closed" => .Closed, _ => if pr.draft { .Draft } else { .Open },

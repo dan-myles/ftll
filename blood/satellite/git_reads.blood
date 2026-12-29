@@ -62,7 +62,7 @@ priv fn git_read(data: str, query: GitQuery) -> ftll.protocol.Reply
             .Repo(.GitHookPreview { text: move text })
         }
         .Preview => {
-            let preview = ftll.worktree.preview(dir) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot determine which commits would be pushed") }
+            let preview = ftll.worktree.preview(dir) catch { _ => fail move_conflict("Cannot determine which commits would be pushed") }
             .Core(.GitPushPreview { preview: move preview })
         }
         .Diff(kind) => {

@@ -3,6 +3,7 @@ namespace ftll.satellite
 pub struct WorkspacePlan {
     request: ftll.protocol.RequestId
     choice: ftll.protocol.WorkspaceChoice
+    pull: Option<PullCheckout> = .None
     projects: Vec<ftll.protocol.Project> = []
 }
 
@@ -34,7 +35,6 @@ priv fn prepare_workspace(data: str, plan: WorkspacePlan, project: ftll.protocol
     -> Option<ftll.protocol.Workspace> needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc }
     fails { ftll.protocol.RpcError, std.sys.IoError, std.os.Errno } {
     if plan.choice is .Local || (plan.choice is .Repositories { members } && members.is_empty()) { return .None }
-    if plan.choice is .PullRequest { .. } { fail unsupported_feature("Pull request checkout is unavailable") }
     let dir = resolve_project(project.path)?
     let parent = std.path.join(data,WORKTREES)
     let paths: Vec<str> = []
@@ -71,6 +71,17 @@ priv fn prepare_workspace(data: str, plan: WorkspacePlan, project: ftll.protocol
         let options = ftll.worktree.GroupRequest { request: plan.request.clone(), branch_prefix: prefix.clone(), members: members.clone(), projects: move paths }
         let group = ftll.worktree.prepare_group(home,options) catch { _ => fail ftll.protocol.RpcError.bad_request("Could not prepare the repository group") }
         return .Some(move group)
+    }
+    if plan.choice is .PullRequest { number } {
+        setup_allowed(dir,project)?
+        let .Some(review) = plan.pull else { fail move_conflict("Fetch the pull request before checkout") }
+        if review.info.number != number { fail move_conflict("The pull request changed") }
+        let options = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: review.info.title.clone(),
+            branch_prefix: prefix.clone(), request: plan.request.clone() }
+        let tree = ftll.worktree.checkout_pr(dir,home,options,review.info,review.source) catch {
+            _ => fail move_conflict("Could not check out the pull request. Check the remote and refresh.")
+        }
+        return .Some(move tree)
     }
     let .NewWorktree { base } = plan.choice else { fail unsupported_feature("Unknown workspace choice") }
     setup_allowed(dir,project)?

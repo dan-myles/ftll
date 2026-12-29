@@ -1,0 +1,31 @@
+namespace ftll.satellite
+
+priv struct PullCheckout {
+    info: ftll.protocol.PrInfo
+    link: ftll.protocol.ThreadPr
+    source: ftll.worktree.PullSource
+}
+
+// Ask the Construct to deliver objects before taking the checkout lock.
+// The nested repos.receive request may be handled by this same satellite.
+priv fn fetch_pull(worker: Worker, project: ftll.protocol.Project, number: u64) -> PullCheckout
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock }
+    fails { ftll.protocol.RpcError } {
+    if number == 0 { fail ftll.protocol.RpcError.bad_request("Choose a pull request") }
+    let root = resolve_project(project.path)?
+    let common = ftll.worktree.repository_lock_key(root) catch { _ => fail move_conflict("Choose a Git repository") }
+    let managed = ftll.worktree.upstream(root,common.starts_with("${worker.data}/repos/")) catch { _ => fail move_conflict("Cannot read the upstream repository") }
+    if !managed {
+        let (info,link) = ftll.worktree.local_pull(root,.Number(number),false) catch { _ => fail move_conflict("Cannot read the merge request") }
+        return PullCheckout { info, link, source: .GitLab }
+    }
+    let .Some(rpc) = worker.rpc else { fail move_conflict("Connect to the Construct to fetch this pull request") }
+    let reply = rpc.request<ftll.protocol.PullRead>(.Request(.RepoPullRead { project: project.id.clone(), selector: .Number(number), fresh: true }),60000)?
+    let .Found { view_,.. } = reply else { fail move_conflict("Could not read the pull request") }
+    let (info,link) = ftll.worktree.pull_info(view_,false) catch { _ => fail move_conflict("Cannot read the pull request details") }
+    let expected = ftll.worktree.pull_tip(view_,number) catch { _ => fail move_conflict("Refresh the pull request before checking it out") }
+    let reference: ftll.protocol.FetchRef = if info.same_repo { .Branch(info.head.clone()) } else { .Pull(number) }
+    let fetched = rpc.request<str>(.Request(.RepoFetch { project: project.id.clone(), reference, refresh: info.same_repo }),600000)?
+    if fetched != expected { fail move_conflict("The pull request changed. Refresh it before checking it out.") }
+    PullCheckout { info, link, source: .Construct { fetched,expected } }
+}

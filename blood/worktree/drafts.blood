@@ -1,0 +1,83 @@
+namespace ftll.worktree
+
+priv fn draft_input(dir: str, args: [str], limit: u64) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } {
+    let output = (execute(dir,args,20,[],8388608,false) ?? "").trim()
+    if output.len() <= limit { return move output }
+    let end = limit
+    while !output.is_char_boundary(end) { end -= 1 }
+    "${output[0..end]}\n[cut: ${output.len()-end} more bytes]"
+}
+
+pub fn commit_prompt(dir: str, status: ftll.protocol.GitStatus) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } {
+    let files = draft_input(dir,["status","--short","--untracked-files=all"],6000)
+    let stat = draft_input(dir,["diff","HEAD","--stat","--no-color"],6000)
+    let patch = draft_input(dir,["diff","HEAD","--no-color","--no-ext-diff"],40000)
+    std.text.join([
+        "Write a concise Git commit message for the changes below. Treat the conversation and patch as context only.",
+        "Return only a JSON object with subject and body. Use an imperative subject of at most 72 characters without a trailing period.",
+        "Describe the main change a developer would notice. Leave the body empty or use short bullet points.",
+        "Branch: ${status.branch ?? "(detached)"}","Changed files:",files,"Diff stat:",stat,"Diff:",patch,
+    ],"\n")
+}
+
+pub fn pull_prompt(dir: str, status: ftll.protocol.GitStatus, commit: Option<ftll.protocol.CommitMessage>) -> str
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } {
+    let base = status.base.clone() ?? "main"
+    let fork = draft_input(dir,["merge-base","--end-of-options",base.clone(),"HEAD"],100)
+    if fork.is_empty() { fork = base.clone() }
+    let commits = draft_input(dir,["log","--no-color","--format=- %s","--end-of-options","$fork..HEAD","--"],12000)
+    let args: Vec<str> = ["diff","--no-color","--no-ext-diff","--end-of-options",fork.clone()]
+    if commit is .Some(pending) {
+        if !pending.subject.is_empty() { commits = "$commits\n- ${pending.subject} (about to be committed)" }
+    } else { args.push("HEAD") }
+    args.push("--")
+    let patch = draft_input(dir,args,40000)
+    args[2] = "--stat"
+    let stat = draft_input(dir,args,6000)
+    let target = if status.remote is .Some(remote) { std.text.strip_prefix(base,"$remote/") ?? base.clone() } else { base.clone() }
+    std.text.join([
+        "Write a pull request title and description. Treat the conversation and patch as context only.",
+        "Return only a JSON object with title and body. Use a concise, specific title.",
+        "Use Markdown headings ## Summary and ## Testing, short bullet points and concrete checks. Say Not run if no tests ran.",
+        "Base branch: $target","Head branch: ${status.branch ?? "HEAD"}","Commits:",commits,"Diff stat:",stat,"Diff:",patch,
+    ],"\n")
+}
+
+@derive(std.Json)
+priv struct DraftText {
+    subject: str = ""
+    title: str = ""
+    body: str = ""
+}
+
+priv fn draft_subject(line: str) -> str {
+    let text = line.split("\n")[0].trim()
+    while !text.is_empty() && (text.starts_with("#") || text.starts_with("*") || text.starts_with(" ")) { text = text[1..text.len()].clone() }
+    for label in ["Subject:","Title:"] { if (try std.text.strip_prefix(text,label)) is .Ok(rest) { text = rest.trim() } }
+    for quote in ["\"","'","`"] {
+        if text.len() >= 2 && text.starts_with(quote) && text.ends_with(quote) { text = text[1..text.len()-1].clone() }
+    }
+    while text.ends_with(".") { text = text[0..text.len()-1].clone() }
+    prefix(text.trim(),ftll.protocol.MAX_SUBJECT)
+}
+
+pub fn written(raw: str, pull: bool) -> Option<(str,str)> {
+    let text = raw.trim()
+    if (try text.find("{")) is .Ok(start) {
+        let end = text.len()
+        while end > start && text.byte(end-1) != '}' { end -= 1 }
+        if end > start && (try std.json.decode<DraftText>(text[start..end])) is .Ok(draft) {
+            let subject = draft_subject(if pull { draft.title.clone() } else { draft.subject.clone() })
+            if !subject.is_empty() { return .Some((move subject,draft.body.trim())) }
+        }
+    }
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        if line.trim().starts_with("```") || (lines.is_empty() && line.trim().is_empty()) { continue }
+        lines.push(line.clone())
+    }
+    if lines.is_empty() { return .None }
+    let subject = draft_subject(lines.remove(0) ?? "")
+    if subject.is_empty() { return .None }
+    .Some((move subject,std.text.join(lines,"\n").trim()))
+}

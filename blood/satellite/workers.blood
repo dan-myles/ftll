@@ -203,6 +203,17 @@ priv fn work_loop(worker: Worker)
             continue
         }
         if job is .PullProjects { pull_projects(worker); continue }
+        if job is .Prepare(request,.Create(plan,project,title,model,history,mode)) && plan.choice is .PullRequest { number } {
+            let next = plan.clone()
+            next.pull = .Some(fetch_pull(worker,project,number) catch { e => {
+                if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move e)))).is_err() { return }
+                continue
+            } })
+            let task = Preparation.Create(move next,project.clone(),title.clone(),model.clone(),history.clone(),mode)
+            let result = try prepare_call(mut leases,worker.data,task,worker.limit,std.sys.Clock.wall().ns/1000000)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Prepare(request,.Create(plan,project,_,_,_,_)) && plan.choice is .NewWorktree { base: .None } {
             if (try before_checkout(worker,project)) is .Err(error) {
                 if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move error)))).is_err() { return }
