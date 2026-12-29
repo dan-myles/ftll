@@ -127,9 +127,12 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "state", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
             if locked {
-                let note = if t.language == .Spanish { "FTLL necesita acceder al llavero una vez para guardar la conexión de este Mac en archivos privados." }
-                    else { "FTLL needs Keychain access once to save this Mac’s pairing in private files." }
+                let note = if t.language == .Spanish { "FTLL necesita acceder al llavero para guardar la conexión de este Mac en archivos privados." }
+                    else { "FTLL needs Keychain access to save this Mac’s pairing in private files." }
                 ftll.design.paragraph(mut v,t,"access",note,t.ink2)
+                let warning = if t.language == .Spanish { "macOS puede pedirte la contraseña varias veces durante la importación." }
+                    else { "macOS may ask for your password more than once during import." }
+                ftll.design.paragraph(mut v,t,"password",warning,t.ink2)
                 if app.preferences.connection.busy {
                     ftll.design.label(mut v,t,"waiting",if t.language == .Spanish { "Esperando al llavero…" } else { "Waiting for Keychain…" },ftll.design.TEXT_UI,t.ink2)
                 } else {

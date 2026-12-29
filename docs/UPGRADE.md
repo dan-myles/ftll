@@ -16,6 +16,7 @@ build separately, then run its `ftll` as the user who paired the Mac:
 ./ftll import-pairing
 ```
 
+macOS may ask for your password more than once during import.
 Allow Keychain access to the device token and, for iroh, the device key.
 The command looks in the satellite folder first, then `client`. For an
 agent or a custom folder, use the exact `ftll import-pairing --data-dir …`
