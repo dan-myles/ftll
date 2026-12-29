@@ -1,0 +1,54 @@
+namespace ftll.satellite
+
+pub enum GitRead {
+    Refs(str,u32)
+    Commits(u32)
+    Worktrees
+}
+
+pub struct GitQuery {
+    pub project: str
+    pub checkout: Option<str> = .None
+    pub read: GitRead
+}
+
+priv fn thread_git(db: ftll.store.Db, id: ftll.protocol.ThreadId, move read: GitRead) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = thread_record(db,id)?
+    let project = project_record(db,thread.project)?
+    let query = GitQuery { project: project.path.clone(), read: move read }
+    if thread.workspace is .Some(workspace) {
+        if !workspace.repositories.is_empty() { fail ftll.protocol.RpcError.bad_request("This action needs one repository. Use Git in the member folder.") }
+        if workspace.parked.is_some() { fail ftll.protocol.RpcError { code: .NotFound, message: "Unarchive the thread to restore its worktree" } }
+        query.checkout = .Some(workspace.path.clone())
+    }
+    .Git(move query)
+}
+
+priv fn git_read(data: str, query: GitQuery) -> ftll.protocol.Reply
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let project = resolve_project(query.project)?
+    let dir = query.checkout ?? project.clone()
+    let valid: Option<()> = try ftll.worktree.validate_workspace(project,dir)
+    if valid.is_none() {
+        if query.checkout.is_some() { fail ftll.protocol.RpcError.bad_request("The workspace no longer belongs to this repository") }
+        if query.read is .Worktrees { return .Core(.Worktrees { worktrees: [] }) }
+        fail unsupported_feature("This project is not a Git repository")
+    }
+    let failed = ftll.protocol.RpcError.internal("Could not read Git history")
+    match query.read {
+        .Refs(filter,limit) => {
+            let (refs,truncated) = ftll.worktree.refs(dir,filter,limit) catch { _ => fail failed }
+            .Core(.GitRefs { refs: move refs, truncated })
+        }
+        .Commits(limit) => {
+            let commits = ftll.worktree.commits(dir,limit) catch { _ => fail failed }
+            .Core(.Commits { commits: move commits })
+        }
+        .Worktrees => {
+            let ours: Option<str> = try std.sys.Fs.resolve(std.path.join(data,WORKTREES))
+            let worktrees = ftll.worktree.worktrees(dir,ours) catch { _ => fail ftll.protocol.RpcError.internal("Could not list worktrees") }
+            .Core(.Worktrees { worktrees: move worktrees })
+        }
+    }
+}

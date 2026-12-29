@@ -11,6 +11,7 @@ priv struct Scheduler {
     clients: Map<u64,Connection> = Map.new()
     pending: Map<ftll.protocol.RequestId,WaitingCall> = Map.new()
     waiting: std.VecDeque<ftll.protocol.RequestId> = std.VecDeque.new()
+    delivering: Set<ftll.protocol.ThreadId> = Set.new()
     active: u64 = 0
 }
 
@@ -70,7 +71,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         if run.active >= 16 { return }
         let .Some(request) = run.waiting.pop_front() else { break }
         let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
-        if run.state.reserve(pending.thread,request) != .Start {
+        if run.delivering.contains(pending.thread) || run.state.reserve(pending.thread,request) != .Start {
             run.waiting.push_back(move request)
             continue
         }
@@ -100,7 +101,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
     }
 }
 
-priv fn dispatch_send(db: ftll.store.Db, message: PreparedMessage, queue: std.sync.Channel<Work>)
+priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: PreparedMessage, queue: std.sync.Channel<Work>)
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
     let run = db.optional("SELECT i.run FROM items i JOIN outbox o ON o.item=i.id WHERE i.id=?1 AND i.thread=?2 AND o.message=?3 AND o.sent=0 AND o.failed IS NULL AND o.discarded=0 AND o.queued IS NULL AND o.stopped=0",
         [.Text(message.item.value.clone()),.Text(message.thread.id.value.clone()),.Text(message.message.clone())])?
@@ -112,6 +113,7 @@ priv fn dispatch_send(db: ftll.store.Db, message: PreparedMessage, queue: std.sy
         session: ftll.backend.SessionId { value: message.session.clone() }, message: ftll.backend.MessageRef { value: message.message.clone() },
         prompt: row.prompt(intent,false) }
     if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
+    let _ = scheduler.delivering.insert(message.thread.id.clone())
 }
 
 priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftll.backend.BackendError>, now: i64)
@@ -144,7 +146,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                         ftll.protocol.RpcError { code, message } => refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
                         e => fail e
                     }
-                    if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(db,message,queue)? }
+                    if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(mut run,db,message,queue)? }
                     if prepared is .Created(created) && receipt.starts_with("{\"Err\":") {
                         if queue.try_send(.Cleanup(created.session.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
                     }
@@ -153,7 +155,10 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             }
             complete(mut run,listener,request,outcome)?
         }
-        .Delivered(job,result) => delivery_done(db,job,result,now)?
+        .Delivered(job,result) => {
+            delivery_done(db,job,result,now)?
+            let _ = run.delivering.remove(job.thread)
+        }
         .Unanswered(reply) => run.state.failed_reply(db,reply,now)?
         .WorkerError(error) => fail ftll.link.LinkError.Protocol(error.message.clone())
     }

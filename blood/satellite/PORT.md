@@ -58,7 +58,7 @@ The following files still need implementation or registration.
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
 | src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
 | files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and artifact publication. |
-| git, repos | Git actions, PR and candidate workers, locks and transfer |
+| git/mod.rs, git/workspace.rs, git/ops.rs | git_reads.blood handles scoped refs, history and worktree lists via ftll.worktree. Missing mutations, subscriptions, PR and candidate workers, locks and transfer. |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
 
 A temporary main called standalone with --no-opencode. On ephemeral TCP,
