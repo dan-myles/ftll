@@ -13,8 +13,8 @@ pub fn run_at(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64, 
         .Uplink { machine, json, tag: "hub.context", .. } => {
             let request = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail ftll.captain.reject("bad_request", "Invalid context request") }
             let .HubContext { thread } = request else { fail .Invalid }
-            let hub = ftll.construct.hub_context(db, dir, machine, thread.value, now)?
-            let merged = merge(db, dir, machine, thread.value, hub, now)?
+            let (hub,holder) = ftll.construct.routed_hub_context(db, dir, machine, thread.value, now)?
+            let merged = merge(db, dir, machine, thread.value, hub, holder, now)?
             std.json.encode(ftll.protocol.CoreReply.HubContext { context: merged })
         }
         .Job { name: "chief" } => { tick_at(db, dir, now, home)?; "" }

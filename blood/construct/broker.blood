@@ -160,7 +160,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
         }
     }
     if session.subscriptions.len() > before {
-        follow_live(mut state, db, listener.dir, session.slot, session.subscriptions[before])?
+        follow_live(mut state, mirrors, session.slot, session.subscriptions[before])?
     }
     run_streams(mut session, mut state.streams, input, mut frames)
     settle_replies(mut state.calls,session.slot,db,listener.dir)?

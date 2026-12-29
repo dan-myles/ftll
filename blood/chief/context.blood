@@ -34,10 +34,10 @@ priv const INSTRUCTIONS: str = "You are Construct, the AI that runs the user’s
 
 priv const CANVAS_BRIEF: str = "Draw first: start your reply with a ```canvas block whose first line is `clear`, before any tool call or long thought, framing the decision from what you know (each line paints as it ends); refine with `id -> prop=value` lines between tool calls, never ftll_canvas apply. Lines: `id = block \"words\" key=value`. Blocks: text style=title|body; option \"Title\" \"why\" time=\"…\" risk=\"…\" waits=\"…\" undo=undoable|costly|one-way recommended entry=<queue key> (quote every value with a space); `cmp = compare` with its options as cmp.a, cmp.b; deadline \"If you do nothing\" \"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions; after drawing, file it with ftll_chief decide and wire each option `cmp.a -> entry=<key> pick=0`. Bind what is running so it stays true: `metric \"Test runs\" @run:<thread>.progress`, `@thread:<id>.running`, `@machine:<id>.load`. describe has the rest.\n"
 
-pub fn merge(db: ftll.store.Db, dir: str, machine: str, thread: str, hub: ftll.protocol.hub.project.Context, now: i64) -> Option<ftll.protocol.hub.project.Context> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn merge(db: ftll.store.Db, dir: str, machine: str, thread: str, hub: ftll.protocol.hub.project.Context, holder: Option<str>, now: i64) -> Option<ftll.protocol.hub.project.Context> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     if hub.role == .Dream { return .Some(hub.clone()) }
-    let .Some(found) = ftll.captain.locate(db, dir, thread)? else { return .Some(hub.clone()) }
-    if found.machine != machine { return .None }
+    let .Some(owner) = holder else { return .Some(hub.clone()) }
+    if owner != machine { return .None }
     let .Some(block) = context(db, dir, thread, now)? else { return .Some(hub.clone()) }
     let cap = ftll.protocol.hub.project.CONTEXT_CAP.to_i64()
     let used = db.integer("SELECT length(?1)", [.Text(block.text.clone())])?
