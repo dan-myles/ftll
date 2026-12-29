@@ -1,0 +1,30 @@
+namespace ftll.ui
+
+priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
+    if name != "home" && name != "hub-overview" { return .None }
+    let project = ftll.protocol.ProjectId { value: "p-ftll" }
+    let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
+    app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
+    let shell = ftll.protocol.ShellSnapshot {
+        seq: ftll.protocol.Seq { value: 1 },
+        projects: [ftll.protocol.Project { id: project.clone(), name: "ftll", path: "", created_at: 0 }], threads: []
+    }
+    let names = ["Run the migration on staging", "Hill-climb the app against the reference", "Icon atlas at 1x and 2x", "Bump wgpu and fix the build", "Fold finished turns behind a summary"]
+    let statuses: Vec<ftll.protocol.ThreadStatus> = [.NeedsApproval, .Running, .Running, .Failed, .Idle]
+    let ages: Vec<i64> = [9, 6, 7, 46, 18]
+    let hub = ftll.protocol.hub.project.Hub {
+        project: project.clone(), enabled: true, state: .Working, turns: 1, session_started_at: 0,
+        settings: ftll.protocol.hub.project.Settings { goal: .Some("Split the hub work across the machines and keep me posted.") }
+    }
+    for i in 0..names.len() {
+        let id = ftll.protocol.ThreadId { value: "thread-$i" }
+        shell.threads.push(ftll.protocol.Thread { id: id.clone(), project: project.clone(), title: names[i].clone(),
+            backend: "opencode", status: statuses[i], created_at: 0, updated_at: app.now_ms - ages[i] * 60000 })
+        if i < 3 { hub.workers.push(ftll.protocol.hub.project.Worker { thread: id.clone(), title: names[i].clone(), status: statuses[i] }) }
+        app.recent.push(names[i].clone())
+    }
+    app.hub.list.load(shell)
+    app.hub.home = home_summary(app.hub.list)
+    app.hub.snapshot.hubs.push(move hub)
+    .Some(move app)
+}

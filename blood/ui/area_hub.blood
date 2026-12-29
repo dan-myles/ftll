@@ -1,22 +1,116 @@
 namespace ftll.ui
 
-@derive(Copy) pub struct HubArea {}
+pub struct HubArea {
+    list: SideList = SideList {}
+    home: HomeSummary = HomeSummary {}
+    feed: u64 = 0
+    snapshot: ftll.protocol.hub.project.Hubs = ftll.protocol.hub.project.Hubs { hubs: [] }
+    problem: str = ""
+}
 
 pub enum HubMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Wake
+    Pause(bool, u64)
 }
 
-priv fn hub_area_update(mut _app: App, move _msg: HubMsg, mut _cmds: ui.Cmds<Msg>) {}
+pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) }
 
-priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
-    unavailable_area(app, mut v, "Hub")
+priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(_) => { app.hub.problem = "" }
+        .Close(_) => ()
+        .Command(code) => cmds.send(.Navigate(Route { area: .Hub, path: if code == 0 { "home" } else { "overview" } }))
+        .Wake => {
+            let request = ftll.protocol.hub.Command.Wake { project: app.project_id.clone() }
+            let _ = area_request(mut app, .Hub, .Hub(move request))
+        }
+        .Pause(paused, expected_revision) => {
+            let request = ftll.protocol.hub.Command.Pause { project: app.project_id.clone(), paused, expected_revision }
+            let _ = area_request(mut app, .Hub, .Hub(move request))
+        }
+    }
 }
 
-priv fn hub_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
-priv fn hub_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
-priv fn hub_area_receive(mut _app: App, _input: AreaInput) {}
+priv fn hub_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "home", title: "Home", command: .Area(.Hub, 0) })
+    entries.push(CommandEntry { id: "hub", title: "Project overview", command: .Area(.Hub, 1) })
+}
+
+priv fn hub_area_receive(mut app: App, input: AreaInput) {
+    match input {
+        .Shell(shell) => {
+            app.hub.list.load(shell)
+            app.hub.home = home_summary(app.hub.list)
+            if app.hub.feed == 0 {
+                let id = area_follow(mut app, .Hub, .SubscribeHub)
+                app.hub.feed = id
+            }
+        }
+        .Sidebar(record) => {
+            app.hub.list.record(record)
+            app.hub.home = home_summary(app.hub.list)
+        }
+        .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed { app.hub.snapshot = value.clone() }
+        .FeedStopped(id, reason) => if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
+        .Failed(_, reason) => app.hub.problem = reason.clone()
+        _ => ()
+    }
+}
+
 priv fn hub_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
 priv fn hub_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
 priv fn hub_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
+
+priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+    let .Some(route) = app.nav.page else { return }
+    let t = app.theme
+    let home = route.path == "home"
+    v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
+        if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
+        let title = if home { "Home" } else { app.project.clone() }
+        ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        if home && !app.hub.snapshot.hubs.is_empty() {
+            ftll.design.button(mut v, t, "overview", "Project overview", .Hub(.Command(1)))
+        }
+    }
+    ftll.design.rule(mut v, t, "bar-rule")
+    v.scroll("hub-${route.path}", ui.Box { h: .Fill }) { mut v =>
+        let pad = if v.width() < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+        v.col("content", ui.Box { gap: ftll.design.SPACE_X8, pad: ui.Insets.all(pad) }) { mut v =>
+            if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
+            if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
+            if home { home_view(app, mut v) } else { hub_overview(app, mut v) }
+        }
+    }
+}
+
+priv fn hub_overview(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    for hub in app.hub.snapshot.hubs {
+        if hub.project != app.project_id { continue }
+        ftll.design.label(mut v, t, "title", "Overview", ftll.design.BRAND_PAGE_TITLE, t.ink)
+        if hub.settings.goal is .Some(goal) { ftll.design.label(mut v, t, "goal", goal, ftll.design.FONT_BODY, t.ink2) }
+        if hub.alert is .Some(alert) { ftll.design.label(mut v, t, "alert", alert.message, ftll.design.TEXT_UI, t.failure) }
+        if hub.enabled {
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                if !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
+                ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+                if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Chat", .WatchThread(id.clone())) }
+            }
+        }
+        v.col("agents", ui.Box {}) { mut v =>
+            ftll.design.label(mut v, t, "heading", "Agents", ftll.design.FONT_HEADING, t.ink)
+            for worker in hub.workers {
+                ftll.design.rule(mut v, t, "line-${worker.thread.value}")
+                ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)) })
+                v.on_click(.WatchThread(worker.thread.clone()))
+            }
+        }
+        return
+    }
+    ftll.design.label(mut v, t, "empty", "No swarm for this project", ftll.design.FONT_HEADING, t.ink2)
+}

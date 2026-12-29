@@ -1,0 +1,111 @@
+namespace ftll.ui
+
+priv struct HomeGroup {
+    count: u64 = 0
+    slots: Vec<u64> = []
+}
+
+priv struct HomeSummary {
+    waiting: HomeGroup = HomeGroup {}
+    running: HomeGroup = HomeGroup {}
+    failed: HomeGroup = HomeGroup {}
+    recent: HomeGroup = HomeGroup {}
+}
+
+priv fn HomeGroup.add(mut section: HomeGroup, list: SideList, slot: u64) {
+    section.count += 1
+    let i: u64 = 0
+    while i < section.slots.len() && list.rows[section.slots[i]].data.updated_at >= list.rows[slot].data.updated_at { i += 1 }
+    if i >= 5 { return }
+    if section.slots.len() == 5 { let _ = section.slots.pop() ?? 0 }
+    section.slots.insert(i, slot) ?? ()
+}
+
+priv fn home_summary(list: SideList) -> HomeSummary {
+    let result = HomeSummary {}
+    for i in 0..list.rows.len() {
+        let row = list.rows[i]
+        if row.deleted || row.data.sidebar.shelf is .Archived { continue }
+        if list.project_index.lookup(row.data.project) is .Some(p) && list.projects[p].sidebar.archived { continue }
+        match row.data.status {
+            .NeedsInput | .NeedsApproval => result.waiting.add(list, i)
+            .Running => result.running.add(list, i)
+            .Failed => result.failed.add(list, i)
+            _ => if !(row.data.sidebar.shelf is .Snoozed) { result.recent.add(list, i) }
+        }
+    }
+    result
+}
+
+priv fn hub_age(now: i64, at: i64) -> str {
+    let minutes = (now - at) / 60000
+    if minutes < 1 { return "now" }
+    if minutes < 60 { return "${minutes}m" }
+    if minutes < 1440 { return "${minutes / 60}h" }
+    "${minutes / 1440}d"
+}
+
+priv fn hub_status(status: ftll.protocol.ThreadStatus) -> ftll.design.Status {
+    match status {
+        .NeedsInput | .NeedsApproval => .Waiting
+        .Running => .Running
+        .Failed => .Failed
+        _ => .Idle
+    }
+}
+
+priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup) {
+    if section.count == 0 { return }
+    let t = app.theme
+    let list = app.hub.list
+    v.col("section-$title", ui.Box {}) { mut v =>
+        if !title.is_empty() {
+            v.row("header", ui.Box { align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "title", title, ftll.design.FONT_HEADING, t.ink)
+                v.describe_heading()
+                v.spacer("space", .Fill, .Hug)
+                let count = if section.count == 1 { "1 thread" } else { "${section.count} threads" }
+                ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_CAPTION, t.ink3)
+            }
+        }
+        for slot in section.slots {
+            let thread = list.rows[slot].data
+            let detail = thread.project.value.clone()
+            if list.project_index.lookup(thread.project) is .Some(i) { detail = list.projects[i].name.clone() }
+            if thread.status is .NeedsApproval { detail.push(" · Waits for approval") }
+            if thread.status is .NeedsInput { detail.push(" · Waits for input") }
+            ftll.design.rule(mut v, t, "line-$slot")
+            ftll.design.row(mut v, t, thread.id.value, thread.title, ftll.design.Row {
+                status: .Some(hub_status(thread.status)), detail: move detail, height: 64.0,
+                meta: hub_age(app.now_ms, thread.updated_at)
+            })
+            v.on_click(.WatchThread(thread.id.clone()))
+            v.describe_click_label("Open ${thread.title}")
+        }
+    }
+}
+
+priv fn home_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let summary = app.hub.home
+    let n = summary.waiting.count
+    let runs = summary.running.count
+    let title = if n > 1 { "$n items in your Inbox." } else if n == 1 { "1 item in your Inbox." }
+        else if runs > 1 { "$runs agents working" } else if runs == 1 { "1 agent working" } else { "All quiet" }
+    let subtitle = if runs == 1 { "1 thread is running." } else if runs > 1 { "$runs threads are running." }
+        else if app.hub.list.projects.is_empty() { "Add a project to start your first thread." } else { "No threads are running." }
+    v.row("hero", ui.Box { min_h: 112.0, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+        v.col("summary", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            ftll.design.label(mut v, t, "summary", subtitle, ftll.design.FONT_BODY, t.ink2)
+        }
+        if !app.project_id.value.is_empty() {
+            ftll.design.button(mut v, t, "new", "New thread", .Reset, ftll.design.Button { tone: .Primary })
+        }
+    }
+    home_group(app, mut v, "", summary.waiting)
+    home_group(app, mut v, "Running", summary.running)
+    home_group(app, mut v, "Failed", summary.failed)
+    home_group(app, mut v, "Recent threads", summary.recent)
+}
