@@ -1,0 +1,190 @@
+namespace ftll.link
+
+pub const MAX_HANDSHAKE: u32 = 65536
+
+@derive(Copy, Eq)
+pub enum FrameError {
+    Empty, TooLarge, UnknownKind(u8), Truncated, NotUtf8,
+}
+
+@derive(Eq)
+pub enum Frame {
+    Handshake(Vec<u8>),
+    Request(u64, u32, Vec<u8>),
+    Reply(u64, Vec<u8>),
+    Error(u64, Vec<u8>),
+    Notify(Vec<u8>),
+    Cancel(u64),
+    Ping(u64),
+    Pong(u64),
+    Goodbye(str),
+    LaneAccept(u64, u32),
+    LaneData(u64, Vec<u8>),
+    LaneCredit(u64, u32),
+    LaneEnd(u64),
+    LaneReset(u64, str),
+    Unknown(u8),
+}
+
+pub fn frame_length(prefix: [u8], limit: u32) -> u32 fails { FrameError } {
+    if prefix.len != 4 { fail .Truncated }
+    let n = std.bytes.load_u32_be(prefix, 0)
+    if n == 0 { fail .Empty }
+    if n > limit { fail .TooLarge }
+    n
+}
+
+pub fn Frame.encode(frame: Frame, limit: u32) -> std.bytes.Bytes fails { FrameError } {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(0)
+    match frame {
+        .Handshake(data) => {
+            out.push_byte(ftll.protocol.KIND_HANDSHAKE)
+            out.push_bytes(data)
+        },
+        .Request(id, amount, data) => {
+            out.push_byte(ftll.protocol.KIND_REQUEST)
+            out.push_u64_be(id)
+            out.push_u32_be(amount)
+            out.push_bytes(data)
+        },
+        .Reply(id, data) => {
+            out.push_byte(ftll.protocol.KIND_REPLY)
+            out.push_u64_be(id)
+            out.push_bytes(data)
+        },
+        .Error(id, data) => {
+            out.push_byte(ftll.protocol.KIND_ERROR)
+            out.push_u64_be(id)
+            out.push_bytes(data)
+        },
+        .Notify(data) => {
+            out.push_byte(ftll.protocol.KIND_NOTIFY)
+            out.push_bytes(data)
+        },
+        .Cancel(id) => {
+            out.push_byte(ftll.protocol.KIND_CANCEL)
+            out.push_u64_be(id)
+        },
+        .Ping(id) => {
+            out.push_byte(ftll.protocol.KIND_PING)
+            out.push_u64_be(id)
+        },
+        .Pong(id) => {
+            out.push_byte(ftll.protocol.KIND_PONG)
+            out.push_u64_be(id)
+        },
+        .Goodbye(reason) => {
+            out.push_byte(ftll.protocol.KIND_GOODBYE)
+            out.push_str(reason)
+        },
+        .LaneAccept(id, amount) => {
+            out.push_byte(ftll.protocol.KIND_LANE_ACCEPT)
+            out.push_u64_be(id)
+            out.push_u32_be(amount)
+        },
+        .LaneData(id, data) => {
+            out.push_byte(ftll.protocol.KIND_LANE_DATA)
+            out.push_u64_be(id)
+            out.push_bytes(data)
+        },
+        .LaneCredit(id, amount) => {
+            out.push_byte(ftll.protocol.KIND_LANE_CREDIT)
+            out.push_u64_be(id)
+            out.push_u32_be(amount)
+        },
+        .LaneEnd(id) => {
+            out.push_byte(ftll.protocol.KIND_LANE_END)
+            out.push_u64_be(id)
+        },
+        .LaneReset(id, reason) => {
+            out.push_byte(ftll.protocol.KIND_LANE_RESET)
+            out.push_u64_be(id)
+            out.push_str(reason)
+        },
+        .Unknown(kind) => {
+            if kind < ftll.protocol.KIND_OPTIONAL { fail .UnknownKind(kind) }
+            out.push_byte(kind)
+        },
+    }
+    let len = out.len() - 4
+    if len > limit.to_u64() { fail .TooLarge }
+    out.put_u32_be(0, len.to_u32())
+    out
+}
+
+pub fn decode_frame(bytes: [u8], limit: u32) -> Frame fails { FrameError } {
+    if bytes.len == 0 { fail .Empty }
+    if bytes.len > limit.to_u64() { fail .TooLarge }
+    let kind = bytes[0]
+    if kind == ftll.protocol.KIND_HANDSHAKE {
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(bytes[1..bytes.len])
+        return .Handshake(std.bytes.Bytes.into_vec(move data))
+    }
+    if kind == ftll.protocol.KIND_REQUEST {
+        if bytes.len < 13 { fail .Truncated }
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(bytes[13..bytes.len])
+        return .Request(std.bytes.load_u64_be(bytes, 1), std.bytes.load_u32_be(bytes, 9), std.bytes.Bytes.into_vec(move data))
+    }
+    if kind == ftll.protocol.KIND_REPLY {
+        if bytes.len < 9 { fail .Truncated }
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(bytes[9..bytes.len])
+        return .Reply(std.bytes.load_u64_be(bytes, 1), std.bytes.Bytes.into_vec(move data))
+    }
+    if kind == ftll.protocol.KIND_ERROR {
+        if bytes.len < 9 { fail .Truncated }
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(bytes[9..bytes.len])
+        return .Error(std.bytes.load_u64_be(bytes, 1), std.bytes.Bytes.into_vec(move data))
+    }
+    if kind == ftll.protocol.KIND_NOTIFY {
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(bytes[1..bytes.len])
+        return .Notify(std.bytes.Bytes.into_vec(move data))
+    }
+    if kind == ftll.protocol.KIND_CANCEL {
+        if bytes.len != 9 { fail .Truncated }
+        return .Cancel(std.bytes.load_u64_be(bytes, 1))
+    }
+    if kind == ftll.protocol.KIND_PING {
+        if bytes.len != 9 { fail .Truncated }
+        return .Ping(std.bytes.load_u64_be(bytes, 1))
+    }
+    if kind == ftll.protocol.KIND_PONG {
+        if bytes.len != 9 { fail .Truncated }
+        return .Pong(std.bytes.load_u64_be(bytes, 1))
+    }
+    if kind == ftll.protocol.KIND_GOODBYE {
+        let reason = std.text.from_utf8_slice(bytes[1..bytes.len]) catch { std.Malformed { .. } => fail .NotUtf8 }
+        return .Goodbye(reason)
+    }
+    if kind == ftll.protocol.KIND_LANE_ACCEPT {
+        if bytes.len != 13 { fail .Truncated }
+        return .LaneAccept(std.bytes.load_u64_be(bytes, 1), std.bytes.load_u32_be(bytes, 9))
+    }
+    if kind == ftll.protocol.KIND_LANE_DATA {
+        if bytes.len < 9 { fail .Truncated }
+        let data = std.bytes.Bytes.new()
+        data.push_bytes(bytes[9..bytes.len])
+        return .LaneData(std.bytes.load_u64_be(bytes, 1), std.bytes.Bytes.into_vec(move data))
+    }
+    if kind == ftll.protocol.KIND_LANE_CREDIT {
+        if bytes.len != 13 { fail .Truncated }
+        return .LaneCredit(std.bytes.load_u64_be(bytes, 1), std.bytes.load_u32_be(bytes, 9))
+    }
+    if kind == ftll.protocol.KIND_LANE_END {
+        if bytes.len != 9 { fail .Truncated }
+        return .LaneEnd(std.bytes.load_u64_be(bytes, 1))
+    }
+    if kind == ftll.protocol.KIND_LANE_RESET {
+        if bytes.len < 9 { fail .Truncated }
+        let reason = std.text.from_utf8_slice(bytes[9..bytes.len]) catch { std.Malformed { .. } => fail .NotUtf8 }
+        return .LaneReset(std.bytes.load_u64_be(bytes, 1), reason)
+    }
+    if kind >= ftll.protocol.KIND_OPTIONAL { return .Unknown(kind) }
+    fail .UnknownKind(kind)
+}
+

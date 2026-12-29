@@ -1,0 +1,19 @@
+namespace ftll.link
+
+test "request length includes kind, id and timeout in network order" {
+    let frame = Frame.Request(258, 30000, [123, 125])
+    let bytes = frame.encode(15)?
+    let expected: Vec<u8> = [0,0,0,15,2,0,0,0,0,0,0,1,2,0,0,117,48,123,125]
+    assert(std.bytes.Bytes.into_vec(move bytes) == expected)
+    assert(decode_frame(expected.view_of()[4..19], 15)? == frame)
+    assert((try frame.encode(14)).is_err())
+}
+
+test "length is bounded before allocating, exact controls and UTF-8 reasons are mandatory" {
+    assert((try frame_length([0,1,0,1], MAX_HANDSHAKE)).is_err())
+    assert((try frame_length([0,0,0,0], MAX_HANDSHAKE)).is_err())
+    assert((try decode_frame([7,0,0,0,0,0,0,0,1,2], 10)).is_err())
+    assert((try decode_frame([9,255], 2)).is_err())
+    assert((try decode_frame([60], 1)).is_err())
+    assert(decode_frame([154,1,2,3], 4)? == Frame.Unknown(154))
+}
