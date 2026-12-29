@@ -1,0 +1,78 @@
+namespace ftll.files
+
+priv fn denied() -> std.os.Errno {
+    std.os.Errno { code: std.os.EACCES }
+}
+
+priv fn components(path: str) -> Vec<str> fails { std.os.Errno } {
+    if path.starts_with("/") || path.contains("\0") || path.len() > 4096 { fail denied() }
+    let parts: Vec<str> = []
+    for name in path.split("/") {
+        if name.is_empty() || name == "." { continue }
+        if std.text.ascii_lower_str(name) == ".git" { fail denied() }
+        parts.push(name.clone())
+    }
+    parts
+}
+
+priv linear struct Target {
+    dir: std.os.DirFd,
+    leaf: str,
+}
+
+priv fn close_target(move t: Target) needs { std.os.Libc } {
+    let Target { dir, leaf: _ } = t
+    dir.close_quiet()
+}
+
+priv fn resolve(root: std.os.DirFd, path: str) -> Target needs { std.os.Libc } fails { std.os.Errno } {
+    let parts = components(path)?
+    let names: Vec<str> = []
+    let links: u64 = 0
+    let dir = root.open_dir_at_nofollow(".")?
+    errdefer dir.close_quiet()
+    while !parts.is_empty() {
+        let name = parts[0].clone()
+        parts = parts.slice(1, parts.len())
+        if name == ".." {
+            if names.is_empty() { fail denied() }
+            let _ = names.pop() ?? ""
+            let reset = root.open_dir_at_nofollow(".")?
+            dir.close_quiet()
+            dir = move reset
+            for step in names {
+                let next = dir.open_dir_at_nofollow(step)?
+                dir.close_quiet()
+                dir = move next
+            }
+            continue
+        }
+        let st = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+        if st.kind == .Symlink {
+            links += 1
+            if links > 40 { fail denied() }
+            let bytes = Vec.filled<u8>(4096, 0)
+            let n = std.os.readlinkat(dir, name, mut bytes.items.slice_mut(0, 4096))?
+            if n == 4096 { fail denied() }
+            let link = std.text.from_utf8_slice(bytes[0..n]) catch { _ => fail denied() }
+            let more = components(link)?
+            for part in parts { more.push(part.clone()) }
+            parts = move more
+            continue
+        }
+        if parts.is_empty() { return Target { dir: move dir, leaf: name } }
+        let next = dir.open_dir_at_nofollow(name)?
+        dir.close_quiet()
+        dir = move next
+        names.push(name)
+    }
+    Target { dir: move dir, leaf: "." }
+}
+
+priv fn open_target(t: Target) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let fd = t.dir.open_at_bytes(t.leaf, flags, 0)?
+    errdefer std.os.close_quiet(move fd)
+    if std.sys.stat_meta(fd.fstat()?).kind != .File { fail denied() }
+    move fd
+}

@@ -1,0 +1,37 @@
+namespace ftll.files
+
+priv fn allowed(root: std.os.DirFd, path: str) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    let target = resolve(root, path)?
+    defer close_target(move target)
+    let fd = open_target(target)?
+    std.os.close_quiet(move fd)
+    true
+}
+
+test "project handles reject escapes and a leaf swapped after resolution" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("ftll-files")?
+        defer temp.close_quiet()
+        let base = temp.path()
+        let project = "$base/project"
+        std.sys.Fs.make_dir_all("$project/src")?
+        std.sys.write_text("$project/src/main.rs", "inside")?
+        std.sys.write_text("$base/secret", "outside")?
+        std.os.symlink("src", "$project/inner")?
+        std.os.symlink("..", "$project/escape")?
+        std.os.symlink("$base/secret", "$project/link")?
+        let root = std.os.DirFd.open_dir_nofollow(project)?
+        defer root.close_quiet()
+        assert allowed(root, "inner/main.rs")?
+        for path in ["link", "../secret", "$base/secret", "escape/secret", ".git/config"] {
+            assert (try allowed(root, path)).is_err()
+        }
+        let target = resolve(root, "src/main.rs")?
+        defer close_target(move target)
+        std.sys.Fs.remove("$project/src/main.rs")?
+        std.os.symlink("$base/secret", "$project/src/main.rs")?
+        let opened = open_target(target) catch { std.os.Errno { code } => { assert code == std.os.ELOOP; return } }
+        std.os.close_quiet(move opened)
+        assert false
+    }
+}
