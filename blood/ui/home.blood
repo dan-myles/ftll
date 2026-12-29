@@ -117,13 +117,26 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     if !app.side.loaded {
         let failed = app.hub.timed_out || app.connection == "Disconnected"
-        let title = if failed { t.word("Can’t reach the Construct") } else if app.connection == "Connected" { t.word("Loading your projects…") } else { t.word("Connecting to the Construct…") }
+        let locked = app.preferences.connection.phase is .PairingLocked
+        let title = if locked { if t.language == .Spanish { "Conecta con tu constructo" } else { "Connect to your Construct" } }
+            else if failed { t.word("Can’t reach the Construct") } else if app.connection == "Connected" { t.word("Loading your projects…") } else { t.word("Connecting to the Construct…") }
         v.col("contact", ui.Box { gap: ftll.design.SPACE_X5 }) { mut v =>
             v.row("mark", ui.Box { h: .Fixed(ftll.design.SIZE_HOME_SYMBOL) }) { mut v =>
                 if app.home_mark is .Some(art) { ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL) }
             }
             ftll.design.label(mut v, t, "state", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
+            if locked {
+                let note = if t.language == .Spanish { "FTLL necesita acceder al llavero una vez para guardar la conexión de este Mac en archivos privados." }
+                    else { "FTLL needs Keychain access once to save this Mac’s pairing in private files." }
+                ftll.design.paragraph(mut v,t,"access",note,t.ink2)
+                if app.preferences.connection.busy {
+                    ftll.design.label(mut v,t,"waiting",if t.language == .Spanish { "Esperando al llavero…" } else { "Waiting for Keychain…" },ftll.design.TEXT_UI,t.ink2)
+                } else {
+                    ftll.design.button(mut v,t,"import",if t.language == .Spanish { "Permitir acceso al llavero" } else { "Allow Keychain access" },link_msg(.ImportPairing),ftll.design.Button { tone: .Primary })
+                }
+                return
+            }
             if failed && app.problem.is_empty() { ftll.design.paragraph(mut v, t, "check", t.word("Check that your Construct is online."), t.ink2) }
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
                 if failed { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Hub(.Retry), ftll.design.Button { tone: .Primary }) }

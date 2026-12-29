@@ -243,7 +243,7 @@ pub fn prompt_worker(dir: str, jobs: std.sync.Channel<PromptJob>, results: std.s
             std.sys.IoError { .. } => PromptResult.Failed(ticket, "Cannot read or save the local draft")
             ftll.link.LinkError.Closed | ftll.link.LinkError.Tls | ftll.link.LinkError.PinMismatch |
             ftll.link.LinkError.Timeout | ftll.link.LinkError.InvalidFrame(_) | ftll.link.LinkError.InvalidHandshake |
-            ftll.link.LinkError.Refused(_) | ftll.link.LinkError.Io(_) | ftll.link.LinkError.LaneReset(_) =>
+            ftll.link.LinkError.Refused(_) | ftll.link.LinkError.Io(_) | ftll.link.LinkError.LaneReset(_) | ftll.link.LinkError.PairingLocked(_,_) =>
                 PromptResult.Failed(ticket, "Cannot prepare the local draft")
         } }
         std.sys.Fs.Lock.release(move lock)

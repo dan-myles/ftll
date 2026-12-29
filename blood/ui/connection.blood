@@ -5,6 +5,7 @@ priv const BACK_FOR_MS: u64 = 2000
 priv const WAIT_FOR_MACHINE_MS: u64 = 24 * 60 * 60 * 1000
 
 pub enum LinkPhase {
+    PairingLocked
     Connecting
     Connected
     Paused
@@ -62,6 +63,7 @@ pub struct Connection {
 
 @derive(Copy)
 pub enum ConnectionAction {
+    ImportPairing
     Change
     Disconnect
     Confirm
@@ -126,6 +128,11 @@ pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol
 priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     p.error = .None
     match move action {
+        .ImportPairing => {
+            if !(p.connection.phase is .PairingLocked) || p.connection.busy || !p.host.active { return }
+            p.connection.busy = true
+            p.host.ask(.ImportPairing, .ImportPairing)
+        }
         .DismissHost => { if p.connection.phase is .Upgrade { host: true, .. } { p.connection.visible = false } }
         .Card => {
             p.connection.card = !p.connection.card
@@ -227,6 +234,32 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
 
 priv fn link_msg(move action: ConnectionAction) -> Msg { .Preferences(.Connection(move action)) }
 
+test "a locked viewer only requests Keychain access on a click and can retry after denial" {
+    provide { Scripted } {
+        let app = App { theme: ftll.design.theme(true) }
+        app.preferences.connection.phase = .PairingLocked
+        start_preferences(mut app)
+        for effect in take_preferences(mut app) { assert !(effect.request is .ImportPairing) }
+        let cmds = ui.Cmds.new<Msg>()
+        for allow in [false,true] {
+            connection_update(mut app.preferences,.ImportPairing,mut cmds)
+            connection_update(mut app.preferences,.ImportPairing,mut cmds)
+            let effects = take_preferences(mut app)
+            assert effects.len() == 1 && effects[0].request is .ImportPairing
+            if allow { preference_result(mut app,effects[0].serial,.Completed) }
+            else {
+                preference_failed(mut app,effects[0].serial,"Denied")
+                assert app.preferences.connection.phase is .PairingLocked && !app.preferences.connection.busy
+            }
+        }
+        assert app.preferences.connection.phase is .Connecting
+        connection_ready(mut app.preferences,"Home",.Lan,.None,mut cmds)
+        connection_update(mut app.preferences,.ImportPairing,mut cmds)
+        assert take_preferences(mut app).is_empty()
+        cmds.drain { move _effect => () }
+    }
+}
+
 // Keep the same page, input scopes and overlays across connection changes.
 priv fn connection_route(t: ftll.design.Theme, route: ftll.protocol.machine.Route) -> str {
     match route {
@@ -315,6 +348,7 @@ priv fn connection_banner(app: App, mut v: ui.View<Msg>) {
     let p = app.preferences
     let c = p.connection
     let title = match c.phase {
+        .PairingLocked => return
         .Connecting => if t.language == .Spanish { "Conectando con ${p.construct}" } else { "Connecting to ${p.construct}" }
         .Connected => t.word("Connected")
         .Paused => t.word("Connection paused")

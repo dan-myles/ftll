@@ -67,7 +67,7 @@ priv fn exchange(mut link: ftll.link.Link,stream: ftll.link.Stream,payload: str,
 
 priv fn link_reason(error: ftll.link.LinkError) -> str {
     match error {
-        .Protocol(s) => s.clone()
+        .Protocol(s) | .PairingLocked(_,s) => s.clone()
         .Refused(r) => r.reason.clone()
         .PinMismatch => "Construct fingerprint mismatch"
         .Timeout => "Connection timed out"

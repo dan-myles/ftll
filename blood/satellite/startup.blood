@@ -86,7 +86,7 @@ pub fn run_with_home(move config: Config,move home: Option<std.sync.Shared<std.s
         recover_disabled(db,now) catch { _ => { std.sys.Stdio.eprintln("Cannot recover interrupted deliveries"); return 1 } }
     }
     let listener = start_role(mut config,db) catch {
-        ftll.link.LinkError.Protocol(message) if message == ftll.link.PAIRING_LOCKED => { std.sys.Stdio.eprintln(message); return 1 }
+        ftll.link.LinkError.PairingLocked(_,message) => { std.sys.Stdio.eprintln(message); return 1 }
         _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 }
     }
     defer { let _ = Listener.close(move listener) }

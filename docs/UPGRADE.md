@@ -17,11 +17,16 @@ build separately, then run its `ftll` as the user who paired the Mac:
 ```
 
 Allow Keychain access to the device token and, for iroh, the device key.
-For a custom data directory, use `--data-dir PATH` with the folder containing
-`commander.json`. The command looks in the satellite folder first, then
-`client`. To import a viewer explicitly, use `--data-dir ~/.ftll/client`;
-for a paired agent, use `--data-dir ~/.ftll/agents/NAME`. Restart the viewer
-after import. The command never prints credentials or replaces existing files.
+The command looks in the satellite folder first, then `client`. For an
+agent or a custom folder, use the exact `ftll import-pairing --data-dir …`
+command in the error. Run it yourself on that Mac, not through the agent.
+The folder contains `commander.json`. Import never prints credentials or
+replaces existing files.
+
+On a paired viewer, open the updated app. If the silent import fails,
+click **Allow Keychain access** on Home. FTLL connects after approval.
+If you decline or leave it alone, the update stays installed and the
+viewer stays offline. You can try the button again without pairing again.
 
 Once both private files exist (only the token for TCP), this and later builds
 use them without asking Keychain. Keep `keychain/` local and out of shared

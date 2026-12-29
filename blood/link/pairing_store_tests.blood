@@ -29,8 +29,8 @@ test "refusing the seed keeps both originals, holds the update and permits atten
         std.sys.write_text("$dir/update-pending",VERSION)?
         provide { OldPairing(ftll.keychain.file("$dir/old"),false,false) } {
             for attended in [false,true] {
-                let .Err(.Protocol(message)) = try migrate_pairing(record,dir,files,attended) else { fail LinkError.InvalidHandshake }
-                assert message == PAIRING_LOCKED
+                let .Err(.PairingLocked(account,message)) = try migrate_pairing(record,dir,files,attended) else { fail LinkError.InvalidHandshake }
+                assert account == record.account() && message.contains("ftll import-pairing --data-dir '$dir'") && message.contains("pending update")
                 assert files.accounts()?.is_empty()
                 assert std.sys.Fs.read_text("$dir/update-pending")? == VERSION
                 assert std.sys.Fs.read_text("$dir/pairing-locked")? == VERSION
@@ -51,6 +51,8 @@ test "refusing the seed keeps both originals, holds the update and permits atten
         }
         assert !std.sys.Fs.exists("$dir/update-pending")?
         assert !std.sys.Fs.exists("$dir/pairing-locked")?
+        let agent = pairing_recovery("$dir/agents/Mac's agent")
+        assert agent.ends_with(r#"/agents/Mac'"'"'s agent'"#) && !agent.contains("update")
         assert (std.sys.Fs.stat("$dir/keychain")?.mode & 0o777) == 0o700
         for suffix in ["",".iroh"] {
             let path = "$dir/keychain/peer.satellite.test_Mac$suffix.secret"

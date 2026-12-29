@@ -2,7 +2,14 @@ namespace ftll.link
 
 priv bundle PairStore = { ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Random }
 
-pub const PAIRING_LOCKED: str = "Keychain refused the saved pairing. Run `ftll import-pairing` with the new build on this Mac, then retry the update."
+pub fn pairing_recovery(dir: str) -> str needs { std.sys.Fs } {
+    let quoted = dir.replace("'", r#"'"'"'"#)
+    let hint = "Keychain refused the saved pairing. On this Mac, run: ftll import-pairing --data-dir '$quoted'"
+    if !(std.sys.Fs.read_text("$dir/update-pending") ?? "").is_empty() {
+        hint.push("\nUse the new build, then retry the pending update.")
+    }
+    move hint
+}
 
 priv service LegacyPairing {
     fn read(account: str, attended: bool) -> Option<Vec<u8>> fails { ftll.keychain.Error }
@@ -31,18 +38,18 @@ pub fn saved_pairing(keys: ftll.keychain.Keychain, account: str) -> Option<str>
 }
 
 priv fn missing_pairing(files: ftll.keychain.Keychain, account: str, attended: bool)
-    -> Option<str> needs { PairStore, LegacyPairing } fails { LinkError } {
+    -> Option<str> needs { PairStore, LegacyPairing } fails { LinkError, ftll.keychain.Error } {
     if saved_pairing(files,account)? is .Some(value) {
         value.zeroize()
         return .None
     }
-    let .Some(original) = LegacyPairing.read(account,attended) catch { _ => fail .Protocol(PAIRING_LOCKED) }
+    let .Some(original) = LegacyPairing.read(account,attended)?
         else { fail .Protocol("Missing pairing credential") }
     .Some(validated(move original)?)
 }
 
 priv fn copy_pairing(record: Joined, files: ftll.keychain.Keychain, attended: bool)
-    needs { PairStore, LegacyPairing } fails { LinkError } {
+    needs { PairStore, LegacyPairing } fails { LinkError, ftll.keychain.Error } {
     let token = missing_pairing(files,record.account(),attended)?
     defer { if move token is .Some(value) { value.zeroize() } }
     if record.endpoint.is_some() && missing_pairing(files,record.key_account(),attended)? is .Some(seed) {
@@ -58,9 +65,9 @@ priv fn migrate_pairing(record: Joined, dir: str, files: ftll.keychain.Keychain,
     needs { PairStore, LegacyPairing } fails { LinkError } {
     let marker = "$dir/pairing-locked"
     copy_pairing(record,files,attended) catch {
-        LinkError.Protocol(message) if message == PAIRING_LOCKED => {
+        ftll.keychain.Error.Unavailable | ftll.keychain.Error.Invalid => {
             if !attended { std.sys.Fs.write_durable(marker,VERSION,.Stable) ?? () }
-            fail .Protocol(PAIRING_LOCKED)
+            fail .PairingLocked(record.account(),pairing_recovery(dir))
         }
         _ => ?
     }

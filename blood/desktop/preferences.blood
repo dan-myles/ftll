@@ -29,6 +29,7 @@ priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Chann
         let serial = effect.serial
         let origin = area_origin(page.state, serial)
         let accepted = match move effect.request {
+            .ImportPairing => submit_role(choices, .ImportPairing(move origin))
             .Survey => submit_role(choices, .Mac(move origin, page.id, .Survey, 0))
             .RevealData => submit_role(choices, .Mac(move origin, page.id, .Reveal, 0))
             change if change is .ChangeRole || change is .RemoveMac => {

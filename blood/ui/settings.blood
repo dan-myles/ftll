@@ -59,6 +59,7 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    ImportPairing
     SaveBackup(ftll.protocol.backup.Archive)
     PauseConnecting
     ForgetConstruct(str)

@@ -233,7 +233,7 @@ priv fn restart_or_restore(dest: Installation,m: Manager,target: ftll.release.Ta
     let back = (stopped || stop_for_update(m)) && (start_ready(dest,m) ?? false)
     let hint = if back { "" } else { ", but it isn't running either; see `ftll service logs`" }
     if dest.role == "satellite" && (std.sys.Fs.exists("${dest.root}/pairing-locked") ?? false) {
-        fail ServiceError { message: "The old build is back$hint. ${ftll.link.PAIRING_LOCKED}" }
+        fail ServiceError { message: "The old build is back$hint. ${ftll.link.pairing_recovery(dest.root)}" }
     }
     fail ServiceError { message: "the new build didn't start, so the old one is back$hint" }
 }

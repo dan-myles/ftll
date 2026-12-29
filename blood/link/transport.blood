@@ -2,7 +2,7 @@ namespace ftll.link
 
 pub enum LinkError {
     Closed, Tls, PinMismatch, Timeout, InvalidFrame(FrameError), InvalidHandshake, Refused(ftll.protocol.Refusal),
-    Protocol(str), Io(i32), LaneReset(str),
+    Protocol(str), Io(i32), LaneReset(str), PairingLocked(str, str),
 }
 
 pub linear struct Stream {

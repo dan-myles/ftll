@@ -13,13 +13,14 @@ priv fn sample_shell(mut app: App, name: str) -> bool {
             if name == "state-thread-missing" { app.problem = .Local("The thread is no longer available on studio.") }
             if name == "state-thread-unreachable" { app.problem = .Local("Can’t reach studio.") }
         }
-        "state-connecting" | "state-unavailable" => {
+        "state-connecting" | "state-unavailable" | "state-pairing-locked" => {
             app.thread.value = ""
             app.status = ""
             app.recent.clear()
             app.connection = "Connecting"
             app.preferences.construct = "Iris"
             app.preferences.connection = Connection { visible: true, phase: .Connecting, route: .Lan }
+            if name == "state-pairing-locked" { app.preferences.connection = Connection { phase: .PairingLocked } }
             app.nav.page = hub_start()
             app.hub.timed_out = name == "state-unavailable"
         }

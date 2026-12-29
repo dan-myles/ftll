@@ -13,6 +13,7 @@ impl Show for PreferenceEffect {
 }
 
 pub enum PreferenceWait {
+    ImportPairing
     SaveBackup(ftll.protocol.backup.Archive)
     PauseConnecting(u64)
     ForgetConstruct(str, u64)
@@ -106,6 +107,7 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
         p.setup.busy = ""
     }
     if wait is .Write { p.host.saving = false }
+    if wait is .ImportPairing { p.connection.busy = false }
     if wait is .Install { p.host.installing = false }
     if wait is .SaveBackup { p.services.copies.saving = false }
     if wait is .PauseConnecting || wait is .ForgetConstruct {
@@ -119,6 +121,7 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
 
 pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
     let .Some(wait) = awaited(mut app.preferences, serial) else { return }
+    if wait is .ImportPairing { return }
     if wait is .Phrase && app.preferences.setup.approval_serial == .Some(serial) {
         app.preferences.setup.approval_serial = .None
         app.preferences.setup.phrase.zeroize()
@@ -223,6 +226,13 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
             app.preferences.connection.generation += 1
             app.preferences.connection.phase = .Connected
             app.preferences.connection.reason = ""
+        }
+        .Completed if wait is .ImportPairing => {
+            if app.preferences.connection.phase is .PairingLocked {
+                app.preferences.connection.phase = .Connecting
+                app.hub.timed_out = false
+                app.hub.contact_due = 0
+            }
         }
         .Completed if wait is .PauseConnecting && app.preferences.connection.phase is .Connecting => app.preferences.connection.phase = .Paused
         .Completed if wait is .ForgetConstruct(name, _) && !app.preferences.local && app.preferences.construct == name => {

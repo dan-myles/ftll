@@ -38,6 +38,7 @@ priv fn mcp_reply(local: Local,dir: str,line: str) -> Option<str> needs { PairHo
         .Reply(body) => .Some(body.clone())
         .Invoke { id,call } => {
             let result = tool_result(local,.Some(dir.clone()),call.tool,call.arguments) catch {
+                ftll.link.LinkError.PairingLocked(_,message) => ftll.protocol.ToolResult { text: message.clone(), error: .Some(true) }
                 e => ftll.protocol.ToolResult { text: "FTLL's construct couldn't be reached: ${link_reason(e)}. Nothing ran; retry in a moment.",error: .Some(true) }
             }
             .Some(ftll.mcp.rendered(id,result))

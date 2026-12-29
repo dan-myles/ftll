@@ -1,8 +1,8 @@
 namespace ftll.desktop
 
-// A session picks exactly one target. Only an unconfigured client can enter
-// this loop. A different peer needs a new session with fresh channels.
+// A session picks exactly one target. A different peer needs fresh channels.
 priv enum RoleJob {
+    ImportPairing(ftll.client.Origin)
     Forget(ftll.client.Origin)
     Mac(ftll.client.Origin, u64, ftll.ui.MacTask, u64)
     Nearby(ftll.client.Origin)
@@ -16,7 +16,7 @@ priv enum RoleJob {
 
 priv fn job_origin(job: RoleJob) -> ftll.client.Origin {
     match job {
-        .Forget(id) | .Mac(id, _, _, _) | .Ask(id, _) | .Cancel(id, _) | .Confirm(id, _) | .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone()
+        .ImportPairing(id) | .Forget(id) | .Mac(id, _, _, _) | .Ask(id, _) | .Cancel(id, _) | .Confirm(id, _) | .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone()
     }
 }
 
@@ -52,13 +52,13 @@ priv fn select_role(dir: str, move job: RoleJob) -> ftll.client.Launch needs {
             .Client
         }
         .Confirm(_, _) => .Client
-        .Forget | .Mac | .Nearby(_) | .Ask(_, _) | .Cancel(_, _) | .Login(_) => fail .Protocol("Choose a role first")
+        .ImportPairing | .Forget | .Mac | .Nearby(_) | .Ask(_, _) | .Cancel(_, _) | .Login(_) => fail .Protocol("Choose a role first")
     }
     ftll.client.choose(dir, ftll.client.Choice { role }) catch { _ => fail .Protocol("Cannot save this Mac’s role") }
     ftll.client.launch()?
 }
 
-priv fn roles(first: bool, saved_pairing: Option<str>, stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>, jobs: std.sync.Channel<RoleJob>, selected: std.sync.Channel<ftll.client.Launch>, events: std.sync.Channel<RoleReply>) needs {
+priv fn roles(first: bool, locked: bool, saved_pairing: Option<str>, stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>, jobs: std.sync.Channel<RoleJob>, selected: std.sync.Channel<ftll.client.Launch>, events: std.sync.Channel<RoleReply>) needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Dns, std.sys.Random,
     ftll.keychain.Security, ftll.link.OpenSsl, std.os.Libc, std.tasks.Tasks
 } {
@@ -66,10 +66,22 @@ priv fn roles(first: bool, saved_pairing: Option<str>, stop: std.sync.Channel<bo
     let reviews = Map.new<u64, ReviewedMac>()
     let pairing = saved_pairing.clone()
     let choosing = first
+    let waiting = locked
     let peers = Map.new<str, ftll.link.Nearby>()
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         let origin = job_origin(job)
+        if job is .ImportPairing {
+            if waiting && pairing is .Some(expected) {
+                if (try ftll.client.import_pairing(dir,expected)) is .Ok(target) {
+                    waiting = false
+                    if events.send(.Complete(move origin)).is_err() || selected.send(move target).is_err() { return }
+                    continue
+                }
+            }
+            if events.send(.Failed(move origin, "Could not import the saved pairing.")).is_err() { return }
+            continue
+        }
         if job is .Forget {
             let .Some(expected) = pairing else {
                 if events.send(.Failed(move origin, "This session has no saved pairing.")).is_err() { return }

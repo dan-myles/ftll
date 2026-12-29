@@ -111,7 +111,12 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     let .Some(dir) = ftll.client.root() else { return 2 }
     let saved = try ftll.client.choice(dir)
     let unpaired = saved is .Ok(.Some(ftll.client.Choice { role: .Client, .. })) && config is .Err(.Protocol("Pair with a Construct to connect"))
-    let pairing: Option<str> = if config is .Ok(target) { target.pairing() } else { .None }
+    let locked = config is .Err(.PairingLocked(_,_))
+    let pairing: Option<str> = match config {
+        .Ok(target) => target.pairing()
+        .Err(.PairingLocked(account,_)) => .Some(account.clone())
+        _ => .None
+    }
     let first = unpaired || (saved is .Ok(.None) && config is .Err(_))
     let .Ok(env) = try role_env() else { return 2 }
     let selected = std.sync.Channel.new<ftll.client.Launch>(1)
@@ -124,6 +129,7 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
         .None => app.keymap.error = "Could not read keybindings.json."
     }
     if saved is .Ok(.Some(choice)) { app.preferences.local = choice.role == .Commander }
+    if locked { app.preferences.connection.phase = .PairingLocked }
     if first { app.preferences.setup = ftll.ui.Onboarding { open: true, launch: !unpaired } }
     let stop = std.sync.Channel.new<bool>(1)
     defer stop.release()
@@ -158,13 +164,13 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
         }
         let setup = fork {
             provide { std.sys.Env.Fixed(env.clone()) } {
-                roles(first, pairing, stop, stopped, choices, selected, replies)
+                roles(first, locked, pairing, stop, stopped, choices, selected, replies)
             }
         }
         // Task cancellation is scope-wide. Keep the role worker and UI
         // outside this scope so that a reviewed change can await teardown.
         let session = fork {
-            run_session(config, local, first, selected, ops, incoming, installs, requests, events, stop)
+            run_session(config, local, first || locked, selected, ops, incoming, installs, requests, events, stop)
             let _ = stopped.try_send(true)
         }
         result = provide { Live(ops.sink(), installs.sink()) } {
@@ -183,7 +189,7 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     result
 }
 
-priv fn run_session(config: Result<ftll.client.Launch, ftll.link.LinkError>, local: ftll.client.Launch, first: bool,
+priv fn run_session(config: Result<ftll.client.Launch, ftll.link.LinkError>, local: ftll.client.Launch, await_target: bool,
     selected: std.sync.Channel<ftll.client.Launch>, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>,
     installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>,
     events: std.sync.Channel<ftll.client.DeviceEvent>, stop: std.sync.Channel<bool>) needs {
@@ -191,7 +197,7 @@ priv fn run_session(config: Result<ftll.client.Launch, ftll.link.LinkError>, loc
 } {
     scope {
         let worker = fork {
-            if first {
+            if await_target {
                 if (try selected.recv()) is .Ok(target) { ftll.client.run(target, ops, updates) }
             } else {
                 match config {

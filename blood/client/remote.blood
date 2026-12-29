@@ -61,6 +61,17 @@ priv fn checked_pairing(dir: str, expected: str) -> ftll.link.Joined needs { std
     move record
 }
 
+pub fn import_pairing(dir: str, expected: str) -> Launch needs {
+    std.sys.Env, ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Random
+} fails { ftll.link.LinkError } {
+    let data = "$dir/client"
+    let record = checked_pairing(dir,expected)?
+    let _ = record.credentials(data,ftll.keychain.open(data),true)?
+    let target = launch()?
+    if target.pairing() != .Some(expected.clone()) { fail .Protocol("The saved Construct pairing changed") }
+    move target
+}
+
 pub fn forget_pairing(dir: str, expected: str) needs {
     std.sys.Env, ftll.keychain.Security, std.sys.Process, std.sys.Fs
 } fails { ftll.link.LinkError } {
