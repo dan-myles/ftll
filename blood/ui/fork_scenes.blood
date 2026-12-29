@@ -1,0 +1,36 @@
+namespace ftll.ui
+
+priv fn sample_fork(name: str, dark: bool) -> Option<App> {
+    let nested = name == "side-nested"
+    let side = nested || name == "side-chat"
+    let title = if nested { "Folded lines" } else if side { "Resize" } else { "Explain the event log (fork)" }
+    let s = sample_snapshot(title)
+    s.thread.forked_from = .Some(ftll.protocol.ForkOrigin {
+        side_chat: side, thread: ftll.protocol.ThreadId { value: if side { "t-sqlite" } else { "t-unread" } },
+        item: if side { .None } else { .Some(ftll.protocol.TurnItemId { value: "a1" }) },
+        title: if nested { "Resize" } else if side { "Port the diff view" } else { "Explain the event log" } })
+    sample_run(mut s, .Completed)
+    if side {
+        sample_item(mut s, .UserMessage { text: "Keep the cursor in view when the diff changes." })
+        sample_reply(mut s, "I found the jump in the split view. The two panes restore their positions separately after a resize.")
+        sample_reply(mut s, "Both panes now follow the same line. I’ll check the behavior at narrow widths.")
+        sample_run(mut s, .Completed)
+        let question = if nested { "Does this affect folded lines too?" } else { "> The panes restore their positions separately after a resize.\n\nWhat happens when I resize the window?" }
+        sample_item(mut s, .UserMessage { text: question })
+        sample_reply(mut s, if nested { "Yes. Resolve the fold to the nearest visible source line." }
+            else { "The two panes measure text separately. A wrapped line on one side can move every line below it." })
+    } else {
+        sample_item(mut s, .UserMessage { text: "How does the event log fold?" })
+        sample_reply(mut s, "Every client folds the same events, in order.")
+    }
+    let app = App { theme: ftll.design.theme(dark) }
+    sample_restore(mut app, s)
+    if side { app.sidebar = false }
+    if name == "project-setup" {
+        let machines = machines_area_scene("move-dialog", dark)?
+        app.machines.fleet = move machines.machines.fleet
+        app.sidebar = false
+        app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "details" })
+    }
+    .Some(move app)
+}

@@ -180,3 +180,54 @@ priv fn git_action_scene(mut app: App, name: str) {
         _ => ()
     }
 }
+
+priv fn sample_review_comments(dark: bool) -> Option<App> {
+    let app = git_scene("git-diff-turn", dark)?
+    app.draft = "Tighten these before we ship."
+    let pitch = ftll.design.code_font(app.theme, .Plain).line_height
+    for i in 0..app.git.reader.index.lines.len() {
+        let n = app.git.reader.index.lines[i].new
+        if n == 42 { app.git.reader.jump(i, pitch) }
+        if n == 44 {
+            app.git.reader.cursor = i
+            app.git.reader.note = "Say why a missing decision is no effect, not an error"
+            patch_update(mut app, .Draft)
+        }
+        if n == 46 {
+            app.git.reader.jump(i, pitch)
+            app.git.reader.note = "Name the field"
+            break
+        }
+    }
+    .Some(move app)
+}
+
+priv fn workspace_sample(name: str, dark: bool) -> Option<App> {
+    let grouped = name == "git-grouped"
+    let app = if grouped { git_scene("git-worktree-bar", dark)? } else {
+        let empty = App { theme: ftll.design.theme(dark) }
+        let s = sample_snapshot("Event log in SQLite")
+        sample_restore(mut empty, s)
+        empty.nav.panel = .Some(Route { area: .Git, place: .Panel })
+        move empty
+    }
+    let status = ftll.protocol.GitStatus { workspace: if grouped { "/worktrees/group" } else { "~/src/ftll" }, worktree: grouped, repo: true,
+        ahead: 0, behind: 0, staged: 0, unstaged: if grouped { 1 } else { 0 }, untracked: 0, conflicted: 0, at: app.now_ms }
+    let checkout = ftll.protocol.Workspace { path: status.workspace.clone(), worktree: grouped }
+    if grouped {
+        checkout.repositories = [ftll.protocol.Repository { project: app.project_id.clone(), folder: "crates/ftll" },
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p-site" }, folder: "apps/website" }]
+        status.checkouts = [ftll.protocol.CheckoutStatus { folder: "crates/ftll", branch: .Some("ftll/diff-view"), repo: true, changed: 1 },
+            ftll.protocol.CheckoutStatus { folder: "apps/website", branch: .Some("main"), repo: true, changed: 0 }]
+        app.nav.panel = .None
+    } else {
+        status.branch = .Some("main")
+        app.git.workspace.current = "main"
+        app.git.workspace.trees = [ftll.protocol.WorktreeInfo { path: "~/src/ftll", main: true, ours: true, branch: .Some("main") },
+            ftll.protocol.WorktreeInfo { path: "~/worktrees/relay", main: false, ours: false, branch: .Some("ftll/relay") }]
+        app.git.screen = .Worktrees
+    }
+    app.git.workspace.checkout = .Some(move checkout)
+    app.git.workspace.status = .Some(move status)
+    .Some(move app)
+}

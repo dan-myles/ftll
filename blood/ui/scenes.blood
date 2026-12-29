@@ -32,7 +32,13 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    if name == "project-setup" || name == "fork-link" || name == "side-chat" || name == "side-nested" { return sample_fork(name, dark) }
+    if name == "review-comments" { return sample_review_comments(dark) }
+    if name == "git-grouped" || name == "git-workspace-menu" { return workspace_sample(name, dark) }
+    if name == "requests-resolved" { return answered_sample(dark) }
     let source = match name {
+        "mode-picker" => "approval-command",
+        "state-commander-only" => "state-machines-loading",
         "composer-mention" => "composer-idle",
         "keybindings" => "settings-keybindings",
         "es-demo" => "demo",
@@ -42,6 +48,17 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         _ => name.clone()
     }
     let app = scripted_scene(source, dark)?
+    if name == "state-commander-only" {
+        app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", admin: true, machines: [] })
+        refresh_motion(mut app.machines)
+    }
+    if name == "mode-picker" {
+        app.files.thread = app.thread.value.clone()
+        app.runtime_mode = .AutoAcceptEdits
+        app.files.permissions.grants = [ftll.protocol.PermissionGrant { action: "shell", pattern: "git push *" },
+            ftll.protocol.PermissionGrant { action: "shell", pattern: "cargo test *" }]
+        app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "permissions" })
+    }
     if name == "es-demo" || name == "es-approval" { app.theme.language = .Spanish }
     if name == "state-accounts-failed" {
         app.preferences.accounts_loaded = false

@@ -237,3 +237,32 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
     }
     true
 }
+
+priv fn answered_sample(dark: bool) -> Option<App> {
+    let app = App { theme: ftll.design.theme(dark) }
+    let s = sample_snapshot("Event log in SQLite")
+    let answers: Map<str, Vec<str>> = Map.new()
+    answers.insert("durability", ["normal"])
+    answers.insert("tuning", ["busy"])
+    sample_run(mut s, .Completed)
+    sample_item(mut s, .UserMessage { text: "Move the event log to WAL mode, then push the branch." })
+    sample_item(mut s, .UserInputRequest { request: ftll.protocol.ApprovalId { value: "settings" }, title: "SQLite settings", answers: .Some(answers), questions: [
+        ftll.protocol.Question { key: "durability", header: "Durability", question: "How durable should commits be?", multiple: false, required: true, custom: true,
+            options: [ftll.protocol.QuestionOption { value: "normal", label: "NORMAL (Recommended)" }] },
+        ftll.protocol.Question { key: "tuning", header: "Also", question: "Anything else to change?", multiple: true, required: false, custom: false,
+            options: [ftll.protocol.QuestionOption { value: "busy", label: "Busy timeout" }] }
+    ] })
+    sample_run(mut s, .Completed)
+    sample_item(mut s, .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "edit" }, action: "edit",
+        resources: ["src/store.rs"], decision: .Some(.Always) })
+    for (id, command, decision) in [("test", "cargo test", ftll.protocol.ApprovalDecision.Once), ("force", "git push --force", ftll.protocol.ApprovalDecision.Reject)] {
+        sample_run(mut s, .Completed)
+        sample_item(mut s, .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: id.clone() }, action: "shell",
+            resources: [command.clone()], kind: .Command, decision: .Some(decision) })
+    }
+    sample_run(mut s, .Interrupted)
+    sample_item(mut s, .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "expired" }, action: "shell",
+        resources: ["rm -rf target"], kind: .Command }, .Failed)
+    sample_restore(mut app, s)
+    .Some(move app)
+}

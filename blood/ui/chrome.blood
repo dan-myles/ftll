@@ -219,6 +219,10 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>) {
         machine_thread_strip(app, mut v)
         connection_banner(app, mut v)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(thread_margin(thread_width(app, v.width())), ftll.design.SPACE_X3) }) { mut v =>
+            if app.construct.details is .Some(thread) && thread.id == app.thread && thread.forked_from is .Some(origin) {
+                let label = if origin.side_chat { "Side chat from" } else { "Forked from" }
+                ftll.design.button(mut v, t, "origin", "$label ${origin.title}", .Construct(.Origin(origin.clone())), ftll.design.Button { tone: .Quiet })
+            }
             goal_panel(app, mut v)
             let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
             if app.find.open || search > 0.0 { find_bar(app, mut v, search) }

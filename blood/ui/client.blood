@@ -235,7 +235,21 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         .Tool | .CommandExecution | .FileChange | .ApprovalRequest => call_row(item)
         .Error { message } => single(Line { text: message.clone(), kind: .Quote, failed: true })
         .SystemNotice { message } => single(Line { text: message.clone(), kind: .Quote })
-        .UserInputRequest { title, .. } => single(Line { text: title.clone() })
+        .UserInputRequest { title, questions, answers, .. } => {
+            let selections: Vec<str> = []
+            if answers is .Some(values) {
+                for q in questions {
+                    let .Some(chosen) = values.get_view(q.key) else { continue }
+                    // Only repeat labels the requester supplied, never a private or free-form reply.
+                    for option in q.options {
+                        if chosen.contains(option.value) { selections.push("${q.header} · ${option.label}") }
+                    }
+                }
+            }
+            let summary = if selections.is_empty() { title.clone() } else { std.text.join(selections, "   ") }
+            let state = if answers.is_some() { "Answered" } else { "Expired" }
+            single(Line { text: "$state   $summary" })
+        }
         .Compaction { reason, summary } => {
             let m = single(Line { text: "Context compacted · $reason", kind: .Command })
             if summary is .Some(text) && !text.is_empty() { m.push(Line { text: text.clone(), kind: .Quote }) }

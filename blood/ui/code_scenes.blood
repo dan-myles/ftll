@@ -75,6 +75,28 @@ priv fn code_scene(mut app: App, name: str) -> bool {
     let files: Vec<ftll.protocol.DiffFile> = []
     match name {
         "code-idle" | "code-streaming" | "code-approval" => code_conversation(mut s, name)
+        "code-move" | "code-pr" => {
+            let moving = name == "code-move"
+            code_step(mut s, if moving { 540 } else { 381 }, 18)
+            if !moving { sample_item(mut s, .UserMessage { text: "Push the branch and open a pull request.\nLet me know when it’s ready to merge." }) }
+            sample_item(mut s, .CommandExecution { command: "git push -u origin feat/first-token", output: .Some("Branch pushed"), exit_code: .Some(0) })
+            sample_item(mut s, .CommandExecution { command: "gh pr create", output: .Some("https://github.com/you/ftll/pull/128"), exit_code: .Some(0) })
+            if moving {
+                code_step(mut s, 180, 2)
+                sample_reply(mut s, "All three checks passed.\nThe branch is ready to merge.")
+                code_step(mut s, 3, 3)
+                sample_item(mut s, .UserMessage { text: "Can I finish this on Studio without losing the conversation?" })
+                sample_reply(mut s, "Yes. Studio has a checkout of ftll. The branch is pushed and this worktree is clean. Moving the thread takes the conversation with it. You can send another message once the move finishes.")
+            } else {
+                sample_reply(mut s, "I opened #128 against main. I’ll watch the checks and let you know if anything needs attention.")
+                code_step(mut s, 3, 3)
+                sample_reply(mut s, "All three checks passed and the review is approved. The branch is up to date with main.")
+                let pr = ftll.protocol.ThreadPr { number: 128, url: "https://github.com/you/ftll/pull/128", state: .Open, checks: .Passing,
+                    review: .Approved, title: "Show the first reply token immediately", head: "feat/first-token", base: "main" }
+                for check in ["Formatting", "Clippy", "Tests"] { pr.check_rows.push(ftll.protocol.ThreadCheck { name: check.clone(), outcome_: .Passed }) }
+                s.thread.pr = .Some(move pr)
+            }
+        }
         "code-terminal" => {
             code_step(mut s, 6, 6)
             sample_item(mut s, .UserMessage { text: "Run just the coalescer tests." })
@@ -101,7 +123,21 @@ priv fn code_scene(mut app: App, name: str) -> bool {
         }
         _ => return false
     }
-    code_checkout(mut app, mut s, name != "code-idle")
+    code_checkout(mut app, mut s, name != "code-idle" && name != "code-pr" && name != "code-move")
+    if name == "code-pr" {
+        app.git.screen = .Linked
+        app.git.workspace.forge = .Ready { login: .Some("you") }
+        app.nav.panel = .Some(Route { area: .Git, place: .Panel })
+    }
+    if name == "code-move" {
+        let .Some(background) = machines_area_scene("move-dialog", app.theme.dark) else { return false }
+        app.machines = move background.machines
+        app.nav.sheet = move background.nav.sheet
+        if app.machines.fleet is .Some(f) && !f.machines.is_empty() {
+            app.side.list.rows[0].data.machine = .Some(f.machines[0].machine.id.clone())
+            for e in f.machines { app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: e.machine.id.clone(), path: "~/src/ftll" }) }
+        }
+    }
     if name == "code-idle" { app.draft = "Send the first token right away and keep batching the rest." }
     if !files.is_empty() {
         app.git.pending = .Some(1)

@@ -65,9 +65,12 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
         }
         .ApprovalRequest { action, resources, decision, diff, .. } => {
             info.glyph = ftll.design.GLYPH_SHIELD
-            verb = "Permission"
-            target = action.clone()
-            info.result = if decision is .Some(.Reject) { "Denied" } else if decision.is_some() { "Allowed" } else { "Closed" }
+            verb = match decision {
+                .Some(.Reject) => "Denied", .Some(.Always) => "Always allowed", .Some(.Once) => "Allowed once",
+                .None => "Expired"
+            }
+            target = if resources.is_empty() { action.clone() } else { std.text.join(resources, ", ") }
+            info.result = ""
             for file in resources { detail.push("$file\n") }
             if diff is .Some(s) { detail.push(s) }
         }
