@@ -1,0 +1,113 @@
+namespace ftll.canvas
+
+priv fn is_mark(kind: str) -> bool {
+    match kind {
+        "line" | "circle" | "dial" | "timeline" | "spark" | "strand" | "field" | "grains" | "graph" | "path" | "chart" => true,
+        _ => false,
+    }
+}
+
+priv struct Diagram {
+    names: Vec<str> = [],
+    edges: Vec<(u64,u64)> = [],
+    points: Vec<ui.canvas.Pt> = [],
+}
+
+priv fn graph(n: ftll.protocol.canvas.Node, r: Box) -> Diagram {
+    let d = Diagram {}
+    let ids: Map<str,u64> = Map.new()
+    let .Some(.List(items)) = n.props.lookup("nodes") else { return d }
+    for item in items {
+        if ids.len() >= 64 { break }
+        let .Text(s) = item else { continue }
+        let pair = s.split_once(":") ?? std.text.Pair { before: s.clone(),after: s.clone() }
+        if ids.contains(pair.before) { continue }
+        ids.insert(pair.before,d.names.len())
+        d.names.push(pair.after)
+    }
+    let count = d.names.len()
+    let depth = Vec.filled<u64>(count,0)
+    if n.props.lookup("edges") is .Some(.List(edges)) {
+        for item in edges {
+            if d.edges.len() >= 128 { break }
+            let .Text(s) = item else { continue }
+            let .Ok(pair) = try s.split_once(">") else { continue }
+            let .Some(a) = ids.lookup(pair.before) else { continue }
+            let .Some(b) = ids.lookup(pair.after) else { continue }
+            d.edges.push((a,b))
+            depth[b] = 1
+        }
+    }
+    let seen = Vec.filled<bool>(count,false)
+    for i in 0..count { seen[i] = depth[i] == 0 }
+    let high: u64 = 0
+    for _ in 0..count {
+        let changed = false
+        for (a,b) in d.edges {
+            if seen[a] && !seen[b] {
+                seen[b] = true
+                depth[b] = depth[a]+1
+                high = std.num.max(depth[b],high)
+                changed = true
+            }
+        }
+        if !changed { break }
+    }
+    let layout = token(n,"layout")
+    for i in 0..count {
+        let k: f32 = 0.0
+        let m: f32 = 0.0
+        for j in 0..count {
+            if depth[i] == depth[j] {
+                if j < i { k += 1.0 }
+                m += 1.0
+            }
+        }
+        let x = (k+0.5)/m
+        let y = (depth[i].to_f32()+0.5)/(high.to_f32()+1.0)
+        if layout == "radial" {
+            let a = std.f32.TAU*i.to_f32()/count.to_f32()
+            x = 0.5+0.4*a.cos()
+            y = 0.5+0.4*a.sin()
+        } else if layout == "flow" {
+            let z = x
+            x = y
+            y = z
+        }
+        d.points.push(point(r.x+x*r.w,r.y+y*r.h))
+    }
+    d
+}
+
+priv fn caption<M>(mut v: ui.View<M>,t: ftll.design.Theme,key: str,p: ui.canvas.Pt,text: str) {
+    let pad = ui.Insets { left: (p.x-text.char_count().to_f32()*3.0).max(0.0),top: p.y.max(0.0),right: 0.0,bottom: 0.0 }
+    v.col(key,ui.Box { pad,w: .Hug }) { mut v =>
+        label(mut v,t,"caption",text,ftll.design.FONT_CAPTION,t.ink2)
+    }
+}
+
+priv fn annotations<M>(mut v: ui.View<M>, t: ftll.design.Theme, n: ftll.protocol.canvas.Node, g: Geometry, live: Live) {
+    let id = n.id.as_str()
+    if n.kind == "graph" {
+        let d = graph(n,g.rect)
+        for i in 0..d.points.len() { caption(mut v,t,"graph$id-$i",d.points[i].translate(0.0,ftll.design.SPACE_X3),d.names[i]) }
+        return
+    }
+    if n.kind != "dial" && n.kind != "timeline" { return }
+    let dial = n.kind == "dial"
+    let .Some(.List(events)) = n.props.lookup(if dial { "marks" } else { "events" }) else { return }
+    for i in 0..std.num.min(events.len(),64) {
+        let text = show_value(events[i],live)
+        let .Ok(pair) = try text.split_once(":") else { continue }
+        let a = (std.num.parse_f64(pair.before.replace("%","")) ?? std.f64.NAN).to_f32()
+        let u = if dial { (a-g.from_deg)/(g.to_deg-g.from_deg) } else { a/100.0 }
+        if !u.is_finite() { continue }
+        let p = g.along(u)
+        if g.rim {
+            let angle = mix(g.from_deg,g.to_deg,u)*std.f32.PI/180.0
+            p = p.translate(ftll.design.SPACE_X6*angle.cos(),ftll.design.SPACE_X6*angle.sin())
+        } else { p.y += ftll.design.SPACE_X3 }
+        caption(mut v,t,"mark$id-$i",p,pair.after)
+    }
+}
+

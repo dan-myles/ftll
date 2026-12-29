@@ -184,12 +184,27 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
     let known = solve(s.doc,work,s.live)
     let base = v.style(ui.Style { bg: .Some(t.base) })
     v.stack("canvas",ui.Box { style: base, ..ui.Box.fixed(size.w,size.h) }) { mut v =>
-        v.canvas_static("marks",size) { mut c =>
-            let budget: u64 = 6000
-            for n in s.doc.nodes {
-                let .Some(g) = known.lookup(n.id.as_str()) else { continue }
-                paint(mut c,n,g,t,s.live,s.seconds,mut budget)
+        let budget: u64 = 6000
+        let batch: Vec<ui.engine.TriInst> = []
+        if s.doc.ground == .Field || s.doc.ground == .Drift {
+            for i in 0..1200 {
+                let j = i.to_f32()
+                let x = hash(j,0.0,3.0)*work.w
+                let y = hash(j,1.0,3.0)*work.h
+                quad(mut batch,Box { x,y,w: 1.0,h: 1.0 },t.ink3.scale_alpha(0.18))
             }
+        }
+        for n in s.doc.nodes {
+            let .Some(g) = known.lookup(n.id.as_str()) else { continue }
+            if !is_mark(n.kind) { continue }
+            v.canvas_static("marks-${n.id.as_str()}",size) { mut c =>
+                paint(mut c,mut batch,n,g,t,s.live,s.seconds,mut budget)
+            }
+        }
+        v.tris(batch)
+        for n in s.doc.nodes {
+            let .Some(g) = known.lookup(n.id.as_str()) else { continue }
+            annotations(mut v,t,n,g,s.live)
         }
         for n in s.doc.nodes {
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }

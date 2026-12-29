@@ -8,11 +8,11 @@ priv fn colour(t: ftll.design.Theme, name: str) -> ui.Color {
     }
 }
 
-priv fn quad(mut c: ui.canvas.Ctx, r: Box, ink: ui.Color) {
+priv fn quad(mut c: Vec<ui.engine.TriInst>, r: Box, ink: ui.Color) {
     let a = point(r.x,r.y)
     let b = point(r.x+r.w,r.y+r.h)
-    c.tri_solid(a,point(b.x,a.y),b,ink,0)
-    c.tri_solid(a,b,point(a.x,b.y),ink,0)
+    c.push(ui.engine.tri_solid(a.x,a.y,b.x,a.y,b.x,b.y,ink,1.0,ui.engine.NO_CLIP,0))
+    c.push(ui.engine.tri_solid(a.x,a.y,b.x,b.y,a.x,b.y,ink,1.0,ui.engine.NO_CLIP,0))
 }
 
 priv struct Field { program: Option<Program> = .None, values: Vec<f32> = [], constant: Option<f32> = .None }
@@ -32,7 +32,7 @@ priv fn Field.sample(f: Field, vars: Vars, fallback: f32) -> f32 {
     f.constant ?? fallback
 }
 
-priv fn particles(mut c: ui.canvas.Ctx, n: ftll.protocol.canvas.Node, g: Geometry, ink: ui.Color, live: Live, time: f32, count: u64) {
+priv fn particles(mut c: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g: Geometry, ink: ui.Color, live: Live, time: f32, count: u64) {
     let x = field(n,"x",live)
     let y = field(n,"y",live)
     let size = field(n,"size",live)
@@ -82,7 +82,7 @@ priv fn stroke(ink: ui.Color, weight: f32) -> ui.canvas.StrokeStyle {
     ui.canvas.StrokeStyle { ink,width: weight.clamp(0.2,64.0) }
 }
 
-priv fn paint(mut c: ui.canvas.Ctx, n: ftll.protocol.canvas.Node, g: Geometry, t: ftll.design.Theme, live: Live, time: f32, mut budget: u64) {
+priv fn paint(mut c: ui.canvas.Ctx, mut batch: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g: Geometry, t: ftll.design.Theme, live: Live, time: f32, mut budget: u64) {
     let r = g.rect
     let ink = colour(t,token(n,"tone")).scale_alpha(num(n,"alpha",live,1.0).clamp(0.0,1.0))
     let weight = num(n,"weight",live,2.0)
@@ -93,7 +93,7 @@ priv fn paint(mut c: ui.canvas.Ctx, n: ftll.protocol.canvas.Node, g: Geometry, t
             let count = std.num.min(budget,num(n,"n",live,if n.kind == "strand" { 1200.0 } else { 600.0 }).clamp(0.0,4000.0).to_u64())
             budget -= count
             let duration = num(n,"for",live,8000.0).clamp(1000.0,30000.0)/1000.0
-            particles(mut c,n,g,ink,live,time.min(duration),count)
+            particles(mut batch,n,g,ink,live,time.min(duration),count)
         },
         "line" => {
             let st = stroke(ink,weight)
@@ -121,6 +121,11 @@ priv fn paint(mut c: ui.canvas.Ctx, n: ftll.protocol.canvas.Node, g: Geometry, t
             }
             let p = g.along(progress)
             c.arc(p,ftll.design.SPACE_X1,0.0,std.f32.TAU,stroke(ink,ftll.design.SPACE_X1))
+        },
+        "graph" => {
+            let d = graph(n,r)
+            for (a,b) in d.edges { c.line(d.points[a],d.points[b],stroke(t.line_strong,weight)) }
+            for p in d.points { c.arc(p,ftll.design.SPACE_X1,0.0,std.f32.TAU,stroke(ink,ftll.design.SPACE_X1)) }
         },
         "spark" => {
             let values: Vec<f32> = []
