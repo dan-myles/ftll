@@ -210,7 +210,7 @@ priv fn review_files(mut app: App) {
     let .Some(page) = app.git.reviews.page else { return }
     let number = page.row.number
     let head = page.head_oid.clone()
-    if head.is_empty() { app.git.error = "Refresh the pull request to load its head"; return }
+    if head.is_empty() { app.git.error = .Local("Refresh the pull request to load its head"); return }
     let project = app.project_id.clone()
     git_send(mut app, .Pulls(.Plain(.Diff { project, number, head: .Some(head) })))
 }
@@ -237,7 +237,7 @@ priv fn line_comment(g: GitArea, head: str) -> Option<ftll.protocol.PullsAct> {
 }
 
 priv fn review_act(mut app: App, label: str, detail: str, move act: ftll.protocol.PullsAct) {
-    if act.invalid() is .Some(reason) { app.git.error = reason.clone(); return }
+    if act.invalid() is .Some(reason) { app.git.error = .Local(reason.clone()); return }
     let .Some(p) = app.git.reviews.page else { return }
     let project = app.project_id.clone()
     let number = p.row.number
@@ -270,7 +270,7 @@ priv fn review_issue(mut app: App, move msg: ReviewMsg) {
         }
         _ => return
     }
-    if act.invalid() is .Some(why) { app.git.error = why.clone(); return }
+    if act.invalid() is .Some(why) { app.git.error = .Local(why.clone()); return }
     let detail = match act {
         .Comment { body } => "Post comment\n$body"
         .Close { reason } => if reason == .Completed { "Close as completed" } else { "Close as not planned" }
@@ -297,7 +297,7 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
         }
         .Web(url) => {
             if url.starts_with("https://") { app.url = .Some(move url) }
-            else { app.git.error = "Only HTTPS links can open from reviews" }
+            else { app.git.error = .Local("Only HTTPS links can open from reviews") }
         }
         .Query(text) => app.git.reviews.query = move text
         .Views => { app.git.reviews.swarms = false; finish_view_edit(mut app.git.reviews); app.git.reviews.saved_open = !app.git.reviews.saved_open; app.git.reviews.sort_open = false }
@@ -395,7 +395,7 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
         .Pilot(action) => pilot_update(mut app, action)
         .ChooseVerdict(verdict) => app.git.reviews.verdict = verdict
         .Compose => if app.git.reviews.page is .Some(page) && page.row.state.is_open() {
-            app.git.error = ""
+            app.git.error = .None
             app.git.reviews.verdict = .Comment
             git_overlay(mut app,"review")
         }
@@ -449,16 +449,16 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
                     } else { review_act(mut app, "Post comment", body, .Comment { body: body.clone() }) }
                 }
                 .Line => {
-                    let .Some(act) = line_comment(app.git, head) else { app.git.error = "Select consecutive lines on one side of a hunk"; return }
+                    let .Some(act) = line_comment(app.git, head) else { app.git.error = .Local("Select consecutive lines on one side of a hunk"); return }
                     let .LineComment { path, line, side, body, start, .. } = act else { return }
                     let location = if side == .Left { "Before" } else { "After" }
                     let detail = "$path · $location ${start ?? line}–$line\n$body"
                     review_act(mut app, "Post line comment", detail, move act)
                 }
                 .Verdict(verdict) => {
-                    if !page.row.state.is_open() || page.head_oid.is_empty() { app.git.error = "Refresh the open pull request before reviewing"; return }
+                    if !page.row.state.is_open() || page.head_oid.is_empty() { app.git.error = .Local("Refresh the open pull request before reviewing"); return }
                     if verdict != .Comment && review_mine(app.git.reviews, page) {
-                        app.git.error = "You can only comment on your own pull request"
+                        app.git.error = .Local("You can only comment on your own pull request")
                         return
                     }
                     let label = match verdict { .Approve => "Approve", .RequestChanges => "Request changes", .Comment => "Post review" }
@@ -466,7 +466,7 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
                     if app.git.proposal.is_some() { git_overlay(mut app, "verdict") }
                 }
                 .Merge(method) => {
-                    if !review_ready(page) { app.git.error = "Refresh and check merge readiness"; return }
+                    if !review_ready(page) { app.git.error = .Local("Refresh and check merge readiness"); return }
                     let delete_branch = app.git.reviews.delete_branch
                     let effect = if delete_branch { "Delete the source branch after merging." } else { "Keep the source branch." }
                     review_act(mut app, method.name(), effect, .Merge { method, head, delete_branch })
@@ -493,13 +493,13 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
 
 fn review_confirm(mut app: App, move command: ftll.protocol.Command) {
     if command is .Core(.GitPrWatch { watch: true, .. }) && linked_pilot_active(app) {
-        app.git.error = "Turn off Autopilot before watching checks."
+        app.git.error = .Local("Turn off Autopilot before watching checks.")
         return
     }
     if command is .Autopilot(action) {
         let admin = action is .Configure || action is .PauseAll
         if !pilot_linked(app.git) || (admin && !app.git.admin) {
-            app.git.error = "The linked pull request or your permissions changed. Refresh Autopilot."
+            app.git.error = .Local("The linked pull request or your permissions changed. Refresh Autopilot.")
             return
         }
     }
@@ -517,7 +517,7 @@ priv fn guide_step(mut app: App, i: u64, preview: bool) {
     app.git.reviews.tour = .Some(i)
     app.git.reviews.location = .None
     app.git.reviews.path = app.git.reviews.stops[i].path.clone()
-    app.git.error = ""
+    app.git.error = .None
     if app.git.reviews.loaded { review_jump(mut app.git, ftll.design.code_font(app.theme, .Plain).line_height) }
     review_files(mut app)
     if preview { app.git.reviews.tab = .Guide }
@@ -546,16 +546,16 @@ priv fn review_jump(mut g: GitArea, pitch: f32) {
                 }
             }
         }
-        g.error = "The commented line is outside this patch"
+        g.error = .Local("The commented line is outside this patch")
         return
     }
-    g.error = "This file is missing from the returned patch"
+    g.error = .Local("This file is missing from the returned patch")
 }
 
 priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     let number = page.row.number
     let checking = std.mem.replace(mut app.git.reviews.verifying, .None)
-    if number != app.git.reviews.number { app.git.error = "Unexpected pull request number"; return }
+    if number != app.git.reviews.number { app.git.error = .Local("Unexpected pull request number"); return }
     let same = app.git.reviews.page is .Some(old) && old.head_oid == page.head_oid && old.row.head == page.row.head && old.row.base == page.row.base
     if !same {
         pilot_leave(mut app)
@@ -580,11 +580,11 @@ priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     app.git.reviews.page = .Some(page.clone())
     if checking is .Some(act) {
         if !same || !page.row.state.is_open() || (act is .Merge && !review_ready(page)) {
-            app.git.error = "The pull request changed. Review the new version before submitting."
+            app.git.error = .Local("The pull request changed. Review the new version before submitting.")
             return
         }
         if act is .Review { verdict, .. } && verdict != .Comment && review_mine(app.git.reviews, page) {
-            app.git.error = "You can only comment on your own pull request"
+            app.git.error = .Local("You can only comment on your own pull request")
             return
         }
         let command: ftll.protocol.Command = .Pulls(.Act { project: app.project_id.clone(), number, act: act.clone() })
@@ -598,7 +598,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
     let number = app.git.reviews.number
     if app.git.reviews.verifying.is_some() && !(reply is .Pulls(.View { .. })) {
         app.git.reviews.verifying = .None
-        app.git.error = "The machine did not confirm the reviewed head"
+        app.git.error = .Local("The machine did not confirm the reviewed head")
         return
     }
     match reply {
@@ -678,8 +678,8 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
         }
         .Pulls(.View { view_ }) => review_page(mut app, view_)
         .Pulls(.Guide { head, stops }) if app.git.reviews.page is .Some(p) && p.head_oid == head => {
-            if !app.git.reviews.loaded { app.git.error = "Load the diff before writing a guide."; return }
-            if stops.is_empty() || !guide_order(mut app.git, stops) { app.git.error = "The guide didn’t match this diff. Refresh the pull request."; return }
+            if !app.git.reviews.loaded { app.git.error = .Local("Load the diff before writing a guide."); return }
+            if stops.is_empty() || !guide_order(mut app.git, stops) { app.git.error = .Local("The guide didn’t match this diff. Refresh the pull request."); return }
             guide_step(mut app, 0, true)
         }
         .Pulls(.Diff { files, cut }) => {
@@ -732,10 +732,10 @@ priv fn review_checkout(mut app: App, choice: Option<u64>) {
     let .Some(page) = r.page else { return }
     if !r.working || !page.row.state.is_open() { return }
     let text = r.brief.trim()
-    if text.is_empty() { app.git.error = "Write a first message"; return }
+    if text.is_empty() { app.git.error = .Local("Write a first message"); return }
     let count: u64 = 0
     for _ in text.chars() { count += 1 }
-    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = "Shorten the first message"; return }
+    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = .Local("Shorten the first message"); return }
     let number = r.number
     let title = "#$number ${page.row.title}"
     let where_ = "New worktree for ${page.row.head}"
@@ -750,7 +750,7 @@ priv fn review_checkout(mut app: App, choice: Option<u64>) {
 }
 
 priv fn review_start(mut app: App, thread: ftll.protocol.ThreadId) {
-    if app.git.created != .Some(thread.clone()) { app.git.error = "Unexpected thread for this pull request"; return }
+    if app.git.created != .Some(thread.clone()) { app.git.error = .Local("Unexpected thread for this pull request"); return }
     let text = app.git.reviews.brief.trim().clone()
     let command: ftll.protocol.Command = .Core(.MessageSend { thread: thread.clone(), text })
     app.git.sent = .Some(command.clone())

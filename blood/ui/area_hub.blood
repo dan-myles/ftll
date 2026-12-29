@@ -33,7 +33,7 @@ pub struct HubArea {
     home: HomeSummary = HomeSummary {}
     feed: u64 = 0
     snapshot: ftll.protocol.hub.project.Hubs = ftll.protocol.hub.project.Hubs { hubs: [] }
-    problem: str = ""
+    problem: AppProblem = .None
 }
 
 pub enum HubMsg {
@@ -239,7 +239,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 }
                 board_follow(mut app)
             }
-            app.hub.problem = ""
+            app.hub.problem = .None
             if route.path.starts_with("artifacts/") {
                 let slug = route.path[10..].clone()
                 app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
@@ -253,9 +253,9 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .Checkout => {
             let .Some(reference) = app.hub.reader.reference.clone() else { return }
-            if files_dirty(app) { app.hub.problem = "Save or discard the open file draft first."; return }
+            if files_dirty(app) { app.hub.problem = .Local("Save or discard the open file draft first."); return }
             if app.side.list.index.lookup(reference.thread) is .Some(i) && app.side.list.rows[i].data.machine is .Some(machine) && machine != reference.machine {
-                app.hub.problem = "The publisher’s checkout is on a different machine."
+                app.hub.problem = .Local("The publisher’s checkout is on a different machine.")
                 return
             }
             let current = reference.thread == app.thread
@@ -282,7 +282,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             if reader.request != 0 || text.trim().is_empty() { return }
             let anchor: ftll.protocol.hub.artifact.Anchor = if reader.quote.is_empty() { .Document } else {
                 if ftll.protocol.hub.artifact.locate(reader.kind, reader.text, reader.quote, reader.occurrence ?? 0).is_none() {
-                    app.hub.problem = "That quote is missing from this version."
+                    app.hub.problem = .Local("That quote is missing from this version.")
                     return
                 }
                 .Text { quote: reader.quote.clone(), occurrence: reader.occurrence }
@@ -447,9 +447,9 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             for rule in value.automations { if rule.project == app.hub.project { app.hub.rules.entries.push(rule.clone()) } }
         }
         .FeedStopped(id, reason) => {
-            if id == app.hub.rules.feed { app.hub.rules.feed = 0; app.hub.problem = reason.clone() }
-            if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
-            if id == app.hub.board.feed { app.hub.board.feed = 0; app.hub.problem = reason.clone() }
+            if id == app.hub.rules.feed { app.hub.rules.feed = 0; app.hub.problem = .Raw(reason.clone()) }
+            if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = .Raw(reason.clone()) }
+            if id == app.hub.board.feed { app.hub.board.feed = 0; app.hub.problem = .Raw(reason.clone()) }
         }
         .Reply(serial, .Memory(reply)) => memory_reply(mut app, serial, reply)
         .Reply(serial, .Automation(.Preview { preview })) => if serial == app.hub.rules.pending {
@@ -506,7 +506,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             if app.hub.reader.request == serial { app.hub.reader.request = 0 }
             if app.hub.studio.read == serial { app.hub.studio.read = 0 }
             if app.hub.studio.calls.remove(serial) is .Some(id) { studio_error(mut app.hub.studio, id, reason) }
-            else { app.hub.problem = reason.clone() }
+            else { app.hub.problem = .Raw(reason.clone()) }
         }
         _ => ()
     }
@@ -563,7 +563,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     let home = route.path == "home"
     if route.path == "artifacts" && app.hub.reader.expanded && app.hub.studio.slug.is_empty() {
         v.scroll("expanded", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
-            if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem, t.failure) }
+            if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem.text(t), t.failure) }
             artifact_view(app, mut v)
         }
         return
@@ -684,7 +684,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         if reading && app.hub.width >= 600.0 { inset.left = ftll.design.SPACE_X6; inset.right = ftll.design.SPACE_X6 }
         v.col("content", ui.Box { gap: if reading { ftll.design.SPACE_X4 } else if overview { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem.text(t), ftll.design.TEXT_UI, t.failure) }
-            if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
+            if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem.text(t), ftll.design.TEXT_UI, t.failure) }
             match route.path {
                 "home" => home_view(app, mut v)
                 "inbox" => hub_inbox(app, mut v)

@@ -140,13 +140,13 @@ priv fn rule_update(mut app: App, move action: RuleAction) {
         }
         .Preview => {
             let schedule = rule_schedule(rules.form)
-            schedule.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = move message; return } }
+            schedule.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = .Local(move message); return } }
             .Preview { schedule: move schedule }
         }
         .Save => {
-            if rules.form.target == 3 && rules.form.thread.trim().is_empty() { app.hub.problem = "Enter a thread ID."; return }
+            if rules.form.target == 3 && rules.form.thread.trim().is_empty() { app.hub.problem = .Local("Enter a thread ID."); return }
             let draft = rule_draft(rules)
-            draft.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = move message; return } }
+            draft.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = .Local(move message); return } }
             if rules.editing is .Some(old) { .Update { automation: old.id.clone(), draft: move draft } }
             else { .Create { project: app.hub.project.clone(), draft: move draft } }
         }
@@ -157,7 +157,7 @@ priv fn rule_update(mut app: App, move action: RuleAction) {
             .Delete { automation: move id }
         }
     }
-    app.hub.problem = ""
+    app.hub.problem = .None
     app.hub.rules.rotate = ""
     app.hub.rules.delete = ""
     let serial = area_request(mut app, .Hub, .Automation(move cmd))

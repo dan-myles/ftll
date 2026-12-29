@@ -10,13 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "blood/design/spanish.blood"
 STRING = r'"(?:[^"\\]|\\.)*"'
 PAIR = re.compile(rf"^        ({STRING}) => ({STRING})$")
-LOOKUP = re.compile(rf'(?:\.word\(|settings_word\(\w+, |problem = \.(?:Local|Detail)\()({STRING})')
+LOOKUP = re.compile(rf'(?:\.word\(|settings_word\(\w+, |(?:problem|error) = \.(?:Local|Detail)\(|CommandEntry \{{[^}}]*?title:\s*|native_word\([^,]+,\s*)({STRING})')
 # Limit raw string warnings to arguments that carry interface copy. Window
 # keys, command IDs and user-supplied values must not go through word().
 COPY = re.compile(
     rf'(?:describe_(?:label|click_label|pane_title|image)\('
-    rf'|(?:label|button|paragraph|row|heading|field|switch)\(mut v, \w+, {STRING}, '
-    rf'|(?:hint|tooltip|placeholder): )({STRING})'
+    rf'|(?:label|button|paragraph|row|heading|field|switch)\(mut v,\s*[\w.]+,\s*{STRING},\s*'
+    rf'|(?:hint|tooltip|placeholder):\s*)({STRING})'
 )
 SCHEMA = re.compile(rf'(?:section|title|label|placeholder): ({STRING})')
 FIXTURES = re.compile(r'(?:scene|test|example|fixture|gallery|spanish)')
@@ -57,14 +57,29 @@ def add(lines, words, key, value):
 def warnings(path, words):
     # Product names, shortcuts and examples of literal user input.
     verbatim = {
-        "1h", "4h", "1d", "Git", "FTLL", "Autopilot", "Boat", "Aa", "Ideas", "Esc", "esc", "HH:MM",
+        "Tab", "1h", "4h", "1d", "Git", "FTLL", "Autopilot", "Boat", "Aa", "Ideas", "Esc", "esc", "HH:MM",
         "gpu fast", "ftll/", "Europe/Berlin", "T…", "C…", "U…", "p-…", "user@host",
         "conversation.txt", "reports/summary.md", "topics/example.md", "git/panel.rs",
     }
     schema = path.name == "settings_schema.blood"
+    menu_labels = False
     for number, line in enumerate(path.read_text().splitlines(), 1):
+        if path.name == "mac_menu.blood":
+            if "let labels = [" in line:
+                menu_labels = True
+            elif menu_labels and "]" in line:
+                menu_labels = False
+            elif menu_labels:
+                for label in re.findall(STRING, line):
+                    for key in json.loads(label).split("|"):
+                        if key not in words:
+                            yield f"{path.relative_to(ROOT)}:{number}: warning: missing menu entry {key!r}"
         if line.lstrip().startswith("//"):
             continue
+        for count in re.finditer(rf'\.count\([^,]+,\s*({STRING}),\s*({STRING})\)', line):
+            for literal in count.groups():
+                if json.loads(literal) not in words:
+                    yield f"{path.relative_to(ROOT)}:{number}: warning: missing count entry {literal}"
         for pattern in (LOOKUP, SCHEMA if schema else COPY):
             for match in pattern.finditer(line):
                 literal = match[1]

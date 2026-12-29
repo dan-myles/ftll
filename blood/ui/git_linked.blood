@@ -20,16 +20,16 @@ fn linked_update(mut app: App, move msg: LinkedMsg) {
         .Work => {
             app.git.lookup = PrLookup {}
             app.git.created = .None
-            app.git.error = ""
+            app.git.error = .None
             git_overlay(mut app, "work-pr")
         }
         .Query(value) => {
             app.git.lookup = PrLookup { query: move value }
-            app.git.error = ""
+            app.git.error = .None
         }
         .Find => {
             let pr = app.git.lookup.query.trim().clone()
-            if pr.is_empty() { app.git.error = "Enter a pull request number or URL"; return }
+            if pr.is_empty() { app.git.error = .Local("Enter a pull request number or URL"); return }
             app.git.lookup.found = .None
             git_send(mut app, .Core(.GitPrResolve { project, pr }))
             app.git.lookup.finding = app.git.pending
@@ -49,7 +49,7 @@ fn linked_update(mut app: App, move msg: LinkedMsg) {
             match action {
                 .Copy => app.clipboard = .Some(pr.head.clone())
                 .Watch => {
-                    if linked_pilot_active(app) { app.git.error = "Turn off Autopilot before watching checks."; return }
+                    if linked_pilot_active(app) { app.git.error = .Local("Turn off Autopilot before watching checks."); return }
                     let watch = !pr.watch
                     let effect = if watch { "New failures, reviews and comments will send follow-up messages to the agent in this thread." }
                         else { "Stop sending new failures, reviews and comments to the agent in this thread." }
@@ -88,19 +88,19 @@ fn linked_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) -> bool {
         if reply is .Core(.PullRequest { pr }) && pr.number > 0 {
             let query = app.git.lookup.query.trim()
             let requested: Option<u64> = try std.num.parse_u64(std.text.strip_prefix(query, "#") ?? query.clone())
-            if requested is .Some(n) && n != pr.number { app.git.error = "The machine returned a different pull request" }
+            if requested is .Some(n) && n != pr.number { app.git.error = .Local("The machine returned a different pull request") }
             else { app.git.lookup.found = .Some(pr.clone()) }
-        } else { app.git.error = "The machine did not return a pull request" }
+        } else { app.git.error = .Local("The machine did not return a pull request") }
         return true
     }
     if app.git.lookup.creating == .Some(id) {
         app.git.lookup.creating = .None
         app.git.sent = .None
         let .Some(pr) = std.mem.replace(mut app.git.lookup.found, .None) else { return true }
-        let .Core(.Thread { thread }) = reply else { app.git.error = "Could not confirm the new thread"; return true }
+        let .Core(.Thread { thread }) = reply else { app.git.error = .Local("Could not confirm the new thread"); return true }
         if thread.project != app.project_id || thread.id == app.thread || thread.id.value.is_empty() ||
             !(thread.pr is .Some(link) && link.number == pr.number) || !(thread.workspace is .Some(w) && w.worktree) {
-            app.git.error = "Could not verify the worktree and pull request link. Check the new thread before continuing."
+            app.git.error = .Local("Could not verify the worktree and pull request link. Check the new thread before continuing.")
             return true
         }
         app.git.created = .Some(thread.id.clone())
@@ -129,7 +129,7 @@ fn linked_changed(mut g: GitArea, move next: Option<ftll.protocol.ThreadPr>) {
     if g.workspace.linked != next && g.proposal is .Some(p) &&
         (p.command is .Core(.GitPrWatch | .GitPrUnlink | .GitPrLink)) {
         g.proposal = .None
-        g.error = "The linked pull request changed. Review it again."
+        g.error = .Local("The linked pull request changed. Review it again.")
     }
     if g.workspace.linked is .Some(old) && !(next is .Some(new) && old.number == new.number && old.url == new.url && new.state.is_open() && !new.watch) {
         g.pilot_request = .None
@@ -193,7 +193,7 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
         }
         v.row("state", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.icon(mut v, "pr", ftll.design.GLYPH_GIT_PULL_REQUEST, t.ok)
-            ftll.design.label(mut v, t, "state", review_state(pr.state), ftll.design.TEXT_UI_STRONG, if pr.state == .Open { t.ok } else { t.ink2 })
+            ftll.design.label(mut v, t, "state", t.word(review_state(pr.state)), ftll.design.TEXT_UI_STRONG, if pr.state == .Open { t.ok } else { t.ink2 })
             git_copy(mut v, t, "number", "#${pr.number}")
             v.spacer("gap", .Fill, .Hug)
             if pr.url.starts_with("https://") { git_button(mut v, t, "url", t.word("Open PR ↗"), .Review(.Web(pr.url.clone()))) }
@@ -234,7 +234,7 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
         linked_row(mut v, t, "review", t.word("Review"), review)
         if w.status is .Some(status) {
             let n = status.unstaged.to_u64() + status.staged.to_u64() + status.untracked.to_u64() + status.conflicted.to_u64()
-            linked_row(mut v, t, "tree", t.word("Working tree"), if n == 0 { t.word("No changes") } else { "$n changed" })
+            linked_row(mut v, t, "tree", t.word("Working tree"), if n == 0 { t.word("No changes") } else if t.language == .Spanish { "$n con cambios" } else { "$n changed" })
         }
         ftll.design.rule(mut v, t, "controls")
         let together = linked_pilot_active(app) && v.width() >= 310.0

@@ -85,7 +85,7 @@ pub enum GitEdit {
 }
 
 fn git_propose(mut g: GitArea, label: str, detail: str, move command: ftll.protocol.Command) {
-    g.error = ""
+    g.error = .None
     g.result = ""
     g.proposal = .Some(GitProposal { label: label.clone(), detail: detail.clone(), command: move command })
 }
@@ -104,12 +104,12 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
         let branch = s.branch.clone() ?? "Detached HEAD"
         let upstream = s.upstream.clone() ?? "No upstream"
         detail.push("$branch · $upstream · ↑${s.ahead} ↓${s.behind}\n")
-        if s.conflicted != 0 && action.commits() { app.git.error = "Resolve conflicts before committing"; return }
+        if s.conflicted != 0 && action.commits() { app.git.error = .Local("Resolve conflicts before committing"); return }
     }
     if action.commits() {
         let message = commit_message(form.message.doc.to_str())
         if form.loading_files || !(app.git.scope is .Uncommitted) || message.subject.is_empty() {
-            app.git.error = "Choose uncommitted changes and enter a subject"
+            app.git.error = .Local("Choose uncommitted changes and enter a subject")
             return
         }
         let selected: Vec<str> = []
@@ -123,20 +123,20 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
             }
             detail.push("${file.path}\n")
         }
-        if selected.is_empty() { app.git.error = "Select files to commit"; return }
+        if selected.is_empty() { app.git.error = .Local("Select files to commit"); return }
         paths = .Some(move selected)
         commit = .Some(move message)
     }
     if action.pushes() {
         if action == .Push {
-            let .Some(p) = form.preview else { app.git.error = "Load the outgoing commits first"; return }
+            let .Some(p) = form.preview else { app.git.error = .Local("Load the outgoing commits first"); return }
             reviewed = .Some(p.digest.clone())
             let count = if p.count == 1 { "1 commit" } else { "${p.count} commits" }
             detail.push("Push $count from ${p.source} to ${p.destination}\n")
         } else { detail.push("Push this branch and all outgoing commits to its remote.\n") }
     }
     if action.opens_pr() {
-        if form.title.trim().is_empty() { app.git.error = "Enter a pull request title"; return }
+        if form.title.trim().is_empty() { app.git.error = .Local("Enter a pull request title"); return }
         let base: Option<str> = if form.base.trim().is_empty() { .None } else { .Some(form.base.trim().clone()) }
         pr = .Some(ftll.protocol.PrText { base: base.clone(), title: form.title.clone(), body: form.description.doc.to_str(), draft: form.draft })
         let target = base ?? "the default branch"
@@ -145,7 +145,7 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     }
     if form.hooks is .Some(h) {
         let .Some(decision) = choice else { return }
-        if h.project != app.project_id || h.thread != .Some(app.thread.clone()) { app.git.error = "The hook request belongs to another checkout"; return }
+        if h.project != app.project_id || h.thread != .Some(app.thread.clone()) { app.git.error = .Local("The hook request belongs to another checkout"); return }
         approved = .Some(ftll.protocol.HookApproval { digest: h.digest.clone(), choice: decision })
         detail.push("\n${decision.label()} for ${h.destination}\n")
         for name in h.names { detail.push("$name\n") }
@@ -199,7 +199,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             if kind.opens_pr() {
                 app.git.form.base = pr_default_base(app.git.workspace)
                 if kind == .CreatePr && app.git.screen == .Linked {
-                    app.git.error = ""
+                    app.git.error = .None
                     git_overlay(mut app, "pr")
                 } else { git_present(mut app, "pr") }
             }
@@ -268,7 +268,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Stay => app.git.workspace.stay = !app.git.workspace.stay
         .Create => {
             let name = app.git.workspace.branch.trim().clone()
-            if name.is_empty() { app.git.error = "Enter a branch name"; return }
+            if name.is_empty() { app.git.error = .Local("Enter a branch name"); return }
             let base = app.git.workspace.base.trim().clone()
             let from_: Option<str> = if base.is_empty() { .None } else { .Some(base.clone()) }
             let origin = from_.clone() ?? "HEAD"
@@ -314,7 +314,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
                 paths.push(file.path.clone())
                 detail.push("${file.path}\n")
             }
-            if paths.is_empty() { app.git.error = "Select paths to restore"; return }
+            if paths.is_empty() { app.git.error = .Local("Select paths to restore"); return }
             let run = plan.run.clone()
             let expect = plan.now.clone()
             git_propose(mut app.git, "Restore selected files", detail, .Repo(.GitRestore { thread, run, expect, paths: .Some(move paths) }))
@@ -361,10 +361,10 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         }
         .Core(.PushHooks { hooks }) if sent is .Some(.Core(.GitAction { .. })) => {
             if hooks.project != app.project_id || hooks.thread != .Some(app.thread.clone()) {
-                app.git.error = "The hook request belongs to another workspace"
+                app.git.error = .Local("The hook request belongs to another workspace")
                 return
             }
-            if !git_modal(app) { app.git.error = "Push needs hook approval. Reopen the preview to continue."; return }
+            if !git_modal(app) { app.git.error = .Local("Push needs hook approval. Reopen the preview to continue."); return }
             git_present(mut app, "hooks")
             app.git.form.expanded = .None
             app.git.form.always = false
@@ -402,7 +402,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.result = "The machine accepted the request"
             app.git.screen = .Menu
         }
-        _ => app.git.error = "The machine returned an unexpected reply"
+        _ => app.git.error = .Local("The machine returned an unexpected reply")
     }
 }
 

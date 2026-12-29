@@ -22,14 +22,14 @@ fn pilot_leave(mut app: App) {
 fn pilot_update(mut app: App, msg: PilotMsg) {
     if msg is .Cancel { app.git.reviews.pilot_draft = .None; return }
     let thread = app.thread.clone()
-    let .Some(link) = app.git.workspace.linked else { app.git.error = "Link this pull request to the thread first"; return }
+    let .Some(link) = app.git.workspace.linked else { app.git.error = .Local("Link this pull request to the thread first"); return }
     if app.git.screen == .Linked && msg is .Refresh {
         if app.git.pending.is_some() { return }
         app.git.reviews.number = link.number
     }
     let number = app.git.reviews.number
     if !pilot_linked(app.git) {
-        app.git.error = "Autopilot requires the thread’s open pull request with watching off"
+        app.git.error = .Local("Autopilot requires the thread’s open pull request with watching off")
         return
     }
     if !(msg is .Refresh) && !(app.git.reviews.pilot is .Some(current) && current.thread == thread && current.number == number) { return }
@@ -51,7 +51,7 @@ fn pilot_update(mut app: App, msg: PilotMsg) {
         .Off => git_propose(mut app.git, "Turn off Autopilot", detail, .Autopilot(.Off { thread }))
         .Pause => git_propose(mut app.git, "Pause Autopilot", detail, .Autopilot(.Pause { thread }))
         action => {
-            if !app.git.admin { app.git.error = "Only an admin can change these settings"; return }
+            if !app.git.admin { app.git.error = .Local("Only an admin can change these settings"); return }
             let .Some(status) = app.git.reviews.pilot_draft.clone() else { return }
             if status.thread != thread || status.number != number { return }
             match action {
@@ -201,7 +201,7 @@ fn pilot_snapshot(mut app: App) -> bool {
             (old.state == .Off || old.globally_paused != status.globally_paused || old.chief_paused != status.chief_paused ||
             old.merge_when_ready != status.merge_when_ready || old.personal != status.personal ||
             old.limits.attempts != status.limits.attempts || old.limits.tokens != status.limits.tokens) {
-            if app.git.reviews.pilot_draft.is_some() { app.git.error = "Autopilot settings changed. Review the new limits before editing." }
+            if app.git.reviews.pilot_draft.is_some() { app.git.error = .Local("Autopilot settings changed. Review the new limits before editing.") }
             app.git.reviews.pilot_draft = .None
             if app.git.proposal is .Some(p) && p.command is .Autopilot { app.git.proposal = .None }
         }

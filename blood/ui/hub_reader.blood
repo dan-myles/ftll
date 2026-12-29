@@ -75,18 +75,18 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
             let .Some(text) = selected else { return }
             let quote = ftll.protocol.hub.artifact.selected_text(app.hub.reader.kind, app.hub.reader.text, offset, offset + text.len())
             if quote.is_empty() || quote.len() > ftll.protocol.hub.artifact.MAX_QUOTE {
-                app.hub.problem = "Select a shorter passage with some text."
+                app.hub.problem = .Local("Select a shorter passage with some text.")
                 return
             }
             let matches = ftll.protocol.hub.artifact.places(app.hub.reader.kind, app.hub.reader.text, quote)
             let occurrence = for i in 0..matches.len() {
                 if matches[i].start >= offset && matches[i].end <= offset + text.len() { break i.to_u32() }
-            } else { app.hub.problem = "Select a passage that appears in this version."; return }
+            } else { app.hub.problem = .Local("Select a passage that appears in this version."); return }
             app.hub.reader.occurrence = .Some(occurrence)
             app.hub.reader.quote = move quote
             app.hub.reader.parent = .None
             app.hub.reader.source = false
-            app.hub.problem = ""
+            app.hub.problem = .None
             return
         }
         .Reply(parent) => { app.hub.reader.parent = parent; app.hub.reader.occurrence = .None; app.hub.reader.quote = ""; return }
@@ -96,7 +96,7 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
             let tags: Vec<str> = []
             for word in r.tags.split(",") { if !word.trim().is_empty() { tags.push(word.clone()) } }
             let checked = ftll.protocol.hub.artifact.check_tags(tags) catch {
-                ftll.protocol.hub.artifact.Invalid { message } => { app.hub.problem = move message; return }
+                ftll.protocol.hub.artifact.Invalid { message } => { app.hub.problem = .Local(move message); return }
             }
             .Tag { project: move project, slug: move slug, tags: move checked }
         }
@@ -161,7 +161,7 @@ priv fn reader_image(mut app: App, mut window: ui.Window) -> bool needs { ui.Win
         let pixels = std.mem.replace(mut app.hub.reader.sample, .None)
         if pixels is .Some(print) {
             app.hub.reader.picture = ftll.design.upload(mut window, print)
-            if app.hub.reader.picture.is_none() { app.hub.problem = "Couldn’t display the artifact preview." }
+            if app.hub.reader.picture.is_none() { app.hub.problem = .Local("Couldn’t display the artifact preview.") }
             return true
         }
     }
@@ -173,7 +173,7 @@ priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
     let reader = app.hub.reader
     v.col("share", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
         ftll.design.paragraph(mut v, t, "info", t.word("Anyone who can reach the Construct with this link can read this version for up to 24 hours. Check for private details before sharing."), t.ink2)
-        if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem, t.failure) }
+        if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem.text(t), t.failure) }
         if details.link is .Some(link) {
             ftll.design.paragraph(mut v, t, "link", link, t.ink)
             ftll.design.heading(mut v, t, "count", t.word("Shared comments"), "${details.comments}")

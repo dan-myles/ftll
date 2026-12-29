@@ -7,7 +7,7 @@ fn git_failed_action(mut app: App, reason: str) {
     app.git.form.preview = .None
     app.git.form.always = false
     app.git.form.bases = .None
-    app.git.error = reason.clone()
+    app.git.error = .Raw(reason.clone())
     if git_checkout_sheet(app) { git_overlay(mut app, "retry") }
 }
 
@@ -37,7 +37,7 @@ fn git_retry_sheet(app: App, mut v: ui.View<Msg>) {
     let action = g.form.action
     ftll.design.heading(mut v, t, "title", t.word("Review the failed Git action"))
     v.scroll("reason", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.paragraph(mut v, t, "error", g.error, t.failure)
+        ftll.design.paragraph(mut v, t, "error", g.error.text(t), t.failure)
         git_copy(mut v, t, "branch", if t.language == .Spanish { "Rama · ${g.workspace.current}" } else { "Branch · ${g.workspace.current}" })
         if action.commits() {
             let message = commit_message(g.form.message.doc.to_str())

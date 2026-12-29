@@ -100,7 +100,7 @@ priv fn git_action_scene(mut app: App, name: str) {
         "git-branch-failed" => {
             app.git.workspace.refs.clear()
             git_present(mut app, "branches")
-            app.git.error = "Couldn’t load branches."
+            app.git.error = .Local("Couldn’t load branches.")
         }
         "git-draft-unavailable" => {
             app.git.form.action = .CommitPushPr

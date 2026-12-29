@@ -17,7 +17,7 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let matches = branch_matches(w)
     git_input(mut v, t, "query", t.word("Find a branch"), w.branch, .Branch)
-    if !app.git.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.git.error, t.failure) }
+    if !app.git.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.git.error.text(t), t.failure) }
     if !app.git.error.is_empty() && w.refs.is_empty() {
         v.key(.Enter, ui.Mods {}, .Git(.Edit(.FindRefs)))
         git_button(mut v, t, "retry", t.word("Try again"), .Edit(.FindRefs))

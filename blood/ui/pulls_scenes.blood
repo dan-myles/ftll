@@ -34,7 +34,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "state-pulls-loading" { app.git.pending = .Some(1); return .Some(move app) }
-    if name == "pulls-no-gh" { app.git.error = ftll.protocol.Forge.Missing.why() ?? ""; return .Some(move app) }
+    if name == "pulls-no-gh" { app.git.error = .Local(ftll.protocol.Forge.Missing.why() ?? ""); return .Some(move app) }
     if name == "issues" {
         let row = ftll.protocol.IssuesRow { number: 51, title: "Keep the review anchored while scrolling", author: .Some("ana"), state: .Open, updated: 0 }
         app.git.reviews.issues = true

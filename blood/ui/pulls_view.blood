@@ -21,7 +21,7 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
         if full {
             ftll.design.label(mut v,t,"heading",t.word("Pull requests"),ftll.design.TEXT_DISPLAY,t.ink)
             if review_repo(app) is .Some(repo) { git_copy(mut v,t,"repo",repo) }
-            if !app.git.error.is_empty() { ftll.design.paragraph(mut v,t,"error",app.git.error,t.failure) }
+            if !app.git.error.is_empty() { ftll.design.paragraph(mut v,t,"error",app.git.error.text(t),t.failure) }
             if app.git.pending.is_some() { git_copy(mut v,t,"pending",t.word("Waiting for the machine…")) }
             else if r.rows.is_empty() && app.git.error.is_empty() { git_copy(mut v,t,"empty",t.word("No matching results")) }
         }
@@ -372,7 +372,7 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
             }
         }
         v.row("meta", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.chip(mut v, t, "state", review_state(p.row.state), .Rest, ftll.design.GLYPH_GIT_PULL_REQUEST)
+            ftll.design.chip(mut v, t, "state", t.word(review_state(p.row.state)), .Rest, ftll.design.GLYPH_GIT_PULL_REQUEST)
             let author = p.row.author.clone() ?? t.word("Someone")
             let action = if p.row.state == .Merged { "merged" } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
             ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "$author $action ${p.row.head} en ${p.row.base}" } else { "$author $action ${p.row.head} into ${p.row.base}" }, t.ink, ftll.design.TEXT_UI)
@@ -472,7 +472,7 @@ fn reviews_view(app: App, mut v: ui.View<Msg>, place: Place) {
             let box = git_stack()
             box.pad = ui.Insets.xy(24.0,if full { 32.0 } else { 24.0 })
             v.col("review", box) { mut v =>
-                if !g.error.is_empty() { ftll.design.label(mut v, t, "problem", g.error, ftll.design.TEXT_UI, t.failure) }
+                if !g.error.is_empty() { ftll.design.label(mut v, t, "problem", g.error.text(t), ftll.design.TEXT_UI, t.failure) }
                 if !g.result.is_empty() { git_copy(mut v, t, "result", g.result) }
                 if g.pending.is_none() && g.created is .Some(id) { ftll.design.button(mut v, t, "thread", t.word("Open new thread"), .WatchThread(id.clone())) }
                 if g.pending.is_some() { git_copy(mut v, t, "loading", t.word("Waiting for the machine…")) }

@@ -104,7 +104,7 @@ priv fn board_version(page: Option<ftll.protocol.hub.board.BoardPage>, seq: u64)
 priv fn board_update(mut app: App, move action: BoardAction) {
     let project = app.hub.board.query.project.clone()
     if project != app.hub.project || app.hub.board.pending != 0 { return }
-    app.hub.problem = ""
+    app.hub.problem = .None
     match move action {
         .Labels(text) => { app.hub.board.labels = move text; return }
         .Depends(text) => { app.hub.board.depends = move text; return }
@@ -133,18 +133,18 @@ priv fn board_update(mut app: App, move action: BoardAction) {
             let board = app.hub.board
             let body = std.text.join(board.editor.file.lines, "\n")
             let command: ftll.protocol.hub.board.Command = if board.query.tab == .Tasks && board.query.open.is_none() {
-                if board.title.trim().is_empty() { app.hub.problem = "Enter a title"; return }
+                if board.title.trim().is_empty() { app.hub.problem = .Local("Enter a title"); return }
                 let deps: Vec<u64> = []
                 for word in board_values(board.depends) {
                     let id = std.num.parse_u64(if word.starts_with("#") { word[1..] } else { word }) ?? 0
-                    if id == 0 { app.hub.problem = "Use task numbers separated by commas."; return }
+                    if id == 0 { app.hub.problem = .Local("Use task numbers separated by commas."); return }
                     if !deps.contains(id) { deps.push(id) }
                 }
                 .TaskCreate { project: move project, title: board.title.clone(), body: move body,
                     labels: board_values(board.labels), artifacts: board_values(board.artifacts), depends_on: move deps,
                     priority: .Some(board.priority.to_u8()) }
             } else {
-                if body.trim().is_empty() { app.hub.problem = "Enter a message"; return }
+                if body.trim().is_empty() { app.hub.problem = .Local("Enter a message"); return }
                 if board.answer is .Some(post) {
                     .Post { project: move project, channel: .Some(post.channel.clone()), kind: .Note, body: move body, task: post.task, answers: .Some(post.id) }
                 } else {
@@ -160,7 +160,7 @@ priv fn board_update(mut app: App, move action: BoardAction) {
             let .Some(detail) = page.detail else { return }
             if detail.task.seq != seq || app.hub.board.query.open != .Some(seq) { return }
             let .Some(review) = detail.task.review else { return }
-            if review.waiting != .Some(true) || review.ask != ask { app.hub.problem = "The review changed. Check the current round."; return }
+            if review.waiting != .Some(true) || review.ask != ask { app.hub.problem = .Local("The review changed. Check the current round."); return }
             board_change(mut app, .ReviewGrant { project: move project, seq, ask })
             return
         }
@@ -169,7 +169,7 @@ priv fn board_update(mut app: App, move action: BoardAction) {
             let .Some(detail) = page.detail else { return }
             let .Some(review) = detail.task.review else { return }
             if app.hub.board.feedback_for != .Some((detail.task.seq, review.round, review.ask, detail.task.updated_at)) || app.hub.board.query.open != .Some(detail.task.seq) || review.waiting != .Some(true) {
-                app.hub.problem = "The review changed. Check the current round."
+                app.hub.problem = .Local("The review changed. Check the current round.")
                 return
             }
             let cmd = ftll.protocol.hub.board.Command.ReviewChanges { project: move project, seq: detail.task.seq,
@@ -186,7 +186,7 @@ priv fn board_update(mut app: App, move action: BoardAction) {
                 let old = board_version(app.hub.board.page, seq)
                 app.hub.board.page = .Some(move page)
                 if target.is_some() && (old.is_none() || old != board_version(app.hub.board.page, seq)) {
-                    app.hub.problem = "This task changed. Check its current status before moving it."
+                    app.hub.problem = .Local("This task changed. Check its current status before moving it.")
                     return
                 }
             }
@@ -350,7 +350,7 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
         v.spacer("gap", .Fill, .Hug)
         if b.pending == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Hub(.Board(.Cancel))) }
     }
-    if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem, t.failure) }
+    if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem.text(t), t.failure) }
     if task {
         ftll.design.field(mut v, t, "title", t.word("Task title"), b.title, |move text| .Hub(.Board(.Title(move text))))
     }

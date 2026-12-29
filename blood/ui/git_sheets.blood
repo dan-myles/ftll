@@ -49,7 +49,7 @@ fn git_comments_received(mut g: GitArea, id: u64, sent: bool) {
         notes.summary.push(g.summary)
         g.summary = move notes.summary
         for note in notes.comments { g.comments.push(note.clone()) }
-        g.error = "Couldn’t send the review. Your comments are still here."
+        g.error = .Local("Couldn’t send the review. Your comments are still here.")
     } else {
         let key = notes.thread.clone()
         if g.saved_comments.remove(key) is .Some(newer) {
@@ -77,7 +77,7 @@ fn git_dirty_sheet(app: App) -> bool {
 fn git_present(mut app: App, path: str) {
     app.git.screen = .Changes
     app.git.reader.dragging = false
-    app.git.error = ""
+    app.git.error = .None
     app.nav.sheet = .Some(Route { area: .Git, place: .Sheet, path: path.clone() })
 }
 
@@ -129,14 +129,14 @@ fn git_review_ack(mut app: App, id: u64, sent: bool) {
 
 fn git_send_comments(mut app: App) {
     for (_, previous) in app.git.sending_comments.entries() {
-        if previous.thread == app.git.thread { app.git.error = "Waiting for the previous review to send"; return }
+        if previous.thread == app.git.thread { app.git.error = .Local("Waiting for the previous review to send"); return }
     }
     if app.git.comments.is_empty() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "comments") { return }
     let text = git_review_text(app)
-    if text.is_empty() { app.git.error = "Finish editing the queued message first"; return }
+    if text.is_empty() { app.git.error = .Local("Finish editing the queued message first"); return }
     let count: u64 = 0
     for _ in text.chars() { count += 1 }
-    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = if app.theme.language == .Spanish { "Acorta la revisión a ${ftll.protocol.MAX_PROMPT_CHARS} caracteres" } else { "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters" }; return }
+    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = .ReviewLimit; return }
     let thread = app.thread.clone()
     app.machines.after_move = .None
     review_confirm(mut app, .Core(.MessageSend { thread, text }))
@@ -174,7 +174,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 }
             }
             ftll.design.label(mut v,t,"label",t.word("Review"),ftll.design.TEXT_UI_STRONG,t.ink)
-            if !g.error.is_empty() { ftll.design.paragraph(mut v,t,"error",g.error,t.failure) }
+            if !g.error.is_empty() { ftll.design.paragraph(mut v,t,"error",g.error.text(t),t.failure) }
             ftll.design.field(mut v,t,"summary",t.word("Leave a comment"),g.reviews.body,|move q| .Git(.Review(.Body(move q))))
             v.row("actions",git_bar()) { mut v =>
                 v.spacer("gap",.Fill,.Hug)
@@ -222,7 +222,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
             return
         }
         v.scroll("body", ui.Box { h: .Fill, gap: if combined { 6.0 } else { ftll.design.SPACE_X2 } }) { mut v =>
-            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
+            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error.text(t), t.failure) }
             match path {
                 "work" => review_work(app, mut v)
                 "pr" => pr_contents(app, mut v)

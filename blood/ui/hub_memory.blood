@@ -64,9 +64,9 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
         .New => {
             let path = memory.new_path.clone()
             let _ = ftll.protocol.hub.memory.check_path(path) catch {
-                ftll.protocol.hub.memory.InvalidPath {} => { app.hub.problem = "Choose INSTRUCTIONS.md, MEMORY.md or a valid facts, topics or episodic path."; return }
+                ftll.protocol.hub.memory.InvalidPath {} => { app.hub.problem = .Local("Choose INSTRUCTIONS.md, MEMORY.md or a valid facts, topics or episodic path."); return }
             }
-            for file in memory.files { if file.path == path { app.hub.problem = "That file already exists."; return } }
+            for file in memory.files { if file.path == path { app.hub.problem = .Local("That file already exists."); return } }
             app.hub.memory.path = move path
             app.hub.memory.revision = 0
             app.hub.memory.edit = true
@@ -125,7 +125,7 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
         .Request(request, open) => .RequestSet { project: move project, request, open }
         .Habit(habit, change) => .Habit { project: move project, habit, action: change }
     }
-    app.hub.problem = ""
+    app.hub.problem = .None
     memory_send(mut app, move cmd)
 }
 
@@ -140,7 +140,7 @@ priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.
             if app.hub.memory.checking {
                 app.hub.memory.checking = false
                 if path != app.hub.memory.path || !app.hub.memory.edit { return }
-                if revision == app.hub.memory.revision { app.hub.problem = "Your copy is current." }
+                if revision == app.hub.memory.revision { app.hub.problem = .Local("Your copy is current.") }
                 else { app.hub.memory.latest = .Some((revision, text.clone())) }
                 return
             }
@@ -283,7 +283,7 @@ priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str)
                 let title = if app.hub.memory.path == "INSTRUCTIONS.md" { t.word("Rules") } else { app.hub.memory.path.clone() }
                 ftll.design.label(mut v, t, "title", if t.language == .Spanish { "$title cambió mientras editabas" } else { "$title changed while you edited" }, ftll.design.TEXT_TITLE, t.ink)
                 ftll.design.heading(mut v, t, "revision", if t.language == .Spanish { "Última revisión $revision" } else { "Latest revision $revision" }, t.word("Review both versions before saving."))
-                if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem, t.failure) }
+                if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem.text(t), t.failure) }
                 ftll.design.label(mut v, t, "your-label", t.word("Your changes"), ftll.design.TEXT_UI_STRONG, t.ink)
                 ftll.design.paragraph(mut v, t, "your-copy", std.text.join(app.hub.memory.editor.file.lines, "\n"), t.ink)
                 ftll.design.label(mut v, t, "latest-label", t.word("Latest version"), ftll.design.TEXT_UI_STRONG, t.ink)

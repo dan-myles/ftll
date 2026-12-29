@@ -65,7 +65,7 @@ priv fn dream_update(mut app: App, move action: DreamAction) {
                 timezone: if f[3].trim().is_empty() { .None } else { .Some(f[3].clone()) },
                 model: if f[5].trim().is_empty() { .None } else { .Some(f[5].clone()) }
             }
-            config.check() catch { ftll.protocol.hub.dream.Invalid { message } => { app.hub.problem = move message; return } }
+            config.check() catch { ftll.protocol.hub.dream.Invalid { message } => { app.hub.problem = .Local(move message); return } }
             .Configure { project: move project, config: move config }
         }
         .Restore(run) => {
@@ -78,7 +78,7 @@ priv fn dream_update(mut app: App, move action: DreamAction) {
         .Stop(run) => .Stop { project: move project, run }
         .More => .List { project: move project }
     }
-    app.hub.problem = ""
+    app.hub.problem = .None
     let serial = area_request(mut app, .Hub, .Dream(move cmd))
     app.hub.dream.request = serial
 }

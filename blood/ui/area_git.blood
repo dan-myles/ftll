@@ -40,7 +40,7 @@ pub struct GitArea {
     thread: str = ""
     project: str = ""
     pending: Option<u64> = .None
-    error: str = ""
+    error: AppProblem = .None
     result: str = ""
 }
 
@@ -76,7 +76,7 @@ fn git_send(mut app: App, move command: ftll.protocol.Command) {
     if app.git.pending.is_some() { return }
     let id = area_request(mut app, .Git, move command)
     app.git.pending = .Some(id)
-    app.git.error = ""
+    app.git.error = .None
     app.git.result = ""
 }
 
@@ -152,7 +152,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             let .Some(proposal) = std.mem.replace(mut app.git.proposal, .None) else { return }
             if app.git.screen == .Worktrees && app.git.replacement is .Some(change) && !git_replacement_current(app, change) {
                 app.git.replacement = .None
-                app.git.error = "The thread or draft changed. Choose a workspace again."
+                app.git.error = .Local("The thread or draft changed. Choose a workspace again.")
                 return
             }
             if proposal.command is .Core(.GitAction { .. }) && app.nav.panel.is_none() && app.nav.page.is_none() {
@@ -232,7 +232,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Review(action) => review_update(mut app, move action)
         .Open(route) if route.path.starts_with("turn/") => {
             let id = route.path[5..route.path.len()].clone()
-            if id.is_empty() { app.git.error = "Choose a turn to review"; return }
+            if id.is_empty() { app.git.error = .Local("Choose a turn to review"); return }
             git_load(mut app, .Turn { run: ftll.protocol.RunId { value: move id } })
         }
         .Open(route) if route.path == "plan" => cmds.send(.Git(.Show(.Plan)))
@@ -268,7 +268,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if screen == .Plan { git_panel_tab(mut app,"plan") }
             if screen == .Linked { git_panel_tab(mut app,"linked") }
             app.git.screen = screen
-            app.git.error = ""
+            app.git.error = .None
             let thread = app.thread.clone()
             let project = app.project_id.clone()
             if screen == .Linked { app.git.result = ""; app.git.created = .None; pilot_panel(mut app) }
@@ -342,7 +342,7 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
                         ftll.design.paragraph(mut v, t, "text", g.result, t.ink, ftll.design.TEXT_UI)
                     }
                 }
-                if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure, ftll.design.TEXT_UI) }
+                if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error.text(t), t.failure, ftll.design.TEXT_UI) }
                 if g.pending.is_some() { git_copy(mut v, t, "pending", t.word("Waiting for the machine…")) }
             }
             ftll.design.rule(mut v, t, "notice-rule")
@@ -417,7 +417,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             if !value.admin { app.git.reviews.pilot_draft = .None }
             if !value.admin && app.git.proposal is .Some(p) && p.command is .Autopilot(a) && (a is .Configure || a is .PauseAll) {
                 app.git.proposal = .None
-                app.git.error = "Your permissions changed. Refresh Autopilot."
+                app.git.error = .Local("Your permissions changed. Refresh Autopilot.")
             }
         }
         .Reply(id, reply) if app.git.pilot_request == .Some(id) => {
@@ -433,7 +433,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         .Failed(id, reason) if app.git.pilot_request == .Some(id) => {
             app.git.pilot_request = .None
             app.git.pilot_toggle = .None
-            app.git.error = reason.clone()
+            app.git.error = .Raw(reason.clone())
         }
         .FeedStopped(id, _) if id == app.git.fleet && id != 0 => pilot_leave(mut app)
         .Git(thread, status) if thread == app.thread => {
@@ -446,7 +446,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                     if app.nav.sheet is .Some(s) && s.area == .Git && s.path == "retry" &&
                         (old.branch != status.branch || old.workspace != status.workspace || old.remote != status.remote) {
                         git_dismiss(mut app)
-                        app.git.error = "Checkout changed. Review the new branch before retrying."
+                        app.git.error = .Local("Checkout changed. Review the new branch before retrying.")
                     }
                     // Drop reads already in flight. A write still needs its machine receipt.
                     if app.git.sent.is_none() && (git_checkout_sheet(app) || app.git.screen == .Restore || app.git.proposal.is_some()) {
@@ -454,7 +454,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                         app.git.pending = .None
                         app.git.reader = PatchReader { split: app.git.reader.split }
                         app.git.screen = .Menu
-                        app.git.error = "Checkout changed. Refresh before continuing."
+                        app.git.error = .Local("Checkout changed. Refresh before continuing.")
                     }
                     app.git.proposal = .None
                     app.git.form.preview = .None
@@ -471,12 +471,12 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             app.git.repositories.totals = .None
             if app.git.repositories.stale { repository_totals(mut app) }
             else if reply is .Core(.Diff { diff }) && diff.kind == .Uncommitted { repository_counts(mut app.git, diff.files) }
-            else { app.git.repositories.counts.clear(); app.git.error = "Changes unavailable" }
+            else { app.git.repositories.counts.clear(); app.git.error = .Local("Changes unavailable") }
         }
         .Reply(id, reply) if app.git.repositories.trees == .Some(id) => {
             app.git.repositories.trees = .None
             if reply is .Core(.Worktrees { worktrees }) { app.git.repositories.others = worktrees.clone() }
-            else { app.git.error = "Worktrees unavailable" }
+            else { app.git.error = .Local("Worktrees unavailable") }
         }
         .Failed(id, reason) if app.git.repositories.trees == .Some(id) || app.git.repositories.totals == .Some(id) => {
             if app.git.repositories.trees == .Some(id) { app.git.repositories.trees = .None }
@@ -485,7 +485,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                 app.git.repositories.counts.clear()
                 if app.git.repositories.stale { repository_totals(mut app); return }
             }
-            app.git.error = reason.clone()
+            app.git.error = .Raw(reason.clone())
         }
         .Thread(snapshot) if snapshot.thread.id == app.thread => {
             git_finish_move(mut app, snapshot.thread)
@@ -531,7 +531,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                 if app.nav.sheet is .Some(route) && route.area == .Git && route.path == "hooks" { git_dismiss(mut app) }
             }
             if app.git.form.generated.request == .Some(id) { git_draft_problem(mut app, reason); return }
-            app.git.error = reason.clone()
+            app.git.error = .Raw(reason.clone())
             if (app.nav.sheet is .Some(route) && route.area == .Git && route.path == "branches") || (app.nav.sheet.is_none() && app.git.screen == .Worktrees) {
                 if sent is .Some(.Core(.GitSwitch { branch, .. })) && reason.contains(ftll.protocol.DIRTY_SWITCH) {
                     app.git.blocked_branch = branch.clone()
@@ -544,8 +544,8 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         }
         .Bytes(id, bytes) if app.git.pending == .Some(id) => {
             app.git.pending = .None
-            let .Ok(source) = try std.text.from_utf8(bytes) else { app.git.error = "The patch is not valid UTF-8"; return }
-            if !patch_blob(mut app.git.reader, source) { app.git.error = "The patch does not match the file list" }
+            let .Ok(source) = try std.text.from_utf8(bytes) else { app.git.error = .Local("The patch is not valid UTF-8"); return }
+            if !patch_blob(mut app.git.reader, source) { app.git.error = .Local("The patch does not match the file list") }
         }
         .Reply(id, reply) if app.git.pending == .Some(id) => {
             app.git.pending = .None

@@ -232,7 +232,7 @@ priv fn home_welcome(app: App, mut v: ui.View<Msg>) {
         v.describe_heading()
         ftll.design.label(mut v, t, "detail", detail, ftll.design.FONT_BODY, t.ink3)
         if !app.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.problem.text(t), ftll.design.TEXT_UI, t.failure) }
-        if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "error", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
+        if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "error", app.hub.problem.text(t), ftll.design.TEXT_UI, t.failure) }
         v.row("actions", ui.Box { w: .Hug, gap: ftll.design.SPACE_X3, pad: ui.Insets { top: ftll.design.SPACE_X2 } }) { mut v =>
             if selected is .Some(p) {
                 if init { ftll.design.button(mut v, t, "init", t.word("Initialize Git"), .Hub(.Initialize(list.projects[p].id.clone())), ftll.design.Button { tone: .Primary }) }

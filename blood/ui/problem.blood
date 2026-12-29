@@ -9,6 +9,7 @@ pub enum AppProblem {
     Detail(str, str)
     Restore(str)
     Machine(str)
+    ReviewLimit
     InputLimit
     ModelLimit
 }
@@ -30,6 +31,8 @@ pub fn AppProblem.text(problem: AppProblem, t: ftll.design.Theme) -> str {
         .Detail(key, detail) => if detail.is_empty() { t.word(key) } else { "${t.word(key)} $detail" }
         .Restore(name) => "${t.word("Couldn’t restore")} $name. ${t.word("Conversation unchanged")}."
         .Machine(issue) => "${t.word(issue)}. ${t.word("Choose another machine or Automatic.")}"
+        .ReviewLimit => if es { "Acorta la revisión a ${ftll.protocol.MAX_PROMPT_CHARS} caracteres" }
+            else { "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters" }
         .InputLimit => if es { "El mensaje de comparación admite hasta ${ftll.protocol.swarm.MAX_INPUT} bytes." }
             else { "A comparison prompt can contain up to ${ftll.protocol.swarm.MAX_INPUT} bytes." }
         .ModelLimit => if es { "Elige hasta ${ftll.protocol.swarm.MAX_MODELS} modelos." }

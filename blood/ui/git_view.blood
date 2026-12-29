@@ -62,8 +62,8 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             if r.file >= r.files.len() || r.anchor.is_none() || r.note.trim().is_empty() { return }
             let line = r.index.lines[r.cursor]
             let n = if r.left { line.old } else { line.new }
-            if n == 0 { app.git.error = "End the selection on a line of code"; return }
-            if app.git.comments.len() >= 50 { app.git.error = "Send the first 50 comments before adding more"; return }
+            if n == 0 { app.git.error = .Local("End the selection on a line of code"); return }
+            if app.git.comments.len() >= 50 { app.git.error = .Local("Send the first 50 comments before adding more"); return }
             let start = r.index.lines[r.anchor ?? r.cursor]
             let a = if r.left { start.old } else { start.new }
             let range = if a == 0 || a == n { "$n" } else { "${std.num.min(a,n)}–${std.num.max(a,n)}" }
@@ -71,7 +71,7 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             let excerpt = selected_patch(r, true)
             app.machines.after_move = .None
             app.git.comments.push(GitComment { path: r.files[r.file].path.clone(), line: std.num.max(a, n), left: r.left, location: "${r.files[r.file].path}:$range$side", body: r.note.clone(), excerpt: move excerpt })
-            app.git.error = ""
+            app.git.error = .None
             app.git.reader.note = ""
             app.git.reader.anchor = .None
         }

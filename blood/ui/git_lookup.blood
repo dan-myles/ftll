@@ -31,13 +31,13 @@ fn linked_sheet(app: App, mut v: ui.View<Msg>, connect: bool) {
                 v.on_key(.Enter, ui.Mods {}, .Git(.Linked(.Find)))
                 ftll.design.button(mut v, t, "find", t.word("Find"), .Git(.Linked(.Find)))
             }
-            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
+            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error.text(t), t.failure) }
             if lookup.found is .Some(pr) {
                 ftll.design.paragraph(mut v, t, "found", "#${pr.number}  ${pr.title}", t.ink, ftll.design.TEXT_UI_STRONG)
                 let author = if pr.author is .Some(user) { " · $user" } else { "" }
                 ftll.design.paragraph(mut v, t, "head", "${pr.head} → ${pr.base}$author", t.ink2, ftll.design.TEXT_UI)
                 let source = if pr.same_repo { "" } else { " · From a fork" }
-                git_copy(mut v, t, "stats", if t.language == .Spanish { "${review_state(pr.state)} · +${pr.additions} −${pr.deletions} en ${pr.files} archivos$source" } else { "${review_state(pr.state)} · +${pr.additions} −${pr.deletions} in ${pr.files} files$source" })
+                git_copy(mut v, t, "stats", if t.language == .Spanish { "${t.word(review_state(pr.state))} · +${pr.additions} −${pr.deletions} en ${pr.files} archivos$source" } else { "${t.word(review_state(pr.state))} · +${pr.additions} −${pr.deletions} in ${pr.files} files$source" })
             }
         }
         ftll.design.rule(mut v, t, "line")

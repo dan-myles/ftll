@@ -36,7 +36,7 @@ fn repositories_open(mut app: App) {
     app.git.screen = .Repositories
     app.git.repositories = RepositoryPage {}
     app.git.created = .None
-    app.git.error = ""
+    app.git.error = .None
     app.git.result = ""
     repository_totals(mut app)
     if !git_grouped(app.git) {
@@ -74,7 +74,7 @@ fn repository_choose(mut app: App, path: str, mut cmds: ui.Cmds<Msg>) {
             cmds.send(.WatchThread(thread.id.clone()))
             return
         }
-        if grouped { app.git.error = "This worktree no longer has an active thread."; return }
+        if grouped { app.git.error = .Local("This worktree no longer has an active thread."); return }
         let workspace: ftll.protocol.WorkspaceChoice = if tree.main { .Local } else { .Worktree { path: path.clone() } }
         let project = app.project_id.clone()
         let command: ftll.protocol.Command = if machine is .Some(id) {
@@ -173,7 +173,7 @@ fn repositories_view(app: App, mut v: ui.View<Msg>) {
             }
             if compact { ftll.design.button(mut v, t, "add", t.word("Add repository"), .Git(.AddRepository)) }
             v.spacer("space", .Hug, .Fixed(24.0))
-            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
+            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error.text(t), t.failure) }
             if g.pending.is_some() { git_copy(mut v, t, "pending", t.word("Waiting for the machine…")) }
             if g.created is .Some(id) { ftll.design.button(mut v, t, "created", t.word("Open new thread"), .WatchThread(id.clone())) }
             if !compact {

@@ -159,7 +159,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             if app.hub.reader.picture is .Some(old) { window.release_image(old.id) }
             app.hub.reader.picture = .None
             if result.pixels is .Some(pixels) { app.hub.reader.picture = ftll.design.upload(mut window, pixels) }
-            if app.hub.reader.picture.is_none() { app.hub.problem = "Couldn’t display the artifact preview." }
+            if app.hub.reader.picture.is_none() { app.hub.problem = .Local("Couldn’t display the artifact preview.") }
         }
         .Enlarged if app.construct.visuals.zoom_job == result.serial => {
             app.construct.visuals.zoom_plot = result.plot.clone()
