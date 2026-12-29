@@ -5,7 +5,7 @@
 | transfer.rs | transfer.blood freezes, thaws, releases and abandons with receipts. manifest.blood snapshots history, references and attachments. move_worker.blood and transfer_git.blood prepare a session and single-repository bundle. landing.blood commits the thread, binding and receipt together, rechecks trust and rejects late imports after abandon. Missing interrupted run handling, pinned logins, prerequisite fetch, source branch naming, cleanup of prepared sessions, worktrees and refs, and live construct verification. Imports currently use a dedicated ftll/ branch. |
 | transfer/group.rs | Missing group history and worktree preparation. |
 | credentials.rs | credentials.blood reconciles snapshots, preserves refreshed credentials, checks versioned acknowledgements, captures sign-ins, checks provider keys, reads usage and forgets managed copies. account_worker.blood scans after apply and every 30 seconds on heartbeat, handles sign-in wait, code and cancel, and reports captures and rotations through ConstructRpc. Missing usage cache and live account verification. |
-| credentials/, executor.rs | executor.blood authenticates loopback requests, filters headers, resolves one harness session per batch and forwards inline or streamed replies. Missing listener integration, chunked request decoding, pinned gateway, aliases, proxy and selection. |
+| credentials/, executor.rs | executor.blood authenticates loopback requests, filters headers, resolves one harness session per batch and forwards inline or streamed replies. executor_host.blood serves the listener. Missing chunked request decoding, pinned gateway, aliases, proxy and selection. |
 | loadout/mod.rs, files.rs, deadbolt.rs | loadout.blood and loadout_files.blood validate items, fetch skills, resolve Deadbolt, render through ftll.opencode, gate secret-dependent servers on restart and atomically replace owned files. Missing restart scheduling, Deadbolt status and provider aliases. |
 | trust.rs | trust.blood resolves pinned, paired QUIC and numeric loopback targets and constructs the authenticated hello. relay.blood connects these routes. Live cross-version checks remain. |
 | settings.rs, manage.rs, manage/ | manage.blood commits project trust, runtime mode, grant revocation, titles, placement, unread markers and groups. relocate.blood moves idle conversations into a new session, retires the old address, preserves item bytes and rechecks trust at commit. Missing terminal retirement, pinned moves, title propagation, fork, deletion and settings hooks. |
@@ -33,9 +33,7 @@ send capture reports, then call captured after all received Kept.
 machine_immediate(db,call,limit,now) runs before dispatch on the state owner.
 Supply SatelliteServices with a shared mutex holding Equipment.open(config).
 The layer handles local loadouts and accounts. Apply bundles needing missing
-blobs after Loadout.fetch runs on a link worker. The keychain service is
-not shareable, so external password settings need Loadout.apply on a
-keychain worker. Call configure before restarting the server and restarted
+blobs after Loadout.fetch runs on a link worker. The worker removes the old external server password before publishing a changed URL. Startup still needs external server selection. Call configure before restarting the server and restarted
 after it succeeds. No restart scheduler yet.
 
 Listener.rpc() returns a ConstructRpc. Each worker has worker.rpc. Use

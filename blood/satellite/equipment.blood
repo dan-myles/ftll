@@ -22,16 +22,14 @@ pub fn Equipment.open(config: Config) -> Equipment needs { std.sys.Env, std.sys.
 }
 
 priv fn Equipment.prepare(mut state: Equipment, call: MachineCall) -> MachineResult
-    needs { ftll.backend.Backend, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    needs { ftll.keychain.Security, std.sys.Clock, ftll.backend.Backend, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
     fails { ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
         .Transfer(_) => provide { std.sys.Env.Fixed(state.environment.clone()) } { prepare_move(state,call)? }
         .Credentials(_) => MachineResult { reply: state.credentials.handle(call,state.loadout)? }
         .Config(.Apply { bundle }) => {
-            let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
-            if external_password(settings).is_some() { fail unsupported_feature("External server passwords need the keychain worker") }
-            let restart = state.loadout.install_files(bundle) catch { _ => fail ftll.protocol.RpcError.internal("Cannot apply the OpenCode loadout") }
+            let restart = state.loadout.apply(bundle,state.keys) catch { _ => fail ftll.protocol.RpcError.internal("Cannot apply the OpenCode loadout") }
             let took: ftll.protocol.config.Took = if !state.managed { .NoBackend }
                 else if restart { .RestartWaiting { runs: 0 } } else { .Live }
             MachineResult { reply: .Config(.Applied { rev: bundle.rev, hash: bundle.hash.clone(), took, deadbolt: .None }) }
@@ -45,7 +43,7 @@ priv fn release_equipment(move handle: std.sync.Shared<std.sync.Mutex<Equipment>
 }
 
 pub layer SatelliteServices(move handle: std.sync.Shared<std.sync.Mutex<Equipment>>): MachineServices
-    needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, ftll.backend.Backend, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } {
+    needs { ftll.keychain.Security, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, ftll.backend.Backend, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } {
     let shared: std.sync.Shared<std.sync.Mutex<Equipment>> = move handle
     defer release_equipment(move shared)
 

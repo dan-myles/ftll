@@ -35,3 +35,29 @@ test "loadout retries replace stale content and only remove previously owned fil
         assert (try owned_parts("endpoints.json")).is_err()
     }
 }
+
+test "switching external servers cannot reuse another server's saved password" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, ftll.keychain.Security } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let keys = ftll.keychain.file(temp.path())
+        let state = Loadout { dir: temp.join("opencode")?, blobs: ftll.blobs.Blobs { dir: temp.join("blobs")? } }
+        let settings = ftll.protocol.settings.MachineSettings {}
+        settings.values.insert("opencode.server",.Str { value: "external" })
+        settings.values.insert("opencode.url",.Str { value: "http://127.0.0.1:4096" })
+        settings.values.insert("opencode.password",.Str { value: "SERVER" })
+        let bundle = ftll.protocol.config.Bundle { rev: ftll.protocol.config.Rev { value: 1 }, hash: "first",
+            items: [], force: .None, settings: .Some(settings.clone()) }
+        let secret = ftll.link.new_token()?
+        bundle.secrets.value.insert("SERVER",ftll.protocol.config.SecretValue { value: secret.clone() })
+        let _ = state.apply(bundle,keys)?
+        let .Some((url,stored)) = external_server(state.dir,keys) else { fail LoadoutError.Keychain }
+        assert url == "http://127.0.0.1:4096" && stored.expose() == secret
+        assert !std.sys.Fs.read_text("${state.dir}/loadout.json")?.contains(secret)
+        bundle.secrets.value = Map.new()
+        settings.values.insert("opencode.url",.Str { value: "http://127.0.0.1:4097" })
+        bundle.settings = .Some(move settings)
+        let _ = state.apply(bundle,keys)?
+        assert external_server(state.dir,keys).is_none()
+    }
+}

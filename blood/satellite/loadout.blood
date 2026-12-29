@@ -137,11 +137,19 @@ pub fn Loadout.providers(state: Loadout, endpoints: Vec<ftll.protocol.credential
 pub fn Loadout.apply(mut state: Loadout, bundle: ftll.protocol.config.Bundle, keys: ftll.keychain.Keychain) -> bool
     needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.keychain.Security, ftll.link.OpenSsl }
     fails { LoadoutError, std.os.Errno, std.sys.IoError } {
-    let restart = state.install_files(bundle)?
+    let before = load_loadout(state.dir)?.settings ?? ftll.protocol.settings.MachineSettings {}
     let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    // A crash after publishing a different URL must never let it inherit
+    // the previous server's password. A retry can supply the new password.
+    let switching = before.text("opencode.url",.None) != settings.text("opencode.url",.None) ||
+        external_password(before) != external_password(settings)
+    if switching || external_password(settings).is_some() {
+        keys.delete(PASSWORD_ACCOUNT) catch { _ => fail .Keychain }
+    }
+    let restart = state.install_files(bundle)?
     if external_password(settings) is .Some(name) && bundle.secrets.value.get_view(name) is .Some(secret) {
         let _ = keys.set(PASSWORD_ACCOUNT,secret.value) catch { _ => fail .Keychain }
-    } else { keys.delete(PASSWORD_ACCOUNT) catch { _ => fail .Keychain } }
+    }
     restart
 }
 

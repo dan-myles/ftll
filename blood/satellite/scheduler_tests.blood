@@ -10,7 +10,7 @@ priv layer Unavailable: MachineServices {
 }
 
 test "duplicate RPCs wait for one worker and replay the committed project" {
-    provide { ftll.release.Verify, std.sys.Host, std.sys.Threads.Live, std.os.Libc, Socket, ftll.link.OpenSsl, ftll.store.Sqlite, WithoutAgent, Unavailable } {
+    provide { ftll.keychain.Security, ftll.release.Verify, std.sys.Host, std.sys.Threads.Live, std.os.Libc, Socket, ftll.link.OpenSsl, ftll.store.Sqlite, WithoutAgent, Unavailable } {
         let root = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move root) ?? () }
         let db = ftll.store.open(":memory:",[satellite_subject()])?
