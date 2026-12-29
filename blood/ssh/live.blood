@@ -1,0 +1,144 @@
+namespace ftll.ssh
+
+priv fn clock_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now()/1000000 }
+
+priv fn claim_changes(state: view std.sync.Shared<std.sync.Mutex<Session>>, id: str) fails { ftll.construct.Rejected } {
+    let free = std.sync.Shared.with_mutex(state) { mut s => s.changing.insert(id.clone()) }
+    if !free { fail bad("This SSH link is changing. Try again shortly.") }
+}
+
+priv fn release_changes(state: view std.sync.Shared<std.sync.Mutex<Session>>, id: str) {
+    std.sync.Shared.with_mutex(state) { mut s => let _ = s.changing.remove(id) }
+}
+
+priv fn edit(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, machine: ftll.protocol.MachineId, remote: Option<Kept>)
+    needs { std.sys.Fs, std.sys.Env } fails { ftll.construct.Rejected } {
+    let free = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.writing { false } else { s.writing = true; true }
+    }
+    if !free { fail bad("SSH settings are changing. Try again shortly.") }
+    defer { std.sync.Shared.with_mutex(state) { mut s => s.writing = false } }
+    if remote is .Some(item) {
+        remember(dir,item) catch { _ => fail bad("Cannot save the SSH link.") }
+    } else {
+        let removed = forget(dir,machine) catch { _ => fail bad("Cannot update SSH settings.") }
+        if !removed { fail ftll.construct.Rejected { code: "not_found",message: "This machine is not linked over SSH." } }
+    }
+    std.sync.Shared.with_mutex(state) { mut s => s.idle_until = 0; let _ = s.retry.remove(machine.value) }
+}
+
+pub layer Routed(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,live: view ftll.construct.Live): Links
+    needs { std.sys.Clock,std.sys.Process,std.sys.Fs,std.sys.Env,ftll.link.OpenSsl } {
+    fn reserve(target: str, _request: str, add: ftll.protocol.machine.SshAdd) -> bool fails { ftll.construct.Rejected } {
+        if add.install == .Some(true) { fail bad("Service installation is unavailable. Use an SSH link instead.") }
+        let started = std.time.wall_ns()/1000000
+        let result = std.sync.Shared.with_mutex(state) { mut s => reserve_job(mut s,target,add,started) }
+        if result < 0 { fail ftll.construct.Rejected { code: "conflict",message: "An SSH job for this destination has different options." } }
+        result == 1
+    }
+    fn release(target: str) {
+        std.sync.Shared.with_mutex(state) { mut s => let _ = s.active.remove(target) }
+    }
+    fn enqueue(add: ftll.protocol.machine.SshAdd) fails { ftll.construct.Rejected } {
+        std.sync.Shared.with_mutex(state) { mut s => s.waiting.push(add.clone()) }
+    }
+    fn now() -> i64 { std.time.wall_ns()/1000000 }
+    fn progress(job: ftll.protocol.machine.SshJob) {
+        std.sync.Shared.with_mutex(state) { mut s => report(mut s,job) }
+    }
+    fn claim(machine: ftll.protocol.MachineId) fails { ftll.construct.Rejected } {
+        claim_changes(state,machine.value)?
+        errdefer release_changes(state,machine.value)
+        if config.home == .Some(machine.clone()) || live.online()?.contains(machine.value) {
+            fail ftll.construct.Rejected { code: "name_taken", message: "A machine with this name already belongs to the fleet." }
+        }
+    }
+    fn unclaim(machine: ftll.protocol.MachineId) { release_changes(state,machine.value) }
+    fn binary(triple: str) -> Vec<u8> fails { ftll.construct.Rejected } {
+        executable(config.data_dir,triple) catch { _ => fail bad("Missing satellite executable.") }
+    }
+    fn software() -> str { "ftll ${ftll.link.VERSION}" }
+    fn pair(machine: ftll.protocol.MachineId, ttl: u32) -> str fails { ftll.construct.Rejected } {
+        live.pair_satellite(machine.value,ttl.to_u64(),.None)?.link
+    }
+    fn attach(remote: Kept, command: std.sys.Command) fails { ftll.construct.Rejected } {
+        live.attach_ssh(remote.machine.value,command,120000)?
+        errdefer { let _ = try live.detach_ssh(remote.machine.value) }
+        edit(state,config.data_dir,remote.machine,.Some(remote.clone()))?
+    }
+    fn remove(machine: ftll.protocol.MachineId) fails { ftll.construct.Rejected } {
+        claim_changes(state,machine.value)?
+        defer release_changes(state,machine.value)
+        edit(state,config.data_dir,machine,.None)?
+        live.detach_ssh(machine.value)?
+    }
+    fn wait_online(machine: ftll.protocol.MachineId, seconds: u64) fails { ftll.construct.Rejected } {
+        let deadline = clock_ms()+seconds*1000
+        while clock_ms() < deadline {
+            if live.online()?.contains(machine.value) { return }
+            std.sys.Clock.sleep(std.time.millis(250))
+        }
+        fail ftll.construct.Rejected { code: "never_online",message: "The satellite did not register within two minutes." }
+    }
+}
+
+pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,work: ftll.construct.Work,live: Option<view ftll.construct.Live>)
+    -> str needs { std.sys.Clock,std.sys.Process,std.sys.Fs,std.sys.Env,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let .Some(link) = live else { fail bad("Connect to the Construct to manage SSH links.") }
+    provide { Routed(state,config,link) } {
+        if work is .Job { name: "connect" } {
+            let next = std.sync.Shared.with_mutex(state) { mut s => (try s.waiting.remove(0)).ok() }
+            if next is .Some(plan) { run(plan)? } else { reconnect(state,config,link)? }
+            return ""
+        }
+        handle(work)?
+    }
+}
+
+// The construct schedules one connect job at a time. Retry one link per
+// tick so an unreachable host cannot starve new installations.
+priv fn reconnect(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,live: ftll.construct.Live)
+    needs { std.sys.Clock,std.sys.Env,std.sys.Fs } fails { ftll.construct.Rejected } {
+    let now = clock_ms()
+    if (std.sync.Shared.with_mutex(state) { mut s => s.idle_until > now }) { return }
+    let entries = read(config.data_dir)?
+    if entries.is_empty() {
+        std.sync.Shared.with_mutex(state) { mut s => s.idle_until = now+60000 }
+        return
+    }
+    let online = live.online()?
+    let chosen: Option<Kept> = .None
+    let earliest: u64 = now+1
+    for item in entries {
+        if config.home == .Some(item.machine.clone()) { continue }
+        let id = item.machine.value
+        let seen = online.contains(id)
+        let due = std.sync.Shared.with_mutex(state) { mut s =>
+            let r = s.retry.get_cloned(id).unwrap_or(Retry { due: 0,delay: 1000 })
+            if seen {
+                if r.online == 0 { r.online = now }
+                if now >= r.online+30000 { r.delay = 1000 }
+                r.due = now+r.delay
+            } else { r.online = 0 }
+            s.retry.insert(id.clone(),r)
+            r.due
+        }
+        if due < earliest { earliest = due; chosen = .Some(item.clone()) }
+    }
+    let .Some(remote) = chosen else { return }
+    let id = remote.machine.value
+    claim_changes(state,id)?
+    defer release_changes(state,id)
+    // A remove can finish between the first disk read and our claim.
+    let current = read(config.data_dir)?
+    if !(current.any { item => item.machine == remote.machine && item.target == remote.target && item.port == remote.port && item.dir == remote.dir }) { return }
+    let result = try live.attach_ssh(id,satellite(remote)?,120000)
+    let finished = clock_ms()
+    std.sync.Shared.with_mutex(state) { mut s =>
+        let r = s.retry.get_cloned(id).unwrap_or(Retry { due: 0,delay: 1000 })
+        r.due = finished+r.delay
+        r.delay = std.num.min(60000,r.delay*2)
+        s.retry.insert(id.clone(),r)
+    }
+    result?
+}

@@ -7,6 +7,7 @@ pub service Links {
     fn now() -> i64
     fn progress(job: ftll.protocol.machine.SshJob)
     fn claim(machine: ftll.protocol.MachineId) fails { ftll.construct.Rejected }
+    fn unclaim(machine: ftll.protocol.MachineId)
     fn binary(triple: str) -> Vec<u8> fails { ftll.construct.Rejected }
     fn software() -> str
     fn pair(machine: ftll.protocol.MachineId, ttl: u32) -> str fails { ftll.construct.Rejected }
@@ -66,6 +67,7 @@ priv fn setup(mut job: ftll.protocol.machine.SshJob, plan: ftll.protocol.machine
     remote.machine.value = seen.name.clone()
     job.machine = .Some(remote.machine.clone())
     Links.claim(remote.machine)?
+    defer Links.unclaim(remote.machine)
     step(mut job,.Copy,"Checking the remote FTLL installation")
     let bytes = Links.binary(seen.triple)?
     if digest(bytes)? == seen.sha256 && !bytes.is_empty() {

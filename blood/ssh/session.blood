@@ -1,0 +1,88 @@
+namespace ftll.ssh
+
+@derive(Copy)
+priv struct Retry {
+    due: u64
+    delay: u64
+    online: u64 = 0
+}
+
+pub struct Session {
+    priv waiting: Vec<ftll.protocol.machine.SshAdd>
+    priv active: Map<str,str>
+    priv reports: Vec<ftll.protocol.machine.SshJob>
+    priv retry: Map<str,Retry>
+    priv changing: Set<str>
+    priv writing: bool = false
+    priv idle_until: u64 = 0
+}
+
+pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> {
+    std.sync.Shared.new_mutex(Session { waiting: [],active: Map.new(),reports: [],retry: Map.new(),changing: Set.new() })
+}
+
+pub fn close(move state: std.sync.Shared<std.sync.Mutex<Session>>) { std.sync.Shared.release_mutex(move state) }
+
+pub fn jobs(state: view std.sync.Shared<std.sync.Mutex<Session>>) -> Vec<ftll.protocol.machine.SshJob> {
+    std.sync.Shared.with_mutex(state) { mut s => s.reports.clone() }
+}
+
+priv fn reserve_job(mut s: Session, target: str, add: ftll.protocol.machine.SshAdd, now: i64) -> i64 {
+    let options = std.json.encode(add)
+    if s.active.get_view(target) is .Some(previous) {
+        if previous == options { return 0 }
+        return -1
+    }
+    s.active.insert(target.clone(),options)
+    s.reports.retain { job => job.target != target }
+    if s.reports.len() >= ftll.protocol.machine.MAX_SSH_JOBS {
+        for i in 0..s.reports.len() {
+            if s.reports[i].done == .Some(true) { let _ = s.reports.remove(i) catch { std.NotFound { .. } => break }; break }
+        }
+    }
+    s.reports.push(ftll.protocol.machine.SshJob { target: target.clone(),install: add.install == .Some(true),
+        no_copy: add.no_copy,steps: [],started: now })
+    1
+}
+
+priv fn report(mut s: Session, job: ftll.protocol.machine.SshJob) {
+    for i in 0..s.reports.len() {
+        if s.reports[i].target == job.target { s.reports[i] = job.clone(); return }
+    }
+}
+
+priv fn executable(dir: str, triple: str) -> Vec<u8>
+    needs { std.sys.Process,std.sys.Fs } fails { std.sys.IoError,ftll.construct.Rejected } {
+    let (os,arch) = match triple {
+        "aarch64-apple-darwin" => ("macos","aarch64")
+        "x86_64-apple-darwin" => ("macos","x86_64")
+        "aarch64-unknown-linux-gnu" => ("linux","aarch64")
+        "x86_64-unknown-linux-gnu" => ("linux","x86_64")
+        _ => fail bad("Unsupported SSH architecture.")
+    }
+    let cpu = match std.os.host_cpu() { .Aarch64 => "aarch64", .X86_64 => "x86_64" }
+    let local = if std.os.macos() { "macos" } else { "linux" }
+    let path = if os == local && arch == cpu { std.sys.Process.self_path()? } else { "$dir/bin/ftll-$os-$arch" }
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File || info.len == 0 || info.len > 536870912 { fail bad("Missing satellite executable.") }
+    let bytes = std.bytes.Bytes.with_capacity(info.len)
+    while bytes.len() < info.len {
+        let n = std.sys.Fs.read_at(fd,bytes.len(),std.num.min(262144,info.len-bytes.len()),mut bytes)?
+        if n == 0 { fail bad("Missing satellite executable.") }
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+test "an SSH target can only have one set of installation options in flight" {
+    let state = session()
+    defer close(move state)
+    let add = ftll.protocol.machine.SshAdd { target: "user@host" }
+    let first = std.sync.Shared.with_mutex(state) { mut s => reserve_job(mut s,add.target,add,1) }
+    let joined = std.sync.Shared.with_mutex(state) { mut s => reserve_job(mut s,add.target,add,2) }
+    add.install = .Some(true)
+    let conflict = std.sync.Shared.with_mutex(state) { mut s => reserve_job(mut s,add.target,add,3) }
+    assert first == 1 && joined == 0 && conflict == -1
+    assert jobs(state).len() == 1
+}

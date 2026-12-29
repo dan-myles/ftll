@@ -6,6 +6,6 @@ pub fn subject() -> ftll.construct.Subject {
         steps: []
         commands: ["machine.ssh_add", "machine.ssh_remove"]
         events: []
-        jobs: []
+        jobs: ["connect"]
     }
 }

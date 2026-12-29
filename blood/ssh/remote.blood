@@ -20,7 +20,7 @@ priv const INSTALL_SCRIPT: str = r#"read -r L || exit 40
 [ -f "$D/machine" ] || echo "$2" > "$D/machine" || exit 41
 "$D/bin/ftll" join "$L" --data-dir "$D" --name "$2" 1>&2 || exit 42
 unset L
-"$D/bin/ftll" service install --role satellite --data-dir "$D" --label "$3" -- --name "$2" || exit 43 1>&2"#
+"$D/bin/ftll" service install --role satellite --data-dir "$D" --label "$3" -- --name "$2" 1>&2 || exit 43"#
 
 @derive(std.Json)
 pub struct Kept {
