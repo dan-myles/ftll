@@ -53,6 +53,8 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
+        .Core(.GitPushPreview { thread }) => thread_git(db,thread,.Preview)?
+        .Core(.GitDiff { thread, diff }) => thread_git(db,thread,.Diff(diff.clone()))?
         .Core(.GitRefs { thread, query, limit }) => thread_git(db,thread,.Refs(query.clone() ?? "",limit))?
         .Core(.GitCommits { thread, limit }) => thread_git(db,thread,.Commits(limit))?
         .Core(.GitWorktrees { project, thread, machine }) => {

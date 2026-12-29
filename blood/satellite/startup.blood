@@ -1,7 +1,7 @@
 namespace ftll.satellite
 
 pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
-    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+    needs { std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
         std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite }
     fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error } {
     let software = ftll.link.software()
@@ -10,7 +10,6 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
     if config.listen == .Stdio { return uplink(config.data_dir,.None,move info)? }
     let target = construct_target(config,ftll.keychain.open(config.data_dir),.None)?
     if target.is_some() {
-        if target is .Some(dest) && dest.route is .Iroh(_,_) { fail ftll.link.LinkError.Protocol("Paired QUIC is unavailable") }
         return uplink(config.data_dir,move target,move info)?
     }
     let .Port(port) = config.listen else { fail ftll.link.LinkError.Protocol("No construct configured") }
@@ -25,7 +24,7 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
 }
 
 pub fn standalone(args: [str]) -> u8
-    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    needs { std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
         std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
     let config = Config.from_args(args) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
     if config.opencode.is_some() {

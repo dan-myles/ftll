@@ -4,6 +4,8 @@ pub enum GitRead {
     Refs(str,u32)
     Commits(u32)
     Worktrees
+    Diff(ftll.protocol.DiffKind)
+    Preview
 }
 
 pub struct GitQuery {
@@ -26,9 +28,11 @@ priv fn thread_git(db: ftll.store.Db, id: ftll.protocol.ThreadId, move read: Git
 }
 
 priv fn git_read(data: str, query: GitQuery) -> ftll.protocol.Reply
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
     let project = resolve_project(query.project)?
     let dir = query.checkout ?? project.clone()
+    let held = writer_lock(data,dir) catch { _ => fail ftll.protocol.RpcError.internal("Could not lock the workspace") }
+    defer std.os.close_quiet(move held)
     let valid: Option<()> = try ftll.worktree.validate_workspace(project,dir)
     if valid.is_none() {
         if query.checkout.is_some() { fail ftll.protocol.RpcError.bad_request("The workspace no longer belongs to this repository") }
@@ -37,6 +41,24 @@ priv fn git_read(data: str, query: GitQuery) -> ftll.protocol.Reply
     }
     let failed = ftll.protocol.RpcError.internal("Could not read Git history")
     match query.read {
+        .Preview => {
+            let preview = ftll.worktree.preview(dir) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot determine which commits would be pushed") }
+            .Core(.GitPushPreview { preview: move preview })
+        }
+        .Diff(kind) => {
+            if kind is .Turn { .. } { fail unsupported_feature("Turn checkpoints are unavailable") }
+            let target = ftll.worktree.Target { dir: dir.clone(), folder: "" }
+            let (diff,raw) = ftll.worktree.compare([move target],kind,.None,true) catch {
+                ftll.worktree.Error.TooLarge => fail ftll.protocol.RpcError.bad_request("The diff exceeds the size limit")
+                _ => fail ftll.protocol.RpcError.bad_request("Could not compare the selected revisions")
+            }
+            if raw is .Some(patch) {
+                let blobs = ftll.blobs.Blobs { dir: "$data/$BLOBS" }
+                let id = blobs.store(std.bytes.of_str(patch)) catch { _ => fail ftll.protocol.RpcError.internal("Could not store the diff") }
+                if diff.blob != .Some(id) { fail ftll.protocol.RpcError.internal("The stored diff has an unexpected digest") }
+            }
+            .Core(.Diff { diff: move diff })
+        }
         .Refs(filter,limit) => {
             let (refs,truncated) = ftll.worktree.refs(dir,filter,limit) catch { _ => fail failed }
             .Core(.GitRefs { refs: move refs, truncated })

@@ -34,7 +34,7 @@ priv fn send_skill(stream: ftll.link.Stream, bytes: [u8]) needs { std.sys.Clock,
 }
 
 test "a loadout crosses a lane window and becomes visible only after digest verification" {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let db = ftll.store.open(":memory:",[satellite_subject()])?

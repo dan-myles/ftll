@@ -7,7 +7,7 @@ priv fn send_probe(move rpc: ConstructRpc) -> bool needs { std.sys.Clock } {
 }
 
 test "outbound requests return to their caller and disconnect never replays them" {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let db = ftll.store.open(":memory:",[satellite_subject()])?

@@ -39,7 +39,7 @@ typed data for transfer landing when needed.
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. service.blood refreshes subscriptions after commits. snapshots.blood assigns each peer to one of four native readers with independent query-only connections and coalesces refresh requests. |
-| src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. relay.blood drives readiness, heartbeat and reconnect for loopback TCP, pinned TLS and stdio. Missing paired QUIC, device lanes and backend health. |
+| src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. relay.blood drives readiness, heartbeat and reconnect for loopback TCP, pinned TLS, stdio and paired QUIC through IrohTarget.run_paths. Missing live QUIC verification, device lanes and backend health. |
 | tests/it/uplink.rs | uplink_tests.blood exercises role refusal, registration and scoped log delivery over a socket pair. Missing live reconnect tests. |
 | tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. server_tests.blood exercises the host over ephemeral loopback TCP and verifies shell delivery. |
 
@@ -58,11 +58,11 @@ The following files still need implementation or registration.
 | src/deferred.rs | Missing deferred backend startup and recovery after installation. |
 | src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
 | src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. Missing watchdog lifecycle integration. |
-| src/mcp.rs, tests/it/mcp.rs | mcp.blood and mcp_tests.blood resolve root and child callers from session metadata and check candidate guards and managed permissions. mcp_host.blood forwards authenticated calls with stable request IDs, adds issue checkout details and bounds reconnect retries. Missing artifact upload, Baku, restricted session mapping and live relink checks. |
+| src/mcp.rs, tests/it/mcp.rs | mcp.blood and mcp_tests.blood resolve root and child callers from session metadata and check candidate guards and managed permissions. mcp_host.blood forwards authenticated calls with stable request IDs, adds issue checkout details and bounds reconnect retries. artifacts.blood uploads project files using the verified caller’s workspace. Missing Baku, restricted session mapping and live relink checks. |
 | src/trace.rs | trace.blood returns local counts and percentiles for fixed operation names. trace_tests.blood checks privacy and timing. Uses query-only mode with a deadline between batches, missing SQLite read-only open and progress interrupt. |
 | src/diagnose.rs, src/doctor.rs | diagnose.blood accepts a configured CLI doctor and checks bounded JSON output. doctor.blood reports server, model, installation and data-directory health. Missing CLI registration, install and restart actions. |
-| files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and artifact publication. |
-| git/mod.rs, git/workspace.rs, git/ops.rs | git_reads.blood handles scoped refs, history and worktree lists via ftll.worktree. Missing mutations, subscriptions, PR and candidate workers, locks and transfer. |
+| files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and live artifact verification. |
+| git/mod.rs, git/workspace.rs, git/ops.rs | git_reads.blood handles scoped refs, history, branch and working tree diffs, commit diffs, push previews and worktree lists via ftll.worktree. Missing turn and grouped diffs, mutations, subscriptions, PR and candidate workers, locks and transfer. |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
 
 A temporary main called standalone with --no-opencode. On ephemeral TCP,

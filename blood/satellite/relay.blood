@@ -30,7 +30,7 @@ priv fn open_route(target: Option<ConstructTarget>) -> ftll.link.Stream
             let pin = ftll.link.Pin.exact(digest.clone())?
             ftll.link.Stream.take_tls(endpoint.connect()?,mut pin)?
         }
-        .Iroh(_,_) => fail ftll.link.LinkError.Protocol("Paired QUIC is unavailable")
+        .Iroh(_,_) => fail ftll.link.LinkError.Protocol("Paired route requires machine authentication")
     }
 }
 
@@ -70,13 +70,46 @@ priv fn write_reply(mut link: ftll.link.Link, stream: ftll.link.Stream, frame: f
 }
 
 priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
     fails { ftll.link.LinkError, std.sys.IoError, std.sys.DnsError, std.os.Errno } {
+    if relay.target is .Some(dest) && dest.route is .Iroh(target,seed) {
+        let key = ftll.link.MachineKey.from_seed(seed.clone())?
+        let hello = dest.hello(relay.info)
+        target.run_paths(key,.None) { conn,paths,addrs,initial =>
+            let stream = conn.stream(false) catch { e => return .Err(move e) }
+            defer stream.close()
+            let peer = stream.dial(hello) catch { e => return .Err(move e) }
+            if peer.role != .Commander { return .Err(.InvalidHandshake) }
+            let link = ftll.link.Link.new(true,hello.max_frame,peer.max_frame) catch { e => return .Err(move e) }
+            if initial.direct.is_none() {
+                let _ = paths.upgrade(stream,mut link,addrs) catch {
+                    std.os.Errno { code } => return .Err(.Io(code))
+                    e => return .Err(move e)
+                }
+            }
+            let .Ok(watch) = try ftll.link.NetworkWatch.start() else { return .Err(.Closed) }
+            relay_frames(relay,mut poll,slot,stream,peer,mut link,.Some(move watch)) catch {
+                std.sys.IoError { .. } => return .Err(.Closed)
+                e => return .Err(move e)
+            }
+            .Ok(())
+        }?
+        return
+    }
     let stream = open_route(relay.target)?
     defer stream.close()
     let hello = if relay.target is .Some(target) { target.hello(relay.info) } else { satellite_hello(relay.info,.None) }
     let peer = stream.dial(hello)?
     let link = ftll.link.Link.new(true,hello.max_frame,peer.max_frame)?
+    relay_frames(relay,mut poll,slot,stream,peer,mut link,.None)?
+}
+
+// Stream readiness includes QUIC retransmit deadlines. The same poller
+// wakes on database replies, so an idle connection needs no periodic spin.
+priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: ftll.link.Stream,
+    peer: ftll.protocol.Welcome, mut link: ftll.link.Link, move network: Option<ftll.link.NetworkWatch>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError, std.sys.IoError } {
     register(mut link,stream,peer,relay.info)?
     update_registered(relay.data,ftll.link.VERSION)?
     let live = Vec.new_linear<InFlight>()
@@ -91,6 +124,11 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
     let next = std.sys.Clock.now()+HEARTBEAT_NS
     loop {
         if relay.results.is_closed() { return }
+        if network is .Some(previous) {
+            let watch = previous.clone()
+            if watch.changed()? { fail ftll.link.LinkError.Closed }
+            network = .Some(move watch)
+        }
         for _ in 0..32 {
             let .Ok(result) = relay.results.try_recv() else { break }
             match result {
@@ -127,7 +165,7 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
 }
 
 priv fn run_relay(move relay: Relay) -> bool
-    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } {
     defer close_relay(move relay)
     let .Ok(poll) = try std.sys.Poll.open() else { return false }
     defer { std.sys.Poll.close(mut poll) ?? () }
@@ -163,7 +201,7 @@ priv fn run_relay(move relay: Relay) -> bool
 // With no target the construct provided stdin and stdout. Closing that link
 // stops the process. A configured route reconnects with fresh subscription ids.
 pub fn uplink(data: str, move target: Option<ConstructTarget>, move info: ftll.protocol.machine.Registration) -> Listener
-    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
     fails { std.sys.IoError } {
     let ready = std.sync.Channel.new<std.sys.Waker>(1)
     defer std.sync.Channel.close_drain(move ready,{ move w => std.sys.Waker.release(move w) })
