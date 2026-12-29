@@ -96,6 +96,40 @@ priv struct ThreadHead {
     index: u64
     end: ftll.protocol.Seq
     floor: u64
+    latest: Option<u64> = .None
+}
+
+// Resolve only the watched ids. A single active log commonly serves dozens
+// of them. Its high-water mark advances even for an unrelated thread.
+priv fn watch_heads(db: ftll.store.Db, dir: str, subs: Vec<Subscription>, mut mirrors: MirrorBatch)
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if subs.len() < 3 { return }
+    let ids: Vec<str> = []
+    for sub in subs {
+        if sub.request is .SubscribeThread { thread, .. } && !mirrors.heads.contains(thread.value) { ids.push(thread.value.clone()) }
+    }
+    if ids.len() < 2 { return }
+    let pins: Map<str,str> = Map.new()
+    let args: Vec<ftll.store.Value> = [.Text(std.json.encode(ids))]
+    for row in db.query("SELECT thread,holder FROM transfer_moves WHERE thread IN (SELECT value FROM json_each(?1)) AND holder IS NOT NULL",args)? {
+        pins.insert(row[0].text()?,row[1].text()?)
+    }
+    active_logs(db,mut mirrors)?
+    for target in mirrors.active {
+        if !(for id in ids { if pins.get_view(id) is .Some(log) && log != target.log { continue }; break true } else { false }) { continue }
+        let index = open_log(dir,target,mut mirrors.opened)?
+        let mirror = mirrors.opened.view_linear()[index].db
+        let end = ftll.protocol.Seq { value: mirror.last_seq()?.to_u64() }
+        let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1",[.Text(target.log.clone())])?.to_u64()
+        let sql = "SELECT id,coalesce((SELECT max(seq) FROM events WHERE thread=t.id),0)
+            FROM threads t WHERE id IN (SELECT value FROM json_each(?1))"
+        for row in mirror.query(sql,args)? {
+            let id = row[0].text()?
+            if pins.get_view(id) is .Some(log) && log != target.log { continue }
+            if mirrors.heads.contains(id) { fail Rejected { code: "conflict", message: "More than one machine holds thread $id" } }
+            mirrors.heads.insert(move id,ThreadHead { index, end, floor, latest: .Some(row[1].integer()?.to_u64()) })
+        }
+    }
 }
 
 priv fn thread_head(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> ThreadHead needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
@@ -114,7 +148,9 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
         .SubscribeShell { .. } => {
             let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }
             if sub.cursor is .Some(cursor) && cursor.value <= end.value {
-                replay(db, db, listener.dir, .None, sub.id, cursor, .None, mut notices, mut mirrors.recent)?
+                if cursor.value < end.value {
+                    replay(db, db, listener.dir, .None, sub.id, cursor, .None, mut notices, mut mirrors.recent)?
+                }
             } else {
                 notices.push(notification(sub.id, .Plain(.Shell { value: shell_snapshot(db, listener.dir)? })))
             }
@@ -181,7 +217,7 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
             }
         }
         .SubscribeThread { thread, log, .. } => {
-            let ThreadHead { index, end, floor } = thread_head(db,listener.dir,thread.value,mut mirrors)?
+            let ThreadHead { index, end, floor, latest } = thread_head(db,listener.dir,thread.value,mut mirrors)?
             let target = mirrors.opened.view_linear()[index].holder
             let mirror = mirrors.opened.view_linear()[index].db
             let matching = match sub.last {
@@ -189,7 +225,7 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
                 .None => match log { .None => true, .Some(previous) => previous.value == target.log }
             }
             if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor {
-                if cursor.value < end.value {
+                if cursor.value < (latest ?? end.value) {
                     replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices, mut mirrors.recent)?
                 }
             } else {

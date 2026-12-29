@@ -5,7 +5,7 @@ priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjec
     fn checkout(project: ftll.protocol.ProjectId, to: ftll.protocol.MachineId) fails { ftll.construct.Rejected } {
         let pair: Vec<str> = [project.value.clone(),to.value.clone()]
         let job = ftll.construct.Work.Job { name: "checkout:${std.json.encode(pair)}" }
-        let _ = ftll.construct.Handlers.handle("repos",job,.Some(live))?
+        let _ = ftll.construct.Handlers.handle("repos",job,.Some(live), .None)?
     }
     fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { live.collect(machine,request,action,15000,limit)? }
     fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { attach_terminal(live,machine,request,action,input,wait_ms)? }
@@ -74,7 +74,7 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
     }
     let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(command.clone()))
     if command is .Visual(.Render { .. }) && original is .Uplink { .. } {
-        return ftll.construct.Handlers.handle("visual",original,.None)?
+        return ftll.construct.Handlers.handle("visual",original,.None, .None)?
     }
     let value = std.json.Value.parse(std.json.encode(envelope.request)) catch { _ => fail .Invalid }
     let tag = field(value,"command")
@@ -112,7 +112,7 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
         device = match caller { .Device { id,.. } => .Some(id.clone()), .Owner => .Some(machine.clone()) }
     }
     let .Some(subject) = owner else { fail invalid("No handler for $tag.") }
-    ftll.construct.Handlers.handle(subject,.Command { request: request.clone(),device,json: value.encode() },.Some(live))?
+    ftll.construct.Handlers.handle(subject,.Command { request: request.clone(),device,json: value.encode() },.Some(live), .None)?
 }
 
 pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live, state: view std.sync.Shared<std.sync.Mutex<Runtime>>) -> str

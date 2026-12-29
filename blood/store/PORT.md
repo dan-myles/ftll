@@ -16,7 +16,9 @@ Use `db.begin()?`, `errdefer db.rollback()`, then `db.commit()?` in one scope.
 
 vendor/sqlite3.c is the unchanged public-domain SQLite amalgamation from
 libsqlite3-sys 0.35.0 in Cargo.lock. Blood 0.0.26 bsqlite rejects the FTS5
-prefix indexes used by log steps 3 and 5.
+prefix indexes used by log steps 3 and 5. SQLite remains serialized. We
+disable its optional global allocation statistics to avoid taking the same
+mutex in every worker on every SQLite allocation.
 
 | ftll-store | Blood |
 | --- | --- |

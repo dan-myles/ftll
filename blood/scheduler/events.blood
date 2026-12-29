@@ -51,7 +51,7 @@ priv fn quote(text: str) -> str {
     std.json.encode(cut)
 }
 
-priv fn feed(db: ftll.store.Db, dir: str, log: str, seq: u64, json: str, now: i64) needs { std.sys.Random, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+pub fn feed(db: ftll.store.Db, dir: str, log: str, seq: u64, json: str, now: i64) needs { std.sys.Random, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let event = std.json.decode<ftll.protocol.CoreEvent>(json) catch { _ => fail invalid("Invalid automation event") }
     let kind = "pr_changed"
     let detail = ""

@@ -6,8 +6,12 @@ with the services your package needs. The CLI composition layer registers each
 descriptor once with `subjects.register(your_package.subject())?` on a
 `ftll.construct.Subjects.new()`. Its layer for `ftll.construct.Handlers` switches
 on the subject name and calls that package's handle function. Its signature is
-`fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected }`. Reject unknown
-names. This keeps construct independent of the feature packages.
+`fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>, registry: Option<view ftll.store.Db>) -> str fails { ftll.construct.Rejected }`. Reject unknown
+names. The optional registry belongs to the calling worker. It is read-only
+for context requests and writable within an event delivery. Never retain it.
+A subject can set `events_when` to an SQL query returning zero only when
+it can safely advance its cursor without processing any events in the batch.
+This keeps construct independent of the feature packages.
 
 - Use the Rust migration subject name and ordered SQL steps verbatim. For a
   subject without tables, use its package name and an empty steps vector.

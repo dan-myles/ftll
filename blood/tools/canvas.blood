@@ -1,7 +1,9 @@
 namespace ftll.tools
 
 pub fn canvas_subject() -> ftll.construct.Subject {
-    ftll.construct.Subject { name: "canvas", steps: ["CREATE TABLE canvas (
+    ftll.construct.Subject { name: "canvas",
+        events_when: "SELECT EXISTS(SELECT 1 FROM captains WHERE id='chief' AND archived=0 AND thread IS NOT NULL)",
+        steps: ["CREATE TABLE canvas (
             conversation TEXT PRIMARY KEY,
             revision INTEGER NOT NULL,
             document TEXT NOT NULL,

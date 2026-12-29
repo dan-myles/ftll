@@ -109,7 +109,7 @@ priv fn transfer_work(dir: str, live: Live, work: Work, owner: LiveOwner) -> str
             for project in missing_checkouts(db,dir,request,command)? {
                 let ids: Vec<str> = [project.value.clone(),to.value.clone()]
                 let name = "checkout:${std.json.encode(ids)}"
-                let _ = Handlers.handle("repos",.Job { name },.Some(live))?
+                let _ = Handlers.handle("repos",.Job { name },.Some(live), .None)?
             }
         }
         let transfer = begin_transfer(db,dir,request,command,live.online()?,now_ms())?

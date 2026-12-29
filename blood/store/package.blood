@@ -6,7 +6,7 @@ Package {
         symbols: ["sqlite3_*", "memcpy", "ftll_search_expired", "clock_gettime"]
         common: Link {
             c_sources: ["vendor/sqlite3.c"]
-            c_flags: ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_THREADSAFE=1"]
+            c_flags: ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE", "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_THREADSAFE=1", "-DSQLITE_DEFAULT_MEMSTATUS=0"]
         }
     }
 }

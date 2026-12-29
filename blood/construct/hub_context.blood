@@ -4,10 +4,12 @@ priv const ISSUE_LINE: str = "Issues: when something outside your task gets in y
 priv const CHARTER: str = "Delegation charter: 1. Put each piece of work on the Board first (project_board create_task), small enough for one worker. 2. Launch one worker per task with ftll_thread launch, worktree: true, its brief naming the task (#seq); it claims the task and completes it with its branch and head. 3. Review with a worker launched with purpose: review, then land or reopen the task. Never edit files yourself.\n"
 
 priv fn fleet_line(db: ftll.store.Db, machine: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let peers = machines(db)?
+    if !(for other in peers { if other.id.value != machine && other.status == .Online { break true } } else { false }) { return ISSUE_LINE }
     let values = settings(db)?
     let builds: Vec<str> = []
     let devices: Vec<str> = []
-    for other in machines(db)? {
+    for other in peers {
         if other.id.value == machine || other.status != .Online { continue }
         let roles = ftll.protocol.fleet.roles(values, other.id)
         if roles.build { builds.push(other.name.clone()) }
@@ -114,10 +116,12 @@ priv fn with_workers(head: str, config: ftll.protocol.hub.project.Settings, work
 
 pub fn hub_context(db: ftll.store.Db, dir: str, machine: str, thread: str, now: i64) -> ftll.protocol.hub.project.Context needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let context = ftll.protocol.hub.project.Context { role: .Member, text: fleet_line(db, machine)? }
-    let .Some(target) = holder(db, dir, thread)? else { return context }
-    if target.machine != machine { return context }
-    let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
-    defer ftll.store.close(move mirror)
+    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+    defer close_mirrors(move mirrors)
+    let .Some(index) = locate_thread(db,dir,thread,mut mirrors)? else { return context }
+    let opened = mirrors.opened.view_linear()[index]
+    if opened.holder.machine != machine { return context }
+    let mirror = opened.db
     let .Some(project) = mirror.optional("SELECT project FROM threads WHERE id=?1", [.Text(thread.clone())])? else { return context }
     let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(thread.clone())]
     let dream = db.integer("SELECT count(*) FROM dream_runs WHERE project=?1 AND thread=?2", args)? != 0

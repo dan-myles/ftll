@@ -21,6 +21,7 @@ priv struct EventBatch {
     after: i64
     through: i64
     tags: Vec<str>
+    condition: str = ""
 }
 
 // Run at most one batch for a subject and source. No event bodies are read
@@ -37,7 +38,7 @@ priv fn schedule_events(db: ftll.store.Db, subjects: Subjects, jobs: std.sync.Ch
             let key = ("events:${subject.name}",source.clone())
             if running.contains(key) { continue }
             stamp += 1
-            let batch = EventBatch { source: source.clone(), after: row[1].integer()?, through: row[2].integer()?, tags: subject.events.clone() }
+            let batch = EventBatch { source: source.clone(), after: row[1].integer()?, through: row[2].integer()?, tags: subject.events.clone(), condition: subject.events_when.clone() }
             let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Event { log: source, seq: 0, json: "" }, batch: .Some(move batch), notice: true }
             if submit(jobs,mut charges,"events",move task) { running.insert(move key,stamp) }
         }
@@ -61,7 +62,7 @@ priv fn event_batch(db: ftll.store.Db, source: ftll.store.Db, subject: str, batc
         }
         if !skip {
             let work = Work.Event { log: log.clone(), seq: seq.to_u64(), json: row[2].text()? }
-            let _ = Handlers.handle(subject,work,live)?
+            let _ = Handlers.handle(subject,work,live,.Some(db))?
         }
         sent = seq
         advance_events(db,subject,batch.source,sent)?
@@ -79,7 +80,9 @@ priv fn deliver_events(dir: str, subject: str, batch: EventBatch, live: Live) ->
     try {
         let db = ftll.store.connect("$dir/commander.sqlite",false)?
         defer ftll.store.close(move db)
-        if batch.source.is_empty() {
+        if !batch.condition.is_empty() && db.integer(batch.condition,[])? == 0 {
+            advance_events(db,subject,batch.source,batch.through)?
+        } else if batch.source.is_empty() {
             event_batch(db,db,subject,batch,.Some(live))?
         } else {
             let mirror = ftll.store.connect(mirror_path(dir,batch.source)?,false)?

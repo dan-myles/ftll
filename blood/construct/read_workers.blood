@@ -80,7 +80,7 @@ priv fn worker_read(db: ftll.store.Db, dir: str, work: Work, now: i64) -> str ne
     std.json.encode(memory_request(db, command, now)?)
 }
 
-priv fn read_loop(searches: view std.sync.Mutex<Searches>, dir: str, backup: bool, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { std.tasks.Tasks, std.os.Libc, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } {
+priv fn read_loop(searches: view std.sync.Mutex<Searches>, dir: str, backup: bool, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers, std.tasks.Tasks, std.os.Libc, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } {
     // The backup connection keeps the last 32 replies in its TEMP schema.
     // Each reader has its own WAL connection and never borrows the registry.
     let .Ok(connected) = try ftll.store.connect("$dir/commander.sqlite", false) else {
@@ -107,6 +107,9 @@ priv fn read_loop(searches: view std.sync.Mutex<Searches>, dir: str, backup: boo
         defer erase_task(move task)
         let frame = try {
             let text = if task.search is .Some(window) { window_search(connected,dir,searches,task.slot,task.stamp,window)? }
+                else if task.subject == "chief" && task.work is .Uplink { tag: "hub.context", .. } {
+                    Handlers.handle(task.subject,task.work,.None,.Some(connected))?
+                }
                 else { worker_read(connected, dir, task.work, now_ms())? }
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch {

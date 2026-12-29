@@ -48,6 +48,8 @@ pub fn subject() -> ftll.construct.Subject {
     "#
         ]
         commands: ["automation.create", "automation.update", "automation.pause", "automation.resume", "automation.delete", "automation.run", "automation.rotate_secret", "automation.preview"]
+        // initialize_feed records the current mirror heads on first activation.
+        events_when: "SELECT EXISTS(SELECT 1 FROM automations WHERE kind IN ('thread_finished','pr_changed') OR cancel_on IS NOT NULL)"
         events: ["run.finished", "thread.pr_linked", "thread.pr_updated"]
         jobs: ["automations"]
     }

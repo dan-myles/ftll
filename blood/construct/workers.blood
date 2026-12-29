@@ -52,7 +52,7 @@ priv fn handler(dir: str, owner: LiveOwner, jobs: std.sync.Channel<Task>, result
             let text = if task.worker == .Transfer { transfer_work(dir,live,task.work,owner)? }
                 else if task.worker == .Placement { prepare_placement(dir,live,task.work,task.loads)? }
                 else if task.batch is .Some(batch) { deliver_events(dir,task.subject,batch,live)? }
-                else { Handlers.handle(task.subject, task.work, .Some(live))? }
+                else { Handlers.handle(task.subject, task.work, .Some(live), .None)? }
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }

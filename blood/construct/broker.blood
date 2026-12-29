@@ -167,6 +167,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
     collect(mut state.calls, session.slot, mut frames)
     let now = std.sys.Clock.now()
     if session.revision != state.revision || now >= session.refresh {
+        watch_heads(db,listener.dir,session.subscriptions,mut mirrors)?
         for i in 0..std.num.min(before, session.subscriptions.len()) {
             if session.caller is .Owner && session.subscriptions[i].request is .SubscribeFleet {
                 if state.fleet.is_none() { state.fleet = .Some(fleet_snapshot(db, listener, session.caller)?) }

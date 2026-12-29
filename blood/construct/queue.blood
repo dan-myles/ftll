@@ -190,26 +190,35 @@ priv fn close_mirrors(move mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
     }
 }
 
-priv fn locate_thread(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> Option<u64>
-    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
-    let pin = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(thread.clone())])?
-    let found: Option<u64> = .None
+priv fn active_logs(db: ftll.store.Db, mut mirrors: MirrorBatch) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     if mirrors.active.is_empty() {
         for row in db.query("SELECT mirrors.log,mirrors.machine FROM mirrors JOIN machines ON machines.id=mirrors.machine AND mirrors.log=json_extract(machines.json,'$.log')", [])? {
             mirrors.active.push(Holder { machine: row[1].text()?, log: row[0].text()? })
         }
     }
+}
+
+priv fn open_log(dir: str, target: Holder, mut opened: Vec<OpenMirror>) -> u64 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let index = for i in 0..opened.len_linear() {
+        let entry = opened.view_linear()[i]
+        if entry.holder.log == target.log && entry.holder.machine == target.machine { break i }
+    } else { opened.len_linear() }
+    if index == opened.len_linear() {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+        opened.push_linear(OpenMirror { holder: target.clone(), db: move mirror })
+    }
+    index
+}
+
+priv fn locate_thread(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> Option<u64>
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let pin = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(thread.clone())])?
+    let found: Option<u64> = .None
+    active_logs(db,mut mirrors)?
     for target in mirrors.active {
         if pin is .Some(current) && current != target.log { continue }
-        let index = for i in 0..mirrors.opened.len_linear() {
-            let entry = mirrors.opened.view_linear()[i]
-            if entry.holder.log == target.log && entry.holder.machine == target.machine { break i }
-        } else { mirrors.opened.len_linear() }
-        if index == mirrors.opened.len_linear() {
-            let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
-            mirrors.opened.push_linear(OpenMirror { holder: target.clone(), db: move mirror })
-        }
-        if mirrors.opened.view_linear()[index].db.thread(thread)?.is_none() { continue }
+        let index = open_log(dir,target,mut mirrors.opened)?
+        if mirrors.opened.view_linear()[index].db.optional("SELECT id FROM threads WHERE id=?1",[.Text(thread.clone())])?.is_none() { continue }
         if found.is_some() { fail Rejected { code: "conflict", message: "More than one machine holds thread $thread" } }
         found = .Some(index)
     }

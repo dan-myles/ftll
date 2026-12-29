@@ -75,7 +75,7 @@ priv fn prepare_placement(dir: str,live: Live,work: Work,loads: Map<str,ftll.pro
         if first_checkout(project,wanted,hosts,settings(db)?,online) is .Some(target) {
             let ids: Vec<str> = [id.value.clone(),target.value.clone()]
             let name = "checkout:${std.json.encode(ids)}"
-            let _ = Handlers.handle("repos",.Job { name },.Some(live))?
+            let _ = Handlers.handle("repos",.Job { name },.Some(live), .None)?
         }
         json.clone()
     } catch {

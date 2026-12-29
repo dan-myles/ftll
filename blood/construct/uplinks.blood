@@ -18,6 +18,7 @@ priv fn incoming(subjects: Subjects, session: Session, feed: Feed, id: u64, stam
     }
     let .Some(name) = uplink_owner(subjects, tag) else { return .None }
     let task = uplink_task(session, feed, move name, tag, raw.encode(), id, stamp, false)
+    if tag == "hub.context" && task.subject == "chief" { task.worker = .Read }
     if tag == "config.blob" {
         let .Some(blob) = ftll.protocol.BlobId.parse(field(raw, "blob")?) else { fail bad_request() }
         task.blob = .Some(move blob)
