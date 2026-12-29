@@ -15,7 +15,7 @@ still missing or has only been checked with scripted data.
 | chief/brief, scenes | construct_scenes, construct_brief, construct_decision, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
 | captains/mod, directory, view, form, create, repositories | swarms, swarm_create, captain_settings | Choose additional repos after creation in settings. Verify promotion, scheduling and multi-machine placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
-| captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages and submitting inline answers against a live batch. |
+| captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages and submitting answers from inside the batch. Answering through the Inbox worked. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
 | details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Change history and linked task navigation remain. |
 | visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. Expanded HTML scales the cached render. The desktop writer checks the PNG and uses an atomic replacement. |
@@ -87,3 +87,18 @@ project Board requested all labels. Details can open child forks listed
 in the sidebar and show the connected backend version. A disposable check
 confirmed that Set up project swarm preserved an existing draft and put an
 editable request in an empty composer without sending a command.
+
+A connected desktop run used a disposable project and local OpenCode fixture.
+The captain and a worker each created and claimed a task through MCP. The
+Issues tab and the overview beside chat showed both assignments and excluded
+an unrelated task. A pointer click opened the worker from its issue. Reopening
+the captain restored its conversation. The overview showed the goal, captain
+machine and model, crew placement, a queued batch notice and a handled wake.
+The Drive saved `CREW.md` revision 1.
+
+A project batch asked for a color. Answering in the Inbox let both workers
+finish. Clicking the batch on the project overview opened the collected
+report, and clicking the second item opened that worker’s thread. Queries
+by batch ID found one `swarm.settled` event per batch. Only the named batch
+had a `batch_settled` notice in the captain inbox, and only the project batch
+had one in the project inbox.
