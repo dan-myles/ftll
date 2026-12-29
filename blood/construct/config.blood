@@ -1,0 +1,139 @@
+namespace ftll.construct
+
+pub const DEFAULT_PORT: u16 = 7420
+pub const FOLDER: str = "commander"
+pub const LOCK: str = "commander.lock"
+
+pub struct Config {
+    pub data_dir: str
+    pub name: str
+    pub listen: Option<str> = .None
+    pub port: u16 = DEFAULT_PORT
+    pub transport: str = "iroh"
+    pub relay: str = "auto"
+    pub relay_port: Option<u16> = .None
+    pub override_moved: bool = false
+}
+
+pub fn default_data_dir() -> str needs { std.sys.Env } fails { Rejected } {
+    if std.sys.Env.var("FTLL_DATA_DIR") is .Some(root) { return "$root/$FOLDER" }
+    for key in ["HOME", "USERPROFILE"] {
+        if std.sys.Env.var(key) is .Some(home) { return "$home/.ftll/$FOLDER" }
+    }
+    fail Rejected { code: "bad_request", message: "set HOME or FTLL_DATA_DIR" }
+}
+
+priv fn local_name() -> str needs { std.sys.Env } {
+    let named = (std.sys.Env.var("FTLL_MACHINE") ?? "").trim()
+    if !named.is_empty() { return named }
+    let system = (try std.sys.Env.hostname()).ok() ?? "localhost"
+    for name in [system, std.sys.Env.var("HOSTNAME") ?? ""] {
+        let label = name.trim().split(".")[0].trim()
+        if !label.is_empty() && std.text.ascii_lower_str(label) != "localhost" { return label }
+    }
+    "this-machine"
+}
+
+pub fn Config.from_args(args: [str]) -> Config needs { std.sys.Env } fails { Rejected } {
+    let config = Config { data_dir: default_data_dir()?, name: local_name() }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--override" { config.override_moved = true; continue }
+        if i == args.len() { fail Rejected { code: "bad_request", message: "$flag needs a value" } }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--name" => config.name = value.clone()
+            "--data-dir" => config.data_dir = value.clone()
+            "--listen" => {
+                config.listen = .Some(match value {
+                    "loopback" | "localhost" => "loopback"
+                    "tailscale" | "lan" => "lan"
+                    _ => {
+                        let addr = std.sys.SocketAddr.parse_ip(value, 0) catch { _ => fail bad_request() }
+                        let ip = addr.ip().text()
+                        if ip.starts_with("127.") || ip == "::1" { "loopback" } else { ip }
+                    }
+                })
+            }
+            "--port" | "--relay-port" => {
+                let port = std.num.parse_u16(value) catch { _ => fail bad_request() }
+                if flag == "--port" { config.port = port } else { config.relay_port = .Some(port) }
+            }
+            "--transport" => config.transport = match value {
+                "tcp" | "tls" => "tcp"
+                "iroh" => "iroh"
+                _ => fail bad_request()
+            }
+            "--relay" => {
+                if value != "auto" && value != "commander" && value != "off" && value != "n0" && !value.starts_with("https://") && !value.starts_with("http://") { fail bad_request() }
+                config.relay = value.clone()
+            }
+            _ => fail Rejected { code: "bad_request", message: "unknown argument $flag" }
+        }
+    }
+    config
+}
+
+@derive(std.Json, Copy)
+priv struct Kept { reach: ftll.protocol.machine.Reach }
+
+pub fn kept(dir: str) -> Option<ftll.protocol.machine.Reach> needs { std.sys.Fs } {
+    let text_opt: Option<str> = try std.sys.Fs.read_text("$dir/reach.json")
+    let .Some(text) = text_opt else { return .None }
+    let .Ok(saved) = try std.json.decode<Kept>(text) else { return .None }
+    .Some(saved.reach)
+}
+
+pub fn check_start(dir: str, override_moved: bool) needs { std.sys.Fs } fails { std.sys.IoError, Rejected } {
+    let marker = "$dir/moved.json"
+    if !std.sys.Fs.exists(marker)? { return }
+    if !override_moved {
+        fail Rejected { code: "conflict", message: "This construct was moved. Run the imported one on the new machine, or start this one with --override if the move was undone" }
+    }
+    std.sys.Fs.remove(marker)?
+    sync_dir(dir)?
+}
+
+pub fn lock(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Rejected } {
+    if !std.sys.Fs.exists(dir)? {
+        let parent = std.path.parent(dir) catch { std.NotFound {} => "." }
+        std.sys.Fs.make_dir_all(parent)?
+        std.sys.Fs.create_dir_mode(dir, 448)?
+    }
+    let fd = std.sys.Fs.open("$dir/$LOCK", .ReadWriteCreateNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    finish_pending(dir)?
+    move fd
+}
+
+pub fn run(config: Config, move subjects: Subjects) needs { Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
+    if config.transport != "tcp" { fail unsupported() }
+    let dir = config.data_dir
+    let guard = lock(dir)?
+    defer std.sys.Fs.close_quiet(move guard)
+    let listen = config.listen.clone() ?? if kept(dir) == .Some(.Lan) { "lan" } else { "loopback" }
+    let addr = match listen {
+        "loopback" => std.sys.SocketAddr.localhost(config.port)
+        "lan" | "0.0.0.0" => std.sys.SocketAddr.unspecified(config.port)
+        _ => fail unsupported()
+    }
+    check_start(dir, config.override_moved)?
+    let db = open("$dir/commander.sqlite", subjects)?
+    defer ftll.store.close(move db)
+    recover(db, dir, now_ms())?
+    let socket = std.sys.Net.listen(addr, .{})?
+    defer std.sys.Net.close_quiet(move socket)
+    let host = "127.0.0.1"
+    if listen != "loopback" {
+        for ip in std.sys.Net.local_addrs()? {
+            if ip.octets()[0] != 127 && ip.bits() != 0 { host = ip.text(); break }
+        }
+    }
+    let server = Listener.open(dir, ftll.link.Endpoint { host, port: std.sys.Net.local_port(socket)? }, config.name)?
+    server.subjects = move subjects
+    loop { server.accept(db, socket)? }
+}

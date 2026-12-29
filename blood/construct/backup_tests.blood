@@ -35,3 +35,17 @@ test "the restore journal cannot name a path outside backups" {
         assert std.sys.Fs.exists(journal)?
     }
 }
+
+test "a damaged move marker still prevents startup until an explicit override" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let marker = tmp.join("moved.json")?
+        std.sys.Fs.write(marker, std.bytes.of_str("{"))?
+        let denied = try { check_start(tmp.path(), false)?; false } catch { Rejected { code: "conflict", .. } => true, _ => ? }
+        assert denied
+        assert std.sys.Fs.exists(marker)?
+        check_start(tmp.path(), true)?
+        assert !std.sys.Fs.exists(marker)?
+    }
+}
