@@ -182,3 +182,27 @@ Launch.pairing() returns the original Joined.account() for a remote
 session. Stop the session before calling forget_pairing(root, expected)
 on the role worker. It checks the Mac and peer roles and saved account,
 preserves the role choice and reports credential or record deletion errors.
+
+## Unsent messages
+
+The desktop should debounce ordinary composer changes, flush dirty windows
+before closing and drain the worker on quit. Never submit a private answer
+or Sensitive operation. Use the authenticated LinkInfo.log as scope and
+key new conversations by project. A Prompt holds text, quote, attachment
+paths and optional conversation text. Files stay where the user chose them.
+
+One prompt_worker per app consumes PromptJob values and writes under
+FTLL_DATA_DIR/client/prompts. Load returns newest first. Pass the loaded
+version to Save, then use each Saved version on the next edit. The empty
+version starts a new draft. A competing edit keeps both copies. An empty
+Prompt clears only the matching version after send or explicit clear.
+Delete retires all copies on thread deletion. A worker lock covers the
+read and durable replacement across app instances. Each private file has
+a 64 MiB limit. Drafts expire after 90 days, abandoned staging files after
+one day. Startup and Prune remove old files. Report Failed to the user.
+
+With a temporary home, killing a separate writer process with SIGKILL
+after Saved and reopening in a new process restored a new-thread draft,
+its quote, file path and conversation. The only JSON file had mode 0600.
+The client test also checks isolation by Construct, competing window
+edits, stale clears, deletion and expiry.
