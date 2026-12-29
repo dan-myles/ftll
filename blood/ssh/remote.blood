@@ -4,11 +4,23 @@ priv const DIR: str = r#"D="${1:-$HOME/.ftll}"; case "$D" in "~/"*) D="$HOME/${D
 
 priv const PROBE_SCRIPT: str = r#"echo "os=$(uname -s)"; echo "arch=$(uname -m)"; echo "host=$(hostname 2>/dev/null || uname -n)"; if [ -f "$D/machine" ]; then echo "machine=$(head -n 1 "$D/machine")"; fi; B="$D/bin/ftll"; if [ -f "$B" ]; then S=$(sha256sum "$B" 2>/dev/null || shasum -a 256 "$B" 2>/dev/null); echo "sha256=${S%% *}"; echo "version=$("$B" --version 2>/dev/null)"; fi; echo "probed=1""#
 
-priv const PUSH_SCRIPT: str = r#"[ -d "$D" ] || mkdir -p -m 700 "$D" || exit 3; mkdir -p "$D/bin" || exit 3; T=$(mktemp "$D/bin/.ftll.XXXXXXXX") || exit 3; if cat > "$T" && chmod 755 "$T" && S=$(sha256sum "$T" 2>/dev/null || shasum -a 256 "$T" 2>/dev/null) && [ "${S%% *}" = "$2" ]; then mv -f "$T" "$D/bin/ftll"; else rm -f "$T"; echo "the copy of ftll did not arrive whole" >&2; exit 3; fi"#
+priv const PUSH_SCRIPT: str = r#"[ -d "$D" ] || mkdir -p -m 700 "$D" || exit 31
+mkdir -p "$D/bin" || exit 31
+T=$(mktemp "$D/bin/.ftll.XXXXXXXX") || exit 31
+trap 'rm -f "$T"' EXIT
+cat > "$T" || exit 32
+chmod 755 "$T" || exit 33
+S=$(sha256sum "$T" 2>/dev/null || shasum -a 256 "$T" 2>/dev/null) || exit 34
+[ "${S%% *}" = "$2" ] || exit 35
+[ ! -d "$D/bin/ftll" ] && mv -f "$T" "$D/bin/ftll" || exit 36"#
 
 priv const SATELLITE_SCRIPT: str = r#"[ -f "$D/machine" ] || echo "$2" > "$D/machine"; exec "$D/bin/ftll" satellite --stdio --data-dir "$D" --name "$2""#
 
-priv const INSTALL_SCRIPT: str = r#"read -r L; [ -f "$D/machine" ] || echo "$2" > "$D/machine"; "$D/bin/ftll" join "$L" --data-dir "$D" --name "$2" 1>&2 && "$D/bin/ftll" service install --role satellite --data-dir "$D" --label "$3" -- --name "$2" 1>&2"#
+priv const INSTALL_SCRIPT: str = r#"read -r L || exit 40
+[ -f "$D/machine" ] || echo "$2" > "$D/machine" || exit 41
+"$D/bin/ftll" join "$L" --data-dir "$D" --name "$2" 1>&2 || exit 42
+unset L
+"$D/bin/ftll" service install --role satellite --data-dir "$D" --label "$3" -- --name "$2" || exit 43 1>&2"#
 
 @derive(std.Json)
 pub struct Kept {
@@ -97,11 +109,15 @@ priv fn parse(out: str, chosen: Option<str>) -> Probe fails { ftll.construct.Rej
 pub fn probe(remote: Kept, name: Option<str>) -> Probe needs { std.sys.Env, std.sys.Process } fails { ftll.construct.Rejected } {
     let cmd = command(remote,PROBE_SCRIPT,[],45)?
     let out = std.sys.run_bytes(cmd,65536) catch { _ => fail bad("Cannot run SSH.") }
-    if out.timed_out || out.truncated { fail bad("SSH exceeded the probe limit.") }
+    if out.timed_out { fail bad("SSH timed out while checking the remote machine.") }
+    if out.truncated { fail bad("SSH probe output exceeded 64 KiB.") }
     if out.status != (.Code { code: 0 }) {
         let said = std.text.ascii_lower_str(std.text.from_utf8_lossy(out.stderr))
         if said.contains("host key verification failed") || said.contains("remote host identification has changed") { fail bad("SSH host key verification failed.") }
         if said.contains("permission denied") { fail bad("SSH login refused.") }
+        if said.contains("could not resolve hostname") { fail bad("SSH could not resolve the host name.") }
+        if said.contains("connection refused") { fail bad("The SSH port refused the connection.") }
+        if said.contains("connection timed out") { fail bad("SSH timed out while checking the remote machine.") }
         fail bad("SSH could not reach the machine.")
     }
     let text = std.text.from_utf8(out.stdout) catch { _ => fail bad("Invalid SSH output.") }
@@ -116,7 +132,23 @@ priv fn send(cmd: std.sys.Command, bytes: [u8]) needs { std.sys.Process } fails 
     let child = std.sys.spawn_stdin(silent) catch { _ => fail bad("Cannot run SSH.") }
     child.write_all(bytes) catch { _ => { child.abort(); fail bad("SSH transfer interrupted.") } }
     let status = child.close_exit() catch { _ => fail bad("SSH transfer failed.") }
-    if status != (.Code { code: 0 }) { fail bad("Remote installation failed.") }
+    // Neither command output nor the pairing link belongs in a job failure.
+    let message = match status {
+        .Code { code: 0 } => return
+        .Code { code: 31 } => "Cannot create a temporary file in the remote FTLL folder."
+        .Code { code: 32 } => "Cannot write the FTLL binary. Check free disk space."
+        .Code { code: 33 } => "Cannot make the remote FTLL binary executable."
+        .Code { code: 34 } => "Install sha256sum or shasum on the remote machine."
+        .Code { code: 35 } => "The copied FTLL binary failed checksum verification."
+        .Code { code: 36 } => "Cannot replace the remote FTLL binary."
+        .Code { code: 40 } => "SSH lost the pairing input."
+        .Code { code: 41 } => "Cannot save the remote machine name."
+        .Code { code: 42 } => "The satellite could not join. Check its connection to the Construct."
+        .Code { code: 43 } => "The satellite joined but its service could not be installed."
+        .Code { code: 255 } => "SSH disconnected during installation."
+        _ => "Remote installation failed."
+    }
+    fail bad(message)
 }
 
 priv fn digest(data: [u8]) -> str needs { ftll.link.OpenSsl } fails { ftll.construct.Rejected } {

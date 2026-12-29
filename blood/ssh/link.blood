@@ -123,7 +123,9 @@ priv fn diagnose(why: ftll.construct.Rejected) -> ftll.protocol.machine.SshFailu
     let problem: ftll.protocol.machine.SshProblem = match message {
         "SSH host key verification failed." => .HostKey
         "SSH login refused." => .AuthRefused
-        "SSH could not reach the machine." => .Unreachable
+        "SSH could not reach the machine." | "SSH could not resolve the host name." |
+        "The SSH port refused the connection." | "SSH timed out while checking the remote machine." |
+        "SSH disconnected during installation." => .Unreachable
         "FTLL requires macOS or Linux." | "Unsupported SSH architecture." => .UnsupportedPlatform
         "Missing satellite executable." | "The installed FTLL differs and copying is disabled." => .NoBinary
         "Update this Construct before replacing a newer remote FTLL." => .RemoteNewer
@@ -140,6 +142,9 @@ priv fn diagnose(why: ftll.construct.Rejected) -> ftll.protocol.machine.SshFailu
         .RemoteNewer => "Update the Construct first."
         .NameTaken => "Choose a different name."
         .NeverOnline => "Check the satellite service and connection."
+        .Other if message.contains("service could not") => "Check the remote user service manager and its logs before reinstalling."
+        .Other if message.contains("checksum") => "Verify the binary source and retry the copy."
+        .Other if message.contains("remote FTLL") || message.contains("machine name") => "Check the remote folder permissions and available disk space."
         .Other => "Check the SSH settings and try again."
     }
     ftll.protocol.machine.SshFailure { problem,message: message.clone(),fix }
