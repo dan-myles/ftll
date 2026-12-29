@@ -44,15 +44,30 @@ priv fn finish_file(mut r: Requests, serial: u64, file: Option<ftll.protocol.Att
 }
 
 priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inbox: bool, field: u64) {
-    if row.reading is .Some((_, active)) {
-        if field == active { ftll.design.label(mut v, t, "reading-$field", t.word("Reading file…"), ftll.design.TEXT_UI, t.ink2) }
-    } else {
-        ftll.design.button(mut v, t, "add-$field", t.word("Attach file or drop here"), respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet })
-    }
-    for n in 0..row.fields[field].files.len() {
-        if row.fields[field].files[n] is .Inline { name, .. } {
-            ftll.design.button(mut v, t, "remove-$field-$n", if t.language == .Spanish { "Quitar $name" } else { "Remove $name" }, respond(inbox, row.revision, .RemoveFile(field, n)))
+    let files = row.fields[field].files
+    let per_row: u64 = if v.width() > 680.0 { 3 } else if v.width() > 450.0 { 2 } else { 1 }
+    let start: u64 = 0
+    while start <= files.len() {
+        v.row("attachments-$start", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            for n in start..std.num.min(start + per_row, files.len()) {
+                if files[n] is .Inline { name, .. } {
+                    v.row("chip-$n", ui.Box { w: .Hug, max_w: 202.0, align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0),
+                        style: v.style(ui.Style { bg: .Some(t.select), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+                        ftll.design.icon(mut v, "link", ftll.design.GLYPH_LINK, t.ink2)
+                        v.text_box("name", name, .Fixed(v.measure_text(name, t.font(ftll.design.TEXT_UI)).min(128.0)), .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
+                        icon_button(mut v, t, "remove", ftll.design.GLYPH_X, if t.language == .Spanish { "Quitar $name" } else { "Remove $name" }, respond(inbox, row.revision, .RemoveFile(field, n)))
+                    }
+                }
+            }
+            if start + per_row > files.len() {
+                if row.reading is .Some((_, active)) {
+                    if field == active { ftll.design.label(mut v, t, "reading", t.word("Reading file…"), ftll.design.TEXT_UI, t.ink2) }
+                } else {
+                    ftll.design.button(mut v, t, "add", t.word("Attach files"), respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet, glyph: ftll.design.GLYPH_PLUS })
+                }
+            }
         }
+        start += per_row
     }
 }
 

@@ -6,6 +6,9 @@ priv struct ApprovalPatch {
     lines: Vec<PatchLine> = []
     pages: Vec<ApprovalPage> = []
     page: u64 = 0
+    expanded: bool = false
+    added: u64 = 0
+    removed: u64 = 0
     paths: Vec<str> = []
 }
 
@@ -65,6 +68,8 @@ priv fn approval_patch(source: str) -> Option<ApprovalPatch> {
         }
         // Keep the complete raw patch when any file cannot be represented.
         if added + removed == 0 || (count > 1 && path.is_empty()) { return .None }
+        result.added += added
+        result.removed += removed
         result.paths.push(move path)
         let first = start
         while first < result.lines.len() {
@@ -77,6 +82,10 @@ priv fn approval_patch(source: str) -> Option<ApprovalPatch> {
 }
 
 priv fn request_title(t: ftll.design.Theme, row: Ticket) -> str {
+    if row.patch is .Some(patch) && patch.paths.len() > 1 {
+        if t.language == .Spanish { return "¿Editar estos ${patch.paths.len()} archivos?" }
+        return "Edit these ${patch.paths.len()} files?"
+    }
     if t.language == .Spanish && row.ask is .Permit { once, .. } {
         if row.item is .Some(item) && item.body is .ApprovalRequest { kind: .Other, .. } { return "¿Permitir $once?" }
         return t.word(row.title)
@@ -100,6 +109,18 @@ priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     let .Some(patch) = row.patch else { return }
     let .Some(item) = row.item else { return }
     let .ApprovalRequest { diff: .Some(source), resources, .. } = item.body else { return }
+    ftll.design.rule(mut v, t, "divider")
+    if !patch.expanded {
+        let paths = if patch.paths.len() == 1 && patch.paths[0].is_empty() { resources.clone() } else { patch.paths.clone() }
+        v.row("summary", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X2) }) { mut v =>
+            ftll.design.paragraph(mut v, t, "paths", std.text.join(paths, "\n"), t.ink, ftll.design.TEXT_CODE)
+            ftll.design.label(mut v, t, "added", "+${patch.added}", ftll.design.TEXT_CODE, t.ok)
+            ftll.design.label(mut v, t, "removed", "−${patch.removed}", ftll.design.TEXT_CODE, t.failure)
+        }
+        ftll.design.button(mut v, t, "show", t.word("Show patch"), respond(inbox, row.revision, .ExpandPatch(true)))
+        return
+    }
+    ftll.design.button(mut v, t, "hide", t.word("Hide patch"), respond(inbox, row.revision, .ExpandPatch(false)))
     let page = patch.pages[patch.page]
     let path = patch.paths[page.file]
     let title = if !path.is_empty() { path.clone() } else if resources.is_empty() { t.word("Proposed changes") } else { std.text.join(resources, ", ") }

@@ -98,7 +98,6 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     app.files.agent = "OpenCode · studio"
     app.files.thread = app.thread.value.clone()
     item(mut app, .UserMessage { text: "Move the event log to WAL mode, then push the branch." })
-    item(mut app, .CommandExecution { command: "cargo test -p ftll-daemon", exit_code: .Some(0) })
     let approval = ftll.protocol.ApprovalId { value: "approve" }
     let edit = name == "approval-edit"
     let body: ftll.protocol.TurnItemBody = if question {
@@ -108,11 +107,11 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
                 ftll.protocol.QuestionOption { value: "full", label: "FULL", description: .Some("Every commit reaches the disk.") }]
         }]
         if name != "question-single" { questions.push(ftll.protocol.Question { key: "tuning", question: "Anything else to change while I’m in there?", header: "Also", multiple: true, required: false, custom: false, options: [
-            ftll.protocol.QuestionOption { value: "checkpoint", label: "Checkpoint on start" }, ftll.protocol.QuestionOption { value: "busy", label: "Busy timeout" }
+            ftll.protocol.QuestionOption { value: "checkpoint", label: "Checkpoint on start", description: .Some("Fold the WAL back in at startup") }, ftll.protocol.QuestionOption { value: "busy", label: "Busy timeout", description: .Some("Wait instead of failing on a locked database") }
         ] }) }
         .UserInputRequest { request: approval.clone(), title: "SQLite settings", questions }
     } else {
-        .ApprovalRequest { approval: approval.clone(), kind: if edit { .FileEdit } else { .Command },
+        .ApprovalRequest { approval: approval.clone(), subagent: if edit { .Some("general") } else { .None }, kind: if edit { .FileEdit } else { .Command },
             action: if edit { "Edit the workspace file" } else { "Run this command now" },
             resources: if edit { ["apps/daemon/src/store/mod.rs", "apps/daemon/src/store/checkpoint.rs"] } else { ["git push -u origin feat/wal"] },
             always: if edit { ["*"] } else { ["git push *"] },
@@ -156,6 +155,29 @@ Index: apps/daemon/src/store/checkpoint.rs
         app.nav.page = .Some(Route { area: .Files, path: "inbox" })
         app.files.loaded = true
         app.recent.clear()
+        if name == "inbox-question" {
+            app.now_ms = 3600000
+            let card = ftll.protocol.Decision { question: "Which lands first, the protocol split or the event log?",
+                context: "The protocol split and the event log both change rpc.rs.",
+                links: [.Thread { label: "Open thread", thread: app.thread.clone() }], why_human: "You decide which review gets priority this week.",
+                options: [
+                    ftll.protocol.OptionChange { label: "Merge the protocol split first", consequence: "Recommended. Rebase the event log after the merge." },
+                    ftll.protocol.OptionChange { label: "Hold it until the event log lands", consequence: "Rebase the protocol split after review." },
+                    ftll.protocol.OptionChange { label: "Ask me again tomorrow", consequence: "Leave both branches open." }
+                ] }
+            let options: Vec<str> = []
+            for option in card.options { options.push(option.label.clone()) }
+            refresh_inbox(mut app.files.inbox, mut app.files.revision, [
+                ftll.protocol.QueueEntry { key: "urgent", kind: .Question, at: 3420000, title: "Urgent · ftll swarm stopped", urgent: .Some(true), options: ["Resume", "Keep stopped"], detail: "Its last 5 turns failed, so it stopped." },
+                ftll.protocol.QueueEntry { key: "run", kind: .Approval, at: 1140000, title: "Run cargo test -p ftll-protocol?", machine: .Some(ftll.protocol.MachineId { value: "studio" }) },
+                ftll.protocol.QueueEntry { key: "ask:merge", kind: .Question, at: 2880000, title: card.question.clone(), decision_card: .Some(card), options, other: .Some(true),
+                    project: .Some(ftll.protocol.ProjectId { value: "ftll" }), swarm: .Some(true), machine: .Some(ftll.protocol.MachineId { value: "this-mac" }) },
+                ftll.protocol.QueueEntry { key: "ask:stream", kind: .Question, at: 3120000, title: "How often should streaming updates arrive?", project: .Some(app.project_id.clone()), machine: .Some(ftll.protocol.MachineId { value: "this-mac" }), other: .Some(true) },
+                ftll.protocol.QueueEntry { key: "offline", kind: .Notice, at: 3480000, title: "Offline, 2 messages waiting", machine: .Some(ftll.protocol.MachineId { value: "studio" }) }
+            ])
+            app.files.inbox.selected = .Some(app.files.inbox.rows[2].revision)
+            return .Some(move app)
+        }
         if name == "inbox-live" { return .Some(move app) }
         if name == "inbox-held" {
             app.now_ms = 64800000
@@ -191,8 +213,14 @@ Index: apps/daemon/src/store/checkpoint.rs
     } else {
         apply(mut app, .Core(.ItemUpserted { item: request }))
         if name == "question-files" && app.files.inline.selected is .Some(id) {
+            if decision_current(app.files.inline) is .Some(i) {
+                app.files.inline.rows[i].fields[0].custom = "FULL, see the trace"
+                decision_choose(mut app.files.inline.rows[i], 1, 1)
+            }
+            let _ = begin_file(mut app.files.inline, id, 0, 6)
+            files_area_receive(mut app, .AnswerFile(6, .Some(.Inline { name: "wal-trace.png", mime: "image/png", data: ftll.protocol.InlineBytes { bytes: [] } })))
             let _ = begin_file(mut app.files.inline, id, 0, 7)
-            files_area_receive(mut app, .AnswerFile(7, .Some(.Inline { name: "settings.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str("WAL") } })))
+            files_area_receive(mut app, .AnswerFile(7, .Some(.Inline { name: "fsync-timings.log", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str("WAL") } })))
         }
     }
     .Some(move app)

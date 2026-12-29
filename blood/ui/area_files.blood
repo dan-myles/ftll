@@ -92,7 +92,7 @@ priv fn share_pending(mut files: FilesArea) {
 }
 
 priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: DecisionAction) {
-    let review = action is .Patch || action is .Select || action is .Next || action is .Choose || action is .Write
+    let review = action is .ExpandPatch || action is .Patch || action is .Select || action is .Next || action is .Choose || action is .Write
     if !review && app.connection != "Connected" { return }
     if !inbox && app.files.thread != app.thread.value { return }
     if action is .DropFiles(field, paths) {
@@ -436,13 +436,21 @@ priv fn files_inline_height(app: App) -> f32 {
     if app.files.thread != app.thread.value { return 0.0 }
     if decision_current(app.files.inline) is .Some(i) {
         let row = app.files.inline.rows[i]
-        if row.ask is .Questions { return 476.0 }
+        if row.ask is .Questions(questions) {
+            let height: f32 = 160.0
+            for q in questions {
+                height += 66.0 + 78.0 * q.options.len().to_f32()
+                if q.custom { height += 144.0 }
+            }
+            return height.clamp(320.0, 572.0)
+        }
         if row.patch is .Some(patch) {
+            if !patch.expanded { return 212.0 + std.num.min(10, patch.paths.len()).to_f32() * ftll.design.TEXT_CODE.line_height }
             let lines = std.num.min(REVIEW_LINES, patch.lines.len()).to_f32()
-            return 190.0 + lines * (ftll.design.TEXT_CODE.line_height + 2.0)
+            return 242.0 + lines * (ftll.design.TEXT_CODE.line_height + 2.0)
         }
         if row.detail.contains("\n") { return 328.0 }
-        return 184.0
+        return 172.0
     }
     if app.files.inline.notice.is_empty() { 0.0 } else { ftll.design.SIZE_BAR }
 }
