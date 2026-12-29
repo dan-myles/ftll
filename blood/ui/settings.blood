@@ -491,7 +491,13 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
                 refresh_providers(mut p)
             }
         }
-        .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
+        .Menu(key) => {
+            let opening = p.menu != key
+            if opening && p.page == .Notifications && key.starts_with("attention.") && key != "attention.mode" {
+                cmds.focus(settings_content(p.page).child("edit-$key").child("text"))
+            }
+            p.menu = if opening { move key } else { "" }
+        }
         .Edit(key, text) => { close_directory(mut p); p.editing = move key; p.draft = move text; p.error = "" }
         .Save(key) => p.save(key)
         .Set(key, value) => {

@@ -107,10 +107,12 @@ priv fn pause_notifications(mut p: Preferences, now: i64, minutes: i64) needs { 
 priv fn notification_pause(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let until = p.paused ?? 0
     let active = until > now
-    let detail = if active { if t.language == .Spanish { "En pausa, quedan ${(until - now + 59999) / 60000} min. La bandeja sigue guardándolo todo." } else { "Paused, ${(until - now + 59999) / 60000} minutes left. The Inbox still keeps everything." } }
+    let remaining = if active { (until - now + 59999) / 60000 } else { 0 }
+    let detail = if active && t.language == .Spanish { "En pausa, quedan $remaining min. La bandeja de entrada lo guarda todo." }
+        else if active { "Paused, $remaining min left. The Inbox still keeps everything." }
         else { t.word("Hold every notification for a while. The Inbox still keeps everything.") }
-    v.row("pause", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.row(mut v, t, "title", t.word("Pause notifications"), ftll.design.Row { detail })
+    v.row("pause", ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.row(mut v, t, "title", t.word("Pause notifications"), ftll.design.Row { indent: 0.0, detail })
         ftll.design.button(mut v, t, "hour", t.word("1 hour"), .Preferences(.Pause(60)))
         ftll.design.button(mut v, t, "four", t.word("4 hours"), .Preferences(.Pause(240)))
         ftll.design.button(mut v, t, "day", t.word("1 day"), .Preferences(.Pause(1440)))

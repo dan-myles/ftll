@@ -6,13 +6,36 @@ priv fn minutes_text(t: ftll.design.Theme, n: i64) -> str {
     t.count(n.to_u64(), "minute", "minutes")
 }
 
+// Only the summary is localized. Keep the editor and wire in 24-hour time.
+priv fn quiet_clock(raw: str, es: bool) -> str {
+    if es { return raw.clone() }
+    let .Some(minutes) = ftll.protocol.hub.outbox.parse_clock(raw) else { return raw.clone() }
+    let hour = (minutes / 60 + 11) % 12 + 1
+    let minute = minutes % 60
+    let pad = if minute < 10 { "0" } else { "" }
+    let period = if minutes < 720 { "AM" } else { "PM" }
+    "$hour:$pad$minute $period"
+}
+
+priv fn policy_picker(mut v: ui.View<Msg>, t: ftll.design.Theme, d: ftll.protocol.settings.Def, title: str, label: str) {
+    let style = v.style(ui.Style { border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CONTROL, hover_bg: .Some(t.hover) })
+    v.row("edit", ui.Box { w: .Fixed(ftll.design.SIZE_MENU), h: .Fixed(ftll.design.SIZE_FIELD), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style }) { mut v =>
+        ftll.design.label(mut v, t, "text", label, ftll.design.TEXT_UI, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.icon(mut v, "arrow", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+    }
+    v.on_click(.Preferences(.Menu(d.key.clone())))
+    v.describe_click_label("$title · $label")
+}
+
 priv fn quiet_times(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let zone = p.synced.resolve("attention.timezone", .None, .None).value.as_str() ?? ""
-    let detail = if zone.is_empty() { t.word("Local time on your Construct.") } else { if t.language == .Spanish { "Hora local en $zone." } else { "Local time in $zone." } }
+    let es = t.language == .Spanish
+    let detail = if zone.is_empty() { t.word("Local time on your Construct.") } else if es { "Hora local en $zone." } else { "Local time in $zone." }
     v.row("quiet", ui.Box { align: .Center, min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.row(mut v, t, "when", t.word("From and until"), ftll.design.Row { detail })
+        ftll.design.row(mut v, t, "when", t.word("From and until"), ftll.design.Row { indent: 0.0, detail })
         for key in ["attention.quiet_from", "attention.quiet_to"] {
-            let current = p.synced.resolve(key, .None, .None).value.as_str() ?? ""
+            let current = quiet_clock(p.synced.resolve(key, .None, .None).value.as_str() ?? "", es)
             let label = if key == "attention.quiet_from" { t.word("From") } else { t.word("Until") }
             ftll.design.button(mut v, t, key, current, .Preferences(.Menu(key.clone())))
             v.describe_click_label("$label $current")
@@ -34,8 +57,11 @@ priv fn policy_editor(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
     }
     v.row("edit-$key", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
         let text = if p.editing == key { p.draft.clone() } else { value.as_str() ?? value.encode() }
-        ftll.design.field(mut v, t, "text", d.title, text, |move s| .Preferences(.Edit(key.clone(), move s)))
-        v.describe_label(d.title)
+        if d.control is .Text {
+            ftll.design.paragraph(mut v, t, "help", t.word(d.about), t.ink2, ftll.design.TEXT_UI)
+        }
+        ftll.design.field(mut v, t, "text", t.word(d.title), text, |move s| .Preferences(.Edit(key.clone(), move s)))
+        v.describe_label(t.word(d.title))
         v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(key.clone())))
         if p.editing == key { ftll.design.button(mut v, t, "save", t.word("Save"), .Preferences(.Save(key.clone()))) }
         if p.synced.get(key, .Global).is_some() { ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(key.clone(), .None))) }
@@ -76,13 +102,13 @@ priv fn notification_settings(p: Preferences, now: i64, t: ftll.design.Theme, mu
             let label = if value is .Str { value: zone } { if zone.is_empty() { t.word("Construct") } else { zone.clone() } }
                 else { minutes_text(t, value.as_i64() ?? 0) }
             v.row(key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
-                ftll.design.row(mut v, t, "title", if key == "attention.timezone" { t.word("Time zone") } else { t.word(d.title) })
+                let title = if key == "attention.timezone" { t.word("Time zone") } else { t.word(d.title) }
+                ftll.design.paragraph(mut v, t, "title", title, t.ink, ftll.design.FONT_BODY_STRONG)
                 if p.synced.get(key, .Global).is_some() && p.menu != key {
                     ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(key.clone(), .None)), ftll.design.Button { tone: .Quiet })
-                    v.describe_click_label(if t.language == .Spanish { "Restablecer ${t.word(d.title)}" } else { "Reset ${d.title}" })
+                    v.describe_click_label("${t.word("Reset")} $title")
                 }
-                ftll.design.button(mut v, t, "edit", label, .Preferences(.Menu(key.clone())))
-                v.describe_click_label("${t.word(d.title)}, $label")
+                policy_picker(mut v, t, d, title, label)
             }
         }
         if p.menu == key { policy_editor(p, d, t, mut v) }
