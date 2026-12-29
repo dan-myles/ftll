@@ -68,6 +68,7 @@ priv fn rpc(mut child: std.sys.IoChild, line: str, id: u64)
         for i in out.len()-n..out.len() {
             if out.byte(i) != 10 { continue }
             let message = std.json.Value.parse_bytes(out.view_of()[offset..i]) catch { _ => fail backend() }
+            defer wipe_json(move message)
             offset = i+1
             let .Some(got) = message.get_view("id") else { continue }
             if message.get_view("method").is_some() {
@@ -109,22 +110,15 @@ priv fn tools(listed: std.json.Value, values: Vec<str>) -> ftll.protocol.catalog
 
 priv fn local_test(db: ftll.store.Db, dir: str, command: Vec<str>, env: Map<str,str>, cwd: Option<str>)
     -> ftll.protocol.catalog.Reply needs { Host } fails { ftll.construct.Rejected } {
-    if command.is_empty() { fail invalid("Missing MCP command") }
-    let cmd = std.sys.command(command[0])
-    for i in 1..command.len() { cmd.args.push(command[i].clone()) }
-    if cwd is .Some(path) { cmd.cwd = path.clone() }
-    let names: Vec<str> = []
     let values: Vec<str> = []
     defer wipe_strings(move values)
-    cmd.env = .Some(environment(db,dir,env,mut names,mut values)?)
-    let opts = std.sys.SpawnOptions { stdin: .Pipe,stdout: .Capture,stderr: .Null,own_group: true,reset_sigpipe: true }
-    let started = try std.sys.spawn_io(cmd,opts)
-    if move cmd.env is .Some(used) { wipe_strings(move used) }
-    let .Ok(child) = move started else { fail backend() }
+    let child = launch(db,dir,command,env,cwd,mut values)?
     defer std.sys.IoChild.abort(move child)
-    let _ = rpc(mut child,INITIALIZE,1)?
+    wipe_json(rpc(mut child,INITIALIZE,1)?)
     send_line(mut child,INITIALIZED,std.sys.Clock.now()+30000000000)?
-    tools(rpc(mut child,LIST_TOOLS,2)?,values)
+    let list = rpc(mut child,LIST_TOOLS,2)?
+    defer wipe_json(move list)
+    tools(list,values)
 }
 
 priv fn environment(db: ftll.store.Db, dir: str, env: Map<str,str>, mut names: Vec<str>, mut values: Vec<str>)
@@ -144,4 +138,20 @@ priv fn environment(db: ftll.store.Db, dir: str, env: Map<str,str>, mut names: V
         entries.push(move entry)
     }
     move entries
+}
+
+
+priv fn launch(db: ftll.store.Db, dir: str, command: Vec<str>, env: Map<str,str>, cwd: Option<str>, mut values: Vec<str>)
+    -> std.sys.IoChild needs { Host } fails { ftll.construct.Rejected } {
+    if command.is_empty() { fail invalid("Missing MCP command") }
+    let cmd = std.sys.command(command[0])
+    for i in 1..command.len() { cmd.args.push(command[i].clone()) }
+    if cwd is .Some(path) { cmd.cwd = path.clone() }
+    let names: Vec<str> = []
+    cmd.env = .Some(environment(db,dir,env,mut names,mut values)?)
+    let opts = std.sys.SpawnOptions { stdin: .Pipe,stdout: .Capture,stderr: .Null,own_group: true,reset_sigpipe: true }
+    let started = try std.sys.spawn_io(cmd,opts)
+    if move cmd.env is .Some(used) { wipe_strings(move used) }
+    let .Ok(child) = move started else { fail backend() }
+    move child
 }

@@ -1,0 +1,120 @@
+namespace ftll.gateway
+
+priv fn clean(value: std.json.Value, secrets: Vec<str>) -> str fails { ftll.construct.Rejected } {
+    let plain = value.encode()
+    defer plain.zeroize()
+    let safe = ftll.protocol.secret.scrub(plain,secrets)
+    if (try std.json.Value.parse(safe)).is_err() { fail backend() }
+    move safe
+}
+
+priv fn relay(mut child: std.sys.IoChild, info: std.json.Value, msg: std.json.Value, mask: Vec<str>, number: u64)
+    -> Option<str> needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let method = required(msg,"method")?
+    let .Some(id) = msg.get_view("id") else {
+        if method != "notifications/initialized" {
+            let raw = msg.encode()
+            defer raw.zeroize()
+            send_line(mut child,raw,std.sys.Clock.now()+30000000000)?
+        }
+        return .None
+    }
+    if !id.is_number() && !id.is_str() && !id.is_null() { fail backend() }
+    let result = if method == "initialize" { clean(info,mask)? } else {
+        let params = if msg.get_view("params") is .Some(p) { p.encode() } else { "{}" }
+        defer params.zeroize()
+        let raw = "{\"jsonrpc\":\"2.0\",\"id\":$number,\"method\":${std.json.encode(method)},\"params\":$params}"
+        defer raw.zeroize()
+        let answer = rpc(mut child,raw,number)?
+        defer wipe_json(move answer)
+        clean(answer,mask)?
+    }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
+}
+
+priv fn bridge_local(db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
+    -> http.Response needs { Host } fails { ftll.construct.Rejected } {
+    if req.method() == .Delete { return http.Response.empty(200) }
+    if req.method() != .Post { return http.Response.wrong_method("POST") }
+    let msg = std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail backend() }
+    defer wipe_json(move msg)
+    let .Local { command,env,cwd } = server.transport else { fail backend() }
+    let mask: Vec<str> = []
+    defer wipe_strings(move mask)
+    let child = launch(db,dir,command,env,cwd,mut mask)?
+    defer std.sys.IoChild.abort(move child)
+    let info = rpc(mut child,INITIALIZE,1)?
+    defer wipe_json(move info)
+    send_line(mut child,INITIALIZED,std.sys.Clock.now()+30000000000)?
+    let body = ""
+    if msg is .List { items } {
+        if items.len() > 128 { fail backend() }
+        for i in 0..items.len() {
+            if relay(mut child,info,items[i],mask,i+2)? is .Some(answer) {
+                body.push(if body.is_empty() { "[" } else { "," })
+                body.push(answer)
+                if body.len() > ANSWER_LIMIT { fail backend() }
+            }
+        }
+        if !body.is_empty() { body.push("]") }
+    } else { body = relay(mut child,info,msg,mask,2)? ?? "" }
+    if body.is_empty() { return http.Response.empty(202) }
+    http.Response.text(200,move body).with_content_type("application/json")
+}
+
+priv fn bridge_remote(db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
+    -> http.Response needs { Network,Host } fails { ftll.construct.Rejected } {
+    let .Remote { url,headers } = server.transport else { fail backend() }
+    let local = check_url(url)?
+    let outgoing = http.ClientRequest.new(req.method(),url).with_timeout(http.ClientTimeout { connect_ms: 5000,total_ms: 60000 })
+    if req.body_bytes().len() > 0 { outgoing = outgoing.with_bytes_body(req.body_bytes().to_vec()) }
+    for key in ftll.protocol.executor.REQUEST_HEADERS {
+        if req.header(key) is .Some(value) { outgoing = outgoing.with_header(key,value) catch { _ => fail backend() } }
+    }
+    let names: Vec<str> = []
+    let mask: Vec<str> = []
+    defer wipe_strings(move mask)
+    for key in headers.keys_view() {
+        let .Some(template) = headers.get_view(key) else { fail backend() }
+        let value = substitute(db,dir,template,mut names,mut mask)?
+        defer value.zeroize()
+        outgoing = outgoing.with_header(key,value) catch { _ => fail backend() }
+    }
+    defer http.internal.zeroize_client_request(mut outgoing)
+    provide { Verified,http.DnsLookup } {
+        let stream = http.HttpStream.open(outgoing,http.StreamConfig { allow_http: local,allow_private_ips: local,max_body_bytes: .Some(ANSWER_LIMIT) }) catch { _ => fail backend() }
+        defer http.HttpStream.close(move stream)
+        if !stream.is_ok() { return http.Response.empty(stream.status()) }
+        let body = ""
+        let kind = stream.header("content-type") ?? "application/json"
+        if kind.starts_with("text/event-stream") {
+            let parser = http.SseParser.new()
+            loop {
+                let next = stream.next_sse(mut parser) catch { _ => fail backend() }
+                let .Some(event) = move next else { break }
+                defer event.data.zeroize()
+                let value = std.json.Value.parse(event.data) catch { _ => fail backend() }
+                defer wipe_json(move value)
+                body.push("data: ${clean(value,mask)?}\n\n")
+                if value.get_view("result").is_some() || value.get_view("error").is_some() { break }
+            }
+        } else {
+            let data = stream.read_all_bytes() catch { _ => fail backend() }
+            defer data.zeroize()
+            if !data.is_empty() {
+                let value = std.json.Value.parse_bytes(data) catch { _ => fail backend() }
+                defer wipe_json(move value)
+                body = clean(value,mask)?
+            }
+        }
+        let reply = http.Response.text(stream.status(),move body).with_content_type(if kind.starts_with("text/event-stream") { "text/event-stream" } else { "application/json" })
+        for key in ["mcp-session-id","mcp-protocol-version"] {
+            if stream.header(key) is .Some(value) {
+                defer value.zeroize()
+                if ftll.protocol.secret.scrub(value,mask) != value { fail backend() }
+                reply = reply.with_header(key,value)
+            }
+        }
+        move reply
+    }
+}

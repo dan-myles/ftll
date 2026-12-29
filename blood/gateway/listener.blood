@@ -1,0 +1,118 @@
+namespace ftll.gateway
+
+// The original catalog stored bearer URLs in SQLite. Keep the same URL for
+// already deployed apps, but save only a reference in the backup database.
+priv fn capability(db: ftll.store.Db, dir: str, name: str, create: bool)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    if !ftll.protocol.config.is_name(name) { fail backend() }
+    let stored = db.optional("SELECT token FROM catalog_exposed WHERE name=?1",[.Text(name.clone())]) catch { _ => fail failed() }
+    if !create && stored.is_none() { fail backend() }
+    let value = stored ?? ""
+    defer value.zeroize()
+    let vault = ftll.secrets.open(dir) catch { _ => fail failed() }
+    defer ftll.secrets.close(move vault)
+    let id = "catalog/$name"
+    let reference = "vault:$id"
+    if value != reference {
+        if !value.is_empty() && value.len() != 48 { fail failed() }
+        let raw = if value.is_empty() {
+            let random = std.sys.Random.bytes(24) catch { _ => fail failed() }
+            defer random.zeroize()
+            std.enc.hex_str(random)
+        } else { value.clone() }
+        defer raw.zeroize()
+        let secret = ftll.secrets.secret(std.bytes.of_str(raw)) catch { _ => fail failed() }
+        defer ftll.secrets.wipe(move secret)
+        let _ = vault.put(id,secret,ftll.secrets.Metadata { owner: "catalog" }) catch {
+            ftll.secrets.Error.Exists => {
+                let (held,_,previous) = vault.scoped(id) catch { _ => fail failed() }
+                defer ftll.secrets.wipe(move previous)
+                if held.metadata.owner != "catalog" || (!value.is_empty() && !ftll.link.constant_time_equal(previous.expose(),raw)) { fail failed() }
+                move held
+            }
+            _ => fail failed()
+        }
+        let _ = db.execute("INSERT INTO catalog_exposed(name,app,slug,token,at) VALUES(?1,'','',?2,?3)
+            ON CONFLICT(name) DO UPDATE SET token=?2 WHERE token=?4",
+            [.Text(name.clone()),.Text(reference.clone()),.Integer(std.sys.Clock.wall().ns/1000000),.Text(value.clone())]) catch { _ => fail failed() }
+    }
+    let (held,_,secret) = vault.scoped(id) catch { _ => fail failed() }
+    defer ftll.secrets.wipe(move secret)
+    if held.metadata.owner != "catalog" || secret.expose().len() != 48 { fail failed() }
+    std.text.from_utf8_slice(secret.expose()) catch { _ => fail failed() }
+}
+
+pub fn bind(dir: str) -> std.os.Fd needs { Host,std.sys.Net } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    let old = db.strings("SELECT name FROM catalog_exposed WHERE token NOT LIKE 'vault:%'",[]) catch { _ => fail failed() }
+    for name in old { let token = capability(db,dir,name,false)?; token.zeroize() }
+    let port = db.integer("SELECT coalesce(max(gateway_port),0) FROM catalog_meta",[]) catch { _ => fail failed() }
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port.to_u16()),.{}) catch {
+        _ => std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{}) catch { _ => fail failed() }
+    }
+    errdefer std.sys.Net.close_quiet(move fd)
+    let actual = std.sys.Net.local_port(fd) catch { _ => fail failed() }
+    let _ = db.execute("INSERT OR REPLACE INTO catalog_meta(id,gateway_port) VALUES(1,?1)",[.Integer(actual.to_i64())]) catch { _ => fail failed() }
+    move fd
+}
+
+priv fn route(dir: str, req: http.Request) -> http.Response needs { Host,Network } fails { ftll.construct.Rejected } {
+    let .Some(name) = req.param(0) else { return http.Response.empty(404) }
+    let .Some(token) = req.param(1) else { return http.Response.empty(404) }
+    defer token.zeroize()
+    if token.len() != 48 || !ftll.protocol.config.is_name(name) { return http.Response.empty(404) }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    let .Ok(held) = try capability(db,dir,name,false) else { return http.Response.empty(404) }
+    defer held.zeroize()
+    if !ftll.link.constant_time_equal(token,held) { return http.Response.empty(404) }
+    let .Ok(server) = try entry(db,name) else { return http.Response.empty(404) }
+    match server.transport {
+        .Remote { .. } => bridge_remote(db,dir,server,req)?
+        .Local { .. } => bridge_local(db,dir,server,req)?
+        .Executor => fail backend()
+    }
+}
+
+priv layer Catalog(move dir: str): http.App needs { Host,Network } {
+    fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } {
+        routes.add(.Get,"/catalog/{name}/{token}/mcp",0)?
+        routes.add(.Post,"/catalog/{name}/{token}/mcp",1)?
+        routes.add(.Delete,"/catalog/{name}/{token}/mcp",2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        route(dir,req) ?? http.Response.empty(502)
+    }
+}
+
+pub fn connection(dir: str, move fd: std.os.Fd) needs { Host,Network } fails { std.sys.IoError,http.RouteConflict } {
+    let socket = http.Socket.from_fd(move fd)?
+    defer socket.close()
+    provide { Catalog(dir.clone()) } {
+        let routes = http.compile_app()?
+        let config = http.Config { idle_ms: 10000,max_requests: 1 }
+        let conn = http.Conn.open(config,std.sys.Clock.now()/1000000)
+        defer conn.rx.zeroize()
+        defer conn.tx.zeroize()
+        let until = std.sys.Clock.now()+10000000000
+        loop {
+            if (socket.read(mut conn.rx,16384,until) ?? 0) == 0 { return }
+            let now = http.Now { ms: std.sys.Clock.now()/1000000,date: http.date_header(std.sys.Clock.wall()) }
+            http.received_service(mut conn,routes,config,now)
+            if conn.tx.len() == 0 { continue }
+            let sent: Option<()> = try socket.write_all(conn.tx.view_of(),std.sys.Clock.now()+30000000000)
+            if sent.is_none() { return }
+            let n = conn.tx.len()
+            http.wrote(mut conn,n,config,std.sys.Clock.now()/1000000)
+            if !(http.interest(conn) is .Read) { return }
+        }
+    }
+}
+
+pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network } {
+    loop {
+        let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+        connection(dir,move fd) ?? ()
+    }
+}

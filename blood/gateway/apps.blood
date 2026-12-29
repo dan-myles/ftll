@@ -1,0 +1,164 @@
+namespace ftll.gateway
+
+// These two files are Executor's deployment payload. Only the per-entry
+// gateway URL enters the app. Upstream credentials stay in the construct.
+priv fn source(gateway: str) -> str {
+    let code = r#"import { defineApp, toolAnnotations, withApprovals } from "apps";
+import { mcpRouter } from "apps/mcp";
+import { always } from "apps/operations/approval";
+
+const url = "#
+    code.push(std.json.encode(gateway))
+    code.push(r#";
+export default defineApp({}, async ({ cache, signal }) => ({
+  tools: withApprovals(await mcpRouter({ url, cache, signal }), (tool) =>
+    toolAnnotations(tool)?.destructiveHint === true ? always() : undefined,
+  ),
+}));
+"#)
+    move code
+}
+
+priv fn member(object: std.json.Value, key: str) -> std.json.Value fails { ftll.construct.Rejected } {
+    object.get(key) catch { _ => fail executor_error() }
+}
+
+priv fn required(object: std.json.Value, key: str) -> str fails { ftll.construct.Rejected } {
+    let .Some(field) = object.get_view(key) else { fail executor_error() }
+    let .Some(value) = field.as_str() else { fail executor_error() }
+    if value.is_empty() || value.len() > 1024 { fail executor_error() }
+    move value
+}
+
+priv struct Client {
+    url: str
+    headers: Map<str,str> = Map.new()
+    session: str = ""
+    next: u64 = 2
+}
+
+priv fn release(move client: Client) {
+    client.session.zeroize()
+    wipe_headers(move client.headers)
+}
+
+priv fn call(mut client: Client, tool: str, arguments: str) -> std.json.Value
+    needs { Network } fails { ftll.construct.Rejected } {
+    let id = client.next
+    client.next += 1
+    let raw = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$arguments}}"
+    defer raw.zeroize()
+    let answer = post(client.url,client.headers,mut client.session,raw,id)?
+    defer wipe_json(move answer)
+    if answer.get_view("structuredContent") is .Some(value) { return value.to_owned() }
+    let content = member(answer,"content")?
+    let .Some(row) = content.at_view(0) else { fail executor_error() }
+    let text = required(row,"text")?
+    defer text.zeroize()
+    std.json.Value.parse(text) catch { _ => fail executor_error() }
+}
+
+priv fn operation(mut client: Client, path: str, input: str)
+    -> std.json.Value needs { Network } fails { ftll.construct.Rejected } {
+    let args = "{\"calls\":{\"path\":\"$path\",\"input\":$input}}"
+    defer args.zeroize()
+    let answer = call(mut client,"call",args)?
+    defer wipe_json(move answer)
+    if required(answer,"status")? != "completed" { fail executor_error() }
+    let result = member(member(answer,"execution")?,"value")?
+    if member(result,"ok")?.as_bool() != .Some(true) { fail executor_error() }
+    member(result,"value")?
+}
+
+priv fn deploy(mut client: Client, name: str, gateway: str, existing: str)
+    -> ftll.protocol.catalog.Exposed needs { Network } fails { ftll.construct.Rejected } {
+    let framework = operation(mut client,"tools.executor.framework.release","{}")?
+    let version = std.json.encode(required(framework,"version")?)
+    let manifest = "{\"name\":\"ftll-$name\",\"private\":true,\"type\":\"module\",\"dependencies\":{\"apps\":$version,\"@modelcontextprotocol/sdk\":\"1.32.1\"}}"
+    let code = source(gateway)
+    defer code.zeroize()
+    let target = if existing.is_empty() { "\"name\":${std.json.encode(name)}" } else { "\"app\":${std.json.encode(existing)}" }
+    let body = "{\"body\":{\"owner\":\"local\",$target,\"files\":[{\"path\":\"index.ts\",\"content\":${std.json.encode(code)}},{\"path\":\"package.json\",\"content\":${std.json.encode(manifest)}}]}}"
+    defer body.zeroize()
+    let deployed = operation(mut client,"tools.executor.apps.deploy",body)?
+    defer wipe_json(move deployed)
+    let app = member(deployed,"app")?
+    ftll.protocol.catalog.Exposed { app: required(app,"id")?,slug: required(app,"slug")?,at_: std.sys.Clock.wall().ns/1000000 }
+}
+
+priv fn discover(mut client: Client, slug: str) -> Vec<str> needs { Network } fails { ftll.construct.Rejected } {
+    let deadline = std.sys.Clock.now()+30000000000
+    let args = "{\"namespace\":${std.json.encode(slug)},\"limit\":${ftll.protocol.catalog.MAX_TOOLS}}"
+    loop {
+        let result = call(mut client,"search",args)?
+        defer wipe_json(move result)
+        let paths: Vec<str> = []
+        if result.get_view("items") is .Some(.List { items }) {
+            for i in 0..items.len() {
+                if paths.len() >= ftll.protocol.catalog.MAX_TOOLS { break }
+                if (try required(items[i],"path")) is .Ok(path) { paths.push(move path) }
+            }
+        }
+        if !paths.is_empty() { return move paths }
+        if std.sys.Clock.now() >= deadline { fail executor_error() }
+        std.sys.Clock.sleep(std.time.millis(1000))
+    }
+}
+
+priv fn published(db: ftll.store.Db, name: str, request: str, exposed: ftll.protocol.catalog.Exposed, reply: str)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let at = exposed.at_
+    if db.execute("UPDATE catalog_exposed SET app=?1,slug=?2,at=?3 WHERE name=?4 AND EXISTS(SELECT 1 FROM config_mcp WHERE name=?4)",
+        [.Text(exposed.app.clone()),.Text(exposed.slug.clone()),.Integer(at),.Text(name.clone())])? != 1 { fail .Invalid }
+    let event = ftll.protocol.catalog.Event.Exposed { name: name.clone(),exposed: exposed.clone() }
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(at),.Text(std.json.encode(event))])?
+    let _ = db.execute("INSERT INTO catalog_receipts(request,reply,at) VALUES(?1,?2,?3)",[.Text(request.clone()),.Text(reply.clone()),.Integer(at)])?
+    let _ = db.execute("DELETE FROM catalog_receipts WHERE at<?1",[.Integer(at-604800000)])?
+    db.commit()?
+}
+
+priv fn publish(db: ftll.store.Db, dir: str, name: str, request: str)
+    -> str needs { Network,Host } fails { ftll.construct.Rejected } {
+    let guard = std.sys.Fs.lock_path("$dir/catalog-register") catch { _ => fail failed() }
+    defer std.sys.Fs.Lock.release(move guard)
+    let saved = db.optional("SELECT reply FROM catalog_receipts WHERE request=?1",[.Text(request.clone())]) catch { _ => fail failed() }
+    if saved is .Some(raw) { return raw.clone() }
+    let server = entry(db,name)?
+    let names: Vec<str> = []
+    let mask: Vec<str> = []
+    defer wipe_strings(move mask)
+    for value in server.values() {
+        let checked = substitute(db,dir,value,mut names,mut mask)?
+        checked.zeroize()
+    }
+    let mode = configured(db)?
+    let url = destination(db,mode)?
+    if !check_url(url)? { fail invalid("Catalog apps require a local Executor") }
+    let port = db.integer("SELECT gateway_port FROM catalog_meta WHERE id=1",[]) catch { _ => fail executor_error() }
+    if port < 1 || port > 65535 { fail executor_error() }
+    let client = Client { url: move url }
+    defer release(move client)
+    let key = credential(db,dir,mode)?
+    defer key.zeroize()
+    if !key.is_empty() {
+        client.headers.insert("authorization","Bearer $key")
+        mask.push(key.clone())
+    }
+    let _ = post(client.url,client.headers,mut client.session,INITIALIZE,1)?
+    let _ = post(client.url,client.headers,mut client.session,INITIALIZED,0)?
+    let token = capability(db,dir,name,true)?
+    defer token.zeroize()
+    if token.len() != 48 || !ftll.protocol.config.is_name(name) { fail failed() }
+    mask.push(token.clone())
+    let existing = db.optional("SELECT app FROM catalog_exposed WHERE name=?1",[.Text(name.clone())]) catch { _ => fail failed() }
+    let gateway = "http://127.0.0.1:$port/catalog/$name/$token/mcp"
+    defer gateway.zeroize()
+    let exposed = deploy(mut client,name,gateway,existing ?? "")?
+    let tools = discover(mut client,exposed.slug)?
+    let reply = std.json.encode(ftll.protocol.catalog.Reply.Exposed { exposed: exposed.clone(),tools: move tools })
+    if ftll.protocol.secret.scrub(reply,mask) != reply { reply.zeroize(); fail executor_error() }
+    published(db,name,request,exposed,reply) catch { _ => fail failed() }
+    move reply
+}
