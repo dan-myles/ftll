@@ -40,11 +40,11 @@ priv fn edit_choices(app: App, mut v: ui.View<Msg>, i: u64) {
     let quiet = ftll.design.Button { tone: .Quiet }
     v.row("edit-actions", ui.Box { h: .Fill, justify: .End, align: .Center }) { mut v =>
         if row.blocks[0].kind == .Files {
-            ftll.design.label(mut v, t, "attachments", "Reattach files after editing", ftll.design.TEXT_CAPTION, t.ink2)
+            ftll.design.label(mut v, t, "attachments", t.word("Reattach files after editing"), ftll.design.TEXT_CAPTION, t.ink2)
         }
-        ftll.design.button(mut v, t, "edit", "Edit from here", .Side(.EditReply(item.clone(), false)), quiet)
+        ftll.design.button(mut v, t, "edit", t.word("Edit from here"), .Side(.EditReply(item.clone(), false)), quiet)
         if row.turn.is_some() {
-            ftll.design.button(mut v, t, "files", "Edit with files", .Side(.EditReply(item.clone(), true)), quiet)
+            ftll.design.button(mut v, t, "files", t.word("Edit with files"), .Side(.EditReply(item.clone(), true)), quiet)
         }
     }
 }

@@ -56,7 +56,9 @@ pub fn load_appearance_prefs(mut app: App, root: std.json.Value) {
     let hidden = root.get("hide_connection_activity") ?? .Null
     let language = root.get("language") ?? .Null
     app.preferences.remember.activity = hidden.as_bool() != .Some(true)
+    let previous = app.theme.language
     app.theme.language = if language.as_str() == .Some("es") { .Spanish } else { .English }
+    if previous != app.theme.language { palette_refresh(mut app) }
     if app.preferences.remember.sent {
         app.preferences.remember.pending = .None
         app.preferences.remember.sent = false

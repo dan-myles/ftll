@@ -177,7 +177,7 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "side.archive", title: "Show archived threads", command: .Area(.Side, 3) })
     if app.side.menu == .None && app.nav.sheet.is_none() && !app.preferences.open {
         for n in 1..=9 {
-            entries.push(CommandEntry { id: "thread.jump.$n", title: "Open thread $n", command: .Area(.Side, 20 + n.to_u32()), chord: '0' + n.to_u32(), shortcut: "⌘$n" })
+            entries.push(CommandEntry { id: "thread.jump.$n", title: "${app.theme.word("Open thread")} $n", command: .Area(.Side, 20 + n.to_u32()), chord: '0' + n.to_u32(), shortcut: "⌘$n" })
         }
         entries.push(CommandEntry { id: "thread.next", title: "Next thread", command: .Area(.Side, 9), chord: ']', shift: true, shortcut: "⇧⌘]" })
         entries.push(CommandEntry { id: "thread.previous", title: "Previous thread", command: .Area(.Side, 10), chord: '[', shift: true, shortcut: "⇧⌘[" })

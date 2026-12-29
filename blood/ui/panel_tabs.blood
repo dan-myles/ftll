@@ -51,19 +51,18 @@ priv fn panel_strip(app: App, mut v: ui.View<Msg>, route: Route) {
     if app.thread.value.is_empty() || app.nav.page.is_some() || route.place != .Panel { return }
     if route.area != .Git && route.area != .Files && !(route.area == .Construct && route.path == "details") { return }
     let t = app.theme
-    let es = t.language == .Spanish
     let tabs = panel_tabs(app)
     let current = current_panel(app)
     let wide = v.width() >= 410.0
     v.row("panel-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
         for tab in tabs {
             let (name, glyph) = match tab {
-                "files" => (if es { "Archivos" } else { "Files" }, ftll.design.GLYPH_FILES)
-                "diff" => (if es { "Cambios" } else { "Diff" }, ftll.design.GLYPH_FILE_DIFF)
-                "pr" => (if es { "Solicitud de cambios" } else { "Pull request" }, ftll.design.GLYPH_GIT_PULL_REQUEST)
+                "files" => (t.word("Files"), ftll.design.GLYPH_FILES)
+                "diff" => (t.word("Diff"), ftll.design.GLYPH_FILE_DIFF)
+                "pr" => (t.word("Pull request"), ftll.design.GLYPH_GIT_PULL_REQUEST)
                 "plan" => ("Plan", ftll.design.GLYPH_LIST_TREE)
                 "terminal" => ("Terminal", ftll.design.GLYPH_TERMINAL)
-                _ => (if es { "Detalles" } else { "Details" }, ftll.design.GLYPH_INFO)
+                _ => (t.word("Details"), ftll.design.GLYPH_INFO)
             }
             let selected = tab == current
             let color = if selected { t.ink } else { t.ink2 }

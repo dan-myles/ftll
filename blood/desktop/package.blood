@@ -79,6 +79,8 @@ Package {
             "doubleValue",
             "propertyListForType:",
             "mainMenu",
+            "title",
+            "setTitle:",
             "itemAtIndex:",
             "submenu",
             "numberOfItems",

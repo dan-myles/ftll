@@ -140,7 +140,7 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
     if !app.keymap.error.is_empty() { ftll.design.paragraph(mut v,t,"invalid",app.keymap.error,t.failure) }
     ftll.design.field(mut v,t,"filter","Search commands or shortcuts",e.filter,|move q| .Shortcut(.Filter(move q)))
     ftll.design.label(mut v,t,"help","Choose a shortcut, then press new keys. Delete unbinds it. Esc cancels.",ftll.design.TEXT_UI,t.ink2)
-    let entries = default_commands(app)
+    let entries = command_titles(app)
     let _ = bindings(app,mut entries)
     let conflicts = shortcut_conflicts(app,mut entries)
     let query = std.text.lower(e.filter.trim())

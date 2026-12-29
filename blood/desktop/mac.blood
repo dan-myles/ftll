@@ -79,6 +79,8 @@ pub extern service Cocoa {
     @objc("doubleValue") fn double_value(obj: Object) -> f64
     @objc("draggingPasteboard") fn pasteboard(obj: Object) -> Object
     @objc("propertyListForType:") fn property(obj: Object, kind: Object) -> Object
+    @objc("setTitle:") fn set_title(obj: Object, title: Object)
+    @objc("title") fn caption(obj: Object) -> Object
     @objc("mainMenu") fn bar(obj: Object) -> Object
     @objc("itemAtIndex:") fn item(obj: Object, i: u64) -> Object
     @objc("submenu") fn submenu(obj: Object) -> Object
@@ -205,10 +207,61 @@ priv fn install_menus() -> bool needs { Cocoa } {
         Cocoa.method(win, Cocoa.sel_register(c"performDragOperation:"), drop, c"B@:@") != 0
 }
 
-priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<DesktopEvent> needs { std.sys.Stdio, Cocoa } {
+priv fn native_word(language: ftll.design.Language, english: str) -> Object needs { Cocoa } {
+    provide { std.mem.Arena } {
+        let text = language.word(english)
+        let .Ok(value) = try std.ffi.CStr.from_str(text) else { return ns(c"") }
+        ns(value)
+    }
+}
+
+// Remember the original captions on the menu objects. Window names and
+// other items inserted by AppKit never pass through the translation table.
+priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool) needs { Cocoa } {
+    let key = Cocoa.sel_register(c"ftllEnglishTitle")
+    let saved = Cocoa.attached(item, key)
+    if saved.raw == 0 {
+        saved = Cocoa.caption(item)
+        if saved.raw == 0 { return }
+        let title = Cocoa.bytes(saved).to_str() ?? ""
+        if heading {
+            if title != "Edit" && title != "View" && title != "Window" { return }
+        } else {
+            match title {
+                "Hide FTLL" | "Hide Others" | "Show All" | "Quit FTLL" | "Undo" | "Redo" | "Cut" | "Copy" |
+                "Paste" | "Select All" | "Enter Full Screen" | "Exit Full Screen" | "Minimize" | "Zoom" | "Close" |
+                "New window" | "Start a swarm for this project" | "Open project overview" | "Stop the swarm" => ()
+                _ => return
+            }
+        }
+        Cocoa.attach(item, key, saved, 1)
+    }
+    if language == .English { Cocoa.set_title(item, saved); return }
+    let title = Cocoa.bytes(saved).to_str() ?? ""
+    if heading && title == "Edit" { Cocoa.set_title(item, ns(c"Edición")) }
+    else { Cocoa.set_title(item, native_word(language, title)) }
+}
+
+priv fn menu_language(language: ftll.design.Language) needs { Cocoa } {
+    let app = app_object()
+    let bar = Cocoa.bar(app)
+    for i in 0..Cocoa.size(bar) {
+        let top = Cocoa.item(bar, i)
+        let menu = Cocoa.submenu(top)
+        if menu.raw == 0 { continue }
+        menu_caption(top, language, true)
+        menu_caption(menu, language, true)
+        for j in 0..Cocoa.size(menu) { menu_caption(Cocoa.item(menu, j), language, false) }
+    }
+    let dock = Cocoa.attached(app, Cocoa.sel_register(c"applicationDockMenu:"))
+    if dock.raw != 0 && Cocoa.size(dock) > 0 { menu_caption(Cocoa.item(dock, 0), language, false) }
+}
+
+priv fn desktop_events(first: bool, changed: bool, probe: bool, language: Option<ftll.design.Language>) -> Vec<DesktopEvent> needs { std.sys.Stdio, Cocoa } {
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
     if first && !install_menus() { std.sys.Stdio.eprintln("AppKit integration unavailable") }
+    if language is .Some(next) { menu_language(next) }
     if changed {
         let windows = Cocoa.windows(app_object())
         let types = Cocoa.singleton(Cocoa.array(), ns(c"NSFilenamesPboardType"))
@@ -260,9 +313,9 @@ priv fn approve_close(desk: Desktop, window: Option<u64>) -> bool needs { Cocoa 
             defer Cocoa.drain(pool)
             let wait = Cocoa.create(Cocoa.alert())
             defer Cocoa.release(wait)
-            Cocoa.message(wait, ns(c"Preferences are still saving"))
-            Cocoa.explain(wait, ns(c"Try closing again once the save finishes."))
-            let _ = Cocoa.button(wait, ns(c"OK"))
+            Cocoa.message(wait, native_word(page.state.theme.language, "Preferences are still saving"))
+            Cocoa.explain(wait, native_word(page.state.theme.language, "Try closing again once the save finishes."))
+            let _ = Cocoa.button(wait, native_word(page.state.theme.language, "OK"))
             let _ = Cocoa.modal(wait)
             return false
         }
@@ -274,11 +327,11 @@ priv fn approve_close(desk: Desktop, window: Option<u64>) -> bool needs { Cocoa 
         defer Cocoa.drain(pool)
         let alert = Cocoa.create(Cocoa.alert())
         defer Cocoa.release(alert)
-        Cocoa.message(alert, ns(c"Discard open file edits?"))
-        Cocoa.explain(alert, ns(if window.is_some() { c"Unsaved edits in this window will be lost." }
-            else { c"Unsaved edits in all windows will be lost." }))
-        let _ = Cocoa.button(alert, ns(c"Cancel"))
-        let _ = Cocoa.button(alert, ns(c"Discard edits"))
+        Cocoa.message(alert, native_word(page.state.theme.language, "Discard open file edits?"))
+        Cocoa.explain(alert, native_word(page.state.theme.language, if window.is_some() { "Unsaved edits in this window will be lost." }
+            else { "Unsaved edits in all windows will be lost." }))
+        let _ = Cocoa.button(alert, native_word(page.state.theme.language, "Cancel"))
+        let _ = Cocoa.button(alert, native_word(page.state.theme.language, "Discard edits"))
         return Cocoa.modal(alert) == 1001
     }
     true

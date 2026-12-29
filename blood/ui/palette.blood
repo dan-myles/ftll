@@ -96,8 +96,21 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
     move entries
 }
 
-priv fn commands(app: App) -> Vec<CommandEntry> {
+// Only presentation and fuzzy search need localized names. Key dispatch
+// keeps stable identifiers and skips title lookup on every keystroke.
+priv fn command_titles(app: App) -> Vec<CommandEntry> {
     let entries = default_commands(app)
+    if app.theme.language == .Spanish {
+        for i in 0..entries.len() {
+            let title = app.theme.word(entries[i].title)
+            entries[i].title = move title
+        }
+    }
+    move entries
+}
+
+priv fn commands(app: App) -> Vec<CommandEntry> {
+    let entries = command_titles(app)
     if !app.keymap.rules.is_empty() { let _ = bindings(app, mut entries) }
     move entries
 }
@@ -142,7 +155,7 @@ priv fn palette_search(mut app: App, query: str) {
     let entries = commands(app)
     for group in setting_groups() {
         for page in group {
-            entries.push(CommandEntry { id: "settings.${std.text.replace(page.slug(), "-", "_")}", title: "Open settings: ${page.title()}", command: .SettingsPage(page) })
+            entries.push(CommandEntry { id: "settings.${std.text.replace(page.slug(), "-", "_")}", title: "${app.theme.word("Open settings")}: ${app.theme.word(page.title())}", command: .SettingsPage(page) })
         }
     }
     let p = Palette { open: true, query: query.clone() }

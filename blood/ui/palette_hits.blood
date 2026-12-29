@@ -29,7 +29,7 @@ priv fn palette_append(mut app: App, hits: Vec<ftll.protocol.SearchHit>) {
             let snippet = hit.field != .Title && hit.snippet.is_some()
             let label = if snippet { hit.snippet.clone() ?? "" } else { hit.title.clone() }
             let detail = ftll.design.PaletteItem { meta: if snippet { "${hit.title} · $place" } else { place.clone() } }
-            if first { detail.group = if messages { "Messages" } else { "Threads" }; first = false }
+            if first { detail.group = app.theme.word(if messages { "Messages" } else { "Threads" }); first = false }
             let marks = if snippet { hit.marks.clone() } else { hit.title_marks.clone() }
             for m in marks { detail.marks.push((m.first.to_u64(),m.second.to_u64())) }
             app.palette.titles.push(move label)

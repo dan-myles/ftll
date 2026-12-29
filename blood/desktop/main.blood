@@ -371,6 +371,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let images: Vec<image.Image> = []
     let requested = false
     let loaded = false
+    let menu_locale = ftll.design.Language.English
     let registered: u64 = 0
     let windows: u64 = 0
     let animate_suggestion = !live && !snap && args.contains("motion-suggestion")
@@ -702,7 +703,10 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             if !saved { return 2 }
             return 0
         }
-        for event in desktop_events(registered == 0, windows != r.open_count(), probe) {
+        let language = for page in desk.pages { if page.id == focused { break page.state.theme.language } } else { menu_locale }
+        let change: Option<ftll.design.Language> = if language == menu_locale { .None } else { .Some(language) }
+        menu_locale = language
+        for event in desktop_events(registered == 0, windows != r.open_count(), probe, change) {
             if event is .Files(handle, x, y, paths) {
                 route_file_drop(mut desk, mut r, handle, x, y, paths)
                 continue
