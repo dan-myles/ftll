@@ -8,7 +8,15 @@ priv enum MemoryOutcome {
     Request { request: u32, open: bool }
 }
 
+priv struct MemoryAuthor {
+    actor: str = "user"
+    thread: ftll.store.Value = .Null
+    dream: Option<i64> = .None
+    note: Option<str> = .None
+}
+
 priv struct MemoryFile {
+    thread: ftll.store.Value = .Null
     path: str
     text: str
     note: str
@@ -79,7 +87,7 @@ priv fn change_request(db: ftll.store.Db, project: str, id: u32, open: bool, fre
     result
 }
 
-priv fn change_habit(db: ftll.store.Db, project: str, command: ftll.protocol.hub.memory.Command, now: i64, mut file: Option<MemoryFile>) -> MemoryOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+priv fn change_habit(author: MemoryAuthor, db: ftll.store.Db, project: str, command: ftll.protocol.hub.memory.Command, now: i64, mut file: Option<MemoryFile>) -> MemoryOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
     let args: Vec<ftll.store.Value> = [.Text(project.clone())]
     match command {
         .HabitAdd { text, .. } => {
@@ -92,7 +100,7 @@ priv fn change_habit(db: ftll.store.Db, project: str, command: ftll.protocol.hub
                 fail Rejected { code: "conflict", message: "50 habits already wait on probation; the user keeps, dismisses or promotes them first." }
             }
             let id = db.integer("SELECT coalesce(max(id),0)+1 FROM memory_habits WHERE project=?1", args)?
-            let _ = db.execute("INSERT INTO memory_habits(project,id,text,state,actor,at,updated) VALUES(?1,?2,?3,'probation','user',?4,?4)", [.Text(project.clone()), .Integer(id), .Text(value), .Integer(now)])?
+            let _ = db.execute("INSERT INTO memory_habits(project,id,text,state,actor,at,updated,thread) VALUES(?1,?2,?3,'probation',?5,?4,?4,?6)", [.Text(project.clone()), .Integer(id), .Text(value), .Integer(now), .Text(author.actor.clone()), author.thread.clone()])?
             .Habit { habit: id.to_u32(), state: .Probation }
         }
         .HabitEdit { habit, expected_text, text, .. } => {
@@ -163,8 +171,8 @@ priv fn save_memory(db: ftll.store.Db, project: str, file: MemoryFile, now: i64)
         fail Rejected { code: "bad_request", message: "This project's memory holds 500 files already, the most it may." }
     }
     let next = file.revision.to_i64() + 1
-    let _ = db.execute("INSERT INTO memory_revisions(project,path,revision,actor,note,text,at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        [.Text(project.clone()), .Text(file.path.clone()), .Integer(next), .Text(file.actor.clone()), .Text(file.note.clone()), .Text(file.text.clone()), .Integer(now)])?
+    let _ = db.execute("INSERT INTO memory_revisions(project,path,revision,actor,note,text,at,thread) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        [.Text(project.clone()), .Text(file.path.clone()), .Integer(next), .Text(file.actor.clone()), .Text(file.note.clone()), .Text(file.text.clone()), .Integer(now), file.thread.clone()])?
     let _ = db.execute("DELETE FROM memory_revisions WHERE project=?1 AND path=?2 AND revision<=?3", [.Text(project.clone()), .Text(file.path.clone()), .Integer(next - 200)])?
 }
 
@@ -178,6 +186,10 @@ priv fn change_memory(db: ftll.store.Db, dir: str, request: str, command: ftll.p
         db.commit()?
         return kept
     }
+    apply_memory(db, dir, request, command, now, MemoryAuthor {})?
+}
+
+priv fn apply_memory(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.hub.memory.Command, now: i64, author: MemoryAuthor) -> MemoryOutcome needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Random } fails { ftll.store.Error, Rejected, std.sys.IoError } {
     let project = command.project().value
     let file: Option<MemoryFile> = .None
     let result = match command {
@@ -187,9 +199,23 @@ priv fn change_memory(db: ftll.store.Db, dir: str, request: str, command: ftll.p
             change_request(db, project, id.to_u32(), true, .Some(text.clone()), now, mut file)?
         }
         .RequestSet { request: id, open, .. } => change_request(db, project, id, open, .None, now, mut file)?
-        _ => change_habit(db, project, command, now, mut file)?
+        _ => change_habit(author, db, project, command, now, mut file)?
     }
-    if file is .Some(change) { save_memory(db, project, change, now)? }
+    if file is .Some(change) {
+        let signed = change.clone()
+        signed.thread = author.thread.clone()
+        if signed.actor != "system" {
+            signed.actor = author.actor.clone()
+            if author.note is .Some(note) { signed.note = note.clone() }
+        }
+        save_memory(db, project, signed, now)?
+        if author.dream is .Some(run) {
+            let _ = db.execute("INSERT INTO dream_steps(run,path,before,after,writes,at) VALUES(?1,?2,?3,?3+1,1,?4) ON CONFLICT(run,path) DO UPDATE SET after=max(after,excluded.after),writes=writes+1",
+                [.Integer(run), .Text(change.path.clone()), .Integer(change.revision.to_i64()), .Integer(now)])?
+            let _ = db.execute("UPDATE dream_runs SET touched=?2,reading=CASE WHEN reading=?3 THEN NULL ELSE reading END WHERE id=?1",
+                [.Integer(run), .Integer(now), .Text(change.path.clone())])?
+        }
+    }
     let _ = db.execute("INSERT INTO memory_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text(request.clone()), .Text(std.json.encode(result)), .Integer(now)])?
     let _ = db.execute("DELETE FROM memory_receipts WHERE at<?1", [.Integer(now - 7 * DAY_MS)])?
     if file.is_some() || result is .Habit { .. } {

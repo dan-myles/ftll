@@ -39,10 +39,10 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `hub/federation.rs` |  | Missing |
 | `hub/grooming.rs` |  | Missing |
 | `hub/inbox.rs` | [notices.blood](notices.blood) | Notice replies and [mirrored completions](hub_feed.blood) for workers and PMs, including replay and breaker trips. |
-| `hub/memory.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | [Memory reads](memory.blood) and [client changes](memory_write.blood) with revisions, habit promotion and open-request guards. Agent and dream changes remain. |
+| `hub/memory.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | [Memory reads](memory.blood) and [client changes](memory_write.blood) with revisions, habit promotion and open-request guards. [Agent edits](memory_tool.blood) preserve thread attribution and track active dream writes. |
 | `hub/memory/diff.rs` | [memory_diff.blood](memory_diff.blood) | Bounded unified diffs. |
 | `hub/memory/disk.rs` | [memory_disk.blood](memory_disk.blood) | Synced file replacement, symlink checks and startup reconciliation. |
-| `hub/memory/tool.rs` | [server.blood](server.blood) | Client commands only. Agent tool remains. |
+| `hub/memory/tool.rs` | [server.blood](server.blood) | Client commands and [agent actions](memory_tool.blood). Dream inputs and finish remain. |
 | `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. [Hub subscriptions](hub_read.blood) include sessions, activity, workers, inbox and wakes. [Hub commands](hub_write.blood) update state and events atomically. Runtime and external subject contributions remain. |
 | `hub/outbox.rs` | [notices.blood](notices.blood) | Lead notices, deduplication and atomic answers. Chief integration and tool registration remain. |
 | `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |

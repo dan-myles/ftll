@@ -37,3 +37,47 @@ test "memory changes preserve open requests, refuse symlinks and reconcile inter
         assert memory_diff("one\ntwo\n", "one\nthree\n") == "@@ -1,2 +1,2 @@\n one\n-two\n+three\n"
     }
 }
+
+test "memory tools sign as the linked thread and enforce role, revision and dream boundaries" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO hubs(project,enabled,updated) VALUES('p',1,0)")?
+        let t = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: ftll.protocol.ProjectId { value: "p" }, title: "", backend: "", status: .Idle, created_at: 0, updated_at: 0 }
+        let call = ftll.protocol.ToolCall { caller: t.id.clone(), request: ftll.protocol.RequestId { value: "first" }, tool: "project_memory",
+            arguments: r#"{"action":"append","path":"MEMORY.md","text":"first","project":"other","actor":"user"}"# }
+        let first = project_memory(db, dir, t, call, 1)?
+        assert project_memory(db, dir, t, call, 2)?.text == first.text
+        assert db.integer("SELECT count(*) FROM memory_revisions WHERE thread='t' AND actor='worker' AND project='p' AND note='append'", [])? == 1
+        call.request.value = "second"
+        for args in [r#"{"action":"open_request","text":"private"}"#, r#"{"action":"append","path":"INSTRUCTIONS.md","text":"rule"}"#] {
+            call.arguments = args.clone()
+            let denied = try { let _ = project_memory(db, dir, t, call, 3)?; false } catch {
+                Rejected { code: "forbidden", .. } => true
+                _ => ?
+            }
+            assert denied
+        }
+        call.arguments = r#"{"action":"edit","path":"MEMORY.md","old":"first","new":"last","expected_revision":1}"#
+        let _ = project_memory(db, dir, t, call, 4)?
+        call.arguments = r#"{"action":"read","path":"MEMORY.md"}"#
+        assert project_memory(db, dir, t, call, 5)?.text.contains("last")
+        call.arguments = r#"{"action":"list"}"#
+        assert project_memory(db, dir, t, call, 6)?.text.contains("MEMORY.md")
+        db.batch("INSERT INTO dream_runs(project,thread,trigger,state,request,started,cap_at,touched,journal_upto,activity_upto) VALUES('p','t','manual','running','dream',1,20,1,0,0)")?
+        call.request.value = "third"
+        call.arguments = r#"{"action":"append","path":"facts/item.md","text":"kept"}"#
+        let _ = project_memory(db, dir, t, call, 7)?
+        assert db.integer("SELECT writes FROM dream_steps", [])? == 1
+        db.batch("UPDATE dream_runs SET state='completed'")?
+        call.request.value = "fourth"
+        let ended = try { let _ = project_memory(db, dir, t, call, 8)?; false } catch {
+            Rejected { code: "conflict", .. } => true
+            _ => ?
+        }
+        assert ended
+    }
+}
