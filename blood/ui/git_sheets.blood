@@ -57,7 +57,7 @@ fn git_modal(app: App) -> bool {
 }
 
 fn git_checkout_sheet(app: App) -> bool {
-    app.nav.sheet is .Some(s) && s.area == .Git && (s.path == "push" || s.path == "commit" || s.path == "dirty")
+    app.nav.sheet is .Some(s) && s.area == .Git && (s.path == "pr" || s.path == "hooks" || s.path == "create" || s.path == "push" || s.path == "commit" || s.path == "dirty")
 }
 
 fn git_dirty_sheet(app: App) -> bool {
@@ -106,6 +106,10 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
     let g = app.git
     let path = route.path
     let title = match path {
+        "pr" => if g.form.action.commits() { "Commit, push and open PR" } else { "Create pull request" }
+        "create" => "Create branch"
+        "hooks" => "Run pre-push hook?"
+        "branches" => "Branches"
         "push" => "Push preview"
         "commit" => "Commit changes"
         "comments" => "Review comments"
@@ -113,6 +117,10 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         _ => "Couldn’t switch branches"
     }
     let height: f32 = match path {
+        "pr" => if g.form.action.commits() { 666.0 } else { 520.0 }
+        "create" => 384.0
+        "branches" => 556.0
+        "hooks" => if g.form.expanded.is_some() { 536.0 } else { 460.0 }
         "push" => 504.0
         "conflict" => 266.0
         "dirty" => 406.0
@@ -122,6 +130,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
     if g.proposal.is_some() { height = 440.0 }
     v.col("git-sheet", ui.Box { h: .Fixed(std.num.min(v.height(), height)), pad: ui.Insets.all(28.0), gap: ftll.design.SPACE_X4 }) { mut v =>
         if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
+        if path == "branches" && g.pending.is_none() { branch_picker(app, mut v); return }
         ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
         if g.pending.is_some() {
             git_copy(mut v, t, "waiting", "Waiting for the machine…")
@@ -130,7 +139,10 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         v.scroll("body", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
             if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
             match path {
-                "push" => push_contents(app, mut v)
+                "pr" => pr_contents(app, mut v)
+                "create" => branch_contents(app, mut v)
+                "hooks" => hook_contents(app, mut v)
+                "push" => push_contents(app, mut v, true)
                 "commit" => commit_contents(app, mut v)
                 "comments" => comment_contents(app, mut v)
                 "dirty" => dirty_contents(app, mut v)
@@ -147,6 +159,8 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         }
         ftll.design.rule(mut v, t, "divider")
         v.row("buttons", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            if path == "pr" { git_button(mut v, t, "write", if g.form.title.is_empty() { "Write message" } else { "Write again" }, .Edit(.Generate)) }
+            if path == "hooks" { git_button(mut v, t, "skip", "Push without hooks", .Edit(.Review(.Some(.Skip)))) }
             v.spacer("gap", .Fill, .Hug)
             if path == "dirty" && g.error.is_empty() && !g.reader.files.is_empty() {
                 ftll.design.button(mut v, t, "discard", "Discard and delete", .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
@@ -154,6 +168,18 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
             ftll.design.button(mut v, t, "cancel", "Cancel", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
             let primary = ftll.design.Button { tone: .Primary, hint: "↵" }
             match path {
+                "create" => {
+                    v.key(.Enter, ui.Mods {}, .Git(.Edit(.Create)))
+                    ftll.design.button(mut v, t, "create", title, .Git(.Edit(.Create)), primary)
+                }
+                "hooks" => {
+                    let allow: ftll.protocol.HookChoice = if g.form.always { .Always } else { .Once }
+                    ftll.design.button(mut v, t, "allow", "Allow and push", .Git(.Edit(.Review(.Some(allow)))), ftll.design.Button { tone: .Primary })
+                }
+                "pr" => {
+                    v.key(.Enter, ui.Mods { cmd: true }, .Git(.Edit(.Review(.None))))
+                    ftll.design.button(mut v, t, "submit", title, .Git(.Edit(.Review(.None))), ftll.design.Button { hint: "⌘ ↵", ..primary })
+                }
                 "push" => {
                     if g.form.preview is .Some(p) && p.count > 0 && !p.digest.is_empty() && g.error.is_empty() {
                         let label = if p.count == 1 { "Push 1 commit" } else { "Push ${p.count} commits" }
@@ -242,6 +268,16 @@ priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
     git_input(mut v, t, "subject", "Commit subject", f.subject, .Subject)
     if f.details { git_input(mut v, t, "body", "Description", f.body, .Body) }
     v.spacer("before", .Fill, .Fixed(ftll.design.SPACE_X1))
+    commit_paths(app, mut v)
+    v.spacer("after", .Fill, .Fixed(ftll.design.SPACE_X1))
+    v.row("mode", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+        ftll.design.segmented(mut v, t, "action", ["Commit", "Commit and push"], if f.action == .Commit { 0 } else { 1 }, 400.0, |i| .Git(.Edit(.PushAfter(i == 1))))
+    }
+}
+
+priv fn commit_paths(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let f = app.git.form
     for file in app.git.reader.files {
         let included = !f.excluded.contains(file.path)
         v.row(file.path, ui.Box { min_h: 28.0, align: .Center, gap: ftll.design.SPACE_X2, style: v.style(ui.Style { hover_bg: .Some(t.hover) }) }) { mut v =>
@@ -253,13 +289,9 @@ priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
         }
         v.on_click(.Git(.Edit(.Toggle(file.path.clone()))))
     }
-    v.spacer("after", .Fill, .Fixed(ftll.design.SPACE_X1))
-    v.row("mode", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
-        ftll.design.segmented(mut v, t, "action", ["Commit", "Commit and push"], if f.action == .Commit { 0 } else { 1 }, 400.0, |i| .Git(.Edit(.PushAfter(i == 1))))
-    }
 }
 
-priv fn push_contents(app: App, mut v: ui.View<Msg>) {
+priv fn push_contents(app: App, mut v: ui.View<Msg>, commits: bool) {
     let t = app.theme
     let .Some(p) = app.git.form.preview else { return }
     let fields = ["From", "To", "Commits", "Changed files"]
@@ -267,12 +299,13 @@ priv fn push_contents(app: App, mut v: ui.View<Msg>) {
     v.col("outgoing", ui.Box {}) { mut v =>
         for i in 0..fields.len() {
             ftll.design.rule(mut v, t, "line-$i")
-            v.row("field-$i", ui.Box { min_h: 45.0, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.row("field-$i", ui.Box { min_h: if commits { 45.0 } else { 37.0 }, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
                 ftll.design.label(mut v, t, "label", fields[i], ftll.design.TEXT_READ, t.ink2)
                 v.spacer("space", .Fill, .Hug)
                 ftll.design.label(mut v, t, "value", values[i], ftll.design.TEXT_CODE, t.ink)
             }
         }
+        if !commits { return }
         for i in 0..p.commits.len() {
             let c = p.commits[i]
             ftll.design.rule(mut v, t, "rule-$i")

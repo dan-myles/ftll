@@ -1,9 +1,9 @@
 namespace ftll.ui
 
-priv fn sample_pull(i: u64, title: str, author: str) -> ftll.protocol.PullsRow {
-    let hours: i64 = match i { 96 => 1, 95 => 3, 94 => 20, 93 => 48, _ => 120 }
+priv fn sample_pull(now: i64, i: u64, title: str, author: str) -> ftll.protocol.PullsRow {
+    let hours: i64 = match i { 96 => 1, 95 => 3, 94 => 6, 93 => 10, _ => 16 }
     ftll.protocol.PullsRow {
-        number: i, title: title.clone(), author: .Some(author.clone()), state: if i == 94 { .Draft } else { .Open }, head: "feat/$i", base: "main", updated: 1000000000 - hours * 3600000,
+        number: i, title: title.clone(), author: .Some(author.clone()), state: if i == 94 { .Draft } else { .Open }, head: "feat/$i", base: "main", updated: now - hours * 3600000,
         checks: if i == 95 { .Pending } else if i == 94 { .Failing } else { .Passing }, review: .Approved,
         additions: 184, deletions: 41, labels: [ftll.protocol.PullsLabel { name: "perf" }, ftll.protocol.PullsLabel { name: "ui" }]
     }
@@ -13,7 +13,6 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
     let names: Vec<str> = ["pulls", "pulls-tour", "pulls-files", "pulls-checks", "pulls-guide", "pulls-stack", "pulls-merge", "pulls-inline", "pulls-review", "pulls-approved", "pulls-saved", "issues", "autopilot-working", "state-pulls-empty", "state-pulls-loading", "pulls-no-gh"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }
-    app.now_ms = 1000000000
     app.nav.page = .Some(Route { area: .Git, path: "pulls" })
     git_bind(mut app)
     app.git.screen = .Pulls
@@ -30,7 +29,7 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
         app.git.reviews.issue = .Some(move issue)
         return .Some(move app)
     }
-    let row = sample_pull(96, "Hub overview counts come from totals and indexes", "ana")
+    let row = sample_pull(app.now_ms, 96, "Hub overview counts come from totals and indexes", "ana")
     if name == "pulls" || name == "pulls-review" || name == "pulls-saved" { row.review = .ChangesRequested }
     let page = ftll.protocol.PullsView {
         row: row.clone(), url: "https://github.com/you/ftll/pull/96", body: "Overview counts were folded from the whole history on every change. They now come from **running totals** kept with each write, and from the indexes the inbox already has.\n\n- `hub_totals` holds one row per hub\n- the fold reads it once",
@@ -43,10 +42,10 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
         remarks: [ftll.protocol.Remark { id: "1", author: .Some("ana"), body: "Ready for a look. The 50k simulation passed locally.", at: app.now_ms - 7200000 },
             ftll.protocol.Remark { id: "2", author: .Some("cy"), body: "The totals row needs a migration step of its own, not an edit to step 4.", verdict: .Some(.RequestChanges), at: app.now_ms - 3600000 }],
         files: [ftll.protocol.PullsFile { path: "src/hub.rs", change: .Modified, additions: 2, deletions: 1 }],
-        inline: [ftll.protocol.LineComment { id: 1, author: .Some("cy"), path: "src/hub.rs", line: .Some(42), side: .Right, body: "Does this include archived threads?", at: 0 }]
+        inline: [ftll.protocol.LineComment { id: 1, author: .Some("cy"), path: "src/hub.rs", line: .Some(42), side: .Right, body: "Does this include archived threads?", at: app.now_ms - 1800000 }]
     }
     app.git.reviews.number = 96
-    app.git.reviews.rows = [row, sample_pull(95, "Clients watching hubs share one read per change", "bo"), sample_pull(94, "Composer gaps to parity", "you"), sample_pull(93, "Many strays during a held write make one more", "cy"), sample_pull(91, "The swarm page finished", "ana")]
+    app.git.reviews.rows = [row, sample_pull(app.now_ms, 95, "Clients watching hubs share one read per change", "bo"), sample_pull(app.now_ms, 94, "Composer gaps to parity", "you"), sample_pull(app.now_ms, 93, "Many strays during a held write make one more", "cy"), sample_pull(app.now_ms, 91, "The swarm page finished", "ana")]
     app.git.pending = .Some(1)
     git_area_receive(mut app, .Reply(1, .Pulls(.View { view_: move page })))
     match name {

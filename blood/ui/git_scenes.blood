@@ -19,7 +19,7 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
         files.push(ftll.protocol.DiffFile { path: "docs/outbox.md", old_path: .Some("docs/old-outbox.md"), change: .Renamed, additions: 1, deletions: 1, binary: false, patch: .Some("@@ -1,3 +1,3 @@\n-# Outbox (draft)\n+# Outbox\n \n Answers go back to whoever asked.\n") })
         files.push(ftll.protocol.DiffFile { path: "assets/outbox-flow.png", change: .Added, additions: 0, deletions: 0, binary: true, patch: .None })
     }
-    if name == "git-push-preview" || name == "git-commit-changes" || name == "git-review-comments" || name == "git-worktree-dirty" {
+    if name == "git-actions-menu" || name == "git-push-hooks" || name == "git-hook-preview" || name == "git-push-preview" || name == "git-commit-changes" || name == "git-review-comments" || name == "git-worktree-dirty" {
         files.clear()
         files.push(ftll.protocol.DiffFile { path: "git/panel.rs", change: .Modified, additions: 2, deletions: 1, binary: false, patch: .Some("@@ -121,7 +121,8 @@\n // Restore both panes together\n fn restore_anchor(view: &mut Diff) {\n     let line = view.active_line();\n     let top = view.top();\n     // Keep the active line visible.\n-    view.left.scroll_to(top);\n+    let anchor = top.min(line);\n+    view.scroll_to(anchor);\n }\n") })
         files.push(ftll.protocol.DiffFile { path: "git/panel_tests.rs", change: .Modified, additions: if name == "git-worktree-dirty" { 36 } else { 3 }, deletions: if name == "git-worktree-dirty" { 11 } else { 1 }, binary: false, patch: .Some("@@ -1,3 +1,5 @@\n fn keep_anchor() {\n-    assert_eq!(view.left.top(), 4);\n+    view.resize(560.);\n+    assert_eq!(view.left.top(), 4);\n+    assert_eq!(view.right.top(), 4);\n }\n") })
@@ -41,7 +41,7 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
 
 priv fn git_action_scene(mut app: App, name: str) {
     let w = GitWorkspace { current: "feat/outbox-delivery", checkout: .Some(ftll.protocol.Workspace { path: "ftll/feature", worktree: true }) }
-    if name == "git-push-preview" || name == "git-review-comments" || name == "git-commit-changes" { w.current = "ftll/diff-view" }
+    if name == "git-actions-menu" || name == "git-push-hooks" || name == "git-hook-preview" || name == "git-push-preview" || name == "git-review-comments" || name == "git-commit-changes" { w.current = "ftll/diff-view" }
     let tree = name == "git-worktree-dirty" || name == "git-worktree-bar"
     w.status = .Some(ftll.protocol.GitStatus {
         workspace: "ftll/feature", worktree: tree, repo: true, branch: .Some(w.current.clone()), upstream: .Some("origin/${w.current}"),
@@ -49,8 +49,10 @@ priv fn git_action_scene(mut app: App, name: str) {
     })
     w.refs = [
         ftll.protocol.GitRef { name: w.current.clone(), current: true, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 2, behind: 0 }) },
-        ftll.protocol.GitRef { name: "main", current: false, at: 0 },
-        ftll.protocol.GitRef { name: "fix/session-replay", current: false, at: 0 }
+        ftll.protocol.GitRef { name: "main", current: false, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 0, behind: 0 }) },
+        ftll.protocol.GitRef { name: "ftll/parity", current: false, at: 0, worktree: .Some("worktrees/ftll/parity") },
+        ftll.protocol.GitRef { name: "fix/captain-restart", current: false, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 2, behind: 0 }) },
+        ftll.protocol.GitRef { name: "origin/feat/terminal", remote: .Some("origin"), current: false, at: 0 }
     ]
     w.trees = [ftll.protocol.WorktreeInfo { path: "ftll/feature", branch: .Some(w.current.clone()), ours: true, main: false }]
     app.git.workspace = move w
@@ -64,11 +66,15 @@ priv fn git_action_scene(mut app: App, name: str) {
                 ftll.protocol.Todo { content: "Check that reconnecting delivers each answer once.", status: .Pending }
             ]
         }
-        "git-actions-menu" => app.git.screen = .Menu
+        "git-actions-menu" => app.git.actions_open = true
         "git-forge" => { app.git.screen = .Menu; app.git.workspace.forge = .SignedOut }
         "git-branch-picker" | "git-branch-create" | "git-branch-conflict" => {
-            app.git.screen = .Branches
-            if name == "git-branch-create" { app.git.workspace.branch = "feat/delivery" }
+            git_present(mut app, "branches")
+            if name == "git-branch-create" {
+                app.git.workspace.branch = "ftll/shared-anchor"
+                app.git.workspace.base = "main"
+                git_present(mut app, "create")
+            }
             if name == "git-branch-conflict" {
                 app.git.blocked_branch = "main"
                 git_present(mut app, "conflict")
@@ -85,32 +91,34 @@ priv fn git_action_scene(mut app: App, name: str) {
             git_present(mut app, "commit")
         }
         "git-actions-sheet" | "git-pr-create" => {
-            app.git.screen = .Actions
-            if name == "git-pr-create" { app.git.form.action = .CommitPushPr; app.git.form.title = app.git.form.subject.clone() }
+            app.git.form.action = if name == "git-pr-create" { .CreatePr } else { .CommitPushPr }
+            app.git.form.title = if name == "git-pr-create" { "Keep the active diff line in view" } else { app.git.form.subject.clone() }
+            app.git.form.description = if name == "git-pr-create" { "Share a scroll anchor between the two panes." } else { "Answers reach the captain that asked, also after a restart." }
+            app.git.form.base = "main"
+            git_present(mut app, "pr")
         }
         "git-worktree-bar" | "git-worktree-dirty" => {
             app.git.screen = .Worktrees
             if name == "git-worktree-dirty" { git_present(mut app, "dirty") }
         }
         "git-push-preview" | "git-push-hooks" | "git-hook-preview" => {
-            app.git.screen = .Actions
             app.git.form.action = .Push
             app.git.form.preview = .Some(ftll.protocol.PushPreview {
-                source: "feat/outbox-delivery", destination: "origin/feat/outbox-delivery", count: 1, files: 4, digest: "sample",
-                commits: [ftll.protocol.OutgoingCommit { short: "03d91af", subject: app.git.form.subject.clone(), author: "Dan", additions: 14, deletions: 4 }]
+                source: "ftll/diff-view", destination: "origin/ftll/diff-view", count: 2, files: 2, digest: "sample",
+                commits: [ftll.protocol.OutgoingCommit { short: "54bd2e3", subject: "Keep the active line in view", author: "dan", additions: 2, deletions: 1 },
+                    ftll.protocol.OutgoingCommit { short: "b7c319e", subject: "Cover narrow panes", author: "dan", additions: 36, deletions: 11 }]
             })
-            if name == "git-push-preview" {
-                app.git.form.preview = .Some(ftll.protocol.PushPreview {
-                    source: "ftll/diff-view", destination: "origin/ftll/diff-view", count: 2, files: 2, digest: "sample",
-                    commits: [ftll.protocol.OutgoingCommit { short: "54bd2e3", subject: "Keep the active line in view", author: "dan", additions: 2, deletions: 1 },
-                        ftll.protocol.OutgoingCommit { short: "b7c319e", subject: "Cover narrow panes", author: "dan", additions: 36, deletions: 11 }]
-                })
-                git_present(mut app, "push")
-            } else {
+            if name == "git-push-preview" { git_present(mut app, "push") }
+            else {
                 app.git.form.hooks = .Some(ftll.protocol.PushHooks { project: app.project_id.clone(), thread: .Some(app.thread.clone()),
-                    destination: "origin/feat/outbox-delivery", names: ["pre-push"], digest: "sample-hook" })
+                    destination: "origin/ftll/diff-view", names: [".git/hooks/pre-push"], digest: "sample-hook" })
+                git_present(mut app, "hooks")
+                if name == "git-hook-preview" {
+                    app.git.form.script = "#!/bin/sh\ncargo fmt --all --check && cargo test"
+                    app.git.form.expanded = .Some(0)
+                    app.git.form.always = true
+                }
             }
-            if name == "git-hook-preview" { app.git.form.script = "#!/bin/sh\nscripts/check.sh" }
         }
         "git-restore" => {
             app.git.screen = .Restore

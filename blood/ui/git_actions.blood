@@ -13,6 +13,8 @@ pub struct GitForm {
     preview: Option<ftll.protocol.PushPreview> = .None
     hooks: Option<ftll.protocol.PushHooks> = .None
     script: str = ""
+    expanded: Option<u32> = .None
+    always: bool = false
     excluded: Set<str> = Set.new()
 }
 
@@ -30,6 +32,7 @@ pub struct GitWorkspace {
     refs: Vec<ftll.protocol.GitRef> = []
     truncated: bool = false
     searched: str = ""
+    cursor: u64 = 0
     trees: Vec<ftll.protocol.WorktreeInfo> = []
     branch: str = ""
     current: str = ""
@@ -58,6 +61,9 @@ pub enum GitEdit {
     Hook(u32)
     CheckForge
     FindRefs
+    MoveRef(bool)
+    NewBranch
+    Always
     Switch(str)
     Create
     Stay
@@ -149,7 +155,7 @@ priv fn git_field(mut g: GitArea, field: GitField, move text: str) {
         .Title => g.form.title = move text
         .Description => g.form.description = move text
         .Base => g.form.base = move text
-        .Branch => g.workspace.branch = move text
+        .Branch => { g.workspace.branch = move text; g.workspace.cursor = 0 }
         .From => g.workspace.base = move text
         .Link => g.workspace.link = move text
     }
@@ -163,7 +169,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Text(field, text) => git_field(mut app.git, field, move text)
         .Begin(kind) => {
             app.git.form = GitForm { action: kind }
-            app.git.screen = .Actions
+            if kind.opens_pr() { git_present(mut app, "pr") }
             if kind == .Push {
                 git_present(mut app, "push")
                 git_send(mut app, .Core(.GitPushPreview { thread }))
@@ -173,7 +179,6 @@ fn git_edit(mut app: App, move edit: GitEdit) {
                 if !(app.git.scope is .Uncommitted) { app.git.reader = PatchReader { split: app.git.reader.split } }
                 app.git.scope = .Uncommitted
                 if !kind.opens_pr() { git_present(mut app, "commit") }
-                else { app.git.reader = PatchReader { split: app.git.reader.split } }
                 git_send(mut app, .Core(.GitDiff { thread, diff: .Uncommitted }))
             }
         }
@@ -191,9 +196,23 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             if !app.git.form.excluded.remove(path) { let _ = app.git.form.excluded.insert(move path) }
         }
         .Review(choice) => git_action(mut app, choice)
+        .MoveRef(back) => {
+            let count = branch_matches(app.git.workspace).len()
+            let cursor = app.git.workspace.cursor
+            if back && cursor > 0 { app.git.workspace.cursor -= 1 }
+            else if !back && cursor < count { app.git.workspace.cursor += 1 }
+        }
+        .NewBranch => {
+            app.git.workspace.base = if app.git.workspace.current == "Detached HEAD" { "HEAD" } else { app.git.workspace.current.clone() }
+            app.git.workspace.stay = false
+            git_present(mut app, "create")
+        }
+        .Always => app.git.form.always = !app.git.form.always
         .Hook(index) => {
             let .Some(hooks) = app.git.form.hooks.clone() else { return }
             app.git.form.script = ""
+            if app.git.form.expanded == .Some(index) { app.git.form.expanded = .None; return }
+            app.git.form.expanded = .Some(index)
             git_send(mut app, .Repo(.GitHookPreview { hooks, index }))
         }
         .CheckForge => git_check_forge(mut app)
@@ -283,6 +302,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Core(.GitRefs { refs, truncated }) => {
             app.git.workspace.truncated = truncated
             app.git.workspace.refs = refs.clone()
+            app.git.workspace.cursor = 0
             for branch in refs { if branch.current { app.git.workspace.current = branch.name.clone() } }
         }
         .Core(.Worktrees { worktrees }) => app.git.workspace.trees = worktrees.clone()
@@ -297,8 +317,10 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
                 app.git.error = "The hook request belongs to another workspace"
                 return
             }
-            git_dismiss(mut app)
-            app.git.screen = .Actions
+            if !git_modal(app) { app.git.error = "Push needs hook approval. Reopen the preview to continue."; return }
+            git_present(mut app, "hooks")
+            app.git.form.expanded = .None
+            app.git.form.always = false
             app.git.form.hooks = .Some(hooks.clone())
             app.git.form.script = ""
             if hooks.preview is .Some(p) { app.git.form.preview = .Some(p.clone()) }
