@@ -1,0 +1,9 @@
+Package {
+    name: "ftll.webview.probe"
+    caps: [.Fs, .Stdio]
+    deps: [Dep { name: "ftll.webview", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["objc_getClass", "objc_msgSend", "sel_registerName"]
+        macos: Link { frameworks: ["AppKit", "Foundation"] }
+    }
+}

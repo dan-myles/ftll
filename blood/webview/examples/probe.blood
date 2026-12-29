@@ -1,21 +1,34 @@
-namespace ftll.webview
+namespace ftll.webview.probe
+
+priv extern service AppKit {
+    fn cls(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn send(obj: u64,sel: u64) -> u64 = "objc_msgSend"
+    fn string(obj: u64,sel: u64,value: std.ffi.CStr) -> u64 = "objc_msgSend"
+    fn two(obj: u64,sel: u64,a: u64,b: u64) -> u64 = "objc_msgSend"
+}
+
+priv fn get(obj: u64,name: std.ffi.CStr) -> u64 needs { AppKit } {
+    AppKit.send(obj,AppKit.sel(name))
+}
 
 // Opt-in macOS sandbox probe using the original application fixtures.
-pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, Error, std.json.Bad } {
-    provide { std.sys.Host, WebKit } {
-        let pool = get(WebKit.cls(c"NSAutoreleasePool"),c"new")
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, ftll.webview.Error, std.json.Bad } {
+    provide { std.sys.Host, AppKit, ftll.webview.WebKit } {
+        let pool = get(AppKit.cls(c"NSAutoreleasePool"),c"new")
         defer get(pool,c"drain")
-        let _ = get(WebKit.cls(c"NSApplication"),c"sharedApplication")
-        let parent = get(WebKit.cls(c"NSView"),c"new")
+        let _ = get(AppKit.cls(c"NSApplication"),c"sharedApplication")
+        let parent = get(AppKit.cls(c"NSView"),c"new")
         defer get(parent,c"release")
         let board = std.sys.Fs.read_text("docs/examples/studio-board.html")?
         let probes = std.sys.Fs.read_text("native/apps/cli/tests/fixtures/studio-probes.html")?
         let script = std.sys.Fs.read_text("native/crates/ftll-ui/src/hub/artifacts/studio/bridge.js")?
         let bridge = script.replace("window.ipc","window.webkit.messageHandlers.ipc")
-        let first = Page { html: "$board$probes",bridge: bridge.clone() }
-        let studio = open(parent,900.0,700.0,first)?
+        let first = ftll.webview.Page { html: "$board$probes",bridge: bridge.clone() }
+        let studio = ftll.webview.open(parent,900.0,700.0,first)?
         defer studio.close()
-        let run = get(WebKit.cls(c"NSRunLoop"),c"currentRunLoop")
+        let run = get(AppKit.cls(c"NSRunLoop"),c"currentRunLoop")
+        let mode = AppKit.string(AppKit.cls(c"NSString"),AppKit.sel(c"stringWithUTF8String:"),c"kCFRunLoopDefaultMode")
         let start = std.perf.now_ns()
         let ready = false
         let sandbox = false
@@ -23,10 +36,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, Error, std.json.Bad 
         let goal = false
         let replaced = false
         while std.perf.now_ns()-start < 60000000000 {
-            let inner = get(WebKit.cls(c"NSAutoreleasePool"),c"new")
+            let inner = get(AppKit.cls(c"NSAutoreleasePool"),c"new")
             defer get(inner,c"drain")
-            let _ = WebKit.two(run,WebKit.sel(c"runMode:beforeDate:"),ns("kCFRunLoopDefaultMode"),get(WebKit.cls(c"NSDate"),c"date"))
-            if ready && get(studio.view,c"isLoading") == 0 {
+            let _ = AppKit.two(run,AppKit.sel(c"runMode:beforeDate:"),mode,get(AppKit.cls(c"NSDate"),c"date"))
+            if ready && !studio.is_loading() {
                 studio.post(std.json.decode<std.json.Value>(r#"{"v":1,"topic":"theme","data":"dark"}"#)?)?
                 studio.post(std.json.decode<std.json.Value>(r#"{"v":1,"topic":"store","data":{"goal":12}}"#)?)?
                 ready = false
@@ -47,7 +60,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, Error, std.json.Bad 
                     std.sys.Stdio.write_out("Studio sandbox, topics and replacement passed.\n")?
                     return 0
                 }
-                studio.load(Page { html: board.clone(),bridge: bridge.clone() })?
+                studio.load(ftll.webview.Page { html: board.clone(),bridge: bridge.clone() })?
                 replaced = true
                 goal = false
                 theme = false

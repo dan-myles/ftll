@@ -91,3 +91,7 @@ pub fn Studio.close(move s: Studio) needs { WebKit } {
     let _ = get(s.view,c"release")
     let Studio { view: _, handler: _, controller: _ } = s
 }
+
+pub fn Studio.is_loading(s: Studio) -> bool needs { WebKit } {
+    get(s.view,c"isLoading") != 0
+}
