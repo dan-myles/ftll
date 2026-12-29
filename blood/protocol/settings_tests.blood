@@ -1,0 +1,22 @@
+namespace ftll.protocol.settings
+
+test "settings resolve only allowed overrides and send the project subset" {
+    let settings = Values { rev: 1 }
+    let m = ftll.protocol.MachineId { value: "test" }
+    let p = ftll.protocol.ProjectId { value: "project" }
+    let key = "models.default"
+    let project = Level.Project { project: p.clone() }
+    settings.put(key, .Global, .Some(.Str { value: "provider/global" }))
+    settings.put(key, .Machine { machine: m.clone() }, .Some(.Str { value: "provider/machine" }))
+    settings.put(key, project, .Some(.Str { value: "provider/project" }))
+    let sent = settings.for_machine(m, [p.clone()])
+    assert(sent.text(key, .Some(p.clone())) == "provider/project")
+    assert(sent.text(key, .None) == "provider/machine")
+    settings.put(key, project, .None)
+    assert(settings.resolve(key, .None, .Some(p.clone())).value.as_str() == .Some("provider/global"))
+    settings.put("threads.slots", project, .Some(std.json.Value.from_i64(5)))
+    assert(settings.resolve("threads.slots", .None, .Some(p.clone())).value.as_i64() == .Some(0))
+    assert(defs().len() == 54)
+    assert(pages().len() == 21)
+    assert(!search("model").is_empty())
+}

@@ -1,0 +1,247 @@
+namespace ftll.protocol.settings
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Page {
+    General,
+    Chat,
+    Threads,
+    Accounts,
+    Secrets,
+    Usage,
+    Providers,
+    Tools,
+    SourceControl,
+    Diffs,
+    Worktrees,
+    Machines,
+    WorkerTools,
+    ThisMac,
+    Swarms,
+    Backups,
+    Updates,
+    Diagnostics,
+    Notifications,
+    Keybindings,
+    Appearance,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Scope {
+    Device,
+    Commander,
+}
+
+@derive(std.Json)
+pub struct CustomModel {
+    pub provider: str,
+    pub id: str,
+    @std.Json(omit_empty) pub name: str = "",
+}
+
+@derive(std.Json, Eq)
+@std.Json(tag: "on", rename_all: "snake_case")
+pub enum Level {
+    Global,
+    Machine {
+        machine: ftll.protocol.MachineId,
+    },
+    Project {
+        project: ftll.protocol.ProjectId,
+    },
+}
+
+@derive(std.Json)
+pub struct Entry {
+    pub key: str,
+    pub level: Level,
+    pub value: std.json.Value,
+}
+
+@derive(std.Json)
+pub struct Values {
+    pub rev: u64,
+    pub entries: Vec<Entry> = [],
+}
+
+@derive(std.Json)
+pub struct MachineSettings {
+    @std.Json(omit_empty) pub values: Map<str, std.json.Value> = Map.new(),
+    @std.Json(omit_empty) pub projects: Map<str, Map<str, std.json.Value>> = Map.new(),
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum SlackList {
+    Workspace,
+    Channels,
+    Members,
+}
+
+@derive(std.Json)
+pub struct SlackChoice {
+    pub id: str,
+    pub name: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "settings.get")
+    Get,
+    @std.Json(rename: "settings.usage")
+    Usage {
+        days: u8,
+    },
+    @std.Json(rename: "settings.slack_list")
+    SlackList {
+        list: SlackList,
+        cursor: str = "",
+    },
+    @std.Json(rename: "settings.set")
+    Set {
+        key: str,
+        level: Level,
+        value: Option<std.json.Value>,
+        @std.Json(omit_empty) expect: Option<u64>,
+    },
+    @std.Json(rename: "settings.mcp_assignments")
+    McpAssignments,
+    @std.Json(rename: "settings.mcp_assign")
+    McpAssign {
+        server: str,
+        level: Level,
+        @std.Json(rename: "on") on_: bool,
+    },
+}
+
+pub struct Resolved {
+    pub value: std.json.Value,
+    pub source: Option<Level>,
+}
+
+pub fn Levels.allows(levels: Levels, level: Level) -> bool {
+    match level {
+        .Global => true,
+        .Machine { .. } => levels.machine,
+        .Project { .. } => levels.project,
+    }
+}
+
+pub fn on_page(page: Page) -> Vec<Def> {
+    let all = defs()
+    all.retain { d => d.page == page }
+    all
+}
+
+pub fn search(query: str) -> Vec<Def> {
+    let text = ""
+    let count: u64 = 0
+    for c in std.text.lower(query.trim()).chars() {
+        if count >= MAX_QUERY { break }
+        count += 1
+        std.text.push_char(mut text, c)
+    }
+    let words = std.text.split_whitespace(text)
+    if words.is_empty() { return [] }
+    let direct: Vec<Def> = []
+    let related: Vec<Def> = []
+    for d in defs() {
+        let title = std.text.lower(d.title)
+        let haystack = std.text.lower("$title ${d.about} ${d.section} ${d.page.title()} ${d.words} ${d.key}")
+        let found = true
+        for word in words {
+            if !haystack.contains(word) { found = false; break }
+        }
+        if found {
+            if title.contains(text) { direct.push(d.clone()) } else { related.push(d.clone()) }
+        }
+    }
+    direct.append_move(move related)
+    direct
+}
+
+pub fn Values.get(values: Values, key: str, level: Level) -> Option<std.json.Value> {
+    for entry in values.entries {
+        if entry.key == key && entry.level == level { return .Some(entry.value.clone()) }
+    }
+    .None
+}
+
+pub fn Values.put(mut values: Values, key: str, level: Level, value: Option<std.json.Value>) {
+    values.entries.retain { e => e.key != key || e.level != level }
+    if value is .Some(v) {
+        values.entries.push(Entry { key: key.clone(), level: level.clone(), value: v.clone() })
+    }
+}
+
+pub fn Values.resolve(values: Values, key: str, machine: Option<ftll.protocol.MachineId>, project: Option<ftll.protocol.ProjectId>) -> Resolved {
+    let levels = Levels { machine: true, project: true }
+    let fallback: std.json.Value = .Null
+    if def(key) is .Some(d) {
+        levels = d.levels
+        fallback = d.default_value.clone()
+    }
+    let chain: Vec<Level> = []
+    if levels.project {
+        if project is .Some(p) { chain.push(.Project { project: p.clone() }) }
+    }
+    if levels.machine {
+        if machine is .Some(m) { chain.push(.Machine { machine: m.clone() }) }
+    }
+    chain.push(.Global)
+    for level in chain {
+        if values.get(key, level) is .Some(value) {
+            return Resolved { value: value.clone(), source: .Some(level.clone()) }
+        }
+    }
+    Resolved { value: move fallback, source: .None }
+}
+
+pub fn Values.for_machine(values: Values, machine: ftll.protocol.MachineId, projects: [ftll.protocol.ProjectId]) -> MachineSettings {
+    let result = MachineSettings {}
+    for d in defs() {
+        if d.scope != .Commander || d.reach == .App { continue }
+        let resolved = values.resolve(d.key, .Some(machine.clone()), .None)
+        if resolved.source.is_some() { result.values.insert(d.key.clone(), resolved.value.clone()) }
+    }
+    for p in projects {
+        let overrides: Map<str, std.json.Value> = Map.new()
+        for d in defs() {
+            if d.scope != .Commander || d.reach == .App || !d.levels.project { continue }
+            if values.get(d.key, .Project { project: p.clone() }) is .Some(v) {
+                overrides.insert(d.key.clone(), v.clone())
+            }
+        }
+        if !overrides.is_empty() { result.projects.insert(p.value.clone(), move overrides) }
+    }
+    result
+}
+
+pub fn MachineSettings.is_empty(settings: MachineSettings) -> bool {
+    settings.values.is_empty() && settings.projects.is_empty()
+}
+
+pub fn MachineSettings.get(settings: MachineSettings, key: str, project: Option<ftll.protocol.ProjectId>) -> std.json.Value {
+    if project is .Some(p) {
+        if settings.projects.get_view(p.value) is .Some(entries) {
+            if entries.lookup(key) is .Some(v) { return v.clone() }
+        }
+    }
+    if settings.values.lookup(key) is .Some(v) { return v.clone() }
+    if def(key) is .Some(d) { return d.default_value.clone() }
+    .Null
+}
+
+pub fn MachineSettings.text(settings: MachineSettings, key: str, project: Option<ftll.protocol.ProjectId>) -> str {
+    settings.get(key, project).as_str() ?? ""
+}
+
+pub fn SlackList.key(list: SlackList) -> str {
+    match list { .Workspace => "slack.team", .Channels => "slack.channel", .Members => "slack.user" }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    command is .Set { .. } || command is .McpAssign { .. }
+}
