@@ -141,6 +141,8 @@ pub fn run_with_fleet(config: Config, move subjects: Subjects) needs { Diagnosti
     check_start(dir, config.override_moved)?
     let db = open("$dir/commander.sqlite", subjects)?
     defer ftll.store.close(move db)
+    // The registry lock excludes another owner. No upload workers exist yet.
+    let _ = blobs(dir).sweep_staged()?
     initialize_events(db,subjects)?
     Startup.recover(db, dir)?
     recover(db, dir, now_ms())?
