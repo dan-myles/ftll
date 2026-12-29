@@ -61,6 +61,7 @@ pub enum Update {
     Disconnected
     Problem(str)
     Failed(Origin, str)
+    Unreachable(Origin, ftll.protocol.RequestId, ftll.protocol.CoreCommand)
     Reply(Origin, ftll.protocol.Reply)
     Shell(ftll.protocol.ShellSnapshot)
     Sidebar(ftll.protocol.EventRecord)
@@ -391,6 +392,16 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
     }
 }
 
+// Recover the exact prepared send only on refusal. The replay buffer
+// already owns the attachments, so ordinary sends need no second copy.
+priv fn offline_send(pending: Pending) -> Option<ftll.protocol.CoreCommand> {
+    let .Ok(text) = try std.text.from_utf8(pending.body) else { return .None }
+    let .Ok(request) = try std.json.decode<ftll.protocol.ClientRequest>(text) else { return .None }
+    if !(request.policy() is .Now) { return .None }
+    let .Command(.Core(command)) = move request.request else { return .None }
+    if command is .MessageSend { .Some(move command) } else { .None }
+}
+
 priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, key: u64, data: Vec<u8>, failed: bool, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     if live.submissions.remove(key) is .Some(item) {
         if !failed && (try std.text.from_utf8(data)) is .Ok(json) {
@@ -419,8 +430,12 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
                 emit(out, .FeedStopped(handle, reason.message.clone()))?
             }
         } else if flight.purpose is .Command(origin, _) {
-            let _ = state.pending.shift_remove(flight.id)
-            emit(out, .Failed(origin.clone(), reason.message.clone()))?
+            let .Some(pending) = state.pending.shift_remove(flight.id) else { return }
+            if reason.code == .Unreachable && offline_send(pending) is .Some(command) {
+                emit(out, .Unreachable(origin.clone(), flight.id.clone(), move command))?
+            } else {
+                emit(out, .Failed(origin.clone(), reason.message.clone()))?
+            }
         } else { emit(out, .Problem(reason.message.clone()))? }
         return
     }
@@ -830,5 +845,41 @@ test "a retry keeps its command and a new log drops both cursors" {
         resume(mut state, mut live, client, welcome, out)?
         assert state.shell.after.is_none() && state.shell.log == welcome.log
         assert state.watched.lookup(thread) is .Some(Cursor { after: .None, log: .None })
+    }
+}
+
+test "an unreachable message keeps its original request for explicit deferred delivery" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let (a, b) = ftll.link.memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let client = ftll.link.Stream.socket(a)?
+        defer client.close()
+        let server = ftll.link.Stream.socket(b)?
+        defer server.close()
+        let state = State {}
+        let live = Session { limit: ftll.protocol.MAX_FRAME }
+        let out = std.sync.Channel.new<Update>(8)
+        defer out.release()
+        let origin = Origin { window: 4, thread: ftll.protocol.ThreadId { value: "one" }, serial: 5 }
+        let command = ftll.protocol.CoreCommand.MessageSend { thread: origin.thread.clone(), text: "hello",
+            attachments: [.Inline { name: "file", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: [65] } }] }
+        let error = std.bytes.of_str(std.json.encode(ftll.protocol.RpcError { code: .Unreachable, message: "offline" }))
+        let until = std.sys.Clock.now() + 60000000000
+        dispatch(mut state, mut live, client, .Send(origin.clone(), command.clone()), out)?
+        let .Request(key, _, body) = server.read_frame(live.limit, until)? else { fail ftll.link.LinkError.Closed }
+        let sent = std.json.decode<ftll.protocol.ClientRequest>(std.text.from_utf8(body)?)?
+        answer(mut state, mut live, client, key, error, true, out)?
+        let .Ok(.Unreachable(source, id, original)) = out.try_recv() else { fail ftll.link.LinkError.Closed }
+        assert source == origin && id == sent.id && std.json.encode(original) == std.json.encode(command)
+        assert state.pending.is_empty()
+        dispatch(mut state, mut live, client, .Request(move source, move id, .Core(move original), .WhenOnline { ttl: 60000 }), out)?
+        let .Request(next, _, queued) = server.read_frame(live.limit, until)? else { fail ftll.link.LinkError.Closed }
+        let retry = std.json.decode<ftll.protocol.ClientRequest>(std.text.from_utf8(queued)?)?
+        assert retry.id == sent.id && retry.policy() is .WhenOnline { ttl: 60000 }
+        answer(mut state, mut live, client, key, error, true, out)?
+        assert out.try_recv().is_err() && state.pending.contains(sent.id)
+        answer(mut state, mut live, client, next, error, true, out)?
+        assert out.try_recv() is .Ok(.Failed(_, "offline")) && state.pending.is_empty()
     }
 }

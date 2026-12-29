@@ -64,6 +64,10 @@ Both replies matched the original bytes, crossing the initial credit window.
 Send handles core commands with local attachment preparation. Command accepts
 any protocol command. Request takes an explicit request ID and delivery policy.
 Each returns Reply or Failed with the original window, thread and serial.
+For an immediate MessageSend refused as unreachable, Unreachable returns
+the origin, request ID and prepared command. After user consent, submit
+Request with that same ID and WhenOnline. A refused deferred send returns
+Failed so the host can retire the queued attempt.
 Watch always requests a snapshot, including when a second window opens a
 thread. Automatic reconnect alone reuses the last cursor.
 
@@ -99,7 +103,7 @@ that terminal’s frames. The desktop shortcut Terminal still uses one default
 pane per thread. Two simultaneous explicit terminals on the same Rust
 thread over QUIC each returned their own distinct marker.
 
-Eight checked-in client tests passed, including split packet recovery and one-shot credential submission.
+Client tests cover split packet recovery and one-shot credential submission.
 In a separate temporary workspace an additional test ran against a
 loopback fake release API.
 The copy of ftll.release had a freshly generated minisign public key in
