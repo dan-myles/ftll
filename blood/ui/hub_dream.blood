@@ -129,7 +129,7 @@ priv fn dream_steps(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.
     ftll.design.label(mut v, t, "count", if t.language == .Spanish { "Pasos completados: $done de ${run.steps.len()}" } else { "$done of ${run.steps.len()} steps done" }, ftll.design.TEXT_UI, t.ink2)
     v.row("progress", ui.Box { h: .Fixed(12.0), gap: 3.0 }) { mut v =>
         for i in 0..run.steps.len() {
-            let ink = if run.steps[i].state == .Done { t.live } else { t.line_strong }
+            let ink = if run.steps[i].state == .Done { t.palette.live } else { t.line_strong }
             v.rect("segment-$i", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink), animate: !t.reduced_motion, transition: t.transition(ftll.design.SNAP) }) })
         }
     }
@@ -142,9 +142,19 @@ priv fn dream_steps(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.
                 else if step.writes == 1 { if t.language == .Spanish { "Listo · revisión ${step.after} · 1 cambio" } else { "Done · revision ${step.after} · 1 edit" } }
                 else { if t.language == .Spanish { "Listo · revisión ${step.after} · ${step.writes} cambios" } else { "Done · revision ${step.after} · ${step.writes} edits" } }
             ftll.design.rule(mut v, t, "rule-$i")
-            ftll.design.row(mut v, t, "step-$i", name, ftll.design.Row { meta: state, height: 47.0 })
+            v.row("step-$i", ui.Box { min_h: 47.0, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.paragraph(mut v, t, "name", name, t.ink, ftll.design.TEXT_UI)
+                ftll.design.label(mut v, t, "state", state, ftll.design.TEXT_CAPTION, t.ink2)
+            }
         }
     }
+}
+
+priv fn dream_date(app: App, started: i64) -> str {
+    let local = started / 1000 + app.zone_seconds
+    if local <= 0 || local > 9223372036 { return hub_age(app.now_ms, started) }
+    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: local * 1000000000 })
+    "${usage_date(stamp[0..10].clone(), app.theme)}, ${stamp[11..16]}"
 }
 
 priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Run) {
@@ -165,6 +175,9 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
                     ftll.design.label(mut v, t, "title", t.word("Dreaming"), ftll.design.TEXT_HOME_SECTION, t.ink)
                     ftll.design.label(mut v, t, "activity", if run.inputs == 0 { t.word("Reading recent activity…") } else { if t.language == .Spanish { "Revisando entradas de ejecuciones recientes: ${run.inputs}." } else { "Reviewing ${run.inputs} inputs from recent runs." } }, ftll.design.TEXT_UI, t.ink2)
                 }
+                if run.thread is .Some(id) {
+                    icon_button(mut v, t, "thread", ftll.design.GLYPH_MESSAGES_SQUARE, t.word("Open thread"), .WatchThread(id.clone()))
+                }
                 ftll.design.button(mut v, t, "stop", t.word("Stop"), .Hub(.Dream(.Stop(run.id))))
             }
         } else {
@@ -172,14 +185,17 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
             ftll.design.rule(mut v, t, "divider")
             v.row("state", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                    let date = if expanded { state.clone() } else { "${hub_age(app.now_ms, run.started)} · $state" }
+                    let date = if expanded { state.clone() } else { dream_date(app, run.started) }
                     ftll.design.label(mut v, t, "title", date, ftll.design.TEXT_HOME_SECTION, t.ink)
                     if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2, ftll.design.TEXT_UI) }
                     else if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink2, ftll.design.TEXT_UI) }
-                    else { ftll.design.label(mut v, t, "detail", "${run.trigger.name()} · ${run.inputs}", ftll.design.TEXT_UI, t.ink2) }
+                    else { ftll.design.label(mut v, t, "detail", "$state · ${run.trigger.name()} · ${run.inputs}", ftll.design.TEXT_UI, t.ink2) }
                 }
                 v.on_click(.Hub(.Dream(.Toggle(run.id))))
                 v.describe_click_label(if expanded { t.word("Close") } else { t.word("Review") })
+                if expanded && run.thread is .Some(id) {
+                    icon_button(mut v, t, "thread", ftll.design.GLYPH_MESSAGES_SQUARE, t.word("Open thread"), .WatchThread(id.clone()))
+                }
                 if expanded && (run.state == .Finished || run.state == .Partial) && !run.revised().is_empty() {
                     ftll.design.button(mut v, t, "revert", if app.hub.dream.confirm { t.word("Confirm revert") } else { t.word("Revert") }, .Hub(.Dream(.Restore(run.id))))
                 } else {
@@ -200,7 +216,6 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
                 ftll.design.row(mut v, t, "habit-${habit.id}", habit.text, ftll.design.Row { detail: t.word("Proposed habit") })
                 v.on_click(.Navigate(Route { area: .Hub, path: "memory" }))
             }
-            if run.thread is .Some(id) { ftll.design.button(mut v, t, "open", t.word("Open thread"), .WatchThread(id.clone())) }
         }
     }
 }

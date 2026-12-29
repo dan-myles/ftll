@@ -85,8 +85,13 @@ priv fn hub_alert(mut v: ui.View<Msg>, t: ftll.design.Theme, hub: ftll.protocol.
     let .Some(alert) = hub.alert else { return }
     let stopped = alert.kind.stops()
     ftll.design.card(mut v, t, "alert") { mut v =>
-        if stopped { ftll.design.label(mut v, t, "state", t.word("Waiting on you"), ftll.design.TEXT_UI_STRONG, t.signal) }
-        ftll.design.paragraph(mut v, t, "reason", alert.message, t.ink)
+        if stopped {
+            v.row("alert-title", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                ftll.design.mark(mut v, t, "waiting", .Waiting)
+                ftll.design.label(mut v, t, "state", t.word("Waiting on you"), ftll.design.TEXT_UI_STRONG, t.signal)
+            }
+        }
+        ftll.design.paragraph(mut v, t, "reason", alert.message, t.ink, ftll.design.TEXT_UI)
         ftll.design.button(mut v, t, "reset", if stopped { t.word("Resume") } else { t.word("Dismiss") },
             .Hub(.ResetAlert(hub.project.clone(), alert.at_)), ftll.design.Button { tone: if stopped { .Primary } else { .Quiet } })
     }

@@ -97,7 +97,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .Draft(owner, generation, key, action) => match owner {
             .File(id) => file_draft_edit(mut app, id, generation, key, move action, mut cmds)
-            .Memory => if app.hub.memory.edit && app.hub.memory.request == 0 {
+            .Memory => if app.hub.memory.edit && app.hub.memory.request == 0 && app.hub.memory.latest.is_none() {
                 hub_edit(mut app.hub.memory.editor, generation, key, move action, mut app.clipboard, mut cmds)
             }
             .Board => if app.hub.board.compose && app.hub.board.pending == 0 {
@@ -570,6 +570,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     let .Some(route) = app.nav.page else { return }
     let t = app.theme
     let home = route.path == "home"
+    let automation = route.path == "automations" && app.hub.rules.creating
     if route.path == "artifacts" && app.hub.reader.expanded && app.hub.studio.slug.is_empty() {
         v.scroll("expanded", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
             if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem.text(t), t.failure) }
@@ -579,6 +580,12 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
+        if automation {
+            ftll.design.label(mut v, t, "automations", t.word("Automations"), ftll.design.TEXT_BAR_TITLE, t.ink)
+            v.spacer("gap", .Fixed(ftll.design.SPACE_X3), .Hug)
+            ftll.design.label(mut v, t, "project", app.hub.name, ftll.design.TEXT_UI, t.ink2)
+            return
+        }
         let title = if home { t.word("Home") } else if t.language == .Spanish { "Enjambre de ${app.hub.name}" } else { "${app.hub.name} swarm" }
         ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
         if !home && app.side.list.project_index.lookup(app.hub.project) is .Some(p) {
@@ -620,7 +627,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         }
         return
     }
-    if !home {
+    if !home && !automation {
         let paths = ["overview", "threads", "memory", "board", "artifacts", "automations", "chat"]
         let labels = [t.word("Overview"), t.word("Threads"), t.word("Memory"), t.word("Board"), t.word("Artifacts"), t.word("Automations"), "Chat"]
         let current: u64 = if route.path == "dreams" { 2 } else { 0 }
@@ -694,6 +701,11 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         if route.path == "history" || route.path == "board" || route.path == "dreams" { inset.top = ftll.design.SPACE_X6 }
         if route.path == "board" || route.path == "dreams" {
             if app.hub.width >= 600.0 { inset.left = ftll.design.SPACE_X10; inset.right = ftll.design.SPACE_X10 }
+        }
+        if route.path == "dreams" { inset.top = ftll.design.SPACE_X8 }
+        if automation && app.hub.width >= 680.0 {
+            inset.left = ftll.design.SPACE_X12
+            inset.right = ftll.design.SPACE_X12
         }
         if overview && app.hub.ticket.is_some() { inset.top = ftll.design.SPACE_X6 }
         if reading && app.hub.width >= 600.0 { inset.left = ftll.design.SPACE_X6; inset.right = ftll.design.SPACE_X6 }
