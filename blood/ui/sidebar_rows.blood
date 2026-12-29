@@ -50,7 +50,7 @@ priv fn side_status(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protoco
 priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.Thread, age: str, name: str, limited: bool) {
     v.row("detail", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         if limited { ftll.design.label(mut v,t,"paused",if t.language == .Spanish { "En pausa por límite de uso" } else { "Paused at usage limit" },ftll.design.TEXT_LIST_META,t.ink2) }
-        else if row.status is .Failed { ftll.design.label(mut v, t, "failed", "Failed", ftll.design.TEXT_LIST_META, t.failure) }
+        else if row.status is .Failed { ftll.design.label(mut v, t, "failed", t.word("Failed"), ftll.design.TEXT_LIST_META, t.failure) }
         if row.pr is .Some(pr) {
             let state: ftll.design.PrState = match pr.state { .Draft => .Draft, .Merged => .Merged, .Closed => .Closed, .Open => .Open }
             let checks: ftll.design.Checks = match pr.checks { .None => .None, .Pending => .Pending, .Passing => .Passing, .Failing => .Failing }
@@ -73,17 +73,18 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     if app.side.menu == .InlineRename && s.selected.contains(thread.id) && s.selected.len() == 1 {
         let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.ink2), border_w: 1.0, radius: ftll.design.RADIUS_CHOICE,
             pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), ..ftll.design.editor_style(t, app.side.title.value) })
-        v.text_field("rename-${thread.id.value}", "Thread title", app.side.title, ui.FieldSpec { style, h: .Fixed(h) }, |move change| .Side(.Title(move change)))
+        v.text_field("rename-${thread.id.value}", t.word("Thread title"), app.side.title, ui.FieldSpec { style, h: .Fixed(h) }, |move change| .Side(.Title(move change)))
         v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
         v.on_key(.Escape, ui.Mods {}, .Side(.Cancel))
         return
     }
-    let age = side_age(std.num.max(app.now_ms, s.now), thread.updated_at)
+    let age = t.word(side_age(std.num.max(app.now_ms, s.now), thread.updated_at))
     let stamp = row.revision * 64 + (if selected { 1 } else { 0 }) + (if dragging { 2 } else { 0 }) +
         (if e.tall { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
     let machine = side_machine_name(app, thread.machine)
     let key = "thread-${thread.id.value}"
-    if v.begin_memo("$key-$machine-${t.text_scale}", stamp ^ side_age_stamp(age)) is .Some(memo) {
+    let spanish = t.language == .Spanish
+    if v.begin_memo("$key-$machine-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
         let fill = if dragging { t.press } else if selected && e.location { t.line_strong } else if selected { t.select } else { t.row_ground }
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
             fade_exit: false, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.SETTLE), clip_children: true,
@@ -181,11 +182,15 @@ priv fn side_extent(s: SideList) -> f32 {
 }
 
 priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: SideList, g: SideSection, closed: bool) {
+    let heading = match g.key {
+        "archive" | "working" | "snoozed" | "settled" | "results" | "Recent" | "Today" | "Yesterday" | "Earlier" => t.word(g.name)
+        _ => g.name.clone()
+    }
     if g.location_rows() {
         v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center,
             gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
             if g.key != "working" { ftll.design.icon(mut v, "group", ftll.design.GLYPH_LIST_TREE, t.ink3, 14.0) }
-            ftll.design.label(mut v, t, "title", g.name, ftll.design.TEXT_SECTION, t.ink2)
+            ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_SECTION, t.ink2)
             v.spacer("fill", .Fill, .Hug)
             ftll.design.label(mut v, t, "count", "${g.rows.len()}", ftll.design.TEXT_LIST_META, if closed && g.waiting > 0 { t.signal } else { t.ink2 })
         }
@@ -193,7 +198,7 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
         return
     }
     if g.fold {
-        side_link(mut v, t, g.key, g.name, .Fold(g.key.clone()), if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, "${g.rows.len()}")
+        side_link(mut v, t, g.key, heading, .Fold(g.key.clone()), if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, "${g.rows.len()}")
         return
     }
     v.row("head-${g.key}", ui.Box { style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -202,10 +207,10 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
             let side = s.projects[p].sidebar
             ftll.design.icon(mut v, "folder", side_glyph(side.icon), if side.icon.is_none() { t.ink2 } else { t.project(side_color(side.color)) })
         }
-        v.text_box("name", g.name, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_LIST_STRONG), color: .Some(t.ink) }))
+        v.text_box("name", heading, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_LIST_STRONG), color: .Some(t.ink) }))
         if closed && g.waiting > 0 { ftll.design.label(mut v, t, "wait", "${g.waiting}", ftll.design.TEXT_LIST_META, t.signal) }
         if g.project is .Some(p) && s.projects[p].id == app.project_id { script_button(app, mut v, true) }
-        if g.project is .Some(p) { icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, "New thread", .Side(.New(p, false))) }
+        if g.project is .Some(p) { icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, t.word("New thread"), .Side(.New(p, false))) }
     }
     v.on_click(.Side(.Fold(g.key.clone())))
     if g.project is .Some(p) { v.on_right_click(.Side(.Show(.Project(p)))) }

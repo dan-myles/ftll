@@ -13,43 +13,43 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
     let row = s.rows[i].data
     let only = s.selected.len() == 1
     let shelf = row.sidebar.shelf
-    if !only || !(shelf is .Pinned) { side_choice(mut v, t, "Pin thread", .Shelve(.Pinned), "⇧⌘P") }
+    if !only || !(shelf is .Pinned) { side_choice(mut v, t, t.word("Pin thread"), .Shelve(.Pinned), "⇧⌘P") }
     if !only || !(shelf is .Active) {
-        let label = match shelf { .Pinned => "Unpin thread", .Snoozed => "Wake", .Archived => "Unarchive", _ => "Back to active" }
-        side_choice(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
+        let label = match shelf { .Pinned => t.word("Unpin thread"), .Snoozed => t.word("Wake"), .Archived => t.word("Unarchive"), _ => t.word("Back to active") }
+        side_choice(mut v, t, if only { label } else { t.word("Back to active") }, .Shelve(.Active))
     }
     if only {
         if row.status == .Interrupted || row.status == .Failed {
             side_choice(mut v, t, if t.language == .Spanish { "Reanudar" } else { "Resume" }, .Resume(row.id.clone(), row.sidebar.finished))
         }
-        side_choice(mut v, t, "Rename…", .Show(.Rename), "F2")
+        side_choice(mut v, t, t.word("Rename…"), .Show(.Rename), "F2")
         if row.sidebar.can.predates_forks {
-            side_choice(mut v, t, "Copy link", .Copy(.Link))
+            side_choice(mut v, t, t.word("Copy link"), .Copy(.Link))
             ftll.design.rule(mut v, t, "rule")
-            ftll.design.paragraph(mut v, t, "why", "Fork unavailable. This thread predates saved agent sessions.", t.ink3, ftll.design.TEXT_CAPTION)
+            ftll.design.paragraph(mut v, t, "why", t.word("Fork unavailable. This thread predates saved agent sessions."), t.ink3, ftll.design.TEXT_CAPTION)
         }
     }
-    side_choice(mut v, t, if row.group.is_some() { "Move to group…" } else { "Add to group…" }, .Show(.Group), "›")
-    if !only || !(shelf is .Snoozed) { side_choice(mut v, t, "Snooze", .Show(.Snooze), "›") }
+    side_choice(mut v, t, if row.group.is_some() { t.word("Move to group…") } else { t.word("Add to group…") }, .Show(.Group), "›")
+    if !only || !(shelf is .Snoozed) { side_choice(mut v, t, t.word("Snooze"), .Show(.Snooze), "›") }
     if only {
-        side_choice(mut v, t, "Copy", .Show(.Copy), "›")
+        side_choice(mut v, t, t.word("Copy"), .Show(.Copy), "›")
         ftll.design.rule(mut v, t, "before-open")
-        side_choice(mut v, t, "Open in new window", .NewWindow)
+        side_choice(mut v, t, t.word("Open in new window"), .NewWindow)
         if row.sidebar.can.fork {
-            side_choice(mut v, t, "Fork from here", .Fork(false))
-            side_choice(mut v, t, "Side chat", .Fork(true))
+            side_choice(mut v, t, t.word("Fork from here"), .Fork(false))
+            side_choice(mut v, t, t.word("Side chat"), .Fork(true))
         }
     }
     ftll.design.rule(mut v, t, "before-archive")
-    if !only || !(shelf is .Archived) { side_choice(mut v, t, "Archive thread", .Shelve(.Archived), "⌘E") }
+    if !only || !(shelf is .Archived) { side_choice(mut v, t, t.word("Archive thread"), .Shelve(.Archived), "⌘E") }
     ftll.design.rule(mut v, t, "before-organize")
-    if only && row.sidebar.can.generate_title { side_choice(mut v, t, "Regenerate title", .Regenerate) }
-    if !only || row.sidebar.unread { side_choice(mut v, t, "Mark as read", .Read(true)) }
-    if !only || !row.sidebar.unread { side_choice(mut v, t, "Mark as unread", .Read(false)) }
-    if !only || !(shelf is .Settled) { side_choice(mut v, t, "Settle", .Shelve(.Settled), "⇧⌘S") }
-    if only { side_choice(mut v, t, "Move to project…", .Show(.Move)) }
+    if only && row.sidebar.can.generate_title { side_choice(mut v, t, t.word("Regenerate title"), .Regenerate) }
+    if !only || row.sidebar.unread { side_choice(mut v, t, t.word("Mark as read"), .Read(true)) }
+    if !only || !row.sidebar.unread { side_choice(mut v, t, t.word("Mark as unread"), .Read(false)) }
+    if !only || !(shelf is .Settled) { side_choice(mut v, t, t.word("Settle"), .Shelve(.Settled), "⇧⌘S") }
+    if only { side_choice(mut v, t, t.word("Move to project…"), .Show(.Move)) }
     ftll.design.rule(mut v, t, "before-delete")
-    side_choice(mut v, t, "Delete…", .Show(.Confirm))
+    side_choice(mut v, t, t.word("Delete…"), .Show(.Confirm))
 }
 
 priv fn side_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move msg: SideMsg, hint: str = "") {
@@ -69,29 +69,29 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
     let menu = app.side.menu
     let title = match menu {
-        .Copy => "Copy"
-        .New => "New thread"
-        .Move => "Move to project"
-        .MoveReview => "Move this thread?"
+        .Copy => t.word("Copy")
+        .New => t.word("New thread")
+        .Move => t.word("Move to project")
+        .MoveReview => t.word("Move this thread?")
         .Project(p) => s.projects[p].name.clone()
-        .Details => "Project identity"
-        .EditProject => "Edit project identity"
-        .Attach => "Attach checkout"
-        .Add => "Add project"
-        .Create => "New project"
-        .Clone => "Clone a repository"
-        .GitHub => "GitHub repositories"
+        .Details => t.word("Project identity")
+        .EditProject => t.word("Edit project identity")
+        .Attach => t.word("Attach checkout")
+        .Add => t.word("Add project")
+        .Create => t.word("New project")
+        .Clone => t.word("Clone a repository")
+        .GitHub => t.word("GitHub repositories")
         .Jobs => "Clones"
-        .Import => "Import conversation"
-        .Publish => "Publish to GitHub"
-        .Workspace => "Where should it run?"
-        .Archive => if s.selected.len() == 1 { "Archive this thread?" } else { "Archive threads?" }
-        .Restore => if s.selected.len() == 1 { "Restore archived thread?" } else { "Restore threads?" }
-        .Confirm => if s.selected.len() == 1 && s.index.lookup(s.selected.keys_view()[0]) is .Some(i) { "Delete “${s.rows[i].data.title}”?" } else { "Delete threads?" }
-        .Group => "Group threads"
-        .Rename => "Rename thread"
-        .Snooze => "Snooze until"
-        _ => if s.selected.len() > 1 { "${s.selected.len()} threads" } else { "Thread" }
+        .Import => t.word("Import conversation")
+        .Publish => t.word("Publish to GitHub")
+        .Workspace => t.word("Where should it run?")
+        .Archive => if s.selected.len() == 1 { t.word("Archive this thread?") } else { t.word("Archive threads?") }
+        .Restore => if s.selected.len() == 1 { t.word("Restore archived thread?") } else { t.word("Restore threads?") }
+        .Confirm => if s.selected.len() == 1 && s.index.lookup(s.selected.keys_view()[0]) is .Some(i) { if t.language == .Spanish { "¿Eliminar «${s.rows[i].data.title}»?" } else { "Delete “${s.rows[i].data.title}”?" } } else { t.word("Delete threads?") }
+        .Group => t.word("Group threads")
+        .Rename => t.word("Rename thread")
+        .Snooze => t.word("Snooze until")
+        _ => if s.selected.len() > 1 { t.count(s.selected.len(), "thread", "threads") } else { t.word("Thread") }
     }
     v.key(.Escape, ui.Mods {}, .Side(.Cancel))
     let sheet = side_sheet(menu)
@@ -99,7 +99,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         v.row("header", ui.Box { align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "heading", title, ftll.design.TEXT_TITLE, t.ink)
             v.spacer("gap", .Fill, .Hug)
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .Side(.Cancel))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Side(.Cancel))
         }
         if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem, t.failure) }
     } else if menu != .Thread { side_link(mut v, t, "back", title, .Cancel, ftll.design.GLYPH_CHEVRON_LEFT, "", true) }
@@ -108,13 +108,13 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             .None => ()
             .Copy => {
                 let data = app.side.copying
-                side_choice(mut v, t, "Copy title", .Copy(.Title))
-                side_choice(mut v, t, "Copy link", .Copy(.Link), "⌥⌘C")
-                side_choice(mut v, t, "Thread ID", .Copy(.Id), "⇧⌘C")
-                if data.folder.is_some() { side_choice(mut v, t, "Folder path", .Copy(.Folder)) }
-                if data.branch.is_some() { side_choice(mut v, t, "Branch name", .Copy(.Branch)) }
-                if data.response.is_some() { side_choice(mut v, t, "Last response", .Copy(.Response)) }
-                else { ftll.design.paragraph(mut v, t, "response", if data.feed.is_some() { "Loading response…" } else { "Response unavailable" }, t.ink3) }
+                side_choice(mut v, t, t.word("Copy title"), .Copy(.Title))
+                side_choice(mut v, t, t.word("Copy link"), .Copy(.Link), "⌥⌘C")
+                side_choice(mut v, t, t.word("Thread ID"), .Copy(.Id), "⇧⌘C")
+                if data.folder.is_some() { side_choice(mut v, t, t.word("Folder path"), .Copy(.Folder)) }
+                if data.branch.is_some() { side_choice(mut v, t, t.word("Branch name"), .Copy(.Branch)) }
+                if data.response.is_some() { side_choice(mut v, t, t.word("Last response"), .Copy(.Response)) }
+                else { ftll.design.paragraph(mut v, t, "response", if data.feed.is_some() { t.word("Loading response…") } else { t.word("Response unavailable") }, t.ink3) }
             }
             .Thread => side_thread_menu(app, mut v)
             .Import => ()
@@ -124,37 +124,37 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             .Jobs => side_clone_menu(app, mut v)
             .Project(p) => {
                 let project = s.projects[p]
-                side_option(mut v, t, "New thread", .New(p, false))
-                if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
+                side_option(mut v, t, t.word("New thread"), .New(p, false))
+                if project.git != .Some(false) { side_option(mut v, t, t.word("New worktree"), .New(p, true)) }
                 let enabled = for hub in app.hub.snapshot.hubs { if hub.project == project.id { break hub.enabled } } else { false }
                 if app.connection == "Connected" {
-                    side_option(mut v, t, if enabled { "Open this project's swarm" } else { "Start a swarm for this project" }, .Swarm(project.id.clone()))
+                    side_option(mut v, t, if enabled { t.word("Open this project's swarm") } else { t.word("Start a swarm for this project") }, .Swarm(project.id.clone()))
                 }
-                side_option(mut v, t, "Attach checkout", .Show(.Attach(p)))
-                side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
-                if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, "Publish to GitHub", .Show(.Publish(p))) }
-                side_option(mut v, t, "Import conversation…", .Import(p))
-                side_option(mut v, t, "Project details", .Show(.Details(p)))
-                side_option(mut v, t, "Edit project", .Show(.EditProject(p)))
-                side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
-                side_option(mut v, t, "Archive project", .ProjectArchive(p))
+                side_option(mut v, t, t.word("Attach checkout"), .Show(.Attach(p)))
+                side_option(mut v, t, t.word("Choose workspace"), .Show(.Workspace(p)))
+                if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, t.word("Publish to GitHub"), .Show(.Publish(p))) }
+                side_option(mut v, t, t.word("Import conversation…"), .Import(p))
+                side_option(mut v, t, t.word("Project details"), .Show(.Details(p)))
+                side_option(mut v, t, t.word("Edit project"), .Show(.EditProject(p)))
+                side_option(mut v, t, if project.sidebar.pinned { t.word("Unpin project") } else { t.word("Pin project") }, .ProjectPin(p))
+                side_option(mut v, t, t.word("Archive project"), .ProjectArchive(p))
             }
             .Details(p) => {
                 let project = s.projects[p]
-                ftll.design.heading(mut v, t, "project", project.name, if project.repo is .Some(repo) { repo.short() } else if project.remote.is_some() { "Git repository" } else { "Local project" })
+                ftll.design.heading(mut v, t, "project", project.name, if project.repo is .Some(repo) { repo.short() } else if project.remote.is_some() { t.word("Git repository") } else { t.word("Local project") })
                 ftll.design.rule(mut v, t, "divider")
-                ftll.design.heading(mut v, t, "display-name", "Display name", project.name)
-                ftll.design.heading(mut v, t, "folder", "Folder", project.path)
+                ftll.design.heading(mut v, t, "display-name", t.word("Display name"), project.name)
+                ftll.design.heading(mut v, t, "folder", t.word("Folder"), project.path)
                 if project.checkouts.is_empty() {
-                    ftll.design.heading(mut v, t, "machine", "Machine", "This machine")
+                    ftll.design.heading(mut v, t, "machine", t.word("Machine"), t.word("This machine"))
                 }
                 for checkout in project.checkouts {
                     ftll.design.heading(mut v, t, checkout.machine.value, side_machine_name(app, .Some(checkout.machine.clone())), checkout.path)
                 }
                 ftll.design.rule(mut v, t, "end")
                 v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel))
-                    ftll.design.button(mut v, t, "edit", "Edit identity", .Side(.Show(.EditProject(p))), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel))
+                    ftll.design.button(mut v, t, "edit", t.word("Edit identity"), .Side(.Show(.EditProject(p))), ftll.design.Button { tone: .Primary })
                 }
             }
             .MoveReview => side_move_view(app, mut v)
@@ -165,17 +165,17 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                     if menu == .Move && !side_can_move(s, p) { continue }
                     side_link(mut v, t, "project-$p", project.name, if menu == .Move { .Move(p) } else { .New(p, false) }, ftll.design.GLYPH_FOLDER, "")
                 }
-                if menu == .New { side_option(mut v, t, "Add project", .Show(.Add), ftll.design.GLYPH_PLUS) }
+                if menu == .New { side_option(mut v, t, t.word("Add project"), .Show(.Add), ftll.design.GLYPH_PLUS) }
             }
             .Snooze => {
                 if app.now_ms > 0 {
-                    side_option(mut v, t, "In an hour", .Shelve(.Snoozed { until: .Some(app.now_ms + 3600000) }))
-                    side_option(mut v, t, "In 3 hours", .Shelve(.Snoozed { until: .Some(app.now_ms + 10800000) }))
-                    if app.tomorrow_nine_ms is .Some(at) && at > app.now_ms { side_option(mut v, t, "Tomorrow at 9 AM", .Shelve(.Snoozed { until: .Some(at) })) }
-                    side_option(mut v, t, "In a day", .Shelve(.Snoozed { until: .Some(app.now_ms + 86400000) }))
-                    side_option(mut v, t, "In a week", .Shelve(.Snoozed { until: .Some(app.now_ms + 604800000) }))
+                    side_option(mut v, t, t.word("In an hour"), .Shelve(.Snoozed { until: .Some(app.now_ms + 3600000) }))
+                    side_option(mut v, t, t.word("In 3 hours"), .Shelve(.Snoozed { until: .Some(app.now_ms + 10800000) }))
+                    if app.tomorrow_nine_ms is .Some(at) && at > app.now_ms { side_option(mut v, t, t.word("Tomorrow at 9 AM"), .Shelve(.Snoozed { until: .Some(at) })) }
+                    side_option(mut v, t, t.word("In a day"), .Shelve(.Snoozed { until: .Some(app.now_ms + 86400000) }))
+                    side_option(mut v, t, t.word("In a week"), .Shelve(.Snoozed { until: .Some(app.now_ms + 604800000) }))
                 }
-                side_option(mut v, t, "Until I wake it", .Shelve(.Snoozed {}))
+                side_option(mut v, t, t.word("Until I wake it"), .Shelve(.Snoozed {}))
                 if app.now_ms > 0 {
                     ftll.design.rule(mut v, t, "custom")
                     ftll.design.field(mut v, t, "duration", "2h, Fri 5pm or Dec 24", app.side.edit, { move text => .Side(.Edit(move text)) })
@@ -183,7 +183,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                     if !app.side.edit.trim().is_empty() {
                         ftll.design.paragraph(mut v, t, "wake", side_wake_preview(app), t.ink2)
                     }
-                    side_option(mut v, t, "Snooze until then", .Submit)
+                    side_option(mut v, t, t.word("Snooze until then"), .Submit)
                 }
             }
             .Archive | .Restore | .Confirm => {
@@ -193,33 +193,33 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                     }
                 }
                 if menu == .Confirm {
-                    ftll.design.paragraph(mut v, t, "warning", "The selected threads and their agent sessions will be deleted. This can’t be undone.", t.ink)
+                    ftll.design.paragraph(mut v, t, "warning", t.word("The selected threads and their agent sessions will be deleted. This can’t be undone."), t.ink)
                 } else if menu == .Restore {
                     for target in app.side.restores {
                         if target.workspace is .Some(workspace) && workspace.parked is .Some(branch) {
                             let machine = side_machine_name(app, target.machine)
-                            ftll.design.paragraph(mut v, t, "workspace-${target.thread.value}", "Recreate the worktree from $branch on $machine.", t.ink2)
+                            ftll.design.paragraph(mut v, t, "workspace-${target.thread.value}", if t.language == .Spanish { "Vuelve a crear el árbol de trabajo a partir de $branch en $machine." } else { "Recreate the worktree from $branch on $machine." }, t.ink2)
                         }
                     }
                 } else {
-                    ftll.design.paragraph(mut v, t, "detail", "You can restore archived threads from the sidebar.", t.ink2)
+                    ftll.design.paragraph(mut v, t, "detail", t.word("You can restore archived threads from the sidebar."), t.ink2)
                 }
                 ftll.design.rule(mut v, t, "divider")
                 v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel), ftll.design.Button { tone: .Quiet })
+                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel), ftll.design.Button { tone: .Quiet })
                     if menu == .Confirm {
-                        ftll.design.button(mut v, t, "delete", "Delete", .Side(.Submit), ftll.design.Button { tone: .Destructive })
+                        ftll.design.button(mut v, t, "delete", t.word("Delete"), .Side(.Submit), ftll.design.Button { tone: .Destructive })
                     } else if menu == .Restore {
-                        ftll.design.button(mut v, t, "restore", if s.selected.len() == 1 { "Restore thread" } else { "Restore threads" }, .Side(.Submit), ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v, t, "restore", if s.selected.len() == 1 { t.word("Restore thread") } else { t.word("Restore threads") }, .Side(.Submit), ftll.design.Button { tone: .Primary })
                     } else {
-                        ftll.design.button(mut v, t, "archive", "Archive", .Side(.Shelve(.Archived)), ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v, t, "archive", t.word("Archive"), .Side(.Shelve(.Archived)), ftll.design.Button { tone: .Primary })
                     }
                 }
             }
             _ => {
-                if menu is .EditProject { ftll.design.label(mut v, t, "name", "Display name", ftll.design.TEXT_UI_STRONG, t.ink) }
-                if menu == .Clone { ftll.design.label(mut v, t, "repo", "Repository URL", ftll.design.TEXT_UI_STRONG, t.ink) }
-                let hint = match menu { .Clone => "URL or owner/name", .Add | .Attach => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
+                if menu is .EditProject { ftll.design.label(mut v, t, "name", t.word("Display name"), ftll.design.TEXT_UI_STRONG, t.ink) }
+                if menu == .Clone { ftll.design.label(mut v, t, "repo", t.word("Repository URL"), ftll.design.TEXT_UI_STRONG, t.ink) }
+                let hint = match menu { .Clone => t.word("URL or owner/name"), .Add | .Attach => t.word("Existing folder path"), .Group => t.word("Group name"), .Rename => t.word("Thread title"), _ => t.word("Project name") }
                 if menu == .Rename {
                     let style = v.style(ui.Style { bg: .Some(t.well), pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
                         radius: ftll.design.RADIUS_CONTROL, border: .Some(t.line), border_w: 1.0, ..ftll.design.editor_style(t, app.side.title.value) })
@@ -227,15 +227,15 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 } else { ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) }) }
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
                 if menu == .Clone {
-                    ftll.design.label(mut v, t, "machine", "Machine", ftll.design.TEXT_UI_STRONG, t.ink)
+                    ftll.design.label(mut v, t, "machine", t.word("Machine"), ftll.design.TEXT_UI_STRONG, t.ink)
                     side_machines(app, mut v, .None)
                     if app.machines.fleet.is_none() && app.side.setup.machine.is_none() {
-                        ftll.design.label(mut v, t, "automatic", "Automatic selection", ftll.design.TEXT_UI, t.ink2)
+                        ftll.design.label(mut v, t, "automatic", t.word("Automatic selection"), ftll.design.TEXT_UI, t.ink2)
                     }
-                    ftll.design.label(mut v, t, "parent-label", "Parent folder", ftll.design.TEXT_UI_STRONG, t.ink)
+                    ftll.design.label(mut v, t, "parent-label", t.word("Parent folder"), ftll.design.TEXT_UI_STRONG, t.ink)
                 }
                 if menu == .Create || menu == .Clone {
-                    ftll.design.field(mut v, t, "parent", "Parent folder (optional)", app.side.setup.parent, { move text => .Side(.Parent(move text)) })
+                    ftll.design.field(mut v, t, "parent", t.word("Parent folder (optional)"), app.side.setup.parent, { move text => .Side(.Parent(move text)) })
                 }
                 if menu == .Create {
                     if ftll.protocol.project_slug(app.side.edit.trim()) is .Some(leaf) {
@@ -244,32 +244,32 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                         let joiner = if parent.ends_with("/") { "" } else { "/" }
                         ftll.design.paragraph(mut v, t, "destination", "$parent$joiner$leaf", t.ink)
                     }
-                    ftll.design.paragraph(mut v, t, "git", "Creates a Git repository on main with a README and a first commit. Git is required on the selected machine.", t.ink2)
+                    ftll.design.paragraph(mut v, t, "git", t.word("Creates a Git repository on main with a README and a first commit. Git is required on the selected machine."), t.ink2)
                 }
                 if menu == .Clone {
-                    ftll.design.field(mut v, t, "folder", "Folder name (optional)", app.side.setup.folder, { move text => .Side(.CloneFolder(move text)) })
+                    ftll.design.field(mut v, t, "folder", t.word("Folder name (optional)"), app.side.setup.folder, { move text => .Side(.CloneFolder(move text)) })
                     if ftll.protocol.github_url(app.side.edit) is .Some(url) && ftll.protocol.repo_name(url) is .Some(repo) {
                         let path = app.side.setup.parent.trim()
                         let parent = if path.is_empty() { "~/Developer" } else { path.clone() }
                         let joiner = if parent.ends_with("/") { "" } else { "/" }
                         let folder = app.side.setup.folder.trim()
                         let leaf = if folder.is_empty() { repo.clone() } else { folder.clone() }
-                        ftll.design.paragraph(mut v, t, "destination", "Clone into $parent$joiner$leaf", t.ink2)
+                        ftll.design.paragraph(mut v, t, "destination", if t.language == .Spanish { "Clonar en $parent$joiner$leaf" } else { "Clone into $parent$joiner$leaf" }, t.ink2)
                     }
                 }
                 if menu == .Add || menu is .Attach || menu == .Create { side_machines(app, mut v, .None) }
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
-                if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
-                let submit = match menu { .EditProject => "Save changes", .Attach => "Attach checkout", .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
+                if menu == .Group { ftll.design.label(mut v, t, "remove", t.word("Leave blank to ungroup"), ftll.design.TEXT_CAPTION, t.ink3) }
+                let submit = match menu { .EditProject => t.word("Save changes"), .Attach => t.word("Attach checkout"), .Clone => t.word("Clone"), .Add => t.word("Add project"), .Create => t.word("Create project"), _ => t.word("Save") }
                 v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    if sheet { ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel), ftll.design.Button { tone: .Quiet }) }
+                    if sheet { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel), ftll.design.Button { tone: .Quiet }) }
                     ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
                 }
                 if menu == .Add {
-                    side_option(mut v, t, "Create a new project", .Show(.Create))
-                    side_option(mut v, t, "Browse GitHub", .Show(.GitHub))
-                    side_option(mut v, t, "Clone repository", .Show(.Clone))
-                    side_option(mut v, t, "View clones", .Jobs)
+                    side_option(mut v, t, t.word("Create a new project"), .Show(.Create))
+                    side_option(mut v, t, t.word("Browse GitHub"), .Show(.GitHub))
+                    side_option(mut v, t, t.word("Clone repository"), .Show(.Clone))
+                    side_option(mut v, t, t.word("View clones"), .Jobs)
                 }
             }
         }
@@ -358,10 +358,10 @@ priv fn side_preview(app: App, mut v: ui.View<Msg>, slot: u64, y: f32) {
             ftll.design.paragraph(mut v, t, "title", thread.title, t.ink, ftll.design.TEXT_UI_STRONG)
             ftll.design.label(mut v, t, "location", "${s.projects[p].name} · $machine", ftll.design.TEXT_UI, t.ink2)
             let status = match thread.status {
-                .Running => "Running", .NeedsApproval => "Needs approval", .NeedsInput => "Needs input",
-                .Failed => "Failed", .Interrupted => "Interrupted", .Idle => "Idle"
+                .Running => t.word("Running"), .NeedsApproval => t.word("Needs approval"), .NeedsInput => t.word("Needs input"),
+                .Failed => t.word("Failed"), .Interrupted => t.word("Interrupted"), .Idle => t.word("Idle")
             }
-            ftll.design.label(mut v, t, "status", "$status · ${thread.backend} · ${side_age(app.now_ms, thread.updated_at)}", ftll.design.TEXT_UI, if row.waiting { t.signal } else { t.ink2 })
+            ftll.design.label(mut v, t, "status", "$status · ${thread.backend} · ${t.word(side_age(app.now_ms, thread.updated_at))}", ftll.design.TEXT_UI, if row.waiting { t.signal } else { t.ink2 })
             if thread.activity is .Some(text) { ftll.design.paragraph(mut v, t, "activity", text, t.ink2) }
             if row.moving is .Some(m) {
                 ftll.design.paragraph(mut v, t, "progress", "${side_transfer_text(m)} · ${m.from_.value} → ${m.to.value}", t.ink2)
@@ -379,9 +379,9 @@ priv fn side_title_error(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.row("title-error", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2) }) { mut v =>
         ftll.design.icon(mut v, "error", ftll.design.GLYPH_X, t.failure)
-        ftll.design.paragraph(mut v, t, "failed", "Title unchanged. $why", t.ink)
-        ftll.design.button(mut v, t, "model", "Text model", .Side(.TitleRecovery(true)))
-        ftll.design.button(mut v, t, "dismiss", "Dismiss", .Side(.TitleRecovery(false)), ftll.design.Button { tone: .Quiet })
+        ftll.design.paragraph(mut v, t, "failed", "${t.word("Title unchanged.")} ${t.word(why)}", t.ink)
+        ftll.design.button(mut v, t, "model", t.word("Text model"), .Side(.TitleRecovery(true)))
+        ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), .Side(.TitleRecovery(false)), ftll.design.Button { tone: .Quiet })
     }
     ftll.design.rule(mut v, t, "title-rule")
 }
@@ -400,10 +400,10 @@ priv fn side_toast(app: App, mut v: ui.View<Msg>) {
             if confirmed { ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.live) }
             else { ftll.design.activity(mut v, t, "saving") }
             v.col("body", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                ftll.design.label(mut v, t, "status", if confirmed { app.side.toast_message } else { "Moving threads…" }, ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "status", if confirmed { app.side.toast_message } else { t.word("Moving threads…") }, ftll.design.TEXT_UI_STRONG, t.ink)
                 if !app.side.toast_title.is_empty() { side_title(mut v, t, app.side.toast_title, false, std.num.max(64.0, width - 136.0)) }
             }
-            ftll.design.button(mut v, t, "undo", "Undo", .Side(.Undo))
+            ftll.design.button(mut v, t, "undo", t.word("Undo"), .Side(.Undo))
         }
     }
 }

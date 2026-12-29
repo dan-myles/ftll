@@ -84,7 +84,7 @@ priv fn branch_heading(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let title = if app.side.list.index.lookup(parent) is .Some(i) { app.side.list.rows[i].data.title.clone() } else { app.parent_title.clone() }
     v.row("side-heading", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.label(mut v, t, "heading", "Side conversation", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.label(mut v, t, "heading", t.word("Side conversation"), ftll.design.TEXT_UI_STRONG, t.ink)
         ftll.design.icon(mut v, "fork", ftll.design.GLYPH_GIT_FORK, t.ink3)
         let font = t.font(ftll.design.TEXT_UI)
         v.text_box("source", "From $title", .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))

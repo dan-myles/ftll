@@ -95,7 +95,7 @@ priv fn thread_choice(app: App, mut v: ui.View<Msg>, machine: ftll.protocol.Mach
         for e in f.machines {
             if e.machine.id != machine { continue }
             if e.host is .Some(h) && e.machine.load is .Some(load) && h.roles.full(load.running_threads) {
-                note = "Wait for a free slot · $detail"
+                note = if app.theme.language == .Spanish { "Esperar a que quede un hueco · $detail" } else { "Wait for a free slot · $detail" }
             }
             break
         }
@@ -110,8 +110,8 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
     if owner is .Some(index) {
         let project = app.side.list.projects[index]
         let copy = can_copy_project(project)
-        let detail = if copy { "Prefer an available checkout, or clone if needed" } else { "Use the least busy available checkout" }
-        ftll.design.row(mut v,app.theme,"auto","Automatic",ftll.design.Row { detail, selected: selected.is_none() })
+        let detail = if copy { app.theme.word("Prefer an available checkout, or clone if needed") } else { app.theme.word("Use the least busy available checkout") }
+        ftll.design.row(mut v,app.theme,"auto",app.theme.word("Automatic"),ftll.design.Row { detail, selected: selected.is_none() })
         v.on_click(.Side(.Machine(.None)))
         for c in project.checkouts {
             if seen.insert(c.machine.value.clone()) && thread_checkout(app,project,c.machine) { thread_choice(app,mut v,c.machine,c.path) }
@@ -121,13 +121,13 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
                 let id = e.machine.id
                 if !seen.insert(id.value.clone()) || !thread_checkout(app,project,id) { continue }
                 if e.host is .Some(h) && (!h.roles.threads || (h.roles.cordon ?? false)) { continue }
-                thread_choice(app,mut v,id,"Clones the repository first")
+                thread_choice(app,mut v,id,app.theme.word("Clones the repository first"))
             }
         }
         return
     }
     if app.machines.fleet is .Some(fleet) && !fleet.machines.is_empty() {
-        side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
+        side_link(mut v, app.theme, "auto", app.theme.word("Automatic"), .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
         for entry in fleet.machines {
             let id = entry.machine.id
             if !seen.insert(id.value.clone()) { continue }
@@ -139,7 +139,7 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
             let machine = checkout.machine
             if !seen.insert(machine.value.clone()) { continue }
             if seen.len() == 1 {
-                side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
+                side_link(mut v, app.theme, "auto", app.theme.word("Automatic"), .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
             }
             let label = side_machine_name(app, .Some(machine.clone()))
             side_link(mut v, app.theme, "machine-${machine.value}", label, .Machine(.Some(machine.clone())), ftll.design.GLYPH_FOLDER, if selected == .Some(machine.clone()) { "✓" } else { "" })
@@ -165,21 +165,21 @@ priv fn side_keep_workspace(mut side: SideArea, project: ftll.protocol.ProjectId
 priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
     let t = app.theme
     let projects = app.side.list.projects
-    ftll.design.paragraph(mut v,t,"help","A new thread in ${projects[owner].name}. Its agent, files and git live on that machine.",t.ink2)
+    ftll.design.paragraph(mut v,t,"help",if t.language == .Spanish { "Nuevo hilo en ${projects[owner].name}. El agente, los archivos y Git estarán en ese equipo." } else { "A new thread in ${projects[owner].name}. Its agent, files and git live on that machine." },t.ink2)
     side_machines(app, mut v, .Some(owner))
     let use_tree = side_default_workspace(app, projects[owner].id) is .NewWorktree
     if app.side.setup.machine is .Some(id) && (!thread_host_issue(app,id).is_empty() || !thread_checkout(app,projects[owner],id)) {
-        ftll.design.paragraph(mut v,t,"unavailable","Choose an available machine or Automatic to start.",t.ink2)
-        side_option(mut v,t,"Cancel",.Cancel)
+        ftll.design.paragraph(mut v,t,"unavailable",t.word("Choose an available machine or Automatic to start."),t.ink2)
+        side_option(mut v,t,t.word("Cancel"),.Cancel)
         return
     }
     if app.side.setup.pick_host {
         ftll.design.rule(mut v,t,"line")
         v.row("actions",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v,t,"options","Workspace options",.Side(.WorkspaceOptions),ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v,t,"options",t.word("Workspace options"),.Side(.WorkspaceOptions),ftll.design.Button { tone: .Quiet })
             v.spacer("gap",.Fill,.Hug)
-            ftll.design.button(mut v,t,"cancel","Cancel",.Side(.Cancel),ftll.design.Button { tone: .Quiet })
-            ftll.design.button(mut v,t,"start",if use_tree { "Start in new worktree" } else { "Start thread" },.Side(.Workspace(owner,use_tree)),ftll.design.Button { tone: .Primary, large: true })
+            ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.Side(.Cancel),ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v,t,"start",if use_tree { t.word("Start in new worktree") } else { t.word("Start thread") },.Side(.Workspace(owner,use_tree)),ftll.design.Button { tone: .Primary, large: true })
         }
         return
     }
@@ -189,10 +189,10 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
         side_link(mut v, t, "member-$p", project.name, .Member(p), ftll.design.GLYPH_FOLDER, if app.side.setup.members.contains(p) { "✓" } else { "" })
     }
     if app.side.setup.members.is_empty() {
-        ftll.design.button(mut v,t,"start","Start in project folder",.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
+        ftll.design.button(mut v,t,"start",t.word("Start in project folder"),.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
         if projects[owner].git != .Some(false) {
-            ftll.design.field(mut v, t, "base", "Base branch (optional)", app.side.edit, { move text => .Side(.Edit(move text)) })
-            side_option(mut v, t, "New worktree", .Workspace(owner, true))
+            ftll.design.field(mut v, t, "base", t.word("Base branch (optional)"), app.side.edit, { move text => .Side(.Edit(move text)) })
+            side_option(mut v, t, t.word("New worktree"), .Workspace(owner, true))
         }
     } else { side_option(mut v, t, "Start with ${app.side.setup.members.len() + 1} repositories", .Workspace(owner, false)) }
 }
@@ -329,32 +329,32 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
 priv fn side_clone_menu(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     if app.side.setup.jobs.is_empty() {
-        ftll.design.label(mut v, t, "empty", if app.side.setup.pending.is_some() { "Loading clones…" } else { "No clones" }, ftll.design.TEXT_UI, t.ink2)
+        ftll.design.label(mut v, t, "empty", if app.side.setup.pending.is_some() { t.word("Loading clones…") } else { t.word("No clones") }, ftll.design.TEXT_UI, t.ink2)
     }
     for i in 0..app.side.setup.jobs.len() {
         let job = app.side.setup.jobs[i]
-        let state = match job.state { .Running => job.stage.label(), .Done => "Done", .Cancelled => "Cancelled", .Failed => job.error.clone() ?? "Failed" }
+        let state = match job.state { .Running => t.word(job.stage.label()), .Done => t.word("Done"), .Cancelled => t.word("Cancelled"), .Failed => job.error.clone() ?? t.word("Failed") }
         let machine = side_machine_name(app, job.machine)
         ftll.design.row(mut v, t, "clone-$i", job.path, ftll.design.Row { detail: "$state · $machine",
             meta: if job.percent is .Some(n) && !job.state.ended() { "$n%" } else { "" } })
         if !job.state.ended() && job.percent is .Some(n) {
             ftll.design.segmented_progress(mut v, t, "progress-$i", n)
         }
-        if !job.state.ended() { side_link(mut v, t, "cancel-$i", "Cancel clone", .StopClone(job.id.clone(), job.machine.clone()), ftll.design.GLYPH_X, "") }
+        if !job.state.ended() { side_link(mut v, t, "cancel-$i", t.word("Cancel clone"), .StopClone(job.id.clone(), job.machine.clone()), ftll.design.GLYPH_X, "") }
     }
     ftll.design.rule(mut v, t, "divider")
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
-        ftll.design.button(mut v, t, "refresh", "Refresh", .Side(.Jobs))
-        ftll.design.button(mut v, t, "hide", "Hide", .Side(.Cancel), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "refresh", t.word("Refresh"), .Side(.Jobs))
+        ftll.design.button(mut v, t, "hide", t.word("Hide"), .Side(.Cancel), ftll.design.Button { tone: .Primary })
     }
 }
 
 priv fn side_github(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let setup = app.side.setup
-    ftll.design.field(mut v, t, "find", "Filter repositories", app.side.edit, { move text => .Side(.Edit(move text)) })
+    ftll.design.field(mut v, t, "find", t.word("Filter repositories"), app.side.edit, { move text => .Side(.Edit(move text)) })
     if setup.pending.is_some() {
-        ftll.design.label(mut v, t, "loading", "Loading repositories…", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.label(mut v, t, "loading", t.word("Loading repositories…"), ftll.design.TEXT_UI, t.ink2)
         return
     }
     if !setup.note.is_empty() { ftll.design.paragraph(mut v, t, "note", setup.note, t.ink2) }
@@ -364,12 +364,12 @@ priv fn side_github(app: App, mut v: ui.View<Msg>) {
         let repo = setup.repos[i]
         if !query.is_empty() && !std.text.lower(repo.name).contains(query) && !std.text.lower(repo.description).contains(query) { continue }
         count += 1
-        let visibility = if repo.private { "Private" } else { "Public" }
+        let visibility = if repo.private { t.word("Private") } else { t.word("Public") }
         let detail = if repo.default_branch is .Some(branch) { "$visibility · $branch" } else { visibility.clone() }
         ftll.design.row(mut v, t, "repo-$i", repo.name, ftll.design.Row { detail: move detail })
         v.on_click(.Side(.Repository(setup.catalog, i)))
     }
-    if count == 0 && setup.note.is_empty() { ftll.design.label(mut v, t, "none", "No matching repositories", ftll.design.TEXT_UI, t.ink2) }
-    side_option(mut v, t, "Refresh", .Show(.GitHub))
-    side_option(mut v, t, "Enter a repository URL", .Show(.Clone))
+    if count == 0 && setup.note.is_empty() { ftll.design.label(mut v, t, "none", t.word("No matching repositories"), ftll.design.TEXT_UI, t.ink2) }
+    side_option(mut v, t, t.word("Refresh"), .Show(.GitHub))
+    side_option(mut v, t, t.word("Enter a repository URL"), .Show(.Clone))
 }

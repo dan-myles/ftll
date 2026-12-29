@@ -22,7 +22,7 @@ priv fn side_identity(app: App, mut v: ui.View<Msg>, project: u64) {
     let colors: Vec<ftll.protocol.ProjectColor> = [.Mint, .Blue, .Coral, .Gold, .Mauve, .Slate]
     let color = app.side.color ?? app.side.list.projects[project].sidebar.color
     let t = app.theme
-    ftll.design.label(mut v, t, "icons", "Icon", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.label(mut v, t, "icons", t.word("Icon"), ftll.design.TEXT_UI_STRONG, t.ink)
     let count: u64 = if v.width() < 420.0 { 4 } else { 8 }
     for n in 0..(8 / count) {
         v.row_ix(n, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -47,6 +47,6 @@ priv fn side_identity(app: App, mut v: ui.View<Msg>, project: u64) {
             v.describe_radio(active)
         }
     }
-    ftll.design.paragraph(mut v, t, "explanation", "Changing the display name leaves the folder and remote unchanged.", t.ink2)
+    ftll.design.paragraph(mut v, t, "explanation", t.word("Changing the display name leaves the folder and remote unchanged."), t.ink2)
     ftll.design.rule(mut v, t, "divider")
 }

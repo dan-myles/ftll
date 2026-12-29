@@ -147,11 +147,13 @@ priv fn side_wake_preview(app: App) -> str {
     let local = if side_when(text, app.now_ms, app.tomorrow_nine_ms) is .Some(at) {
         if at - app.now_ms >= 86400000 {
             let minutes = (at - app.now_ms) / 60000
+            if app.theme.language == .Spanish { return "Se reanudará en ${minutes / 1440} d ${minutes / 60 % 24} h ${minutes % 60} min" }
             return "Wakes in ${minutes / 1440}d ${minutes / 60 % 24}h ${minutes % 60}m"
         }
         at / 1000 + app.zone_seconds
     } else { side_local_time(text, now) ?? 0 }
-    if local <= now || local - now > 31622400 || local > 9223372036 { return "Enter a future time within a year" }
+    if local <= now || local - now > 31622400 || local > 9223372036 { return app.theme.word("Enter a future time within a year") }
     let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: local * 1000000000 })
-    "Wakes ${stamp[0..10]} at ${stamp[11..16]}"
+    if app.theme.language == .Spanish { "Se reanudará el ${app.theme.day(stamp[0..10].clone())} a las ${stamp[11..16]}" }
+    else { "Wakes ${stamp[0..10]} at ${stamp[11..16]}" }
 }

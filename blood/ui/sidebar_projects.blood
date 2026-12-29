@@ -109,29 +109,29 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
     let unit = std.num.max(24.0, (width - ftll.design.SPACE_X6 * 2.0) / 10.0)
     v.col("projects-index", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X6, 0.0), gap: ftll.design.SPACE_X4 }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center }) { mut v =>
-            icon_button(mut v, t, "close", ftll.design.GLYPH_CHEVRON_LEFT, "Back", .CloseArea(.Page))
-            ftll.design.label(mut v, t, "title", "Projects", ftll.design.TEXT_UI_STRONG, t.ink)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Back"), .CloseArea(.Page))
+            ftll.design.label(mut v, t, "title", t.word("Projects"), ftll.design.TEXT_UI_STRONG, t.ink)
         }
         ftll.design.rule(mut v, t, "line")
         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             v.col("description", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.label(mut v, t, "title", "Projects", ftll.design.TEXT_TITLE, t.ink)
-                let repos = if page.locations.len() == 1 { "1 repo" } else { "${page.locations.len()} repos" }
-                let machines = if page.machines == 1 { "1 machine" } else { "${page.machines} machines" }
-                ftll.design.label(mut v, t, "summary", "$repos on $machines", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "title", t.word("Projects"), ftll.design.TEXT_TITLE, t.ink)
+                let repos = t.count(page.locations.len(), "repo", "repos")
+                let machines = t.count(page.machines, "machine", "machines")
+                ftll.design.label(mut v, t, "summary", if t.language == .Spanish { "$repos en $machines" } else { "$repos on $machines" }, ftll.design.TEXT_UI, t.ink2)
             }
-            side_project_button(mut v, t, "create", "New project", .Create)
-            side_project_button(mut v, t, "add", "Add a repo", .Add)
+            side_project_button(mut v, t, "create", t.word("New project"), .Create)
+            side_project_button(mut v, t, "add", t.word("Add a repo"), .Add)
         }
-        ftll.design.field(mut v, t, "query", "Find a project", page.query, { move text => .Side(.ProjectsQuery(move text)) })
+        ftll.design.field(mut v, t, "query", t.word("Find a project"), page.query, { move text => .Side(.ProjectsQuery(move text)) })
         v.key(.Escape, ui.Mods {}, .CloseArea(.Page))
         v.scroll("list", ui.Box { h: .Fill }) { mut v =>
             v.row("columns", ui.Box {}) { mut v =>
-                side_cell(mut v, t, "name", "Project", unit * 3.0)
-                side_cell(mut v, t, "machine", "Machine", unit * 2.0)
-                side_cell(mut v, t, "branch", "Branch", unit * 2.0)
-                side_cell(mut v, t, "count", "Threads", unit * 1.5)
-                side_cell(mut v, t, "age", "Last active", unit * 1.5)
+                side_cell(mut v, t, "name", t.word("Project"), unit * 3.0)
+                side_cell(mut v, t, "machine", t.word("Machine"), unit * 2.0)
+                side_cell(mut v, t, "branch", t.word("Branch"), unit * 2.0)
+                side_cell(mut v, t, "count", t.word("Threads"), unit * 1.5)
+                side_cell(mut v, t, "age", t.word("Last active"), unit * 1.5)
             }
             for i in 0..page.locations.len() {
                 let row = page.locations[i]
@@ -143,7 +143,7 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
                     side_cell(mut v, t, "machine", row.name, unit * 2.0)
                     side_cell(mut v, t, "branch", row.branch, unit * 2.0)
                     side_cell(mut v, t, "count", "${row.threads}", unit * 1.5)
-                    side_cell(mut v, t, "age", if row.latest == 0 { "–" } else { side_age(app.now_ms, row.latest) }, unit * 1.5)
+                    side_cell(mut v, t, "age", if row.latest == 0 { "–" } else { t.word(side_age(app.now_ms, row.latest)) }, unit * 1.5)
                 }
                 v.on_click(.Side(.Checkout(i)))
                 v.on_right_click(.Side(.Show(.Project(row.project))))
@@ -153,12 +153,12 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
             for p in 0..app.side.list.projects.len() {
                 let project = app.side.list.projects[p]
                 if !project.sidebar.archived || !std.text.lower(project.name).contains(query) { continue }
-                if !heading { ftll.design.heading(mut v, t, "archived", "Recently archived"); heading = true }
+                if !heading { ftll.design.heading(mut v, t, "archived", t.word("Recently archived")); heading = true }
                 let title = if project.sidebar.archived_at is .Some(ms) && ms >= 0 && ms <= 9223372036854 {
                     let date = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
-                    "${project.name} · ${date[0..10]}"
+                    "${project.name} · ${t.day(date[0..10].clone())}"
                 } else { project.name.clone() }
-                side_link(mut v, t, "archive-$p", title, .ProjectArchive(p), ftll.design.GLYPH_FOLDER, "Restore")
+                side_link(mut v, t, "archive-$p", title, .ProjectArchive(p), ftll.design.GLYPH_FOLDER, t.word("Restore"))
             }
         }
     }

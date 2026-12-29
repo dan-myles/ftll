@@ -326,3 +326,17 @@ pub fn Theme.status(t: Theme, state: Status) -> ui.Color {
 pub fn Theme.word(t: Theme, english: str) -> str {
     t.language.word(english)
 }
+
+// Use complete singular and plural nouns, including their adjectives.
+pub fn Theme.count(t: Theme, n: u64, one: str, many: str) -> str {
+    let unit = t.word(if n == 1 { one } else { many })
+    "$n $unit"
+}
+
+// The wire and the editable value stay ISO. Format only the displayed day.
+pub fn Theme.day(t: Theme, iso: str) -> str {
+    if t.language == .Spanish && iso.len() == 10 && iso.byte(4) == '-' && iso.byte(7) == '-' &&
+        iso.is_char_boundary(8) && iso.is_char_boundary(5) {
+        "${iso[8..10]}/${iso[5..7]}/${iso[0..4]}"
+    } else { iso.clone() }
+}

@@ -79,9 +79,9 @@ priv fn side_move_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.paragraph(mut v, t, "project", app.side.list.projects[p].name, t.ink)
     }
     ftll.design.paragraph(mut v, t, "checkout", choice.path, t.ink2, ftll.design.TEXT_UI)
-    if choice.pending.is_some() { ftll.design.label(mut v, t, "busy", "Moving thread…", ftll.design.TEXT_UI, t.ink2) }
+    if choice.pending.is_some() { ftll.design.label(mut v, t, "busy", t.word("Moving thread…"), ftll.design.TEXT_UI, t.ink2) }
     else {
-        ftll.design.button(mut v, t, "move", "Move thread", .Side(.Submit), ftll.design.Button { tone: .Primary })
-        side_option(mut v, t, "Cancel", .Cancel)
+        ftll.design.button(mut v, t, "move", t.word("Move thread"), .Side(.Submit), ftll.design.Button { tone: .Primary })
+        side_option(mut v, t, t.word("Cancel"), .Cancel)
     }
 }

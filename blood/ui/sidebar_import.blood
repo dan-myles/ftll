@@ -108,23 +108,23 @@ priv fn side_import_view(app: App, mut v: ui.View<Msg>) {
     let d = app.side.session
     let t = app.theme
     let .Some(i) = app.side.list.project_index.lookup(d.project) else { return }
-    ftll.design.label(mut v, t, "title", "Import conversation into ${app.side.list.projects[i].name}", ftll.design.TEXT_TITLE, t.ink)
-    ftll.design.paragraph(mut v, t, "source", "${d.agent} session · ${d.path} · ${d.messages.len()} messages", t.ink2, ftll.design.TEXT_UI)
-    if d.shortened { ftll.design.paragraph(mut v, t, "shortened", "Only the most recent messages fit. Earlier messages will be left out.", t.ink2) }
+    ftll.design.label(mut v, t, "title", if t.language == .Spanish { "Importar conversación a ${app.side.list.projects[i].name}" } else { "Import conversation into ${app.side.list.projects[i].name}" }, ftll.design.TEXT_TITLE, t.ink)
+    ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "Sesión de ${d.agent} · ${d.path} · ${t.count(d.messages.len(), "message", "messages")}" } else { "${d.agent} session · ${d.path} · ${t.count(d.messages.len(), "message", "messages")}" }, t.ink2, ftll.design.TEXT_UI)
+    if d.shortened { ftll.design.paragraph(mut v, t, "shortened", t.word("Only the most recent messages fit. Earlier messages will be left out."), t.ink2) }
     if d.pages.get_view(d.page) is .Some(page) {
         v.scroll("preview-${d.page}", ui.Box { max_h: v.height() * 0.42, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
             ftll.design.paragraph(mut v, t, "page", page, t.ink, ftll.design.TEXT_UI)
         }
     }
-    if d.page > 0 { side_option(mut v, t, "Previous page", .Preview(d.page - 1)) }
-    if d.page + 1 < d.pages.len() { side_option(mut v, t, "Next page (${d.page + 2} of ${d.pages.len()})", .Preview(d.page + 1)) }
+    if d.page > 0 { side_option(mut v, t, t.word("Previous page"), .Preview(d.page - 1)) }
+    if d.page + 1 < d.pages.len() { side_option(mut v, t, if t.language == .Spanish { "Página siguiente (${d.page + 2} de ${d.pages.len()})" } else { "Next page (${d.page + 2} of ${d.pages.len()})" }, .Preview(d.page + 1)) }
     if d.draft.is_empty() && d.quote.is_empty() && d.files.is_empty() && !app.conversations.contains(app.thread) {
-        side_toggle(mut v, t, "include", "Attach to first draft", d.include, .Side(.Include))
-        ftll.design.paragraph(mut v, t, "explain", "The agent starts fresh. It sees the imported text only if you send the attachment.", t.ink2, ftll.design.TEXT_UI)
-    } else { ftll.design.paragraph(mut v, t, "draft", "Your current draft will stay open.", t.ink2) }
+        side_toggle(mut v, t, "include", t.word("Attach to first draft"), d.include, .Side(.Include))
+        ftll.design.paragraph(mut v, t, "explain", t.word("The agent starts fresh. It sees the imported text only if you send the attachment."), t.ink2, ftll.design.TEXT_UI)
+    } else { ftll.design.paragraph(mut v, t, "draft", t.word("Your current draft will stay open."), t.ink2) }
     ftll.design.rule(mut v, t, "divider")
     v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel), ftll.design.Button { tone: .Quiet })
-        ftll.design.button(mut v, t, "confirm", "Import", .Side(.Submit), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "confirm", t.word("Import"), .Side(.Submit), ftll.design.Button { tone: .Primary })
     }
 }

@@ -30,7 +30,7 @@ priv fn side_tabs(app: App, mut v: ui.View<Msg>) {
     let s = app.side
     let capacity = std.num.max(1, std.num.max(0.0, (v.width() - 370.0) / 204.0).to_u64())
     let start = std.num.min(s.tab_start, if s.tabs.len() > capacity { s.tabs.len() - capacity } else { 0 })
-    if start > 0 { icon_button(mut v, t, "earlier", ftll.design.GLYPH_CHEVRON_LEFT, "Earlier tabs", .Side(.Tabs(start - 1))) }
+    if start > 0 { icon_button(mut v, t, "earlier", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Earlier tabs"), .Side(.Tabs(start - 1))) }
     for n in start..std.num.min(start + capacity, s.tabs.len()) {
         let id = s.tabs[n]
         let .Some(i) = s.list.index.lookup(id) else { continue }
@@ -40,7 +40,7 @@ priv fn side_tabs(app: App, mut v: ui.View<Msg>) {
         v.row("tab-${id.value}", ui.Box { w: .Fixed(196.0), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), gap: ftll.design.SPACE_X1, style }) { mut v =>
             side_title(mut v, t, thread.title, active || thread.sidebar.unread, 130.0)
             if thread.status != .Idle { side_status(mut v, t, thread, "", s.list.rows[i].limited && thread.status == .Failed) }
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close tab", .Side(.CloseTab(n)))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close tab"), .Side(.CloseTab(n)))
         }
         v.on_click(.WatchThread(id.clone()))
         v.describe_click_label(thread.title)
@@ -55,5 +55,5 @@ priv fn side_tabs(app: App, mut v: ui.View<Msg>) {
     for i in 0..s.tabs.len() {
         if s.tabs[i] == app.thread { v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Side(.CloseTab(i))); break }
     }
-    if start + capacity < s.tabs.len() { icon_button(mut v, t, "later", ftll.design.GLYPH_CHEVRON_RIGHT, "Later tabs", .Side(.Tabs(start + 1))) }
+    if start + capacity < s.tabs.len() { icon_button(mut v, t, "later", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Later tabs"), .Side(.Tabs(start + 1))) }
 }
