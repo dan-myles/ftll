@@ -24,3 +24,27 @@ test "an untrusted role is refused and protocol mismatch is reported before admi
         }
     }
 }
+
+test "optional frames are skipped and required unknown frames close a symmetric link" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (a, b) = std.os.unix_pair_nonblocking()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let x = Stream.socket(a)?
+        let y = Stream.socket(b)?
+        let left = Link.new(true, MIN_FRAME, MIN_FRAME)?
+        let right = Link.new(false, MIN_FRAME, MIN_FRAME)?
+        let until = std.sys.Clock.now() + HANDSHAKE_NS
+        y.write([0,0,0,4,154,1,2,3], until)?
+        right.write(y, .Ping(77))?
+        let id = right.request(y, [123,125], REQUEST_MS)?
+        assert(left.next_frame(x)? == .Request(id, REQUEST_MS, [123,125]))
+        assert(y.read_frame(MIN_FRAME, until)? == .Pong(77))
+        left.answer(x, id, [49], false)?
+        assert(right.next_frame(y)? == .Reply(id, [49]))
+        y.write([0,0,0,1,60], until)?
+        let outcome = try left.next_frame(x)
+        assert(outcome is .Err(.InvalidFrame(.UnknownKind(60))))
+        assert((try left.next_frame(x)).is_err())
+    }
+}
