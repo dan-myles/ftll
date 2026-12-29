@@ -1,0 +1,42 @@
+namespace ftll.satellite
+
+test "read-only actions pass while secrets, mixed requests and unknown tools ask" {
+    let modes: Vec<ftll.protocol.RuntimeMode> = [.ApprovalRequired,.Auto,.AutoAcceptEdits]
+    for mode in modes {
+        for action in ["glob","grep","webfetch","websearch","question","skill","subagent","todowrite","ftll_machine","ftll_ask_user","ftll_visual","ftll_project_memory","ftll_chief","ftll_canvas","ftll_captain_drive"] {
+            assert decide(mode,[],action,["*"]) == .Allow
+        }
+        for action in ["shell","webfetch_send","probe_touch","some_new_tool","opencode_list_mcp_resources","opencode_read_mcp_resource","list","lsp"] {
+            assert decide(mode,[],action,["*"]) == .Ask
+        }
+        assert decide(mode,[],"ftll_thread",["list","read","wait"]) == .Allow
+        assert decide(mode,[],"ftll_thread",[]) == .Ask
+        assert decide(mode,[],"ftll_thread",["list","send"]) == .Ask
+        assert decide(mode,[],"read",["a.rs",".env.example"]) == .Allow
+        assert decide(mode,[],"read",["a.rs",".env"]) == .Ask
+        assert decide(mode,[],"read",[".ENV.local"]) == .Ask
+        for path in ["/p/opencode.json","opencode.jsonc","/p/.opencode/plugins/x.ts","C:\\p\\.OpenCode\\a.json"] {
+            assert decide(mode,[],"edit",[path.clone()]) == .Ask
+        }
+        assert (decide(mode,[],"edit",["a.rs"]) == .Allow) == (mode == .AutoAcceptEdits)
+    }
+    assert decide(.FullAccess,[],"shell",["rm -rf /"]) == .Allow
+    assert decide(.FullAccess,[],"probe_touch",["*"]) == .Allow
+}
+
+test "grants must cover every resource and name artifact publication explicitly" {
+    let grants: Vec<ftll.protocol.PermissionGrant> = [ftll.protocol.PermissionGrant { action: "shell", pattern: "git push *" }]
+    assert decide(.ApprovalRequired,grants,"shell",["git push","git push origin main"]) == .Allow
+    assert decide(.ApprovalRequired,grants,"shell",["git push","rm x"]) == .Ask
+    assert decide(.ApprovalRequired,grants,"edit",["git push x"]) == .Ask
+    assert !granted(grants,"shell",[])
+    assert decide(.FullAccess,[ftll.protocol.PermissionGrant { action: "*", pattern: "*" }],"artifact_publish",["x"]) == .Ask
+    assert granted([ftll.protocol.PermissionGrant { action: "artifact_publish", pattern: "*" }],"artifact_publish",["x"])
+    assert !wildcard("?","🚀",false)
+    assert wildcard("??","🚀",false)
+    assert wildcard("*x*y","xy\nx\ny",false)
+    assert !wildcard("Ä","ä",true)
+    assert wildcard("D:/work/*","d:\\Work\\x",true)
+    assert !ignores_case("read","wrk_1:/home/file")
+    assert ignores_case("read","wrk_1:C:/home/file")
+}

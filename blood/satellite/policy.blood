@@ -1,0 +1,129 @@
+namespace ftll.satellite
+
+@derive(Copy, Eq)
+pub enum Verdict { Allow, Ask }
+
+priv fn folded(unit: u16, insensitive: bool) -> u16 {
+    if insensitive && unit >= 97 && unit <= 122 { unit - 32 } else { unit }
+}
+
+priv fn glob(pattern: [u16], text: [u16], insensitive: bool) -> bool {
+    let p: u64 = 0
+    let t: u64 = 0
+    let after_star: u64 = 0
+    let retry: u64 = 0
+    while t < text.len() {
+        if p < pattern.len() && pattern[p] == 42 {
+            p += 1
+            after_star = p
+            retry = t
+        } else if p < pattern.len() && (pattern[p] == 63 || folded(pattern[p],insensitive) == folded(text[t],insensitive)) {
+            p += 1
+            t += 1
+        } else if after_star != 0 {
+            retry += 1
+            t = retry
+            p = after_star
+        } else { return false }
+    }
+    while p < pattern.len() && pattern[p] == 42 { p += 1 }
+    p == pattern.len()
+}
+
+pub fn wildcard(pattern: str, text: str, insensitive: bool) -> bool {
+    let p = std.utf16.utf8_to_utf16(pattern.replace("\\","/"))
+    let t = std.utf16.utf8_to_utf16(text.replace("\\","/"))
+    (pattern.ends_with(" *") && glob(p[0..p.len()-2],t,insensitive)) || glob(p,t,insensitive)
+}
+
+priv fn lower(b: u8) -> bool { b >= 97 && b <= 122 }
+priv fn letter(b: u8) -> bool { lower(b) || (b >= 65 && b <= 90) }
+priv fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+priv fn windows_path(s: str) -> bool {
+    s.starts_with("//") || s.starts_with("\\\\") ||
+        (s.len() >= 3 && letter(s.byte(0)) && s.byte(1) == 58 && (s.byte(2) == 47 || s.byte(2) == 92))
+}
+
+priv fn machine_prefix(s: str) -> bool {
+    if s.len() < 2 || s.len() > 63 || !lower(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !lower(b) && !digit(b) && b != 45 { return false }
+    }
+    true
+}
+
+priv fn workspace_prefix(s: str) -> bool {
+    if !s.starts_with("wrk_") || s.len() == 4 { return false }
+    for i in 4..s.len() {
+        let b = s.byte(i)
+        if !letter(b) && !digit(b) && b != 45 && b != 95 { return false }
+    }
+    true
+}
+
+pub fn ignores_case(action: str, resource: str) -> bool {
+    if action != "external_directory" && action != "read" && action != "edit" { return std.os.windows() }
+    if windows_path(resource) { return true }
+    if (try resource.find(":")) is .Ok(i) {
+        let prefix = resource[0..i]
+        let workspace = workspace_prefix(prefix)
+        if (workspace || machine_prefix(prefix)) && windows_path(resource[i+1..resource.len()]) { return true }
+        if workspace { return false }
+    }
+    std.os.macos() || std.os.windows()
+}
+
+pub fn granted(grants: Vec<ftll.protocol.PermissionGrant>, action: str, resources: Vec<str>) -> bool {
+    if resources.is_empty() { return false }
+    for resource in resources {
+        let covered = for grant in grants {
+            if grant.action != action && (action == "artifact_publish" || !wildcard(grant.action,action,std.os.windows())) { continue }
+            if wildcard(grant.pattern,resource,ignores_case(action,resource)) {
+                break true
+            }
+        } else { false }
+        if !covered { return false }
+    }
+    true
+}
+
+priv fn reads(action: str, resources: Vec<str>) -> bool {
+    match action {
+        "read" => {
+            for path in resources {
+                if (wildcard("*.env",path,true) || wildcard("*.env.*",path,true)) && !wildcard("*.env.example",path,true) { return false }
+            }
+            true
+        }
+        "ftll_thread" => {
+            for op in resources {
+                if op != "list" && op != "read" && op != "wait" { return false }
+            }
+            !resources.is_empty()
+        }
+        "glob" | "grep" | "webfetch" | "websearch" | "question" | "skill" | "subagent" | "todowrite" |
+        "ftll_machine" | "ftll_ask_user" | "ftll_visual" | "ftll_project_memory" | "ftll_chief" |
+        "ftll_canvas" | "ftll_captain_drive" => true
+        _ => false
+    }
+}
+
+priv fn edits_config(resources: Vec<str>) -> bool {
+    for resource in resources {
+        let path = std.text.ascii_lower_str(resource.replace("\\","/"))
+        let name = path.split("/")
+        let file = name[name.len()-1]
+        if file == "opencode.json" || file == "opencode.jsonc" || path.contains("/.opencode/") || path.starts_with(".opencode/") { return true }
+    }
+    false
+}
+
+pub fn decide(mode: ftll.protocol.RuntimeMode, grants: Vec<ftll.protocol.PermissionGrant>, action: str, resources: Vec<str>) -> Verdict {
+    if action != "artifact_publish" {
+        if mode == .FullAccess || reads(action,resources) { return .Allow }
+        if mode == .AutoAcceptEdits && action == "edit" && !edits_config(resources) { return .Allow }
+    }
+    if granted(grants,action,resources) { .Allow } else { .Ask }
+}

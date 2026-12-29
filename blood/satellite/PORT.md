@@ -11,5 +11,6 @@ and typed protocol payload. Keep transfer writes in the caller's transaction.
 | Rust satellite | Blood |
 | --- | --- |
 | src/store/schema.rs | schema.blood, schema_tests.blood |
+| src/approvals/policy.rs | policy.blood, policy_tests.blood |
 
 Missing all other core modules, command dispatch and reference checks.
