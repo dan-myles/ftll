@@ -38,11 +38,11 @@ priv fn relay_messages(peer: i32, handle: view std.sync.Shared<std.sync.Mutex<Sl
     http.Response.text(200,move body).with_content_type("application/json")
 }
 
-priv fn bridge_remote(db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
+priv fn bridge_remote(sink: view std.sync.Mutex<Downstream>, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
     -> http.Response needs { Network,Host } fails { ftll.construct.Rejected } {
     let .Remote { url,headers } = server.transport else { fail backend() }
     let local = check_url(url)?
-    let outgoing = http.ClientRequest.new(req.method(),url).with_timeout(http.ClientTimeout { connect_ms: 5000,total_ms: 60000 })
+    let outgoing = http.ClientRequest.new(req.method(),url).with_timeout(http.ClientTimeout { connect_ms: 5000,headers_ms: 1200000,idle_ms: 1000,total_ms: 0 })
     if req.body_bytes().len() > 0 { outgoing = outgoing.with_bytes_body(req.body_bytes().to_vec()) }
     for key in ftll.protocol.executor.REQUEST_HEADERS {
         if req.header(key) is .Some(value) { outgoing = outgoing.with_header(key,value) catch { _ => fail backend() } }
@@ -58,32 +58,33 @@ priv fn bridge_remote(db: ftll.store.Db, dir: str, server: ftll.protocol.config.
     }
     defer http.internal.zeroize_client_request(mut outgoing)
     provide { Verified,http.DnsLookup } {
-        let stream = http.HttpStream.open(outgoing,http.StreamConfig { allow_http: local,allow_private_ips: local,max_body_bytes: .Some(ANSWER_LIMIT) }) catch { _ => fail backend() }
+        let stream = http.HttpStream.open(outgoing,http.StreamConfig { allow_http: local,allow_private_ips: local }) catch { _ => fail backend() }
         defer http.HttpStream.close(move stream)
         if !stream.is_ok() { return http.Response.empty(stream.status()) }
         let body = ""
         let kind = stream.header("content-type") ?? "application/json"
         if kind.starts_with("text/event-stream") {
-            let parser = http.SseParser.new()
-            loop {
-                let next = stream.next_sse(mut parser) catch { _ => fail backend() }
-                let .Some(event) = move next else { break }
-                defer event.data.zeroize()
-                let value = std.json.Value.parse(event.data) catch { _ => fail backend() }
-                defer wipe_json(move value)
-                body.push("data: ${clean(value,mask)?}\n\n")
-                if value.get_view("result").is_some() || value.get_view("error").is_some() { break }
+            std.sync.Mutex.with(sink) { mut out =>
+                out.streaming = true
+                send_events(out.peer,mut out.socket,mut stream,mask)?
             }
-        } else {
-            let data = stream.read_all_bytes() catch { _ => fail backend() }
-            defer data.zeroize()
-            if !data.is_empty() {
-                let value = std.json.Value.parse_bytes(data) catch { _ => fail backend() }
-                defer wipe_json(move value)
-                body = clean(value,mask)?
-            }
+            return http.Response.empty(200)
         }
-        let reply = http.Response.text(stream.status(),move body).with_content_type(if kind.starts_with("text/event-stream") { "text/event-stream" } else { "application/json" })
+        let peer = std.sync.Mutex.with(sink) { mut out => out.peer }
+        let data = std.bytes.Bytes.new()
+        defer data.zeroize()
+        let until = std.sys.Clock.now()+1200000000000
+        while response_chunk(peer,mut stream,until)? is .Some(chunk) {
+            defer chunk.zeroize()
+            if data.len()+chunk.len() > ANSWER_LIMIT { fail backend() }
+            data.push_bytes(chunk)
+        }
+        if data.len() > 0 {
+            let value = std.json.Value.parse_bytes(data.view_of()) catch { _ => fail backend() }
+            defer wipe_json(move value)
+            body = clean(value,mask)?
+        }
+        let reply = http.Response.text(stream.status(),move body).with_content_type("application/json")
         for key in ["mcp-session-id","mcp-protocol-version"] {
             if stream.header(key) is .Some(value) {
                 defer value.zeroize()

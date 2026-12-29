@@ -59,7 +59,7 @@ done
         assert !std.json.encode(ftll.loadouts.exposures(db)?).contains("example")
         let pool = bridges()
         defer release_bridges(move pool)
-        provide { Catalog(-1,pool,dir.path().clone()) } {
+        provide { Catalog(-1,.None,pool,dir.path().clone()) } {
             let wrong = http.call(.Post,"/catalog/example/000000000000000000000000000000000000000000000000/mcp","",LIST_TOOLS)
             assert wrong.status == 404
             let accepted = http.call(.Post,"/catalog/example/$token/mcp","",LIST_TOOLS)
@@ -91,7 +91,7 @@ done
             assert restarted.contains("echo1") && !restarted.contains("synthetic-test")
         }
         let _ = ftll.vaults.change(db,vault,"narrow","KEY",.Some(1),.Scope(ftll.protocol.secret.Scope { machines: ["other"] }),2)?
-        provide { Catalog(-1,pool,dir.path().clone()) } {
+        provide { Catalog(-1,.None,pool,dir.path().clone()) } {
             let denied = http.call(.Post,"/catalog/example/$token/mcp","",LIST_TOOLS)
             assert denied.status == 502
         }

@@ -1,0 +1,57 @@
+namespace ftll.gateway
+
+// A peer that closed while the server was idle must not hold a listener
+// worker until the next progress message or the twenty-minute timeout.
+priv fn response_chunk(peer: i32, mut stream: http.HttpStream, until: u64) -> Option<Vec<u8>>
+    needs { Network,http.Tls } fails { ftll.construct.Rejected } {
+    loop {
+        if std.sys.Clock.now() >= until || std.os.term_poll(peer,std.os.POLLIN,0) > 0 { fail backend() }
+        let chunk = stream.next_chunk() catch {
+            http.ClientError.Request { kind: .Timeout { phase: .Idle },.. } => continue
+            _ => fail backend()
+        }
+        return move chunk
+    }
+}
+
+priv fn send_events(peer: i32, mut client: http.Socket, mut stream: http.HttpStream, mask: Vec<str>)
+    needs { Network,http.Tls } fails { ftll.construct.Rejected } {
+    let head = std.bytes.Bytes.new()
+    defer head.zeroize()
+    let writer = http.begin_response(mut head,stream.status(),http.date_header(std.sys.Clock.wall()))
+    let _ = writer.header(mut head,"Connection","close")
+    let _ = writer.header(mut head,"Content-Type","text/event-stream")
+    for key in ["mcp-session-id","mcp-protocol-version","retry-after","cache-control"] {
+        if stream.header(key) is .Some(value) {
+            defer value.zeroize()
+            if ftll.protocol.secret.scrub(value,mask) == value { let _ = writer.header(mut head,key,value) }
+        }
+    }
+    writer.finish_headers(mut head)
+    client.write_all(head.view_of(),std.sys.Clock.now()+30000000000) catch { _ => fail backend() }
+    // Limit a single message, not the lifetime of a subscription.
+    let parser = http.SseParser.new()
+    defer parser.line.zeroize()
+    defer parser.data.zeroize()
+    while response_chunk(peer,mut stream,std.sys.Clock.now()+1200000000000)? is .Some(chunk) {
+        defer chunk.zeroize()
+        if mask.is_empty() {
+            client.write_all(chunk,std.sys.Clock.now()+30000000000) catch { _ => fail backend() }
+            continue
+        }
+        // Never expose a partial secret or JSON escape across chunk boundaries.
+        let at: u64 = 0
+        while at < chunk.len() {
+            let next = parser.step(chunk,mut at) catch { _ => fail backend() }
+            let .Some(event) = move next else { break }
+            defer event.data.zeroize()
+            defer event.event.zeroize()
+            defer event.id.zeroize()
+            let value = std.json.Value.parse(event.data) catch { _ => fail backend() }
+            defer wipe_json(move value)
+            let wire = "data: ${clean(value,mask)?}\n\n"
+            defer wire.zeroize()
+            client.write_all(std.bytes.of_str(wire),std.sys.Clock.now()+30000000000) catch { _ => fail backend() }
+        }
+    }
+}

@@ -8,7 +8,7 @@ the OpenSSL archive and system trust roots from ftll.link.
 | Rust | Blood | Remaining |
 | --- | --- | --- |
 | catalog/mod.rs, client.rs, secrets.rs | catalog.blood, client.blood, http.blood, tls.blood | catalog tests run in a separate process |
-| catalog/gateway.rs | listener.blood, bridge.blood | sessions.blood reuses a child per local entry. Remote event streams are buffered |
+| catalog/gateway.rs | listener.blood, bridge.blood | sessions.blood reuses a child per local entry. events.blood forwards plain streams by chunk and checks each complete credential-bearing message before sending it. The HTTP parser limits lines to 1 MiB and event data to 4 MiB. Rust allowed 16 MiB per checked event |
 | executor/mod.rs, store.rs | executor.blood, ftll.loadouts | registered in ftll.cli |
 | executor/supervise.rs | supervise.blood | restart and loopback survivor checks on macOS. Only children owned by this process receive shutdown signals. Real install untested |
 | executor/proxy.rs | proxy.blood | SSE events use Tail. Other responses are buffered up to the protocol limit |

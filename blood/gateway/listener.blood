@@ -96,7 +96,15 @@ pub fn bind(dir: str) -> std.os.Fd needs { Host,std.sys.Net } fails { ftll.const
     move fd
 }
 
-priv fn route(peer: i32, pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, req: http.Request) -> http.Response needs { Host,Network } fails { ftll.construct.Rejected } {
+// The router normally fills Conn.tx. An event stream takes over this
+// single-request socket before its first write, even if that write fails.
+priv struct Downstream {
+    peer: i32
+    socket: http.Socket
+    streaming: bool = false
+}
+
+priv fn route(peer: i32, sink: Option<view std.sync.Mutex<Downstream>>, pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, req: http.Request) -> http.Response needs { Host,Network } fails { ftll.construct.Rejected } {
     let .Some(name) = req.param(0) else { return http.Response.empty(404) }
     let .Some(token) = req.param(1) else { return http.Response.empty(404) }
     defer token.zeroize()
@@ -108,28 +116,35 @@ priv fn route(peer: i32, pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, di
     if !ftll.link.constant_time_equal(token,held) { return http.Response.empty(404) }
     let .Ok(server) = try entry(db,name) else { return http.Response.empty(404) }
     match server.transport {
-        .Remote { .. } => bridge_remote(db,dir,server,req)?
+        .Remote { .. } => {
+            let .Some(out) = sink else { fail backend() }
+            bridge_remote(out,db,dir,server,req)?
+        }
         .Local { .. } => bridge_local(peer,pool,db,dir,server,req)?
         .Executor => fail backend()
     }
 }
 
-priv layer Catalog(peer: i32, pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, move dir: str): http.App needs { Host,Network } {
+priv layer Catalog(peer: i32, sink: Option<view std.sync.Mutex<Downstream>>, pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, move dir: str): http.App needs { Host,Network } {
     fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } {
         routes.add(.Get,"/catalog/{name}/{token}/mcp",0)?
         routes.add(.Post,"/catalog/{name}/{token}/mcp",1)?
         routes.add(.Delete,"/catalog/{name}/{token}/mcp",2)?
     }
     fn handle(mut req: http.Request) -> http.Response {
-        route(peer,pool,dir,req) ?? http.Response.empty(502)
+        route(peer,sink,pool,dir,req) ?? http.Response.empty(502)
     }
 }
 
 priv fn connection(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, move fd: std.os.Fd) needs { Host,Network } fails { std.sys.IoError,http.RouteConflict } {
     let peer = fd.borrow().raw_fd()
     let socket = http.Socket.from_fd(move fd)?
-    defer socket.close()
-    provide { Catalog(peer,pool,dir.clone()) } {
+    let sink = std.sync.Mutex.new(Downstream { peer,socket: move socket })
+    defer {
+        let state = std.sync.Mutex.into_inner(move sink)
+        state.socket.close()
+    }
+    provide { Catalog(peer,.Some(sink),pool,dir.clone()) } {
         let routes = http.compile_app()?
         let config = http.Config { idle_ms: 10000,max_requests: 1 }
         let conn = http.Conn.open(config,std.sys.Clock.now()/1000000)
@@ -137,12 +152,19 @@ priv fn connection(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str
         defer conn.tx.zeroize()
         let until = std.sys.Clock.now()+10000000000
         loop {
-            if (socket.read(mut conn.rx,16384,until) ?? 0) == 0 { return }
+            let count = std.sync.Mutex.with(sink) { mut out =>
+                out.socket.read(mut conn.rx,16384,until) ?? 0
+            }
+            if count == 0 { return }
             let now = http.Now { ms: std.sys.Clock.now()/1000000,date: http.date_header(std.sys.Clock.wall()) }
             http.received_service(mut conn,routes,config,now)
             if conn.tx.len() == 0 { continue }
-            let sent: Option<()> = try socket.write_all(conn.tx.view_of(),std.sys.Clock.now()+30000000000)
-            if sent.is_none() { return }
+            let sent = std.sync.Mutex.with(sink) { mut out =>
+                if out.streaming { return false }
+                let written: Option<()> = try out.socket.write_all(conn.tx.view_of(),std.sys.Clock.now()+30000000000)
+                written.is_some()
+            }
+            if !sent { return }
             let n = conn.tx.len()
             http.wrote(mut conn,n,config,std.sys.Clock.now()/1000000)
             if !(http.interest(conn) is .Read) { return }
