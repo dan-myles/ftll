@@ -2,8 +2,22 @@ namespace ftll.tools
 
 priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
     needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } {
+        wait_question(db,question) catch { _ => fail invalid("Could not read the answer.") }
+    }
     fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { live.labels()? }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
+        if input.tool=="build" {
+            let t = lookup(db,dir,input.caller.value) catch { _ => fail refused("Unknown build origin.") }
+            if t.machine!=.Some(ftll.protocol.MachineId { value: machine.clone() }) { fail refused("The calling thread moved.") }
+            provide { Builder(db,dir,t,input),ftll.builds.Routed(db,dir,live) } {
+                let result = ftll.builds.tool(db,input.request.value,input.arguments) catch {
+                    ftll.construct.Rejected { message,.. } => return ftll.protocol.ToolResult.error(message)
+                    _ => fail invalid("The build host is unavailable.")
+                }
+                return rendered(result)?
+            }
+        }
         if input.tool=="secret" { return ftll.vaults.tool(db,dir,machine,input,live) }
         if input.tool=="issue" {
             provide { ftll.feedback.Mirrors(dir.clone(),.Some(input.caller.clone())),ftll.feedback.LocalVault(dir.clone()) } {

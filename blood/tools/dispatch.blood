@@ -111,7 +111,15 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
         if input.tool=="project_artifact" {
             provide { CheckedHtml } { return ftll.construct.project_artifact(db,dir,t,input,now)? }
         }
-        if input.tool=="project_memory" { return ftll.construct.project_memory(db,dir,t,input,now)? }
+        if input.tool=="project_memory" {
+            provide { ftll.chief.DreamChief } { return ftll.construct.project_memory_with_chief(db,dir,t,input,now)? }
+        }
+        if input.tool=="project_hub" && field(arguments(input.arguments)?,"action")=="trigger_dream" {
+            if db.integer("SELECT count(*) FROM hubs WHERE enabled=1 AND project=?1",[.Text(t.project.value.clone())])?==0 {
+                fail refused("This project has no swarm on.")
+            }
+            provide { ftll.chief.DreamChief } { return ftll.construct.trigger_dream(db,dir,t,input,now)? }
+        }
         let turn: Option<str> = match input.run { .Some(r) => .Some(r.value.clone()), .None => .None }
         let call = Call { agent: .Thread(move t), request: id.clone(), tool: input.tool.clone(), args: arguments(input.arguments)?, run: turn, now }
         run(db, dir, call)?

@@ -77,7 +77,7 @@ priv struct Ask {
     wait_for: Option<str> = .None
 }
 
-priv fn ask(db: ftll.store.Db, thread: ftll.protocol.Thread, request: str, run: Option<str>, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn ask(db: ftll.store.Db, thread: ftll.protocol.Thread, request: str, run: Option<str>, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,Router } fails { ftll.store.Error, ftll.construct.Rejected } {
     let input = std.json.decode<Ask>(args) catch { _ => fail invalid("Invalid question.") }
     let id = input.wait_for.clone() ?? "q:$request"
     let turn: ftll.store.Value = match run { .Some(r) => .Text(r.clone()), .None => .Null }
@@ -109,6 +109,7 @@ priv fn ask(db: ftll.store.Db, thread: ftll.protocol.Thread, request: str, run: 
     let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1 AND thread=?2", [.Text(id.clone()), .Text(thread.id.value.clone())])? else { fail refused("There is no question $id from this thread.") }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
     db.commit()?
+    if q.answer.is_none() { q.answer = Router.wait_answer(q)? }
     if q.secret_name.is_some() && q.answer.is_some() && q.answer!=.Some(SAVED) && q.answer!=.Some(DISMISSED) { fail refused("Invalid private answer.") }
     if q.answer is .Some(given) { return ftll.protocol.ToolResult.ok("The user answered: $given") }
     ftll.protocol.ToolResult.ok("The user hasn't answered yet; the question waits for them in FTLL. To keep waiting, call this tool with `wait_for` set to \"$id\".")

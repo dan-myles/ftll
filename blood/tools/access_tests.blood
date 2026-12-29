@@ -1,6 +1,7 @@
 namespace ftll.tools
 
 priv layer Inspect: Router {
+    fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } { .None }
     fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { Map.new() }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")
@@ -117,6 +118,15 @@ test "link ownership precedes replay and command targets come from the typed act
         assert entries(db)?.is_empty()
         assert db.integer("SELECT count(*) FROM queue_answers WHERE entry='ask:q:ask' AND state='done'",[])?==1
         assert uplink(db,dir,"m",question,12)?.text.contains("project p")
+        let caller = lookup(db,dir,"t")?
+        let spec = ftll.protocol.BuildSpec { command: "make check",timeout_secs: 60 }
+        let approved = build_question(db,caller,question,spec,15)?
+        let key = "ask:${approved.id.value}"
+        queue_answer(db,key,.Text { text: "Allow once" },16)?
+        assert wait_question(db,approved)?==.Some("Allow once")
+        spec.command = "make install"
+        let changed = build_question(db,caller,question,spec,17)?
+        assert changed.id!=approved.id && changed.answer.is_none()
         let timer = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "timer" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "project_hub", arguments: r#"{"action":"schedule_timer","in_minutes":5,"note":"Check the result","owner":"sibling"}"# }
         assert uplink(db,dir,"m",timer,10000)?.text.contains("scheduled")
         let .Some(timer_id) = db.optional("SELECT id FROM automations WHERE owner='t'",[])? else { fail ftll.store.Error.Invalid }
@@ -195,7 +205,7 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
 }
 
 test "private questions accept only administrator input and disclose only the outcome" {
-    provide { ftll.store.Sqlite, std.sys.Host, ftll.secrets.Sodium } {
+    provide { ftll.store.Sqlite, std.sys.Host, ftll.secrets.Sodium, Inspect } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let subjects = ftll.construct.Subjects.new()

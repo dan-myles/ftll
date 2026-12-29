@@ -1,0 +1,73 @@
+namespace ftll.tools
+
+priv fn build_question(db: ftll.store.Db, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, spec: ftll.protocol.BuildSpec, now: i64) -> ftll.protocol.ToolQuestion
+    needs { ftll.store.Sqlite,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let digest = ftll.link.sha256(std.json.encode(spec)) catch { _ => fail invalid("Could not identify the build.") }
+    let id = "build:${input.request.value}:${std.enc.hex_str(digest)}"
+    let place = if spec.host is .Some(host) { "on ${host.value}" }
+        else if !spec.labels.is_empty() { "on a host with ${std.text.join(spec.labels," ")}" }
+        else { "on one of your build hosts" }
+    let refs: Vec<str> = []
+    for pair in spec.env {
+        if pair.second.starts_with("secret:") { refs.push("${pair.first}=${pair.second}") }
+    }
+    let env = if refs.is_empty() { "" } else { " with ${std.text.join(refs,", ")}" }
+    let text = "Run a build $place$env for this thread?\n$$ ${spec.command}"
+    if text.len()>ftll.protocol.MAX_QUESTION { fail invalid("Shorten the command so it fits in an approval request.") }
+    let .Some(machine) = t.machine else { fail .Invalid }
+    let q = ftll.protocol.ToolQuestion { id: ftll.protocol.QuestionId { value: id.clone() },thread: t.id.clone(),project: t.project.clone(),
+        machine: machine.clone(),text,options: ["Allow once","Always for this thread","Decline"],asked_at: now }
+    let run: ftll.store.Value = if input.run is .Some(r) { .Text(r.value.clone()) } else { .Null }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.execute("INSERT OR IGNORE INTO questions(id,thread,json,run) VALUES(?1,?2,?3,?4)",[.Text(id),.Text(t.id.value.clone()),.Text(std.json.encode(q)),run])?==1 {
+        ftll.captain.question(db,q)?
+        event(db,now,.Asked { question: q.clone() })?
+    }
+    db.commit()?
+    q
+}
+
+priv fn wait_question(db: ftll.store.Db, expected: ftll.protocol.ToolQuestion) -> Option<str>
+    needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let deadline = std.sys.Clock.now()+600000000000
+    loop {
+        let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1 AND thread=?2",[.Text(expected.id.value.clone()),.Text(expected.thread.value.clone())])? else { fail refused("This request is gone.") }
+        let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
+        if q.thread!=expected.thread || q.machine!=expected.machine || q.project!=expected.project || q.id!=expected.id || q.text!=expected.text || q.options!=expected.options || q.secret_name!=expected.secret_name {
+            fail refused("This request changed.")
+        }
+        if q.answer.is_some() && q.answered_at.is_some() { return q.answer.clone() }
+        let now = std.sys.Clock.now()
+        if now>=deadline { return .None }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline-now,250000000)))
+    }
+}
+
+priv layer Builder(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall): ftll.builds.Agent
+    needs { ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Clock,std.sys.Random } {
+    fn caller() -> ftll.builds.Caller fails { ftll.construct.Rejected } {
+        let .Some(machine) = t.machine else { fail refused("Missing build origin.") }
+        ftll.builds.Caller { thread: t.id.clone(),project: t.project.clone(),machine: machine.clone(),full_access: t.runtime_mode==.FullAccess }
+    }
+    fn approve(request: str,spec: ftll.protocol.BuildSpec) -> ftll.builds.Permission fails { ftll.construct.Rejected } {
+        if request!=input.request.value { fail refused("Invalid approval request.") }
+        try {
+            let q = build_question(db,t,input,spec,std.time.wall_ns()/1000000)?
+            let answer = wait_question(db,q)?
+            let current = lookup(db,dir,t.id.value)?
+            if current.machine!=t.machine || current.project!=t.project { fail refused("The calling thread moved.") }
+            match answer {
+                .Some("Allow once") => ftll.builds.Permission.Once
+                .Some("Always for this thread") => ftll.builds.Permission.Always
+                _ => ftll.builds.Permission.Decline
+            }
+        } catch {
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail refused("Could not verify approval.")
+            _ => ?
+        }
+    }
+    fn wait(build: str, seconds: u64) fails { ftll.construct.Rejected } {
+        ftll.builds.wait_for(db,build,seconds)?
+    }
+}

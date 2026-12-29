@@ -5,7 +5,7 @@ priv const DISMISSED: str = "The user dismissed the question without an answer."
 priv const PRIVATE_USAGE: str = "Give a new secret name and reason, or wait_for with a previous request ID. Never send a value."
 
 priv fn request_secret(db: ftll.store.Db,t: ftll.protocol.Thread,call: Call) -> ftll.protocol.ToolResult
-    needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    needs { ftll.store.Sqlite,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
     let .Object { keys,.. } = call.args else { fail invalid(PRIVATE_USAGE) }
     let seen: Set<str> = Set.new()
     for i in 0..keys.len() {
