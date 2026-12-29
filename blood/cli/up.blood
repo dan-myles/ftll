@@ -20,7 +20,7 @@ priv struct Up {
     satellite: ftll.satellite.Config
 }
 
-priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+priv fn parse_up(args: [str]) -> Up needs { std.sys.Env } fails { ftll.construct.Rejected } {
     let server: Vec<str> = []
     let machine: Vec<str> = []
     let i: u64 = 0
@@ -50,6 +50,11 @@ priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftl
     construct.port = port
     construct.data_dir = "${config.data_dir}/commander"
     config.data_dir = "${config.data_dir}/satellite"
+    Up { construct: move construct, satellite: move config }
+}
+
+priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    let Up { construct, satellite: config } = parse_up(args)?
     if !(std.sys.Fs.exists(config.data_dir) ?? true) {
         std.sys.Fs.make_dir_all(std.path.parent(config.data_dir) ?? ".") catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Cannot create data folder" } }
         std.sys.Fs.create_dir_mode(config.data_dir,448) catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Cannot create satellite folder" } }

@@ -1,0 +1,240 @@
+namespace ftll.cli
+
+priv const SERVICE_USAGE: str = r#"ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [--binary PATH] [--replace] [-- ROLE FLAGS…]
+ftll service uninstall [--role up|commander|satellite] [--label LABEL]
+ftll service status [--role up|commander|satellite] [--label LABEL]
+ftll service logs [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-n LINES] [-f]"#
+
+priv struct ServiceOptions {
+    action: str
+    role: str = "up"
+    label: str = ""
+    binary: Option<str> = .None
+    data: Option<str> = .None
+    flags: Vec<str> = []
+    lines: u64 = 50
+    follow: bool = false
+    replace: bool = false
+}
+
+priv fn service_options(args: [str]) -> ServiceOptions fails { Usage } {
+    if args.is_empty() { fail Usage { message: "which one?" } }
+    let action = args[0]
+    let install = action == "install"
+    let logs = action == "logs"
+    if !install && !logs && action != "status" && action != "uninstall" {
+        fail Usage { message: "unknown service command $action" }
+    }
+    let opts = ServiceOptions { action: action.clone() }
+    let named = false
+    let i: u64 = 1
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--" && install { while i < args.len() { opts.flags.push(args[i].clone()); i += 1 }; break }
+        if flag == "--replace" && install { opts.replace = true; continue }
+        if (flag == "--follow" || flag == "-f") && logs { opts.follow = true; continue }
+        let lines = logs && (flag == "-n" || flag == "--lines")
+        if flag != "--role" && flag != "--label" && !(flag == "--data-dir" && (install || logs)) && !(flag == "--binary" && install) && !lines {
+            fail Usage { message: "unknown argument $flag" }
+        }
+        if i >= args.len() {
+            let name = if lines { "-n" } else { flag.clone() }
+            fail Usage { message: "$name needs a value" }
+        }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--role" => {
+                if value != "up" && value != "commander" && value != "satellite" { fail Usage { message: "--role is up, commander or satellite, not $value" } }
+                opts.role = value.clone()
+            }
+            "--label" => { opts.label = value.clone(); named = true }
+            "--data-dir" => opts.data = .Some(value.clone())
+            "--binary" => opts.binary = .Some(value.clone())
+            _ => opts.lines = std.num.parse_u64(value) catch { _ => fail Usage { message: "-n needs a number of lines" } }
+        }
+    }
+    if !named { opts.label = "dev.ftll.${opts.role}" }
+    let label = opts.label
+    if label.is_empty() || label.len() > 128 || label.starts_with(".") || label.starts_with("-") || !ftll.protocol.is_plain(label) {
+        fail Usage { message: "the label ${std.json.encode(label)} must be letters, digits, dots, dashes and underscores, such as dev.ftll.up" }
+    }
+    move opts
+}
+
+priv fn service_command(args: [str]) -> u8 needs { ServiceHost } {
+    let opts = service_options(args) catch { e => { std.sys.Stdio.eprintln("ftll service: ${e.message}\nusage:\n$SERVICE_USAGE"); return 2 } }
+    service_action(opts) catch {
+        ServiceError { message } => { std.sys.Stdio.eprintln("ftll service: $message"); 1 }
+        std.sys.IoError { path,.. } => { std.sys.Stdio.eprintln("ftll service: could not access $path"); 1 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("ftll service: invalid service file"); 1 }
+    }
+}
+
+priv fn validate_flags(opts: ServiceOptions) needs { std.sys.Env } fails { ServiceError } {
+    if opts.flags.contains("--data-dir") { fail ServiceError { message: "give the data folder as `ftll service install --data-dir`, before `--`" } }
+    if opts.flags.contains("--stdio") { fail ServiceError { message: "a service can't speak on stdio; `--stdio` is for SSH" } }
+    match opts.role {
+        "commander" => { let _ = ftll.construct.Config.from_args(opts.flags) catch { e => fail ServiceError { message: "ftll commander: ${e.message}" } } }
+        "satellite" => { let _ = ftll.satellite.Config.from_args(opts.flags) catch { e => fail ServiceError { message: "ftll satellite: ${e.message}" } } }
+        _ => { let _ = parse_up(opts.flags) catch { e => fail ServiceError { message: "ftll up: ${e.message}" } } }
+    }
+}
+
+priv fn service_root(opts: ServiceOptions) -> str needs { std.sys.Env, std.sys.Fs } fails { ServiceError, std.sys.IoError } {
+    if opts.data is .Some(path) { return std.sys.Fs.resolve(path)? }
+    let root = ftll.satellite.default_data_dir() catch { e => fail ServiceError { message: e.message.clone() } }
+    std.sys.Fs.resolve(root)?
+}
+
+priv fn describe(status: JobStatus) -> str {
+    let parts: Vec<str> = []
+    if !status.loaded { parts.push("not loaded") }
+    else if !status.state.is_empty() { parts.push(status.state.clone()) }
+    if status.pid != 0 { parts.push("pid ${status.pid}") }
+    if !status.last.is_empty() { parts.push("last exit: ${status.last}") }
+    std.text.join(parts,", ")
+}
+
+priv fn show_status(m: Manager, job: JobStatus, installed: bool, spec: Option<ftll.release.Installed>) -> u8 needs { std.sys.Stdio } {
+    let text = "${m.label}: ${describe(job)}\n  file: ${m.file}"
+    if !installed && !job.loaded { text = "${m.label} is not installed (${m.file} does not exist)." }
+    if spec is .Some(s) {
+        if !s.argv.is_empty() { text.push("\n  runs: ${std.text.join(s.argv," ")}") }
+        if s.data_dir is .Some(dir) { text.push("\n  data: $dir") }
+        if s.log is .Some(log) { text.push("\n  log:  $log") }
+    }
+    if print_line(text) != 0 { return 1 }
+    if job.pid == 0 { 3 } else { 0 }
+}
+
+priv fn private_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return }
+    if (try std.path.parent(path)) is .Ok(parent) && parent != path && !parent.is_empty() { private_dir(parent)? }
+    std.sys.Fs.create_dir_mode(path,0o700)?
+}
+
+priv fn service_action(opts: ServiceOptions) -> u8 needs { ServiceHost } fails { ServiceError,std.sys.IoError,std.Malformed } {
+    let m = manager(opts.label)?
+    let label = opts.label
+    let file = m.file
+    let exists = std.sys.Fs.exists(file)?
+    let previous = if exists { std.sys.Fs.read_regular_bounded_nofollow(file,1048576)?.to_str()? } else { "" }
+    let spec = if m.uid.is_empty() { ftll.release.parse_unit(previous) } else { ftll.release.parse_plist(previous) }
+    if opts.action == "logs" { return service_logs(opts,spec)? }
+    let before = query_job(m)?
+    if opts.action == "status" { return show_status(m,before,exists,spec) }
+    if !exists && !before.loaded && opts.action == "uninstall" { return print_line("$label is not installed.") }
+    if exists || before.loaded {
+        let error = ServiceError { message: "Refusing to change $label without its FTLL service file" }
+        let .Some(old) = spec else { fail error.clone() }
+        let .Some(root) = old.data_dir else { fail error.clone() }
+        if old.argv.len() < 2 || (old.argv[1] != "up" && old.argv[1] != "commander" && old.argv[1] != "satellite") || old.log != .Some("$root/logs/$label.log") { fail error.clone() }
+    }
+    if opts.action == "uninstall" {
+        stop_job(m,before)?
+        std.sys.Fs.remove(file)?
+        if m.uid.is_empty() { let _ = checked("systemctl",["--user","daemon-reload"])? }
+        if query_job(m)?.loaded { fail ServiceError { message: "$label is still loaded" } }
+        let text = "Uninstalled $label: it is stopped and $file is gone."
+        if spec is .Some(old) && old.log is .Some(log) { text.push("\nIts log stays at $log.") }
+        return print_line(text)
+    }
+    validate_flags(opts)?
+    if opts.replace { fail ServiceError { message: "Replacing a foreground process is not supported yet" } }
+    let root = service_root(opts)?
+    let binary = std.sys.Fs.resolve(opts.binary.clone() ?? std.sys.Process.self_path()?)?
+    if std.sys.Fs.lstat(binary)?.kind != .File || root.contains("\n") || root.contains("\r") { fail ServiceError { message: "Invalid executable or data folder" } }
+    let log = "$root/logs/$label.log"
+    let argv: Vec<str> = [binary.clone(),opts.role.clone()]
+    for flag in opts.flags { argv.push(flag.clone()) }
+    let service = ServiceSpec { label: label.clone(),data: root.clone(),log: log.clone(),argv: move argv,env: service_env(root,log) }
+    let text = if m.uid.is_empty() { unit(service) } else { plist(service) }
+    private_dir("$root/logs")?
+    private_dir(std.path.parent(file) ?? ".")?
+    stop_job(m,before)?
+    let pid = activate(m,text,service) catch {
+        e => {
+            restore_service(m,previous,before.loaded) catch { _ => fail ServiceError { message: "Could not start $label or restore its previous service. Check $file and $log." } }
+            fail e
+        }
+    }
+    let output = "Installed $label as $file.\nIt runs: ${std.text.join(service.argv," ")}\nIts log: $log"
+    if binary.contains("/target/") { output.push("\nNote: $binary is a build in a target folder; the service runs whatever is there after the next build.") }
+    output.push("\nIt is running (pid $pid).")
+    print_line(output)
+}
+
+priv fn activate(m: Manager, text: str, spec: ServiceSpec) -> u32 needs { ServiceHost } fails { ServiceError } {
+    publish(m.file,text,0o600) catch { _ => fail ServiceError { message: "Cannot write ${m.file}" } }
+    start_job(m)?
+    let end = std.sys.Clock.now()+10000000000
+    while std.sys.Clock.now() < end {
+        let job = query_job(m)?
+        if job.pid != 0 {
+            let mark = "${spec.data}/commander/update-ready"
+            if spec.argv[1] == "satellite" || (std.sys.Fs.read_text(mark) ?? "").trim() == "${job.pid}" { return job.pid }
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    fail ServiceError { message: "${m.label} did not become ready. See `ftll service logs --label ${m.label}`." }
+}
+
+priv fn restore_service(m: Manager, previous: str, loaded: bool) needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    stop_job(m,query_job(m)?)?
+    if previous.is_empty() {
+        if std.sys.Fs.exists(m.file)? { std.sys.Fs.remove(m.file)? }
+    } else {
+        publish(m.file,previous,0o600)?
+        if loaded { start_job(m)? }
+    }
+    if m.uid.is_empty() { let _ = checked("systemctl",["--user","daemon-reload"])? }
+}
+
+priv fn service_logs(opts: ServiceOptions, spec: Option<ftll.release.Installed>) -> u8
+    needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    let path = if opts.data.is_none() && spec is .Some(info) && info.log is .Some(log) { log.clone() }
+        else { "${service_root(opts)?}/logs/${opts.label}.log" }
+    let offset: Option<u64> = .None
+    loop {
+        if std.sys.Fs.exists(path)? {
+            let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let length = std.sys.Fs.stat_fd(fd)?.len
+            let pos = if offset is .Some(at) { if at <= length { at } else { 0 } } else { tail_start(fd,length,opts.lines)? }
+            while pos < length {
+                let bytes = std.bytes.Bytes.new()
+                let n = std.sys.Fs.read_at(fd,pos,std.num.min(length-pos,65536),mut bytes)?
+                if n == 0 { break }
+                std.sys.Stdio.write_out(bytes.view_of())?
+                pos += n
+            }
+            offset = .Some(pos)
+            if !opts.follow { return 0 }
+        } else if !opts.follow { return print_line("${opts.label} has no log yet ($path).") }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+priv fn tail_start(fd: std.os.Fd, length: u64, lines: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if lines == 0 { return length }
+    let remaining = lines
+    let end = length
+    while end > 0 {
+        let bytes = std.bytes.Bytes.new()
+        let count = std.num.min(end,16384)
+        let start = end-count
+        let n = std.sys.Fs.read_at(fd,start,count,mut bytes)?
+        let i = n
+        while i > 0 {
+            i -= 1
+            if bytes.view_of()[i] == 10 && start+i+1 != length {
+                remaining -= 1
+                if remaining == 0 { return start+i+1 }
+            }
+        }
+        end = start
+    }
+    0
+}

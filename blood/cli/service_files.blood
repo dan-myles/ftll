@@ -1,0 +1,91 @@
+namespace ftll.cli
+
+priv struct ServiceSpec {
+    label: str
+    argv: Vec<str>
+    env: Map<str,str>
+    data: str
+    log: str
+}
+
+priv fn service_env(dir: str, log: str) -> Map<str,str> needs { std.sys.Env } {
+    let result: Map<str,str> = Map.new()
+    let vars = std.sys.Env.snapshot()
+    for pair in vars.entries_bytes() {
+        let .Ok(key) = try pair.key.to_str() else { continue }
+        if key == "HOME" || key == "PATH" || key == "HOSTNAME" || key == "RUST_LOG" || key.starts_with("FTLL_") {
+            if vars.get(key) is .Some(value) { result.insert(key.clone(),value.clone()) }
+        }
+    }
+    result.insert("FTLL_DATA_DIR",dir.clone())
+    result.insert("FTLL_SERVICE_LOG",log.clone())
+    result.insert("NO_COLOR","1")
+    move result
+}
+
+priv fn xml(s: str) -> str {
+    s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
+}
+
+priv fn plist(spec: ServiceSpec) -> str {
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+"#
+    text.push("\t<key>Label</key>\n\t<string>${xml(spec.label)}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n")
+    for arg in spec.argv { text.push("\t\t<string>${xml(arg)}</string>\n") }
+    text.push("\t</array>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n")
+    let keys = spec.env.keys()
+    keys.sort()
+    for key in keys {
+        let value = spec.env.get_cloned(key) ?? ""
+        text.push("\t\t<key>${xml(key)}</key>\n\t\t<string>${xml(value)}</string>\n")
+    }
+    text.push("\t</dict>\n\t<key>WorkingDirectory</key>\n\t<string>${xml(spec.data)}</string>\n")
+    for key in ["StandardOutPath","StandardErrorPath"] { text.push("\t<key>$key</key>\n\t<string>${xml(spec.log)}</string>\n") }
+    text.push("\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n")
+    text.push("\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n\t<key>ProcessType</key>\n\t<string>Interactive</string>\n</dict>\n</plist>\n")
+    move text
+}
+
+priv fn unit_quote(s: str, exec: bool) -> str {
+    let value = s.replace("\\","\\\\").replace("\"","\\\"").replace("%","%%").replace("\n","\\n").replace("\t","\\t").replace("\r","\\x0d")
+    if exec { value = value.replace("$","$$") }
+    "\"$value\""
+}
+
+priv fn unit(spec: ServiceSpec) -> str {
+    let text = "[Unit]\nDescription=FTLL: ftll ${spec.argv[1]} (${spec.label})\nDocumentation=https://github.com/dan-myles/ftll\n\n[Service]\nType=simple\n"
+    let args: Vec<str> = []
+    for arg in spec.argv { args.push(unit_quote(arg,true)) }
+    text.push("ExecStart=${std.text.join(args," ")}\n")
+    let keys = spec.env.keys()
+    keys.sort()
+    for key in keys {
+        let value = spec.env.get_cloned(key) ?? ""
+        text.push("Environment=${unit_quote("$key=$value",false)}\n")
+    }
+    let log = spec.log.replace("%","%%")
+    text.push("WorkingDirectory=${spec.data.replace("%","%%")}\nStandardOutput=append:$log\nStandardError=append:$log\n")
+    text.push("Restart=on-failure\nRestartSec=2\nTimeoutStopSec=20\n\n[Install]\nWantedBy=default.target\n")
+    move text
+}
+
+test "service ownership survives quoting on launchd and systemd" {
+    let argv: Vec<str> = [r#"/a %s/ftll"#,"up","--name",r#"a<&"'$HOME\a"#]
+    let data = "/data 100% & stuff"
+    let log = "$data/logs/dev.ftll.up.log"
+    let env: Map<str,str> = Map.new()
+    env.insert("FTLL_DATA_DIR",data.clone())
+    env.insert("FTLL_SERVICE_LOG",log.clone())
+    let spec = ServiceSpec { label: "dev.ftll.up", argv: argv.clone(), env: move env, data: data.clone(), log: log.clone() }
+    for parsed in [ftll.release.parse_plist(plist(spec)),ftll.release.parse_unit(unit(spec))] {
+        assert parsed.is_some()
+        if parsed is .Some(installed) {
+            assert installed.argv == argv
+            assert installed.data_dir == .Some(data.clone())
+            assert installed.log == .Some(log.clone())
+        }
+    }
+}

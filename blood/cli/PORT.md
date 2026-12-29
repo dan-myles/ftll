@@ -25,7 +25,10 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - accounts.rs, accounts.blood lists accounts and supports --json. Other
   account commands are pending. Fleet and Routes share SSH state, route
   provision and updates, and keep host installation disabled.
-- service/, update.rs, doctor/ and other commands are missing.
+- service.rs and service/, service.blood, manager.blood and service_files.blood
+  implement install, uninstall, status and logs, including rollback on failed
+  startup. Verified launchd on a disposable label. Linux systemd is pending
+  live verification. Missing --replace, rotation, update.rs and doctor/.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status
   and uninstall with a login shell PATH check, marked profile entries and

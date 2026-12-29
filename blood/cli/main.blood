@@ -10,6 +10,7 @@ pub fn main() -> u8 {
             "--version" | "-V" | "version" => print_line("ftll ${ftll.link.VERSION}")
             "tools" => tools(rest)
             "path" => path_command(rest)
+            "service" => service_command(rest)
             "accounts" => {
                 if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(ACCOUNTS_USAGE) }
                 accounts(parse("accounts",rest)?) catch {

@@ -1,0 +1,120 @@
+namespace ftll.cli
+
+priv bundle ServiceHost = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+
+priv struct Manager {
+    label: str
+    file: str
+    uid: str = ""
+}
+
+priv struct JobStatus {
+    loaded: bool = false
+    domain: str = ""
+    state: str = ""
+    pid: u32 = 0
+    last: str = ""
+    source: str = ""
+}
+
+priv struct ServiceError { message: str }
+
+priv fn manage(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { ServiceError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 30000000000
+    let result = std.sys.Process.run_status(cmd) catch { _ => fail ServiceError { message: "Could not run $program" } }
+    if result.timed_out { fail ServiceError { message: "$program did not finish within 30s" } }
+    move result
+}
+
+priv fn checked(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { ServiceError } {
+    let out = manage(program,args)?
+    if out.status is .Code { code: 0 } { return out.stdout.trim() }
+    fail ServiceError { message: "`$program ${std.text.join(args," ")}` failed: ${out.stderr.trim()}" }
+}
+
+priv fn manager(label: str) -> Manager needs { std.sys.Process, std.sys.Env } fails { ServiceError } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail ServiceError { message: "HOME is not set" } }
+    if std.os.target() == .MacOs {
+        let uid = checked("id",["-u"])?
+        let parsed: Option<u32> = try std.num.parse_u32(uid)
+        if parsed.is_none() { fail ServiceError { message: "Invalid user ID" } }
+        return Manager { label: label.clone(), file: "$home/Library/LaunchAgents/$label.plist", uid: move uid }
+    }
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"
+    Manager { label: label.clone(), file: "$config/systemd/user/$label.service" }
+}
+
+priv fn query_job(m: Manager) -> JobStatus needs { std.sys.Process } fails { ServiceError } {
+    let status = JobStatus {}
+    if !m.uid.is_empty() {
+        for domain in ["gui/${m.uid}","user/${m.uid}"] {
+            let out = manage("launchctl",["print","$domain/${m.label}"])?
+            if !(out.status is .Code { code: 0 }) { continue }
+            status.loaded = true
+            status.domain = domain.clone()
+            for line in out.stdout.lines() {
+                if !line.starts_with("\t") || line.starts_with("\t\t") { continue }
+                let parts = line.trim().split(" = ")
+                if parts.len() != 2 { continue }
+                match parts[0] {
+                    "state" => status.state = parts[1].clone()
+                    "path" => status.source = parts[1].clone()
+                    "pid" => status.pid = std.num.parse_u32(parts[1]) ?? 0
+                    "last exit code" if parts[1] != "(never exited)" && status.last.is_empty() => status.last = parts[1].clone()
+                    "last terminating signal" => status.last = parts[1].clone()
+                    _ => ()
+                }
+            }
+            break
+        }
+    } else {
+        let out = manage("systemctl",["--user","show","-p","LoadState,ActiveState,SubState,MainPID,ExecMainCode,ExecMainStatus,FragmentPath","${m.label}.service"])?
+        let fields: Map<str,str> = Map.new()
+        for line in out.stdout.lines() {
+            if (try line.find("=")) is .Ok(at) { fields.insert(line[0..at].clone(),line[at+1..line.len()].clone()) }
+        }
+        if fields.get_cloned("LoadState").is_none() { fail ServiceError { message: "Cannot query the systemd user manager: ${out.stderr.trim()}" } }
+        status.loaded = fields.get_cloned("LoadState") == .Some("loaded")
+        status.source = fields.get_cloned("FragmentPath") ?? ""
+        status.state = fields.get_cloned("ActiveState") ?? ""
+        if fields.get_cloned("SubState") is .Some(sub) { status.state.push(" ($sub)") }
+        status.pid = std.num.parse_u32(fields.get_cloned("MainPID") ?? "0") ?? 0
+        let code = fields.get_cloned("ExecMainCode") ?? ""
+        let value = fields.get_cloned("ExecMainStatus") ?? ""
+        if code == "1" { status.last = value.clone() }
+        if code == "2" || code == "3" { status.last = "signal $value" }
+    }
+    move status
+}
+
+priv fn stop_job(m: Manager, status: JobStatus) needs { ServiceHost } fails { ServiceError } {
+    if !status.loaded { return }
+    if status.source.is_empty() || (std.sys.Fs.resolve(status.source) ?? "") != (std.sys.Fs.resolve(m.file) ?? m.file.clone()) {
+        fail ServiceError { message: "Another service already owns ${m.label}" }
+    }
+    if m.uid.is_empty() {
+        let _ = checked("systemctl",["--user","disable","--now","${m.label}.service"])?
+        return
+    }
+    let _ = checked("launchctl",["bootout","${status.domain}/${m.label}"])?
+    let end = std.sys.Clock.now()+30000000000
+    while query_job(m)?.loaded {
+        if std.sys.Clock.now() >= end { fail ServiceError { message: "${m.label} is still loaded after `launchctl bootout`" } }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+priv fn start_job(m: Manager) needs { ServiceHost } fails { ServiceError } {
+    if m.uid.is_empty() {
+        let _ = checked("systemctl",["--user","daemon-reload"])?
+        let _ = checked("systemctl",["--user","enable","${m.label}.service"])?
+        let _ = checked("systemctl",["--user","restart","${m.label}.service"])?
+    } else {
+        let gui = manage("launchctl",["bootstrap","gui/${m.uid}",m.file.clone()])?
+        if !(gui.status is .Code { code: 0 }) {
+            let _ = checked("launchctl",["bootstrap","user/${m.uid}",m.file.clone()])?
+        }
+    }
+}
