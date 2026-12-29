@@ -188,7 +188,7 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
         }
         return .Some(move app)
     }
-    if name != "demo" && name != "streaming" && name != "terminal-prompt" && name != "terminal-tests" {
+    if name != "demo" && name != "streaming" && name != "terminal-prompt" && name != "terminal-tests" && name != "terminal-split" && name != "terminal-colours" {
         return .None
     }
     item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
@@ -199,13 +199,37 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
     item(mut app, .AssistantMessage { text: "2.   Anything else releases the held delta first, so order is kept.", streaming: true }, true)
     item(mut app, .AssistantMessage { text: "3.   The pump flushes every `33 ms`, about two frames at 60 Hz, so", streaming: true }, true)
     if name.starts_with("terminal-") {
-        app.terminal_title = "zsh"
+        let dock = TerminalDock { listed: true, selected: 1, next: 3 }
         let pane = new_pane(dark)
         feed(mut pane, "\u{1b}[32mdan@iris ~/Developer/ftll ftll/diff-view\u{1b}[0m\r\n$ ")
-        if name == "terminal-tests" {
+        if name == "terminal-tests" || name == "terminal-split" {
             feed(mut pane, "cargo test -p ftll-ui --test it scroll::\r\n\r\n\u{1b}[34m   Compiling ftll-ui v0.1.0\u{1b}[0m\r\n    Finished test profile in 2.18s\r\n     Running tests/it/main.rs\r\n\r\nrunning 8 tests\r\n\u{1b}[32mtest scroll::resize … ok\r\ntest scroll::anchor … ok\u{1b}[0m")
         }
-        app.terminal = .Some(move pane)
+        if name == "terminal-tests" {
+            feed(mut pane, "\r\n\u{1b}[32mtest scroll::wrap … ok\r\n…\r\n\r\ntest result: ok. 8 passed, 0 failed\u{1b}[0m\r\n\r\n\u{1b}[32mdan@iris ~/Developer/ftll ftll/diff-view\u{1b}[0m\r\n$ ")
+        }
+        if name == "terminal-split" { feed(mut pane, "\u{1b}[?25l") }
+        if name == "terminal-colours" {
+            let prompt = "\u{1b}[32mdan@iris ~/Developer/ftll ftll/diff-view\u{1b}[0m\r\n$ "
+            feed(mut pane, "ls --color\r\n\u{1b}[1;34mapps        crates      docs\u{1b}[0m\r\nscripts     AGENTS.md   Cargo.lock\r\nCargo.toml  README.md   build.sh\r\nCLAUDE.md -> AGENTS.md\r\n\r\n")
+            feed(mut pane, "${prompt}git log --graph --oneline\r\n* b42bd8c feat(trust): TLS\r\n* e26403e feat(construct): the mirror\r\n*   5286f34 Merge branch 'git'\r\n|\\\r\n\u{1b}[31m| \u{1b}[32m* \u{1b}[33m9619b18\u{1b}[0m feat(link): lanes\r\n\u{1b}[31m|/\r\n\u{1b}[33m* b54ade3\u{1b}[0m feat(ui): design v3\r\n\r\n${prompt}colours\r\n")
+            for i in 0..36 { feed(mut pane, "\u{1b}[48;5;${16 + i * 6}m ") }
+            feed(mut pane, "\u{1b}[0m\r\n")
+            for i in 0..36 {
+                let n = i * 7
+                feed(mut pane, "\u{1b}[48;2;${255 - n};${80 + n / 2};${n}m ")
+            }
+            feed(mut pane, "\u{1b}[0m\r\n\u{1b}[1mbold\u{1b}[0m \u{1b}[3mitalic\u{1b}[0m \u{1b}[4munderline\u{1b}[0m \u{1b}[9mstrike\u{1b}[0m \u{1b}[2mdim\u{1b}[0m \u{1b}[7minverse\u{1b}[0m\r\n\r\n$prompt")
+        }
+        dock.panes.push(ShellPane { slot: 1, tab: 1, title: "zsh", state: move pane, rows: name == "terminal-split" })
+        if name != "terminal-colours" { dock.panes.push(ShellPane { slot: 2, tab: 2, title: "cargo", state: new_pane(dark) }) }
+        if name == "terminal-split" {
+            place_pane(mut dock, dark, .Some(true), .None)
+            dock.selected = 1
+            dock.panes[2].title = "2 zsh"
+            feed(mut dock.panes[2].state, "git status\r\n\u{1b}[34mOn branch ftll/diff-view\u{1b}[0m\r\nChanges to be committed\r\n\u{1b}[32m  modified: git/panel.rs\u{1b}[0m\r\n\r\n\u{1b}[32mdan@iris ~/Developer/ftll ftll/diff-view\u{1b}[0m\r\n$ ")
+        }
+        app.terminal = .Some(move dock)
     }
     .Some(move app)
 }

@@ -48,7 +48,6 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         desk.watching.clear()
         desk.threads.clear()
         desk.terminals.clear()
-        desk.script_panes.clear()
         for i in 0..desk.pages.len() {
             stop_synth(mut desk.pages[i])
             if desk.established {
@@ -108,6 +107,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             }
         }
         .Failed(origin, reason) => {
+            if terminal_reply(mut desk, origin, .None) { return }
             if local_failed(mut desk, origin, reason.clone()) { return }
             if area_result(mut desk, origin, .Failed(origin.serial, reason.clone())) { return }
             for i in 0..desk.pages.len() {
@@ -118,6 +118,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             }
         }
         .Reply(origin, reply) => {
+            if reply is .Core(.Terminals { terminals }) && terminal_reply(mut desk, origin, .Some(terminals.clone())) { return }
             for i in 0..desk.pages.len() {
                 if desk.pages[i].state.transcript.host != origin.window { continue }
                 if desk.pages[i].state.preferences.host.pending.get_view(origin.serial) is .Some(.Resend(id)) {
@@ -169,10 +170,10 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
         .Problem(reason) => app.problem = reason.clone()
         .PaneOutput(pane, frame) => if pane.thread == app.thread {
             ftll.ui.script_frame(mut app, pane.terminal, frame)
+            ftll.ui.terminal_frame(mut app, pane.terminal, frame)
         }
-        .Terminal(thread, frame) => {
-            if app.thread != thread { return }
-            ftll.ui.terminal_frame(mut app, frame)
+        .Attached(info) if info.thread == app.thread => {
+            ftll.ui.terminal_attached(mut app, info)
         }
         _ => ()
     }

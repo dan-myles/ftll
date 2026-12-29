@@ -210,7 +210,7 @@ priv fn design_assets() -> str needs { std.sys.Env, std.sys.Process } {
     "blood/design/assets"
 }
 
-priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>) -> u8 needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Process, std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, PngWriter, ui.desktop.Host } {
+priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>) -> u8 needs { std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.sys.Process, std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, PngWriter, ui.desktop.Host } {
     let illustrations_in = std.sync.Channel.new<ArtJob>(4)
     defer illustrations_in.release()
     let illustrations_out = std.sync.Channel.new<Artwork>(2)
@@ -272,7 +272,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
     result
 }
 
-priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -480,22 +480,12 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                 allowance_clock(mut desk.pages[i].state)
                 let id = desk.pages[i].state.thread
                 if !id.value.is_empty() && !desk.threads.contains(id) { desk.threads.insert(id.clone(), true) }
-                if desk.pages[i].state.terminal.is_some() && !desk.terminals.contains(id) {
-                    if ops.try_send(.Terminal(id.clone())).is_err() {
-                        desk.pages[i].state.problem = "Cannot open terminal. Client busy"
-                        continue
-                    }
-                    desk.terminals.insert(id.clone(), true)
-                }
-                let pane_requests = std.mem.replace(mut desk.pages[i].state.terminal_requests, [])
-                for request in move pane_requests {
-                    let thread = desk.pages[i].state.thread.clone()
-                    let op: ftll.client.Op = match move request {
-                        .Write(bytes) => .Input(move thread, move bytes)
-                        .Resize(size) => .Resize(move thread, size)
-                    }
-                    if ops.try_send(move op).is_err() { desk.pages[i].state.problem = "Terminal input queue full" }
-                }
+                terminal_turn(mut desk, i, ops)
+            }
+            if desk.pages[i].state.terminal is .Some(dock) && dock.focus && !desk.pages[i].state.terminal_hidden {
+                let key = desk.pages[i].id
+                let _ = r.send(mut desk, key, .Page { id: key, msg: .FocusTerminal }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+                changed = true
             }
             let id = desk.pages[i].id
             let .Some(info) = r.window(id) else { continue }

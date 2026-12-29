@@ -34,13 +34,8 @@ pub struct App {
     ordinals: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     terminal_hidden: bool = false
-    terminal_exited: bool = false
-    terminal_offset: u64 = 0
-    terminal_width: f32 = 0.0
-    terminal_size: Option<ftll.protocol.TerminalSize> = .None
-    terminal_requests: Vec<TerminalRequest> = []
-    terminal_title: str = "Terminal"
-    terminal: Option<ui.terminal.PaneState> = .None
+    terminal: Option<TerminalDock> = .None
+    closing_terminals: Vec<(ftll.protocol.ThreadId, ftll.protocol.TerminalId)> = []
     sidebar: bool = true
     context: bool = false
     find: Find = Find {}
@@ -129,9 +124,9 @@ pub enum Msg {
     Dismiss
     Detach(u64)
     Stop
-    Terminal(ui.Id)
-    TerminalInput(ui.terminal.PaneInput)
-    TerminalPaste
+    Terminal
+    FocusTerminal
+    Pane(TerminalAction)
     Sidebar
     FindOpen(ui.Id)
     FindQuery(str)
@@ -164,10 +159,7 @@ pub fn reset_thread(mut app: App) {
     app.pending_submit = .None
     app.creating = .None
     app.terminal = .None
-    app.terminal_requests.clear()
-    app.terminal_offset = 0
-    app.terminal_size = .None
-    app.terminal_title = "Terminal"
+    app.terminal_hidden = false
     app.runtime_mode = .ApprovalRequired
     app.models = Models {}
     app.model = ""
@@ -372,16 +364,9 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .CopyPrompt => copy_prompt_link(mut app)
         .CancelPrompt => { app.review = .None; app.creating = .None }
         .OpenPrompt => { if app.review is .Some(draft) { let value = draft.prompt.clone(); create_thread(mut app, value) } }
-        .Terminal(id) => {
-            toggle_terminal(mut app)
-            if !app.terminal_hidden { cmds.focus(id) }
-        }
-        .TerminalInput(input) => pane_input(mut app, move input)
-        .TerminalPaste => {
-            if ui.engine.host_clipboard_read(app.transcript.host) is .Some(text) && !text.is_empty() {
-                pane_input(mut app, .Paste(move text))
-            }
-        }
+        .Terminal => { toggle_terminal(mut app); terminal_focus(mut app, mut cmds) }
+        .FocusTerminal => terminal_focus(mut app, mut cmds)
+        .Pane(action) => { terminal_action(mut app, move action); terminal_focus(mut app, mut cmds) }
     }
 }
 

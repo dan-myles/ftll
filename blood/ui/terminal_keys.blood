@@ -27,13 +27,13 @@ priv fn mouse(button: ui.Button) -> vt.MouseButton {
     match button { .Left => .Left, .Right => .Right, .Middle => .Middle }
 }
 
-priv fn terminal_input(pane: ui.terminal.PaneState, move e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn terminal_input(slot: u64, pane: ui.terminal.PaneState, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let mods = vt.KeyMods { shift: e.mods.shift, ctrl: e.mods.ctrl, alt: e.mods.opt, super_key: e.mods.cmd }
     let x_pt = e.x
     let y_pt = e.y
     let (col, row) = pane.metrics.hit_cell(x_pt, y_pt, pane.term.size())
     let input: ui.terminal.PaneInput = match move e.kind {
-        .Key { key: .Char { ch: 'v' }, .. } if mods.super_key => return .Send(.TerminalPaste)
+        .Key { key: .Char { ch: 'v' }, .. } if mods.super_key => return .Send(.Pane(.Paste(slot)))
         .Key { key: .Char { ch: 'c' }, .. } if mods.super_key => .Copy
         .Key { key: .Char { ch: 'f' }, .. } if mods.super_key => .OpenFind
         .Key { key: .Char { ch: 96 }, .. } if mods.ctrl => return .Pass
@@ -64,5 +64,5 @@ priv fn terminal_input(pane: ui.terminal.PaneState, move e: ui.InputEvent) -> ui
         .Blur | .Cancel => .Focus(false)
         _ => return .Pass
     }
-    .Send(.TerminalInput(move input))
+    .Send(.Pane(.Input(slot, move input)))
 }

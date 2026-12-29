@@ -46,7 +46,6 @@ priv fn thread_width(app: App, width: f32) -> f32 {
 
 priv fn bar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    let screen = v.scope_id().child("terminal").child("term_root")
     let find = v.scope_id().child("body").child("find").child("query")
     let width = thread_width(app, v.width())
     let branch = app.git.workspace.current
@@ -107,7 +106,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         }
         if !compact { machine_thread_controls(app,mut v) }
         if width >= 288.0 { icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find)) }
-        if width >= 320.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen)) }
+        if width >= 320.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal) }
         let overview = app.transcript.manager && app.nav.page.is_none() && app.nav.panel.is_none()
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, if overview { "Swarm overview" } else { "Toggle panel" },
             if app.nav.panel.is_some() { .CloseArea(.Panel) }
@@ -170,7 +169,6 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let surface = v.style(ui.Style { bg: .Some(t.base) })
-    let screen = v.scope_id().child("shell").child("thread").child("terminal").child("term_root")
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
         if tabbed(app, v.width()) {
             v.col("compact-rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill }) { mut v =>
@@ -186,7 +184,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                 area_draw(app, mut v, page)
             }
         } else {
-            thread_view(app, mut v, screen)
+            thread_view(app, mut v)
         }
         if app.nav.panel is .Some(panel) && panel_width(app, v.width()) is .Some(width) {
             ftll.design.side_pane(mut v, t, "area-panel", width) { mut v => area_draw(app, mut v, panel) }
@@ -194,7 +192,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
+priv fn thread_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
         if tabbed(app, v.width()) { tab_bar(app, mut v) }
@@ -220,21 +218,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
             composer(app, mut v)
             checkout_strip(app, mut v)
         }
-        if !app.terminal_hidden && app.terminal is .Some(pane) {
-            let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
-            v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
-                v.row("tabs", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
-                    ftll.design.icon(mut v, "icon", ftll.design.GLYPH_TERMINAL, t.ink2)
-                    ftll.design.label(mut v, t, "title", app.terminal_title, ftll.design.TEXT_UI_STRONG, t.ink)
-                    v.spacer("fill", .Fill, .Hug)
-                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Terminal(screen))
-                }
-                ftll.design.rule(mut v, t, "rule")
-                ui.terminal.view_pane(pane, mut v)
-                v.on_input { move event => terminal_input(pane, move event) }
-            }
-            v.describe_pane_title("Terminal")
-        }
+        terminal_view(app, mut v)
     }
 }
 

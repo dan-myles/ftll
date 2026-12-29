@@ -1,0 +1,83 @@
+namespace ftll.desktop
+
+priv fn has_pane(app: ftll.ui.App, pane: ftll.client.Pane) -> bool {
+    if pane.thread != app.thread { return false }
+    let .Some(dock) = app.terminal else { return false }
+    for item in dock.panes { if item.remote == .Some(pane.terminal.clone()) { return true } }
+    false
+}
+
+priv fn terminal_turn(mut desk: Desktop, i: u64, ops: std.sync.Channel<ftll.client.Op>) needs { std.sys.Random } {
+    let closing = std.mem.replace(mut desk.pages[i].state.closing_terminals, [])
+    for (thread, id) in move closing {
+        desk.pages[i].state.serial += 1
+        let origin = ftll.client.Origin { thread: thread.clone(), serial: desk.pages[i].state.serial, window: desk.pages[i].state.transcript.host }
+        if ops.try_send(.CloseTerminal(move origin, id.clone())).is_err() {
+            desk.pages[i].state.closing_terminals.push((move thread, move id))
+            continue
+        }
+        let _ = desk.terminals.remove(ftll.client.Pane { thread: thread.clone(), terminal: id.clone() })
+        for j in 0..desk.pages.len() {
+            if desk.pages[j].state.thread == thread {
+                ftll.ui.script_frame(mut desk.pages[j].state, id, .Closed)
+                ftll.ui.terminal_frame(mut desk.pages[j].state, id, .Closed)
+            }
+        }
+    }
+    let .Some(dock) = std.mem.replace(mut desk.pages[i].state.terminal, .None) else { return }
+    let thread = desk.pages[i].state.thread.clone()
+    if !dock.listed && dock.listing.is_none() {
+        desk.pages[i].state.serial += 1
+        let origin = area_origin(desk.pages[i].state, desk.pages[i].state.serial)
+        if ops.try_send(.ListTerminals(origin.clone())).is_ok() { dock.listing = .Some(origin.serial) }
+        else { desk.pages[i].state.problem = "Cannot list terminals. Client busy."; return }
+    }
+    for k in 0..dock.panes.len() {
+        if dock.panes[k].exited { continue }
+        let fresh = dock.panes[k].remote.is_none()
+        let terminal = if dock.panes[k].remote is .Some(id) { id.clone() }
+            else {
+                let .Ok(id) = try ftll.client.new_terminal_id() else {
+                    desk.pages[i].state.problem = "Cannot create a terminal ID"
+                    break
+                }
+                move id
+            }
+        let pane = ftll.client.Pane { thread: thread.clone(), terminal: terminal.clone() }
+        if !desk.terminals.contains(pane) {
+            let grid = dock.panes[k].state.term.size()
+            let size = ftll.protocol.TerminalSize { cols: grid.cols.to_u16(), rows: grid.rows.to_u16() }
+            let open: Option<ftll.protocol.TerminalOpen> = if fresh { .Some(ftll.protocol.TerminalOpen {}) } else { .None }
+            if ops.try_send(.OpenTerminal(pane.clone(), size, move open)).is_err() {
+                desk.pages[i].state.problem = "Cannot open terminal. Client busy."
+                continue
+            }
+            desk.terminals.insert(pane.clone(), true)
+            dock.panes[k].remote = .Some(move terminal)
+        }
+        let requests = std.mem.replace(mut dock.panes[k].requests, [])
+        for request in move requests {
+            let op: ftll.client.Op = match move request {
+                .Write(bytes) => .WriteTerminal(pane.clone(), move bytes)
+                .Resize(size) => .ResizeTerminal(pane.clone(), size)
+            }
+            if ops.try_send(move op).is_err() { desk.pages[i].state.problem = "Terminal input queue full"; break }
+        }
+    }
+    desk.pages[i].state.terminal = .Some(move dock)
+}
+
+priv fn terminal_reply(mut desk: Desktop, origin: ftll.client.Origin, terminals: Option<Vec<ftll.protocol.TerminalInfo>>) -> bool {
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.transcript.host != origin.window || desk.pages[i].state.thread != origin.thread { continue }
+        if desk.pages[i].state.terminal is .Some(dock) && dock.listing == .Some(origin.serial) {
+            if terminals is .Some(items) { ftll.ui.terminal_listed(mut desk.pages[i].state, origin.serial, items) }
+            else {
+                desk.pages[i].state.terminal = .None
+                desk.pages[i].state.problem = "Cannot list terminals. Try again."
+            }
+            return true
+        }
+    }
+    false
+}

@@ -26,97 +26,230 @@ pub fn feed(mut pane: ui.terminal.PaneState, data: [u8]) {
     pane.feed(data, std.perf.now_ns(), mut actions)
 }
 
+pub struct TerminalDock {
+    panes: Vec<ShellPane> = []
+    selected: u64 = 0
+    zoomed: bool = false
+    next: u64 = 1
+    listing: Option<u64> = .None
+    listed: bool = false
+    focus: bool = false
+}
+
+pub struct ShellPane {
+    slot: u64
+    tab: u64
+    remote: Option<ftll.protocol.TerminalId> = .None
+    title: str = "Terminal"
+    exited: bool = false
+    rows: bool = false
+    width: f32 = 0.0
+    height: f32 = 0.0
+    state: ui.terminal.PaneState
+    requests: Vec<TerminalRequest> = []
+}
+
 pub enum TerminalRequest {
     Write(Vec<u8>)
     Resize(ftll.protocol.TerminalSize)
 }
 
-priv fn pane_actions(mut app: App, move actions: Vec<ui.terminal.PaneAction>, user: bool) {
+pub enum TerminalAction {
+    Add
+    Split(bool)
+    Zoom(u64)
+    Select(u64)
+    Close(u64)
+    Input(u64, ui.terminal.PaneInput)
+    Paste(u64)
+}
+
+priv fn slot_index(dock: TerminalDock, slot: u64) -> Option<u64> {
+    for i in 0..dock.panes.len() { if dock.panes[i].slot == slot { return .Some(i) } }
+    .None
+}
+
+priv fn place_pane(mut dock: TerminalDock, dark: bool, split: Option<bool>, move info: Option<ftll.protocol.TerminalInfo>) {
+    dock.zoomed = false
+    if dock.panes.len() >= ftll.protocol.MAX_TERMINALS_PER_THREAD { return }
+    let slot = dock.next
+    dock.next += 1
+    let pane = ShellPane { slot, tab: slot, state: new_pane(dark) }
+    if info is .Some(found) {
+        pane.remote = .Some(found.id.clone())
+        pane.title = found.label.clone()
+        pane.state = new_pane(dark, found.size.rows.to_u64(), found.size.cols.to_u64())
+    }
+    if split is .Some(rows) && slot_index(dock, dock.selected) is .Some(i) {
+        pane.tab = dock.panes[i].tab
+        pane.rows = rows
+        for k in 0..dock.panes.len() {
+            if dock.panes[k].tab == pane.tab { dock.panes[k].rows = rows }
+        }
+    }
+    if dock.panes.is_empty() || info.is_none() { dock.selected = slot }
+    dock.panes.push(move pane)
+}
+
+pub fn terminal_listed(mut app: App, serial: u64, terminals: Vec<ftll.protocol.TerminalInfo>) {
+    let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return }
+    if dock.listing == .Some(serial) {
+        dock.listing = .None
+        dock.listed = true
+        for info in terminals {
+            if info.thread == app.thread && info.size.valid() { place_pane(mut dock, app.theme.dark, .None, .Some(info.clone())) }
+        }
+        if dock.panes.is_empty() { place_pane(mut dock, app.theme.dark, .None, .None) }
+        dock.focus = true
+    }
+    app.terminal = .Some(move dock)
+}
+
+priv fn remove_pane(mut dock: TerminalDock, i: u64) {
+    dock.zoomed = false
+    let old = dock.panes.remove(i) catch { std.NotFound {} => return }
+    if dock.selected != old.slot || dock.panes.is_empty() { return }
+    dock.selected = dock.panes[std.num.min(i, dock.panes.len()-1)].slot
+    for pane in dock.panes { if pane.tab == old.tab { dock.selected = pane.slot; break } }
+    dock.focus = true
+}
+
+priv fn pane_actions(mut app: App, mut pane: ShellPane, move actions: Vec<ui.terminal.PaneAction>, user: bool) {
     for action in move actions {
         match move action {
-            .SendBytes(data) => {
-                if !app.terminal_exited { app.terminal_requests.push(.Write(data.into_vec())) }
-            }
+            .SendBytes(data) => if !pane.exited { pane.requests.push(.Write(data.into_vec())) }
             .ResizePty { size, .. } => {
                 let size = ftll.protocol.TerminalSize {
                     rows: std.num.min(size.rows, ftll.protocol.MAX_ROWS.to_u64()).to_u16(),
                     cols: std.num.min(size.cols, ftll.protocol.MAX_COLS.to_u64()).to_u16()
                 }
-                if size.valid() && !app.terminal_exited { app.terminal_requests.push(.Resize(size)) }
+                if size.valid() && !pane.exited { pane.requests.push(.Resize(size)) }
             }
-            .CopyText(text) => { if user { app.clipboard = .Some(move text) } }
-            .OpenLink(.Url(url)) => { if user { app.url = .Some(move url) } }
-            .TitleChanged(title) => app.terminal_title = move title
+            .CopyText(text) => if user { app.clipboard = .Some(move text) }
+            .OpenLink(.Url(url)) => if user { app.url = .Some(move url) }
+            .TitleChanged(title) => pane.title = move title
             _ => ()
         }
     }
 }
 
-priv fn pane_input(mut app: App, move input: ui.terminal.PaneInput) {
-    let .Some(pane) = std.mem.replace(mut app.terminal, .None) else { return }
+priv fn pane_input(mut app: App, mut pane: ShellPane, move input: ui.terminal.PaneInput) {
     let actions: Vec<ui.terminal.PaneAction> = []
-    pane.handle_input(input, std.perf.now_ns(), mut actions)
-    pane_actions(mut app, move actions, true)
-    app.terminal = .Some(move pane)
+    pane.state.handle_input(input, std.perf.now_ns(), mut actions)
+    pane_actions(mut app, mut pane, move actions, true)
+}
+
+priv fn terminal_action(mut app: App, move action: TerminalAction) needs { ui.WindowHost } {
+    let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return }
+    match move action {
+        .Zoom(slot) => if slot_index(dock, slot).is_some() {
+            dock.selected = slot
+            dock.zoomed = !dock.zoomed
+            dock.focus = true
+        }
+        .Add => { place_pane(mut dock, app.theme.dark, .None, .None); dock.focus = true }
+        .Split(rows) => { place_pane(mut dock, app.theme.dark, .Some(rows), .None); dock.focus = true }
+        .Close(slot) => if slot_index(dock, slot) is .Some(i) {
+            if dock.panes[i].remote is .Some(id) { app.closing_terminals.push((app.thread.clone(), id.clone())) }
+            remove_pane(mut dock, i)
+        }
+        .Select(slot) => if slot_index(dock, slot).is_some() { dock.zoomed = false; dock.selected = slot; dock.focus = true }
+        .Paste(slot) => if slot_index(dock, slot) is .Some(i) && ui.engine.host_clipboard_read(app.transcript.host) is .Some(text) && !text.is_empty() {
+            pane_input(mut app, mut dock.panes[i], .Paste(move text))
+        }
+        .Input(slot, input) => if slot_index(dock, slot) is .Some(i) {
+            if input is .Focus(true) || input is .PointerDown { dock.selected = slot }
+            pane_input(mut app, mut dock.panes[i], move input)
+        }
+    }
+    if !dock.panes.is_empty() || dock.listing.is_some() { app.terminal = .Some(move dock) }
 }
 
 priv fn toggle_terminal(mut app: App) {
     if app.terminal.is_none() {
-        app.terminal = .Some(new_pane(app.theme.dark))
-        app.terminal_exited = false
-        app.terminal_width = 0.0
+        if app.thread.value.is_empty() { app.problem = "Select a thread first"; return }
+        app.terminal = .Some(TerminalDock {})
         app.terminal_hidden = false
     } else {
         app.terminal_hidden = !app.terminal_hidden
-        if app.terminal_hidden { pane_input(mut app, .Focus(false)) }
+        if !app.terminal_hidden && std.mem.replace(mut app.terminal, .None) is .Some(dock) {
+            dock.focus = true
+            app.terminal = .Some(move dock)
+        }
     }
 }
 
 priv fn prepare_terminal(mut app: App, width: f32) -> bool {
-    if app.terminal_hidden || app.terminal.is_none() { return false }
-    let .Some(pane) = std.mem.replace(mut app.terminal, .None) else { return false }
-    pane.mark_presented()
-    let changed = app.terminal_width != width
-    if changed {
-        app.terminal_width = width
-        let actions: Vec<ui.terminal.PaneAction> = []
-        // Apply the already coalesced host geometry in this layout pass.
-        let height_pt = ftll.design.SIZE_MACHINE - ftll.design.SIZE_CONTROL_LG - ftll.design.SIZE_PIXEL
-        pane.handle_input(.Resize { width_pt: width, height_pt }, 0, mut actions)
-        pane.tick(std.perf.now_ns(), mut actions)
-        pane_actions(mut app, move actions, false)
+    if app.terminal_hidden { return false }
+    let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return false }
+    let changed = false
+    if slot_index(dock, dock.selected) is .Some(i) {
+        let tab = dock.panes[i].tab
+        let rows = dock.panes[i].rows
+        let n: f32 = 0.0
+        for pane in dock.panes { if pane.tab == tab { n += 1.0 } }
+        if dock.zoomed { n = 1.0 }
+        let height = ftll.design.SIZE_MACHINE - ftll.design.SIZE_CONTROL_LG - ftll.design.SIZE_PIXEL
+        let width_pt = std.num.max(10.0, (if rows { width } else { width / n }) - ftll.design.SPACE_X8)
+        let first = true
+        for k in 0..dock.panes.len() {
+            if dock.panes[k].tab != tab || (dock.zoomed && i != k) { continue }
+            let header = if first { 0.0 } else { ftll.design.SIZE_ROW }
+            first = false
+            let height_pt = std.num.max(20.0, (if rows { height / n } else { height }) - header - ftll.design.SPACE_X3)
+            dock.panes[k].state.mark_presented()
+            if dock.panes[k].width == width_pt && dock.panes[k].height == height_pt { continue }
+            dock.panes[k].width = width_pt
+            dock.panes[k].height = height_pt
+            let actions: Vec<ui.terminal.PaneAction> = []
+            dock.panes[k].state.handle_input(.Resize { width_pt, height_pt }, 0, mut actions)
+            dock.panes[k].state.tick(std.perf.now_ns(), mut actions)
+            pane_actions(mut app, mut dock.panes[k], move actions, false)
+            changed = true
+        }
     }
-    app.terminal = .Some(move pane)
+    app.terminal = .Some(move dock)
     changed
 }
 
-pub fn terminal_frame(mut app: App, frame: ftll.protocol.TerminalFrame) {
-    let .Some(pane) = std.mem.replace(mut app.terminal, .None) else { return }
+priv fn pane_frame(mut app: App, mut pane: ShellPane, frame: ftll.protocol.TerminalFrame) {
     let actions: Vec<ui.terminal.PaneAction> = []
     match frame {
-        .Output(bytes) => {
-            pane.feed(bytes, std.perf.now_ns(), mut actions)
-            app.terminal_offset += bytes.len()
-        }
-        .Reset { offset, preamble } => {
-            let size = pane.term.size()
-            pane = new_pane(app.theme.dark, size.rows, size.cols)
-            app.terminal_exited = false
-            app.terminal_width = 0.0
-            app.terminal_offset = offset
-            pane.feed(preamble, std.perf.now_ns(), mut actions)
+        .Output(bytes) => pane.state.feed(bytes, std.perf.now_ns(), mut actions)
+        .Reset { preamble, .. } => {
+            let size = pane.state.term.size()
+            pane.state = new_pane(app.theme.dark, size.rows, size.cols)
+            pane.exited = false
+            pane.width = 0.0
+            pane.state.feed(preamble, std.perf.now_ns(), mut actions)
         }
         .Exited(code) => {
-            app.terminal_exited = true
-            app.terminal_title = if code is .Some(n) { "Exited ($n)" } else { "Exited" }
+            pane.exited = true
+            pane.title = if code is .Some(n) { "Exited ($n)" } else { "Exited" }
         }
-        .Closed => {
-            app.terminal_requests.clear()
-            app.terminal_offset = 0
-            return
-        }
-        .Resized(size) => app.terminal_size = .Some(size)
+        .Resized | .Closed => ()
     }
-    pane_actions(mut app, move actions, false)
-    app.terminal = .Some(move pane)
+    pane_actions(mut app, mut pane, move actions, false)
+}
+
+pub fn terminal_frame(mut app: App, id: ftll.protocol.TerminalId, frame: ftll.protocol.TerminalFrame) {
+    let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return }
+    for i in 0..dock.panes.len() {
+        if dock.panes[i].remote != .Some(id.clone()) { continue }
+        if frame is .Closed { remove_pane(mut dock, i) }
+        else { pane_frame(mut app, mut dock.panes[i], frame) }
+        break
+    }
+    if !dock.panes.is_empty() || dock.listing.is_some() { app.terminal = .Some(move dock) }
+}
+
+pub fn terminal_attached(mut app: App, info: ftll.protocol.TerminalInfo) {
+    let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return }
+    for i in 0..dock.panes.len() {
+        if dock.panes[i].remote == .Some(info.id.clone()) {
+            if !info.label.is_empty() { dock.panes[i].title = info.label.clone() }
+            break
+        }
+    }
+    app.terminal = .Some(move dock)
 }

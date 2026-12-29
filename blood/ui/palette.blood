@@ -114,7 +114,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
         .Stop => .Stop
         .Sidebar => .Sidebar
         .Find => .FindOpen(thread.child("body").child("find").child("query"))
-        .Terminal => .Terminal(thread.child("terminal").child("term_root"))
+        .Terminal => .Terminal
         .Quit => .Quit
         .Settings => .Preferences(.Open)
         .SettingsPage(page) => .Preferences(.Page(page))

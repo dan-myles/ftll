@@ -291,8 +291,8 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     for i in 0..snapshot.items.len() {
         let item = snapshot.items[i]
         upsert(mut app, item)
-        if item.run is .Some(id) && completed.contains(id) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
-            finish_calls(mut app.transcript, id, completed.lookup(id) ?? 0)
+        if item.run is .Some(id) && completed.lookup(id) is .Some(duration) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
+            finish_calls(mut app.transcript, id, duration)
             reply_footer(mut app.transcript, id)
             hub_finish_turn(mut app.transcript, id)
         }

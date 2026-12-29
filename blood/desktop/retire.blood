@@ -1,6 +1,6 @@
 namespace ftll.desktop
 
-// The client keeps one subscription and one primary terminal per thread.
+// The client keeps one subscription and one attachment per shared terminal.
 // Retire them after all windows have had a chance to switch this turn.
 // Keep entries on backpressure so the next turn retries the detach.
 priv fn retire_threads(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>) {
@@ -8,21 +8,19 @@ priv fn retire_threads(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>)
     for page in desk.pages {
         if ftll.ui.script_terminal(page.state) is .Some(terminal) {
             let pane = ftll.client.Pane { thread: page.state.thread.clone(), terminal }
-            if !desk.script_panes.contains(pane) {
+            if !desk.terminals.contains(pane) {
                 let size = ftll.protocol.TerminalSize { rows: 32, cols: 75 }
-                if ops.try_send(.OpenTerminal(pane.clone(), size, .None)).is_ok() { desk.script_panes.insert(pane.clone(), true) }
+                if ops.try_send(.OpenTerminal(pane.clone(), size, .None)).is_ok() { desk.terminals.insert(pane.clone(), true) }
             }
             scripts.insert(move pane, true)
         }
     }
-    for pane in desk.script_panes.keys() {
-        if !scripts.contains(pane) && ops.try_send(.DetachTerminal(pane.clone())).is_ok() { let _ = desk.script_panes.remove(pane) }
-    }
     for id in desk.terminals.keys() {
+        if scripts.contains(id) { continue }
         let used = for page in desk.pages {
-            if page.state.thread == id && page.state.terminal.is_some() { break true }
+            if has_pane(page.state, id) { break true }
         } else { false }
-        if !used && ops.try_send(.ClosePane(id.clone())).is_ok() { let _ = desk.terminals.remove(id) }
+        if !used && ops.try_send(.DetachTerminal(id.clone())).is_ok() { let _ = desk.terminals.remove(id) }
     }
     for id in desk.threads.keys() {
         let used = for page in desk.pages {
