@@ -104,6 +104,7 @@ pub fn area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Windo
 }
 
 pub fn area_receive(mut app: App, input: AreaInput, only: Option<Area> = .None) {
+    if only == .Some(.Git) && reference_result(mut app, input) { return }
     if only.is_none() || only == .Some(.Settings) { settings_receive(mut app, input) }
     if only.is_none() || only == .Some(.Hub) { hub_area_receive(mut app, input) }
     if only.is_none() || only == .Some(.Git) { git_area_receive(mut app, input) }

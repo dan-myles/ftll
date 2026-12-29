@@ -39,10 +39,16 @@ priv fn command_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
             style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
             for i in first..std.num.min(m.local.len(), first + count) {
                 let row = m.local[i]
-                v.col_ix(i, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_LOCATION), justify: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
-                    style: v.style(t.interactive(if i == m.selected { t.select } else { t.row_ground }, .Rest)) }) { mut v =>
-                    v.text_box("name", row.label, .Fill, .Fixed(22.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
-                    v.text_box("detail", row.detail, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+                let height = if row.text.is_empty() { ftll.design.SIZE_ROW } else { ftll.design.SIZE_THREAD_LOCATION }
+                let style = v.style(t.interactive(if i == m.selected { t.select } else { t.row_ground }, .Rest))
+                v.row_ix(i, ui.Box { h: .Fixed(height), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style }) { mut v =>
+                    if m.prefix == "#" && !row.text.is_empty() { ftll.design.icon(mut v, "pr", ftll.design.GLYPH_GIT_PULL_REQUEST, t.ink2) }
+                    v.col("copy", ui.Box { h: .Fixed(height), justify: .Center }) { mut v =>
+                        v.text_box("name", row.label, .Fill, .Fixed(22.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+                        if !row.detail.is_empty() {
+                            v.text_box("detail", row.detail, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+                        }
+                    }
                 }
                 v.on_click(.Mention(.Pick(m.revision, m.local.len(), i)))
                 v.describe_click_label(row.label)

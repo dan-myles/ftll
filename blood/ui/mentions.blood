@@ -17,6 +17,8 @@ priv struct Mentions {
     selected: u64 = 0
     local: Vec<Mention> = []
     files: Vec<ftll.protocol.FileMatch> = []
+    pulls: Vec<PullReference> = []
+    history: bool = false
     loading: Option<u64> = .None
     failed: bool = false
 }
@@ -119,6 +121,7 @@ priv fn mention_refresh(mut app: App) needs { Client } {
     if start == caret { app.mentions = .None; return }
     let prefix = match app.draft.byte(start) {
         '@' => "@"
+        '#' => "#"
         '$' => "$$"
         '/' if start == 0 => "/"
         _ => { app.mentions = .None; return }
@@ -126,7 +129,15 @@ priv fn mention_refresh(mut app: App) needs { Client } {
     if app.mentions is .Some(old) && old.revision == app.prompts.revision && old.caret == caret { return }
     let query = app.draft[start + 1..caret].clone()
     let m = Mentions { prefix, start, caret, query: query.clone(), project: app.project_id.clone(), revision: app.prompts.revision }
-    if m.prefix != "@" {
+    if m.prefix == "#" {
+        for c in m.query.chars() {
+            if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '-' || c == '_' || c == '/' || c >= 128) {
+                app.mentions = .None
+                return
+            }
+        }
+        begin_references(mut app, mut m)
+    } else if m.prefix != "@" {
         if app.slash.project == app.project_id.value { command_rows(mut m, app.slash.entries) }
         else { command_rows(mut m, []) }
     } else if !query.is_empty() {
@@ -156,6 +167,12 @@ priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Ms
         }
         .Pick(revision, locals, i) => {
             if revision != m.revision || locals != m.local.len() || i >= n || !app.draft.is_char_boundary(m.start) || !app.draft.is_char_boundary(m.caret) || app.draft[m.start..m.caret] != "${m.prefix}${m.query}" { return }
+            if m.prefix == "#" && m.local[i].text.is_empty() {
+                m.pulls.clear()
+                request_references(mut app, mut m, true)
+                app.mentions = .Some(move m)
+                return
+            }
             if i < m.local.len() && (m.local[i].builtin || (m.local[i].text == "/goal" && app.draft == "/goal")) {
                 if app.pending_submit.is_none() { let _ = run_slash(mut app, m.local[i].text) }
                 return
@@ -177,7 +194,8 @@ priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Ms
 
 priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     if m.revision != app.prompts.revision || app.nav.page.is_some() || app.nav.sheet.is_some() { return }
-    if m.prefix != "@" { if !m.local.is_empty() { command_view(app, mut v, m) }; return }
+    if m.prefix != "@" && !m.local.is_empty() { command_view(app, mut v, m); return }
+    if m.prefix == "/" || m.prefix == "$$" { return }
     let t = app.theme
     let left = navigation_width(app,v.width()) + ftll.design.SPACE_X4
     let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0)
@@ -188,7 +206,9 @@ priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
         let bg = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
         v.scroll("matches", ui.Box { w: .Fixed(width), max_h: v.height() - bottom, style: bg, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
             if n == 0 {
-                let note = if m.query.is_empty() { "Type to search the workspace" } else if m.loading.is_some() { "Searching files…" } else if m.failed { "File search unavailable" } else { "No matches" }
+                let note = if m.prefix == "#" {
+                    if m.loading.is_some() { "Loading pull requests…" } else if m.failed { "Pull requests unavailable" } else { "No matching pull requests" }
+                } else if m.query.is_empty() { "Type to search the workspace" } else if m.loading.is_some() { "Searching files…" } else if m.failed { "File search unavailable" } else { "No matches" }
                 ftll.design.label(mut v,t,"note",note,ftll.design.TEXT_UI,t.ink2)
             }
             for i in 0..n {

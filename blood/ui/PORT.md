@@ -22,14 +22,14 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/popovers.rs | mentions.blood, command_menu.blood, slash.blood | Partial. Project commands, /model, /clear, /compact, /goal and named skill attachments. Side questions, menu icons and group headings remain. |
 | composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model for new threads. Variant and suggestions missing. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
-| composer/references.rs |  | Missing |
+| composer/references.rs | references.blood, mentions.blood | Linked and open pull requests, past requests and local filtering by number, branch, author or title. |
 | composer/scenes.rs | scenes.blood | Partial |
 | composer/send_options.rs | send_options.blood, ack.blood | Partial. Send and move after acceptance. Multi-model comparison missing. |
 | composer/suggestion.rs |  | Missing |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
-| copy.rs |  | Missing |
-| i18n/es.rs |  | Missing |
-| i18n/mod.rs |  | Missing |
+| copy.rs | sidebar_view.blood, swarms.blood | Partial. Both use Swarms. The label is still repeated. |
+| i18n/es.rs | ../design/theme.blood, settings_general.blood | Partial. Spanish lookup covers shared labels and settings. Many views still have English strings. |
+| i18n/mod.rs | ../design/theme.blood, ../desktop/remembered.blood | Partial. Device language and fallback to English. |
 | i18n/native.rs |  | Missing |
 | keys/actions.rs | palette.blood | Partial |
 | keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. Action coverage and native menu synchronization incomplete. |
@@ -45,18 +45,18 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | palette/index.rs | palette.blood via fuzzy | Partial |
 | palette/mod.rs | palette.blood | Partial |
 | palette/scenes.rs | scenes.blood | Partial |
-| palette/status_move.rs |  | Missing |
+| palette/status_move.rs | palette_hits.blood, sidebar_events.blood | Partial. Refresh retains selection and message hits. It still reruns the query instead of moving one ranked result. |
 | palette/view.rs | palette.blood, ../design/overlays.blood | Partial |
 | panel/mod.rs | chrome.blood | Partial |
 | prompt_links.rs | links.blood | Partial |
 | prompt_links/review.rs | links.blood | Partial |
 | scenes.rs | scenes.blood | Partial |
-| scenes/code.rs |  | Missing |
+| scenes/code.rs | code_scenes.blood, thread_scenes.blood | Partial. Uses restored threads and a scripted workspace. |
 | scenes/hill.rs | sidebar_hill.blood | Partial. See sidebar report. |
 | scenes/motion.rs | scenes.blood, ../desktop/main.blood | Partial. Timed goal updates. Other feeds missing. |
-| scenes/motion/machines.rs |  | Missing |
+| scenes/motion/machines.rs | machines_scenes.blood | Partial. Fleet, move and boat states. Animation timing unverified. |
 | scenes/sidebar.rs | [Sidebar coverage](PORT-sidebar.md) | See area report |
-| scenes/states.rs |  | Missing |
+| scenes/states.rs | shell_scenes.blood, scenes.blood | Partial. Includes connection, thread, account, palette and model states. |
 | terminal/emulator.rs | terminal.blood via ui.terminal | Partial |
 | terminal/keys.rs | terminal_keys.blood via vt | Partial |
 | terminal/mod.rs | terminal.blood | Partial |
@@ -76,14 +76,14 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/output.rs | tool_rows.blood, selection.blood | Partial. Plain expanded output. Missing terminal styling and output tail controls. |
 | thread/quote.rs | composer.blood | Partial |
 | thread/recovery.rs |  | Missing |
-| thread/scenes.rs | scenes.blood | Partial |
+| thread/scenes.rs | scenes.blood, thread_scenes.blood, thread_samples.blood | Partial |
 | thread/side.rs |  | Missing |
 | thread/state.rs | transcript.blood, selection.blood | Partial |
 | thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | thread/timeline.rs | layout.blood, heights.blood, selection.blood | Partial. Wrapped lists use the same marker advance for drawing and selection. |
 | thread/tools.rs | tool_rows.blood, viewport.blood, client.blood | Partial. Tool arguments, status, duration, expandable output and finished call groups. Nested tool metadata, images and folding thresholds still differ. |
-| widgets/confirm.rs |  | Missing |
-| widgets/menu.rs |  | Missing |
-| widgets/mod.rs |  | Missing |
-| widgets/toast.rs |  | Missing |
+| widgets/confirm.rs | navigation.blood, ../design/overlays.blood | Partial. Shared sheets and dialog surfaces. Form focus and keyboard parity unverified. |
+| widgets/menu.rs | sidebar_menu.blood, ../design/overlays.blood | Partial. Context menus and menu panels. |
+| widgets/mod.rs | navigation.blood, ../design/overlays.blood | Partial. Shared overlay surfaces. Retry actions remain specific to each area. |
+| widgets/toast.rs | sidebar_menu.blood, ../design/overlays.blood | Partial. Sidebar actions and design toast. Timing and placement differ by area. |
 | windows.rs | ../desktop/windows.blood, ../desktop/main.blood | Partial. Connection timers and setup route to the owning window. window_state.blood restores placement. Reopening all prior threads and tabs remains missing. |

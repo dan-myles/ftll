@@ -1,0 +1,99 @@
+namespace ftll.ui
+
+priv struct PullReference {
+    number: u64
+    title: str
+    author: str = ""
+    head: str
+    state: ftll.protocol.PrState
+}
+
+// Filter the current list locally. Never send draft words to the forge.
+priv fn filter_references(mut m: Mentions) {
+    let query = std.text.lower(m.query)
+    let numeric = for c in query.chars() { if c < '0' || c > '9' { break false } } else { true }
+    m.selected = 0
+    m.local.clear()
+    for row in m.pulls {
+        if numeric {
+            if !"${row.number}".starts_with(query) { continue }
+        } else if !std.text.lower(row.title).contains(query) && !std.text.lower(row.author).contains(query) && !std.text.lower(row.head).contains(query) { continue }
+        let detail = match row.state { .Open => "Open", .Draft => "Draft", .Merged => "Merged", .Closed => "Closed" }
+        if !row.author.is_empty() { detail.push(" · ${row.author}") }
+        m.local.push(Mention { label: "#${row.number} ${row.title}", detail, text: "#${row.number}" })
+        if m.local.len() == 8 { break }
+    }
+    if !m.history && m.loading.is_none() && !m.failed {
+        m.local.push(Mention { label: "Past pull requests", detail: "", text: "" })
+    }
+}
+
+priv fn request_references(mut app: App, mut m: Mentions, history: bool) {
+    m.history = history
+    m.failed = false
+    let filter: ftll.protocol.PullsFilter = if history { .Closed } else { .Open }
+    m.loading = .Some(area_request(mut app, .Git, .Pulls(.Plain(.List { project: m.project.clone(), filter, limit: ftll.protocol.MAX_PULLS }))))
+    filter_references(mut m)
+}
+
+priv fn begin_references(mut app: App, mut m: Mentions) {
+    if std.mem.replace(mut app.mentions, .None) is .Some(old) && old.prefix == "#" && old.project == m.project && old.start == m.start {
+        m.pulls = move old.pulls
+        m.loading = old.loading
+        m.failed = old.failed
+        m.history = old.history
+        filter_references(mut m)
+        return
+    }
+    if app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.pr is .Some(pr) {
+        m.pulls.push(PullReference { number: pr.number, title: pr.title.clone(), head: pr.head.clone(), state: pr.state })
+    }
+    request_references(mut app, mut m, false)
+}
+
+priv fn load_references(mut m: Mentions, rows: Vec<ftll.protocol.PullsRow>) {
+    let linked = if m.pulls.is_empty() { 0 } else { m.pulls[0].number }
+    for pass in 0..3 {
+        for row in rows {
+            if row.number == linked { continue }
+            if m.history {
+                let group: u64 = match row.state { .Merged => 0, .Closed => 1, _ => 2 }
+                if pass != group { continue }
+            }
+            m.pulls.push(PullReference { number: row.number, title: row.title.clone(), author: row.author.clone() ?? "", head: row.head.clone(), state: row.state })
+        }
+        if !m.history { break }
+    }
+    filter_references(mut m)
+}
+
+priv fn reference_result(mut app: App, input: AreaInput) -> bool {
+    let serial = match input { .Reply(id, _) | .Failed(id, _) => id, _ => return false }
+    let .Some(menu) = app.mentions else { return false }
+    if menu.prefix != "#" || menu.loading != .Some(serial) { return false }
+    let .Some(m) = std.mem.replace(mut app.mentions, .None) else { return false }
+    if m.revision != app.prompts.revision || m.project != app.project_id { return true }
+    m.loading = .None
+    if input is .Reply(_, .Pulls(.List { rows, .. })) {
+        if rows.is_empty() && !m.history { request_references(mut app, mut m, true) }
+        else { load_references(mut m, rows) }
+    } else { m.failed = true; filter_references(mut m) }
+    app.mentions = .Some(move m)
+    true
+}
+
+priv fn reference_scene(mut app: App, history: bool) {
+    composer_scene(mut app, "composer-idle")
+    app.draft = "Check the release notes against #9"
+    sync_draft(mut app)
+    let m = Mentions { prefix: "#", start: app.draft.len() - 2, caret: app.draft.len(), revision: app.prompts.revision,
+        query: "9", project: app.project_id.clone(), history }
+    let rows: Vec<ftll.protocol.PullsRow> = [sample_pull(app.now_ms, 96, "Hub overview counts come from totals and indexes", "ana"),
+        sample_pull(app.now_ms, 95, "Clients watching hubs share one read per change", "bo"),
+        sample_pull(app.now_ms, 94, "Composer gaps to parity", "you"),
+        sample_pull(app.now_ms, 93, "Many strays during a held write make one more", "cy"),
+        sample_pull(app.now_ms, 91, "The swarm page finished", "ana")]
+    if history { for i in 0..rows.len() { rows[i].state = if rows[i].number == 94 { .Closed } else { .Merged } } }
+    load_references(mut m, rows)
+    app.mentions = .Some(move m)
+}
