@@ -186,7 +186,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .Input(text) => {
             defer text.zeroize()
             if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.revision.is_some() || text.is_empty() { return }
-            let max = if p.login.wait.is_some() { ftll.protocol.provider.MAX_CODE } else if editing_account(p) { ftll.protocol.credential.MAX_VALUE } else { ftll.protocol.config.MAX_SECRET }
+            let max = masked_limit(p)
             if text.len() > max - p.vault.bytes.len() || text.contains("\n") || text.contains("\r") {
                 p.vault.bytes.zeroize()
                 p.vault.ends.clear()
@@ -203,6 +203,11 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             p.vault.bytes.truncate_zeroize(index)
         }
         .Save => {
+            if p.login.listing && p.login.index < p.login.questions.len() {
+                let index = p.login.index
+                answer_question(mut p, index, .None)
+                return
+            }
             if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.revision.is_some() { return }
             if p.rent.is_some() && p.page == .Machines && !p.setup.open {
                 if p.vault.bytes.is_empty() { p.error = "Enter a Boat API key."; return }
@@ -299,6 +304,7 @@ priv fn masked_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match move kind {
         .Text { text } => { let input = text.clone(); text.zeroize(); .Send(vault_msg(.Input(move input))) }
         .Composing { text, .. } => { text.zeroize(); .Take }
+        .Key { key: .Char { ch: 'v' }, repeat: false } if e.mods.cmd => .Send(.Preferences(.PasteMasked))
         .Key { key: .Backspace, .. } => .Send(vault_msg(.Erase))
         .Key { key: .Space, .. } => .Send(vault_msg(.Input(" ")))
         .Key { key: .Enter, repeat: false } => .Send(vault_msg(.Save))
@@ -453,4 +459,34 @@ priv fn masked_field(editor: VaultEditor, t: ftll.design.Theme, mut v: ui.View<M
     v.button_box("masked", if dots.is_empty() { hint } else { dots }, .Fill, .Fixed(ftll.design.SIZE_FIELD), style, vault_msg(.Input("")))
     v.on_input { move e => masked_input(move e) }
     v.describe_label(hint)
+}
+
+priv fn masked_limit(p: Preferences) -> u64 {
+    if p.login.index < p.login.questions.len() { 2048 }
+    else if p.login.wait.is_some() { ftll.protocol.provider.MAX_CODE }
+    else if editing_account(p) { ftll.protocol.credential.MAX_VALUE }
+    else { ftll.protocol.config.MAX_SECRET }
+}
+
+// Only the focused masked control sends PasteMasked. The message itself
+// contains no text, and the app never puts the paste in a field's undo log.
+priv fn paste_masked(mut p: Preferences, host: u64) needs { Client, ui.WindowHost } {
+    if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.revision.is_some() { return }
+    if host == 0 { p.error = "Clipboard unavailable."; return }
+    let raw = std.bytes.Bytes.new()
+    defer raw.zeroize()
+    let n = {
+        let probe = raw.slice_mut(0, 0)
+        ui.WindowHost.clipboard_read(host, mut probe)
+    }
+    if n == 0 || n > masked_limit(p) - p.vault.bytes.len() { p.error = "Paste a single value within the size limit."; return }
+    raw.resize(n, 0)
+    let copied = {
+        let out = raw.slice_mut(0, n)
+        ui.WindowHost.clipboard_read(host, mut out)
+    }
+    if copied != n { p.error = "The clipboard changed. Paste again."; return }
+    let value = raw.to_str() catch { std.Malformed {} => { p.error = "Paste text only."; return } }
+    p.error = ""
+    vault_update(mut p, .Input(move value))
 }

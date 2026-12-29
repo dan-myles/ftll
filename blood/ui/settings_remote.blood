@@ -145,9 +145,18 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if sensitive { app.preferences.host.sensitive_id = 0 }
     if asked is .CancelLogin { return }
     if asked is .Login(generation) {
-        if generation != app.preferences.login_generation { return }
+        if generation != app.preferences.login_generation {
+            // A challenge can arrive after the sheet closed, before there
+            // was an attempt identifier to cancel.
+            if input is .Reply(_, .Provider(.SignIn { sign_in })) && !sign_in.attempt.is_empty() {
+                app.preferences.host.cancel_login.push(.SignInCancel { machine: .Some(sign_in.machine.clone()),
+                    provider: sign_in.provider.clone(), attempt: sign_in.attempt.clone() })
+            }
+            return
+        }
         app.preferences.login.busy = false
         if input is .Failed {
+            if app.preferences.login.wait.is_none() { begin_questions(mut app.preferences) }
             if app.preferences.login.wait is .Some(flow) && flow.paste == .Some(true) {
                 clear_vault(mut app.preferences.vault)
                 app.preferences.vault.open = true

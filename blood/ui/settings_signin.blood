@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct LoginForm {
+    questions: Vec<ftll.protocol.provider.MethodQuestion> = []
+    index: u64 = 0
+    priv answers: Map<str, str> = Map.new()
     provider: str = ""
     method: str = ""
     busy: bool = false
@@ -17,6 +20,8 @@ impl Show for LoginForm {
 pub enum LoginAction {
     List
     Choose(str, str)
+    Answer(u64, Option<u64>)
+    Restart
     Start
     Wait
     Cancel
@@ -47,6 +52,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
     p.error = ""
     match move action {
         .List => {
+            if p.login.listing { return }
             if p.remote.live {
                 p.login = LoginForm { listing: true }
                 p.providers.clear()
@@ -60,29 +66,49 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             } else { p.error = "Provider list unavailable." }
         }
         .Choose(provider, method) => {
+            if p.login.busy || p.login.wait.is_some() { return }
+            clear_answers(mut p.login)
             clear_vault(mut p.vault)
             p.login = LoginForm { provider: move provider, method: move method, listing: true }
+            for provider in p.providers {
+                if provider.id != p.login.provider { continue }
+                for method in provider.methods {
+                    if method.id == .Some(p.login.method.clone()) {
+                        p.login.questions = method.questions.clone()
+                        break
+                    }
+                }
+            }
+            prepare_question(mut p)
         }
+        .Answer(index, choice) => answer_question(mut p, index, choice)
+        .Restart => { if !p.login.busy && p.login.wait.is_none() { begin_questions(mut p) } }
         .Start => {
+            if p.login.index < p.login.questions.len() { return }
             if p.login.busy || p.login.provider.is_empty() || p.login.wait.is_some() { return }
             let command: ftll.protocol.credential.Command = .SignIn { integration: p.login.provider.clone(), method: p.login.method.clone(),
+                answers: std.mem.replace(mut p.login.answers, Map.new()),
                 label: if p.vault.label.trim().is_empty() { .None } else { .Some(p.vault.label.trim()) } }
-            command.validate() catch { ftll.protocol.credential.Invalid { message } => { p.error = move message; return } }
+            command.validate() catch { ftll.protocol.credential.Invalid { message } => { wipe_submission(.Account(move command)); begin_questions(mut p); p.error = move message; return } }
             if p.remote.live {
                 p.login_generation += 1
                 let generation = p.login_generation
                 submit_sensitive(mut p, .Account(move command), .Login(generation))
+                if !p.login.busy { begin_questions(mut p) }
                 return
             }
-            let response = Client.preferences(.Account(move command), p) catch { Unavailable { reason } => { p.error = move reason; return } }
-            let .Provider(.SignIn { sign_in }) = response else { p.error = "Could not start sign-in."; return }
+            let request: PreferenceRequest = .Account(move command)
+            let result = try Client.preferences(request, p)
+            if move request is .Account(sent) { wipe_submission(.Account(move sent)) }
+            let .Ok(response) = move result else { begin_questions(mut p); p.error = "Could not start sign-in."; return }
+            let .Provider(.SignIn { sign_in }) = response else { begin_questions(mut p); p.error = "Could not start sign-in."; return }
             defer {
                 sign_in.url.zeroize()
                 sign_in.instructions.zeroize()
                 let code = std.mem.replace(mut sign_in.code, .None)
                 if move code is .Some(text) { text.zeroize() }
             }
-            if sign_in.provider != p.login.provider || sign_in.attempt.is_empty() { p.error = "Unexpected sign-in request."; return }
+            if sign_in.provider != p.login.provider || sign_in.attempt.is_empty() { begin_questions(mut p); p.error = "Unexpected sign-in request."; return }
             p.login.result = ""
             // The client owns browser handoff. Retain only routing metadata.
             p.login.wait = .Some(ftll.protocol.provider.SignIn {
@@ -99,6 +125,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             sign_in_result(mut p, move result)
         }
         .Cancel => {
+            clear_answers(mut p.login)
             if p.remote.live { clear_vault(mut p.vault); cancel_login(mut p); return }
             clear_vault(mut p.vault)
             if p.login.wait is .Some(flow) {
@@ -117,7 +144,7 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "heading", "Add a subscription", ftll.design.FONT_BODY_STRONG, t.ink)
         for provider in p.providers {
             for method in provider.methods {
-                if method.kind != .Oauth || method.startable == .Some(false) || !method.questions.is_empty() { continue }
+                if method.kind != .Oauth || method.startable == .Some(false) || method.questions.len() > ftll.protocol.credential.MAX_ANSWERS { continue }
                 let .Some(id) = method.id else { continue }
                 v.row("${provider.id}-$id", ui.Box { align: .Center }) { mut v =>
                     ftll.design.row(mut v, t, "name", provider.name, ftll.design.Row { detail: method.label.clone() })
@@ -127,9 +154,15 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             }
         }
     } else {
-        ftll.design.label(mut v, t, "provider", "Sign in to ${form.provider}", ftll.design.FONT_BODY_STRONG, t.ink)
+        let title = if form.wait is .Some(flow) && flow.paste == .Some(true) { "Paste the sign-in response" }
+            else if form.done { "Signed in" } else if !form.result.is_empty() { "Sign-in failed" } else { "Sign in to ${form.provider}" }
+        ftll.design.label(mut v, t, "provider", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
+        v.describe_heading()
         if form.wait is .Some(flow) {
-            ftll.design.paragraph(mut v, t, "status", "Finish signing in on ${flow.machine.value}.", t.ink2)
+            let provider = for item in p.providers { if item.id == form.provider { break item.name.clone() } } else { form.provider.clone() }
+            ftll.design.label(mut v, t, "service", provider, ftll.design.FONT_SUBHEAD, t.ink)
+            let instruction = if flow.paste == .Some(true) { "Sign in, then paste the code the page shows." } else { "Finish signing in on ${flow.machine.value}." }
+            ftll.design.paragraph(mut v, t, "status", instruction, t.ink2)
             if p.remote.live && !flow.url.is_empty() && p.local && (p.fleet.home.is_none() || p.fleet.home == .Some(flow.machine.clone())) {
                 ftll.design.button(mut v, t, "browser", "Open sign-in page", .Preferences(.BrowserLogin))
             } else if p.remote.live && !flow.url.is_empty() {
@@ -140,16 +173,26 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             }
             if form.busy { ftll.design.paragraph(mut v, t, "waiting", "Waiting for sign-in", t.ink2) }
             else if flow.paste == .Some(true) {
-                masked_field(p.vault, t, mut v, "Sign-in code")
-                ftll.design.button(mut v, t, "submit", "Submit code", vault_msg(.Save))
+                ftll.design.label(mut v, t, "prompt", "Response", ftll.design.TEXT_UI_STRONG, t.ink)
+                masked_field(p.vault, t, mut v, "Response from the browser")
+                ftll.design.paragraph(mut v, t, "once", "This response is used once to finish signing in.", t.ink2)
+                v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                    v.spacer("space", .Fill, .Hug)
+                    ftll.design.button(mut v, t, "cancel", "Cancel", login_msg(.Cancel))
+                    ftll.design.button(mut v, t, "submit", "Finish sign-in", vault_msg(.Save), ftll.design.Button { tone: .Primary })
+                }
+                return
             }
             else { ftll.design.button(mut v, t, "wait", "Check sign-in", login_msg(.Wait)) }
         } else if form.busy {
             ftll.design.paragraph(mut v, t, "starting", "Requesting sign-in details…", t.ink2)
         } else if !form.result.is_empty() {
             ftll.design.paragraph(mut v, t, "result", form.result, if form.done { t.live } else { t.failure })
-            if !form.done { ftll.design.button(mut v, t, "retry", "Try again", login_msg(.Start)) }
+            if !form.done { ftll.design.button(mut v, t, "retry", "Try again", login_msg(if form.questions.is_empty() { .Start } else { .Restart })) }
+        } else if form.index < form.questions.len() {
+            question_view(p, t, mut v)
         } else {
+            if !form.questions.is_empty() { ftll.design.button(mut v, t, "restart", "Change answers", login_msg(.Restart)) }
             ftll.design.field(mut v, t, "name", "Account name", p.vault.label, |move s| vault_msg(.Label(move s)))
             v.describe_label("Account name")
             ftll.design.button(mut v, t, "start", "Sign in", login_msg(.Start))

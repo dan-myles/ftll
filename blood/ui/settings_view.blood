@@ -22,8 +22,8 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     let side = app.sidebar && ftll.design.room(v.width()).sidebar
-    if p.catalog.key == "usage.prices" {
-        v.stack("price-layer", ui.Box { h: .Fill }) { mut v =>
+    if preference_sheet(p) {
+        v.stack("settings-layer", ui.Box { h: .Fill }) { mut v =>
             preferences_body(app, t, side, mut v)
             settings_sheet(p, t, mut v)
         }
@@ -34,6 +34,10 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
         }
     } else { preferences_body(app, t, side, mut v) }
     true
+}
+
+priv fn preference_sheet(p: Preferences) -> bool {
+    p.catalog.key == "usage.prices" || (p.page == .Accounts && (p.vault.open || p.login.listing)) || (p.page == .Tools && p.services.form.open)
 }
 
 priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.View<Msg>) {
@@ -66,7 +70,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                 }
             }
             ftll.design.rule(mut v, t, "tabs-rule")
-            let sheet = p.catalog.key == "usage.prices" || (p.page == .Accounts && (p.vault.open || p.login.listing)) || (p.page == .Tools && p.services.form.open)
+            let sheet = preference_sheet(p)
             if p.remember.pending.is_some() || p.remote.saving || p.host.saving || (!p.login.listing && (p.host.sensitive_id != 0 || p.host.submission.is_some())) { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
             if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
@@ -84,7 +88,6 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                         else { settings_page(p, t, app, mut v) }
                     }
                 }
-                if sheet && p.catalog.key != "usage.prices" { settings_sheet(p, t, mut v) }
             }
         }
     }
@@ -274,6 +277,8 @@ priv fn settings_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         v.on_click(.Preferences(.Close))
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
             v.scroll("scroll", ui.Box { max_w: ftll.design.SIZE_EMPTY_COPY, max_h: v.height() - ftll.design.SPACE_X8, style: panel }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Preferences(.Close))
+                v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
                 v.col("form", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: if p.catalog.key == "usage.prices" { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X3 } }) { mut v =>
                     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
                     if p.catalog.key == "usage.prices" {

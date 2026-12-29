@@ -230,6 +230,8 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
         v.on_click(.Preferences(.Close))
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
             v.scroll("scroll", ui.Box { max_w: ftll.design.SIZE_HOME_WIDTH, max_h: v.height() - ftll.design.SPACE_X8, style: panel }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Preferences(.Close))
+                v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
                 v.col("review", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X8, ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
                     v.row("title", ui.Box { align: .Center }) { mut v =>
                         ftll.design.label(mut v, t, "heading", title, ftll.design.BRAND_PANEL_TITLE, t.ink)

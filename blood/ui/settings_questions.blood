@@ -1,0 +1,77 @@
+namespace ftll.ui
+
+// A method may ask follow-up questions based on an earlier answer. Keep
+// only the answers on the chosen path. Free text uses the masked editor.
+priv fn clear_answers(mut form: LoginForm) {
+    for key in form.answers.keys() {
+        if form.answers.remove(key) is .Some(value) { value.zeroize() }
+    }
+    form.index = 0
+}
+
+priv fn prepare_question(mut p: Preferences) {
+    let index = p.login.index
+    while index < p.login.questions.len() {
+        let q = p.login.questions[index]
+        if q.when_ is .Some(condition) {
+            if p.login.answers.get_view(condition.first) is .Some(value) && value == condition.second { break }
+            index += 1
+        } else { break }
+    }
+    p.login.index = index
+    if index >= p.login.questions.len() { return }
+    let question = p.login.questions[index]
+    if !question.options.is_empty() { return }
+    p.vault.open = true
+    p.vault.bytes = std.bytes.Bytes.with_capacity(2048)
+    if question.default_ is .Some(value) && value.len() <= 2048 {
+        for i in 0..value.len() { if value.is_char_boundary(i) { p.vault.ends.push(i) } }
+        p.vault.bytes.push_str(value)
+    }
+}
+
+priv fn begin_questions(mut p: Preferences) {
+    clear_answers(mut p.login)
+    clear_vault(mut p.vault)
+    p.login.result = ""
+    prepare_question(mut p)
+}
+
+priv fn answer_question(mut p: Preferences, index: u64, option: Option<u64>) {
+    if p.login.busy || !p.login.listing || p.login.wait.is_some() || index != p.login.index || index >= p.login.questions.len() { return }
+    let q = p.login.questions[index]
+    let value = if option is .Some(i) {
+        if i >= q.options.len() { return }
+        q.options[i].value.clone()
+    } else {
+        if !q.options.is_empty() || !p.vault.open { return }
+        let raw = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); p.error = "Invalid answer."; return } }
+        let trimmed = raw.trim()
+        raw.zeroize()
+        move trimmed
+    }
+    if value.is_empty() && q.required == .Some(true) { p.error = "An answer is required."; return }
+    if !value.is_empty() { p.login.answers.insert(q.key.clone(), move value) }
+    clear_vault(mut p.vault)
+    p.login.index += 1
+    p.error = ""
+    prepare_question(mut p)
+}
+
+priv fn question_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let index = p.login.index
+    let q = p.login.questions[index]
+    ftll.design.paragraph(mut v, t, "question", q.title, t.ink)
+    if q.options.is_empty() {
+        masked_field(p.vault, t, mut v, if q.placeholder.is_empty() { q.title.clone() } else { q.placeholder.clone() })
+        ftll.design.button(mut v, t, "next", "Continue", login_msg(.Answer(index, .None)))
+    } else {
+        for i in 0..q.options.len() {
+            let option = q.options[i]
+            let preferred = if q.default_ is .Some(value) { option.value == value } else { i == 0 }
+            ftll.design.button(mut v, t, "option-$i", option.label, login_msg(.Answer(index, .Some(i))),
+                ftll.design.Button { tone: if preferred { .Primary } else { .Quiet } })
+        }
+    }
+    if index > 0 { ftll.design.button(mut v, t, "restart", "Start over", login_msg(.Restart)) }
+}

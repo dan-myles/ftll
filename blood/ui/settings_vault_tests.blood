@@ -166,3 +166,55 @@ test "expired machine invitations and command delimiters cannot enter the clipbo
     assert !app.preferences.setup.waiting && app.preferences.setup.invitation.is_none()
     assert app.area_ops.is_empty()
 }
+
+test "conditional subscription answers are wiped on restart and never replayed" {
+    provide { Scripted } {
+        let app = App { theme: ftll.design.theme(true) }
+        app.preferences.page = .Accounts
+        app.preferences.remote.live = true
+        start_preferences(mut app)
+        app.preferences.providers = [ftll.protocol.provider.Provider { id: "openai", name: "Provider", ready: true, disabled: .None, methods: [
+            ftll.protocol.provider.Method { id: .Some("device"), kind: .Oauth, label: "Sign in", startable: .Some(true), questions: [
+                ftll.protocol.provider.MethodQuestion { key: "type", title: "Type", required: .Some(true), when_: .None, default_: .None,
+                    options: [ftll.protocol.provider.MethodOption { value: "team", label: "Team" }, ftll.protocol.provider.MethodOption { value: "personal", label: "Personal" }] },
+                ftll.protocol.provider.MethodQuestion { key: "team", title: "Team", required: .Some(true), default_: .None,
+                    when_: .Some(ftll.protocol.Pair<str, str> { first: "type", second: "team" }) }
+            ] }
+        ] }]
+        login_update(mut app.preferences, .Choose("openai", "device"))
+        login_update(mut app.preferences, .Answer(0, .Some(0)))
+        vault_update(mut app.preferences, .Save)
+        assert !app.preferences.error.is_empty() && app.preferences.login.index == 1
+        vault_update(mut app.preferences, .Input("Example"))
+        vault_update(mut app.preferences, .Save)
+        assert app.preferences.login.answers.len() == 2 && app.preferences.vault.bytes.is_empty()
+        login_update(mut app.preferences, .Restart)
+        assert app.preferences.login.answers.is_empty()
+        login_update(mut app.preferences, .Answer(0, .Some(1)))
+        assert app.preferences.login.index == 2
+        login_update(mut app.preferences, .Start)
+        assert app.preferences.login.answers.is_empty() && app.area_ops.is_empty()
+        let calls = take_sensitive(mut app)
+        assert calls.len() == 1
+        for call in move calls {
+            assert call.command is .Account(.SignIn { answers, .. }) && answers.len() == 1 && !answers.contains("team")
+            wipe_submission(move call.command)
+            settings_receive(mut app, .Failed(call.serial, "offline"))
+        }
+        assert app.preferences.login.index == 0 && take_sensitive(mut app).is_empty()
+        login_update(mut app.preferences, .Answer(0, .Some(1)))
+        login_update(mut app.preferences, .Start)
+        let starts = take_sensitive(mut app)
+        login_update(mut app.preferences, .Cancel)
+        for call in move starts {
+            wipe_submission(move call.command)
+            settings_receive(mut app, .Reply(call.serial, .Provider(.SignIn { sign_in: example_login("openai", false) })))
+        }
+        let cancels = take_sensitive(mut app)
+        assert cancels.len() == 1 && !app.preferences.login.listing
+        for call in move cancels {
+            assert call.command is .Provider(.SignInCancel)
+            wipe_submission(move call.command)
+        }
+    }
+}

@@ -3,6 +3,7 @@ namespace ftll.ui
 // Login generation outlives the sheet. Dismissing a challenge invalidates
 // callbacks even when the next attempt uses the same provider and method.
 priv fn forget_login(mut p: Preferences) {
+    clear_answers(mut p.login)
     p.login_generation += 1
     if std.mem.replace(mut p.login.wait, .None) is .Some(flow) {
         flow.attempt.zeroize()
@@ -15,6 +16,7 @@ priv fn forget_login(mut p: Preferences) {
 
 priv fn login_ready(mut p: Preferences, flow: ftll.protocol.provider.SignIn) {
     if p.login.provider != flow.provider || flow.attempt.is_empty() || flow.machine.value.is_empty() {
+        begin_questions(mut p)
         p.error = "Unexpected sign-in request."
         return
     }
@@ -59,6 +61,7 @@ priv fn login_answer(mut p: Preferences, reply: ftll.protocol.Reply) {
         }
         return
     }
+    if p.login.wait.is_none() { begin_questions(mut p) }
     p.error = "Could not confirm sign-in."
 }
 

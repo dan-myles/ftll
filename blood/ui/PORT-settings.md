@@ -20,14 +20,14 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/diagnostics.rs | settings_fleet | Explicit checks and verdicts. Fix actions missing. |
 | settings/diagnostics/summary.rs | settings_summary | Connection, database findings and capacity. Live session readings and copy missing. |
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. Later machine application events and delayed catalog refresh missing. |
-| settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. Method questions and browser error callbacks missing. |
+| settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
 | settings/repositories.rs | settings_catalog | Project and folder fields with protocol validation. Project picker and reordering available. Credential checks missing. |
 | settings/scenes.rs | settings_scenes, settings_service_scenes | All requested reference names render. Fixtures and data density differ. |
 | settings/secrets.rs | settings_vault | Masked entry, replacement, removal and store messages. Store switching and recovery missing. |
 | settings/secrets/access.rs | settings_access | Create scope, policy edit and recent use. Audit drill-down and dates missing. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Dedicated detail page available. Connection status missing. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
-| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker, migration and per-item results unverified. No destructive operation tested. |
+| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Per-item results and migration incomplete. No role change or removal tested. |
 | settings/tools.rs | settings_tools | Add, edit with revision, delete, assign by level, test and send to Executor. Initial machine assignments follow save. Broker details incomplete. |
 | settings/updates.rs | settings_services | Check, release notes, install and errors. Scheduling and host update missing. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps and per-app restart missing. |
@@ -42,22 +42,22 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/imports.rs | onboarding, onboarding_view | Scan, grouped selection, secret hints, apply and receipt. Conflict resolution and detailed review missing. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. QR, SSH and map handoff missing. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_view | Repository entry and skip. Local folder selection and preview missing. |
-| connection.rs | connection, connection_scenes | Route, status and card. Duplicated shell status and incomplete host integration. |
+| connection.rs | connection, connection_scenes | Route, status and card. The shell now keeps Home and overlays mounted when connected. Connection detail and recovery layout differ. |
 | connection/recovery.rs | connection | Retry, pause and timer generation. Automatic host lifecycle and route repair missing. |
 | offline.rs | connection | Original request ID and 24-hour queue choice. Composer integration missing. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
 
 ## Integration
 
-The shell routes PreferenceAction through Msg.Preferences. The scripted service uses Client.preferences and is confined to scene files. After a Shell snapshot, Area.Settings sends typed requests through the asynchronous desktop client. It tracks per-window serials, ignores superseded reads, checks the returned revision, level and value on writes and refreshes after a refused write. It requests the roster, network, diagnostics, accounts, usage, imports, secret overview and policies, Slack directory, updates, backups and MCP. Availability depends on the Construct handlers. No live machine was contacted.
+The shell routes PreferenceAction through Msg.Preferences. The scripted service uses Client.preferences and is confined to scene files. After a Shell snapshot, Area.Settings sends typed requests through the asynchronous desktop client. It tracks per-window serials, ignores superseded reads, checks the returned revision, level and value on writes and refreshes after a refused write. It requests the roster, network, diagnostics, accounts, usage, imports, secret overview and policies, Slack directory, updates, backups and MCP. Availability depends on the Construct handlers. An isolated local reference Construct was used to check startup and Settings search.
 
-The desktop calls start_preferences once per live window. Drain take_preferences each turn by move. Map each PreferenceEffect to its worker using the window, serial and device revision. Deliver preference_result or preference_failed to the same window. Call close_preferences before discarding a window. Never clone or replay a pairing link. The first request loads only device settings. StartLocal is sent only after a local role choice. Its Connected reply invokes setup_local_ready. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. The desktop binds device storage, CLI installation, discovery, pairing, start at login, reconnect and offline send. It drains take_sensitive through Op.Sensitive, discards unsent operations and routes each response back through the Settings area. The device writer merges language and connection activity into the shared document and broadcasts confirmed saves. Fleet, queue and hub subscriptions provide the authoritative state for machine roles, notification pauses and swarm changes. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Window teardown clears outstanding secrets. Native secure paste is missing.
+The desktop calls start_preferences once per live window. Drain take_preferences each turn by move. Map each PreferenceEffect to its worker using the window, serial and device revision. Deliver preference_result or preference_failed to the same window. Call close_preferences before discarding a window. Never clone or replay a pairing link. The first request loads only device settings. StartLocal is sent only after a local role choice. Its Connected reply invokes setup_local_ready. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. The desktop binds device storage, CLI installation, discovery, pairing, start at login, reconnect and offline send. It drains take_sensitive through Op.Sensitive, discards unsent operations and routes each response back through the Settings area. The device writer merges language and connection activity into the shared document and broadcasts confirmed saves. Fleet, queue and hub subscriptions provide the authoritative state for machine roles, notification pauses and swarm changes. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Window teardown clears outstanding secrets. Command-V reads at most the remaining field capacity, wipes its local buffer and skips field history. The system clipboard remains under user control. Native paste has not been exercised on the shared clipboard.
 
 The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
 
-In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed.
+In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
@@ -143,9 +143,9 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | offline | 9.33 | 10.57 | Thread fixtures and queue controls |
 | settings-account-usage | 11.3 | 12.16 | Account state, row actions, sheet geometry |
 | settings-accounts | 10.95 | 11.78 | Account state, row actions, sheet geometry |
-| settings-accounts-codex | 13.02 | 25.63 | Account state, row actions, sheet geometry |
+| settings-accounts-codex | 11.57 | 14.7 | Account state, row actions, sheet geometry |
 | settings-accounts-empty | 7.01 | 8.04 | Account state, row actions, sheet geometry |
-| settings-accounts-key | 13.68 | 26.99 | Account state, row actions, sheet geometry |
+| settings-accounts-key | 12.08 | 16.43 | Account state, row actions, sheet geometry |
 | settings-appearance | 7.62 | 8.78 | Sidebar, tabs, type, controls and section spacing |
 | settings-backups | 8.95 | 10.0 | Dates, retention rows and export controls |
 | settings-backups-first | 7.9 | 9.13 | Dates, retention rows and export controls |
@@ -171,19 +171,19 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-secrets-helper | 10.23 | 10.97 | Store overview, policy rows, audit details |
 | settings-secrets-locked | 7.68 | 8.53 | Store overview, policy rows, audit details |
 | settings-secrets-moved | 7.82 | 8.82 | Store overview, policy rows, audit details |
-| settings-sign-in-code | 14.3 | 27.04 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-done | 12.52 | 24.63 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-failed | 12.56 | 24.63 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-paste | 12.85 | 25.49 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-code | 12.05 | 15.53 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-done | 10.62 | 13.56 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-failed | 10.06 | 12.46 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-paste | 10.86 | 13.62 | Sheet, provider metadata and challenge instructions |
 | settings-slack | 9.57 | 11.47 | Settings depth, picker and fields |
 | settings-slack-picker | 9.8 | 11.41 | Settings depth, picker and fields |
 | settings-source-control | 7.65 | 9.35 | Sidebar, tabs, type, controls and section spacing |
-| settings-subscriptions | 14.89 | 23.74 | Sidebar, tabs, type, controls and section spacing |
+| settings-subscriptions | 15.55 | 34.58 | Sidebar, tabs, type, controls and section spacing |
 | settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |
 | settings-this-mac | 9.14 | 10.41 | Laptop icon, paths, refresh button and spacing |
 | settings-threads | 10.0 | 11.27 | Sidebar, tabs, type, controls and section spacing |
 | settings-tools | 6.53 | 7.62 | Catalog positions, form fields, assignment list |
-| settings-tools-add | 12.91 | 26.35 | Catalog positions, form fields, assignment list |
+| settings-tools-add | 11.13 | 16.24 | Catalog positions, form fields, assignment list |
 | settings-tools-manage | 8.13 | 9.19 | Catalog positions, form fields, assignment list |
 | settings-update-all | 10.22 | 14.42 | Participant list, approval and progress layout |
 | settings-update-app | 11.63 | 12.19 | Participant list, approval and progress layout |

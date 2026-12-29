@@ -113,7 +113,8 @@ priv fn mac_size(bytes: u64) -> str {
     else { "${bytes/1000000} MB" }
 }
 
-priv fn mac_line(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, label: str, value: str, size: str = "") {
+priv fn mac_line(t: ftll.design.Theme, mut v: ui.View<Msg>, label: str, value: str, size: str = "", index: u64 = 0) {
+    let key = "$label-$index"
     ftll.design.rule(mut v, t, "rule-$key")
     v.row(key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         v.col("label", ui.Box { w: .Fixed(ftll.design.SIZE_MENU - ftll.design.SPACE_X8) }) { mut v =>
@@ -175,12 +176,12 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         for i in 0..paths.len() {
             let path = paths[i]
             let label = if path.contains("Application Support") || path.contains(".config/") { "Preferences" } else if local { "Construct data" } else { "Pairing data" }
-            mac_line(t, mut v, "folder-$i", label, path, mac_size(survey.folders.lookup(path) ?? 0))
+            mac_line(t, mut v, label, path, mac_size(survey.folders.lookup(path) ?? 0), i)
         }
-        mac_line(t, mut v, "keys", "Keychain", "The macOS Keychain", "${survey.accounts} items")
-        mac_line(t, mut v, "services", "Login service", if survey.services.is_empty() { "Off" } else { std.text.join(survey.services, ", ") })
-        if survey.shim is .Some(path) { mac_line(t, mut v, "cli", "Command line", path) }
-        if survey.port is .Some(port) { mac_line(t, mut v, "port", "Local port", "$port") }
+        mac_line(t, mut v, "Keychain", "The macOS Keychain", "${survey.accounts} items")
+        mac_line(t, mut v, "Login service", if survey.services.is_empty() { "Off" } else { std.text.join(survey.services, ", ") })
+        if survey.shim is .Some(path) { mac_line(t, mut v, "Command line", path) }
+        if survey.port is .Some(port) { mac_line(t, mut v, "Local port", "$port") }
         ftll.design.rule(mut v, t, "end")
     }
     if p.mac.review is .Some(task) {
