@@ -65,7 +65,7 @@ priv fn bind_udp(addr: std.sys.SocketAddr) -> std.os.Fd needs { std.sys.Net,std.
 // it only on its owning task, between calls to SSL_handle_events. Connection
 // IDs, authenticated streams and pending writes all stay on the same BIO.
 priv fn change_udp(udp: std.os.Fd,choice: str,mut servers: Vec<ftll.link.RelayHost>)
-    needs { std.sys.Net,std.os.Libc,Socket } fails { Rejected,std.sys.IoError,std.os.Errno } {
+    needs { std.sys.Net,std.os.Libc,Socket,ftll.link.OpenSsl } fails { Rejected,std.sys.IoError,std.os.Errno,ftll.link.LinkError } {
     let port = std.sys.Net.local_port(udp)?
     let next = bind_udp(bind_address(choice,port)?)?
     defer std.sys.Net.close_quiet(move next)

@@ -6,7 +6,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 
 | Reference | Blood files | Coverage |
 | --- | --- | --- |
-| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. Accurate revoke counts and iroh remain. |
+| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. QUIC binds the caller to its authenticated endpoint. Accurate revoke counts remain. |
 | `auth/devices.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood) | SQLite pairing codes, approvals, token hashes and key revocation. |
 | `auth/scopes.rs` | [scopes.blood](scopes.blood) | Command and request scope checks. Descriptive text remains. |
 | `auth/tests.rs` | [auth_tests.blood](auth_tests.blood), [scopes_tests.blood](scopes_tests.blood) | Coverage includes pairing replay, approvals, revocation, scope and registration checks. Live races remain. |
@@ -49,17 +49,17 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads and [per-run role accounting](hub_feed.blood). |
 | `hub/wake.rs` | [hub_wake.blood](hub_wake.blood), [hub_feed.blood](hub_feed.blood) | PM placement, rotation, wake claims, dispatch and retries. One-second scheduling, explicit deletion before replacing a missing PM. Full live lifecycle verification remains. |
 | `lib.rs` | [config.blood](config.blood), [subjects.blood](subjects.blood) | Startup, lock and subject interface. Full task lifecycle remains. |
-| `listen.rs` | [listen.blood](listen.blood), [config.blood](config.blood) | Loopback and LAN TCP. Additional specific addresses and inherited listeners remain. |
+| `listen.rs` | [listen.blood](listen.blood), [reach.blood](reach.blood), [config.blood](config.blood) | TCP, TLS, specific addresses and inherited loopback listener. |
 | `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |
-| `network.rs` | [config.blood](config.blood) | Network flags only. No iroh endpoint. |
+| `network.rs` | [network.blood](network.blood), [quic_host.blood](../link/quic_host.blood) | Concurrent QUIC sessions, lane streams, peer admission, network status and mDNS. Per-peer path reporting remains. |
 | `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic sweep while handling links. |
 | `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | [placement.blood](placement.blood) selects current checkouts by role, load and slots and pins models and layouts. Event decoration. Explicit home preference remains. |
-| `push.rs` |  | Missing |
+| `push.rs` | [push.blood](push.blood) | Generation checks, coalescing and retry helper. Feature owners still drive their own pushes. |
 | `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | [queue_view.blood](queue_view.blood) covers approvals, input, notices and offline alerts. Other subjects, presence and named time zones remain. |
 | `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | [queue_view.blood](queue_view.blood) covers approval, input and notice decisions. Other sources remain. |
-| `reach.rs` | [config.blood](config.blood) | Startup reads saved choice. Live rebind remains. |
+| `reach.rs` | [reach.blood](reach.blood) | Saved reach and live TCP, QUIC and relay rebind. A Rust client kept its session across both changes in direct and private relay modes. Switching relay providers may require reconnect. |
 | `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay remains. |
-| `relay.rs` |  | Missing |
+| `relay.rs` | [relay.blood](relay.blood), [relay_host.blood](../link/relay_host.blood) | Authenticated private relay, address discovery, n0 selection and publication. Tested 20 concurrent Rust peers and a 100 MiB upload and download via private relay. WAN failover remains unverified. |
 | `release.rs` |  | Missing |
 | `release/apps.rs` |  | Missing |
 | `release/fleet.rs` |  | Missing |
@@ -81,4 +81,4 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |
 | `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | Move tables and holder checks only. |
 | `update.rs` |  | Missing |
-| `wake.rs` |  | Missing |
+| `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. Feature schedulers still run independently. |

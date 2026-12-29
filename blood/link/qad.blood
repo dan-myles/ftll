@@ -1,0 +1,58 @@
+namespace ftll.link
+
+// A discovery connection gets one authenticated address report. It never
+// carries a link, relay packets or a client credential.
+priv struct DiscoveryPeer {
+    ssl: std.ffi.MutPtr<u8>,
+    deadline: u64,
+    reported: bool = false,
+}
+
+priv linear struct Discovery {
+    fd: std.os.Fd,
+    listener: std.ffi.MutPtr<u8>,
+    peers: Vec<DiscoveryPeer> = [],
+}
+
+priv fn discovery(addr: std.sys.SocketAddr,identity: ServerIdentity) -> Discovery
+    needs { OpenSsl,std.sys.Net,std.os.Libc } fails { std.sys.IoError,std.os.Errno,LinkError } {
+    let fd = std.sys.Net.socket(addr.family(),.Datagram)?
+    errdefer std.os.close_quiet(move fd)
+    std.os.set_option(fd,std.os.SOL_SOCKET,std.os.SO_REUSEPORT,1)?
+    std.sys.Net.bind(fd,addr)?
+    std.os.set_nonblocking(fd)?
+    let .Some(listener) = OpenSsl.qad_listener(fd.borrow().raw_fd(),identity.cert,identity.key) else { fail .Tls }
+    Discovery { fd,listener }
+}
+
+priv fn close_discovery(move server: Discovery) needs { OpenSsl,std.os.Libc } {
+    let Discovery { fd,listener,peers } = move server
+    for peer in peers { OpenSsl.free(peer.ssl) }
+    OpenSsl.free(listener)
+    std.os.close_quiet(move fd)
+}
+
+priv fn discovery_tick(mut server: Discovery,now: u64) needs { OpenSsl } {
+    if OpenSsl.events(server.listener) < 0 { return }
+    for _ in 0..32 {
+        let .Some(ssl) = OpenSsl.connection(server.listener) else { break }
+        if server.peers.len() >= 64 { OpenSsl.free(ssl); continue }
+        server.peers.push(DiscoveryPeer { ssl,deadline: now+HANDSHAKE_NS })
+    }
+    let i: u64 = 0
+    while i < server.peers.len() {
+        let ssl = server.peers[i].ssl
+        if now < server.peers[i].deadline {
+            if server.peers[i].reported { i += 1; continue }
+            let rc = OpenSsl.step(ssl)
+            if rc == -2 || rc == -3 { i += 1; continue }
+            if rc == 1 && OpenSsl.qad_report(ssl) == 1 {
+                server.peers[i].reported = true
+                i += 1
+                continue
+            }
+        }
+        let .Ok(old) = try server.peers.swap_remove(i) else { break }
+        OpenSsl.free(old.ssl)
+    }
+}

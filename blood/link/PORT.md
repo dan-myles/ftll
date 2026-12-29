@@ -13,7 +13,7 @@ processes use `std.sys.ProcSys`.
 | src/error.rs | transport.blood, frame.blood, join.blood |
 | src/frame.rs | frame.blood, frame_tests.blood |
 | src/handshake.rs | handshake.blood, behavior_tests.blood |
-| src/iroh.rs | quic.blood, quic.c, relay.blood, path.blood, pkarr.blood, tls.blood, quic_tests.blood, relay_tests.blood |
+| src/iroh.rs | quic.blood, quic_host.blood, quic.c, relay.blood, relay_host.blood, qad.blood, path.blood, pkarr.blood, tls.blood, quic_tests.blood, relay_tests.blood |
 | src/lane.rs | lane.blood, lane_tests.blood, quic.blood |
 | src/link.rs | link.blood, readiness.blood, behavior_tests.blood. The caller drives dispatch |
 | src/machine.rs | machine.blood |
@@ -74,11 +74,13 @@ processes use `std.sys.ProcSys`.
   relay uses the system trust roots and hostname verification. Only the
   explicit n0 mode selects n0 hosts. A receiving peer can use `Relay.open`
   and `Relay.serve` with one loopback QUIC listener. The system poller watches a configurable
-  pool of up to 4,096 peer sockets. Idle routes expire after 40 seconds.
+  pool of up to 4,096 peer sockets allocated on demand. Idle routes expire after 40 seconds.
   A local iroh relay carried six Blood peers through one authenticated
   connection. With one stalled after QUIC authentication, five concurrent
   dialers each completed the FTLL handshake and a distinct 64 KiB echo.
-  The acceptor handled these handshakes in sequence.
+  The construct now uses QuicHost for concurrent admission. Twenty Rust
+  clients paired concurrently through RelayHost and got machine.list.
+  A silent connection did not block another handshake.
   Only QUIC packets cross the relay. The inner handshake independently
   authenticates both peers. `MachineKey.relay_identity` and
   `Stream.relay_server` provide TLS for the construct's relay server.
@@ -101,8 +103,8 @@ checked against the publisher's release digest before extraction. Run
 Perl and Zig. It builds static TLS 1.3 and QUIC for macOS arm64 (15.0)
 and Linux GNU x86_64 and aarch64. It copies the public headers needed by
 the two shims and checks their configuration against each target.
-The script applies `qad.patch` for iroh's receive-only address discovery
-extension. Review that patch against the new release on every rebuild.
+The script applies `qad.patch` for iroh's address discovery extension on dedicated
+client and relay connections. Review that patch against the new release on every rebuild.
 Ordinary QUIC connections reject observed-address frames as before.
 For a security update, change the version and independently verified
 release digest in that script, rebuild all three targets, review header and
@@ -171,7 +173,9 @@ Blood verified the Rust response locally. A single throwaway identity
 connected to n0's US East relay, published and resolved its record.
 The role owning the listener schedules refresh and selects auto mode.
 
-The construct's relay service and access policy live outside this package.
+RelayHost serves the private relay and its UDP address discovery endpoint.
+A local probe verified the observed port and rejected a wrong relay key.
+The construct owns membership checks and live listener selection.
 Discovery uses IPv4 multicast, handles A and AAAA records, and throttles
 queries per browser. The caller schedules advertisements. Discovery was
 checked with wire packets only. Pairing parses hex endpoint IDs and QUIC

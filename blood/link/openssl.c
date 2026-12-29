@@ -255,7 +255,7 @@ int ftll_ssl_verify(const unsigned char *id, size_t n, const unsigned char *mess
     return ok;
 }
 
-// See qad.patch for the receive-only transport parameter and report parser.
+// See qad.patch for the address discovery transport parameter and frame handling.
 int ftll_ssl_qad_enable(SSL *s);
 
 SSL *ftll_ssl_qad(int fd, const unsigned char *name, size_t len,
@@ -310,4 +310,37 @@ int ftll_ssl_relay_proof(SSL *s, const unsigned char *proof, size_t n) {
              ftll_ssl_verify(proof, 32, material, 16, proof+33, 64);
     OPENSSL_cleanse(material, sizeof(material));
     return ok;
+}
+
+// Address discovery has its own ALPN and certificate context. The marker
+// opts only this listener into qad.patch's send-side transport parameter.
+static int select_qad(SSL *s, const unsigned char **out, unsigned char *len,
+                      const unsigned char *in, unsigned int n, void *arg) {
+    (void)s;
+    (void)arg;
+    static const unsigned char protocol[] = "\013/iroh-qad/0";
+    return SSL_select_next_proto((unsigned char **)out, len, protocol,
+                                 sizeof(protocol)-1, in, n) == OPENSSL_NPN_NEGOTIATED
+        ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+
+SSL *ftll_ssl_qad_listener(int fd, const unsigned char *cert, size_t n,
+                           const unsigned char *key, size_t len) {
+    SSL_CTX *ctx = SSL_CTX_new(OSSL_QUIC_server_method());
+    SSL *s = NULL;
+    if (!ctx || !identity(ctx, cert, n, key, len) || !SSL_CTX_set_app_data(ctx, ctx))
+        goto done;
+    SSL_CTX_set_alpn_select_cb(ctx, select_qad, NULL);
+    s = SSL_new_listener(ctx, 0);
+    if (!s) goto done;
+    BIO *bio = BIO_new_dgram(fd, BIO_NOCLOSE);
+    if (!bio) goto failed;
+    SSL_set_bio(s, bio, bio);
+    if (SSL_set_blocking_mode(s, 0) && SSL_listen(s)) goto done;
+failed:
+    SSL_free(s);
+    s = NULL;
+done:
+    SSL_CTX_free(ctx);
+    return s;
 }

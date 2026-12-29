@@ -1,12 +1,47 @@
 --- a/ssl/quic/quic_channel.c
 +++ b/ssl/quic/quic_channel.c
-@@ -1949,6 +1949,30 @@
+@@ -1411,6 +1411,7 @@
+     int got_max_idle_timeout = 0;
+     int got_active_conn_id_limit = 0;
+     int got_disable_active_migration = 0;
++    int got_qad = 0;
+     QUIC_CONN_ID cid;
+     const char *reason = "bad transport parameter";
+     ossl_unused const void *stateless_reset_token_p = NULL;
+@@ -1448,6 +1449,16 @@
+         if (!ossl_quic_wire_peek_transport_param(&pkt, &id))
+             goto malformed;
+
++        /* Only the dedicated QAD listener opts in. A normal FTLL server
++         * treats this as an unknown extension, as it did before. */
++        if (id == 0x9f81a176 && ch->is_server
++            && SSL_CTX_get_app_data(SSL_get_SSL_CTX(ch->tls)) == SSL_get_SSL_CTX(ch->tls)) {
++            if (got_qad || !ossl_quic_wire_decode_transport_param_int(&pkt, &id, &v)
++                || (v != 1 && v != 2))
++                goto malformed;
++            got_qad = 1;
++            continue;
++        }
+         switch (id) {
+         case QUIC_TPARAM_ORIG_DCID:
+             if (got_orig_dcid) {
+@@ -1930,6 +1941,8 @@
+         ossl_quic_stream_map_visit(&ch->qsm, do_update, ch);
+
+     /* If we are a server, we now generate our own transport parameters. */
++    if (ch->is_server)
++        ch->ftll_qad = got_qad ? 2 : 0;
+     if (ch->is_server && !ch_generate_transport_params(ch)) {
+         ossl_quic_channel_raise_protocol_error(ch, OSSL_QUIC_ERR_INTERNAL_ERROR, 0,
+             "internal error");
+@@ -1949,6 +1962,66 @@
   * immediately at instantiation time for a client and after we receive the
   * client's transport parameters for a server.
   */
 +/* FTLL: OpenSSL has no public API for extension frames. Keep QAD off on
 + * ordinary QUIC connections. Only expose a report after TLS completes. */
 +int ftll_ssl_qad_enable(SSL *s);
++int ftll_ssl_qad_report(SSL *s);
 +size_t ftll_ssl_qad_address(SSL *s, unsigned char *out, size_t cap);
 +
 +int ftll_ssl_qad_enable(SSL *s)
@@ -28,16 +63,51 @@
 +    return ch->ftll_observed_len;
 +}
 +
++/* Queue one 1-RTT report for this connection's actual peer. Use the
++ * ordinary control frame queue so QUIC owns loss recovery and disposal. */
++int ftll_ssl_qad_report(SSL *s)
++{
++    QUIC_CHANNEL *ch = ossl_quic_conn_get_channel(s);
++    BUF_MEM *frame;
++    size_t n = 16;
++    unsigned short port;
++    unsigned char *p;
++    uint64_t type;
++    if (ch == NULL || ch->ftll_qad != 2 || !ch->is_server || !SSL_is_init_finished(s))
++        return 0;
++    frame = BUF_MEM_new();
++    if (frame == NULL || !BUF_MEM_grow(frame, 23))
++        goto err;
++    p = (unsigned char *)frame->data;
++    if (!BIO_ADDR_rawaddress(&ch->cur_peer_addr, p + 5, &n) || (n != 4 && n != 16))
++        goto err;
++    port = BIO_ADDR_rawport(&ch->cur_peer_addr);
++    memcpy(p + 5 + n, &port, 2);
++    type = n == 4 ? 0x9f81a6 : 0x9f81a7;
++    p[0] = 0x80;
++    p[1] = 0x9f;
++    p[2] = 0x81;
++    p[3] = (unsigned char)type;
++    p[4] = 0; /* sequence number */
++    if (!ossl_quic_cfq_add_frame(ch->cfq, 1, QUIC_PN_SPACE_APP, type, 0,
++            p, 7 + n, free_buf_mem, frame))
++        goto err;
++    return 1;
++err:
++    BUF_MEM_free(frame);
++    return 0;
++}
++
  static int ch_generate_transport_params(QUIC_CHANNEL *ch)
  {
      int ok = 0;
-@@ -1982,6 +2006,10 @@
+@@ -1982,6 +2055,10 @@
          goto err;
 
      wpkt_valid = 1;
 +
 +    if (ch->ftll_qad
-+        && !ossl_quic_wire_encode_transport_param_int(&wpkt, 0x9f81a176, 1))
++        && !ossl_quic_wire_encode_transport_param_int(&wpkt, 0x9f81a176, ch->is_server ? 0 : 1))
 +        goto err;
 
      if (ch->tx_disable_active_migration != 0 && ossl_quic_wire_encode_transport_param_bytes(&wpkt, QUIC_TPARAM_DISABLE_ACTIVE_MIGRATION, NULL, 0) == NULL)
@@ -48,7 +118,7 @@
   * Other components should not include this header.
   */
  struct quic_channel_st {
-+    /* FTLL: receive-only iroh address discovery on opt-in clients. */
++    /* FTLL: iroh address discovery. 1 receives, 2 sends, 0 disables. */
 +    int ftll_qad;
 +    unsigned char ftll_observed[18];
 +    size_t ftll_observed_len;
@@ -72,7 +142,7 @@
 +            const unsigned char *addr;
 +            size_t len = frame_type == 0x9f81a6 ? 6 : 18;
 +
-+            if (!ch->ftll_qad || pkt_type != QUIC_PKT_TYPE_1RTT
++            if (ch->ftll_qad != 1 || pkt_type != QUIC_PKT_TYPE_1RTT
 +                || !PACKET_get_quic_vlint(pkt, &type)
 +                || !PACKET_get_quic_vlint(pkt, &seq)
 +                || !PACKET_get_bytes(pkt, &addr, len)) {
