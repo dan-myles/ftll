@@ -1,0 +1,24 @@
+namespace ftll.link
+
+// A parked task still owns a Blood carrier. Keep just one acceptor per
+// listener and start a native thread only for an admitted connection.
+pub fn http_busy(move fd: std.os.Fd) needs { std.sys.Net } {
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd,"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n") ?? ()
+}
+
+pub fn accept_http(turn: std.sync.Channel<bool>, listener: std.os.Fd, mut workers: Vec<std.sys.Thread<()>>) -> Option<std.os.Fd>
+    needs { std.sys.Net,std.sys.Clock } {
+    while !std.tasks.scope_cancelled() {
+        let .Some(fd) = accept(turn,listener) else { return .None }
+        let i: u64 = 0
+        while i < workers.len_linear() {
+            if !std.sys.Thread.is_finished(workers.view_linear()[i]) { i += 1; continue }
+            let .Ok(worker) = try workers.swap_remove(i) else { break }
+            std.sys.Thread.join(move worker)
+        }
+        if workers.len_linear() < 64 { return .Some(move fd) }
+        http_busy(move fd)
+    }
+    .None
+}

@@ -172,17 +172,21 @@ priv fn connection(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str
     }
 }
 
-priv fn accept_loop(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, listener: std.os.Fd, env: std.sys.EnvMap, turn: std.sync.Channel<bool>)
-    needs { Network,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium,ftll.link.OpenSsl,std.sys.Fs,std.sys.Process,std.sys.Random } {
-    provide { std.sys.Env.Fixed(env.clone()) } {
-        while !std.tasks.scope_cancelled() {
-            let .Some(fd) = ftll.link.accept(turn, listener) else { break }
-            connection(pool,dir,move fd) ?? ()
-        }
-    }
+priv linear struct CatalogConnection {
+    pool: std.sync.Shared<std.sync.Mutex<Bridges>>
+    dir: str
+    env: std.sys.EnvMap
+    fd: std.os.Fd
 }
 
-pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks } {
+priv fn handle_connection(move job: CatalogConnection)
+    needs { Network,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium,ftll.link.OpenSsl,std.sys.Fs,std.sys.Process,std.sys.Random } {
+    let CatalogConnection { pool,dir,env,fd } = move job
+    defer release_bridges(move pool)
+    provide { std.sys.Env.Fixed(move env) } { connection(pool,dir,move fd) ?? () }
+}
+
+pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks,std.sys.Threads } {
     let env = std.sys.EnvMap.empty()
     for key in ["PATH","LANG","HOME","TMPDIR","USER"] {
         if std.sys.Env.var(key) is .Some(value) {
@@ -195,8 +199,6 @@ pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks
     defer release_bridges(move pool)
     let stop = std.sync.Channel.new<bool>(1)
     defer stop.release()
-    // Blood caps a bounded loop at 64 workers. The accept loops can run
-    // for the lifetime of the gateway, so a 65th iteration never starts.
     scope {
         let sweep = fork {
             while !std.tasks.scope_cancelled() {
@@ -209,8 +211,18 @@ pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks
             stop.close()
             std.tasks.Task.join_ok(move sweep)
         }
-        let _ = std.tasks.for_n_bounded(64,64) { _ =>
-            accept_loop(pool,dir,listener,env,turn)
+        let active = Vec.new_linear<std.sys.Thread<()>>()
+        defer Vec.drain_with(move active) { move worker => std.sys.Thread.join(move worker) }
+        while ftll.link.accept_http(turn,listener,mut active) is .Some(fd) {
+            let job = CatalogConnection { pool: pool.share(),dir: dir.clone(),env: env.clone(),fd: move fd }
+            match std.sys.Thread.spawn(move job,{ move request => handle_connection(move request) }) {
+                .Ok(worker) => active.push_linear(move worker)
+                .Err(e) => {
+                    let CatalogConnection { pool: failed,fd: socket,.. } = move e.arg
+                    ftll.link.http_busy(move socket)
+                    release_bridges(move failed)
+                }
+            }
         }
     }
 }

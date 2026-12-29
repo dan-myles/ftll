@@ -174,17 +174,45 @@ priv fn scene_available(data: str, env: std.sys.EnvMap) -> bool needs { std.sys.
     provide { std.sys.Env.Fixed(env.clone()) } { scene_enabled(data) }
 }
 
-// MCP accepts one request per connection. Check consent and installation
-// here so tools/list follows a live setup or settings change.
-priv fn serve_tools(socket: std.os.Fd, endpoint: ftll.mcp.Endpoint, data: str, env: std.sys.EnvMap)
-    needs { ftll.mcp.Host, ftll.link.OpenSsl, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+priv linear struct ToolConnection {
+    fd: std.os.Fd
+    endpoint: ftll.mcp.Endpoint
+    data: str
+    env: std.sys.EnvMap
+    machine: ftll.protocol.MachineId
+    limit: Option<ftll.protocol.RuntimeMode>
+    rpc: std.sync.Shared<std.sync.Mutex<ConstructRpc>>
+    jobs: std.sync.Sink<ToolJob>
+}
+
+priv fn tool_connection(move job: ToolConnection)
+    needs { ftll.link.OpenSsl,std.sys.Fs,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Process,std.sys.Random,std.os.Libc } {
+    let ToolConnection { fd,endpoint,data,env,machine,limit,rpc,jobs } = move job
+    // Check consent and installation on each tools/list request.
+    let available = scene_available(data,env)
+    provide { AgentHost(std.path.join(data,DATABASE),move machine,limit,move rpc,move env,move jobs) } {
+        ftll.mcp.connection(move fd,endpoint,available) ?? ()
+    }
+}
+
+priv fn serve_tools(socket: std.os.Fd, endpoint: ftll.mcp.Endpoint, data: str, env: std.sys.EnvMap, machine: ftll.protocol.MachineId,
+    limit: Option<ftll.protocol.RuntimeMode>, rpc: view std.sync.Shared<std.sync.Mutex<ConstructRpc>>, jobs: view std.sync.Sink<ToolJob>)
+    needs { ftll.link.OpenSsl,std.sys.Fs,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Process,std.sys.Random,std.os.Libc,std.sys.Threads } {
     let turn = ftll.link.accept_turn()
     defer turn.release()
-    let _ = std.tasks.for_n_bounded(64,64) { _ =>
-        while !std.tasks.scope_cancelled() {
-            let .Some(fd) = ftll.link.accept(turn,socket) else { break }
-            let available = scene_available(data,env)
-            ftll.mcp.connection(move fd,endpoint,available) ?? ()
+    let active = Vec.new_linear<std.sys.Thread<()>>()
+    defer Vec.drain_with(move active) { move worker => std.sys.Thread.join(move worker) }
+    while ftll.link.accept_http(turn,socket,mut active) is .Some(fd) {
+        let job = ToolConnection { fd: move fd,endpoint: endpoint.clone(),data: data.clone(),env: env.clone(),
+            machine: machine.clone(),limit,rpc: rpc.share(),jobs: jobs.share() }
+        match std.sys.Thread.spawn(move job,{ move request => tool_connection(move request) }) {
+            .Ok(worker) => active.push_linear(move worker)
+            .Err(e) => {
+                let ToolConnection { fd: failed,rpc: client,jobs: pending,.. } = move e.arg
+                ftll.link.http_busy(move failed)
+                release_tool_client(move client)
+                release_lookups(move pending)
+            }
         }
     }
 }

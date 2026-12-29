@@ -227,20 +227,19 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     let lookups = std.sync.Channel.new<ToolJob>(64)
     defer std.sync.Channel.close_drain(move lookups,{ move job => drop_lookup(move job) })
     let resolver = lookup_worker(lookups)?
+    let todo = lookups.sink()
+    defer release_lookups(move todo)
     defer { lookups.close(); std.sys.Thread.join(move resolver) }
     let events = jobs.share()
-    let database = std.path.join(config.data_dir,DATABASE)
     let machine = ftll.protocol.MachineId { value: config.machine.clone() }
     let rpc = std.sync.Shared.new_mutex(listener.rpc())
-    let environment = std.sys.Env.snapshot()
-    let tunnel = rpc.share()
-    defer release_tool_client(move tunnel)
-    let todo = lookups.sink()
-    provide { http.DnsLookup, BackendEvents(move events), AgentHost(move database,move machine,state.max_mode,move rpc,move environment,move todo) } {
+    defer release_tool_client(move rpc)
+    let limit = state.max_mode
+    provide { http.DnsLookup, BackendEvents(move events) } {
         scope {
             let login_task = fork { serve_logins(pins,machines) }
-            let executor_task = fork { serve_executor(executor_socket,executor,tunnel,config.data_dir) }
-            let tools = fork { serve_tools(socket,endpoint,config.data_dir,context) }
+            let executor_task = fork { serve_executor(executor_socket,executor,rpc,config.data_dir) }
+            let tools = fork { serve_tools(socket,endpoint,config.data_dir,context,machine,limit,rpc,todo) }
             defer {
                 std.tasks.Task.cancel(move tools)
                 std.tasks.Task.cancel(move executor_task)
