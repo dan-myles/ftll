@@ -31,3 +31,6 @@ the source sequence and Db.relay skips projections. Batch these together
 with subject writes inside a transaction. Reads return stored JSON for
 decoding into the caller's protocol types. Receipts take the externally
 tagged Ok or Err object.
+
+Use record_reply inside a command transaction and roll back on duplicates.
+save_receipt is idempotent for results saved separately.

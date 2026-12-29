@@ -25,6 +25,9 @@ test "old projects recover the most recent archive transition on migration and r
         let query = "SELECT json->>'$.sidebar.archived_at' FROM projects WHERE json->>'$.sidebar.archived' AND json->>'$.sidebar.pinned'"
         assert db.integer(query, [])? == 30
         assert mirror.integer(query, [])? == 30
+        let .Some(project) = db.project("p1")? else { fail Error.Invalid }
+        let .Some(replayed) = mirror.project("p1")? else { fail Error.Invalid }
+        assert db.integer("SELECT ?1->>'$.sidebar.color'='mint' AND ?1->'$.sidebar'=?2->'$.sidebar'",[.Text(move project),.Text(move replayed)])? == 1
         assert mirror.last_seq()? == 5
         assert mirror.log()? == "old"
     }
@@ -52,5 +55,29 @@ test "log projection and snapshot fold streamed text and preserve queue order" {
         assert db.integer("SELECT ?1->>'$.items[0].body.text'='hi!' AND ?1->>'$.queue[0].id'='z' AND ?1->>'$.thread.status'='idle'", [.Text(move snapshot)])? == 1
         assert db.shell_snapshot()?.contains("mint")
         assert db.search("Exam", 3)?.len() == 1
+    }
+}
+
+test "revocations compare grant fields and duplicate command replies roll back" {
+    provide { Sqlite, std.sys.Random.Live } {
+        let db = open(":memory:",[])?
+        defer close(move db)
+        let _ = db.append(project_row(1,false))?
+        let events = [
+            r#"{"event":"thread.created","thread":{"id":"t","project":"p1","updated_at":1,"title":"Example"}}"#,
+            r#"{"event":"thread.permissions_granted","thread":"t","grants":[{"pattern":"a","action":"edit"},{"action":"edit","pattern":"b"}]}"#,
+            r#"{"event":"thread.permission_revoked","thread":"t","grant":{"action":"edit","pattern":"a"}}"#
+        ]
+        for json in events {
+            let _ = db.append(LogRow { at: 2, seq: 0, thread: .Some("t"), shell: true, json: json.clone() })?
+        }
+        assert db.integer("SELECT json_array_length(json,'$.grants')=1 AND json->>'$.grants[0].pattern'='b' FROM threads",[])? == 1
+        db.record_reply("cmd","{}")?
+        db.begin()?
+        let _ = db.append(project_row(10,true))?
+        assert (try db.record_reply("cmd","{}")).is_err()
+        db.rollback()
+        assert db.last_seq()? == 4
+        assert db.default_runtime_mode()? == "approval_required"
     }
 }

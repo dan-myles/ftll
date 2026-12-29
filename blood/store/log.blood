@@ -93,3 +93,13 @@ pub fn Db.save_receipt(db: Db, request: str, outcome: str) needs { Sqlite } fail
 pub fn Db.receipt(db: Db, request: str) -> Option<str> needs { Sqlite } fails { Error } {
     db.optional("SELECT CASE WHEN json_type(reply,'$.Ok') IS NOT NULL OR json_type(reply,'$.Err') IS NOT NULL THEN reply ELSE json_object('Ok',json(reply)) END FROM receipts WHERE request=?1", [.Text(request.clone())])?
 }
+
+// Use inside the same transaction as the events. A duplicate must abort that transaction.
+pub fn Db.record_reply(db: Db, request: str, reply: str) needs { Sqlite } fails { Error } {
+    let _ = db.execute("INSERT INTO receipts(request,reply) VALUES(?1,json_object('Ok',json(?2)))",[.Text(request.clone()),.Text(reply.clone())])?
+}
+
+pub fn Db.default_runtime_mode(db: Db) -> str needs { Sqlite } fails { Error } {
+    let .Some(mode) = db.optional("SELECT json_extract(value,'$') FROM meta WHERE key='default_runtime_mode'",[])? else { return "approval_required" }
+    move mode
+}

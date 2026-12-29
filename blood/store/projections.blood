@@ -19,7 +19,10 @@ priv fn project_event(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
     match kind {
         "project.added" => change(db, row, "INSERT INTO projects(id,path,json) VALUES(?1->>'$.project.id',?1->>'$.project.path',?1->'$.project')")?
         "project.updated" => change(db, row, "UPDATE projects SET json=CASE WHEN ?1->>'$.project.sidebar.archived' AND ?1->>'$.project.sidebar.archived_at' IS NULL THEN json_set(?1->'$.project','$.sidebar.archived_at',coalesce(json->>'$.sidebar.archived_at',?2)) ELSE ?1->'$.project' END WHERE id=?1->>'$.project.id'")?
-        "project.trust_set" => change(db, row, "UPDATE projects SET json=json_set(json,'$.trust',?1->'$.trust') WHERE id=?1->>'$.project'")?
+        "project.trust_set" => {
+            change(db, row, "UPDATE projects SET json=json_set(json,'$.trust',?1->'$.trust') WHERE id=?1->>'$.project'")?
+            if Sqlite.changes(db.raw) != 1 { fail .Invalid }
+        }
         "runtime_mode.default_set" => change(db, row, "INSERT OR REPLACE INTO meta(key,value) VALUES('default_runtime_mode',?1->'$.mode')")?
         "thread.created" | "thread.imported" => {
             change(db, row, "INSERT INTO threads(id,project,updated_at,json) VALUES(?1->>'$.thread.id',?1->>'$.thread.project',?1->>'$.thread.updated_at',?1->'$.thread')")?
@@ -59,7 +62,7 @@ priv fn project_event(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
         }
         "thread.runtime_mode_set" => update_thread(db, row, "'$.runtime_mode',?1->'$.mode'", true)?
         "thread.permissions_granted" => update_thread(db, row, "'$.grants',(SELECT json_group_array(json(value)) FROM (SELECT value FROM json_each(threads.json,'$.grants') UNION ALL SELECT value FROM json_each(?1,'$.grants')))", true)?
-        "thread.permission_revoked" => update_thread(db, row, "'$.grants',(SELECT json_group_array(json(value)) FROM json_each(threads.json,'$.grants') WHERE value!=?1->'$.grant')", true)?
+        "thread.permission_revoked" => update_thread(db, row, "'$.grants',(SELECT json_group_array(json(value)) FROM json_each(threads.json,'$.grants') WHERE value->>'$.action' IS NOT ?1->>'$.grant.action' OR value->>'$.pattern' IS NOT ?1->>'$.grant.pattern')", true)?
         "thread.pr_linked" | "thread.pr_updated" | "thread.pr_unlinked" => {
             update_thread(db, row, "'$.pr',?1->'$.pr'", false)?
             index_title(db, row, "$.thread")?
@@ -77,6 +80,7 @@ priv fn project_event(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
             change(db, row, "INSERT INTO runs(id,thread,status,json) VALUES(?1->>'$.run.id',?1->>'$.run.thread',?1->>'$.run.status',?1->'$.run')")?
             change(db, row, "INSERT INTO usage_by_run(run,model) SELECT ?1->>'$.run.id',json->>'$.model' FROM threads WHERE id=?1->>'$.run.thread'")?
             change(db, row, "UPDATE threads SET updated_at=?2,json=json_set(json,'$.updated_at',?2,'$.status','running','$.activity',NULL) WHERE id=?1->>'$.run.thread'")?
+            if Sqlite.changes(db.raw) != 1 { fail .Invalid }
             wake(db, row, "$.run.thread")?
         }
         "run.finished" => {
