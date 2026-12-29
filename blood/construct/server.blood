@@ -43,6 +43,21 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }
+    if tag == "artifact.kv" || tag == "dream.list" {
+        let .Some(server) = listener else { fail unsupported() }
+        let project = ftll.protocol.ProjectId { value: field(request, "project")? }
+        if !mirror_project_exists(db, server.dir, project.value)? {
+            fail Rejected { code: "not_found", message: "no such project ${project.value}" }
+        }
+        if tag == "dream.list" {
+            let summary = dream_summary(db, project.value)?
+            let runs = dream_runs(db, project.value, ftll.protocol.hub.dream.LISTED)?
+            return std.json.encode(ftll.protocol.hub.dream.Reply.Runs { project, config: summary.config, runs })
+        }
+        let command = std.json.decode<ftll.protocol.hub.artifact.Command>(request.encode()) catch { _ => fail bad_request() }
+        let .Kv { slug, set, .. } = command else { fail bad_request() }
+        return std.json.encode(artifact_kv(db, project, slug, set, now)?)
+    }
     if tag.starts_with("hub.") {
         let .Some(server) = listener else { fail unsupported() }
         let command = std.json.decode<ftll.protocol.hub.Command>(request.encode()) catch { _ => fail bad_request() }

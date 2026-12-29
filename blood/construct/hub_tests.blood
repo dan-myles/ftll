@@ -126,3 +126,27 @@ test "wake claims roll back stale events and retry only a definite refusal under
         assert db.integer("SELECT attempt FROM hub_wakes", [])? == 1
     }
 }
+
+test "artifact lookup is read-only and mutations advance the revision only on change" {
+    let reader: Caller = .Device { id: "phone", scopes: ["read"] }
+    reader.allow(std.json.Value.parse(r#"{"kind":"command","command":"artifact.kv"}"#)?)?
+    let remove = std.json.Value.parse(r#"{"kind":"command","command":"artifact.kv","set":{"key":"data","value":null}}"#)?
+    assert (try reader.allow(remove)) is .Err(Rejected { code: "forbidden", .. })
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO artifacts(project,slug,title,kind,latest,created,updated) VALUES('p','demo','Demo','html',1,0,0)")?
+        let project = ftll.protocol.ProjectId { value: "p" }
+        let set = ftll.protocol.hub.artifact.KvSet { key: "data", value: .Some(std.json.Value.parse("[1]")?) }
+        let _ = artifact_kv(db, project, "demo", .Some(set.clone()), 1)?
+        assert artifact_kv(db, project, "demo", .Some(set), 2)? is .Kv { revision: 1, .. }
+        let large = std.text.from_utf8(Vec.filled<u8>(16384, 97))?
+        let too_big = ftll.protocol.hub.artifact.KvSet { key: "data", value: .Some(std.json.Value.parse(std.json.encode(large))?) }
+        let refused = try { let _ = artifact_kv(db, project, "demo", .Some(too_big), 3)?; false } catch {
+            Rejected { code: "bad_request", .. } => true
+            _ => ?
+        }
+        assert refused
+        assert artifact_kv(db, project, "demo", .Some(ftll.protocol.hub.artifact.KvSet { key: "data" }), 4)? is .Kv { revision: 2, .. }
+    }
+}

@@ -1,6 +1,10 @@
 namespace ftll.construct
 
 priv fn command_scope(tag: str, command: std.json.Value) -> str fails { Rejected } {
+    if tag == "artifact.kv" {
+        if command.get_view("set") is .Some(change) && !change.is_null() { return "operate" }
+        return "read"
+    }
     if tag == "captain.create" {
         if command.get_view("repositories") is .Some(repos) {
             if !repos.is_array() || repos.len() > 0 { return "admin" }
@@ -35,7 +39,7 @@ priv fn command_scope(tag: str, command: std.json.Value) -> str fails { Rejected
         "thread.search" | "tool.call" | "tool.questions" => "read"
         "usage.limits" | "visual.open" | "visual.render" => "read"
         "approval.respond" | "artifact.archive" | "artifact.comment" => "operate"
-        "artifact.kv" | "artifact.pin" | "artifact.resolve" => "operate"
+        "artifact.pin" | "artifact.resolve" => "operate"
         "artifact.tag" | "automation.create" | "automation.delete" => "operate"
         "automation.pause" | "automation.preview" | "automation.resume" => "operate"
         "automation.rotate_secret" | "automation.run" | "automation.update" => "operate"

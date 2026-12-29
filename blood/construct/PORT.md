@@ -24,7 +24,7 @@ The registry connection must remain on its owner.
 | `fleet.rs` |  | Missing |
 | `flows.rs` |  | Missing |
 | `hub/artifact.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | Artifact and open comment counts. Editing remains. |
-| `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision only. |
+| `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision and [per-artifact reads, limits and atomic changes](artifact_kv.blood). |
 | `hub/artifact/page.rs` |  | Missing |
 | `hub/artifact/share.rs` |  | Missing |
 | `hub/artifact/tool.rs` |  | Missing |
@@ -35,7 +35,7 @@ The registry connection must remain on its owner.
 | `hub/bootstrap.rs` |  | Missing |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
 | `hub/context.rs` |  | Missing |
-| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | Configuration, coverage, history and steps. Execution and commands remain. |
+| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | Configuration, coverage, list command, history and steps. Execution and mutations remain. |
 | `hub/dream/drift.rs` |  | Missing |
 | `hub/dream/queue.rs` |  | Missing |
 | `hub/dream/tool.rs` |  | Missing |

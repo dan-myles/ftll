@@ -1,0 +1,48 @@
+namespace ftll.construct
+
+priv fn update_kv(db: ftll.store.Db, project: str, slug: str, change: ftll.protocol.hub.artifact.KvSet, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    ftll.protocol.hub.artifact.check_kv_key(change.key) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(slug.clone()), .Text(change.key.clone())]
+    let old = db.optional("SELECT value FROM artifact_kv WHERE project=?1 AND slug=?2 AND key=?3", args)?
+    if change.value is .Some(value) && !value.is_null() {
+        let json = value.encode()
+        if json.len() > ftll.protocol.hub.artifact.MAX_KV_VALUE {
+            let size = (json.len() + 1023) / 1024
+            fail Rejected { code: "bad_request", message: "A store value is at most 16 KB as JSON; this one is $size KB." }
+        }
+        if old == .Some(json.clone()) { return }
+        let rows = db.query("SELECT count(*),coalesce(sum(length(CAST(value AS BLOB))),0) FROM artifact_kv WHERE project=?1 AND slug=?2 AND key!=?3", args)?
+        if rows[0][0].integer()?.to_u64() >= ftll.protocol.hub.artifact.MAX_KV_KEYS {
+            fail Rejected { code: "bad_request", message: "An artifact's store holds at most 256 keys; remove one first." }
+        }
+        if rows[0][1].integer()?.to_u64() + json.len() > ftll.protocol.hub.artifact.MAX_KV_BYTES {
+            fail Rejected { code: "bad_request", message: "An artifact's store holds at most 256 KB of values." }
+        }
+        args.push(.Text(json))
+        args.push(.Integer(now))
+        let _ = db.execute("INSERT INTO artifact_kv(project,slug,key,value,at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(project,slug,key) DO UPDATE SET value=excluded.value,at=excluded.at", args)?
+    } else {
+        if old.is_none() { return }
+        let _ = db.execute("DELETE FROM artifact_kv WHERE project=?1 AND slug=?2 AND key=?3", args)?
+    }
+    let _ = db.execute("INSERT INTO artifact_kv_changes(project,slug,revision) VALUES(?1,?2,1) ON CONFLICT(project,slug) DO UPDATE SET revision=revision+1", [.Text(project.clone()), .Text(slug.clone())])?
+}
+
+pub fn artifact_kv(db: ftll.store.Db, project: ftll.protocol.ProjectId, slug: str, change: Option<ftll.protocol.hub.artifact.KvSet>, now: i64) -> ftll.protocol.hub.artifact.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    ftll.protocol.hub.artifact.check_slug(slug) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+    db.batch(if change.is_some() { "BEGIN IMMEDIATE" } else { "BEGIN" })?
+    errdefer db.rollback()
+    let args: Vec<ftll.store.Value> = [.Text(project.value.clone()), .Text(slug.clone())]
+    if db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND slug=?2", args)? == 0 {
+        fail Rejected { code: "not_found", message: "There is no artifact `$slug`." }
+    }
+    if change is .Some(set) { update_kv(db, project.value, slug, set, now)? }
+    let entries: Map<str, std.json.Value> = Map.new()
+    for row in db.query("SELECT key,value FROM artifact_kv WHERE project=?1 AND slug=?2 ORDER BY key", args)? {
+        let value = std.json.Value.parse(row[1].text()?) catch { _ => fail .Invalid }
+        entries.insert(row[0].text()?, move value)
+    }
+    let revision = db.integer("SELECT coalesce(max(revision),0) FROM artifact_kv_changes WHERE project=?1 AND slug=?2", args)?.to_u64()
+    db.commit()?
+    .Kv { project: project.clone(), slug: slug.clone(), revision, entries }
+}
