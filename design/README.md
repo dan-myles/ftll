@@ -48,3 +48,5 @@ and overwrites what the other one saved.
 - Keep a project under about 10 MB of pages. Bleed can't send a larger one to a browser.
 - Commit `design/` with the change it belongs to. The host writes to the checkout it was started in.
   This repository is public, and so is everything in the files.
+- Opening a project in the browser updates its date and sometimes a measured text width. If that is
+  all `git diff` shows, discard it.

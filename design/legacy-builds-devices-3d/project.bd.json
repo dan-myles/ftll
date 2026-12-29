@@ -9,115 +9,16 @@
   "next_local_id": 202,
   "color_space": "srgb",
   "pages": [
-    {
-      "id": "n_1:97455",
-      "name": "Legacy - Builds, devices & 3D",
-      "order_key": "a0Q1F",
-      "file": "pages/01-legacy-builds-devices-3d.jsonl"
-    }
+    {"id":"n_1:97455","name":"Legacy - Builds, devices & 3D","order_key":"a0Q1F","file":"pages/01-legacy-builds-devices-3d.jsonl"}
   ],
   "active_modes": [],
   "assets": {
-    "378c2dd15026c1f909981e3873cdf57f03d7063b18512556f588855e512b25b6": {
-      "hash": "378c2dd15026c1f909981e3873cdf57f03d7063b18512556f588855e512b25b6",
-      "name": "picture.webp",
-      "width": 320,
-      "height": 320,
-      "bytes_len": 42452
-    },
-    "41c734e1853ade0aa0208356c7cf03140d2963704543cd6ab3b8285c67f706e9": {
-      "hash": "41c734e1853ade0aa0208356c7cf03140d2963704543cd6ab3b8285c67f706e9",
-      "name": "picture.webp",
-      "width": 480,
-      "height": 480,
-      "bytes_len": 21290
-    },
-    "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536": {
-      "hash": "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536",
-      "name": "picture.webp",
-      "width": 202,
-      "height": 80,
-      "bytes_len": 420
-    },
-    "5a1ba543241af94a363d27a88428eb088e66c36af769549ac88e0c667afc6986": {
-      "hash": "5a1ba543241af94a363d27a88428eb088e66c36af769549ac88e0c667afc6986",
-      "name": "picture.webp",
-      "width": 640,
-      "height": 640,
-      "bytes_len": 5798
-    },
-    "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295": {
-      "hash": "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295",
-      "name": "picture.webp",
-      "width": 288,
-      "height": 70,
-      "bytes_len": 2142
-    },
-    "80af097614bb5f3f23d0de8e5e3aff06b8fcdc8aa44d8bfa541c2c6780c519db": {
-      "hash": "80af097614bb5f3f23d0de8e5e3aff06b8fcdc8aa44d8bfa541c2c6780c519db",
-      "name": "picture.webp",
-      "width": 480,
-      "height": 480,
-      "bytes_len": 23814
-    },
-    "96304e7ab2b31f0a80568c612be1daad9a5bb4ad28900fa71e8a21ab060b225c": {
-      "hash": "96304e7ab2b31f0a80568c612be1daad9a5bb4ad28900fa71e8a21ab060b225c",
-      "name": "picture.webp",
-      "width": 480,
-      "height": 480,
-      "bytes_len": 54278
-    },
-    "9c9f7d6e32d33b2184ef8195249c53e64331c82791d3439e375487b12f6514fa": {
-      "hash": "9c9f7d6e32d33b2184ef8195249c53e64331c82791d3439e375487b12f6514fa",
-      "name": "picture.webp",
-      "width": 480,
-      "height": 480,
-      "bytes_len": 21396
-    },
-    "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1": {
-      "hash": "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1",
-      "name": "picture.webp",
-      "width": 22,
-      "height": 22,
-      "bytes_len": 190
-    },
-    "c0f27c0d024c7feb87cfe34a414963c0f9a51c70af8bb69b7753b38a7f0108a3": {
-      "hash": "c0f27c0d024c7feb87cfe34a414963c0f9a51c70af8bb69b7753b38a7f0108a3",
-      "name": "picture.webp",
-      "width": 402,
-      "height": 902,
-      "bytes_len": 7826
-    },
-    "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3": {
-      "hash": "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3",
-      "name": "picture.webp",
-      "width": 576,
-      "height": 440,
-      "bytes_len": 110
-    },
-    "dd96df98793591a28d475d0bbe14fa6ee496f069c2c196c87a39099c75755415": {
-      "hash": "dd96df98793591a28d475d0bbe14fa6ee496f069c2c196c87a39099c75755415",
-      "name": "picture.webp",
-      "width": 480,
-      "height": 480,
-      "bytes_len": 28196
-    },
-    "e6132414d5e8cc0e689b0b1ae32360c6bf2db791b88cf7fb3e159c8a12303a63": {
-      "hash": "e6132414d5e8cc0e689b0b1ae32360c6bf2db791b88cf7fb3e159c8a12303a63",
-      "name": "picture.webp",
-      "width": 402,
-      "height": 874,
-      "bytes_len": 6552
-    },
-    "ef67be36a6af68e6f5e0ca16967abf22a2eacc3c2c8eeb40b1dc80f8a75337f8": {
-      "hash": "ef67be36a6af68e6f5e0ca16967abf22a2eacc3c2c8eeb40b1dc80f8a75337f8",
-      "name": "picture.webp",
-      "width": 480,
-      "height": 480,
-      "bytes_len": 26098
-    }
+    "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536": {"hash":"5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536","name":"picture.webp","width":202,"height":80,"bytes_len":420},
+    "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295": {"hash":"5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295","name":"picture.webp","width":288,"height":70,"bytes_len":2142},
+    "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1": {"hash":"b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1","name":"picture.webp","width":22,"height":22,"bytes_len":190},
+    "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3": {"hash":"c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3","name":"picture.webp","width":576,"height":440,"bytes_len":110}
   },
   "snapshots": [],
   "created_ms": 1798566274942,
-  "updated_ms": 1798570244496
+  "updated_ms": 1798570849524
 }
