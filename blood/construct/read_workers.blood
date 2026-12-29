@@ -15,7 +15,7 @@ priv fn worker_for(tag: str) -> Worker {
     }
 }
 
-priv fn project_list(db: ftll.store.Db, dir: str) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn project_list(db: ftll.store.Db, dir: str) -> Vec<ftll.protocol.Project> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let projects: Vec<ftll.protocol.Project> = []
     for json in db.projects()? {
         let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
@@ -30,7 +30,7 @@ priv fn project_list(db: ftll.store.Db, dir: str) -> str needs { ftll.store.Sqli
             merge_project(mut projects, move project, machine)
         }
     }
-    std.json.encode(ftll.protocol.CoreReply.Projects { projects })
+    move projects
 }
 
 priv fn worker_read(db: ftll.store.Db, dir: str, work: Work, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } fails { ftll.store.Error, Rejected } {
@@ -43,7 +43,7 @@ priv fn worker_read(db: ftll.store.Db, dir: str, work: Work, now: i64) -> str ne
     let .Command { request: id, json, .. } = work else { fail bad_request() }
     let raw = std.json.Value.parse(json) catch { _ => fail bad_request() }
     let tag = field(raw, "command")?
-    if tag == "project.list" { return project_list(db, dir)? }
+    if tag == "project.list" { return std.json.encode(ftll.protocol.CoreReply.Projects { projects: project_list(db,dir)? }) }
     if tag == "machine.list" { return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? }) }
     if tag == "thread.search" {
         let cmd = std.json.decode<ftll.protocol.CoreCommand>(json) catch { _ => fail bad_request() }
@@ -88,6 +88,7 @@ priv fn read_loop(searches: view std.sync.Mutex<Searches>, dir: str, backup: boo
         return
     }
     defer ftll.store.close(move connected)
+    connected.cache_statements()
     if !backup && (try connected.batch("PRAGMA query_only=ON")).is_err() {
         reject_reads(jobs, results, wake)
         return

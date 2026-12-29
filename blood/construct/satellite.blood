@@ -101,12 +101,11 @@ priv fn feed_batch(feed: Feed, slot: u64, move first: ftll.protocol.EventRecord,
     .Records(move records)
 }
 
-priv fn Feed.step(mut f: Feed, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn Feed.step(mut f: Feed, mut feeds: Feeds, mut mirrors: MirrorBatch, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if feeds.links.lookup(f.machine) != .Some(f.cursor.generation) { fail bad_request() }
     if input is .Records(records) {
-        let mirror = ftll.store.open_mirror(mirror_path(dir, f.log)?, f.log, false)?
-        defer ftll.store.close(move mirror)
-        let _ = feeds.ingest(db, mirror, f.cursor.generation, records, now_ms())?
+        let index = open_log(dir,Holder { machine: f.machine.clone(), log: f.log.clone() },mut mirrors.opened)?
+        let _ = feeds.ingest(db, mirrors.opened.view_linear()[index].db, f.cursor.generation, records, now_ms())?
     }
     if input is .Frame(frame) {
         match frame {
@@ -157,10 +156,10 @@ priv fn Feed.step(mut f: Feed, mut feeds: Feeds, input: Input, db: ftll.store.Db
     f.next += 1
 }
 
-priv fn satellite_step(mut session: Session, mut calls: Vec<Call>, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn satellite_step(mut session: Session, mut calls: Vec<Call>, mut feeds: Feeds, mut mirrors: MirrorBatch, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if session.feed is .Some(current) {
         let f = current.clone()
-        f.step(mut feeds, input, db, dir, mut frames)?
+        f.step(mut feeds, mut mirrors, input, db, dir, mut frames)?
         forward_calls(mut calls, mut f, input, mut frames)?
         session.feed = .Some(move f)
         return

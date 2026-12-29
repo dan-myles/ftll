@@ -57,6 +57,7 @@ pub fn run_with_home(move config: Config,move home: Option<std.sync.Shared<std.s
     config.settle_machine() catch { _ => { std.sys.Stdio.eprintln("Cannot determine satellite identity"); return 1 } }
     let db = open_store(config.data_dir,transfer_subject()) catch { _ => { std.sys.Stdio.eprintln("Cannot open satellite store"); return 1 } }
     defer ftll.store.close(move db)
+    db.cache_statements()
     restore_scratch(db,config.data_dir) catch { _ => std.sys.Stdio.eprintln("Could not check scratch folders") }
     let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
     let now = std.sys.Clock.wall().ns/1000000

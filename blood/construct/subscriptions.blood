@@ -23,6 +23,10 @@ priv fn merge_project(mut projects: Vec<ftll.protocol.Project>, move project: ft
 pub fn shell_snapshot(db: ftll.store.Db, dir: str) -> ftll.protocol.ShellSnapshot needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let snapshot = std.json.decode<ftll.protocol.ShellSnapshot>(db.shell_snapshot()?) catch { _ => fail .Invalid }
     let ids: Set<str> = Set.new()
+    let pins: Map<str,str> = Map.new()
+    for row in db.query("SELECT thread,holder FROM transfer_moves WHERE holder IS NOT NULL",[])? {
+        pins.insert(row[0].text()?,row[1].text()?)
+    }
     for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
         let log = row[0].text()?
         let machine = ftll.protocol.MachineId { value: row[1].text()? }
@@ -34,7 +38,7 @@ pub fn shell_snapshot(db: ftll.store.Db, dir: str) -> ftll.protocol.ShellSnapsho
         }
         for json in mirror.threads()? {
             let thread = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
-            if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(thread.id.value.clone())])? is .Some(pin) {
+            if pins.get_view(thread.id.value) is .Some(pin) {
                 if pin != log { continue }
             }
             if !ids.insert(thread.id.value.clone()) { continue }
@@ -118,12 +122,11 @@ priv fn watch_heads(db: ftll.store.Db, dir: str, subs: Vec<Subscription>, mut mi
     for target in mirrors.active {
         if !(for id in ids { if pins.get_view(id) is .Some(log) && log != target.log { continue }; break true } else { false }) { continue }
         let index = open_log(dir,target,mut mirrors.opened)?
-        let mirror = mirrors.opened.view_linear()[index].db
-        let end = ftll.protocol.Seq { value: mirror.last_seq()?.to_u64() }
+        let end = ftll.protocol.Seq { value: mirrors.opened.view_linear()[index].db.last_seq()?.to_u64() }
         let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1",[.Text(target.log.clone())])?.to_u64()
         let sql = "SELECT id,coalesce((SELECT max(seq) FROM events WHERE thread=t.id),0)
             FROM threads t WHERE id IN (SELECT value FROM json_each(?1))"
-        for row in mirror.query(sql,args)? {
+        for row in mirrors.opened.view_linear()[index].db.query(sql,args)? {
             let id = row[0].text()?
             if pins.get_view(id) is .Some(log) && log != target.log { continue }
             if mirrors.heads.contains(id) { fail Rejected { code: "conflict", message: "More than one machine holds thread $id" } }
@@ -135,9 +138,8 @@ priv fn watch_heads(db: ftll.store.Db, dir: str, subs: Vec<Subscription>, mut mi
 priv fn thread_head(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> ThreadHead needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if mirrors.heads.lookup(thread) is .Some(head) { return head }
     let .Some(index) = locate_thread(db, dir, thread, mut mirrors)? else { fail Rejected { code: "not_found", message: "No such thread" } }
-    let opened = mirrors.opened.view_linear()[index]
-    let end = ftll.protocol.Seq { value: opened.db.last_seq()?.to_u64() }
-    let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(opened.holder.log.clone())])?
+    let end = ftll.protocol.Seq { value: mirrors.opened.view_linear()[index].db.last_seq()?.to_u64() }
+    let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(mirrors.opened.view_linear()[index].holder.log.clone())])?
     let head = ThreadHead { index, end, floor: floor.to_u64() }
     mirrors.heads.insert(thread.clone(),head)
     head
@@ -219,17 +221,16 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
         .SubscribeThread { thread, log, .. } => {
             let ThreadHead { index, end, floor, latest } = thread_head(db,listener.dir,thread.value,mut mirrors)?
             let target = mirrors.opened.view_linear()[index].holder
-            let mirror = mirrors.opened.view_linear()[index].db
             let matching = match sub.last {
                 .Some(old) => old == target.log
                 .None => match log { .None => true, .Some(previous) => previous.value == target.log }
             }
             if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor {
                 if cursor.value < (latest ?? end.value) {
-                    replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices, mut mirrors.recent)?
+                    replay(mirrors.opened.view_linear()[index].db, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices, mut mirrors.recent)?
                 }
             } else {
-                let .Some(json) = mirror.thread_snapshot(thread.value)? else { fail .Invalid }
+                let .Some(json) = mirrors.opened.view_linear()[index].db.thread_snapshot(thread.value)? else { fail .Invalid }
                 let snapshot = std.json.decode<ftll.protocol.ThreadSnapshot>(json) catch { _ => fail .Invalid }
                 snapshot.thread.machine = .Some(ftll.protocol.MachineId { value: target.machine.clone() })
                 notices.push(notification(sub.id, .Plain(.Thread { value: move snapshot })))

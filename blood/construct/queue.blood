@@ -168,8 +168,8 @@ priv fn holder(db: ftll.store.Db, dir: str, thread: str) -> Option<Holder> needs
     .Some(mirrors.opened.view_linear()[i].holder.clone())
 }
 
-// A refresh can cover many threads on the same satellite. Share its handle
-// only for this turn, so a remirror or generation change reopens the file.
+// Only the socket owner retains these connections across turns. It closes
+// them before a file replacement or feed change. No transaction spans turns.
 priv linear struct OpenMirror {
     holder: Holder
     db: ftll.store.Db
@@ -180,6 +180,22 @@ priv linear struct MirrorBatch {
     heads: Map<str,ThreadHead> = Map.new()
     recent: Option<RecentEvent> = .None
     opened: Vec<OpenMirror>
+}
+
+// Decisions about holders, transfers, replay and log heads never outlive
+// a single refresh. Keeping the idle handles avoids reloading the schema.
+priv fn reset_reads(mut mirrors: MirrorBatch) {
+    mirrors.active.clear()
+    mirrors.heads.clear()
+    mirrors.recent = .None
+}
+
+priv fn release_logs(mut mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
+    reset_reads(mut mirrors)
+    while mirrors.opened.len_linear() > 0 {
+        let OpenMirror { holder: _, db } = mirrors.opened.pop_linear() catch { std.NotFound {} => break }
+        ftll.store.close(move db)
+    }
 }
 
 priv fn close_mirrors(move mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
@@ -200,11 +216,12 @@ priv fn active_logs(db: ftll.store.Db, mut mirrors: MirrorBatch) needs { ftll.st
 
 priv fn open_log(dir: str, target: Holder, mut opened: Vec<OpenMirror>) -> u64 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let index = for i in 0..opened.len_linear() {
-        let entry = opened.view_linear()[i]
-        if entry.holder.log == target.log && entry.holder.machine == target.machine { break i }
+        let entry = opened.view_linear()[i].holder
+        if entry.log == target.log && entry.machine == target.machine { break i }
     } else { opened.len_linear() }
     if index == opened.len_linear() {
         let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+        mirror.cache_statements()
         opened.push_linear(OpenMirror { holder: target.clone(), db: move mirror })
     }
     index

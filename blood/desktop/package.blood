@@ -41,7 +41,7 @@ Package {
             "addButtonWithTitle:",
             "runModal",
             "NSView",
-            "isZoomed", "styleMask",
+            "occlusionState", "isMiniaturized", "isZoomed", "styleMask",
             "contentView",
             "subviews",
             "shellHandle",

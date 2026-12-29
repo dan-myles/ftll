@@ -113,7 +113,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
                 return .Frames(move frames)
             }
         }
-        satellite_step(mut session, mut state.calls, mut state.feeds, input, db, listener.dir, mut frames)?
+        satellite_step(mut session, mut state.calls, mut state.feeds, mut mirrors, input, db, listener.dir, mut frames)?
         run_streams(mut session, mut state.streams, input, mut frames)
         if session.feed is .Some(f) {
             let generation = f.cursor.generation
@@ -139,7 +139,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
                     std.sys.IoError { .. } => { frames.push(error_frame(id, "internal", "File transfer failed")); true }
                 }
                 if file { return .Frames(move frames) }
-                if remirror_request(mut state,db,listener.dir,session.caller,id,bytes) is .Some(reply) {
+                if remirror_request(mut state,mut mirrors,db,listener.dir,session.caller,id,bytes) is .Some(reply) {
                     frames.push(reply.clone())
                     return .Frames(move frames)
                 }

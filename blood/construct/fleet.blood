@@ -222,20 +222,34 @@ priv fn capabilities(roles: ftll.protocol.fleet.Roles, found: Map<str, str>, too
 // Computing desired loadouts opens mirrors and resolves configuration. Keep
 // that work off the broker and allow only one lookup for all fleet viewers.
 @derive(Copy)
-priv struct FleetDrift { pending: Option<u64> = .None, due: u64 = 0 }
+priv struct FleetDrift {
+    pending: Option<u64> = .None
+    due: u64 = 0
+    seen: Option<(i64,i64)> = .None
+}
 
-priv fn check_loadouts(mut drift: FleetDrift,subjects: Subjects,state: Broker,jobs: std.sync.Channel<Task>,mut charges: Map<u64,str>,mut stamp: u64,now: u64) {
+// Project changes advance the relayed cursor in the registry. SQLite's
+// data_version covers other connections and total_changes covers this one.
+// Capture both before dispatch so a concurrent edit forces the next read.
+priv fn registry_version(db: ftll.store.Db) -> (i64,i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    (db.integer("PRAGMA data_version",[])?,db.integer("SELECT total_changes()",[])?)
+}
+
+priv fn check_loadouts(mut drift: FleetDrift,db: ftll.store.Db,subjects: Subjects,state: Broker,jobs: std.sync.Channel<Task>,mut charges: Map<u64,str>,mut stamp: u64,now: u64) needs { ftll.store.Sqlite } {
     if drift.pending.is_some() || drift.due > now { return }
     let .Some(subject) = subjects.owner("config.status") else { return }
     for slot in state.sessions.keys_view() {
         let .Some(session) = state.sessions.get_view(slot) else { continue }
         for sub in session.subscriptions {
             if !(sub.request is .SubscribeFleet) { continue }
+            let version: Option<(i64,i64)> = try registry_version(db)
+            if version.is_some() && drift.seen == version { drift.due = now+3000000000; return }
             stamp += 1
             let work = Work.Command { request: "fleet-config-$stamp",device: .None,json: std.json.encode(ftll.protocol.config.Command.Status) }
             let task = Task { slot: 0,id: 0,stamp,subject,work,notice: true }
             if submit(jobs,mut charges,"background",move task) {
                 drift.pending = .Some(stamp)
+                drift.seen = version
                 drift.due = now+3000000000
             }
             return
@@ -243,9 +257,10 @@ priv fn check_loadouts(mut drift: FleetDrift,subjects: Subjects,state: Broker,jo
     }
 }
 
-priv fn update_loadouts(mut listener: Listener,frame: ftll.link.Frame) {
+priv fn update_loadouts(mut listener: Listener,frame: ftll.link.Frame) -> bool {
     listener.loadouts = Map.new()
-    let .Reply(_,bytes) = frame else { return }
-    let .Ok(.Status { machines,.. }) = try std.json.decode_bytes<ftll.protocol.config.Reply>(bytes) else { return }
+    let .Reply(_,bytes) = frame else { return false }
+    let .Ok(.Status { machines,.. }) = try std.json.decode_bytes<ftll.protocol.config.Reply>(bytes) else { return false }
     for m in machines { listener.loadouts.insert(m.machine.value.clone(),m.clone()) }
+    true
 }

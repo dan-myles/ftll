@@ -66,6 +66,7 @@ priv fn burst(mut app: ftll.ui.App, turn: u64) {
 
 pub fn main() -> u8 {
     provide { ProfileClock, ftll.ui.Scripted, std.sys.Host, ui.WindowHost } {
+        std.sys.Stdio.eprintln("app bytes=${std.mem.size_of<ftll.ui.App>()}")
         references()
         let start = std.perf.now_ns()
         let started_cpu = ProfileClock.nanos(12)

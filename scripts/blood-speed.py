@@ -147,18 +147,20 @@ os.execv({opencode!r}, ["opencode", *sys.argv[1:]])
             server.shutdown()
 
 
-def swarm(side, client, stream, threads, sent, roles):
-    for i, thread in enumerate(threads):
-        wire["request"](client, stream, 2000 + i, f"watch-{i}", kind="subscribe_thread", thread=thread)
+def swarm(side, client, stream, threads, sent, roles, cycle=0):
+    if not cycle:
+        for i, thread in enumerate(threads):
+            wire["request"](client, stream, 2000 + i, f"watch-{i}", kind="subscribe_thread", thread=thread)
     before = {k: usage(p) for k, p in roles.items()}
     started = time.monotonic()
     pending = set()
     for i, thread in enumerate(threads):
-        pending.add(3000 + i)
+        request_number = 3000 + cycle * 100 + i
+        pending.add(request_number)
         request = dict(kind="command", command="message.send", thread=thread,
                        text="Reply with a single word. Use no tools.", attachments=[], delivery="queue")
-        wire["send"](client, struct.pack(">BQI", 2, 3000 + i, 60000),
-                     dict(id=f"send-{i}", request=request))
+        wire["send"](client, struct.pack(">BQI", 2, request_number, 60000),
+                     dict(id=f"send-{cycle}-{i}", request=request))
     finished = set()
     seen = {}
     assistants = set()
@@ -197,7 +199,7 @@ def swarm(side, client, stream, threads, sent, roles):
     return seen["watch-0"]
 
 
-def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1):
+def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activity=0):
     def exercise(client, stream, home, machine, construct, satellite, stack):
         roles = {"construct": construct, "satellite": satellite}
         number = 10
@@ -330,6 +332,29 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1):
             sent_at = swarm(side, client, stream, threads[1:1 + turns], sent, roles)
             if "desktop" in roles:
                 record(side, "provider to draw", wall_ms=(first_word() - sent_at) / 1e6)
+        if activity:
+            # Keep the same processes and subscriptions. Pings bound the wait
+            # without timing out a buffered socket that we need to read again.
+            start = time.monotonic()
+            minute = 0
+            while True:
+                elapsed = time.monotonic() - start
+                for name, child in roles.items():
+                    record(side, name + " activity", elapsed_s=elapsed, **usage(child))
+                if "desktop" in roles:
+                    _, draws, wakes = rendered(0)
+                    record(side, "window activity", elapsed_s=elapsed, draws=draws, fd_wakes=wakes)
+                if elapsed >= activity:
+                    break
+                if minute:
+                    call(command="thread.rename", thread=threads[minute % 40], title=f"Review {minute}")
+                    if minute % 5 == 0:
+                        swarm(side, client, stream, threads[1:2], sent, roles, cycle=minute)
+                minute += 1
+                while time.monotonic() < start + min(activity, minute * 60):
+                    kind, _ = wire["receive"](client, stream, include_ping=True)
+                    if kind not in (5, 7):
+                        raise RuntimeError("unexpected frame during activity")
         # Allow queued work to finish. Drain heartbeats before long measurements.
         time.sleep(5)
         if "desktop" in roles:
@@ -361,7 +386,7 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1):
     if not opencode:
         raise RuntimeError("install OpenCode to create local sessions")
     signal.signal(signal.SIGALRM, wire["timeout"])
-    signal.alarm(600 + idle)
+    signal.alarm(600 + idle + activity)
     try:
         with local_model(opencode) as (wrapper, sent):
             wire["run"](binary, wrapper, binary, False, exercise)
@@ -415,6 +440,7 @@ def profile(program):
         output = measure("blood", "transcript", [program], env=isolated(Path(tmp)))
     if "messages=10000" not in output or "idle draws=0 over 100 turns" not in output:
         raise RuntimeError("missing transcript or unexpected idle draw")
+    record("blood", "app size", bytes=int(re.search(r"app bytes=(\d+)", output)[1]))
     first = re.search(r"first rendered transcript wall_ns=(\d+) cpu_ns=(\d+)", output)
     record("blood", "first transcript", wall_ms=int(first[1])/1e6, cpu_ms=int(first[2])/1e6)
     counters = re.findall(r"frame=(\d+) allocations=(\d+) copies=(\d+)", output)
@@ -460,6 +486,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--idle", type=int, default=10, help="idle seconds per role sample")
+    parser.add_argument("--activity", type=int, default=0, help="seconds of periodic renames and local turns before idle")
     parser.add_argument("--turns", type=int, choices=range(41), default=40, metavar="0..40")
     parser.add_argument("--machines", type=int, choices=range(1, 6), default=1,
                         metavar="1..5", help="local satellites to spread projects across")
@@ -468,16 +495,18 @@ def main():
     parser.add_argument("--baseline", help="include median changes against an earlier JSONL run")
     parser.add_argument("--only", choices=["fleet", "scenes", "edit", "profile"])
     args = parser.parse_args()
+    if args.activity < 0 or (args.activity and not args.turns):
+        parser.error("activity requires a positive duration and at least one turn")
     if args.runs < 1 or args.idle < 1:
         parser.error("runs and idle seconds must be positive")
-    os.environ.update(BLOOD_JOBS="3", PATH=str(Path.home() / ".blood/bin") + ":" + os.environ["PATH"])
+    os.environ.update(BLOOD_JOBS="3", BLOOD_CACHE_MAX_GB="60", PATH=str(Path.home() / ".blood/bin") + ":" + os.environ["PATH"])
     sides = ["blood"] if args.blood_only or args.only == "profile" else ["rust", "blood"]
     previous = {}
     if args.baseline:
         with open(args.baseline) as source:
             header = json.loads(next(source))
-            for option in ("idle", "turns", "window", "machines"):
-                if header["options"][option] != getattr(args, option):
+            for option in ("idle", "turns", "window", "machines", "activity"):
+                if header["options"].get(option, 0) != getattr(args, option):
                     parser.error(f"baseline used a different --{option}")
             for line in source:
                 row = json.loads(line)
@@ -509,7 +538,7 @@ def main():
         for i in range(args.runs):
             for side in (sides if i % 2 == 0 else reversed(sides)):
                 if args.only in (None, "fleet"):
-                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns, args.machines)
+                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns, args.machines, args.activity)
                 if args.only in (None, "scenes"):
                     for scene in ["demo", "sidebar", "board", "git-diff-large"]:
                         snap(side, bins[side] / "ftll-desktop", scene)

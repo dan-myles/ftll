@@ -61,9 +61,16 @@ every minute, use the following command.
 scripts/blood-speed.py --blood-only --only fleet --runs 1 --window --idle 86400 > soak.jsonl
 ```
 
+For active use, add `--activity 10800 --turns 1` and reduce `--idle` to
+30 seconds. The same three processes stay up for three hours, followed by
+the idle interval. The driver renames a thread every minute and sends
+another local turn on the open thread every five minutes. Use the activity
+rows for absolute memory in MiB. Only the deltas in the burst, swarm and
+idle rows are relative to the start of that phase.
+
 This is a developer measurement, separate from the workspace gate. Retain
 the JSON locally and pass `--baseline speed.jsonl` on the next run with the
-same window, machine, turn and idle options. The summaries include median changes.
+same window, machine, turn, activity and idle options. The summaries include median changes.
 The command flags CPU, instruction, p95, interrupt wakeup and draw counts
 when every sample exceeds the previous range. Investigate these warnings
 with repeated runs before drawing conclusions.
@@ -182,3 +189,36 @@ seconds and six draws. The reports include changing load and machine state.
 A three-satellite window run completed all 40 turns. These were loopback
 measurements. Physical display latency, a second Mac, a day of memory use
 and battery drain remain unmeasured.
+
+## Desktop stack on Apple silicon
+
+The profile reports the size of `App` in bytes. At `7a516f1e2` it was
+57,040 bytes. The largest development frames came from several scene
+dispatchers each holding multiple optional results of that size. Splitting
+those calls in `5a8e43d13` kept the system stack limits unchanged.
+
+| Main thread, bytes touched | Development | Release |
+| --- | ---: | ---: |
+| Palette before | 5,455,872 | 3,145,728 |
+| Palette after | 2,441,216 | 1,556,480 |
+| Deep content after | 1,638,400 | 983,040 |
+| Two live windows during 40 turns | 1,736,704 | 983,040 |
+
+The live runs touched up to 258,048 and 110,592 bytes respectively on Blood
+workers with about 8 MiB available. Small system threads touched at most
+61,440 bytes out of 536,576. The main thread had 8,372,224 bytes available.
+
+To reproduce the estimate, use a scratch desktop with an observer sampling
+its own task's thread list and stack pointers about every 2 ms. Read each
+stack range with `pthread_get_stackaddr_np` and `pthread_get_stacksize_np`,
+then use `mincore` to count from the top to the lowest resident or paged
+out page. Start a fresh process for each scene and build mode. These are
+page estimates including startup and observer overhead. Brief threads and
+untouched gaps can affect the result.
+
+The scratch scenes added 1,000 nested quotes, 1,000 progressively indented
+list lines and 1,000 parent-linked subagents to the transcript, and opened
+a second page. The 50,000-line diff included 1,000 opening braces followed
+by the body and 1,000 closing braces. Both builds rendered the scenes and
+rejected an input of 1,000 nested JSON arrays through `std.json.Value.parse`.
+Blood 0.0.26 defaults to depth 128 with a maximum custom value depth of 256.

@@ -26,6 +26,12 @@ priv fn window_size(p: Placement) -> ui.Size {
     ui.Size.new((p.w.to_f64()/p.scale).clamp(480.0,16384.0).to_f32(), (p.h.to_f64()/p.scale).clamp(320.0,16384.0).to_f32())
 }
 
+// NSWindowOcclusionStateVisible includes partially covered windows.
+priv fn window_hidden(handle: u64) -> bool needs { Cocoa } {
+    let .Some(window) = native_window(handle) else { return false }
+    Cocoa.minimized(window) != 0 || (Cocoa.occlusion(window) & 2) == 0
+}
+
 priv fn sample_window(handle: u64, info: ui.WindowInfo, restore: Option<Placement>) -> Option<Placement> needs { Cocoa } {
     let .Some(window) = native_window(handle) else { return .None }
     let .Some(screen) = Cocoa.get_class(c"NSScreen") else { return .None }
@@ -42,8 +48,8 @@ priv fn sample_window(handle: u64, info: ui.WindowInfo, restore: Option<Placemen
             Cocoa.position(window,Cocoa.sel_register(c"setFrameTopLeftPoint:"),Point { x,y })
             break
         }
-        if p.full_screen { Cocoa.toggle(window,Cocoa.sel_register(c"toggleFullScreen:"),Object { raw: 0 }) }
-        else if p.maximized && Cocoa.zoomed(window) == 0 { Cocoa.toggle(window,Cocoa.sel_register(c"zoom:"),Object { raw: 0 }) }
+        if p.full_screen { Cocoa.toggle(window,Cocoa.sel_register(c"toggleFullScreen:"),window) }
+        else if p.maximized && Cocoa.zoomed(window) == 0 { Cocoa.toggle(window,Cocoa.sel_register(c"zoom:"),window) }
     }
     let rect = Cocoa.frame(window,frame)
     let scale = info.scale.to_f64()

@@ -143,7 +143,8 @@ pub layer Routed(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ft
     }
     fn recent() -> Vec<str> fails { ftll.construct.Rejected } {
         let urls: Vec<str> = []
-        for p in snapshot(db,config.data_dir)?.projects {
+        let projects = ftll.construct.project_list(db,config.data_dir) catch { _ => fail reject("Cannot read mirrored projects.") }
+        for p in projects {
             if p.trust != .Trusted || p.sidebar.archived || p.sidebar.scratch { continue }
             if p.remote is .Some(url) && p.repo.is_some() && ftll.protocol.RepoKey.remote(url) == p.repo && !urls.contains(url) { urls.push(url.clone()) }
         }
@@ -155,6 +156,16 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
     -> str needs { Host } fails { ftll.construct.Rejected } {
     let .Some(link) = live else { fail reject("Connect to the Construct to use repositories.") }
     let dir = config.data_dir
+    // The listener offers both jobs every second. Most ticks have neither
+    // a queued clone nor a poll due, so avoid opening the registry for them.
+    if work is .Job { name } {
+        let now = now_ms()
+        let idle = std.sync.Shared.with_mutex(state) { mut s =>
+            (name == "pull_feed" && (s.polling || (s.feed_at > now && s.feed_at <= now+120000))) ||
+            (name == "refresh" && s.clones.is_empty() && s.scan_at > now && s.scan_at <= now+60000)
+        }
+        if idle { return "" }
+    }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail reject("Cannot open the project registry.") }
     defer ftll.store.close(move db)
     provide { Routed(state,config,db,link) } {

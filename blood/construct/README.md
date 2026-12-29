@@ -184,12 +184,15 @@ wait. A timeout or disconnect still requires retrying with the original
 request ID.
 
 For each group of clients refreshed together, the listener resolves each
-thread once, including any transfer pin, and shares open mirror connections
-until the end of the tick. Each subscriber retains its own log, cursor and
+thread once, including any transfer pin, and reads each mirror through a connection
+owned by the listener. Each subscriber retains its own log, cursor and
 request ID. A lagging subscriber replays its own range. The listener reuses
 one small decoded event for clients following the same thread at the same
 cursor and checks the upstream stream ID before routing Git or grep updates.
-No mirror connection or replay cache survives the tick.
+Routing, cursors used for sharing and decoded events expire at the end of
+the tick. Connections remain open for ingestion and later reads. The owner
+closes them before a remirror, registration or disconnect. Generation checks
+still run for every batch.
 
 ### Loopback load check
 

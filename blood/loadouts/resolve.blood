@@ -86,9 +86,14 @@ priv fn definitions(db: ftll.store.Db) -> Map<str,ftll.protocol.config.Loadout> 
 
 pub fn resolve(db: ftll.store.Db, machine: Option<ftll.protocol.MachineId>, projects: Vec<str>)
     -> ftll.protocol.config.Effective needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    resolve_assignments(db,machine,projects,ftll.vaults.assignments(db)?)?
+}
+
+priv fn resolve_assignments(db: ftll.store.Db, machine: Option<ftll.protocol.MachineId>, projects: Vec<str>, assignments: Vec<ftll.protocol.config.Assignment>)
+    -> ftll.protocol.config.Effective needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let loads = definitions(db)?
     let applied: Vec<ftll.protocol.config.Assignment> = []
-    for assignment in ftll.vaults.assignments(db)? {
+    for assignment in assignments {
         let applies = match assignment.scope {
             .Global => true
             .Project { project } => projects.contains(project.value)

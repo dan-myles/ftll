@@ -119,10 +119,8 @@ pub fn hub_context(db: ftll.store.Db, dir: str, machine: str, thread: str, now: 
     let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
     defer close_mirrors(move mirrors)
     let .Some(index) = locate_thread(db,dir,thread,mut mirrors)? else { return context }
-    let opened = mirrors.opened.view_linear()[index]
-    if opened.holder.machine != machine { return context }
-    let mirror = opened.db
-    let .Some(project) = mirror.optional("SELECT project FROM threads WHERE id=?1", [.Text(thread.clone())])? else { return context }
+    if mirrors.opened.view_linear()[index].holder.machine != machine { return context }
+    let .Some(project) = mirrors.opened.view_linear()[index].db.optional("SELECT project FROM threads WHERE id=?1", [.Text(thread.clone())])? else { return context }
     let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(thread.clone())]
     let dream = db.integer("SELECT count(*) FROM dream_runs WHERE project=?1 AND thread=?2", args)? != 0
     if dream && db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief'", [])? > 0 && db.integer("SELECT count(*) FROM chief WHERE id=1 AND project=?1", [.Text(project.clone())])? != 0 {

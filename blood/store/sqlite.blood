@@ -13,6 +13,8 @@ pub shareable extern service Sqlite {
     priv fn timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout"
     priv fn batch(db: u64, sql: std.ffi.CStr, cb: u64, arg: u64, msg: u64) -> i32 = "sqlite3_exec"
     priv fn prepare(db: u64, sql: std.ffi.CStr, len: i32, mut stmt: u64, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    priv fn reset(stmt: u64) -> i32 = "sqlite3_reset"
+    priv fn clear(stmt: u64) -> i32 = "sqlite3_clear_bindings"
     priv fn finish(stmt: u64) -> i32 = "sqlite3_finalize"
     priv fn step(stmt: u64) -> i32 = "sqlite3_step"
     priv fn params(stmt: u64) -> i32 = "sqlite3_bind_parameter_count"
@@ -35,7 +37,21 @@ pub shareable extern service Sqlite {
 @derive(Copy)
 pub enum Error { Sql(i32), Invalid, Newer, WrongLog }
 pub enum Value { Null, Integer(i64), Real(f64), Text(str), Blob(Vec<u8>) }
-pub linear struct Db { priv raw: u64 }
+priv struct Statements {
+    enabled: bool = false
+    idle: Map<str,u64> = Map.new()
+}
+
+pub linear struct Db {
+    priv raw: u64
+    priv statements: std.sync.Shared<std.sync.Mutex<Statements>>
+}
+
+// Opt in on long-lived connections only. Each statement belongs to its
+// connection. SQLite reparses prepare_v2 statements after schema changes.
+pub fn Db.cache_statements(db: Db) {
+    std.sync.Shared.with_mutex(db.statements) { mut cache => cache.enabled = true }
+}
 
 priv fn check(rc: i32) fails { Error } {
     if rc != 0 { fail .Sql(rc) }
@@ -64,11 +80,16 @@ priv fn connection(path: str, flags: i32, timeout: i32) -> Db needs { Sqlite } f
         check(rc)?
         check(Sqlite.timeout(raw, timeout))?
     }
-    Db { raw }
+    Db { raw, statements: std.sync.Shared.new_mutex(Statements {}) }
 }
 
 pub fn close(move db: Db) needs { Sqlite } {
-    let Db { raw } = move db
+    let Db { raw, statements } = move db
+    std.sync.Shared.release_mutex_with(move statements) { move cache =>
+        for key in cache.idle.keys_view() {
+            if cache.idle.lookup(key) is .Some(stmt) { let _ = Sqlite.finish(stmt) }
+        }
+    }
     let _ = Sqlite.disconnect(raw)
 }
 
@@ -108,17 +129,43 @@ priv fn column(stmt: u64, i: i32) -> Value needs { Sqlite } fails { Error } {
 
 pub fn Db.query(db: Db, sql: str, args: Vec<Value>) -> Vec<Vec<Value>> needs { Sqlite } fails { Error } {
     let stmt: u64 = 0
-    provide { std.mem.Arena } {
-        let s = std.ffi.CStr.from_str(sql) catch { _ => fail .Invalid }
-        check(Sqlite.prepare(db.raw, s, -1, mut stmt, 0))?
+    let reuse = false
+    if sql.len() <= 4096 && (sql.starts_with("SELECT ") || sql.starts_with("WITH ") || sql.starts_with("INSERT ") ||
+        sql.starts_with("UPDATE ") || sql.starts_with("DELETE ")) {
+        std.sync.Shared.with_mutex(db.statements) { mut cache =>
+            if cache.enabled {
+                reuse = true
+                stmt = cache.idle.remove(sql) ?? 0
+            }
+        }
     }
-    defer { let _ = Sqlite.finish(stmt) }
+    if stmt == 0 {
+        provide { std.mem.Arena } {
+            let s = std.ffi.CStr.from_str(sql) catch { _ => fail .Invalid }
+            check(Sqlite.prepare(db.raw, s, -1, mut stmt, 0))?
+        }
+    }
+    let completed = false
+    defer {
+        // A null argument is left unbound, so clear every old value before
+        // reuse. Discard failed or interrupted statements, including bind errors.
+        let saved = false
+        if reuse && completed && Sqlite.reset(stmt) == 0 && Sqlite.clear(stmt) == 0 {
+            std.sync.Shared.with_mutex(db.statements) { mut cache =>
+                if cache.idle.len() < 96 && !cache.idle.contains(sql) {
+                    cache.idle.insert(sql.clone(),stmt)
+                    saved = true
+                }
+            }
+        }
+        if !saved { let _ = Sqlite.finish(stmt) }
+    }
     if stmt == 0 || Sqlite.params(stmt).to_u64() != args.len() { fail .Invalid }
     for i in 0..args.len() { bind(stmt, (i + 1).to_i32(), args[i])? }
     let rows: Vec<Vec<Value>> = []
     loop {
         let rc = Sqlite.step(stmt)
-        if rc == 101 { break }
+        if rc == 101 { completed = true; break }
         if rc != 100 { fail .Sql(rc) }
         let row: Vec<Value> = []
         for i in 0..Sqlite.count(stmt).to_u64() { row.push(column(stmt, i.to_i32())?) }

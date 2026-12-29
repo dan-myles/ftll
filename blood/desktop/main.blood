@@ -131,11 +131,11 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
             if writers.try_recv() is .Ok(output) {
                 defer std.sys.Net.close_quiet(move output)
                 while (try incoming.recv()) is .Ok(update) {
-                    // A keepalive updates the latency label. Let the next
-                    // host turn collect it without forcing a draw.
-                    let latency = update is .Link(info) && info.rtt_ms.is_some()
+                    // The fd callback forces a draw before the host can compare
+                    // these periodic reports. Collect them on the next host turn.
+                    let periodic = (update is .Link(info) && info.rtt_ms.is_some()) || update is .Feed(_, .Plain(.Fleet { .. }))
                     if updates.send(move update).is_err() { break }
-                    if latency { continue }
+                    if periodic { continue }
                     // A full nonblocking socket already has a wake pending.
                     let _ = std.os.send(output, [1u8]) ?? 0
                 }
@@ -369,8 +369,13 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let reported: u64 = 0
     let wakes: u64 = 0
     while r.next(mut desk, shell, |id, state, mut v| {
-        draws += 1
-        draw_page(id, state, mut v)
+        for page in state.pages {
+            if page.id == id && !page.hidden {
+                draws += 1
+                draw_page(id, state, mut v)
+                break
+            }
+        }
     }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds)) {
         let rendered = profiling && draws != reported
         if rendered && desk.store.seq is .Some(seq) {
@@ -408,6 +413,14 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         let focused = first
         let front = false
         let changed = false
+        if !snap {
+            for i in 0..desk.pages.len() {
+                let id = desk.pages[i].id
+                let hidden = window_hidden(r.window_handle(id))
+                if !hidden && desk.pages[i].hidden { r.invalidate(id); changed = true }
+                desk.pages[i].hidden = hidden
+            }
+        }
         let loading = false
         let polling = false
         for _ in 0..2 {
@@ -417,7 +430,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 if id != result.job.window { continue }
                 let redraw = false
                 let _ = r.with_window(id) { mut w => redraw = install_art(mut desk.pages[i], result, mut w) }
-                if redraw { r.invalidate(id); changed = true }
+                if redraw && !desk.pages[i].hidden { r.invalidate(id); changed = true }
                 break
             }
         }
@@ -427,8 +440,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 let id = desk.pages[i].id
                 if id != result.window_id { continue }
                 let _ = r.with_window(id) { mut w => ftll.ui.picture_result(mut desk.pages[i].state, result, mut w) }
-                r.invalidate(id)
-                changed = true
+                if !desk.pages[i].hidden { r.invalidate(id); changed = true }
                 break
             }
         }
@@ -491,6 +503,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 }
                 if update is .Thread(_) || update is .Problem(_) { ready = true }
                 if update is .Shell(_) { ready = true }
+                let repaint = if update is .Feed(id, .Plain(.Fleet { value })) { fleet_changed(mut desk,id,value) } else { true }
                 match move update {
                     .Link(info) => {
                         if desk.drafts.peer.is_empty() { desk.drafts.peer = info.log.clone() }
@@ -502,7 +515,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                     }
                     other => deliver(mut desk, ops, move other)
                 }
-                changed = true
+                if repaint { changed = true }
             }
             if !snap && !desk.removed && prompt_turn(mut desk, prompt_jobs, prompt_results, false) { changed = true }
             if !snap && !desk.removed { send_ready(mut desk.prompts, ops, desk.drafts.peer) }
@@ -519,7 +532,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 desk.pages[0].state.nav.page = .None
                 desk.pages[0].state.watch = .Some(ftll.protocol.ThreadId { value: move id })
             }
-            if changed { for page in desk.pages { r.invalidate(page.id) } }
+            if changed { for page in desk.pages { if !page.hidden { r.invalidate(page.id) } } }
         }
         if !studios.is_empty() { prune_studios(mut studios, desk) }
         for i in 0..desk.pages.len() {
@@ -529,7 +542,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 changed = true
             }
             if open_thread(mut desk.pages[i], ops, live) {
-                r.invalidate(desk.pages[i].id)
+                if !desk.pages[i].hidden { r.invalidate(desk.pages[i].id) }
                 changed = true
             }
             if live {
@@ -628,11 +641,11 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 let blocked = mac_busy(desk) && mac_blocked(desk)
                 if preferences_turn(mut desk.pages[i], blocked, requests, ops, choices) { redraw = true }
             }
-            if area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw {
+            if (area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw) && !desk.pages[i].hidden {
                 r.invalidate(id)
                 changed = true
             }
-            if !live && ftll.ui.scripted_terminal(mut desk.pages[i].state) {
+            if !live && !desk.pages[i].hidden && ftll.ui.scripted_terminal(mut desk.pages[i].state) {
                 r.invalidate(id)
                 changed = true
             }

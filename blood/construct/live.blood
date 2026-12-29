@@ -181,7 +181,7 @@ priv fn still_active(db: ftll.store.Db, state: Broker, slot: u64) -> bool needs 
     true
 }
 
-priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mut tails: Vec<LiveCall>, mut waiting: Vec<Waiting>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.link.OpenSsl, std.sys.Random, ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
+priv fn dispatch_live(db: ftll.store.Db, listener: Listener, mut mirrors: MirrorBatch, live: LiveOwner, mut tails: Vec<LiveCall>, mut waiting: Vec<Waiting>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.link.OpenSsl, std.sys.Random, ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
     let now = std.sys.Clock.now()
     finish_collections(db,mut waiting,mut state,mut host,mut transport,now)
     let i = waiting.len()
@@ -196,6 +196,7 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
     for _ in 0..128 {
         let .Ok(call) = live.calls.try_recv() else { break }
         if call.tail.is_some() { tails.push(move call); continue }
+        if call.io is .Remirror(_) { release_logs(mut mirrors) }
         if call.io is .Network(_) | .Remirror(_) | .PageNetwork { dispatch_machine(db,listener,mut state,move call); continue }
         if call.io is .Approved { dispatch_approval(db, listener, move call); continue }
         if call.io is .Health | .Route | .Load {

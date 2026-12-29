@@ -46,11 +46,17 @@ priv struct Plan {
 
 priv fn plan(db: ftll.store.Db, dir: str, machine: ftll.protocol.MachineId) -> Plan
     needs { ftll.store.Sqlite,std.sys.Random,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
-    let projects = projects_on(db,dir,machine)?
-    let effective = resolve(db,.Some(machine.clone()),projects)?
+    // Fleet status runs even when no one has assigned a project loadout.
+    // Only a project override can make the list of checkouts affect the bundle.
+    let values = ftll.construct.settings(db)?
+    let assignments = ftll.vaults.assignments(db)?
+    let scoped = (for a in assignments { if a.scope is .Project { .. } { break true } } else { false }) ||
+        (for entry in values.entries { if entry.level is .Project { .. } { break true } } else { false })
+    let projects = if scoped { projects_on(db,dir,machine)? } else { [] }
+    let effective = resolve_assignments(db,.Some(machine.clone()),projects,assignments)?
     let ids: Vec<ftll.protocol.ProjectId> = []
     for project in projects { ids.push(ftll.protocol.ProjectId { value: project.clone() }) }
-    let settings = ftll.construct.settings(db)?.for_machine(machine,ids)
+    let settings = values.for_machine(machine,ids)
     let names: Vec<str> = []
     let password = settings.text("opencode.password",.None)
     if settings.text("opencode.server",.None) == "external" && !password.is_empty() { names.push(password.clone()) }

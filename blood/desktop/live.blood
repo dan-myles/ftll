@@ -68,6 +68,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             if desk.established {
                 desk.pages[i].reconnect = .None
                 desk.pages[i].linked = false
+                desk.pages[i].fleet_views.clear()
                 reset_peer(mut desk.pages[i].state)
                 load_window_preferences(mut desk.pages[i].state,desk.remembered,desk.window)
             }

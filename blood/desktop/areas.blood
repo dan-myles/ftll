@@ -92,6 +92,33 @@ priv fn area_result(mut desk: Desktop, origin: ftll.client.Origin, move input: f
     false
 }
 
+// Keep delivering every report. Outside the fleet detail screens, advancing
+// heartbeat timestamps and history samples do not change the visible state.
+priv fn fleet_changed(mut desk: Desktop, id: u64, fleet: ftll.protocol.machine.Fleet) -> bool {
+    for i in 0..desk.pages.len() {
+        let app = desk.pages[i].state
+        let .Some(area) = app.area_feeds.lookup(id) else { continue }
+        for old in desk.pages[i].fleet_views.keys() {
+            if !app.area_feeds.contains(old) { let _ = desk.pages[i].fleet_views.remove(old) }
+        }
+        let value = fleet.clone()
+        if area == .Git { return app.git.admin != value.admin }
+        if !app.machines.active && !app.preferences.open && !app.preferences.setup.open {
+            for j in 0..value.machines.len() {
+                value.machines[j].machine.last_seen = 0
+                value.machines[j].machine.last_mirrored = .None
+                value.machines[j].history.clear()
+            }
+            for j in 0..value.devices.len() { value.devices[j].last_seen = .None }
+        }
+        let key = std.json.encode(value)
+        if desk.pages[i].fleet_views.get_view(id) is .Some(old) && old == key { return false }
+        desk.pages[i].fleet_views.insert(id,move key)
+        return true
+    }
+    false
+}
+
 priv fn area_feed(mut desk: Desktop, id: u64, move input: ftll.ui.AreaInput) {
     for i in 0..desk.pages.len() {
         let .Some(area) = desk.pages[i].state.area_feeds.lookup(id) else { continue }

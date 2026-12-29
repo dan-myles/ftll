@@ -61,6 +61,20 @@ priv fn deliver(state: view std.sync.Shared<std.sync.Mutex<Session>>, live: view
     let .Ok(.Core(.Accepted)) = try std.json.decode_bytes<ftll.protocol.Reply>(bytes) else { fail incomplete() }
 }
 
+// Most projects have no linked pull requests. Test for a candidate before
+// decoding the full shell. The usual holder and trust checks still follow.
+priv fn has_pulls(db: ftll.store.Db, dir: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let sql = "SELECT EXISTS(SELECT 1 FROM threads WHERE json_extract(json,'$.pr.number') IS NOT NULL)"
+    if db.integer(sql,[])? != 0 { return true }
+    for log in db.strings("SELECT log FROM mirrors",[])? {
+        let mirror = ftll.store.connect(ftll.construct.mirror_path(dir,log)?,false)?
+        defer ftll.store.close(move mirror)
+        if mirror.log()? != log { fail .WrongLog }
+        if mirror.integer(sql,[])? != 0 { return true }
+    }
+    false
+}
+
 priv fn poll_linked(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str, live: view ftll.construct.Live)
     needs { Host,Checkouts } fails { ftll.construct.Rejected } {
     let now = now_ms()
@@ -70,6 +84,7 @@ priv fn poll_linked(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ft
     }
     if !run { return }
     defer std.sync.Shared.with_mutex(state) { mut s => s.polling = false }
+    if !(has_pulls(db,dir) ?? true) { return }
     let groups = linked(snapshot(db,dir)?,live.online()?,now)
     if groups.is_empty() { return }
     let user = session_account(state,dir)?

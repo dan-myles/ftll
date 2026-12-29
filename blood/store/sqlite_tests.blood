@@ -4,6 +4,7 @@ test "prepared values preserve types and embedded zeros" {
     provide { Sqlite } {
         let db = connect(":memory:", true)?
         defer close(move db)
+        db.cache_statements()
         let rows = db.query("SELECT ?1, ?2, ?3, ?4, ?5", [.Null, .Text(""), .Blob([]), .Blob([255, 0, 1]), .Integer(-7)])?
         assert rows[0][0] is .Null
         let .Text(s) = rows[0][1] else { fail Error.Invalid }
@@ -14,6 +15,8 @@ test "prepared values preserve types and embedded zeros" {
         assert v.len() == 3 && v[0] == 255 && v[1] == 0 && v[2] == 1
         let .Integer(n) = rows[0][4] else { fail Error.Invalid }
         assert n == -7
+        let cleared = db.query("SELECT ?1, ?2, ?3, ?4, ?5", [.Integer(12),.Null,.Null,.Null,.Null])?
+        assert cleared[0][0] is .Integer(12) && cleared[0][1] is .Null && cleared[0][3] is .Null && cleared[0][4] is .Null
     }
 }
 

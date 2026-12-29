@@ -14,6 +14,8 @@ priv struct Page {
     art: SetupArt = SetupArt {}
     art_loaded: bool = false
     mounted: bool = false
+    hidden: bool = false
+    fleet_views: Map<u64,str> = Map.new()
 }
 
 priv struct Desktop {
@@ -57,7 +59,9 @@ priv enum Action {
 
 priv fn shell(desk: Desktop, mut sh: ui.app.Shell<u64, Action>) {
     sh.on_quit(.Quit)
-    if desk.wake is .Some(fd) { sh.fd(fd, .Wake) }
+    if desk.wake is .Some(fd) {
+        for page in desk.pages { if !page.hidden { sh.fd(fd, .Wake); break } }
+    }
     for page in desk.pages {
         let id = page.id
         sh.window_with(id, "FTLL", ui.app.WindowSpec {

@@ -163,6 +163,8 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
     let watchers: Vec<Watcher> = []
     let sample: u64 = 0
     let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: listener.home.clone().map { move id => id.value } }
+    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+    defer close_mirrors(move mirrors)
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
     let export_revision: i64 = -1
@@ -309,8 +311,8 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
             let request = input is .Frame(.Request(_,_,_))
             if request { Diagnostics.begin(0) }
-            let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
-            defer close_mirrors(move mirrors)
+            if registering || input is .Left { release_logs(mut mirrors) }
+            else { reset_reads(mut mirrors) }
             let result = turn(mut state, mut mirrors, slot, input, listener, db)?
             if request {
                 sync_export(db,listener.dir,mut export_revision)
@@ -347,7 +349,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             let _ = charges.remove(done.stamp)
             if drift.pending == .Some(done.stamp) {
                 drift.pending = .None
-                update_loadouts(mut listener,done.frame)
+                if !update_loadouts(mut listener,done.frame) { drift.seen = .None }
                 state.fleet = .None
                 state.revision += 1
                 continue
@@ -413,7 +415,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
         if now >= refresh {
             sync_export(db,listener.dir,mut export_revision)
             state.fleet = .None
-            check_loadouts(mut drift,listener.subjects,state,jobs,mut charges,mut stamp,now)
+            check_loadouts(mut drift,db,listener.subjects,state,jobs,mut charges,mut stamp,now)
             schedule_transfers(db,jobs,mut running,mut charges,mut stamp)?
             schedule_events(db,listener.subjects,jobs,mut running,mut charges,mut stamp)?
             schedule_jobs(db,listener.subjects, jobs, mut running, mut charges, mut stamp)
@@ -434,10 +436,8 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
         let due = for call in state.calls { if call.mirror is .Some(m) && now >= m.until { break true } } else { false }
         if previous != state.revision || now >= refresh || state.pump || due {
             state.pump = false
-            // A tick processes no incoming frames. Share read handles across
-            // subscribers, then close them before the next ingest or rebind.
-            let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
-            defer close_mirrors(move mirrors)
+            // A tick processes no incoming frames. Read each watched head once.
+            reset_reads(mut mirrors)
             let ids: Vec<u64> = []
             for slot in state.sessions.keys_view() { ids.push(slot) }
             for slot in ids {
@@ -454,7 +454,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             publish_flows(mut watchers, state, listener, mut host, mut transport, now, db)
             sample = now + ftll.protocol.flows.SAMPLE_MS * 1000000
         }
-        dispatch_live(db, listener, live, mut tails, mut waiting, mut state, mut host, mut transport)
+        dispatch_live(db, listener, mut mirrors, live, mut tails, mut waiting, mut state, mut host, mut transport)
         dispatch_ssh(db, state, mut host, mut children, mut tails)
         dispatch_services(db, listener, state, mut tails)
         dispatch_ports(db, mut tails, mut state, mut host, mut transport)
@@ -464,6 +464,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
 }
 
 pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { FleetExtras, Pages, DreamChief, DreamCalendar, Contributions, Diagnostics, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+    db.cache_statements()
     initialize_events(db,listener.subjects)?
     let welcome = ftll.protocol.Welcome { software: .Some(listener.software.clone()), protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?

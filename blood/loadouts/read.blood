@@ -73,7 +73,7 @@ priv fn secret_list(db: ftll.store.Db) -> ftll.protocol.config.Reply needs { ftl
 priv fn projects_on(db: ftll.store.Db, dir: str, machine: ftll.protocol.MachineId) -> Vec<str>
     needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     let ids: Vec<str> = []
-    for row in ftll.construct.shell_snapshot(db,dir)?.projects {
+    for row in ftll.construct.project_list(db,dir)? {
         for checkout in row.checkouts { if checkout.machine == machine { ids.push(row.id.value.clone()); break } }
     }
     move ids

@@ -41,6 +41,8 @@ pub extern service Cocoa {
     fn frame(obj: Object, sel: Selector) -> StudioFrame = "objc_msgSend"
     fn position(obj: Object, sel: Selector, move point: Point) = "objc_msgSend"
     fn toggle(obj: Object, sel: Selector, sender: Object) = "objc_msgSend"
+    @objc("occlusionState") fn occlusion(obj: Object) -> u64
+    @objc("isMiniaturized") fn minimized(obj: Object) -> u8
     @objc("isZoomed") fn zoomed(obj: Object) -> u8
     @objc("styleMask") fn style(obj: Object) -> u64
     fn set_frame(obj: Object, sel: Selector, move rect: StudioFrame) = "objc_msgSend"

@@ -76,7 +76,7 @@ priv fn remirror(mut state: Broker, db: ftll.store.Db, dir: str, machine: ftll.p
     finish_remirror(db,dir,log,now)?
 }
 
-priv fn remirror_request(mut state: Broker, db: ftll.store.Db, dir: str, caller: Caller, id: u64, bytes: Vec<u8>) -> Option<ftll.link.Frame>
+priv fn remirror_request(mut state: Broker, mut mirrors: MirrorBatch, db: ftll.store.Db, dir: str, caller: Caller, id: u64, bytes: Vec<u8>) -> Option<ftll.link.Frame>
     needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let .Ok(envelope) = try std.json.Value.parse_bytes(bytes) else { return .None }
     defer wipe_json(move envelope)
@@ -87,6 +87,7 @@ priv fn remirror_request(mut state: Broker, db: ftll.store.Db, dir: str, caller:
         caller.allow(body)?
         let command = std.json.decode<ftll.protocol.machine.Command>(body.encode()) catch { _ => fail bad_request() }
         let .Remirror { machine } = command else { fail bad_request() }
+        release_logs(mut mirrors)
         remirror(mut state,db,dir,machine,field(envelope,"id")?,now_ms())?
         .Some(.Reply(id,std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted))))
     } catch {

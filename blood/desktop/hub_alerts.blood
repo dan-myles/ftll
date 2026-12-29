@@ -44,8 +44,8 @@ priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused
     let .Some(msg) = ftll.ui.hub_clicked(desk.pages[active].state, id) else { return }
     let window = desk.pages[active].id
     if native_window(r.window_handle(window)) is .Some(target) {
-        Cocoa.toggle(app_object(), Cocoa.sel_register(c"unhide:"), Object { raw: 0 })
-        Cocoa.toggle(target, Cocoa.sel_register(c"makeKeyAndOrderFront:"), Object { raw: 0 })
+        Cocoa.toggle(app_object(), Cocoa.sel_register(c"unhide:"), target)
+        Cocoa.toggle(target, Cocoa.sel_register(c"makeKeyAndOrderFront:"), target)
     }
     let action = Action.Page { id: window, msg: move msg }
     let _ = r.send(mut desk, window, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))

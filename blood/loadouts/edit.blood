@@ -37,7 +37,7 @@ priv fn check_target(db: ftll.store.Db, dir: str, scope: ftll.protocol.config.Sc
             if db.integer("SELECT count(*) FROM machines WHERE id=?1",[.Text(machine.value.clone())])? == 0 { fail missing("Unknown machine") }
         }
         .Project { project } => {
-            for p in ftll.construct.shell_snapshot(db,dir)?.projects { if p.id == project { return } }
+            for p in ftll.construct.project_list(db,dir)? { if p.id == project { return } }
             fail missing("Unknown project")
         }
     }
