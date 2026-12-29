@@ -42,7 +42,7 @@ priv fn prompt_equal(app: ftll.ui.App, value: ftll.client.Prompt) -> bool {
     if app.editing.is_some() {
         if value.draft != app.saved_draft { return false }
     } else if value.draft != app.draft { return false }
-    if value.files != app.attachments || value.quote != app.quote { return false }
+    if value.files != app.attachments || value.mentions != app.mentioned || value.quote != app.quote { return false }
     if app.conversations.get_view(app.thread) is .Some(local) {
         return value.conversation is .Some(s) && s == local.text
     }
@@ -52,7 +52,7 @@ priv fn prompt_equal(app: ftll.ui.App, value: ftll.client.Prompt) -> bool {
 priv fn prompt_value(app: ftll.ui.App) -> ftll.client.Prompt {
     let value = ftll.client.Prompt {
         draft: if app.editing.is_some() { app.saved_draft.clone() } else { app.draft.clone() },
-        quote: app.quote.clone(), files: app.attachments.clone()
+        quote: app.quote.clone(), files: app.attachments.clone(), mentions: app.mentioned.clone()
     }
     if app.conversations.get_view(app.thread) is .Some(local) { value.conversation = .Some(local.text.clone()) }
     move value
@@ -67,6 +67,8 @@ priv fn prompt_restore(mut app: ftll.ui.App, value: ftll.client.Prompt) {
     else { app.draft = value.draft.clone() }
     app.quote = value.quote.clone()
     app.attachments = value.files.clone()
+    app.mentions = .None
+    app.mentioned = value.mentions.clone()
     let _ = app.conversations.remove(app.thread)
     if value.conversation is .Some(text) {
         let thread = app.thread.clone()
@@ -164,10 +166,17 @@ priv fn prompt_done(mut desk: Desktop, move result: ftll.client.PromptResult) ne
             if active {
                 for i in 0..desk.pages.len() {
                     if desk.pages[i].id != owner.window { continue }
-                    if !copies.is_empty() && (slot.value == copies[0].value || (!slot.dirty && slot.value == (ftll.client.Prompt {}) && desk.pages[i].state.pending_submit.is_none())) {
-                        let newest = copies.remove(0) catch { std.NotFound {} => break }
-                        slot.version = move newest.version
-                        slot.value = move newest.value
+                    // A returning window may already hold an older copy. Reuse
+                    // its version so a newer edit in another window survives.
+                    let empty = !slot.dirty && slot.value == (ftll.client.Prompt {}) && desk.pages[i].state.pending_submit.is_none()
+                    let matching: Option<u64> = .None
+                    for j in 0..copies.len() {
+                        if empty || slot.value == copies[j].value { matching = .Some(j); break }
+                    }
+                    if matching is .Some(index) {
+                        let existing = copies.remove(index) catch { std.NotFound {} => break }
+                        slot.version = move existing.version
+                        slot.value = move existing.value
                         slot.dirty = false
                         if !prompt_equal(desk.pages[i].state, slot.value) { prompt_restore(mut desk.pages[i].state, slot.value) }
                     }

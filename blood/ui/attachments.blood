@@ -56,6 +56,7 @@ pub fn paste_text(mut app: App, move text: str) {
     app.prompt_editor.target = .None
     draft_edit(mut app.prompt_editor, .Replace { selection, text: move text })
     app.draft = app.prompt_editor.doc.to_str()
+    retain_mentions(mut app)
     app.prompts.revision += 1
     app.prompts.recall = .None
 }

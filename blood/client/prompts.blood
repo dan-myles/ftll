@@ -7,6 +7,8 @@ pub struct Prompt {
     pub draft: str = ""
     pub quote: str = ""
     pub files: Vec<str> = []
+    // Accepted workspace paths stay separate from files read on this Mac.
+    @std.Json(omit_empty) pub mentions: Vec<str> = []
     pub conversation: Option<str> = .None
 }
 
@@ -207,7 +209,9 @@ test "composer recovery keeps concurrent edits separate across restart, clear an
         let key = PromptKey { scope: "log-a", thread: "thread/../1" }
         let new = PromptKey { scope: "log-a", project: "thread/../1" }
         let peer = PromptKey { scope: "log-b", thread: key.thread.clone() }
-        let value = Prompt { draft: "first", quote: "quote", files: ["/tmp/example"], conversation: .Some("transcript") }
+        let old = std.json.decode<Prompt>(r#"{"draft":"first","files":["/tmp/example"]}"#)?
+        assert old.mentions.is_empty()
+        let value = Prompt { draft: "first @workspace", quote: "quote", files: ["/tmp/example"], mentions: ["workspace"], conversation: .Some("transcript") }
         let jobs = std.sync.Channel.unbounded<PromptJob>()
         defer jobs.release()
         let replies = std.sync.Channel.unbounded<PromptResult>()

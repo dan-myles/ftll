@@ -28,6 +28,14 @@ pub enum MentionAction {
     Close
 }
 
+priv fn retain_mentions(mut app: App) {
+    if app.mentioned.is_empty() { return }
+    let paths = std.mem.replace(mut app.mentioned, [])
+    for path in move paths {
+        if app.draft.contains("@$path") { app.mentioned.push(move path) }
+    }
+}
+
 priv fn mention_words(text: str) -> Vec<str> {
     let words = ""
     for c in std.text.lower(text).chars() {

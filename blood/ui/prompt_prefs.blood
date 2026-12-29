@@ -98,6 +98,7 @@ pub fn stash_result(mut app: App, saved: bool) {
     if !saved { app.problem = "Could not save stashed prompts on this Mac."; return }
     if change.sent && unchanged_prompt(app, change) {
         app.draft = ""
+        app.mentioned.clear()
         app.prompts.revision += 1
         app.prompts.recall = .None
     }

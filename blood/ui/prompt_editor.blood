@@ -213,6 +213,7 @@ priv fn draft_input(mut app: App, move event: ui.InputEvent) needs { ui.WindowHo
     editor_input(mut app.prompt_editor, mut app.clipboard, app.transcript.host, move event)
     if before != app.prompt_editor.doc.rev() {
         app.draft = app.prompt_editor.doc.to_str()
+        if app.editing.is_none() { retain_mentions(mut app) }
         app.prompts.revision += 1
         app.prompts.recall = .None
     }
