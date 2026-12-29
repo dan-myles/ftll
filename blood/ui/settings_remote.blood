@@ -215,7 +215,10 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                     return
                 }
                 if key == "models.default" { p.first_model = "" }
-                if key == "usage.prices" && p.page == .Usage { load_remote_page(mut p) }
+                if key == "usage.prices" {
+                    if p.catalog.key == key && p.catalog.revision == before { p.catalog = CatalogEdit {} }
+                    if p.page == .Usage { load_remote_page(mut p) }
+                }
             } else if !(asked is .Read) { p.error = "Unexpected settings reply."; return }
             if values.rev >= p.synced.rev { p.synced = values.clone(); p.remote.loaded = true }
         }

@@ -35,6 +35,7 @@ pub struct Connection {
 
 @derive(Copy)
 pub enum ConnectionAction {
+    DismissHost
     Card
     Details
     Retry
@@ -79,6 +80,7 @@ pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol
 priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     p.error = ""
     match move action {
+        .DismissHost => { if p.connection.phase is .Upgrade { host: true, .. } { p.connection.visible = false } }
         .Card => p.connection.card = !p.connection.card
         .Details => p.connection.details = !p.connection.details
         .Pause => { if p.connection.phase is .Connecting { p.connection.phase = .Paused } }
@@ -127,6 +129,7 @@ priv fn connection_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let p = app.preferences
     let c = p.connection
+    if c.phase is .Upgrade { host: true, version, .. } { upgrade_host(app, version, mut v); return }
     let title = match c.phase {
         .Connecting => "Connecting to ${p.construct}"
         .Connected => "Connected"
@@ -191,6 +194,37 @@ priv fn connection_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "updates", "Updates", link_msg(.Settings(.Updates)))
                 ftll.design.button(mut v, t, "close", "Close", link_msg(.Card))
             }
+        }
+    }
+}
+
+priv fn upgrade_host(app: App, version: str, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
+    v.key(.Escape, ui.Mods {}, link_msg(.DismissHost))
+    v.key(.Enter, ui.Mods {}, link_msg(.DismissHost))
+    v.stack("host", ui.Box { h: .Fill }) { mut v =>
+        v.row("shell", ui.Box { h: .Fill }) { mut v =>
+            if app.sidebar && ftll.design.room(v.width()).sidebar { navigation(app, mut v) }
+            machines_area_draw(app, mut v, .Page)
+        }
+        v.col("shade", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+            v.col("modal", ui.Box { max_w: ftll.design.SIZE_MEASURE_MIN + ftll.design.SPACE_X3, style: panel, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
+                v.row("heading", ui.Box { align: .Center }) { mut v =>
+                    ftll.design.label(mut v, t, "title", "Update your construct first", ftll.design.BRAND_PANEL_TITLE, t.ink)
+                    v.describe_heading()
+                    v.spacer("space", .Fill, .Hug)
+                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", link_msg(.DismissHost))
+                }
+                ftll.design.paragraph(mut v, t, "message", "Your construct runs FTLL $version. Update it on its host, then try joining again.", t.ink2)
+                ftll.design.rule(mut v, t, "line")
+                v.row("actions", ui.Box { justify: .End }) { mut v =>
+                    ftll.design.button(mut v, t, "back", "Back", link_msg(.DismissHost), ftll.design.Button { tone: .Quiet })
+                }
+            }
+            v.describe_dialog()
+            v.describe_label("Update your construct first")
         }
     }
 }

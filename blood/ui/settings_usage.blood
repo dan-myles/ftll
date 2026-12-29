@@ -1,0 +1,204 @@
+namespace ftll.ui
+
+priv fn usage_count(n: u64) -> str {
+    if n >= 1000000 {
+        let hundredths = n / 10000 + if n % 10000 >= 5000 { 1 } else { 0 }
+        let pad = if hundredths % 100 < 10 { "0" } else { "" }
+        return "${hundredths/100}.$pad${hundredths%100}M"
+    }
+    if n >= 10000 {
+        let tenths = (n + 50) / 100
+        return "${tenths/10}.${tenths%10}k"
+    }
+    "$n"
+}
+
+priv fn usage_cost(cost: f64) -> str {
+    let cents = (std.num.max(0.0, cost) * 100.0 + 0.5).to_u64()
+    let pad = if cents % 100 < 10 { "0" } else { "" }
+    let symbol = "$"
+    "$symbol${cents/100}.$pad${cents%100}"
+}
+
+priv fn usage_total(a: u64, b: u64) -> u64 { if std.u64.MAX - a < b { std.u64.MAX } else { a + b } }
+
+priv fn usage_metrics(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let input: u64 = 0
+    let output: u64 = 0
+    let runs: u64 = 0
+    let cost: f64 = 0.0
+    for entry in models {
+        input = usage_total(input, entry.usage.input)
+        output = usage_total(output, usage_total(entry.usage.output, entry.usage.reasoning))
+        runs = usage_total(runs, entry.runs)
+        cost += entry.cost
+    }
+    let labels = ["Runs", "Input tokens", "Output tokens", "Estimated API cost"]
+    let values = ["$runs", usage_count(input), usage_count(output), usage_cost(cost)]
+    ftll.design.rule(mut v, t, "start")
+    let columns: u64 = if v.width() < ftll.design.SIZE_MEASURE { 2 } else { 4 }
+    for row in 0..4/columns {
+        v.row("metrics-$row", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
+            for i in row*columns..(row+1)*columns {
+                v.col("metric-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    ftll.design.label(mut v, t, "name", t.word(labels[i]), ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "value", values[i], ftll.design.TEXT_RESULT_VALUE, t.ink)
+                }
+            }
+        }
+    }
+    ftll.design.rule(mut v, t, "end")
+}
+
+priv fn usage_date(date: str) -> str {
+    if date.len() != 10 { return date.clone() }
+    for i in 0..10 { if date.byte(i) > 127 { return date.clone() } }
+    let month = std.num.parse_u64(date[5..7]) ?? 0
+    let day = std.num.parse_u64(date[8..10]) ?? 0
+    if month == 0 || month > 12 || day == 0 || day > 31 { return date.clone() }
+    let names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+    "${names[month-1]} $day"
+}
+
+priv fn price_models(p: Preferences) -> Vec<str> {
+    let names: Vec<str> = []
+    for entry in p.services.models {
+        if entry.model is .Some(name) && ftll.protocol.settings.is_model(name) && !names.contains(name) { names.push(name.clone()) }
+    }
+    let data = p.synced.get("usage.prices", .Global) ?? .Null
+    for i in 0..data.len() {
+        if data.at_view(i) is .Some(entry) {
+            let value = entry.get("model") ?? .Null
+            let name = value.as_str() ?? ""
+            if ftll.protocol.settings.is_model(name) && !names.contains(name) { names.push(move name) }
+        }
+    }
+    move names
+}
+
+priv fn edit_price(mut p: Preferences, name: str) {
+    if p.remote.saving || !price_models(p).contains(name) { return }
+    let data = p.synced.get("usage.prices", .Global) ?? .Null
+    let row: Vec<str> = [name.clone(), "0.00", "0.00", "0.00", "0.00"]
+    let custom = false
+    for i in 0..data.len() {
+        if data.at_view(i) is .Some(entry) {
+            let fields = catalog_fields("usage.prices", entry)
+            if fields[0] == name { row = move fields; custom = true; break }
+        }
+    }
+    p.menu = ""
+    p.catalog = CatalogEdit { key: "usage.prices", rows: [move row], revision: p.synced.rev, custom }
+}
+
+priv fn save_price(mut p: Preferences, reset: bool) needs { Client } {
+    if p.catalog.key != "usage.prices" || p.catalog.rows.is_empty() || p.remote.saving { return }
+    if p.synced.rev != p.catalog.revision { p.error = "Settings changed. Reopen Custom prices to review the latest rates."; return }
+    let row = p.catalog.rows[0]
+    let prices: Vec<ftll.protocol.UsagePrice> = []
+    if p.synced.get("usage.prices", .Global) is .Some(data) {
+        prices = std.json.decode<Vec<ftll.protocol.UsagePrice>>(data.encode()) catch {
+            std.json.Bad { .. } => { p.error = "Could not read existing prices."; return }
+        }
+    }
+    prices.retain { price => price.model != row[0] }
+    if !reset {
+        let rates: Vec<f64> = []
+        for i in 1..5 { rates.push(std.num.parse_f64(row[i].trim()) ?? -1.0) }
+        let price = ftll.protocol.UsagePrice { model: row[0].clone(), input: rates[0], output: rates[1], cache_read: rates[2], cache_write: rates[3] }
+        if !price.valid() { p.error = "Enter all four rates in dollars per million tokens. Use 0 for a free rate."; return }
+        prices.push(move price)
+    }
+    let value: Option<std.json.Value> = .None
+    if !prices.is_empty() {
+        let data = std.json.Value.parse(std.json.encode(prices)) catch { std.json.Bad { .. } => { p.error = "Invalid prices."; return } }
+        value = .Some(move data)
+    }
+    p.submit("usage.prices", value)
+    if p.error.is_empty() && !p.remote.live { p.catalog = CatalogEdit {}; load_service(mut p) }
+}
+
+priv fn price_field(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, i: u64, label: str) {
+    v.col("rate-$i", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "label", label, ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.field(mut v, t, "value", "0.00", p.catalog.rows[0][i], |move value| .Preferences(.Catalog(.Change(0, i, move value))))
+        v.describe_label(label)
+    }
+}
+
+priv fn prices_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if p.catalog.rows.is_empty() { return }
+    let names = price_models(p)
+    let current = p.catalog.rows[0][0]
+    let selected: Option<u64> = .None
+    for i in 0..names.len() { if names[i] == current { selected = .Some(i) } }
+    ftll.design.label(mut v, t, "price-title", "Custom prices", ftll.design.BRAND_PANEL_TITLE, t.ink)
+    v.describe_heading()
+    ftll.design.label(mut v, t, "model", "Model", ftll.design.FONT_BODY_STRONG, t.ink)
+    ftll.design.select(mut v, t, "choose", "Model", names, selected, p.menu == "price-model", .Preferences(.Menu("price-model")),
+        |i| .Preferences(.Catalog(.Price(names[i].clone()))))
+    price_field(p, t, mut v, 1, "Input per million tokens")
+    price_field(p, t, mut v, 2, "Output per million tokens")
+    v.row("cache", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
+        price_field(p, t, mut v, 3, "Cache read")
+        price_field(p, t, mut v, 4, "Cache write")
+    }
+    ftll.design.paragraph(mut v, t, "note", "Estimates apply to completed runs. Prices are in US dollars per million tokens. Output includes reasoning.", t.ink2)
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        if p.catalog.custom { ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Catalog(.ResetPrice))) }
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Catalog(.Cancel)), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "save", "Save prices", .Preferences(.Catalog(.Save)), ftll.design.Button { tone: .Primary })
+    }
+}
+
+priv struct ProviderUsage {
+    name: str
+    runs: u64 = 0
+    input: u64 = 0
+    output: u64 = 0
+    cost: f64 = 0.0
+}
+
+priv fn usage_by_provider(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let groups: Vec<ProviderUsage> = []
+    let index: Map<str, u64> = Map.new()
+    for entry in models {
+        let model = entry.model.clone() ?? ""
+        let id = model[0..(model.find("/") ?? 0)]
+        let i = index.lookup(id) ?? groups.len()
+        if i == groups.len() {
+            let name = match id {
+                "anthropic" => "Anthropic"
+                "openai" => "OpenAI"
+                "opencode" => "OpenCode"
+                "" => "OpenCode default"
+                _ => id.clone()
+            }
+            index.insert(id.clone(), i)
+            groups.push(ProviderUsage { name })
+        }
+        groups[i].runs = usage_total(groups[i].runs, entry.runs)
+        groups[i].input = usage_total(groups[i].input, entry.usage.input)
+        groups[i].output = usage_total(groups[i].output, usage_total(entry.usage.output, entry.usage.reasoning))
+        groups[i].cost += entry.cost
+    }
+    groups.sort_by(|a: ProviderUsage, b: ProviderUsage| -> std.Ordering { b.runs.cmp(a.runs).then(a.name.cmp(b.name)) })
+    v.col("providers", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
+        for i in 0..groups.len()+1 {
+            let cells = ["Provider", "Runs", "Input", "Output", "Estimate"]
+            if i > 0 {
+                let row = groups[i-1]
+                cells = [row.name.clone(), usage_count(row.runs), usage_count(row.input), usage_count(row.output), usage_cost(row.cost)]
+            }
+            v.row("row-$i", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center }) { mut v =>
+                for j in 0..cells.len() {
+                    v.col("column-$j", ui.Box { w: if j == 0 { .Fixed(ftll.design.SIZE_SIDEBAR) } else { .Fill } }) { mut v =>
+                        ftll.design.label(mut v, t, "cell", cells[j], if i == 0 { ftll.design.TEXT_UI } else { ftll.design.TEXT_UI_STRONG }, if i == 0 { t.ink2 } else { t.ink })
+                    }
+                }
+            }
+            ftll.design.rule(mut v, t, "separator-$i")
+        }
+    }
+}

@@ -6,7 +6,7 @@ priv fn connection_scene(name: str, dark: bool) -> Option<App> {
         join.preferences.connection.phase = .Upgrade { version: "0.3.2", host: false, installing: false }
         return .Some(move join)
     }
-    let .Some(app) = scene("streaming", dark) else { return .None }
+    let .Some(app) = (if name == "client-upgrade-host" { machines_area_scene("machines", dark) } else { scene("streaming", dark) }) else { return .None }
     let c = Connection { visible: true, phase: .Connected, route: .Lan, round_trip: .Some(4), card: name.ends_with("-card") }
     match name {
         "conn-client" | "conn-card" => ()

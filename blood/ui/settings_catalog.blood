@@ -1,12 +1,15 @@
 namespace ftll.ui
 
 pub struct CatalogEdit {
+    custom: bool = false
     key: str = ""
     rows: Vec<Vec<str>> = []
     revision: u64 = 0
 }
 
 pub enum CatalogAction {
+    Price(str)
+    ResetPrice
     Discover(str)
     Shift(u64, u64)
     Open(str)
@@ -39,15 +42,15 @@ priv fn catalog_fields(key: str, entry: std.json.Value) -> Vec<str> {
 
 priv fn add_entry(mut form: CatalogEdit) {
     let empty: Vec<str> = []
-    for col in columns(form.key) {
-        empty.push(if form.key == "usage.prices" && col != "model" { "0" } else { "" })
-    }
+    for _ in columns(form.key) { empty.push("") }
     form.rows.push(move empty)
 }
 
 priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { Client } {
     p.error = ""
     match move action {
+        .Price(model) => edit_price(mut p, model)
+        .ResetPrice => save_price(mut p, true)
         .Cancel => { p.menu = ""; p.catalog = CatalogEdit {} }
         .Shift(index, other) => {
             if index >= p.catalog.rows.len() || other >= p.catalog.rows.len() || index == other { return }
@@ -66,6 +69,12 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
             else { p.error = "Provider list unavailable." }
         }
         .Open(key) => {
+            if key == "usage.prices" {
+                let names = price_models(p)
+                if !names.is_empty() { edit_price(mut p, names[0]) }
+                else { p.error = "No models available." }
+                return
+            }
             if columns(key).is_empty() { return }
             let data = p.synced.get(key, p.level) ?? p.synced.get(key, .Global) ?? .Null
             let form = CatalogEdit { key: key.clone(), revision: p.synced.rev }
@@ -82,6 +91,7 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
         .Add => { if !p.catalog.key.is_empty() { add_entry(mut p.catalog) } }
         .Remove(i) => { let _ = p.catalog.rows.remove(i) catch { std.NotFound {} => return } }
         .Save => {
+            if p.catalog.key == "usage.prices" { save_price(mut p, false); return }
             if p.catalog.key.is_empty() { return }
             if p.catalog.revision != p.synced.rev { p.error = "Settings changed. Reopen the editor."; return }
             let key = p.catalog.key.clone()
@@ -92,11 +102,7 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
                 let obj = std.json.object()
                 for i in 0..fields.len() {
                     let text = row[i].trim()
-                    if key == "usage.prices" && i > 0 {
-                        let n = std.json.Value.parse(text) ?? .Null
-                        if !n.is_number() { p.error = "Enter a price in dollars per million tokens."; return }
-                        obj.push(fields[i], n)
-                    } else { obj.push(fields[i], .Str { value: move text }) }
+                    obj.push(fields[i], .Str { value: move text })
                 }
                 rows.push(obj.finish())
             }
@@ -104,7 +110,6 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
             p.submit(key, .Some(move value))
             if p.error.is_empty() {
                 p.catalog = CatalogEdit {}
-                if !p.remote.live && key == "usage.prices" { load_service(mut p) }
             }
         }
     }
