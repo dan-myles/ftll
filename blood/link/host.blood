@@ -203,12 +203,11 @@ priv fn read_piece(mut peer: SocketState) -> bool needs { std.os.Libc, OpenSsl }
     true
 }
 
-priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll.protocol.Welcome, now: u64, mut events: Vec<HostEvent>, peek: i32 -> i32) needs { std.os.Libc, OpenSsl } fails { LinkError } {
+priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll.protocol.Welcome, now: u64, mut events: Vec<HostEvent>, byte: i32) needs { std.os.Libc, OpenSsl } fails { LinkError } {
     peer.pending = false
     peer.want_write = false
     if peer.phase == .Detect {
         let raw = peer.fd.borrow().raw_fd()
-        let byte = peek(raw)
         if byte < 0 { fail .Closed }
         if byte == 22 {
             let .Some(p) = OpenSsl.create(raw, 1, identity.cert, identity.key) else { fail .Tls }
@@ -303,14 +302,14 @@ priv fn attach(mut host: Host, move fd: std.os.Fd, now: u64) needs { std.sys.Pol
     host.peers.push_linear(move peer)
 }
 
-priv fn advance(mut peer: SocketState, mut poll: std.sys.Poller, identity: ServerIdentity, welcome: ftll.protocol.Welcome, now: u64, readable: bool, writable: bool, mut events: Vec<HostEvent>, peek: i32 -> i32) needs { std.sys.Poll, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
+priv fn advance(mut peer: SocketState, mut poll: std.sys.Poller, identity: ServerIdentity, welcome: ftll.protocol.Welcome, now: u64, readable: bool, writable: bool, mut events: Vec<HostEvent>, byte: i32) needs { std.sys.Poll, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
     if now >= peer.until || now >= peer.write_end { fail .Timeout }
     if peer.live && now >= peer.ping {
         queue_frame(mut peer, .Ping(now), now)?
         peer.ping = now + KEEPALIVE_NS
     }
     if !peer.stalled && (readable || peer.pending || (writable && peer.want_write)) {
-        read_peer(mut peer, identity, welcome, now, mut events, peek)?
+        read_peer(mut peer, identity, welcome, now, mut events, byte)?
     }
     if peer.waiting != 0 && (writable || !peer.writable || readable) { flush_peer(mut peer, now)? }
     if peer.waiting == 0 {
@@ -327,6 +326,43 @@ priv fn advance(mut peer: SocketState, mut poll: std.sys.Poller, identity: Serve
 // Wait for socket readiness, a worker wake, or the earliest real deadline.
 // The peek callback returns the first byte without consuming it, or -1 on EOF.
 pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, welcome: ftll.protocol.Welcome, until: u64, peek: i32 -> i32) -> Vec<HostEvent> needs { std.sys.Poll, std.sys.Clock, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
+    let http = Vec.new_linear<HttpSocket>()
+    defer Vec.drain_with(move http) { move socket => socket.close() }
+    wait_sockets(mut host, listener, identity, welcome, until, false, mut http, peek)?
+}
+
+/// An unread, nonblocking socket removed from the host poller. The HTTP
+/// handler owns the descriptor and the original monotonic deadline.
+pub linear struct HttpSocket {
+    pub fd: std.os.Fd
+    pub peer: std.sys.SocketAddr
+    pub until: u64
+}
+
+pub fn HttpSocket.close(move socket: HttpSocket) needs { std.os.Libc } {
+    let HttpSocket { fd, .. } = move socket
+    std.os.close_quiet(move fd)
+}
+
+/// Divert possible GET, HEAD and POST connections before consuming bytes.
+/// The caller must bound concurrent handlers and validate the full request.
+pub fn Host.wait_http(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, welcome: ftll.protocol.Welcome, until: u64, mut http: Vec<HttpSocket>, peek: i32 -> i32) -> Vec<HostEvent> needs { std.sys.Poll, std.sys.Clock, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
+    wait_sockets(mut host, listener, identity, welcome, until, true, mut http, peek)?
+}
+
+priv fn handoff(mut poll: std.sys.Poller, move socket: SocketState, mut http: Vec<HttpSocket>)
+    needs { std.sys.Poll, std.os.Libc, OpenSsl } fails { std.sys.IoError, std.os.Errno } {
+    let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0;120] }
+    let len = std.os.SockLen { len: 128 }
+    errdefer dispose_peer(move socket)
+    std.sys.Poll.deregister_fd(mut poll, socket.fd.borrow())?
+    let _ = std.os.Libc.getpeername(socket.fd.borrow().raw_fd(), mut address, mut len)?
+    let peer = std.os.sockaddr_decode(address, len.len)?
+    let SocketState { fd, until, .. } = move socket
+    http.push_linear(HttpSocket { fd, peer, until })
+}
+
+priv fn wait_sockets(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, welcome: ftll.protocol.Welcome, until: u64, allow_http: bool, mut http: Vec<HttpSocket>, peek: i32 -> i32) -> Vec<HostEvent> needs { std.sys.Poll, std.sys.Clock, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
     let start = std.sys.Clock.now()
     let deadline = until
     if host.retry_accept != 0 {
@@ -361,7 +397,19 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
             read = read || ev.readable || ev.hangup || ev.error
             write = write || ev.writable
         }
-        let ok: Option<()> = try advance(mut host.peers[i], mut host.poll, identity, welcome, now, read, write, mut events, peek)
+        let byte: i32 = -1
+        if read && host.peers[i].phase == .Detect && now < host.peers[i].until {
+            byte = peek(host.peers[i].fd.borrow().raw_fd())
+            if allow_http && host.peers[i].refusal.is_none() && (byte == 71 || byte == 72 || byte == 80) {
+                let peer = host.peers.swap_remove(i) catch { _ => fail .Closed }
+                handoff(mut host.poll, move peer, mut http) catch {
+                    std.os.Errno { .. } => continue
+                    std.sys.IoError { .. } => continue
+                }
+                continue
+            }
+        }
+        let ok: Option<()> = try advance(mut host.peers[i], mut host.poll, identity, welcome, now, read, write, mut events, byte)
         if ok.is_none() {
             let peer = host.peers.swap_remove(i) catch { _ => fail .Closed }
             defer dispose_peer(move peer)
