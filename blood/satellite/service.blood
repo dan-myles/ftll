@@ -93,7 +93,7 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
     }
     if check_queue { drain_one(mut run,db,queue,now)? }
     let changed = db.last_seq()? != before
-    if changed { collect_captures(mut run,db,before)? }
+    if changed { observe_commits(mut run,db,before,std.sys.Clock.now())? }
     if !run.captures.is_empty() { schedule_captures(mut run,db,queue)? }
     if !changed { return }
     for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
@@ -133,9 +133,23 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     let persisted = load_loadout("$data/$OPENCODE_HOME") catch { _ => fail ftll.store.Error.Invalid }
     if persisted.settings.is_some() { state.limit = thread_limit(persisted.settings) }
     let run = Scheduler { state: move state, agents: backend.is_some() }
+    let before = db.last_seq()?
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
+    observe_commits(mut run,db,before,std.sys.Clock.now())?
     loop {
-        let job = listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
+        let now = std.sys.Clock.now()
+        if publish_activity(mut run.activity,db,now,std.sys.Clock.wall().ns/1000000)? {
+            for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
+        }
+        let job = if run.activity.wake == std.u64.MAX {
+            listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
+        } else {
+            match listener.jobs.recv_timeout(run.activity.wake-now) {
+                .Ok(value) => value.clone()
+                .Err(.Timeout) => continue
+                .Err(.Closed) => fail ftll.link.LinkError.Closed
+            }
+        }
         if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) { fail ftll.link.LinkError.Closed }
         if job is .Upgrade(tag) {
             start_upgrade(mut run,queue,data,tag)

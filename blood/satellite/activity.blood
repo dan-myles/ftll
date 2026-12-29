@@ -1,0 +1,152 @@
+namespace ftll.satellite
+
+// Only public labels cross into the shell stream. Never include arguments,
+// directory names, URLs or an arbitrary program from an agent's command.
+priv fn activity_file(verb: str, path: str) -> str {
+    if path.contains("://") { return verb.clone() }
+    let parts = path.replace("\\","/").split("/")
+    let name = parts[parts.len()-1]
+    if name.is_empty() || name == "." || name == ".." { return verb.clone() }
+    let label = "$verb "
+    let left = 60 - label.len()
+    for c in name.chars() {
+        if !std.text.is_alphanumeric(c) && c != 46 && c != 95 && c != 45 { return verb.clone() }
+        if left > 0 { std.text.push_char(mut label,c); left -= 1 }
+    }
+    move label
+}
+
+priv fn activity_command(command: str) -> str {
+    let words = std.text.split_whitespace(command)
+    if words.is_empty() { return "Running" }
+    let program = words[0]
+    let task = if words.len() > 1 { words[1].clone() } else { "" }
+    let known = match program {
+        "cargo" => match task { "test" | "build" | "check" | "clippy" | "fmt" | "run" | "lint" => true, _ => false }
+        "git" => match task { "diff" | "log" | "status" | "show" | "fetch" => true, _ => false }
+        "npm" | "bun" | "pnpm" | "yarn" => match task { "test" | "build" | "install" | "run" => true, _ => false }
+        "make" | "go" | "node" | "python" | "python3" | "rg" | "rustc" => false
+        _ => return "Running"
+    }
+    if known { "Running $program $task" } else { "Running $program" }
+}
+
+priv fn activity_label(body: ftll.protocol.TurnItemBody) -> Option<str> {
+    let label = match body {
+        .AssistantMessage { .. } => "Writing"
+        .Reasoning { .. } => "Thinking"
+        .CommandExecution { command, .. } => activity_command(command)
+        .FileChange { path, .. } => activity_file("Writing",path)
+        .Tool { name, input, .. } => match name {
+            "read" | "view" => {
+                let data = std.json.decode<std.json.Value>(input) ?? std.json.Value.Null
+                let path = ""
+                for key in ["path","filePath","file_path"] {
+                    if data.get_view(key) is .Some(value) && value.as_str() is .Some(text) { path = text.clone(); break }
+                }
+                activity_file("Reading",path)
+            }
+            "grep" | "search" => "Searching"
+            "glob" | "list" | "ls" => "Listing"
+            "webfetch" | "fetch" => "Fetching"
+            "websearch" | "codesearch" => "Searching the web"
+            "execute" => "Running code"
+            "skill" => "Loading skill"
+            "question" => "Asking"
+            _ => "Calling a tool"
+        }
+        _ => return .None
+    }
+    .Some(move label)
+}
+
+priv struct LiveRun {
+    id: ftll.protocol.RunId
+    labels: Map<u64,str> = Map.new()
+}
+
+priv struct Progress {
+    runs: Vec<LiveRun> = []
+    waiting: bool = false
+    shown: Option<str> = .None
+    next: u64 = 0
+}
+
+priv struct Activity {
+    threads: Map<ftll.protocol.ThreadId,Progress> = Map.new()
+    pending: Set<ftll.protocol.ThreadId> = Set.new()
+    wake: u64 = std.u64.MAX
+}
+
+priv fn observe_activity(mut activity: Activity, event: ftll.protocol.CoreEvent, now: u64) {
+    let thread = match event {
+        .RunStarted(run) => run.thread.clone()
+        .RunFinished { thread, .. } | .ThreadDeleted { thread } | .ThreadStatusChanged { thread, .. } => thread.clone()
+        .ItemUpserted(item) => item.thread.clone()
+        _ => return
+    }
+    let progress = activity.threads.remove(thread) ?? Progress {}
+    match event {
+        .RunStarted(run) => {
+            progress.runs.push(LiveRun { id: run.id.clone() })
+            progress.next = now+1000000000
+            progress.waiting = false
+            progress.shown = .None
+        }
+        .RunFinished { run, .. } => {
+            let keep: Vec<LiveRun> = []
+            for active in progress.runs { if active.id != run { keep.push(active.clone()) } }
+            progress.runs = move keep
+            progress.shown = .None
+        }
+        .ThreadStatusChanged { status, activity: line, .. } => {
+            progress.waiting = status != .Running
+            progress.shown = line.clone()
+            if line.is_some() { progress.next = now+1000000000 }
+        }
+        .ThreadDeleted { .. } => progress.runs.clear()
+        .ItemUpserted(item) => {
+            for i in 0..progress.runs.len() {
+                if item.run != .Some(progress.runs[i].id.clone()) { continue }
+                if item.status == .Running && item.parent.is_none() && activity_label(item.body) is .Some(label) {
+                    progress.runs[i].labels.insert(item.ordinal,label.clone())
+                } else { let _ = progress.runs[i].labels.remove(item.ordinal) }
+                break
+            }
+        }
+        _ => ()
+    }
+    if progress.runs.is_empty() { let _ = activity.pending.remove(thread); return }
+    if !progress.waiting {
+        let _ = activity.pending.insert(thread.clone())
+        activity.wake = std.num.min(activity.wake,progress.next)
+    } else { let _ = activity.pending.remove(thread) }
+    activity.threads.insert(move thread,move progress)
+}
+
+priv fn publish_activity(mut activity: Activity, db: ftll.store.Db, now: u64, at: i64) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if now < activity.wake { return false }
+    activity.wake = std.u64.MAX
+    let changed = false
+    for thread in activity.pending.items() {
+        let .Some(progress) = activity.threads.remove(thread) else { continue }
+        if now < progress.next {
+            activity.wake = std.num.min(activity.wake,progress.next)
+        } else {
+            let _ = activity.pending.remove(thread)
+            let latest = progress.runs[progress.runs.len()-1]
+            let last: u64 = 0
+            for ordinal in latest.labels.keys_view() { last = std.num.max(last,ordinal) }
+            let label = latest.labels.lookup(last) ?? "Thinking"
+            if !progress.waiting && progress.shown != .Some(label.clone()) {
+                progress.shown = .Some(move label)
+                progress.next = now+1000000000
+                let _ = append_event(db,.ThreadStatusChanged { thread: thread.clone(), status: .Running, activity: progress.shown.clone() },at)?
+                changed = true
+            }
+        }
+        activity.threads.insert(thread.clone(),move progress)
+    }
+    changed
+}

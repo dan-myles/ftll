@@ -10,7 +10,9 @@ priv fn tool_owner(db: ftll.store.Db, session: str) -> (ftll.protocol.ThreadId,O
     let denied = ftll.protocol.RpcError { code: .Forbidden, message: "FTLL tools require a session owned by an FTLL thread" }
     if session.is_empty() { fail denied }
     let args: Vec<ftll.store.Value> = [.Text(session.clone())]
-    let roots = db.strings("SELECT thread FROM sessions WHERE session=?1 LIMIT 2",args)?
+    // Restricted OpenCode uses its raw ID in MCP metadata. The prefix
+    // belongs to the satellite binding. A collision cannot establish identity.
+    let roots = db.strings("SELECT thread FROM sessions WHERE session=?1 OR session=('restricted:'||?1) LIMIT 2",args)?
     if roots.len() > 1 { fail denied }
     if !roots.is_empty() {
         let active = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid DESC LIMIT 1",[.Text(roots[0].clone())])?

@@ -26,6 +26,10 @@ test "tool identity comes from session metadata and the candidate guard covers c
         assert parent.caller == thread && child.caller == thread
         assert parent.run == .Some(run.id.clone()) && child.run == parent.run
         assert parent.request != child.request
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "restricted:root", backend: "opencode", fresh: true },4)?
+        call.session = .Some("root")
+        assert agent_tool(db,machine,call,.None)?.caller == thread
+        call.session = .Some("child")
         let mark = PrChange.Mark { thread: thread.clone(), key: "candidate/test", at: 4 }
         mark.write(db)?
         let blocked: Option<ftll.protocol.ToolCall> = try agent_tool(db,machine,call,.None)

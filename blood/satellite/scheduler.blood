@@ -7,6 +7,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    activity: Activity = Activity {}
     captures: std.VecDeque<GitCapture> = std.VecDeque.new()
     capturing: Set<ftll.protocol.ThreadId> = Set.new()
     reload: Option<Reload> = .None

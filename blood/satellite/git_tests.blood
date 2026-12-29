@@ -16,7 +16,7 @@ test "Turn diffs stop at their own checkpoint and reject runs from another threa
         let _ = append_event(db,.RunStarted(run.clone()),2)?
         let _ = append_event(db,.RunFinished { thread: thread.clone(), run: run.id.clone(), outcome_: .Completed },3)?
         let scheduler = Scheduler { state: Orchestrator {} }
-        collect_captures(mut scheduler,db,0)?
+        observe_commits(mut scheduler,db,0,0)?
         assert scheduler.captures.len() == 3
         let .Git(query) = thread_git(db,thread,.Diff(.Uncommitted))? else { fail ftll.store.Error.Invalid }
         while scheduler.captures.pop_front() is .Some(job) {
