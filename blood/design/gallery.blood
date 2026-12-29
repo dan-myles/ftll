@@ -1,0 +1,190 @@
+namespace ftll.design
+
+priv enum Event { Toggle, Select(u64), Edit(str), Action }
+priv struct Gallery {
+    t: Theme
+    page: str
+    checked: bool = true
+    selected: u64 = 0
+    value: str = ""
+}
+
+priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui.Cmds<Event> {
+    match move msg {
+        .Toggle => g.checked = !g.checked
+        .Select(i) => g.selected = i
+        .Edit(value) => g.value = move value
+        .Action => g.checked = !g.checked
+    }
+    move cmds
+}
+
+priv fn look_for(page: str) -> Look {
+    if page.ends_with("/hover") { .Hover } else if page.ends_with("/focus") { .Focus }
+    else if page.ends_with("/pressed") { .Pressed } else if page.ends_with("/disabled") { .Disabled }
+    else if page.ends_with("/busy") { .Busy } else { .Rest }
+}
+
+priv fn buttons(mut v: ui.View<Event>, t: Theme, page: str) {
+    let look = look_for(page)
+    let large = page.ends_with("/large")
+    let st = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line), border_w: 1.0 })
+    v.row("controls", ui.Box { w: .Hug, pad: ui.Insets.all(SPACE_X4), gap: SPACE_X3, align: .Center, style: st }) { mut v =>
+        button(mut v, t, "yes", if large { "Continue" } else { "Allow once" }, .Action, Button { tone: .Primary, hint: "↵", look, large })
+        if !large { button(mut v, t, "wait", "Wait for Linux", .Action, Button { look }) }
+        button(mut v, t, "no", if large { "Back" } else { "Deny" }, .Action, Button { tone: .Quiet, hint: "esc", look, large })
+    }
+}
+
+priv fn marks(mut v: ui.View<Event>, t: Theme) {
+    let states: Vec<Status> = [.Waiting, .Running, .Online, .Failed, .Done, .Offline, .Idle]
+    let names: Vec<str> = ["waiting", "running", "online", "failed", "done", "offline", "idle"]
+    v.col("marks", ui.Box { w: ui.Sizing.fixed(SIZE_MAIN_MIN), gap: SPACE_X3 }) { mut v =>
+        for y in 0..2 {
+            v.row_ix(y, ui.Box {}) { mut v =>
+                for i in (y * 4)..std.num.min(y * 4 + 4, states.len()) {
+                    v.row_ix(i, ui.Box { w: ui.Sizing.fixed(SIZE_BAND), gap: SPACE_X2, align: .Center }) { mut v =>
+                        mark(mut v, t, "status", states[i])
+                        label(mut v, t, "label", names[i], TEXT_UI, t.ink2)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn pane(mut v: ui.View<Event>, g: Gallery) {
+    let p = g.page.split("/")
+    let state: Status = match p[2] { "waiting" => Status.Waiting, "running" => .Running, "offline" => .Offline, "failed" => .Failed, "done" => .Done, _ => .Idle }
+    let title = match state { .Waiting => "Outbox answers reach the captain", .Running => "Terminal over the protocol", .Offline => "attic", .Failed => "Checkpoint rollback", .Done => "Split the protocol into modules", _ => "Right panel: diff tab" }
+    let meta = match state { .Waiting => "2m", .Running => "now", .Offline => "offline", .Failed => "14m", _ => "3h" }
+    v.col("pane", ui.Box { w: ui.Sizing.fixed(SIZE_SIDEBAR - SPACE_X4) }) { mut v =>
+        row(mut v, g.t, "project", "ftll", Row { meta: "9" })
+        row(mut v, g.t, "target", title, Row { meta: meta.clone(), status: .Some(state), indent: if state == .Offline { SIZE_LIST_MARGIN } else { SIZE_CHIP }, selected: p[2] == "selected", look: look_for(g.page) })
+        row(mut v, g.t, "other", "Event log in SQLite", Row { meta: "1h", indent: SIZE_CHIP, status: .Some(.Done) })
+    }
+}
+
+priv fn controls(mut v: ui.View<Event>, g: Gallery) {
+    if g.page.starts_with("control/button/") { buttons(mut v, g.t, g.page) }
+    else if g.page.starts_with("pane/row/") { pane(mut v, g) }
+    else if g.page == "status/mark/on-base" { marks(mut v, g.t) }
+    else if g.page == "status/mark/on-card" {
+        v.col("wrap", ui.Box { w: .Hug }) { mut v => card(mut v, g.t, "card") { mut v => marks(mut v, g.t) } }
+    } else if g.page.starts_with("control/field/") {
+        v.col("wrap", ui.Box { w: ui.Sizing.fixed(SIZE_TOAST) }) { mut v =>
+            card(mut v, g.t, "card") { mut v =>
+                let state: FieldState = if g.page.ends_with("invalid") { FieldState.Invalid } else if g.page.ends_with("focus") { .Focus } else { .Rest }
+                label(mut v, g.t, "name", "Machine name", TEXT_UI_STRONG, g.t.ink)
+                field(mut v, g.t, "field", "forge", g.value, { move value => Event.Edit(move value) }, state)
+                if state == .Invalid { label(mut v, g.t, "error", "Use letters, digits and dashes.", TEXT_CAPTION, g.t.failure) }
+            }
+        }
+    } else if g.page.starts_with("control/tabs/") {
+        let names: Vec<str> = ["Diff", "Terminal", "Files", "Plan"]
+        tabs(mut v, g.t, "tabs", names, g.selected) { i => Event.Select(i) }
+    } else {
+        let raised = g.page == "control/switch/states" || g.page == "control/segmented/rest"
+        let st = if raised { v.style(ui.Style { bg: .Some(g.t.raised), border_w: 1.0, border: .Some(g.t.line), pad: ui.Insets.all(SPACE_X4) }) } else { ui.StyleId.none() }
+        v.row("sample", ui.Box { w: .Hug, gap: if raised { SPACE_X4 } else { SPACE_X2 }, align: .Center, style: st }) { mut v =>
+            if g.page.starts_with("control/chip/") {
+                chip(mut v, g.t, "repo", "ftll")
+                if !g.page.ends_with("hover") { chip(mut v, g.t, "machine", "forge") }
+                chip(mut v, g.t, "branch", "feat/outbox-delivery", look_for(g.page), "", true)
+            } else if g.page == "control/switch/states" {
+                switch(mut v, g.t, "on", "On", g.checked, .Toggle)
+                switch(mut v, g.t, "off", "Off", !g.checked, .Toggle)
+            } else if g.page == "control/segmented/rest" {
+                let names: Vec<str> = ["System", "Dark", "Light"]
+                segmented(mut v, g.t, "theme", names, g.selected, SIZE_SIDEBAR) { i => Event.Select(i) }
+                let motion_names: Vec<str> = ["Full", "Reduced"]
+                segmented(mut v, g.t, "motion", motion_names, if g.checked { 0 } else { 1 }, SIZE_SIDEBAR) { _ => Event.Toggle }
+            }
+        }
+    }
+}
+
+priv fn draw(g: Gallery, mut v: ui.View<Event>) {
+    let style = v.style(ui.Style { bg: .Some(g.t.base) })
+    v.col("root", ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v => controls(mut v, g) }
+}
+
+pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    let bench = false
+    let path = ""
+    let page = "control/button/rest"
+    let dark = true
+    let width: u64 = 560
+    let height: u64 = 240
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--list-scenes" {
+            for name in pages() { std.sys.Stdio.write_out("$name\n") ?? () }
+            return 0
+        }
+        if args[i] == "--measure" { bench = true; i += 1; continue }
+        if i + 1 >= args.len() { return 2 }
+        match args[i] {
+            "--scene" => page = args[i+1].clone()
+            "--snap" => path = args[i+1].clone()
+            "--theme" => {
+                if args[i+1] != "dark" && args[i+1] != "light" { return 2 }
+                dark = args[i+1] == "dark"
+            }
+            "--size" => {
+                let dims = args[i+1].split("x")
+                if dims.len() != 2 { return 2 }
+                width = std.num.parse_u64(dims[0]) ?? 0
+                height = std.num.parse_u64(dims[1]) ?? 0
+                if width == 0 || height == 0 || width > 4096 || height > 4096 { return 2 }
+            }
+            _ => return 2
+        }
+        i += 2
+    }
+    if !pages().contains(page) { std.sys.Stdio.eprintln("Unknown scene $page"); return 2 }
+    let selected: u64 = if page.ends_with("/middle") { 2 } else if page.ends_with("/last") { 3 } else if page == "control/segmented/rest" { 1 } else { 0 }
+    let value = if page.ends_with("/invalid") { "relay one" } else if page.ends_with("/empty") { "" } else { "relay-1" }
+    let g = Gallery { t: theme(dark), page: move page, selected, value: move value }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let mode: ui.SurfaceMode = if path.is_empty() && !bench { .Standard {} } else { .Headless {} }
+    let sh = ui.Window.open(w, h, "FTLL gallery", g.t.mode(), mode)
+    if !sh.is_open() { std.sys.Stdio.eprintln("Window unavailable"); return 3 }
+    defer sh.close()
+    if !install(mut sh, "blood/design/assets") { std.sys.Stdio.eprintln("Font registration failed"); return 4 }
+    let scene = ui.Scene.open<Event>(256, w, h)
+    if bench { measure(mut sh, mut scene, mut g); return 0 }
+    if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }
+    else if !snap(mut sh, mut scene, g, path, draw) { std.sys.Stdio.eprintln("Could not save $path"); return 5 }
+    0
+}
+
+
+priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery) needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
+    let count: u64 = 120
+    let drawn: u64 = 0
+    let start = std.sys.Clock.now()
+    for i in 0..count {
+        g.selected = i % 4
+        scene.invalidate()
+        scene.input_with(mut g, .Tick { now_ns: (i + 1) * 16666667 }, draw, update)
+        let kind = scene.step_host_with(g, mut sh, draw)
+        if !(kind is .Idle) {
+            let _ = sh.present_offscreen(mut scene, kind, scene.wants_frame())
+            drawn += 1
+        }
+    }
+    let elapsed = std.sys.Clock.now() - start
+    let idle: u64 = 0
+    for i in count..(count + 240) {
+        scene.input_with(mut g, .Tick { now_ns: (i + 1) * 16666667 }, draw, update)
+        let kind = scene.step_host_with(g, mut sh, draw)
+        if !(kind is .Idle) {
+            let _ = sh.present_offscreen(mut scene, kind, scene.wants_frame())
+            if i >= count + 120 { idle += 1 }
+        }
+    }
+    std.sys.Stdio.eprintln("$drawn frames, ${elapsed / count} ns per step, $idle draws in 120 idle ticks")
+}

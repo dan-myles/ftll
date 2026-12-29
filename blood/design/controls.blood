@@ -86,11 +86,11 @@ pub fn button<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, move msg: M,
     }
 }
 
-pub fn chip<M>(mut v: ui.View<M>, t: Theme, key: str, value: str, look: Look = .Rest, glyph: str = "") {
-    let st = ui.Style { radius: RADIUS_CHIP, border_w: 1.0, border: .Some(t.line), ..t.interactive(t.well, look) }
+pub fn chip<M>(mut v: ui.View<M>, t: Theme, key: str, value: str, look: Look = .Rest, glyph: str = "", mono: bool = false) {
+    let st = ui.Style { radius: RADIUS_CHIP, border_w: 1.0, border: .Some(t.line), ..t.interactive(ui.Color.clear(), look) }
     v.row(key, ui.Box { w: .Hug, min_h: SIZE_CHIP, align: .Center, gap: SPACE_X1, pad: ui.Insets.xy(SPACE_X2, 0.0), style: v.style(st) }) { mut v =>
         if !glyph.is_empty() { icon(mut v, "icon", glyph, t.ink3, ICON_SMALL) }
-        label(mut v, t, "value", value, TEXT_FIGURE, t.ink2)
+        label(mut v, t, "value", value, if mono { TEXT_CODE } else { TEXT_UI }, t.ink2)
     }
 }
 
@@ -107,10 +107,38 @@ pub fn field<M>(mut v: ui.View<M>, t: Theme, key: str, hint: str, value: str, se
 }
 
 pub fn switch<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, checked: bool, move msg: M, density: Density = .Normal) {
-    if density == .Compact { ui.kit.switch_compact(mut v, key, title, checked, move msg, t.mode()) }
-    else { ui.kit.switch(mut v, key, title, checked, move msg, t.mode()) }
+    let compact = density == .Compact
+    let w: f32 = if compact { 31.0 } else { 34.0 }
+    let h: f32 = if compact { 18.0 } else { 20.0 }
+    let knob = h - 6.0
+    let st = v.style(ui.Style { bg: .Some(if checked { t.action } else { t.well }),
+        border_w: if checked || compact { 0.0 } else { 1.0 }, border: .Some(t.line_strong), radius: if compact { h } else { RADIUS_CHIP } })
+    v.row(key, ui.Box { w: ui.Sizing.fixed(w), h: ui.Sizing.fixed(h), style: st, align: .Center }) { mut v =>
+        let goal: f32 = if checked { w - knob - 3.0 } else { 3.0 }
+        let x = if t.reduced_motion { goal } else { v.spring("slide", goal, motion.Token { enter: SNAP, exit: SNAP }) }
+        v.spacer("inset", ui.Sizing.fixed(x), .Hug)
+        let style = v.style(ui.Style { radius: if compact { knob } else { RADIUS_PIXEL }, bg: .Some(if checked { t.on_action } else { t.ink3 }) })
+        v.rect("knob", ui.Box { w: ui.Sizing.fixed(knob), h: ui.Sizing.fixed(knob), style })
+    }
+    v.on_click(move msg)
+    v.describe_click_label(title)
+    v.describe_switch(checked)
 }
 
 pub fn segmented<M>(mut v: ui.View<M>, t: Theme, key: str, labels: [str], choice: u64, width: f32, pick: |u64| -> M) {
-    ui.kit.segments(mut v, key, labels, choice, width, t.mode(), pick)
+    let track = v.style(ui.Style { bg: .Some(t.well), radius: RADIUS_CONTROL })
+    v.row(key, ui.Box { w: .Hug, max_w: width, h: ui.Sizing.fixed(SIZE_CONTROL), pad: ui.Insets.all(SIZE_PIXEL), gap: SIZE_PIXEL, style: track }) { mut v =>
+        for i in 0..labels.len() {
+            let chosen = i == choice
+            let w = v.measure_text(labels[i], t.font(TEXT_UI_STRONG)) + 2.0 * SPACE_X3
+            let st = v.style(ui.Style { bg: .Some(if chosen { t.raised } else { ui.Color.clear() }),
+                hover_bg: .Some(if chosen { t.raised } else { t.hover }), radius: RADIUS_CHIP,
+                border: .Some(t.line_strong), border_w: if chosen { 1.0 } else { 0.0 }, transition: t.transition(SNAP) })
+            v.row_ix(i, ui.Box { w: ui.Sizing.fixed(w), h: .Fill, justify: .Center, align: .Center, style: st }) { mut v =>
+                label(mut v, t, "label", labels[i], if chosen { TEXT_UI_STRONG } else { TEXT_UI }, if chosen { t.ink } else { t.ink2 })
+            }
+            v.on_click(pick(i))
+            v.describe_radio(chosen)
+        }
+    }
 }

@@ -45,3 +45,23 @@ ftll.design.card(mut v, t, "panel") { mut v => ftll.design.rule(mut v, t, "divid
 A missing width means the panel floats. The icon face uses the original 24-unit Lucide
 and 20-unit rail outlines plus all seven 5×5 status bitmaps. Use the glyph constants in
 `icons.blood` only with `icon`, a row or a button.
+
+## Gallery
+
+Run from the workspace root. Omit `--snap` to open a live window or pass `--list-scenes` to
+see the available pages. Unknown scenes and invalid dimensions exit with status 2.
+
+```sh
+blood run ftll.gallery.main -- --snap out.png --scene control/button/rest --theme dark --size 560x240
+```
+
+For another screen open a `ui.Window` with `.Headless {}`, call
+`ftll.design.install(mut sh, "blood/design/assets")` before layout, then
+`ftll.design.snap(mut sh, mut scene, state, path, draw)`. Both functions return a boolean.
+The snapshot uses the host font metrics, instant motion and the default Retina scale.
+For an already presented offscreen frame, call `ftll.design.write_png(sh, path)`.
+Only the snapshot host needs filesystem access.
+
+Pass `--measure` instead of `--snap` to time 120 forced frames and count non-idle frames
+over 120 more ticks after two seconds of settling. This measures host step and submission,
+excluding PNG encoding. It does not measure display latency.

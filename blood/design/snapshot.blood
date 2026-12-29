@@ -1,0 +1,37 @@
+namespace ftll.design
+
+pub fn install(mut sh: ui.Window, root: str) -> bool needs { ui.WindowHost } {
+    let set = fonts(root)
+    for face in set.items {
+        if !sh.font(face.face, face.spec, face.weight) { return false }
+    }
+    true
+}
+
+pub fn write_png(sh: ui.Window, path: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let size = sh.pixel_size()
+    let n = size.byte_len()
+    if n == 0 { return false }
+    let pixels = Vec.filled<u8>(n, 0)
+    let got = sh.read_pixels(mut pixels.items.slice_mut(0, n))
+    if got != n { return false }
+    for i in 0..(n / 4) {
+        let j = i * 4
+        let b = pixels[j]
+        pixels[j] = pixels[j + 2]
+        pixels[j + 2] = b
+    }
+    let frame = image.Image { w: size.w, h: size.h, pixels: move pixels }
+    let .Ok(data) = try image.png_encode(frame) else { return false }
+    (try std.sys.Fs.write(path, data)).is_ok()
+}
+
+pub fn snap<S, M: std.Storable>(mut sh: ui.Window, mut scene: ui.Scene<M>, state: S, path: str,
+    draw: |S, mut ui.View<M>| -> () from { draw }) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    scene.prefer(.Instant)
+    scene.invalidate()
+    let kind = scene.step_host_with(state, mut sh, draw)
+    if kind is .Idle { return false }
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    write_png(sh, path)
+}

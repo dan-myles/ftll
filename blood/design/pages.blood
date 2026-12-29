@@ -1,0 +1,35 @@
+namespace ftll.design
+
+priv fn pages() -> Vec<str> {
+    [
+        "pane/row/rest",
+        "pane/row/hover",
+        "pane/row/selected",
+        "pane/row/waiting",
+        "pane/row/running",
+        "pane/row/failed",
+        "pane/row/done",
+        "pane/row/offline",
+        "pane/row/focus",
+        "status/mark/on-base",
+        "status/mark/on-card",
+        "control/button/rest",
+        "control/button/hover",
+        "control/button/pressed",
+        "control/button/focus",
+        "control/button/disabled",
+        "control/button/busy",
+        "control/button/large",
+        "control/chip/rest",
+        "control/chip/hover",
+        "control/tabs/first",
+        "control/tabs/middle",
+        "control/tabs/last",
+        "control/segmented/rest",
+        "control/switch/states",
+        "control/field/empty",
+        "control/field/filled",
+        "control/field/focus",
+        "control/field/invalid",
+    ]
+}
