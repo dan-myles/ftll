@@ -20,6 +20,10 @@ priv struct PreparedArt {
 
 priv fn load_art(mut prepared: PreparedArt, mut g: Gallery) -> bool needs { std.sys.Fs } {
     let root = "blood/design/assets"
+    if g.page == "backdrop/construct" {
+        let .Some(field) = construct_print(g.t, 1180, 760, ui.Rect { x: 104.0, y: 0.0, w: 472.0, h: 760.0 }) else { return false }
+        prepared.images.push(move field)
+    }
     for spec in landscapes(g.page) {
         let initial = if g.page == "perf/hero-reveal" && !g.headless { Landscape { reveal: 0.0, ..spec } } else { spec }
         let .Some(pixels) = landscape_print(g.t, initial) else { return false }

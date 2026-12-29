@@ -135,6 +135,7 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
             let size = ui.Size.new(v.width(), v.height())
             let _ = tour_picture(mut v, setup_theme(g.t), "tour", tour, size, "MacBook Pro", g.art, g.strand)
         }
+        else if g.page == "backdrop/construct" { artwork(mut v, "field", g.art[0], v.width()) }
         else if g.page == "gallery/header" { connection_field(mut v, g.t, "header", 288.0, g.art[1], .Some(g.art[0])) }
         else if g.page == "gallery/network" || g.page == "gallery/connect" { diagram_gallery(mut v, g) }
         else if g.page == "gallery/chrome" || g.page == "gallery/glass" || g.page == "gallery/cover" { materials_gallery(mut v, g) }

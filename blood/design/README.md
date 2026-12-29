@@ -308,3 +308,19 @@ on the scrim send the supplied dismissal message.
 ```blood
 ftll.design.side_overlay(mut v, t, "inspector", Msg.ClosePanel) { mut v => panel(mut v) }
 ```
+
+## Construct canvas
+
+Use `construct_print(t, width, height, chat)` for the Drift and Field grounds.
+Supply the window dimensions in whole points and the actual conversation
+rectangle in canvas points. Prepare and upload once per geometry, texture and
+theme. The opaque image includes the ground. No tick or redraw is needed.
+
+```blood
+let .Some(pixels) = ftll.design.construct_print(t, width, height, chat) else { return false }
+let .Some(ground) = ftll.design.upload(mut sh, pixels) else { return false }
+// In the view, below the canvas nodes
+ftll.design.artwork(mut v, "ground", ground, width.to_f32())
+```
+
+See `backdrop/construct` at 1180 by 760.

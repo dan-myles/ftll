@@ -195,3 +195,46 @@ pub fn running<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, tick: u64) 
         label(mut v, t, "verb", title, TEXT_FIGURE, t.ink2)
     }
 }
+
+// The Construct's still drift. Rasterize one 2 pt Bayer cell at a time.
+// The opaque stage lets us composite in encoded sRGB before upload.
+pub fn construct_print(t: Theme, width: u32, height: u32, chat: ui.Rect) -> Option<image.Image> {
+    if width == 0 || height == 0 || width > 4096 || height > 4096 { return .None }
+    let w = width.to_u64() * 2
+    let h = height.to_u64() * 2
+    let pixels = Vec.filled<u8>(w * h * 4, 255)
+    let paper = t.palette.background
+    let ink = over(t.dither_lo, paper)
+    let colours: [ui.Color; 2] = [paper,ink]
+    let strength: f32 = match t.texture { .Full => 0.2, .Quiet => 0.2 * QUIET, .Off => 0.0 }
+    for y in 0..((h + 3) / 4) {
+        let py = y.to_f32() * SIZE_PIXEL + 1.0
+        let v = py / height.to_f32()
+        for x in 0..((w + 3) / 4) {
+            let px = x.to_f32() * SIZE_PIXEL + 1.0
+            let u = px / width.to_f32()
+            let keep = strength * smooth(u / 0.04) * smooth((1.0 - u) / 0.04)
+            if chat.w > 0.0 {
+                let dx = std.num.max(0.0, std.f32.abs(px - chat.x - chat.w * 0.5) - chat.w * 0.5)
+                let dy = std.num.max(0.0, std.f32.abs(py - chat.y - chat.h * 0.5) - chat.h * 0.5)
+                keep *= 0.12 + 0.88 * smooth(std.f32.sqrt(dx*dx + dy*dy) / 56.0)
+            }
+            let threshold = bayer(x, y)
+            let lit = threshold < keep && threshold < keep * landscape(px / height.to_f32(), v, 7.0)
+            let c = colours[if lit { 1 } else { 0 }]
+            let r = ui.linear_to_srgb_u8(c.r)
+            let g = ui.linear_to_srgb_u8(c.g)
+            let b = ui.linear_to_srgb_u8(c.b)
+            for dy in 0..std.num.min(4, h - y*4) {
+                let start = ((y*4 + dy)*w + x*4)*4
+                for dx in 0..std.num.min(4, w - x*4) {
+                    let j = start + dx*4
+                    pixels[j] = r
+                    pixels[j+1] = g
+                    pixels[j+2] = b
+                }
+            }
+        }
+    }
+    .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
+}
