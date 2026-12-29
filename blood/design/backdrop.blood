@@ -129,6 +129,7 @@ pub fn over(top: ui.Color, under: ui.Color) -> ui.Color {
 }
 
 pub fn on_photo(mut t: Theme, print: image.Image) {
+    let raw = raw_theme(t.dark)
     let ground = t.panel
     let extreme = ground
     let value = luminance(ground)
@@ -146,8 +147,8 @@ pub fn on_photo(mut t: Theme, print: image.Image) {
         let under = over(wash, extreme)
         if i != 18 && contrast(t.ink, under) >= 4.6 && contrast(t.ink2, under) >= 4.6 && contrast(t.ink3, under) >= 4.6 {
             t.row_ground = wash
-            t.hover = over(t.hover, wash)
-            t.select = over(if t.dark { t.select } else { over(t.select, t.select) }, wash)
+            t.hover = surface_tint(over(raw.hover, wash), ground)
+            t.select = surface_tint(over(if t.dark { raw.select } else { over(raw.select, raw.select) }, wash), ground)
             return
         }
     }

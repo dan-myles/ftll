@@ -21,7 +21,7 @@ pub fn rich_style(t: Theme, role: RichRole) -> RichStyle {
     }
     RichStyle {
         font: t.font(font), ink: if role == .Quote { t.ink2 } else { t.ink },
-        chip: if role == .InlineCode { over(t.select, t.base) } else { ui.Color.clear() },
+        chip: if role == .InlineCode { t.select } else { ui.Color.clear() },
         underline: if role == .Link { t.ink3 } else { ui.Color.clear() }
     }
 }

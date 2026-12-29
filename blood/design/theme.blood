@@ -158,7 +158,44 @@ pub struct Theme {
     pub flow_5: ui.Color
 }
 
+// Rune composites the design washes in encoded sRGB. Metal composites in
+// linear light. Solve for a source colour that gives the same result on the
+// intended ground. Increase alpha only if the solution would leave the gamut.
+priv fn required_alpha(bg: f32, target: f32) -> f32 {
+    if target > bg { (target - bg) / (1.0 - bg) }
+    else if target < bg { (bg - target) / bg }
+    else { 0.0 }
+}
+
+pub fn surface_tint(wash: ui.Color, ground: ui.Color) -> ui.Color {
+    if wash.a <= 0.0 || wash.a >= 1.0 { return wash }
+    let target = over(wash, ground)
+    let alpha = std.num.max(wash.a, std.num.max(required_alpha(ground.r, target.r),
+        std.num.max(required_alpha(ground.g, target.g), required_alpha(ground.b, target.b))))
+    ui.Color {
+        r: std.num.clamp(ground.r + (target.r - ground.r) / alpha, 0.0, 1.0),
+        g: std.num.clamp(ground.g + (target.g - ground.g) / alpha, 0.0, 1.0),
+        b: std.num.clamp(ground.b + (target.b - ground.b) / alpha, 0.0, 1.0),
+        a: alpha
+    }
+}
+
 pub fn theme(dark: bool) -> Theme {
+    let t = raw_theme(dark)
+    t.hover = surface_tint(t.hover, t.base)
+    t.press = surface_tint(t.press, t.base)
+    t.select = surface_tint(t.select, t.base)
+    t.text_select = surface_tint(t.text_select, t.base)
+    t.signal_wash = surface_tint(t.signal_wash, t.raised)
+    t.add_bg = surface_tint(t.add_bg, t.well)
+    t.del_bg = surface_tint(t.del_bg, t.well)
+    t.line = surface_tint(t.line, t.base)
+    t.line_strong = surface_tint(t.line_strong, t.base)
+    t.rail = surface_tint(t.rail, t.base)
+    move t
+}
+
+priv fn raw_theme(dark: bool) -> Theme {
     let p = palette(dark)
     if dark {
         let ink = p.foreground

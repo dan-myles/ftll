@@ -2,9 +2,9 @@ namespace ftll.design
 
 pub fn message<M>(mut v: ui.View<M>, t: Theme, key: str, text: str, queued: bool = false) {
     let style = v.style(ui.Style { bg: .Some(t.bubble), border: .Some(t.line), border_w: 1.0,
-        radius: RADIUS_BUBBLE, pad: ui.Insets.xy(15.0, 10.0), fade_enter: !t.reduced_motion, transition: t.transition(ENTER) })
+        radius: RADIUS_BUBBLE, pad: ui.Insets.xy(SPACE_X4, SPACE_X3), fade_enter: !t.reduced_motion, transition: t.transition(ENTER) })
     v.col(key, ui.Box { align: .End, gap: SPACE_X1 }) { mut v =>
-        v.col("bubble", ui.Box { w: .Hug, max_w: SIZE_MEASURE_MIN, style }) { mut v =>
+        v.col("bubble", ui.Box { w: .Hug, max_w: 540.0, style }) { mut v =>
             v.text_box("body", text, .Hug, .Hug, v.style(ui.Style { font: t.font(TEXT_READ), color: .Some(t.ink) }))
         }
         if queued { label(mut v, t, "queue", t.word("Queued, goes in after this turn"), TEXT_CAPTION, t.ink3) }
@@ -14,9 +14,11 @@ pub fn message<M>(mut v: ui.View<M>, t: Theme, key: str, text: str, queued: bool
 pub fn tool_line<M>(mut v: ui.View<M>, t: Theme, key: str, state: Status, verb: str, target: str, meta: str) {
     v.row(key, ui.Box { gap: SPACE_X2, min_h: SIZE_TOOL_LINE, align: .Center }) { mut v =>
         mark(mut v, t, "state", state)
-        label(mut v, t, "verb", verb, TEXT_UI, t.ink3)
-        v.text_box("target", target, .Fill, .Hug, v.style(ui.Style { font: t.font(TEXT_CODE), color: .Some(t.ink2) }))
-        label(mut v, t, "meta", meta, TEXT_FIGURE, if state == .Waiting || state == .Failed { t.status(state) } else { t.ink3 })
+        let role = if state == .Waiting { TEXT_UI_STRONG } else { TEXT_UI }
+        let ink = if state == .Running || state == .Waiting { t.ink } else { t.ink2 }
+        v.text_box("verb", verb, ui.Sizing.fixed(96.0*t.text_scale), .Hug, v.style(ui.Style { font: t.font(role), color: .Some(ink) }))
+        v.text_box("target", target, .Fill, ui.Sizing.fixed(t.font(TEXT_CODE).line_height), v.style(ui.Style { font: t.font(TEXT_CODE), color: .Some(t.ink2) }))
+        label(mut v, t, "meta", meta, TEXT_FIGURE, if state == .Failed { t.failure } else { t.ink3 })
     }
 }
 

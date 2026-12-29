@@ -347,3 +347,10 @@ The numbered files use the design weight in their names. To compensate for
 lighter CoreText rasterization on macOS, the static instances at 400 and above
 use a 45-unit optical adjustment for Geist and 65 for Geist Mono. Each has a
 distinct family and PostScript name. The upstream variable files are unchanged.
+
+## Surface colours
+
+Theme washes such as `hover`, `select`, `text_select`, `add_bg` and `del_bg`
+are ready for Blood's linear compositor. Use them directly. For a new wash
+defined in encoded sRGB, use `surface_tint(raw, ground)` once when preparing
+the palette. Use `over(raw, ground)` when baking pixels on the CPU.

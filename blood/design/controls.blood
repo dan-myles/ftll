@@ -40,16 +40,24 @@ pub struct Button {
     pub glyph: str = ""
 }
 
+priv fn blend_tint(wash: ui.Color, fill: ui.Color) -> ui.Color {
+    let alpha = wash.a + fill.a * (1.0 - wash.a)
+    if alpha <= 0.0 { return ui.Color.clear() }
+    let k = wash.a / alpha
+    ui.Color { r: fill.r + (wash.r - fill.r)*k, g: fill.g + (wash.g - fill.g)*k,
+        b: fill.b + (wash.b - fill.b)*k, a: alpha }
+}
+
 pub fn Theme.interactive(t: Theme, fill: ui.Color, look: Look) -> ui.Style {
-    let hover = if fill.a == 0.0 { t.hover } else { fill.over_srgb(t.hover, t.hover.a) }
-    let pressed = if fill.a == 0.0 { t.press } else { fill.over_srgb(t.press, t.press.a) }
+    let hover = if fill.a == 0.0 { t.hover } else { blend_tint(t.hover, fill) }
+    let pressed = if fill.a == 0.0 { t.press } else { blend_tint(t.press, fill) }
     let bg = match look { .Hover => hover, .Pressed => pressed, _ => fill }
     ui.Style {
         bg: .Some(bg), hover_bg: if look == .Rest { .Some(hover) } else { .None },
         pressed_bg: if look == .Rest { .Some(pressed) } else { .None },
         opacity: if look == .Disabled { 0.4 } else { 1.0 },
         border_w: if look == .Focus { FOCUS_WIDTH } else { 0.0 },
-        border: .Some(t.ink.with_alpha(TINT_FOCUS)), animate: !t.reduced_motion, transition: t.transition(PRESS)
+        border: .Some(surface_tint(t.ink.with_alpha(TINT_FOCUS), t.base)), animate: !t.reduced_motion, transition: t.transition(PRESS)
     }
 }
 
@@ -65,7 +73,7 @@ pub fn button<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, move msg: M,
     if options.tone == .Primary || options.tone == .Quiet { st.radius = RADIUS_CONTROL }
     else if options.look != .Focus {
         st.border_w = 1.0
-        st.border = .Some(if options.tone == .Destructive { t.failure } else if t.dark { t.ink3.with_alpha(TINT_BUTTON_EDGE) } else { t.line_strong })
+        st.border = .Some(if options.tone == .Destructive { t.failure } else if t.dark { surface_tint(t.ink3.with_alpha(TINT_BUTTON_EDGE), t.raised) } else { t.line_strong })
     }
     let h = if options.large { SIZE_CONTROL_LG } else { SIZE_CONTROL }
     let x = if options.large { SPACE_X5 } else if title.is_empty() { 0.0 } else { SPACE_X3 + 2.0 }
@@ -100,7 +108,7 @@ pub fn chip<M>(mut v: ui.View<M>, t: Theme, key: str, value: str, look: Look = .
 pub fn field<M>(mut v: ui.View<M>, t: Theme, key: str, hint: str, value: str, send: |move str| -> M, state: FieldState = .Rest) {
     let invalid = state == .Invalid
     let focus = state == .Focus
-    let edge = if invalid { t.failure.with_alpha(TINT_INVALID) } else if focus { t.ink.with_alpha(TINT_FOCUS) } else { t.line }
+    let edge = if invalid { t.failure.with_alpha(TINT_INVALID) } else if focus { surface_tint(t.ink.with_alpha(TINT_FOCUS), t.base) } else { t.line }
     let style = v.style(ui.Style { bg: .Some(t.well), color: .Some(t.ink), font: t.font(TEXT_UI),
         pad: ui.Insets.xy(SPACE_X3, 0.0), radius: RADIUS_CONTROL, border: .Some(edge), border_w: if invalid || focus { FOCUS_WIDTH } else { 1.0 } })
     v.field(key, hint, value, ui.FieldSpec { style, h: ui.Sizing.fixed(SIZE_FIELD) }, send)

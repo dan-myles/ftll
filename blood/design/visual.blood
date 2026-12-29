@@ -29,9 +29,10 @@ priv fn css_px(value: f32) -> str {
 }
 
 pub fn css_tokens(t: Theme) -> str {
+    let raw = raw_theme(t.dark)
     let s = ":root {\n"
     let names: [str; 11] = ["ground","well","bubble","line","line-strong","ink","ink2","ink3","live","ok","fail"]
-    let inks: [ui.Color; 11] = [t.raised,t.well,t.bubble,t.line,t.line_strong,t.ink,t.ink2,t.ink3,t.live,t.ok,t.failure]
+    let inks: [ui.Color; 11] = [t.raised,t.well,t.bubble,raw.line,raw.line_strong,t.ink,t.ink2,t.ink3,t.live,t.ok,t.failure]
     for i in 0..names.len() { s.push("  --${names[i]}: ${css_colour(inks[i])};\n") }
     for i in [9u64,10,8] {
         s.push("  --${names[i]}-wash: ${css_colour(inks[i].with_alpha(TINT_WASH))};\n")

@@ -121,7 +121,7 @@ pub fn palette_results<M>(mut v: ui.View<M>, t: Theme, key: str, query: str, res
                     }
                 }
                 let bg = if i == selected { t.select } else { t.row_ground }
-                let st = v.style(t.interactive(bg, .Rest))
+                let st = v.style(if i == selected { selected_row(t) } else { t.interactive(bg, .Rest) })
                 v.row_ix(i, ui.Box { h: ui.Sizing.fixed(SIZE_ITEM), align: .Center, gap: SPACE_X3, pad: ui.Insets.xy(SPACE_X3, 0.0), style: st }) { mut v =>
                     if item.status is .Some(s) { mark(mut v, t, "status", s) }
                     else { v.spacer("blank", ui.Sizing.fixed(SIZE_MARK), .Hug) }
