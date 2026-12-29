@@ -74,6 +74,7 @@ pub struct Scene {
     priv open: bool,
     priv stage: ftll.protocol.SceneStage,
     priv undo: Vec<str> = [],
+    priv previews: Map<u32, str> = Map.new(),
 }
 
 pub fn Scene.new(data: str, thread: ftll.protocol.ThreadId, adopted: bool, version: Option<str>) -> Scene {
@@ -95,7 +96,10 @@ priv fn number(scene: Scene) -> u32 {
 
 priv fn record_take(mut scene: Scene, tool: str, summary: str, at: i64) {
     let n = number(scene) + 1
-    if scene.stage.takes.len() == 500 { scene.stage.takes = scene.stage.takes.slice(1, 500) }
+    if scene.stage.takes.len() == 500 {
+        let _ = scene.previews.remove(scene.stage.takes[0].n)
+        scene.stage.takes = scene.stage.takes.slice(1, 500)
+    }
     scene.stage.takes.push(ftll.protocol.SceneTake { n, tool: tool.clone(), summary: summary.clone(), at })
     scene.open = true
 }
@@ -184,12 +188,7 @@ pub fn Scene.start(mut scene: Scene, root: std.os.DirFd, path: Option<str>, fres
     let opened = if path is .Some(src) {
         let names = parts(src)?
         name = .Some(names[names.len() - 1].clone())
-        let tmp = std.r#test.TempDir.with_prefix("ftll-open")?
-        defer tmp.close_quiet()
-        let file = tmp.join("input.blend")?
-        let (_, bytes) = collect(root, src, false, 0)?
-        std.sys.Fs.write(file, bytes)?
-        ba(scene.data, scene.session, "session.open", 600000, named("path", file))?
+        open_model(scene, root, src)?
     } else {
         let params = std.json.object()
         if width is .Some(w) { params.push("width", std.json.Value.from_u64(w.to_u64())) }
@@ -250,6 +249,12 @@ pub fn Scene.run(mut scene: Scene, root: std.os.DirFd, code: str, options: std.j
             scene.undo.push(before)
         }
         record_take(mut scene, "run", change_summary(changed), at)
+        if field(result, "previews") is .List { items } && items.len() > 0 {
+            if items[items.len() - 1].as_str() is .Some(file) {
+                let relative = std.text.strip_prefix(file, "$path/") ?? file.clone()
+                if (try parts(relative)).is_ok() { scene.previews.insert(number(scene), relative.clone()) }
+            }
+        }
     }
     result
 }
@@ -276,6 +281,12 @@ priv fn output(scene: Scene, root: std.os.DirFd, path: str, save: bool, options:
     let src = pin_cwd(tmp.path())?
     defer src.close_quiet()
     let (_, bytes) = collect(src, leaf, false, 0)?
+    publish_output(dir, leaf, bytes)?
+    result
+}
+
+priv fn publish_output(dir: std.os.DirFd, leaf: str, bytes: [u8])
+    needs { std.os.Libc, std.sys.Random } fails { std.os.Errno } {
     let name = ".ftll-${std.enc.hex_str(std.sys.Random.bytes(16)?)}"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
     let fd = dir.open_at_bytes(name, flags, 384)?
@@ -284,7 +295,6 @@ priv fn output(scene: Scene, root: std.os.DirFd, path: str, save: bool, options:
     std.os.write_all(fd, bytes)?
     std.os.sync(fd)?
     dir.rename_at_bytes(name, dir, leaf)?
-    result
 }
 
 pub fn Scene.render(scene: Scene, root: std.os.DirFd, target: Option<str>, options: std.json.Value) -> std.json.Value
@@ -300,7 +310,7 @@ pub fn Scene.render(scene: Scene, root: std.os.DirFd, target: Option<str>, optio
     reply.finish()
 }
 
-priv fn save_scene(scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
+priv fn save_scene(scene: Scene, root: std.os.DirFd, path: str, fallback: bool) -> std.json.Value
     needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
     let saved = output(scene, root, path, true, .Null)?
     let end = path.len()
@@ -311,7 +321,17 @@ priv fn save_scene(scene: Scene, root: std.os.DirFd, path: str) -> std.json.Valu
     let rendered: Option<std.json.Value> = if png == path { .None } else { try output(scene, root, png, false, params) }
     let reply = std.json.object()
     reply.push("saved", .Str { value: path.clone() })
-    if rendered.is_some() { reply.push("render", .Str { value: png }) } else { reply.push("render", .Null) }
+    let captured: Option<bool> = if fallback && rendered.is_none() && png != path {
+        try {
+            let (_, bytes) = orbit(scene, Viewport { width: 1024, height: 1024 }, false, .None)?
+            let names = parts(png)?
+            let dir = parent(root, names, true)?
+            defer dir.close_quiet()
+            publish_output(dir, names[names.len() - 1], bytes)?
+            true
+        }
+    } else { .None }
+    if rendered.is_some() || captured.is_some() { reply.push("render", .Str { value: png }) } else { reply.push("render", .Null) }
     reply.push("baku", saved)
     reply.finish()
 }
@@ -347,20 +367,22 @@ pub fn describe_scene(data: str, command: Option<str>, topic: Option<str>) -> st
 // session. A failed publish leaves the session available for another attempt.
 pub fn Scene.finish(scene: Scene, root: std.os.DirFd) -> std.json.Value
     needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
-    save_scene(scene, root, ".ftll/3d/scene.blend")?
+    save_scene(scene, root, ".ftll/3d/scene.blend", false)?
 }
 
 pub fn Scene.end(mut scene: Scene) needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
     let _ = ba(scene.data, scene.session, "session.shutdown", 60000, "{}")?
     scene.open = false
     scene.undo.clear()
+    scene.previews.clear()
     scene.stage.takes.clear()
     scene.stage.name = .None
+    clear_imports(scene)?
 }
 
 pub fn Scene.close(mut scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
     needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
-    let reply = save_scene(scene, root, path)?
+    let reply = save_scene(scene, root, path, true)?
     scene.end()?
     reply
 }
@@ -382,4 +404,11 @@ pub fn Scene.frame_packet(scene: Scene, view: Viewport, quality: ftll.protocol.S
     let packet = ftll.protocol.SceneDown.Frame(head, move png).framed()
     if packet.len() > ftll.protocol.MAX_DOWN + 4 { fail .TooLarge }
     packet
+}
+
+pub fn Scene.preview(scene: Scene, root: std.os.DirFd, take: u32) -> Option<Vec<u8>>
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let .Some(path) = scene.previews.lookup(take) else { return .None }
+    let (_, bytes) = collect(root, path, false, ftll.protocol.MAX_ARTIFACTS_TOTAL - ftll.protocol.MAX_DOWN)?
+    .Some(move bytes)
 }

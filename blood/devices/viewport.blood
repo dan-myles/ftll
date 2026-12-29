@@ -1,0 +1,171 @@
+namespace ftll.devices
+
+// Baku command payload. Throwing after render rolls back the temporary camera and light.
+priv const VIEWPORT: str = r#"
+const yaw = params.yaw, pitch = params.pitch;
+// Each visible mesh's world bounds; flat ones (a sea, a ground plane: far wider than tall) are
+// framed only when nothing stands up, so the subject fills the frame.
+let lights = 0;
+const boxes = [];
+for (const o of D.objects) {
+  if (o.type === 'LIGHT') lights += 1;
+  if (o.type !== 'MESH' || o.hide_render) continue;
+  const a = [Infinity, Infinity, Infinity], b = [-Infinity, -Infinity, -Infinity];
+  for (const corner of o.bound_box) {
+    const w = o.matrix_world.matmul(new Vector([corner[0], corner[1], corner[2]]));
+    for (let i = 0; i < 3; i++) { a[i] = Math.min(a[i], w[i]); b[i] = Math.max(b[i], w[i]); }
+  }
+  const flat = (b[2] - a[2]) < 0.05 * Math.max(b[0] - a[0], b[1] - a[1]);
+  boxes.push({ a, b, flat });
+}
+const standing = boxes.filter(x => !x.flat);
+const framed = standing.length ? standing : boxes;
+const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+for (const x of framed) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], x.a[i]); hi[i] = Math.max(hi[i], x.b[i]); }
+const meshes = framed.length;
+// The framing a viewer already has (`params.keep`) stays while everything framed fits inside it,
+// so takes line up and cross-fade in place. Otherwise frame anew, with headroom so a growing
+// model doesn't reframe every take, and say so.
+const keep = params.keep;
+let fits = !!keep;
+if (keep) {
+  for (const x of framed) for (const cx of [x.a[0], x.b[0]]) for (const cy of [x.a[1], x.b[1]]) for (const cz of [x.a[2], x.b[2]]) {
+    if (Math.hypot(cx - keep.mid[0], cy - keep.mid[1], cz - keep.mid[2]) > keep.radius) fits = false;
+  }
+}
+const mid = fits ? keep.mid : meshes ? [0, 1, 2].map(i => (lo[i] + hi[i]) / 2) : [0, 0, 0];
+const radius = fits ? keep.radius : (meshes ? Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) : 2) * 1.15;
+const reframed = !!keep && !fits;
+const data = D.cameras.new('ftll-view');
+data.lens = 50;
+const cam = D.objects.new('ftll-view', data);
+C.scene.collection.objects.link(cam);
+// The narrower of the two angles, so the whole scene fits either way.
+const fov = 2 * Math.atan(18 / data.lens * Math.min(1, params.aspect));
+// The bounding sphere is generous for boxy scenes: a little inside it still leaves a margin.
+const far = radius / Math.sin(fov / 2) * 0.9;
+cam.location = [
+  mid[0] + far * Math.cos(pitch) * Math.cos(yaw),
+  mid[1] + far * Math.cos(pitch) * Math.sin(yaw),
+  mid[2] + far * Math.sin(pitch),
+];
+cam.rotation_euler = new Vector(mid).sub(cam.location).to_track_quat('-Z', 'Y').to_euler();
+data.clip_end = far * 4 + radius * 4;
+C.scene.camera = cam;
+if (!lights) {
+  const sun = D.objects.new('ftll-sun', D.lights.new('ftll-sun', 'SUN'));
+  sun.data.energy = 3;
+  sun.rotation_euler = [0.7, 0.2, yaw + 0.6];
+  C.scene.collection.objects.link(sun);
+}
+const out = await ba.render.frame(params.render);
+throw new Error('ftll-view:' + JSON.stringify({ ms: Math.round(out.render_ms ?? 0), mid, radius, reframed }) + ':ftll-end');
+"#
+
+@derive(std.Json)
+pub struct Framing {
+    pub mid: Vec<f32>,
+    pub radius: f32,
+}
+
+@derive(std.Json)
+priv struct Viewed {
+    ms: u32,
+    mid: Vec<f32>,
+    radius: f32,
+    reframed: bool,
+}
+
+@derive(std.Json)
+priv struct Render {
+    @std.Json(omit_empty) preset: Option<str> = .None,
+    @std.Json(omit_empty) engine: Option<str> = .None,
+    @std.Json(omit_empty) samples: Option<u32> = .None,
+    width: u32,
+    height: u32,
+    path: str,
+    film_transparent: bool = true,
+    attach: str = "none",
+}
+
+@derive(std.Json)
+priv struct Camera {
+    yaw: f32,
+    pitch: f32,
+    aspect: f32,
+    render: Render,
+    keep: Option<Framing>,
+}
+
+@derive(std.Json)
+priv struct Orbit {
+    code: str,
+    params: Camera,
+    timeout_ms: u32 = 120000,
+}
+
+priv fn viewed(message: str) -> Viewed fails { SceneError } {
+    let .Ok(start) = try message.find("ftll-view:") else { fail .Refused(message.clone()) }
+    let tail = message[start + 10..message.len()].clone()
+    let .Ok(end) = try tail.find(":ftll-end") else { fail .Invalid }
+    let frame = std.json.decode<Viewed>(tail[0..end]) catch { _ => fail .Invalid }
+    if frame.mid.len() != 3 || !std.f32.is_finite(frame.radius) || frame.radius <= 0.0 { fail .Invalid }
+    for n in frame.mid { if !std.f32.is_finite(n) { fail .Invalid } }
+    frame
+}
+
+priv fn orbit(scene: Scene, view: Viewport, draft: bool, keep: Option<Framing>) -> (Viewed, Vec<u8>)
+    needs { SceneHost } fails { SceneError, std.os.Errno, std.sys.IoError } {
+    if !scene.open { fail .Closed }
+    if view.width < 64 || view.height < 64 || view.width > ftll.protocol.MAX_VIEW_WIDTH ||
+        view.height > ftll.protocol.MAX_VIEW_WIDTH || !std.f32.is_finite(view.yaw) || !std.f32.is_finite(view.pitch) { fail .Invalid }
+    let tmp = std.r#test.TempDir.with_prefix("ftll-view")?
+    defer tmp.close_quiet()
+    let dir = pin_cwd(tmp.path())?
+    defer dir.close_quiet()
+    for fallback in [false, true] {
+        let leaf = if fallback { "cycles.png" } else { "view.png" }
+        let render = Render { path: tmp.join(leaf)?, width: view.width, height: view.height }
+        if fallback { render.engine = .Some("CYCLES"); render.samples = .Some(4) }
+        else { render.preset = .Some(if draft { "workbench" } else { "eevee_fast" }) }
+        let params = Camera { yaw: view.yaw, pitch: view.pitch, aspect: view.height.to_f32() / view.width.to_f32(),
+            render, keep: keep.clone() }
+        let input = std.json.encode(Orbit { code: VIEWPORT, params })
+        let reason = try {
+            let _ = ba(scene.data, scene.session, "script.run", 180000, input)?
+            "Baku did not roll back the viewport"
+        } catch {
+            SceneError.Refused(text) => text.clone(),
+            _ => ?
+        }
+        if !fallback && !reason.contains("ftll-view:") { continue }
+        let frame = viewed(reason)?
+        let (_, png) = collect(dir, leaf, false, ftll.protocol.MAX_ARTIFACTS_TOTAL - ftll.protocol.MAX_DOWN)?
+        if png.len() < 8 || std.bytes.load_u32_be(png, 0) != 2303741511 || std.bytes.load_u32_be(png, 4) != 218765834 {
+            fail .Invalid
+        }
+        return (move frame, move png)
+    }
+    fail .Invalid
+}
+
+// Each watcher keeps its own camera so concurrent drags remain independent.
+pub struct Viewer {
+    pub view: Viewport = Viewport { pending: .Some(.Final) },
+    priv framing: Option<Framing> = .None,
+    priv take: Option<u32> = .None,
+}
+
+pub fn Viewer.new() -> Viewer { Viewer {} }
+
+pub fn Viewer.next(mut viewer: Viewer, scene: Scene) -> Option<Vec<u8>>
+    needs { SceneHost } fails { SceneError, std.os.Errno, std.sys.IoError } {
+    if viewer.take != .Some(number(scene)) { viewer.view.pending = .Some(.Final) }
+    let .Some(quality) = viewer.view.pending else { return .None }
+    viewer.view.pending = .None
+    viewer.take = .Some(number(scene))
+    let (frame, png) = orbit(scene, viewer.view, quality == .Draft, viewer.framing)?
+    let packet = scene.frame_packet(viewer.view, quality, frame.ms, .Some(frame.reframed), move png)?
+    viewer.framing = .Some(Framing { mid: frame.mid, radius: frame.radius })
+    .Some(move packet)
+}

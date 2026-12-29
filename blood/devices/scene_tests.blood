@@ -15,3 +15,25 @@ test "scene wire history contains only the latest takes" {
     assert stage.takes.len() == ftll.protocol.MAX_TAKES && stage.takes[0].n == 303
     assert scene.stage.takes.len() == 500 && number(scene) == 502
 }
+
+test "linked scene assets never stage an external symlink or dotfiles" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ftll-texture")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("$root/input/textures")?
+        std.sys.Fs.make_dir_all("$root/output")?
+        std.sys.write_text("$root/input/textures/sky.png", "inside")?
+        std.sys.write_text("$root/input/.hidden.png", "hidden")?
+        std.sys.write_text("$root/external.png", "outside")?
+        std.os.symlink("$root/external.png", "$root/input/other.png")?
+        std.os.symlink("$root", "$root/input/external")?
+        let src = pin_cwd("$root/input")?
+        defer src.close_quiet()
+        let dst = pin_cwd("$root/output")?
+        defer dst.close_quiet()
+        stage_assets(src, dst, "model.blend")?
+        assert std.sys.Fs.read_text("$root/output/textures/sky.png")? == "inside"
+        assert dst.list_dir()?.len() == 1
+    }
+}

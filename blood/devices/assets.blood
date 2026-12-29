@@ -1,0 +1,70 @@
+namespace ftll.devices
+
+// Keep the staged tree until shutdown. Blender may load linked files only
+// on the first render, even after the satellite has restarted.
+priv fn import_root(scene: Scene) -> str { "${scene.data}/baku/${scene.session}/imports" }
+
+priv fn asset(path: str) -> bool {
+    let pieces = path.split(".")
+    if pieces.len() < 2 { return false }
+    match std.text.ascii_lower_str(pieces[pieces.len() - 1]) {
+        "blend" | "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "tga" | "gif" | "webp" |
+        "jp2" | "j2c" | "exr" | "hdr" | "dds" | "dpx" | "cin" | "psd" | "svg" | "avif" |
+        "obj" | "mtl" | "fbx" | "gltf" | "glb" | "bin" | "abc" | "usd" | "usda" | "usdc" |
+        "vdb" | "ttf" | "otf" | "mov" | "mp4" | "webm" | "wav" | "ogg" | "ies" => true,
+        _ => false,
+    }
+}
+
+priv fn stage_assets(src: std.os.DirFd, dst: std.os.DirFd, model: str)
+    needs { std.os.Libc } fails { std.os.Errno, SceneError } {
+    let pending: Vec<str> = [""]
+    let count: u64 = 0
+    let used: u64 = 0
+    let deadline = std.perf.now_ns() + 60000000000
+    while !pending.is_empty() {
+        let .Ok(base) = try pending.pop() else { break }
+        let dir = folder_at(src, base)?
+        defer dir.close_quiet()
+        for entry in dir.list_dir()? {
+            count += 1
+            if count > 500000 || std.perf.now_ns() > deadline { fail .TooLarge }
+            if entry.name.starts_with(".") || entry.name == "node_modules" || entry.name == "target" { continue }
+            let path = if base.is_empty() { entry.name.clone() } else { "$base/${entry.name}" }
+            if path.len() > 1024 { fail .TooLarge }
+            if entry.kind == .Dir { pending.push(path); continue }
+            if entry.kind != .File || path == model || !asset(path) { continue }
+            let (item, bytes) = collect(src, path, false, used)?
+            used += item.size
+            put(dst, path, 384, bytes, false)?
+        }
+    }
+}
+
+priv fn open_model(scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let names = parts(path)?
+    let leaf = names[names.len() - 1].clone()
+    let src = parent(root, names, false)?
+    defer src.close_quiet()
+    let base = import_root(scene)
+    std.sys.Fs.make_dir_all(base)?
+    let tmp = std.r#test.TempDir.new_in(base, "model-")?
+    errdefer tmp.close_quiet()
+    let dst = pin_cwd(tmp.path())?
+    defer dst.close_quiet()
+    let (_, bytes) = collect(src, leaf, false, 0)?
+    put(dst, leaf, 384, bytes, false)?
+    stage_assets(src, dst, leaf)?
+    let value = ba(scene.data, scene.session, "session.open", 600000, named("path", tmp.join(leaf)?))?
+    let _ = tmp.keep()
+    value
+}
+
+priv fn clear_imports(scene: Scene) needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = pin_cwd("${scene.data}/baku/${scene.session}") catch {
+        std.os.Errno { code } => { if code == std.os.ENOENT { return }; fail std.os.Errno { code } }
+    }
+    defer dir.close_quiet()
+    dir.remove_tree_at_bytes("imports")?
+}
