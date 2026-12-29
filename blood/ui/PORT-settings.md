@@ -22,7 +22,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. settings_account_refresh tracks pending machine copies and requests the catalog again after application. Live conflicts refresh values without retry because the UI receives no typed conflict code. The confirmation points to Chat, where the schema places the default model. |
 | settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
 | settings/repositories.rs | settings_catalog | Project and folder fields with protocol validation. Project picker and reordering available. Credential checks missing. |
-| settings/scenes.rs | settings_scenes, settings_service_scenes | All requested reference names render. Fixtures and data density differ. |
+| settings/scenes.rs | settings_scenes, settings_service_scenes, settings_motion | All requested reference names render. Fixtures and data density differ. |
 | settings/secrets.rs | settings_vault, settings_store | Masked entry, rotation and removal with the reviewed policy revision, private entries without a policy revision, helper and built-in store switching, lock and moved-host recovery, duplicate reference filtering. Previous host date and provider-specific help missing. Live helper unverified. |
 | settings/secrets/access.rs | settings_access | Create scope, policy edit, explicit All, history for removed secrets, UTC dates, thread, machine, role and project. Live audit rows use IDs where display names are unavailable. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Inline loading and errors, cancellation on draft changes, navigation and connection changes. Layout and focus differ. |
@@ -35,7 +35,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover puts exact counts in the chart heading. The heading tooltip explains the Construct time zone. Spanish labels cover the chart, periods, prices and project limits. Validation errors remain in English. |
 | settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
 | onboarding/mod.rs | onboarding, onboarding_remote, onboarding_tools | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. Tools reads Executor status on entry and checks again before configuring, installing or assigning. A service that is still starting requires another check. Setup explains the login agent and how to remove it. End-to-end pairing unverified here. |
-| onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
+| onboarding/scenes.rs | onboarding_scenes, settings_motion | All reference names render. No credentials in fixtures. |
 | onboarding/view.rs | onboarding_view, onboarding_tour, onboarding_pair, onboarding_ready | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Remote setup draws the fleet, handles refusal and retry, and confirms the six comparison words explicitly. Discovery latency, expiry and separate key verification progress are unavailable. Animated strands and artwork changes differ. Completion shows machine, model and account availability and defaults to the tour. |
 | onboarding/view/accounts.rs | onboarding_accounts, onboarding_view, settings_accounts, settings_vault | Inline subscription methods, additional accounts, usage, free models, API keys, endpoint and machine import. First endpoint confirmation, browser handoff and provider selection differ. Remote sign-in needs an end-to-end check. |
 | onboarding/view/agent.rs | onboarding_agent, onboarding, onboarding_view | Starting, checking, run in background, details, install, restart and retry. Timed progress on user-started work. Hide minimizes the window without interrupting installation. Automatic checks resumed from disk may show a static indicator. |
@@ -93,34 +93,38 @@ An isolated Diagnostics exercise refused stale versions, the wrong report time a
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.505 ms and maximum 1.062 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.841 ms and maximum 1.185 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. The captures span multiple builds while the shell and design components were changing. The 137 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+A second 2× release run at 1180 × 760 after the quiet hours edit requested a redraw on every scroll turn. It measured 100 scroll turns at 0.500 ms p95 and 1.238 ms maximum, 100 typing turns at 0.562 ms p95 and 0.725 ms maximum and zero draws over 100 idle turns. This was the headless desktop runner with the scripted client and process CPU time.
+
+The 13 timed feeds in settings_motion use SceneFeed. The desktop rendered all 104 scheduled steps at their offsets in dark mode. Each final frame matched its 23-second sample. The 6.8-second connection route update is invisible with the card closed. First run omits the latency-only refresh. Local setup omits the two QR transitions. No pairing link is entered by a scene. The samples exercise scene transitions without contacting an installation or service worker. Frame timing on a logged-in Mac is unverified.
+
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
-| boat-settings | 6.14 | 7.31 | VM art fallback, account row spacing and buttons |
-| boat-settings-replace | 6.43 | 7.45 | Empty masked field, panel corners and shadow |
-| es-settings | 7.21 | 8.26 | Sidebar translation, storage rows and control style |
-| hill-settings | 7.85 | 8.82 | Sidebar fixture, spacing and storage rows |
-| keybindings | 7.7 | 10.27 | Command roster and shortcut display |
-| motion-boat-settings | 7.29 | 8.45 | Confirmation and timing |
-| state-settings-empty | 4.62 | 5.97 | Search field, empty state and sidebar |
-| client-upgrade | 5.89 | 6.63 | Banner and pairing layout, status copy |
-| client-upgrade-failed | 8.71 | 9.54 | Banner and pairing layout, status copy |
-| client-upgrade-host | 9.77 | 11.65 | Machines content, type and modal surface |
-| client-upgrade-installing | 7.63 | 8.49 | Banner and pairing layout, status copy |
-| client-upgrade-join | 7.09 | 6.86 | Banner and pairing layout, status copy |
-| client-upgrade-staged | 10.75 | 11.13 | Banner and pairing layout, status copy |
-| client-upgrade-thread | 10.59 | 11.79 | Banner and pairing layout, status copy |
-| conn-back | 9.27 | 10.46 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-card | 10.07 | 11.45 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-client | 8.69 | 9.92 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-connecting | 8.94 | 9.47 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here | 8.69 | 9.91 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here-card | 9.64 | 10.95 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-offline | 10.25 | 11.71 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-reconnecting | 10.34 | 11.78 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay | 8.7 | 9.92 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay-card | 10.03 | 11.38 | Sidebar, route card, thread fixtures and recovery banner |
+| boat-settings | 6.11 | 7.44 | VM artwork scale, account row spacing and buttons |
+| boat-settings-replace | 6.45 | 7.4 | Empty masked field, panel corners and shadow |
+| es-settings | 7.31 | 8.27 | Sidebar translation, storage rows and control style |
+| hill-settings | 7.85 | 8.8 | Sidebar fixture, spacing and storage rows |
+| keybindings | 7.65 | 10.14 | Command roster and shortcut display |
+| motion-boat-settings | 7.27 | 8.58 | Confirmation and timing |
+| state-settings-empty | 4.66 | 5.92 | Search field, empty state and sidebar |
+| client-upgrade | 5.6 | 6.22 | Banner and pairing layout, status copy |
+| client-upgrade-failed | 8.39 | 9.06 | Banner and pairing layout, status copy |
+| client-upgrade-host | 9.08 | 10.17 | Machines content, type and modal surface |
+| client-upgrade-installing | 7.18 | 7.9 | Banner and pairing layout, status copy |
+| client-upgrade-join | 6.02 | 5.84 | Banner and pairing layout, status copy |
+| client-upgrade-staged | 10.3 | 10.52 | Banner and pairing layout, status copy |
+| client-upgrade-thread | 9.03 | 10.25 | Banner and pairing layout, status copy |
+| conn-back | 8.49 | 9.65 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-card | 8.32 | 9.66 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-client | 6.89 | 8.14 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-connecting | 8.25 | 8.64 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here | 6.88 | 8.13 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here-card | 8.02 | 9.34 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-offline | 8.7 | 10.19 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-reconnecting | 8.78 | 10.24 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay | 6.9 | 8.15 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay-card | 8.41 | 9.77 | Sidebar, route card, thread fixtures and recovery banner |
 | ob-account-usage | 5.11 | 4.66 | Row spacing, subscription sheets and meter detail |
 | ob-accounts | 5.74 | 5.33 | Row spacing, subscription sheets and meter detail |
 | ob-accounts-browser | 5.84 | 5.34 | Row spacing, subscription sheets and meter detail |
@@ -179,58 +183,82 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-tour-swarm | 4.26 | 4.7 | Illustration position, notes, type and navigation |
 | ob-welcome | 7.77 | 7.28 | Topology scale, background, title bar and copy |
 | ob-welcome-starting | 4.43 | 3.78 | Topology scale, background, title bar and copy |
-| offline | 8.42 | 9.68 | Thread fixtures and queue controls |
-| settings-account-usage | 9.25 | 10.25 | Anthropic mark, warning style, row actions and sheet geometry |
-| settings-accounts | 9.13 | 10.13 | Anthropic mark, warning style, row actions and sheet geometry |
-| settings-accounts-codex | 10.77 | 13.18 | Anthropic mark, warning style, row actions and sheet geometry |
-| settings-accounts-empty | 5.02 | 6.13 | Anthropic mark, warning style, row actions and sheet geometry |
-| settings-accounts-key | 8.76 | 10.15 | Anthropic mark, warning style, row actions and sheet geometry |
-| settings-appearance | 7.62 | 8.78 | Sidebar, tabs, type, controls and section spacing |
-| settings-backups | 7.87 | 8.96 | Dates, retention rows and export controls |
-| settings-backups-first | 6.62 | 7.83 | Dates, retention rows and export controls |
-| settings-chat | 7.23 | 8.35 | Sidebar, tabs, type, controls and section spacing |
-| settings-diagnostics | 6.86 | 8.91 | Sidebar, tabs, type, controls and section spacing |
-| settings-diffs | 5.41 | 6.57 | Sidebar, tabs, type, controls and section spacing |
-| settings-diffs-split | 5.75 | 6.83 | Sidebar, tabs, type, controls and section spacing |
-| settings-directory | 7.55 | 7.66 | Sidebar, tabs, type, controls and section spacing |
-| settings-general | 6.76 | 7.83 | Sidebar, tabs, type, controls and section spacing |
-| settings-keybindings | 7.02 | 9.74 | Sidebar, tabs, type, controls and section spacing |
-| settings-machines | 7.27 | 8.48 | Machine list, network and role controls |
-| settings-machines-fixed | 8.24 | 9.46 | Machine list, network and role controls |
-| settings-notifications | 10.21 | 11.17 | Sidebar, tabs, type, controls and section spacing |
-| settings-notifications-hours | 10.32 | 11.44 | Sidebar, tabs, type, controls and section spacing |
-| settings-prices | 10.19 | 10.67 | Price sheet and underlying usage report |
-| settings-providers | 7.82 | 8.9 | Sidebar, tabs, type, controls and section spacing |
-| settings-providers-text | 8.02 | 9.33 | Sidebar, tabs, type, controls and section spacing |
-| settings-repositories | 7.18 | 8.29 | Sidebar, tabs, type, controls and section spacing |
-| settings-search | 6.52 | 7.84 | Sidebar, tabs, type, controls and section spacing |
-| settings-secrets | 8.4 | 10.14 | Store overview, policy rows, audit details |
-| settings-secrets-access | 8.14 | 9.21 | Store overview, policy rows, audit details |
-| settings-secrets-add | 7.5 | 9.16 | Store overview, policy rows, audit details |
-| settings-secrets-helper | 9.35 | 10.51 | Store overview, policy rows, audit details |
-| settings-secrets-locked | 8.15 | 9.29 | Store overview, policy rows, audit details |
-| settings-secrets-moved | 5.91 | 6.95 | Store overview, policy rows, audit details |
-| settings-sign-in-code | 11.29 | 14.04 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-done | 9.45 | 11.73 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-failed | 9.03 | 10.81 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-paste | 9.88 | 11.93 | Sheet, provider metadata and challenge instructions |
-| settings-slack | 8.96 | 10.83 | Settings depth, picker and fields |
-| settings-slack-picker | 9.19 | 10.77 | Settings depth, picker and fields |
-| settings-source-control | 6.59 | 7.83 | Sidebar, tabs, type, controls and section spacing |
-| settings-subscriptions | 10.19 | 11.03 | Claude and Antigravity icons, active labels, list spacing and sidebar |
-| settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |
-| settings-this-mac | 8.36 | 9.61 | Laptop icon, paths, refresh button and spacing |
-| settings-threads | 10.0 | 11.27 | Sidebar, tabs, type, controls and section spacing |
-| settings-tools | 6.53 | 7.62 | Catalog positions, form fields, assignment list |
-| settings-tools-add | 11.13 | 16.24 | Catalog positions, form fields, assignment list |
-| settings-tools-manage | 8.13 | 9.19 | Catalog positions, form fields, assignment list |
-| settings-update-all | 10.22 | 14.42 | Participant list, approval and progress layout |
-| settings-update-app | 11.63 | 12.19 | Participant list, approval and progress layout |
-| settings-update-retry | 8.74 | 12.82 | Participant list, approval and progress layout |
-| settings-updates | 9.51 | 10.47 | Participant list, approval and progress layout |
-| settings-updates-no-clock | 9.57 | 10.52 | Participant list, approval and progress layout |
-| settings-updates-ready | 10.36 | 11.31 | Participant list, approval and progress layout |
-| settings-usage | 8.77 | 9.8 | Totals, plot geometry and model breakdown |
-| settings-usage-empty | 5.61 | 6.7 | Totals, plot geometry and model breakdown |
-| settings-worker-tools | 9.71 | 11.49 | Sidebar, tabs, type, controls and section spacing |
-| settings-worktrees | 6.63 | 7.75 | Sidebar, tabs, type, controls and section spacing |
+| offline | 8.41 | 9.58 | Thread fixtures and queue controls |
+| settings-account-usage | 9.29 | 10.2 | Anthropic mark, warning style, row actions and sheet geometry |
+| settings-accounts | 9.16 | 10.07 | Anthropic mark, warning style, row actions and sheet geometry |
+| settings-accounts-codex | 10.78 | 13.13 | Anthropic mark, warning style, row actions and sheet geometry |
+| settings-accounts-empty | 4.97 | 6.08 | Anthropic mark, warning style, row actions and sheet geometry |
+| settings-accounts-key | 8.77 | 10.1 | Anthropic mark, warning style, row actions and sheet geometry |
+| settings-appearance | 6.85 | 7.99 | Sidebar, tabs, type, controls and section spacing |
+| settings-backups | 7.29 | 8.26 | Dates, retention rows and export controls |
+| settings-backups-first | 6.04 | 7.13 | Dates, retention rows and export controls |
+| settings-chat | 6.65 | 7.65 | Sidebar, tabs, type, controls and section spacing |
+| settings-diagnostics | 6.9 | 8.86 | Sidebar, tabs, type, controls and section spacing |
+| settings-diffs | 5.44 | 6.51 | Sidebar, tabs, type, controls and section spacing |
+| settings-diffs-split | 5.78 | 6.78 | Sidebar, tabs, type, controls and section spacing |
+| settings-directory | 7.59 | 7.7 | Sidebar, tabs, type, controls and section spacing |
+| settings-general | 6.8 | 7.78 | Sidebar, tabs, type, controls and section spacing |
+| settings-keybindings | 6.97 | 9.61 | Sidebar, tabs, type, controls and section spacing |
+| settings-machines | 7.31 | 8.42 | Machine list, network and role controls |
+| settings-machines-fixed | 7.66 | 8.76 | Machine list, network and role controls |
+| settings-notifications | 10.25 | 11.13 | Sidebar, tabs, type, controls and section spacing |
+| settings-notifications-hours | 10.35 | 11.39 | Sidebar, tabs, type, controls and section spacing |
+| settings-prices | 10.22 | 10.63 | Price sheet and underlying usage report |
+| settings-providers | 7.85 | 8.85 | Sidebar, tabs, type, controls and section spacing |
+| settings-providers-text | 8.05 | 9.28 | Sidebar, tabs, type, controls and section spacing |
+| settings-repositories | 7.21 | 8.24 | Sidebar, tabs, type, controls and section spacing |
+| settings-search | 6.55 | 7.79 | Sidebar, tabs, type, controls and section spacing |
+| settings-secrets | 8.44 | 10.09 | Store overview, policy rows, audit details |
+| settings-secrets-access | 8.18 | 9.16 | Store overview, policy rows, audit details |
+| settings-secrets-add | 7.54 | 9.11 | Store overview, policy rows, audit details |
+| settings-secrets-helper | 9.31 | 10.46 | Store overview, policy rows, audit details |
+| settings-secrets-locked | 8.11 | 9.24 | Store overview, policy rows, audit details |
+| settings-secrets-moved | 5.87 | 6.9 | Store overview, policy rows, audit details |
+| settings-sign-in-code | 11.32 | 13.99 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-done | 9.48 | 11.68 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-failed | 9.06 | 10.76 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-paste | 9.9 | 11.88 | Sheet, provider metadata and challenge instructions |
+| settings-slack | 8.99 | 10.77 | Settings depth, picker and fields |
+| settings-slack-picker | 9.22 | 10.71 | Settings depth, picker and fields |
+| settings-source-control | 6.63 | 7.78 | Sidebar, tabs, type, controls and section spacing |
+| settings-subscriptions | 10.15 | 10.98 | Claude and Antigravity icons, active labels, list spacing and sidebar |
+| settings-swarms | 5.91 | 6.84 | Sidebar, tabs, type, controls and section spacing |
+| settings-this-mac | 8.31 | 9.55 | Laptop icon, paths, refresh button and spacing |
+| settings-threads | 9.42 | 10.57 | Sidebar, tabs, type, controls and section spacing |
+| settings-tools | 5.95 | 6.92 | Catalog positions, form fields, assignment list |
+| settings-tools-add | 10.81 | 15.65 | Catalog positions, form fields, assignment list |
+| settings-tools-manage | 7.55 | 8.49 | Catalog positions, form fields, assignment list |
+| settings-update-all | 9.96 | 13.98 | Participant list, approval and progress layout |
+| settings-update-app | 11.41 | 11.89 | Participant list, approval and progress layout |
+| settings-update-retry | 8.49 | 12.38 | Participant list, approval and progress layout |
+| settings-updates | 8.93 | 9.77 | Participant list, approval and progress layout |
+| settings-updates-no-clock | 8.99 | 9.83 | Participant list, approval and progress layout |
+| settings-updates-ready | 9.78 | 10.61 | Participant list, approval and progress layout |
+| settings-usage | 8.8 | 9.75 | Totals, plot geometry and model breakdown |
+| settings-usage-empty | 5.65 | 6.64 | Totals, plot geometry and model breakdown |
+| settings-worker-tools | 9.74 | 11.44 | Sidebar, tabs, type, controls and section spacing |
+| settings-worktrees | 6.66 | 7.7 | Sidebar, tabs, type, controls and section spacing |
+| state-disconnected-details | 10.34 | 11.9 | Connection details and sidebar |
+| state-disconnected-draft | 8.64 | 10.03 | Draft and connection banner layout |
+| state-disconnected | 7.87 | 9.34 | Connection banner and sidebar |
+| state-provider-empty | 7.85 | 8.85 | Filter layout, active catalog and empty state |
+| state-error-details | 6.38 | 7.61 | Shell fixture, status text and recovery actions |
+| state-unavailable | 5.28 | 5.8 | Shell fixture, status text and recovery actions |
+| state-accounts-failed | 5.49 | 6.6 | Inline error and account actions |
+| state-sign-in-required | 5.39 | 6.65 | Shell fixture, status text and recovery actions |
+| state-accounts-empty | 5.08 | 6.17 | Account actions, heading and sidebar |
+| state-unauthorized | 4.75 | 6.03 | Shell fixture, status text and recovery actions |
+| state-connecting | 3.67 | 4.33 | Shell fixture, status text and recovery actions |
+| motion-accounts | 8.77 | 8.26 | Subscription fixtures, glyphs and timing |
+| motion-backup | 7.32 | 8.29 | Backup history details and sidebar |
+| motion-connection | 6.89 | 8.14 | Connection card, transient banner, sidebar and draft |
+| motion-diagnostics | 7.8 | 9.76 | Uses Iris for the local report, fewer findings |
+| motion-first-run | 9.29 | 8.61 | No discovery latency update or real pairing |
+| motion-local-setup | 7.45 | 6.76 | No invitation QR, simulated installation and service replies |
+| motion-onboarding | 5.44 | 4.93 | Report and step transition timing |
+| motion-pairing-retry | 6.9 | 7.3 | Explicit approval and empty masked field |
+| motion-setup-usage | 5.11 | 4.65 | Usage totals, time labels and icons |
+| motion-tour | 6.36 | 6.72 | Artwork motion, text wrapping and page transitions |
+| motion-updates | 9.97 | 10.78 | Uses the Blood release fixture and a smaller roster |
+| motion-upgrade | 5.6 | 6.22 | Upgrade banner and progress styling |
+| motion-usage | 9.38 | 10.29 | Usage totals, account selection and sidebar |

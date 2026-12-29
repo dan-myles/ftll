@@ -84,6 +84,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
 }
 
 priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
+    if name.starts_with("motion-") { return settings_motion(name, dark) }
     if name.starts_with("conn-") || name == "offline" || name.starts_with("client-upgrade") { return connection_scene(name, dark) }
     if name.starts_with("ob-") { return onboarding_scene(name, dark) }
     if !name.starts_with("settings-") && name != "es-settings" && name != "state-settings-empty" { return .None }

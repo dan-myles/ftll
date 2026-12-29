@@ -177,6 +177,7 @@ priv fn feed_event(mut app: App, step: u64) {
                 side_area_receive(mut app, .Reply(2, .Core(.SearchResults { query: "event", hits: event_hits() })))
             }
         }
+        "motion-accounts" | "motion-backup" | "motion-connection" | "motion-diagnostics" | "motion-first-run" | "motion-local-setup" | "motion-onboarding" | "motion-pairing-retry" | "motion-setup-usage" | "motion-tour" | "motion-updates" | "motion-upgrade" | "motion-usage" => settings_beat(mut app, step)
         _ => ()
     }
 }

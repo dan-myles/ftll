@@ -1,0 +1,189 @@
+namespace ftll.ui
+
+// These schedules belong only to the scripted desktop. Both playback and
+// --at-ms go through SceneFeed. No device or installation worker is started.
+priv fn settings_motion(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = []
+    let base = match name {
+        "motion-onboarding" => { times = [300,1100]; "ob-agent-checking" }
+        "motion-first-run" => { times = [2300,3000,3700,4400,5100,5800,6500,7300,7900]; "ob-launch" }
+        "motion-pairing-retry" => { times = [400,1100,1800,2500,3200,3900]; "ob-connect-asking" }
+        "motion-tour" => {
+            times = [300,1000]
+            for i in 0..tour_pages().len() { times.push(1700 + 700 * i.to_i64()) }
+            "ob-paired"
+        }
+        "motion-accounts" => { times = [400,1100,1800,2500,3200,3900]; "ob-accounts" }
+        "motion-usage" => { times = [600]; "settings-account-usage" }
+        "motion-setup-usage" => { times = [600]; "ob-account-usage" }
+        "motion-local-setup" => {
+            times = [300,700,1100,1700,2300,3550,4150,4750,5350,5950,6550,7150,7750,8350,9600,10200,
+                10800,11400,12000,12600,12900,13500,13800,14400,14700,15300,17750,18350,18950,20200,20800,21400]
+            "ob-welcome-starting"
+        }
+        "motion-connection" => { times = [350,1100,1800,2500,3200,3900,4600,5300,6000,6700,6800,8750]; "conn-client" }
+        "motion-upgrade" => { times = [400,1100]; "client-upgrade" }
+        "motion-updates" => { times = [300,900,1500,2100,2700,3300,3900,4600]; "settings-updates" }
+        "motion-backup" => { times = [300,1200]; "settings-backups" }
+        "motion-diagnostics" => { times = [300,900,1600,2200,2900,3500]; "settings-diagnostics" }
+        _ => return .None
+    }
+    let app = preferences_scene(base, dark)?
+    app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
+    if name == "motion-usage" || name == "motion-setup-usage" { app.preferences.allowance.clear() }
+    if name == "motion-diagnostics" {
+        app.preferences.fleet.health.expanded = true
+        let _ = app.preferences.fleet.health.reports.remove("Iris")
+    }
+    .Some(move app)
+}
+
+// Change the form without replacing the desktop's window-local art handles.
+priv fn setup_sample(mut p: Preferences, name: str) {
+    let .Some(sample) = onboarding_scene(name, true) else { return }
+    sample.preferences.setup.artwork = std.mem.replace(mut p.setup.artwork, [])
+    sample.preferences.setup.strand = p.setup.strand
+    p.setup.phrase.zeroize()
+    clear_vault(mut p.vault)
+    p = move sample.preferences
+}
+
+priv fn local_sample(mut p: Preferences, ms: i64) needs { Client } {
+    match ms {
+        300 => setup_sample(mut p, "ob-agent-checking")
+        700 => setup_sample(mut p, "ob-agent-missing")
+        1100 => setup_sample(mut p, "ob-agent-fixing")
+        1700 => setup_sample(mut p, "ob-agent")
+        2300 | 3550 => onboarding_update(mut p, .Checks)
+        4150 => setup_sample(mut p, "ob-import")
+        4750 | 5350 => onboarding_update(mut p, .Group(.None, ms == 5350))
+        5950 => onboarding_update(mut p, .Include("rule:codex-agents-md"))
+        6550 => setup_sample(mut p, "ob-import-copying")
+        7150 => setup_sample(mut p, "ob-import-done")
+        7750 => setup_sample(mut p, "ob-tools")
+        8350 | 9600 => onboarding_update(mut p, .Manage(ms == 9600))
+        10200 => setup_sample(mut p, "ob-tools-installing")
+        10800 => setup_sample(mut p, "ob-project")
+        11400 => setup_sample(mut p, "ob-project-chosen")
+        12000 => setup_sample(mut p, "ob-machines")
+        12600 | 13500 | 14400 => p.setup.busy = "Checking network access"
+        12900 | 13800 | 14700 => { p.setup.busy = ""; onboarding_update(mut p, .Reach(ms != 13800)) }
+        15300 => setup_sample(mut p, "ob-machines-pairing")
+        17750 => setup_sample(mut p, "ob-machines-joined")
+        18350 => setup_sample(mut p, "ob-done-login")
+        18950 | 20200 => onboarding_update(mut p, .Start)
+        20800 => setup_sample(mut p, "ob-done-installing")
+        21400 => setup_sample(mut p, "ob-done")
+        _ => ()
+    }
+}
+
+priv fn pairing_sample(mut p: Preferences, ms: i64) needs { Client } {
+    match ms {
+        2300 | 3000 => { p.setup.launch = false; onboarding_update(mut p, .Role(ms == 2300)) }
+        3700 => { setup_sample(mut p, "ob-connect"); p.setup.nearby.clear() }
+        4400 => p.setup.nearby = ["Iris", "forge"]
+        5100 => p.setup.nearby = ["forge"]
+        5800 | 1100 => { p.setup.approval_failed = false; p.setup.busy = "Requesting approval" }
+        6500 | 1800 => {
+            p.setup.busy = ""
+            p.setup.phrase = if ms == 6500 { "copper lantern orbit velvet harbor quiet" } else { "copper lantern ocean hazel raven rose" }
+        }
+        7300 => { p.setup.phrase.zeroize(); p.setup.busy = "Checking approval" }
+        7900 => { setup_sample(mut p, "ob-paired"); p.construct = "forge" }
+        400 => { p.setup.phrase.zeroize(); p.setup.approval_failed = true }
+        2500 => onboarding_update(mut p, .Back)
+        3200 => onboarding_update(mut p, .Link)
+        3900 => vault_update(mut p, .Cancel)
+        _ => ()
+    }
+}
+
+priv fn connection_sample(mut app: App, ms: i64) {
+    match ms {
+        350 | 2500 => app.preferences.connection.card = ms == 350
+        1100 => { app.preferences.connection.route = .RelayedCommander; app.preferences.connection.round_trip = .Some(38) }
+        1800 => { app.preferences.connection.route = .Direct; app.preferences.connection.round_trip = .Some(9) }
+        3200 => { app.draft = "Keep the draft here."; sync_draft(mut app) }
+        3900 => {
+            app.preferences.connection.reason = "Connection refused"
+            app.preferences.connection.phase = .Reconnecting { lost: 1000000, attempts: 1 }
+        }
+        4600 | 6000 => app.preferences.connection.details = ms == 4600
+        5300 => app.preferences.connection.phase = .Offline
+        6700 => { app.preferences.connection.phase = .Back; app.preferences.connection.reason = "" }
+        6800 => { app.preferences.connection.route = .Lan; app.preferences.connection.round_trip = .Some(4) }
+        8750 => app.preferences.connection.phase = .Connected
+        _ => ()
+    }
+}
+
+priv fn sample_release(mut p: Preferences, ms: i64) {
+    let status = sample_updates(ms >= 900 && ms < 3900)
+    status.phase = match ms {
+        300 => .Checking
+        1500 => .Downloading { version: "0.3.2" }
+        2100 => .Ready { version: "0.3.2" }
+        2700 => .Waiting { version: "0.3.2", running: 2 }
+        3300 => .Applying { version: "0.3.2" }
+        _ => .Idle
+    }
+    if ms >= 3900 {
+        status.current = "0.3.2"
+        for machine in mut status.machines {
+            machine.updating = ms == 3900
+            if !machine.updating { machine.version = .Some(status.current.clone()) }
+        }
+    }
+    p.services.update = .Some(move status)
+}
+
+priv fn sample_diagnosis(mut checks: HealthChecks, ms: i64) {
+    let _ = checks.errors.remove("Iris")
+    if ms == 300 || ms == 1600 || ms == 2900 { checks.checking.insert("Iris", true); return }
+    let _ = checks.checking.remove("Iris")
+    if ms == 2200 { checks.errors.insert("Iris", "This Mac went offline"); return }
+    let ok = ms == 3500
+    let check = ftll.protocol.machine.Finding { verdict: if ok { .Ok } else { .Fail },
+        sentence: if ok { "OpenCode 2.4.6 is on PATH." } else { "OpenCode isn't on PATH." } }
+    checks.reports.insert("Iris", ftll.protocol.machine.Diagnosis { machine: ftll.protocol.MachineId { value: "Iris" }, at_: ms, findings: [check] })
+}
+
+priv fn settings_beat(mut app: App, step: u64) {
+    let ms = app.feed.times[step]
+    provide { Scripted } {
+        match app.feed.name {
+            "motion-connection" => connection_sample(mut app, ms)
+            "motion-accounts" => {
+                if ms == 400 { setup_sample(mut app.preferences, "ob-accounts-browser") }
+                if ms == 1100 { setup_sample(mut app.preferences, "ob-done-one"); app.preferences.setup.step = .Accounts }
+                if ms == 1800 || ms == 2500 { app.preferences.setup.more_accounts = ms == 1800 }
+                if ms == 3200 { app.preferences.setup.step = .Done }
+                if ms == 3900 { setup_sample(mut app.preferences, "ob-done-both") }
+            }
+            "motion-tour" => {
+                let action: SetupAction = if ms == 1000 { .Back } else if app.preferences.setup.tour.is_some() { .Next } else { .Tour }
+                onboarding_update(mut app.preferences, move action)
+            }
+            "motion-first-run" | "motion-pairing-retry" => pairing_sample(mut app.preferences, ms)
+            "motion-onboarding" => setup_sample(mut app.preferences, if ms == 300 { "ob-agent" } else { "ob-accounts" })
+            "motion-local-setup" => local_sample(mut app.preferences, ms)
+            "motion-usage" => app.preferences.allowance = sample_allowance(app.preferences.accounts)
+            "motion-setup-usage" => {
+                if onboarding_scene("ob-account-usage", true) is .Some(other) { app.preferences.allowance = other.preferences.allowance.clone() }
+            }
+            "motion-upgrade" => app.preferences.connection.phase = .Upgrade { version: "0.2.0", host: false, installing: ms == 400 }
+            "motion-updates" => sample_release(mut app.preferences, ms)
+            "motion-diagnostics" => sample_diagnosis(mut app.preferences.fleet.health, ms)
+            "motion-backup" => {
+                let status = sample_backups()
+                status.running = ms == 300
+                if !status.running {
+                    status.backups.insert(0, ftll.protocol.backup.Backup { name: "20251206-094640-manual", at_: 1765014400000, reason: .Manual, bytes: 49020928 }) catch { std.NotFound {} => return }
+                }
+                app.preferences.services.backup = .Some(move status)
+            }
+            _ => ()
+        }
+    }
+}
