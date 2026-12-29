@@ -23,6 +23,10 @@ priv fn draft_bootstrap(mut app: App, id: ftll.protocol.ThreadId, mut cmds: ui.C
     cmds.focus(draft_field())
 }
 
+priv fn can_clear_session(app: App) -> bool {
+    !app.thread.value.is_empty() && app.nav.page.is_none() && app.run.is_none() && app.construct.clearing == 0
+}
+
 priv fn thread_details(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let project_only = app.thread.value.is_empty()
@@ -78,34 +82,65 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
                 ftll.design.row(mut v, t, "issue", t.word("Issue"), ftll.design.Row { meta: "#${issue.number}  ${issue.title}" })
                 if issue.url.starts_with("https://") { v.on_click(.Git(.Review(.Web(issue.url.clone())))) }
             }
+            let related = !app.construct.totals.order.is_empty()
             if thread.forked_from is .Some(origin) {
+                related = true
                 ftll.design.row(mut v, t, "parent", t.word("Forked from"), ftll.design.Row { meta: origin.title.clone() })
                 v.on_click(.Construct(.Origin(origin.clone())))
             }
             for row in app.side.list.rows {
                 if row.deleted || row.data.id == app.thread { continue }
                 if row.data.forked_from is .Some(parent) && parent.thread == app.thread {
+                    related = true
                     ftll.design.row(mut v, t, "fork-${row.data.id.value}", row.data.title, ftll.design.Row { meta: t.word("Fork") })
                     v.on_click(.WatchThread(row.data.id.clone()))
                 }
             }
-            if thread.workspace is .Some(work) {
-                ftll.design.row(mut v, t, "work", if work.worktree { t.word("Worktree") } else { t.word("Workspace") }, ftll.design.Row { meta: work.path.clone() })
+            if !related {
+                ftll.design.row(mut v, t, "related", t.word("Related"), ftll.design.Row { meta: t.word("No forks or subagents") })
             }
-            if thread.pr is .Some(pr) {
-                ftll.design.row(mut v, t, "branch", t.word("Branch"), ftll.design.Row { meta: pr.head.clone() })
-                ftll.design.row(mut v, t, "pull", t.word("Pull request"), ftll.design.Row { meta: "#${pr.number}  ${pr.title}" })
+            let mode = match app.runtime_mode {
+                .ApprovalRequired => t.word("Ask before changes")
+                .AutoAcceptEdits => t.word("Auto-accept edits")
+                .Auto => t.word("Automatic")
+                .FullAccess => t.word("Full access")
+            }
+            ftll.design.row(mut v, t, "mode", t.word("Permission mode"), ftll.design.Row { meta: mode })
+            let current = app.git.thread == thread.id.value
+            let linked = if current { app.git.workspace.linked.clone() } else { thread.pr.clone() }
+            let branch = if linked is .Some(pr) && !pr.head.is_empty() { pr.head.clone() } else { t.word("No branch") }
+            if current && app.git.workspace.status is .Some(status) {
+                if status.branch is .Some(name) { branch = name.clone() }
+                if status.ahead != 0 || status.behind != 0 { branch.push("  ↑${status.ahead} ↓${status.behind}") }
+            }
+            ftll.design.row(mut v, t, "branch", t.word("Branch"), ftll.design.Row { meta: move branch })
+            if current && app.git.workspace.status is .Some(status) && !status.workspace.is_empty() {
+                ftll.design.row(mut v, t, "work", if status.worktree { t.word("Worktree") } else { t.word("Folder") }, ftll.design.Row { meta: status.workspace.clone() })
+            } else if thread.workspace is .Some(work) {
+                ftll.design.row(mut v, t, "work", if work.worktree { t.word("Worktree") } else { t.word("Folder") }, ftll.design.Row { meta: work.path.clone() })
+            }
+            if linked is .Some(pr) {
+                let state = t.word(std.text.lower(review_state(pr.state)))
+                ftll.design.row(mut v, t, "pull", t.word("Pull request"), ftll.design.Row { meta: "#${pr.number}  ${pr.title} · $state" })
                 v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "pulls" }))
             }
         }
-        if app.composer.usage is .Some(usage) {
-            let context = "${usage.context_tokens}"
+        let context = t.word("Nothing in context yet")
+        if app.composer.usage is .Some(usage) && usage.context_tokens > 0 {
+            context = "${usage.context_tokens}"
             if usage.context_window is .Some(limit) { context.push(if t.language == .Spanish { " de $limit" } else { " of $limit" }) }
-            if app.composer.session_from.is_some() { context.push(" since the session was cleared") }
-            ftll.design.row(mut v, t, "usage", t.word("Context"), ftll.design.Row { meta: context })
         }
+        if app.composer.session_from.is_some() {
+            context.push(" · ")
+            context.push(t.word("since the session was cleared"))
+        }
+        ftll.design.row(mut v, t, "usage", t.word("Context"), ftll.design.Row { meta: context })
         ftll.design.row(mut v, t, "model", t.word("Model"), ftll.design.Row { meta: app.model.clone() })
         if app.construct.details is .Some(current) && current.id == app.thread { detail_usage(app, mut v) }
+        let starting = app.construct.clearing != 0
+        let look: ftll.design.Look = if can_clear_session(app) { .Rest } else { .Disabled }
+        ftll.design.button(mut v, t, "new-session", if starting { t.word("Starting a new session…") } else { t.word("New session") },
+            .Construct(.Command(5)), ftll.design.Button { look })
         if can_bootstrap(app) {
             ftll.design.button(mut v, t, "bootstrap", t.word("Set up project swarm…"), .Construct(.Bootstrap(app.thread.clone())))
             ftll.design.paragraph(mut v, t, "review", t.word("Review the request in the composer. Sending it lets the agent start work on the project."), t.ink2)
@@ -183,7 +218,9 @@ priv fn detail_usage(app: App, mut v: ui.View<Msg>) {
             v.on_click(.Construct(.Reveal(ftll.protocol.TurnItemId { value: id.clone() })))
         }
     }
-    if !totals.todos.is_empty() {
+    if totals.todos.is_empty() {
+        ftll.design.row(mut v, t, "tasks", t.word("Tasks"), ftll.design.Row { meta: t.word("No tasks yet") })
+    } else {
         ftll.design.label(mut v, t, "tasks", t.word("Tasks"), ftll.design.TEXT_UI_STRONG, t.ink)
         for i in 0..totals.todos.len() {
             let task = totals.todos[i]

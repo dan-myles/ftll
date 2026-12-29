@@ -17,7 +17,7 @@ still missing or has only been checked with scripted data.
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
 | captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages and submitting answers from inside the batch. Answering through the Inbox worked. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
-| details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Change history and linked task navigation remain. |
+| details/mod, keys, scenes | construct_details | Checked the fork origin, live Git changes and New session. Verify jumps to subagent messages and linked issues. Change history and linked task navigation remain. |
 | visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. Expanded HTML scales the cached render. The desktop writer checks the PNG and uses an atomic replacement. |
 | three_d/mod, view, scenes | construct_stage | Verify reopening and orbit with a live renderer. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
 
@@ -87,6 +87,15 @@ project Board requested all labels. Details can open child forks listed
 in the sidebar and show the connected backend version. A disposable check
 confirmed that Set up project swarm preserved an existing draft and put an
 editable request in an empty composer without sending a command.
+
+The `thread-details` and `es-thread-details` captures show the checked-out
+branch, upstream counts, worktree, linked pull request, permission mode and
+context window. A native probe removed the PR and changed the checked-out
+branch with the panel open. Opening a fork origin set its reveal target.
+New session sent no command during a run and one command for two presses
+before acknowledgement. In a disposable OpenCode thread a model switch
+kept the earlier prompt. After Clear the same model received a fresh
+conversation and the thread transcript still contained the original text.
 
 A connected desktop run used a disposable project and local OpenCode fixture.
 The captain and a worker each created and claimed a task through MCP. The

@@ -81,6 +81,15 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "details" })
         app.construct.details = .Some(ftll.protocol.Thread { id: app.thread.clone(), project: app.project_id.clone(),
             title: app.status.clone(), backend: "OpenCode", status: .Idle, created_at: 0, updated_at: 0 })
+        app.git.thread = app.thread.value.clone()
+        app.git.project = app.project_id.value.clone()
+        app.git.workspace.status = .Some(ftll.protocol.GitStatus {
+            workspace: "~/worktrees/ftll/search-branches", worktree: true, repo: true, branch: .Some("ftll/search-branches"),
+            ahead: 2, behind: 0, staged: 0, unstaged: 1, untracked: 0, conflicted: 0, at: app.now_ms
+        })
+        app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 42, title: "Search branches", head: "ftll/search-branches",
+            url: "https://example.invalid/pull/42", state: .Open, checks: .Passing, review: .None })
+        app.composer.usage = .Some(ftll.protocol.Usage { context_tokens: 14920, context_window: .Some(200000) })
         app.construct.totals.turns.insert("r1", TurnFacts { start: 1000, end: .Some(43000), status: .Completed })
         app.construct.totals.input = 14920
         app.construct.totals.output = 842

@@ -92,7 +92,7 @@ priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
         entries.push(CommandEntry { id: "thread.promote", title: "Make this thread a swarm", command: .Area(.Construct, 4) })
     }
     entries.push(CommandEntry { id: "thread.details", title: "Thread details", command: .Area(.Construct, 2), chord: 'i', shortcut: "⌘I" })
-    if !app.thread.value.is_empty() && app.nav.page.is_none() {
+    if can_clear_session(app) {
         entries.push(CommandEntry { id: "thread.newSession", title: "New session in this thread", command: .Area(.Construct, 5) })
     }
 }
@@ -156,7 +156,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
     match move msg {
         .Command(code) => {
             if code == 5 {
-                if app.construct.clearing == 0 && !app.thread.value.is_empty() && app.nav.page.is_none() {
+                if can_clear_session(app) {
                     app.construct.clearing = area_request(mut app, .Construct, .Core(.ThreadClear { thread: app.thread.clone() }))
                 }
             }
