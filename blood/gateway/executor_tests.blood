@@ -12,6 +12,7 @@ test "Executor keeps only the key reference, masks echoed credentials and reject
         defer ftll.store.close(move db)
         let vault = ftll.secrets.open(dir.path())?
         defer ftll.secrets.close(move vault)
+        assert sanitized(r#"{"data":"synthetic\u002dtest"}"#,["synthetic-test"])? == r#"{"data":"[redacted]"}"#
         let state = runtime()
         defer close(move state)
         let _ = ftll.vaults.change(db,vault,"set","API",.None,.Set { value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
@@ -45,7 +46,7 @@ test "Executor keeps only the key reference, masks echoed credentials and reject
         assert db.integer("SELECT count(*) FROM events WHERE json LIKE '%synthetic-test%'",[])? == 0
         assert db.integer("SELECT count(*) FROM executor_settings WHERE instr(mode,'synthetic-test')>0",[])? == 0
         let request = ftll.protocol.executor.McpRequest { method: "POST",body: r#"[{"method":"initialize"},{"method":"tools/call"}]"# }
-        assert proxy(state,db,dir.path(),"one",move request)?.status == 403
+        assert proxy(state,db,dir.path(),"one",move request,.None)? is .Some(ftll.protocol.executor.McpResponse { status: 403, .. })
         let _ = control(state,db,dir.path(),.Configure { mode: .Off })?
         assert configured(db)? is .Off
     }

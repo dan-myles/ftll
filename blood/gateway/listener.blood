@@ -110,9 +110,24 @@ pub fn connection(dir: str, move fd: std.os.Fd) needs { Host,Network } fails { s
     }
 }
 
-pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network } {
-    loop {
-        let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
-        connection(dir,move fd) ?? ()
+priv fn accept_loop(dir: str, listener: std.os.Fd, env: std.sys.EnvMap)
+    needs { Network,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium,ftll.link.OpenSsl,std.sys.Fs,std.sys.Process,std.sys.Random } {
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        while !std.tasks.scope_cancelled() {
+            let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+            connection(dir,move fd) ?? ()
+        }
+    }
+}
+
+pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks } {
+    let env = std.sys.EnvMap.empty()
+    for key in ["PATH","LANG","HOME","TMPDIR","USER"] {
+        if std.sys.Env.var(key) is .Some(value) {
+            env = env.clone().set(key,value) ?? env.clone()
+        }
+    }
+    let _ = std.tasks.for_n_bounded(16,16) { _ =>
+        accept_loop(dir,listener,env)
     }
 }

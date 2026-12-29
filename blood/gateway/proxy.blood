@@ -20,8 +20,18 @@ priv fn checked_caller(db: ftll.store.Db, dir: str, machine: str, request: ftll.
     who.is_some()
 }
 
-priv fn forward(url: str, key: str, request: ftll.protocol.executor.McpRequest)
-    -> ftll.protocol.executor.McpResponse needs { Network } fails { ftll.construct.Rejected } {
+priv fn sanitized(text: str, mask: Vec<str>) -> str fails { ftll.construct.Rejected } {
+    if mask.is_empty() { return text.clone() }
+    // Decode JSON escapes before scrubbing, including in SSE data.
+    if (try std.json.Value.parse(text)) is .Ok(value) {
+        defer wipe_json(move value)
+        return clean(value,mask)?
+    }
+    ftll.protocol.secret.scrub(text,mask)
+}
+
+priv fn forward(url: str, key: str, request: ftll.protocol.executor.McpRequest, link: Option<view ftll.construct.Live>)
+    -> Option<ftll.protocol.executor.McpResponse> needs { Network } fails { ftll.construct.Rejected } {
     let local = check_url(url)?
     let method: http.Method = match request.method { "GET" => .Get,"DELETE" => .Delete,"POST" => .Post,_ => fail invalid("Invalid MCP method") }
     let req = http.ClientRequest.new(method,url).with_timeout(http.ClientTimeout { total_ms: 1200000 })
@@ -35,7 +45,7 @@ priv fn forward(url: str, key: str, request: ftll.protocol.executor.McpRequest)
         let stream = http.HttpStream.open(req,http.StreamConfig { allow_http: local,allow_private_ips: local,max_body_bytes: .Some(ftll.protocol.executor.MAX_RESPONSE) }) catch { _ => fail executor_error() }
         defer http.HttpStream.close(move stream)
         let status = stream.status()
-        if status == 401 || status == 403 { return ftll.protocol.executor.McpResponse.error(502,.Null,"Executor refused the construct credential") }
+        if status == 401 || status == 403 { return .Some(ftll.protocol.executor.McpResponse.error(502,.Null,"Executor refused the construct credential")) }
         let reply = ftll.protocol.executor.McpResponse { status }
         let mask: Vec<str> = []
         defer wipe_strings(move mask)
@@ -46,33 +56,67 @@ priv fn forward(url: str, key: str, request: ftll.protocol.executor.McpRequest)
                 reply.headers.push(ftll.protocol.Pair { first: name.clone(),second: ftll.protocol.secret.scrub(value,mask) })
             }
         }
+        if stream.header("content-type") is .Some(kind) && kind.starts_with("text/event-stream") {
+            let .Some(live) = link else { fail executor_error() }
+            live.begin_tail(reply)?
+            let parser = http.SseParser.new()
+            let sent: u64 = 0
+            loop {
+                let event = stream.next_sse(mut parser) catch { _ => fail executor_error() }
+                let .Some(frame) = move event else { break }
+                defer frame.data.zeroize()
+                defer frame.event.zeroize()
+                defer frame.id.zeroize()
+                let data = sanitized(frame.data,mask)?
+                defer data.zeroize()
+                let name = ftll.protocol.secret.scrub(frame.event,mask)
+                let id = ftll.protocol.secret.scrub(frame.id,mask)
+                let wire = http.format_sse_event(.Some(name),if id.is_empty() { .None } else { .Some(id) },data,frame.retry)
+                defer wire.zeroize()
+                sent += wire.len()
+                if sent > ftll.protocol.executor.MAX_RESPONSE { fail executor_error() }
+                live.write_tail(std.bytes.of_str(wire))?
+            }
+            live.finish_tail()?
+            return .None
+        }
         let bytes = stream.read_all_bytes() catch { _ => fail executor_error() }
         defer bytes.zeroize()
-        if bytes.len() > ftll.protocol.executor.MAX_INLINE { fail invalid("Executor response requires a streaming lane") }
         let text = std.text.from_utf8_slice(bytes) catch { _ => fail executor_error() }
         defer text.zeroize()
-        reply.body = ftll.protocol.secret.scrub(text,mask)
-        move reply
+        let safe = sanitized(text,mask)?
+        defer safe.zeroize()
+        if safe.len() > ftll.protocol.executor.MAX_RESPONSE { fail executor_error() }
+        if safe.len() > ftll.protocol.executor.MAX_INLINE {
+            let .Some(live) = link else { fail executor_error() }
+            live.begin_tail(reply)?
+            live.write_tail(std.bytes.of_str(safe))?
+            live.finish_tail()?
+            return .None
+        } else {
+            reply.body = safe.clone()
+        }
+        .Some(move reply)
     }
 }
 
-priv fn proxy(state: view Runtime, db: ftll.store.Db, dir: str, machine: str, move request: ftll.protocol.executor.McpRequest)
-    -> ftll.protocol.executor.McpResponse needs { Network,Host } fails { ftll.construct.Rejected } {
+priv fn proxy(state: view Runtime, db: ftll.store.Db, dir: str, machine: str, move request: ftll.protocol.executor.McpRequest, link: Option<view ftll.construct.Live>)
+    -> Option<ftll.protocol.executor.McpResponse> needs { Network,Host } fails { ftll.construct.Rejected } {
     defer request.body.zeroize()
     defer { for i in 0..request.headers.len() { request.headers[i].second.zeroize() } }
-    if (try request.validate()).is_err() { return ftll.protocol.executor.McpResponse.error(400,.Null,"Invalid MCP request") }
+    if (try request.validate()).is_err() { return .Some(ftll.protocol.executor.McpResponse.error(400,.Null,"Invalid MCP request")) }
     if !checked_caller(db,dir,machine,request) {
-        return ftll.protocol.executor.McpResponse.error(403,.Null,"Executor calls require a thread on this machine")
+        return .Some(ftll.protocol.executor.McpResponse.error(403,.Null,"Executor calls require a thread on this machine"))
     }
     let mode = configured(db)?
     if mode is .Managed { start(state,dir)? }
     let url = destination(db,mode)?
     let key = credential(db,dir,mode)?
     defer key.zeroize()
-    forward(url,key,request)?
+    forward(url,key,request,link)?
 }
 
-pub fn serve_executor(state: view Runtime, dir: str, move work: ftll.construct.Work)
+pub fn serve_executor(state: view Runtime, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
     -> str needs { Host,Network } fails { ftll.construct.Rejected } {
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
     defer ftll.store.close(move db)
@@ -81,7 +125,8 @@ pub fn serve_executor(state: view Runtime, dir: str, move work: ftll.construct.W
             defer json.zeroize()
             let request = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail invalid("Invalid MCP request") }
             let .ExecutorMcp { value } = move request else { fail invalid("Expected executor.mcp") }
-            let response = proxy(state,db,dir,machine,move value) ?? ftll.protocol.executor.McpResponse.error(503,.Null,"Executor unavailable")
+            let result = proxy(state,db,dir,machine,move value,link) ?? .Some(ftll.protocol.executor.McpResponse.error(503,.Null,"Executor unavailable"))
+            let .Some(response) = move result else { return "" }
             std.json.encode(ftll.protocol.CoreReply.ExecutorMcp { response: move response })
         }
         .Command { json, .. } => {
