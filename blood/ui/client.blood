@@ -268,13 +268,17 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         .Usage => return
     }
     if item.parent is .Some(parent) && agent_step(mut app, parent, item, mut message) { return }
+    if message.delegation.is_some() { message.delegation_tools = app.transcript.tools }
     if item.body is .Tool { images, .. } && !images.is_empty() {
         tool_images(mut message, item.id, images)
     }
     message.author = !(item.body is .UserMessage || item.body is .SystemNotice || item.body is .Compaction)
     if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
+    if item.parent.is_none() && item.body is .AssistantMessage { text, .. } {
+        message.reply_source = text.clone()
+        if !inherited { message.source_item = .Some(item.id.clone()) }
+    }
     if !inherited && item.parent.is_none() {
-        if item.body is .AssistantMessage { message.source_item = .Some(item.id.clone()) }
         if item.body is .UserMessage && !message.wake {
             message.source_item = .Some(item.id.clone())
             message.push(Line { text: "", kind: .Footer })
@@ -337,13 +341,14 @@ pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
         sync_height(mut transcript,row)
         return
     }
+    if transcript.messages[row].reply.is_some() { transcript.messages[row].reply_source.push(text) }
     transcript.messages[row].append(text)
     sync_height(mut transcript, row)
 }
 
 priv fn sync_height(mut transcript: Transcript, row: u64) {
     let old = transcript.heights.top(row + 1)
-    let size = if transcript.messages[row].folded || transcript.messages[row].folded_by.is_some() { 0 } else { transcript.messages[row].heights.total() }
+    let size = if hidden_message(transcript.tools,transcript.messages[row]) { 0 } else { transcript.messages[row].heights.total() }
     transcript.heights.set(row, size)
     if transcript.follow { transcript.scroll = transcript.bottom() }
     else if old <= transcript.scroll { transcript.scroll += transcript.heights.top(row + 1) - old }
@@ -355,7 +360,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     app.parent_title = if snapshot.thread.forked_from is .Some(origin) { origin.title.clone() } else { "" }
     app.side_parent = if snapshot.thread.forked_from is .Some(origin) && origin.side_chat { .Some(origin.thread.clone()) } else { .None }
     stop_voice(mut app)
-    app.transcript = Transcript { host: app.transcript.host }
+    app.transcript = Transcript { host: app.transcript.host, tools: app.transcript.tools }
     hub_focus(mut app.transcript, app.hub.snapshot.is_pm(app.thread), app.hub.all_activity)
     app.goal = Goal {}
     app.goal_events.clear()

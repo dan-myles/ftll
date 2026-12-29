@@ -1,0 +1,48 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+priv enum ToolVisibility { All, HideSuccessful, None }
+
+priv fn tool_label(t: ftll.design.Theme, mode: ToolVisibility) -> str {
+    t.word(match mode {
+        .All => "All tools"
+        .HideSuccessful => "Hide successful"
+        .None => "Hide tools"
+    })
+}
+
+priv fn hidden_call(mode: ToolVisibility, line: Line) -> bool {
+    let .Some(info) = line.call else { return false }
+    info.operation && (mode == .None || (mode == .HideSuccessful && info.completed))
+}
+
+priv fn hidden_message(mode: ToolVisibility, m: Message) -> bool {
+    if m.folded || (mode == .All && m.folded_by.is_some()) { return true }
+    if m.blocks.is_empty() { return false }
+    let k = if m.blocks[0].fold_end > 0 && m.blocks.len() > 1 { 1 } else { 0 }
+    hidden_call(mode,m.blocks[k])
+}
+
+// A folded group keeps the original first call in block 1. Suppress the
+// summary while filtering, then restore the user's expansion on return.
+priv fn filter_calls(mut t: Transcript, mode: ToolVisibility) {
+    if mode == t.tools { return }
+    t.tools = mode
+    for i in 0..t.messages.len() {
+        if t.messages[i].blocks.is_empty() { continue }
+        if t.messages[i].blocks[0].fold_end > 0 && t.messages[i].blocks.len() > 1 {
+            let show = mode != .All || t.messages[i].blocks[0].expanded
+            card_visibility(mut t.messages[i],0,mode == .All)
+            card_visibility(mut t.messages[i],1,show)
+        } else if t.messages[i].delegation.is_some() {
+            t.messages[i].delegation_tools = mode
+            let open = t.messages[i].blocks[0].expanded
+            for k in 2..t.messages[i].blocks.len()-1 {
+                if t.messages[i].blocks[k].call.is_some() { card_visibility(mut t.messages[i],k,open) }
+            }
+        } else if t.messages[i].blocks[0].call.is_none() && t.messages[i].folded_by.is_none() { continue }
+        sync_height(mut t,i)
+    }
+    t.scroll = std.num.clamp(t.scroll,t.floor(),t.bottom())
+    t.revision += 1
+}

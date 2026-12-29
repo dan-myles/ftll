@@ -33,7 +33,7 @@ priv fn agent_card(item: ftll.protocol.TurnItem) -> Message {
 
 priv fn card_visibility(mut m: Message, block: u64, show: bool) {
     let line = m.blocks[block]
-    let hide = !show || line.text.is_empty()
+    let hide = !show || line.text.is_empty() || hidden_call(m.delegation_tools,line)
     let h = if hide { 0 } else { ui.engine.height_units(std.num.max(estimate(line),line.layout.height)) }
     m.blocks[block].hidden = hide
     m.heights.set(block,h)

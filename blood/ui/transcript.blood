@@ -39,6 +39,8 @@ pub struct Line {
 
 pub struct Message {
     quoted_prompt: Option<str> = .None
+    reply_source: str = ""
+    delegation_tools: ToolVisibility = .All
     failure: Option<FailureKind> = .None
     delegation: Option<Delegation> = .None
     origin: Option<ftll.protocol.ForkOrigin> = .None
@@ -59,6 +61,7 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    tools: ToolVisibility = .All
     last_error: Option<u64> = .None
     recovery: Option<u64> = .None
     zoomed: Option<Point> = .None
@@ -113,7 +116,7 @@ pub fn Transcript.selected_text(t: Transcript) -> str {
     let (a, b) = ordered(t)
     let result = ""
     for i in a.row..std.num.min(b.row + 1, t.messages.len()) {
-        if t.messages[i].folded_by.is_some() { continue }
+        if hidden_message(t.tools,t.messages[i]) { continue }
         let first = if a.row == i { a.block } else { 0 }
         let end = t.messages[i].blocks.len()
         let separator = false
@@ -145,7 +148,7 @@ pub fn Message.push(mut m: Message, move line: Line) {
 
 pub fn Transcript.push(mut t: Transcript, move message: Message) {
     if message.blocks.is_empty() { message.push(Line { text: "" }) }
-    t.heights.push(message.heights.total())
+    t.heights.push(if hidden_message(t.tools,message) { 0 } else { message.heights.total() })
     t.revision += 1
     t.messages.push(move message)
 }

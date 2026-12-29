@@ -213,18 +213,18 @@ priv fn remember_turn(mut totals: ThreadTotals, run: ftll.protocol.Run) {
     totals.turns.insert(run.id.value.clone(), facts)
 }
 
-priv fn reply_facts(mut v: ui.View<Msg>, t: ftll.design.Theme, totals: ThreadTotals, run: ftll.protocol.RunId) {
+priv fn reply_facts(mut v: ui.View<Msg>, t: ftll.design.Theme, totals: ThreadTotals, run: ftll.protocol.RunId, paused: bool) {
     let .Some(facts) = totals.turns.lookup(run.value) else { return }
     let words: Vec<str> = []
-    if facts.status == .Interrupted { words.push("Interrupted") }
-    if facts.status == .Failed { words.push("Failed") }
+    if facts.status == .Interrupted { words.push(t.word("Interrupted")) }
+    if facts.status == .Failed { words.push(if paused { t.word("Paused") } else { t.word("Failed") }) }
     if facts.end is .Some(end) && facts.start > 0 && end >= facts.start {
-        let seconds = (end - facts.start) / 1000
-        words.push(if seconds > 59 { "${seconds / 60}m ${seconds % 60}s" } else { "${seconds}s" })
+        words.push(elapsed_work(end - facts.start))
     }
     if facts.reported {
-        words.push("${facts.input} in")
-        words.push("${facts.output} out")
+        let es = t.language == .Spanish
+        words.push(if es { "${token_count(facts.input)} entrada" } else { "${token_count(facts.input)} in" })
+        words.push(if es { "${token_count(facts.output)} salida" } else { "${token_count(facts.output)} out" })
         if facts.cost > 0.0 {
             let cents = (facts.cost * 100.0 + 0.5).to_u64()
             let fraction = "${100 + cents % 100}"

@@ -67,14 +67,14 @@ priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
     }
     for index in i..=row {
         if t.messages[index].reply != run { continue }
+        if !speak {
+            if t.messages[index].reply_source.is_empty() { continue }
+            if !text.is_empty() { text.push("\n\n") }
+            text.push(t.messages[index].reply_source)
+            continue
+        }
         for block in t.messages[index].blocks {
             if block.call.is_some() || block.kind == .Footer || block.kind == .Rule || block.kind == .Disclosure { continue }
-            if !speak {
-                if block.kind == .CodeHeader { continue }
-                if !text.is_empty() { text.push("\n") }
-                text.push(block.text)
-                continue
-            }
             if block.kind == .Code || block.hidden { continue }
             let words = if block.kind == .CodeHeader { "A code block in ${block.text}." } else { block.text.clone() }
             for c in words.chars() {
@@ -94,7 +94,11 @@ priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
 
 priv fn voice_action(mut app: App, action: VoiceAction, mut cmds: ui.Cmds<Msg>) {
     match action {
-        .Copy(row) => app.clipboard = .Some(reply_text(app.transcript, row, false))
+        .Copy(row) => {
+            let text = reply_text(app.transcript,row,false)
+            if text.is_empty() { app.problem = app.theme.word("This turn has no reply to copy") }
+            else { app.clipboard = .Some(move text) }
+        }
         .Read(row) => {
             if app.speech.reading == .Some(row) { stop_voice(mut app); return }
             let words = reply_text(app.transcript, row, true)

@@ -14,7 +14,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/context.rs | composer.blood, ../desktop/prompt_store.blood | Partial. terminal_excerpt.blood adds removable selections to the next message. Up to eight excerpts stay with the thread in memory. Restored prompts include quote, file paths and conversation. Switch draft cycles through conflicting copies. |
 | composer/input.rs | prompt_editor.blood, prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial. Shared multiline editor, IME preedit, selection, undo and clipboard. Spellcheck, native candidate placement and height animation remain. |
 | composer/keys.rs | prompt_editor.blood, prompt_prefs.blood | Partial |
-| composer/limits.rs | allowance.blood, ../desktop/assets.blood | Partial. Fullest meter and scheduled retry. The retry action moves into a failed turn when the provider reports a limit. Missing account tooltip. |
+| composer/limits.rs | allowance.blood, ../desktop/assets.blood | The fullest meter appears from 75%. Hover for account and meter details. A stopped turn offers a scheduled retry. The thread bar and sidebar show its time. |
 | composer/logins.rs | logins.blood, pickers.blood, client.blood | Partial |
 | composer/mentions.rs | mentions.blood, composer.blood | Thread, project, model and file choices. Only picked paths become workspace attachments. |
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
@@ -69,7 +69,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
 | thread/images.rs | images.blood, message_image.blood, sent_previews.blood, construct_images.blood, scenes.blood, viewport.blood | Partial. Visible sent and tool thumbnails, full image on demand, zoom, wheel pan and sibling navigation. Gesture and keyboard parity unverified. |
 | speech.rs | voice.blood, ../desktop/speech.blood | Partial. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
-| thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood, subagents.blood | Partial. Expand a delegation to see its prompt and child steps. The result stays visible unless repeated by an expanded reply. Nested delegations use indented text. |
+| thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood, subagents.blood | Partial. Expand a delegation to see its prompt and child steps. The result stays visible unless repeated by an expanded reply. Nested delegations use indented text. Copy preserves the reply Markdown across steps. The footer shows elapsed time, tokens and any charge. |
 | thread/links.rs | markdown.blood, file_links.blood | Inline paths, line and column suffixes, Markdown line anchors, workspace confinement and draft guard. |
 | thread/markdown.rs | markdown.blood, fences.blood, disclosures.blood | Partial. Code fences use Blood syntax plus Go, HTML, CSS, Markdown and Dockerfile. Unknown languages keep their label and Copy with plain text. Rune has a larger lexer set. |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
@@ -80,7 +80,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/side.rs | side_chat.blood, layout.blood, viewport.blood, ../desktop/side_chat.blood | Partial. Fork questions and quotes open a new window. The two panes share measured rows with independent scrolling. Nested chats follow the parent chain and show depth. Quoted messages keep the original text for recall and rewind. Live fork verification remains. |
 | thread/state.rs | transcript.blood, selection.blood | Partial |
 | thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
-| thread/timeline.rs | layout.blood, heights.blood, selection.blood | Partial. Wrapped lists use the same marker advance for drawing and selection. |
+| thread/timeline.rs | layout.blood, heights.blood, selection.blood, tool_visibility.blood | Partial. Header filters hide successful or all calls. File changes stay visible and Find reveals hidden hits. Wrapped lists use the same marker advance for drawing and selection. |
 | widgets/confirm.rs | navigation.blood, ../design/overlays.blood | Partial. Shared sheets and dialog surfaces. Form focus and keyboard parity unverified. |
 | widgets/menu.rs | sidebar_menu.blood, ../design/overlays.blood | Partial. Context menus and menu panels. |
 | widgets/mod.rs | navigation.blood, ../design/overlays.blood | Partial. Shared overlay surfaces. Retry actions remain specific to each area. |

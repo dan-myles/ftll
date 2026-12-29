@@ -52,6 +52,7 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
 }
 
 priv fn input(t: Transcript, e: ui.InputEvent, history: bool) -> ui.Reply<Msg> {
+    if t.heights.total() == 0 { return .Pass }
     if t.split && !history && t.floor() >= t.heights.total() && !t.dragging { return .Pass }
     if !history && t.keyboard_focus {
         match e.kind {
@@ -191,7 +192,8 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                     }
                     restore_choice(mut v, theme, run)
                     if app.construct.details is .Some(thread) && thread.id == app.thread {
-                        reply_facts(mut v, app.theme, app.construct.totals, run)
+                        let paused = limit_card(app) && app.transcript.recovery is .Some(at) && app.transcript.messages[at].turn == .Some(run.clone())
+                        reply_facts(mut v, app.theme, app.construct.totals, run, paused)
                     }
                 }
             }
@@ -292,7 +294,7 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
                 while row <= last {
                     let i = row
                     row += 1
-                    if t.messages[i].folded || t.messages[i].folded_by.is_some() {
+                    if hidden_message(t.tools,t.messages[i]) {
                         row = t.heights.seek(t.heights.top(i))
                         if row <= i { break }
                         continue

@@ -47,8 +47,13 @@ priv fn side_status(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protoco
     }
 }
 
-priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.Thread, age: str, name: str, limited: bool) {
+priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.Thread, age: str, name: str, limited: bool, offset: i64) {
     v.row("detail", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        if row.resume_at is .Some(resume) && resume.after == row.sidebar.finished && (row.status == .Failed || row.status == .Interrupted) {
+            let when = turn_time(resume.at,offset)
+            ftll.design.label(mut v,t,"resumes","${t.word("Resumes at")} $when",ftll.design.TEXT_LIST_META,t.ink2)
+            return
+        }
         if limited { ftll.design.label(mut v,t,"paused",if t.language == .Spanish { "En pausa por límite de uso" } else { "Paused at usage limit" },ftll.design.TEXT_LIST_META,t.ink2) }
         else if row.status is .Failed { ftll.design.label(mut v, t, "failed", t.word("Failed"), ftll.design.TEXT_LIST_META, t.failure) }
         if row.pr is .Some(pr) {
@@ -94,6 +99,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
             v.row(key, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_LOCATION), align: .Center, style,
                 pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), gap: ftll.design.SPACE_X2 }) { mut v =>
                 if row.waiting { ftll.design.mark(mut v, t, "waiting", .Waiting) }
+                else if thread.resume_at.is_some() || row.limited { ftll.design.icon(mut v,"paused",ftll.design.GLYPH_CLOCK,t.ink2) }
                 else if thread.status is .Failed { ftll.design.mark(mut v, t, "failed", .Failed) }
                 else { ftll.design.lamp(mut v, t, "status", if thread.status is .Running { .Live } else { .Offline }, 7.0) }
                 v.col("body", ui.Box { gap: ftll.design.SPACE_X1, justify: .Center }) { mut v =>
@@ -118,7 +124,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                         let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
                         if row.moving is .Some(progress) && progress.step != .Done {
                             ftll.design.label(mut v, t, "transfer", side_transfer_text(progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink2 })
-                        } else { side_detail(mut v, t, thread, age, name, row.limited && thread.status == .Failed) }
+                        } else { side_detail(mut v, t, thread, age, name, row.limited && thread.status == .Failed, app.zone_seconds) }
                     }
                 }
             }

@@ -160,7 +160,7 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
     t.width = width
     t.height = height
     t.host = host
-    if t.messages.is_empty() {
+    if t.messages.is_empty() || t.heights.total() == 0 {
         t.scroll = if t.follow { t.bottom() } else { std.num.clamp(t.scroll, 0, t.bottom()) }
         return changed
     }

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Allowance {
+    summary: str = ""
     refresh: bool = false
     reading: Option<u64> = .None
     saving: Option<u64> = .None
@@ -59,7 +60,13 @@ priv fn allowance_reply(mut app: App, reply: ftll.protocol.Reply) {
     let .Core(.UsageLimits { limits }) = reply else { return }
     app.allowance.known = .Some(app.now_ms)
     app.allowance.meter = .None
-    if limits is .Some(value) && value.fullest() is .Some(meter) { app.allowance.meter = .Some(meter.to_owned()) }
+    app.allowance.summary = ""
+    if limits is .Some(value) && value.fullest() is .Some(meter) {
+        app.allowance.meter = .Some(meter.to_owned())
+        let meters: Vec<str> = []
+        for entry in value.meters { meters.push("${entry.label} ${(entry.percent + 0.5).to_i64()}%") }
+        app.allowance.summary = "${value.account} · ${std.text.join(meters, ", ")}"
+    }
 }
 
 // The machine checks the finished-run count again when it accepts a retry.
@@ -79,6 +86,19 @@ priv fn allowance_height(app: App) -> f32 {
         return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SPACE_X3
     }
     ftll.design.TEXT_UI.line_height * app.theme.text_scale
+}
+
+priv fn allowance_help(app: App, mut v: ui.View<Msg>, key: str) {
+    if app.allowance.summary.is_empty() { return }
+    let detail = app.allowance.summary.clone()
+    if allowance_time(app) is .Some(at) && app.allowance.clock_at == .Some(at) && !app.allowance.clock.is_empty() {
+        let clock = app.allowance.clock
+        detail.push(if app.theme.language == .Spanish { " · Se restablece a las $clock" } else { " · Resets at $clock" })
+    }
+    v.describe_label(detail)
+    v.on_input_masked(ui.InputMask.of(.Leave), |move _| .Pass)
+    let visible = v.hovered() == v.scope_id().child(key)
+    ftll.design.tooltip(mut v,app.theme,"account-limits",detail,visible)
 }
 
 priv fn allowance_view(app: App, mut v: ui.View<Msg>) {
@@ -104,6 +124,7 @@ priv fn allowance_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.icon(mut v, "clock", ftll.design.GLYPH_CLOCK, t.ink2)
             v.col("words", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                 ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_UI_STRONG, t.ink)
+                allowance_help(app,mut v,"title")
                 ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, t.ink2)
             }
             ftll.design.button(mut v, t, "retry", action, .ScheduleRetry(after, at, cancel))
@@ -115,5 +136,6 @@ priv fn allowance_view(app: App, mut v: ui.View<Msg>) {
             if es { "$title. Se restablece a las $when" } else { "$title, resets at $when" }
         } else { title.clone() }
         ftll.design.label(mut v, t, "limit", words, ftll.design.TEXT_UI, t.ink2)
+        allowance_help(app,mut v,"limit")
     }
 }

@@ -7,6 +7,7 @@ pub struct Call {
     result: str
     failed: bool = false
     operation: bool = false
+    completed: bool = false
     paths: Vec<str> = []
     counts: Vec<(u64, u64)> = []
     added: u64 = 0
@@ -137,7 +138,10 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
     if (try target.find("\n")).ok() is .Some(n) { target = target[0..n].clone() }
     if target.len() > 256 { target = target[0..target.floor_char_boundary(256)].clone(); target.push("…") }
     if !target.is_empty() { verb.push("  $target") }
-    if info.operation { info.heading = verb.clone() }
+    if info.operation {
+        info.heading = verb.clone()
+        info.completed = !running && !info.failed
+    }
     let line = Line { text: move verb, kind: .Command, detail, call: .Some(move info) }
     if running && item.body is .CommandExecution { stream_command(mut line,"") }
     single(move line)
@@ -184,6 +188,7 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
         while i < end {
             if t.messages[i].blocks.is_empty() || t.messages[i].blocks[0].fold_end != 0 { break }
             let .Some(call) = t.messages[i].blocks[0].call else { break }
+            if i > row && !call.operation { break }
             failed = failed || call.failed
             if call.operation { calls += 1 }
             for k in 0..call.paths.len() {
@@ -204,9 +209,10 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
             added += call.added
             removed += call.removed
             i += 1
+            if !call.operation { break }
         }
         let count = if calls == 1 { "1 tool call" } else { "$calls tool calls" }
-        if calls <= 6 || t.messages[row].blocks.len() != 1 { continue }
+        if t.tools != .All || calls <= 6 || t.messages[row].blocks.len() != 1 { continue }
         if failed { count.push(" · Failed") }
         let label = if ms > 0 && !timed { "Worked for ${elapsed_work(ms)} · $count" } else { count.clone() }
         timed = true

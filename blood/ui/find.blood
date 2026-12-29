@@ -48,6 +48,10 @@ priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
 }
 
 priv fn find_reveal(mut app: App, p: Point) {
+    if app.transcript.tools != .All && (hidden_message(app.transcript.tools,app.transcript.messages[p.row]) ||
+        hidden_call(app.transcript.tools,app.transcript.messages[p.row].blocks[p.block])) {
+        filter_calls(mut app.transcript,.All)
+    }
     hub_reveal(mut app.transcript, p.row)
     if app.transcript.messages[p.row].folded_by is .Some(row) { fold_calls(mut app.transcript, row) }
     if p.block > 0 && app.transcript.messages[p.row].blocks[0].fold_end > 0 && !app.transcript.messages[p.row].blocks[0].expanded {

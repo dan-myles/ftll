@@ -63,7 +63,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "name", t.word("Home"), ftll.design.TEXT_BAR_TITLE, t.ink)
             v.describe_heading()
         } else {
-            if width >= 345.0 {
+            if width >= 345.0 && (!linked || width >= 640.0) {
                 ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
                 let project = t.font(ftll.design.TEXT_UI)
                 v.text_box("project", app.project, .Fixed(std.num.min(if compact { 32.0 } else { 96.0 }, v.measure_text(app.project, project) + 1.0)), .Fixed(project.line_height),
@@ -92,7 +92,9 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         if app.run.is_none() && !files_waiting(app) && stopped_after(app).is_some() && allowance_time(app).is_some() && !app.allowance.clock.is_empty() {
             ftll.design.icon(mut v, "paused", ftll.design.GLYPH_CLOCK, t.ink2)
             let when = app.allowance.clock
-            ftll.design.label(mut v, t, "pause", if t.language == .Spanish { "En pausa hasta las $when" } else { "Paused until $when" }, ftll.design.TEXT_UI, t.ink2)
+            let label = if resume_time(app).is_some() { "${t.word("Resumes at")} $when" }
+                else if t.language == .Spanish { "En pausa hasta las $when" } else { "Paused until $when" }
+            ftll.design.label(mut v, t, "pause", label, ftll.design.TEXT_UI, t.ink2)
         }
         if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if linked { pilot_header(app, mut v, width) }
@@ -108,6 +110,16 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         }
         if width >= 690.0 && !show_branch { script_button(app, mut v, false) }
         if !compact { machine_thread_controls(app,mut v) }
+        if width >= 385.0 && !app.thread.value.is_empty() && !app.transcript.manager {
+            let label = tool_label(t,app.transcript.tools)
+            if width >= 685.0 && !linked && (!show_branch || width >= 945.0) {
+                ftll.design.button(mut v,t,"tools",label,.CycleTools,ftll.design.Button { tone: .Quiet })
+            } else {
+                let icon = if app.transcript.tools == .All { ftll.design.GLYPH_WRENCH } else { ftll.design.GLYPH_LIST_FILTER }
+                icon_button(mut v,t,"tools",icon,label,.CycleTools)
+                ftll.design.tooltip(mut v,t,"tool-mode",label,v.hovered() == v.scope_id().child("tools"))
+            }
+        }
         if width >= 288.0 { icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, t.word("Find in thread"), .FindOpen(find)) }
         if width >= 320.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, t.word("Toggle terminal"), .Terminal) }
         let overview = app.transcript.manager && app.nav.page.is_none() && app.nav.panel.is_none()

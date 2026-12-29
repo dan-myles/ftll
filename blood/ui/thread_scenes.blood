@@ -153,6 +153,7 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
         "long-line" => "A long line",
         "tools" => "Tool calls",
         "tools-folded" => "Tool calls, folded",
+        "tools-failures" | "tools-hidden" => "Check the workspace",
         "reasoning" => "Reasoning",
         "dividers" => "Errors and dividers",
         "subagent" | "subagent-plan" => "Subagents and plans",
@@ -167,6 +168,12 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
     match name {
         "stress" => sample_stress(mut s)
         "state-fresh" => s.thread.machine = .Some(ftll.protocol.MachineId { value: "studio" })
+        "tools-hidden" | "tools-failures" => {
+            sample_tools(mut s,true)
+            sample_item(mut s,.Usage { usage: ftll.protocol.TokenUsage {
+                input: 3200, output: 142, cache_read: 2100, cache_write: 0, reasoning: 30, cost: 0.08
+            } })
+        }
         "tools" | "tools-folded" => sample_tools(mut s, name == "tools-folded")
         "subagent" | "subagent-plan" => sample_agents(mut s)
         "long-message" => {
@@ -236,6 +243,8 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
         }
     }
     sample_restore(mut app, s)
+    if name == "tools-failures" { filter_calls(mut app.transcript,.HideSuccessful) }
+    if name == "tools-hidden" { filter_calls(mut app.transcript,.None) }
     if name == "reasoning" { toggle_detail(mut app.transcript, Point { row: 2 }) }
     if name == "tools" { toggle_detail(mut app.transcript, Point { row: 6 }) }
     if name == "quote" || name == "quote-chip" {

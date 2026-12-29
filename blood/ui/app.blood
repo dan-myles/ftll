@@ -102,6 +102,7 @@ pub enum Msg {
     PanelGrip(f32)
     PanelDrag(f32)
     RecallPanel
+    CycleTools
     StepPanel(bool)
     SelectPanel(str)
     Voice(VoiceAction)
@@ -220,7 +221,7 @@ pub fn reset_thread(mut app: App) {
     app.models = Models {}
     app.model = ""
     app.find = Find {}
-    app.transcript = Transcript { host: app.transcript.host }
+    app.transcript = Transcript { host: app.transcript.host, tools: app.transcript.tools }
     app.goal = Goal {}
     app.goal_events.clear()
     app.slash = SlashCommands {}
@@ -259,6 +260,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .PanelDrag(dx) => {
             app.window_prefs.width = .Some((app.window_prefs.drag-dx).clamp(ftll.design.SIZE_PANEL_MIN,960.0).round().to_u32())
             app.window_prefs.panel_changed = true
+        }
+        .CycleTools => {
+            let next: ToolVisibility = match app.transcript.tools { .All => .HideSuccessful, .HideSuccessful => .None, .None => .All }
+            filter_calls(mut app.transcript,next)
+            refresh(mut app)
         }
         .RecallPanel => recall_panel(app,mut cmds)
         .StepPanel(previous) => {
