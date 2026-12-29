@@ -321,6 +321,7 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
             let progress = arrival(s,n)
             if progress <= 0.0 { continue }
             if token(n,"enter") != "fade" { r.y += (1.0-progress)*ftll.design.MOTION_RISE }
+            if n.kind == "label" && r.x < work.x && work.x > 0.0 { r.x = work.x+8.0 }
             if n.kind == "text" || n.kind == "label" || n.kind == "option" {
                 r.w = r.w.min((size.w-r.x-8.0).max(1.0))
             }
@@ -338,6 +339,11 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
                 if n.props.contains("line") { st.border = .Some(colour(t,token(n,"line")))
                     st.border_w = 1.0 }
                 st.radius = if token(n,"r") == "pill" { r.h*0.5 } else { ftll.design.BRAND_RADIUS_CARD }
+            }
+            // Anchored panel children are siblings in the flat paint list.
+            // Place their text above the panel's full-surface glass pass.
+            if n.id.parent() is .Some(parent) {
+                if s.doc.node(parent) is .Some(panel) { st.overlay = panel.kind == "panel" }
             }
             st.opacity = progress
             st.animate = !s.reduced_motion && !t.reduced_motion

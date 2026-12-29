@@ -39,6 +39,7 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool,nar
     app.state.beside_chat = true
     for line in source.lines() {
         if (try line.strip_prefix("# The user: ")) is .Ok(text) { app.chat.question = text.replace("\"","") }
+        if (try line.strip_prefix("# Iris, unprompted: ")) is .Ok(text) { app.chat.reply = text.replace("\"","") }
         if (try line.strip_prefix("# Iris: ")) is .Ok(text) { app.chat.reply = text.replace("\"","") }
     }
     if output.contains("scene-") {

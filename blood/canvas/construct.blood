@@ -88,13 +88,15 @@ pub fn construct<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,chat: Conver
         v.col("chat",position(dock.x+49.0,y)) { mut v =>
             v.scroll("conversation",ui.Box.fixed(width+60.0,(dock.y+dock.h-y-12.0).max(1.0))) { mut v =>
                 v.col("body",ui.Box { gap: 0.0 }) { mut v =>
-                    v.row("prompt",ui.Box { gap: 16.0,align: .Center }) { mut v =>
-                        v.col("who",ui.Box { w: .Fixed(44.0),align: .Center }) { mut v =>
-                            label(mut v,t,"you","You",ftll.design.FONT_BODY_STRONG,t.ink2)
+                    if !chat.question.is_empty() {
+                        v.row("prompt",ui.Box { gap: 16.0,align: .Center }) { mut v =>
+                            v.col("who",ui.Box { w: .Fixed(44.0),align: .Center }) { mut v =>
+                                label(mut v,t,"you","You",ftll.design.FONT_BODY_STRONG,t.ink2)
+                            }
+                            ftll.design.paragraph(mut v,t,"question",chat.question,t.ink2,ftll.design.FONT_LEAD)
                         }
-                        ftll.design.paragraph(mut v,t,"question",chat.question,t.ink2,ftll.design.FONT_LEAD)
+                        v.spacer("before",.Hug,.Fixed(48.0))
                     }
-                    v.spacer("before",.Hug,.Fixed(48.0))
                     v.row("answer",ui.Box { gap: 16.0 }) { mut v =>
                         v.col("who",ui.Box { w: .Fixed(44.0),align: .Center }) { mut v =>
                             if chat.mark is .Some(art) { ftll.design.artwork(mut v,"mark",art,40.0) }

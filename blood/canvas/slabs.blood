@@ -40,6 +40,15 @@ priv fn surface(mut batch: Vec<ui.engine.TriInst>,a: ui.canvas.Pt,b: ui.canvas.P
         let y = a.y+u*(b.y-a.y)+v*(d.y-a.y)
         quad(mut batch,Box { x,y,w: 1.6,h: 1.6 },ink.scale_alpha(0.1+0.72*hash(i.to_f32(),seed,2.0)))
     }
+    let corners = [a,b,c,d,a]
+    for j in 0..4 {
+        let start = corners[j]
+        let end = corners[j+1]
+        let length = start.dist(end).max(0.01)
+        let dx = (start.y-end.y)*0.8/length
+        let dy = (end.x-start.x)*0.8/length
+        face(mut batch,start,end,end.translate(dx,dy),start.translate(dx,dy),ink.scale_alpha(0.55))
+    }
 }
 
 priv fn slabs(mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,live: Live,t: ftll.design.Theme,mut budget: u64) {
