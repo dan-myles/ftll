@@ -67,6 +67,7 @@ priv fn install_commands(app: Object, delegate: Object, cls: Class) -> bool need
         for j in 0..ids.len() {
             let id = ids[j]
             let item = Cocoa.add(menu, native_text(titles[j]), action, ns(c""))
+            Cocoa.attach(item, Cocoa.sel_register(c"ftllCommandTitle"), Cocoa.caption(item), 1)
             Cocoa.target(item, delegate)
             Cocoa.represent(item, native_text("menu.$id"))
             Cocoa.push(items, item)
@@ -76,6 +77,7 @@ priv fn install_commands(app: Object, delegate: Object, cls: Class) -> bool need
 }
 
 priv struct NativeMenu {
+    language: ftll.design.Language = .English
     state: Option<ftll.ui.MenuState> = .None
     entries: Vec<ftll.ui.MenuCommand> = []
 }
@@ -85,7 +87,8 @@ priv fn sync_menu(mut menu: NativeMenu, state: ftll.ui.App) needs { Cocoa } {
     if next.is_some() && next == menu.state { return }
     menu.state = next
     let entries = ftll.ui.menu_commands(state)
-    if entries == menu.entries { return }
+    if entries == menu.entries && menu.language == state.theme.language { return }
+    menu.language = state.theme.language
     menu.entries = move entries
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
@@ -97,6 +100,10 @@ priv fn sync_menu(mut menu: NativeMenu, state: ftll.ui.App) needs { Cocoa } {
         if !name.starts_with("menu.") { continue }
         Cocoa.attach(item, available, Object { raw: 0 }, 1)
         Cocoa.shortcut(item, ns(c""))
+        // Unavailable commands still have visible titles. Reset them when
+        // changing language or switching away from a thread-specific action.
+        let original = Cocoa.attached(item, Cocoa.sel_register(c"ftllCommandTitle"))
+        if original.raw != 0 { Cocoa.set_title(item, native_word(menu.language, Cocoa.bytes(original).to_str() ?? "")) }
         for entry in menu.entries {
             if entry.id != name[5..name.len()] { continue }
             Cocoa.attach(item, available, Cocoa.represented(item), 1)

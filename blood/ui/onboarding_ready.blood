@@ -57,9 +57,9 @@ priv fn setup_ready(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
             else { "$first and $second are connected. Your construct makes both available across your fleet." }
         } else if p.accounts.is_empty() && free {
             if es { "FTLL es experimental. Te recomendamos hacer un recorrido breve antes de empezar tu primer hilo." }
-            else { "FTLL is experimental. We recommend a quick tour before you start your first thread." }
+            else { t.word("FTLL is experimental. We recommend a quick tour before you start your first thread.") }
         } else if es { "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo." }
-            else { "FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work." }
+            else { t.word("FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work.") }
         setup_copy(t, mut v, width, t.word("FTLL is ready."), lead)
         v.col("facts", ui.Box {}) { mut v =>
             ftll.design.rule(mut v, t, "before")

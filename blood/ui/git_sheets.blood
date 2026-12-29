@@ -258,7 +258,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 }
                 "commit" => {
                     v.key(.Enter, ui.Mods { cmd: true }, .Git(.Edit(.Review(.None))))
-                    ftll.design.button(mut v, t, "submit", g.form.action.label(), .Git(.Edit(.Review(.None))), ftll.design.Button { hint: "⌘ ↵", ..primary })
+                    ftll.design.button(mut v, t, "submit", t.word(g.form.action.label()), .Git(.Edit(.Review(.None))), ftll.design.Button { hint: "⌘ ↵", ..primary })
                 }
                 _ => ()
             }
@@ -320,7 +320,7 @@ priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
     v.row("heading", ui.Box { align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "message", t.word("Commit message"), ftll.design.TEXT_READ_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
-        if !f.message.doc.text().contains("\n") { git_button(mut v, t, "details", if f.details { "Collapse" } else { "Expand" }, .Edit(.Details)) }
+        if !f.message.doc.text().contains("\n") { git_button(mut v, t, "details", if f.details { t.word("Collapse") } else { t.word("Expand") }, .Edit(.Details)) }
         git_button(mut v, t, "generate", if f.message.doc.text().is_empty() { t.word("Write message") } else { t.word("Write again") }, .Edit(.Generate))
     }
     git_editor(mut v, t, f, .Commit)

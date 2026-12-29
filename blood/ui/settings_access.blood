@@ -129,7 +129,7 @@ priv fn access_history(access: Access, t: ftll.design.Theme, mut v: ui.View<Msg>
         if entry.thread is .Some(thread) { who.push(if t.language == .Spanish { " · Hilo ${thread.value}" } else { " · Thread ${thread.value}" }) }
         let time = if entry.at_ < 0 || entry.at_ > 9223372036854 { "${entry.at_}" } else {
             let date = std.time.format_rfc3339(std.time.Timestamp { ns: entry.at_ * 1000000 })
-            "${date[0..10]} ${date[11..19]} UTC"
+            "${t.day(date[0..10].clone())} ${date[11..19]} UTC"
         }
         ftll.design.row(mut v, t, "use-$i", "${entry.machine} · ${entry.action}", ftll.design.Row { detail: who, meta: time })
     }

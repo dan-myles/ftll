@@ -40,7 +40,7 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         v.row("nav", ui.Box { align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2) }) { mut v =>
             ftll.design.tabs(mut v, t, "tabs", tabs, current) { i => .Machines(.Page(pages[i])) }
             v.spacer("space", .Fill, .Hug)
-            if s.fleet is .Some(f) { ftll.design.label(mut v, t, "count", if total > 0 { "${f.machines.len()} machines · $total threads" } else if f.machines.len() == 1 { "1 machine" } else { "${f.machines.len()} machines" }, ftll.design.TEXT_FIGURE, t.ink3) }
+            if s.fleet is .Some(f) { ftll.design.label(mut v, t, "count", if total > 0 { "${t.count(f.machines.len(), "machine", "machines")} · ${t.count(total, "thread", "threads")}" } else { t.count(f.machines.len(), "machine", "machines") }, ftll.design.TEXT_FIGURE, t.ink3) }
         }
         ftll.design.rule(mut v, t, "line")
         v.scroll("page-$current-${s.selected}", ui.Box { h: .Fill }) { mut v =>
@@ -104,10 +104,10 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
                 v.col("summary",ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
                     ftll.design.paragraph(mut v,t,"detail",detail,t.ink,ftll.design.TEXT_READ)
                     if c.command is .Machine(.Remirror) {
-                        ftll.design.paragraph(mut v,t,"effect","Files on the machine stay in place. Threads may disappear from the list until the mirror catches up.",t.ink2)
+                        ftll.design.paragraph(mut v,t,"effect",t.word("Files on the machine stay in place. Threads may disappear from the list until the mirror catches up."),t.ink2)
                     }
                     if c.command is .Fleet(.Setup { machine, tool }) && s.fleet is .Some(f) {
-                        if tool == .Simlock { ftll.design.paragraph(mut v,t,"purpose","Simlock lets agents lease simulators and stream their screens to this Mac.",t.ink2) }
+                        if tool == .Simlock { ftll.design.paragraph(mut v,t,"purpose",t.word("Simlock lets agents lease simulators and stream their screens to this Mac."),t.ink2) }
                         ftll.design.rule(mut v,t,"divider")
                         for e in f.machines {
                             let m = e.machine
@@ -168,11 +168,11 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             if app.preferences.local {
                 ftll.design.paragraph(mut v,t,"title",t.word("This Mac runs your Construct"),t.ink,ftll.design.BRAND_PAGE_TITLE)
-                ftll.design.label(mut v,t,"purpose","Your construct runs threads here.",ftll.design.TEXT_UI,t.ink2)
-                ftll.design.label(mut v,t,"summary","${f.machines.len()} machines, $online online",ftll.design.TEXT_CAPTION,t.ink2)
+                ftll.design.label(mut v,t,"purpose",t.word("Your construct runs threads here."),ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"summary",if t.language == .Spanish { "${t.count(f.machines.len(), "machine", "machines")}, $online en línea" } else { "${f.machines.len()} machines, $online online" },ftll.design.TEXT_CAPTION,t.ink2)
             } else {
                 ftll.design.paragraph(mut v,t,"title",if t.language == .Spanish { "Conectado a tu constructo en ${f.commander}" } else { "Connected to your construct on ${f.commander}" },t.ink,ftll.design.BRAND_PAGE_TITLE)
-                ftll.design.label(mut v,t,"summary","Construct · $online online",ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"summary",if t.language == .Spanish { "Constructo · $online en línea" } else { "Construct · $online online" },ftll.design.TEXT_UI,t.ink2)
             }
         }
         ftll.design.button(mut v,t,"change",t.word("Change construct…"),.Machines(.ChangeConstruct),ftll.design.Button { tone: .Quiet })
@@ -182,7 +182,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     if waiting {
         v.row("waiting",ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.label(mut v,t,"index","01",ftll.design.TEXT_FIGURE,t.ink3)
-            ftll.design.heading(mut v,t,"title","Waiting for you")
+            ftll.design.heading(mut v,t,"title",t.word("Waiting for you"))
         }
         pending_machines(f,t,mut v)
         v.spacer("after",.Fill,.Fixed(6.0))

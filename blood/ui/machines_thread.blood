@@ -116,7 +116,7 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
             let es = t.language == .Spanish
             let title = if es { "$name está sin conexión" } else { "$name is offline" }
             let detail = if es { "Los mensajes esperan hasta 24 horas y se envían cuando el equipo se vuelve a conectar." }
-                else { "Messages wait up to 24 hours and send when this machine reconnects." }
+                else { t.word("Messages wait up to 24 hours and send when this machine reconnects.") }
             ftll.design.row(mut v,t,"offline",title,ftll.design.Row { detail, indent: 0.0 })
             ftll.design.button(mut v,t,"review",t.word("Machines"),.Machines(.Command(0)))
         }

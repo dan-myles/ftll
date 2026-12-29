@@ -27,7 +27,7 @@ priv fn setup_pairing(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>,
     if !ob.busy.is_empty() {
         if ob.linking {
             if es { setup_copy(t, mut v, width, "Conectando con tu constructo…", "El enlace es de un solo uso. Puedes quitar este Mac en Máquinas.") }
-            else { setup_copy(t, mut v, width, "Connecting to your construct…", "The link works once. You can remove this Mac later in Machines.") }
+            else { setup_copy(t, mut v, width, t.word("Connecting to your construct…"), t.word("The link works once. You can remove this Mac later in Machines.")) }
             ftll.design.running(mut v, t, "pair", if es { "Enlazando este Mac" } else { "Pairing this Mac" }, if t.reduced_motion { 0 } else { ob.work_tick })
         } else {
             setup_copy(t, mut v, width, if es { "Conectando con $name" } else { "Connecting to $name" }, "")
@@ -39,7 +39,7 @@ priv fn setup_pairing(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>,
     if !ob.phrase.is_empty() || ob.approval_failed {
         if ob.approval_failed {
             if es { setup_copy(t, mut v, width, "Este Mac no se aprobó.", "Pide a alguien en $name que apruebe este Mac o usa otro enlace de vinculación.") }
-            else { setup_copy(t, mut v, width, "This Mac wasn’t approved.", "Ask someone at $name to approve this Mac, or use a new pairing link.") }
+            else { setup_copy(t, mut v, width, t.word("This Mac wasn’t approved."), "Ask someone at $name to approve this Mac, or use a new pairing link.") }
             ftll.design.row(mut v, t, "peer", name, ftll.design.Row { detail: if es { "No se pudo confirmar la vinculación." } else { "Pairing could not be confirmed." } })
             ftll.design.rule(mut v, t, "after")
         } else {
@@ -57,7 +57,7 @@ priv fn setup_pairing(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>,
     }
     if p.vault.open {
         if es { setup_copy(t, mut v, width, "Pega el enlace de vinculación.", "En la máquina del constructo, copia el enlace de Máquinas › Enlazar › App o ejecuta ftll pair --role client.") }
-        else { setup_copy(t, mut v, width, "Paste your pairing link.", "On the machine running your construct, copy the link from Machines › Pair › App or run ftll pair --role client.") }
+        else { setup_copy(t, mut v, width, t.word("Paste your pairing link."), t.word("On the machine running your construct, copy the link from Machines › Pair › App or run ftll pair --role client.")) }
         v.row("entry", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             masked_field(p.vault, t, mut v, t.word("Pairing link"))
             ftll.design.button(mut v, t, "join", t.word("Connect"), vault_msg(.Save), ftll.design.Button { tone: .Primary, hint: "↵" })

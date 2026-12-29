@@ -3,7 +3,7 @@ namespace ftll.ui
 priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, title: str, detail: str, move command: ftll.protocol.Command) {
     let action = match command {
         .Update(.Fleet { .. }) => t.word("Update fleet")
-        .Machine(.DeviceApprove { .. }) => "They match, let it in"
+        .Machine(.DeviceApprove { .. }) => t.word("They match, let it in")
         .Build(.Cancel { .. }) => t.word("Cancel build")
         _ => label.clone()
     }
@@ -37,14 +37,14 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                     if p.role == .Satellite {
                         ftll.design.button(mut v,t,"command",t.word("Copy command"),.Machines(.CopyJoin),ftll.design.Button { tone: .Quiet })
                     }
-                    ftll.design.button(mut v,t,"reveal",if s.reveal_link { t.word("Hide") } else { "Show link and QR" },.Machines(.RevealLink),ftll.design.Button { tone: .Quiet })
+                    ftll.design.button(mut v,t,"reveal",if s.reveal_link { t.word("Hide") } else { t.word("Show link and QR") },.Machines(.RevealLink),ftll.design.Button { tone: .Quiet })
                 }
                 if s.reveal_link && s.code is .Some(code) {
                     let pitch = std.num.max(1.0,(180.0/(code.side+4).to_f32()).floor())
                     v.col("scan",ui.Box { align: .Center }) { mut v => ftll.design.qr(mut v,t,"qr",code,pitch) }
                 }
                 ftll.design.link_text(mut v,t,"link",if s.reveal_link { p.link.clone() } else { "ftll://••••••••••••••••" })
-                let help = if p.role == .Satellite { "On the other machine, run ftll join with this link, then start its satellite." } else { "Open this link in FTLL on the other device." }
+                let help = if p.role == .Satellite { t.word("On the other machine, run ftll join with this link, then start its satellite.") } else { t.word("Open this link in FTLL on the other device.") }
                 if p.expires > app.now_ms {
                     let minutes = (p.expires-app.now_ms+59999)/60000
                     help.push(" Works once, for the next $minutes min.")
@@ -52,14 +52,14 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 ftll.design.paragraph(mut v,t,"help",help,t.ink2)
                 ftll.design.rule(mut v,t,"line")
                 v.row("footer",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v,t,"options","Options",.Machines(.PairOptions),ftll.design.Button { tone: .Quiet })
+                    ftll.design.button(mut v,t,"options",t.word("Options"),.Machines(.PairOptions),ftll.design.Button { tone: .Quiet })
                     v.spacer("space",.Fill,.Hug)
                     ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet, large: true })
-                    ftll.design.button(mut v,t,"copy","Copy link",.Machines(.Copy),ftll.design.Button { tone: .Primary, large: true, look: if p.expires > app.now_ms { .Rest } else { .Disabled } })
+                    ftll.design.button(mut v,t,"copy",t.word("Copy link"),.Machines(.Copy),ftll.design.Button { tone: .Primary, large: true, look: if p.expires > app.now_ms { .Rest } else { .Disabled } })
                 }
                 return
             }
-            ftll.design.paragraph(mut v,t,"instructions","Choose what the other machine can do. Keep the link private and compare the six words on both machines before approving.",t.ink2)
+            ftll.design.paragraph(mut v,t,"instructions",t.word("Choose what the other machine can do. Keep the link private and compare the six words on both machines before approving."),t.ink2)
             ftll.design.tabs(mut v, t, "role", [t.word("Thread satellite"), t.word("Build machine"), t.word("Client"), t.word("Custom")], s.pair_mode) { index => .Machines(.PairMode(index)) }
             if s.pair_mode == 3 {
                 let roles: Vec<ftll.protocol.fleet.Duty> = [.Threads, .Builds, .Devices, .ThreeD]
@@ -71,11 +71,11 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                     }
                 }
             }
-            if s.pairing.is_some() { machine_button(mut v,t,"back","Back to link",.PairOptions) }
+            if s.pairing.is_some() { machine_button(mut v,t,"back",t.word("Back to link"),.PairOptions) }
             machine_button(mut v, t, "generate", if s.pairing.is_some() { t.word("Create another link") } else { t.word("Create pairing link") }, .Submit)
         }
         .Rename => {
-            ftll.design.label(mut v,t,"name","Display name",ftll.design.TEXT_UI_STRONG,t.ink)
+            ftll.design.label(mut v,t,"name",t.word("Display name"),ftll.design.TEXT_UI_STRONG,t.ink)
             ftll.design.field(mut v, t, "label", t.word("Leave blank to use the host name"), s.edit) { move value => .Machines(.Edit(move value)) }
             for entry in f.machines {
                 if entry.machine.id.value == s.selected { ftll.design.paragraph(mut v,t,"host","The machine’s hostname stays ${entry.machine.name}.",t.ink2) }
@@ -85,7 +85,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
         .Ssh => {
             let showing = s.ssh_progress && (for job in f.ssh { if job.target == s.edit { break true } } else { false })
             if !showing {
-                ftll.design.label(mut v,t,"dest","SSH destination",ftll.design.TEXT_UI_STRONG,t.ink)
+                ftll.design.label(mut v,t,"dest",t.word("SSH destination"),ftll.design.TEXT_UI_STRONG,t.ink)
                 ftll.design.field(mut v, t, "host", "user@host", s.edit) { move value => .Machines(.Edit(move value)) }
                 v.row("options", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.label(mut v, t, "install", t.word("Install background agent"), ftll.design.TEXT_UI, t.ink2)
@@ -95,7 +95,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                     ftll.design.label(mut v, t, "copy", t.word("Copy FTLL if needed"), ftll.design.TEXT_UI, t.ink2)
                     ftll.design.switch(mut v, t, "binary", t.word("Copy FTLL if needed"), s.copy_binary, .Machines(.CopyBinary))
                 }
-                ftll.design.paragraph(mut v,t,"config","Uses the construct’s SSH configuration.",t.ink2)
+                ftll.design.paragraph(mut v,t,"config",t.word("Uses the construct’s SSH configuration."),t.ink2)
                 machine_submit(t,t.word("Review setup"),mut v)
             }
             for i in 0..f.ssh.len() {
@@ -104,7 +104,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 v.col("job-$i",ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
                     if s.edit.is_empty() { ftll.design.heading(mut v,t,"target",job.target) }
                     if job.failure.is_none() && job.machine.is_none() && !(job.done ?? false) {
-                        ftll.design.paragraph(mut v,t,"note","This keeps going on the construct if you close the sheet.",t.ink2)
+                        ftll.design.paragraph(mut v,t,"note",t.word("This keeps going on the construct if you close the sheet."),t.ink2)
                     }
                     for j in 0..job.steps.len() {
                         let step = job.steps[j]
@@ -133,7 +133,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
             if showing {
                 ftll.design.rule(mut v,t,"line")
                 v.row("actions",ui.Box { justify: .End, gap: 12.0 }) { mut v =>
-                    machine_button(mut v,t,"another","Edit connection",.Edit(s.edit.clone()))
+                    machine_button(mut v,t,"another",t.word("Edit connection"),.Edit(s.edit.clone()))
                     ftll.design.button(mut v,t,"close",t.word("Close"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet })
                 }
             }
@@ -204,25 +204,28 @@ priv fn pending_machines(f: ftll.protocol.machine.Fleet, t: ftll.design.Theme, m
 priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, host: ftll.protocol.fleet.Host, admin: bool, mut v: ui.View<Msg>) {
     let r = host.roles
     let names = [t.word("Threads"), t.word("Builds"), t.word("Devices"), "3D", t.word("Drain")]
+    let compact = ["Hilos", "Comp.", "Disp.", "3D", "Pausa"]
     let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES, ftll.protocol.fleet.THREE_D, ftll.protocol.fleet.CORDON]
     let enabled = [r.threads, r.build, r.devices, r.three_d, r.cordon ?? false]
     v.row("roles", ui.Box { gap: 1.0 }) { mut v =>
         for i in 0..5 {
-            let value = if !enabled[i] { t.word("Off") } else if m.status != .Online { t.word("On") } else {
+            let on = if t.language == .Spanish { "Sí" } else { "On" }
+            let value = if !enabled[i] { if t.language == .Spanish { "No" } else { "Off" } } else if m.status != .Online { on.clone() } else {
                 match i {
                     1 => "${host.builds_running}/${r.build_slots}"
                     2 => "${host.devices_leased}/${host.device_capacity}"
                     3 => "${host.scenes_open}/${r.three_d_slots}"
-                    _ => t.word("On")
+                    _ => on.clone()
                 }
             }
             v.col_ix(i, ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0 }) }) { mut v =>
-                ftll.design.label(mut v, t, "name", names[i], ftll.design.TEXT_CAPTION, t.ink2)
+                ftll.design.label(mut v, t, "name", if t.language == .Spanish { compact[i] } else { names[i] }, ftll.design.TEXT_CAPTION, t.ink2)
                 ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_FIGURE, if enabled[i] && m.status == .Online { t.live } else { t.ink3 })
             }
             if admin {
                 let action = if enabled[i] { t.word("Turn off") } else { t.word("Turn on") }
                 let title = if t.language == .Spanish { "¿$action ${names[i]} en ${m.display_name()}?" } else { "$action ${names[i]} on ${m.display_name()}?" }
+                v.describe_click_label(title)
                 let detail = if i == 4 && !enabled[i] { t.word("New work will stop going to this machine. Existing work can finish.") } else { t.word("This overrides the fleet default for this machine.") }
                 v.on_click(.Machines(.Ask(MachineChange { title, detail, command: .Settings(.Set { key: keys[i].clone(), level: .Machine { machine: m.id.clone() }, value: .Some(.Bool(!enabled[i])), expect: .None }) })))
             }
@@ -338,23 +341,23 @@ priv fn machine_menu(app: App, mut v: ui.View<Msg>) {
                         if m.id.value != id { continue }
                         let name = m.display_name()
                         if f.admin {
-                            ftll.design.row(mut v,t,"rename","Rename…",ftll.design.Row { height: 36.0 })
+                            ftll.design.row(mut v,t,"rename",t.word("Rename…"),ftll.design.Row { height: 36.0 })
                             v.on_click(.Machines(.RenameHost(id.clone())))
                         }
-                        ftll.design.row(mut v,t,"threads","Open threads",ftll.design.Row { height: 36.0 })
+                        ftll.design.row(mut v,t,"threads",t.word("Open threads"),ftll.design.Row { height: 36.0 })
                         v.on_click(.Machines(.Threads(id.clone())))
                         if !f.admin { return }
-                        ftll.design.row(mut v,t,"mirror","Mirror again…",ftll.design.Row { height: 36.0, look: if m.diverged.is_some() { .Rest } else { .Disabled } })
+                        ftll.design.row(mut v,t,"mirror",t.word("Mirror again…"),ftll.design.Row { height: 36.0, look: if m.diverged.is_some() { .Rest } else { .Disabled } })
                         if m.diverged.is_some() {
-                            v.on_click(.Machines(.Ask(MachineChange { action: "Mirror again", title: "Mirror $name again?", detail: "The construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost.", command: .Machine(.Remirror { machine: m.id.clone() }) })))
+                            v.on_click(.Machines(.Ask(MachineChange { action: "Mirror again", title: "Mirror $name again?", detail: t.word("The construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), command: .Machine(.Remirror { machine: m.id.clone() }) })))
                         }
                         for d in f.devices {
                             if d.role != .Satellite || d.name != m.name || d.status != .Active { continue }
                             let command: ftll.protocol.Command = .Machine(.DeviceRevoke { device: d.id.clone() })
                             if !still_available(app,command) { continue }
                             ftll.design.rule(mut v,t,"line")
-                            ftll.design.row(mut v,t,"disconnect","Disconnect…",ftll.design.Row { height: 36.0 })
-                            v.on_click(.Machines(.Ask(MachineChange { action: "Disconnect", title: "Disconnect $name?", detail: "This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine.", command: move command })))
+                            ftll.design.row(mut v,t,"disconnect",t.word("Disconnect…"),ftll.design.Row { height: 36.0 })
+                            v.on_click(.Machines(.Ask(MachineChange { action: "Disconnect", title: "Disconnect $name?", detail: t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), command: move command })))
                         }
                         return
                     }

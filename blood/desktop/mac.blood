@@ -260,7 +260,7 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
             if title != "Edit" && title != "View" && title != "Window" && title != "File" && title != "Help" { return }
         } else {
             match title {
-                "Hide FTLL" | "Hide Others" | "Show All" | "Quit FTLL" | "Undo" | "Redo" | "Cut" | "Copy" |
+                "About FTLL" | "Hide FTLL" | "Hide Others" | "Show All" | "Quit FTLL" | "Undo" | "Redo" | "Cut" | "Copy" |
                 "Paste" | "Select All" | "Enter Full Screen" | "Exit Full Screen" | "Minimize" | "Zoom" | "Close" |
                 "New window" | "Start a swarm for this project" | "Open project overview" | "Stop the swarm" => ()
                 _ => return
