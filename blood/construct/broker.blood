@@ -137,6 +137,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
         follow_live(mut state, db, listener.dir, session.slot, session.subscriptions[before])?
     }
     run_streams(mut session, mut state.streams, input, mut frames)
+    settle_replies(mut state.calls,session.slot,db,listener.dir)?
     collect(mut state.calls, session.slot, mut frames)
     let now = std.sys.Clock.now()
     if session.revision != state.revision || now >= session.refresh {

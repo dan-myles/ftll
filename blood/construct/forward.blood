@@ -13,6 +13,7 @@ priv struct Call {
     typing: bool = false
     wire: Option<u64> = .None
     deadline: u64 = 0
+    mirror: Option<MirrorWait> = .None
     result: Option<ftll.link.Frame> = .None
 }
 
@@ -32,7 +33,10 @@ priv fn forward_calls(mut calls: Vec<Call>, mut feed: Feed, input: Input, mut fr
             if input is .Frame(frame) {
                 if frame is .Reply(id, data) && id == wire {
                     let text = std.text.from_utf8(data) catch { _ => fail bad_request() }
-                    let _ = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail bad_request() }
+                    let reply = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail bad_request() }
+                    if calls[i].hub.is_none() && reply is .Core(.Project { .. } | .Thread { .. }) {
+                        calls[i].mirror = .Some(MirrorWait { machine: feed.machine.clone(), until: std.num.min(now+5000000000,std.u64.saturating_sub(calls[i].expires,10000000)) })
+                    }
                     let _ = busy.remove(calls[i].entity)
                     calls[i].result = .Some(.Reply(calls[i].id, data.clone()))
                     continue
@@ -60,7 +64,7 @@ priv fn collect(mut calls: Vec<Call>, client: u64, mut frames: Vec<ftll.link.Fra
     let now = std.sys.Clock.now()
     let pending: Set<u64> = Set.new()
     for call in calls {
-        if call.client == client && call.reorder && call.result.is_none() && now < call.expires { let _ = pending.insert(call.id) }
+        if call.client == client && (call.mirror.is_some() || (call.reorder && call.result.is_none())) && now < call.expires { let _ = pending.insert(call.id) }
     }
     let sent: Set<u64> = Set.new()
     for call in calls {
@@ -131,4 +135,42 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
     let payload = std.bytes.of_str(std.json.encode(outbound))
     state.calls.push(Call { client, id, generation, payload, entity, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
     true
+}
+
+// Replies and log events travel independently. Hold only the client's
+// response while the owner continues ingesting events from every link.
+priv struct MirrorWait {
+    machine: str
+    until: u64
+}
+
+priv fn settle_replies(mut calls: Vec<Call>, client: u64, db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let now = std.sys.Clock.now()
+    for i in 0..calls.len() {
+        if calls[i].client != client { continue }
+        let .Some(wait) = calls[i].mirror else { continue }
+        let .Some(.Reply(id,bytes)) = calls[i].result else { continue }
+        let reply = std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail bad_request() }
+        let machine = ftll.protocol.MachineId { value: wait.machine.clone() }
+        let settled = match reply {
+            .Thread { thread } => {
+                if now < wait.until && holder(db,dir,thread.id.value)?.is_none() { continue }
+                let value = thread.clone()
+                value.machine = .Some(move machine)
+                ftll.protocol.CoreReply.Thread { thread: move value }
+            }
+            .Project { project } => {
+                let bare = project.clone()
+                bare.checkouts.clear()
+                let event = decorate(db,dir,.Core(.ProjectAdded { project: move bare }),.None)?
+                let .Core(.ProjectAdded { project: merged }) = event else { fail .Invalid }
+                let known = for checkout in merged.checkouts { if checkout.machine == machine { break true } } else { false }
+                if !known && now < wait.until { continue }
+                ftll.protocol.CoreReply.Project { project: merged.clone() }
+            }
+            _ => fail bad_request()
+        }
+        calls[i].result = .Some(.Reply(id,std.bytes.of_str(std.json.encode(settled))))
+        calls[i].mirror = .None
+    }
 }

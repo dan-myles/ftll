@@ -129,6 +129,8 @@ priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, 
     let running: Map<(str, str), u64> = Map.new()
     loop {
         let until = if watchers.is_empty() { refresh } else { std.num.min(refresh, sample) }
+        let started = std.sys.Clock.now()
+        for call in state.calls { if call.mirror is .Some(m) && m.until > started { until = std.num.min(until,m.until) } }
         for waiter in waiting { until = std.num.min(until,waiter.deadline) }
         for call in tails { until = std.num.min(until,call.deadline) }
         let events = host.wait(socket, listener.identity, welcome, until) { raw => peek_byte(raw) }?
@@ -277,7 +279,8 @@ priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, 
             }
             for key in expired { let _ = pending.remove(key) }
         }
-        if previous != state.revision || now >= refresh || state.pump {
+        let due = for call in state.calls { if call.mirror is .Some(m) && now >= m.until { break true } } else { false }
+        if previous != state.revision || now >= refresh || state.pump || due {
             state.pump = false
             let ids: Vec<u64> = []
             for slot in state.sessions.keys_view() { ids.push(slot) }
