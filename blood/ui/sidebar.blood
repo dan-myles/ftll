@@ -1,0 +1,222 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum SidePage { Threads, Inbox, Archive, Search }
+
+@derive(Copy, Eq)
+pub enum SideOrder { Project, Time }
+
+@derive(Copy, Eq)
+pub struct SideEntry {
+    slot: u64
+    pinned: bool
+    rank: u64
+    at: i64
+    tall: bool
+}
+
+pub struct SideSection {
+    key: str
+    name: str
+    project: Option<u64> = .None
+    rows: Vec<SideEntry> = []
+    waiting: u64 = 0
+    fold: bool = false
+}
+
+pub struct SideThread {
+    data: ftll.protocol.Thread
+    runs: Vec<ftll.protocol.RunId> = []
+    section: Option<u64> = .None
+    entry: Option<SideEntry> = .None
+    waiting: bool = false
+    deleted: bool = false
+}
+
+pub struct SideList {
+    seq: u64 = 0
+    now: i64 = 0
+    projects: Vec<ftll.protocol.Project> = []
+    project_index: Map<ftll.protocol.ProjectId, u64> = Map.new()
+    rows: Vec<SideThread> = []
+    index: Map<ftll.protocol.ThreadId, u64> = Map.new()
+    groups: Vec<SideSection> = []
+    sections: Map<str, u64> = Map.new()
+    collapsed: Map<str, bool> = Map.new()
+    order: SideOrder = .Project
+    page: SidePage = .Threads
+    working: bool = false
+    query: str = ""
+    waiting: u64 = 0
+    held: bool = false
+    rebuild: bool = false
+    pending: Map<u64, bool> = Map.new()
+    scroll: f32 = 0.0
+    selected: Map<ftll.protocol.ThreadId, bool> = Map.new()
+}
+
+priv fn side_waits(t: ftll.protocol.Thread) -> bool {
+    t.status is .NeedsApproval || t.status is .NeedsInput
+}
+
+priv fn side_before(a: SideEntry, b: SideEntry) -> bool {
+    if a.pinned != b.pinned { return a.pinned }
+    if a.rank != b.rank { return a.rank < b.rank }
+    if a.at != b.at { return a.at > b.at }
+    a.slot < b.slot
+}
+
+priv fn side_position(rows: [SideEntry], entry: SideEntry) -> u64 {
+    let lo: u64 = 0
+    let hi = rows.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if side_before(rows[mid], entry) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+pub fn SideList.section(mut s: SideList, key: str, name: str, project: Option<u64> = .None, fold: bool = false) -> u64 {
+    if s.sections.lookup(key) is .Some(i) { return i }
+    let i = s.groups.len()
+    s.groups.push(SideSection { key: key.clone(), name: name.clone(), project, fold })
+    s.sections.insert(key.clone(), i)
+    i
+}
+
+priv fn side_matches(t: ftll.protocol.Thread, name: str, query: str) -> bool {
+    query.is_empty() || std.text.lower(name).contains(query) || std.text.lower(t.title).contains(query)
+        || (t.group is .Some(group) && std.text.lower(group).contains(query))
+        || (t.pr is .Some(pr) && (std.text.lower(pr.title).contains(query) || "#${pr.number}".contains(query)))
+}
+
+priv fn side_destination(s: SideList, i: u64) -> Option<(str, str)> {
+    let t = s.rows[i].data
+    let shelf = t.sidebar.shelf
+    let .Some(p) = s.project_index.lookup(t.project) else { return .None }
+    let project = s.projects[p]
+    if s.rows[i].deleted { return .None }
+    if s.page == .Archive {
+        if shelf is .Archived || project.sidebar.archived { return .Some(("archive", "Archived")) }
+        return .None
+    }
+    if s.page == .Search {
+        if side_matches(t, project.name, s.query) { return .Some(("results", "Results")) }
+        return .None
+    }
+    if shelf is .Archived || project.sidebar.archived { return .None }
+    if s.page == .Inbox {
+        if side_waits(t) || t.status is .Failed { return .Some(("inbox", "Inbox")) }
+        return .None
+    }
+    if project.sidebar.scratch { return .None }
+    if shelf is .Snoozed { return .Some(("snoozed", "Snoozed")) }
+    if shelf is .Settled { return .Some(("settled", "Settled")) }
+    if !side_matches(t, project.name, s.query) { return .None }
+    if s.query.is_empty() {
+        if s.order == .Time {
+            let minutes = (s.now - t.updated_at) / 60000
+            let name = if minutes < 60 { "Recent" } else if minutes < 1440 { "Today" } else if minutes < 2880 { "Yesterday" } else { "Earlier" }
+            return .Some((name.clone(), name.clone()))
+        }
+        if t.group is .Some(name) { return .Some(("named-${std.text.lower(name)}", name.clone())) }
+        if s.working && shelf is .Active && t.status is .Running { return .Some(("working", "Working")) }
+    }
+    .Some(("project-$p", project.name.clone()))
+}
+
+pub fn SideList.relocate(mut s: SideList, i: u64) {
+    if s.held { s.pending.insert(i, true); return }
+    let target = side_destination(s, i)
+    let section: Option<u64> = .None
+    if target is .Some((key, name)) {
+        section = .Some(s.section(key, name, .None, key == "snoozed" || key == "settled"))
+    }
+    let t = s.rows[i].data
+    let ranked = s.page == .Threads && s.order == .Project && t.sidebar.shelf.is_open()
+    let entry = SideEntry {
+        slot: i, pinned: ranked && t.sidebar.shelf is .Pinned,
+        rank: if ranked && t.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
+        at: t.updated_at, tall: t.status is .Failed || t.pr.is_some() || s.page != .Threads
+    }
+    if s.rows[i].section == section && s.rows[i].entry == .Some(entry) { return }
+    if s.rows[i].section is .Some(old) && s.rows[i].entry is .Some(prev) {
+        let pos = side_position(s.groups[old].rows, prev)
+        if s.rows[i].waiting { s.groups[old].waiting -= 1 }
+        let _ = s.groups[old].rows.remove_copy(pos) ?? prev
+    }
+    s.rows[i].section = section
+    s.rows[i].entry = .Some(entry)
+    if section is .Some(g) {
+        let pos = side_position(s.groups[g].rows, entry)
+        s.groups[g].rows.insert_copy(pos, entry) ?? ()
+        if s.rows[i].waiting { s.groups[g].waiting += 1 }
+    }
+}
+
+pub fn SideList.attention(mut s: SideList, i: u64) {
+    let row = s.rows[i]
+    let waiting = !row.deleted && side_waits(row.data) && !(row.data.sidebar.shelf is .Archived)
+        && s.project_index.lookup(row.data.project) is .Some(p) && !s.projects[p].sidebar.archived
+    if row.waiting == waiting { return }
+    if row.section is .Some(g) {
+        if waiting { s.groups[g].waiting += 1 } else { s.groups[g].waiting -= 1 }
+    }
+    if waiting { s.waiting += 1 } else { s.waiting -= 1 }
+    s.rows[i].waiting = waiting
+}
+
+pub fn SideList.layout(mut s: SideList) {
+    s.rebuild = false
+    s.pending.clear()
+    s.sections.clear()
+    s.groups.clear()
+    s.waiting = 0
+    let held = s.held
+    s.held = false
+    if s.page == .Threads {
+        let _ = s.section("working", "Working")
+        if s.order == .Time && s.query.is_empty() {
+            for name in ["Recent", "Today", "Yesterday", "Earlier"] { let _ = s.section(name, name) }
+        } else {
+            for pinned in [true, false] {
+                for p in 0..s.projects.len() {
+                    let project = s.projects[p]
+                    if project.sidebar.archived || project.sidebar.scratch || project.sidebar.pinned != pinned { continue }
+                    let name = project.name.clone()
+                    let _ = s.section("project-$p", name, .Some(p))
+                }
+            }
+        }
+    }
+    for i in 0..s.rows.len() {
+        s.rows[i].section = .None
+        s.rows[i].entry = .None
+        s.rows[i].waiting = false
+        s.attention(i)
+        s.relocate(i)
+    }
+    s.held = held
+}
+
+pub fn SideList.release_order(mut s: SideList) {
+    s.held = false
+    if s.rebuild { s.layout(); return }
+    let pending = std.mem.replace(mut s.pending, Map.new())
+    for i in pending.keys_view() { s.relocate(i) }
+}
+
+pub fn SideList.load(mut s: SideList, shell: ftll.protocol.ShellSnapshot) {
+    s.seq = shell.seq.value
+    s.projects = shell.projects.clone()
+    s.project_index.clear()
+    for p in 0..s.projects.len() { s.project_index.insert(s.projects[p].id.clone(), p) }
+    s.rows.clear()
+    s.index.clear()
+    for t in shell.threads {
+        s.now = std.num.max(s.now, t.updated_at)
+        s.index.insert(t.id.clone(), s.rows.len())
+        s.rows.push(SideThread { data: t.clone() })
+    }
+    s.layout()
+}

@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
+    if record.seq.value <= s.seq { return }
+    s.seq = record.seq.value
+    s.now = std.num.max(s.now, record.at)
+    let .Core(event) = record.event else { return }
+    match event {
+        .ProjectAdded { project } | .ProjectUpdated { project } => {
+            if s.project_index.lookup(project.id) is .Some(p) { s.projects[p] = project.clone() }
+            else {
+                s.project_index.insert(project.id.clone(), s.projects.len())
+                s.projects.push(project.clone())
+            }
+            if s.held { s.rebuild = true } else { s.layout() }
+        }
+        .ThreadCreated { thread } | .ThreadImported { thread, .. } => {
+            let i = s.index.lookup(thread.id) ?? s.rows.len()
+            if i == s.rows.len() {
+                s.index.insert(thread.id.clone(), i)
+                s.rows.push(SideThread { data: thread.clone() })
+            } else { s.rows[i].data = thread.clone() }
+            s.attention(i)
+            s.relocate(i)
+        }
+        .ThreadsReordered { threads } => {
+            for n in 0..threads.len() {
+                if s.index.lookup(threads[n]) is .Some(i) {
+                    s.rows[i].data.sidebar.set_rank(n.to_u32())
+                    s.relocate(i)
+                }
+            }
+        }
+        .ItemTextAppended | .ItemUpserted => ()
+        _ => {
+            let .Some(id) = record.event.thread() else { return }
+            let .Some(i) = s.index.lookup(id) else { return }
+            if event is .ThreadDeleted {
+                s.rows[i].deleted = true
+                let _ = s.index.remove(id)
+                let _ = s.selected.remove(id)
+            } else if !side_change(mut s.rows[i], event, record.at) { return }
+            s.attention(i)
+            s.relocate(i)
+        }
+    }
+}
+
+priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64) -> bool {
+    match event {
+        .ThreadRenamed { title, .. } | .ThreadTitled { title, .. } => {
+            row.data.title = title.clone()
+            row.data.sidebar.title_revision += 1
+            if event is .ThreadTitled { row.data.sidebar.title_source = .User }
+        }
+        .RunStarted { run } => {
+            row.runs.push(run.id.clone())
+            row.data.status = .Running
+            row.data.activity = .None
+            row.data.sidebar.wake()
+        }
+        .RunFinished { run, outcome_, .. } => {
+            for i in 0..row.runs.len() {
+                if row.runs[i] == run { let _ = row.runs.swap_remove(i) catch { std.NotFound {} => break }; break }
+            }
+            if row.runs.is_empty() { row.data.status = ftll.protocol.ThreadStatus.after(outcome_) }
+            row.data.activity = .None
+            row.data.sidebar.run_finished(outcome_)
+        }
+        .ThreadStatusChanged { status, activity, .. } => {
+            if activity.is_some() {
+                if row.data.status is .Running { row.data.activity = activity.clone() }
+                return false
+            }
+            row.data.status = status
+            row.data.activity = .None
+        }
+        .ThreadPlaced { place, .. } => { row.data.sidebar.place(place, at); return true }
+        .ThreadUnreadSet { unread, .. } => { row.data.sidebar.unread = unread; return false }
+        .ThreadSlotWait { waiting, .. } => { row.data.sidebar.waiting_for_slot = .Some(waiting); return false }
+        .ThreadResumeSet { resume, .. } => { row.data.resume_at = resume; return false }
+        .ThreadGroupSet { group, .. } => { row.data.group = group.clone(); return true }
+        .ThreadPrLinked { pr, .. } | .ThreadPrUpdated { pr, .. } => { row.data.pr = .Some(pr.clone()); return true }
+        .ThreadPrUnlinked { .. } => { row.data.pr = .None; return true }
+        _ => return false
+    }
+    row.data.updated_at = at
+    true
+}
