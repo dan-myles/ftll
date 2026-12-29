@@ -22,7 +22,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `flows.rs` | [flows.blood](flows.blood), [workers.blood](workers.blood) | Live per-link counters, per-viewer 250 ms rates, app visibility and idle suppression. RTT and detailed QUIC and LAN route classification remain. |
 | `hub/artifact.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | [Read](artifact_read.blood), [publish](artifact_publish.blood), [edit and comment](artifact_write.blood), [queue answers](artifact_queue.blood). HTML validation needs the host ArtifactHtml layer. |
 | `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision and [per-artifact reads, limits and atomic changes](artifact_kv.blood). |
-| `hub/artifact/page.rs` |  | Missing |
+| `hub/artifact/page.rs` | [http.blood](http.blood) | Bounded HTTP handoff and sandboxed responses. Artifact links, rendering and CLI routes pending. |
 | `hub/artifact/share.rs` |  | Missing |
 | `hub/artifact/tool.rs` | [artifact_tool.blood](artifact_tool.blood), [server.blood](server.blood) | Agent actions and client commands. Tool dispatch in ftll.tools. Preview, open and sharing remain. |
 | `hub/board/mod.rs` | [board_write.blood](board_write.blood), [board_tasks.blood](board_tasks.blood), [board_driver.blood](board_driver.blood) | Client commands, receipts, expiry, notices and inbox. Scheduler hooks and feedback integration remain. |

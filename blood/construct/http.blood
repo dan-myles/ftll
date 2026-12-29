@@ -1,0 +1,164 @@
+namespace ftll.construct
+
+pub struct HttpRequest {
+    pub peer: std.sys.SocketAddr
+    pub local: str = ""
+    pub method: str
+    pub path: str
+    pub headers: Map<str,str> = Map.new()
+    pub body: str = ""
+    pub now: i64 = 0
+}
+
+@derive(Copy)
+pub enum Content { Html, Json, Text }
+pub struct HttpReply { pub status: u16, pub body: str, pub kind: Content = .Text }
+
+pub shareable service Pages default Pages.Closed {
+    fn respond(live: Live, request: HttpRequest) -> HttpReply fails { Rejected }
+}
+
+pub layer Pages.Closed: Pages {
+    fn respond(_live: Live, _request: HttpRequest) -> HttpReply fails { Rejected } {
+        HttpReply { status: 404, body: "Not found" }
+    }
+}
+
+pub fn http_peer(request: HttpRequest) -> Peer {
+    let local = match request.peer.ip() {
+        .V4(ip) => ip.octets()[0] == 127
+        .V6(ip) => ip == std.sys.Ipv6Addr.LOCALHOST
+    }
+    Peer { remote: !local, secure: false }
+}
+
+priv fn parse_head(head: str, peer: std.sys.SocketAddr) -> (HttpRequest,u64) fails { Rejected } {
+    let lines = head.split("\r\n")
+    if lines.is_empty() || lines.len() > 101 { fail bad_request() }
+    let words = lines[0].split(" ")
+    if words.len() != 3 || (words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0") { fail bad_request() }
+    if words[0] != "GET" && words[0] != "HEAD" && words[0] != "POST" { fail bad_request() }
+    if !words[1].starts_with("/") || words[1].starts_with("//") { fail bad_request() }
+    for i in 0..words[1].len() { if words[1].byte(i) < 33 || words[1].byte(i) > 126 { fail bad_request() } }
+    let end = std.text.find(words[1], "?") ?? words[1].len()
+    let request = HttpRequest { peer, method: words[0].clone(), path: words[1][0..end].clone() }
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let split = std.text.find(line, ":") catch { _ => fail bad_request() }
+        if split == 0 { fail bad_request() }
+        for j in 0..line.len() {
+            let b = line.byte(j)
+            if j < split {
+                if !(b == 45 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { fail bad_request() }
+            } else if (b < 32 && b != 9) || b == 127 { fail bad_request() }
+        }
+        let name = std.text.lower(line[0..split])
+        if name == "transfer-encoding" || name == "expect" || request.headers.contains(name) { fail bad_request() }
+        request.headers.insert(move name,line[split+1..line.len()].trim())
+    }
+    if words[2] == "HTTP/1.1" && (request.headers.get_cloned("host") ?? "").is_empty() { fail bad_request() }
+    let raw = request.headers.get_cloned("content-length") ?? "0"
+    for i in 0..raw.len() { if raw.byte(i) < 48 || raw.byte(i) > 57 { fail bad_request() } }
+    let length = std.num.parse_u64(raw) catch { _ => fail bad_request() }
+    if length > 0 && request.method != "POST" { fail bad_request() }
+    (move request,length)
+}
+
+priv fn erase_http(move request: HttpRequest) {
+    std.text.zeroize(mut request.local)
+    std.text.zeroize(mut request.path)
+    std.text.zeroize(mut request.body)
+    for name in ["authorization","x-ftll-secret","x-hook-secret"] {
+        if request.headers.remove(name) is .Some(value) { std.text.zeroize(mut value) }
+    }
+}
+
+// One request per socket. Never reuse unread bytes as a second request.
+priv fn read_head(socket: ftll.link.HttpSocket, mut input: Vec<u8>) -> u64 needs { std.os.Libc, std.sys.Clock } fails { Rejected } {
+    let fd = socket.fd.borrow().raw_fd()
+    let used: u64 = 0
+    while used < input.len() {
+        let now = std.sys.Clock.now()
+        if now >= socket.until { fail bad_request() }
+        let count = std.os.term_poll(fd,std.os.POLLIN,((socket.until-now)/1000000+1).to_i32())
+        if count == -std.os.EINTR { continue }
+        if count <= 0 { fail bad_request() }
+        let limit = input.len()
+        let n = std.os.Libc.read(fd,mut input.items.slice_mut(used,limit)) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN || code == std.os.EINTR { continue }
+                fail bad_request()
+            }
+        }
+        if n == 0 { fail bad_request() }
+        let old = used
+        used += n.to_u64()
+        for i in old..used {
+            if i >= 3 && input[i-3] == 13 && input[i-2] == 10 && input[i-1] == 13 && input[i] == 10 {
+                input.truncate(used)
+                return i+1
+            }
+        }
+    }
+    fail bad_request()
+}
+
+priv fn http_reply(stream: ftll.link.Stream, reply: HttpReply, head: bool) needs { std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let mime = match reply.kind { .Text => "text/plain", .Json => "application/json", .Html => "text/html" }
+    let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; sandbox"
+    let headers = "HTTP/1.1 ${reply.status} \r\nContent-Type: $mime; charset=utf-8\r\nContent-Length: ${reply.body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: $policy\r\n\r\n"
+    let until = std.sys.Clock.now()+10000000000
+    stream.write(std.bytes.of_str(headers),until)?
+    if !head {
+        let bytes = std.bytes.of_str(reply.body)
+        defer bytes.zeroize()
+        stream.write(bytes,until)?
+    }
+}
+
+priv fn serve_page(socket: ftll.link.HttpSocket, stream: ftll.link.Stream, live: Live, local: str) needs { Pages, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { Rejected, ftll.link.LinkError } {
+    let input = Vec.filled<u8>(16384,0)
+    defer input.zeroize()
+    let start = read_head(socket,mut input)?
+    let text = std.bytes.to_str(input.view_range(0,start-4)) catch { _ => fail bad_request() }
+    defer std.text.zeroize(mut text)
+    let (request,length) = parse_head(text,socket.peer)?
+    defer erase_http(move request)
+    if length > 1048576 || (request.path.starts_with("/hooks/") && length > 65536) {
+        http_reply(stream,HttpReply { status: 413, body: "Payload too large" },false)?
+        return
+    }
+    if input.len()-start > length { fail bad_request() }
+    let body = input.slice(start,input.len())
+    defer body.zeroize()
+    if body.len() < length {
+        let rest = stream.read_exact(length-body.len(),socket.until)?
+        defer rest.zeroize()
+        body.push_bytes(rest)
+    }
+    request.body = std.bytes.to_str(body) catch { _ => fail bad_request() }
+    request.now = now_ms()
+    if !http_peer(request).remote { request.local = local.clone() }
+    let reply = Pages.respond(live,request) catch { Rejected { .. } => HttpReply { status: 500, body: "Request failed" } }
+    defer std.text.zeroize(mut reply.body)
+    http_reply(stream,reply,request.method == "HEAD")?
+}
+
+priv fn exchange_page(socket: ftll.link.HttpSocket, stream: ftll.link.Stream, live: Live, local: str) needs { Pages, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    serve_page(socket,stream,live,local) catch {
+        Rejected { .. } => http_reply(stream,HttpReply { status: 400, body: "Bad request" },false)?
+        _ => ?
+    }
+}
+
+priv fn page_loop(owner: LiveOwner, local: str, queue: std.sync.Channel<ftll.link.HttpSocket>) needs { Pages, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } {
+    let live = Live { calls: owner.calls.sink(), wake: owner.wake.share() }
+    defer release_live(move live)
+    loop {
+        let socket = queue.recv() catch { std.sync.ChannelClosed {} => return }
+        defer socket.close()
+        let stream = ftll.link.Stream.socket(socket.fd) catch { std.os.Errno { .. } => continue }
+        defer ftll.link.Stream.close(move stream)
+        exchange_page(socket,stream,live,local) ?? ()
+    }
+}

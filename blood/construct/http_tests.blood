@@ -1,0 +1,11 @@
+namespace ftll.construct
+
+test "HTTP rejects ambiguous message boundaries and credentials" {
+    let peer = std.sys.SocketAddr.localhost(7420)
+    let head = "POST /hooks/a?ignored HTTP/1.1\r\nHost: local\r\nContent-Length: 17"
+    let (request,n) = parse_head(head,peer)?
+    assert request.path == "/hooks/a" && n == 17 && !http_peer(request).remote
+    for extra in ["content-Length: 2","Transfer-Encoding: chunked"," Content-Length: 3","Authorization: a\r\nAUTHORIZATION: b","Host : other","X: a\nb"] {
+        assert (try parse_head("$head\r\n$extra",peer)).is_err()
+    }
+}
