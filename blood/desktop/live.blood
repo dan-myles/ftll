@@ -84,7 +84,17 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         .Screen(lease, bytes) => broadcast(mut desk, .Screen(move lease, move bytes))
         .Ended(.Screen(lease)) => broadcast(mut desk, .Ended(lease.clone()))
         .Bytes(origin, bytes) => { let _ = area_result(mut desk, origin, .Bytes(origin.serial, move bytes)) }
-        .Stored(origin, blob) => { let _ = area_result(mut desk, origin, .Stored(origin.serial, move blob)) }
+        .Stored(origin, blob) => {
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].state.transcript.host != origin.window { continue }
+                if desk.pages[i].state.preferences.host.pending.get_view(origin.serial) is .Some(.SaveBackup(archive)) {
+                    if archive.blob == blob { ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Completed) }
+                    else { ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, "Could not confirm the exported backup.") }
+                    return
+                }
+            }
+            let _ = area_result(mut desk, origin, .Stored(origin.serial, move blob))
+        }
         .Failed(origin, reason) => {
             if local_failed(mut desk, origin, reason.clone()) { return }
             if area_result(mut desk, origin, .Failed(origin.serial, reason.clone())) { return }

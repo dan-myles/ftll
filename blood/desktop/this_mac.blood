@@ -52,7 +52,7 @@ priv fn mac_work(dir: str, mut reviews: Map<u64, ReviewedMac>, move origin: ftll
     // A reconnect can start ftll up. Retire the session and device writers
     // before stopping the service or changing any files.
     reviews.clear()
-    if stop.try_send(true).is_err() || !((try stopped.recv()) is .Ok(true)) {
+    if !stop_session(stop, stopped) {
         return .Failed(move origin, "Could not close the current session. Restart FTLL.")
     }
     let ok = match task {
@@ -65,8 +65,13 @@ priv fn mac_work(dir: str, mut reviews: Map<u64, ReviewedMac>, move origin: ftll
     .Changed(move origin, task)
 }
 
+priv fn stop_session(stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) -> bool needs { std.tasks.Tasks } {
+    stop.try_send(true).is_ok() && (try stopped.recv()) is .Ok(true)
+}
+
 priv fn mac_busy(desk: Desktop) -> bool {
     for page in desk.pages {
+        if page.state.preferences.connection.forgetting { return true }
         if page.state.preferences.mac.busy is .Some(.Remove) || page.state.preferences.mac.busy is .Some(.Role(_)) { return true }
     }
     false
@@ -78,7 +83,7 @@ priv fn mac_blocked(desk: Desktop) -> bool {
         let app = page.state
         if ftll.ui.files_dirty(app) || !app.draft.is_empty() || !app.attachments.is_empty() || !app.quote.is_empty() ||
             app.pending_submit.is_some() || app.creating.is_some() || app.editing.is_some() || app.prompts.pending.is_some() ||
-            !app.conversations.is_empty() || app.preferences.remember.pending.is_some() || app.preferences.host.saving { return true }
+            !app.conversations.is_empty() || app.preferences.remember.pending.is_some() || app.preferences.host.saving || app.preferences.services.copies.saving { return true }
         for key in app.drafts.keys() {
             if app.drafts.get_view(key) is .Some(draft) && (!draft.draft.is_empty() || !draft.quote.is_empty() || !draft.files.is_empty()) { return true }
         }

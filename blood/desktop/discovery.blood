@@ -2,6 +2,7 @@ namespace ftll.desktop
 
 priv enum RoleReply {
     Survey(ftll.client.Origin, ftll.ui.MacSurvey)
+    Forgot(ftll.client.Origin)
     Changed(ftll.client.Origin, ftll.ui.MacTask)
     Nearby(ftll.client.Origin, Vec<str>)
     Phrase(ftll.client.Origin, str)
@@ -12,6 +13,10 @@ priv enum RoleReply {
 priv fn receive_role(mut desk: Desktop, move event: RoleReply) -> bool {
     match move event {
         .Survey(origin, value) => local_reply(mut desk, origin, .Survey(move value))
+        .Forgot(origin) => {
+            desk.restart = true
+            local_reply(mut desk, origin, .Completed)
+        }
         .Changed(origin, task) => {
             if task is .Role { desk.restart = true }
             if task == .Remove { desk.removed = true }

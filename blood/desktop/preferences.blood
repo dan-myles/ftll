@@ -22,7 +22,7 @@ priv fn local_failed(mut desk: Desktop, origin: ftll.client.Origin, move reason:
     false
 }
 
-priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>, choices: std.sync.Channel<RoleJob>) -> bool {
+priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>, choices: std.sync.Channel<RoleJob>) -> bool needs { ui.desktop.Host } {
     let redraw = false
     let effects = ftll.ui.take_preferences(mut page.state)
     for effect in move effects {
@@ -46,6 +46,32 @@ priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Chann
             .LoadDevice => requests.try_send(.LoadSettings(move origin)).is_ok()
             .Device { key, value } => requests.try_send(.SetDevice(move origin, effect.revision, move key, move value)).is_ok()
             .InstallCli => requests.try_send(.InstallCli(move origin)).is_ok()
+            .SaveBackup(archive) => {
+                pick_backup(mut page, serial, archive)
+                redraw = true
+                continue
+            }
+            .PauseConnecting => {
+                if ops.try_send(.PauseConnecting).is_ok() {
+                    ftll.ui.preference_result(mut page.state, serial, .Completed)
+                    redraw = true
+                    continue
+                }
+                false
+            }
+            .ForgetConstruct(name) => {
+                if blocked || page.reconnect.is_some() {
+                    ftll.ui.preference_failed(mut page.state, serial, "Close other windows and finish pending edits before disconnecting.")
+                    redraw = true
+                    continue
+                }
+                if page.state.preferences.local || name.is_empty() || name != page.peer || name != page.state.preferences.construct || !page.state.preferences.connection.forgetting {
+                    ftll.ui.preference_failed(mut page.state, serial, "The Construct changed. Check the connection again.")
+                    redraw = true
+                    continue
+                }
+                submit_role(choices, .Forget(move origin))
+            }
             .Reconnect => {
                 if page.reconnect.is_none() && ops.try_send(.Reconnect).is_ok() {
                     page.reconnect = .Some(serial)
@@ -113,4 +139,43 @@ priv fn sensitive_turn(mut page: Page, ops: std.sync.Channel<ftll.client.Op>) ->
         }
     }
     changed
+}
+
+priv fn backup_filename(name: str) -> str {
+    if name.is_empty() || name.len() > 180 || name.starts_with(".") { return "FTLL.ftll-backup" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' && c != ' ' { return "FTLL.ftll-backup" }
+    }
+    "$name.ftll-backup"
+}
+
+priv fn pick_backup(mut page: Page, serial: u64, archive: ftll.protocol.backup.Archive) needs { ui.desktop.Host } {
+    if page.backup.is_some() || !page.linked || !ftll.ui.backup_current(page.state, archive) {
+        ftll.ui.preference_failed(mut page.state, serial, "Check the current backup before saving.")
+        return
+    }
+    let options = ui.desktop.SaveFileOptions {
+        title: .Some("Save to this Mac"), default_name: .Some(backup_filename(archive.name)), allowed_extensions: ["ftll-backup"]
+    }
+    match try ui.desktop.save_file(options) {
+        .Ok(.Some(path)) => page.backup = .Some((serial, move path))
+        .Ok(.None) => ftll.ui.preference_result(mut page.state, serial, .Cancelled)
+        .Err(_) => ftll.ui.preference_failed(mut page.state, serial, "Could not open the save dialog.")
+    }
+}
+
+// A modal panel can outlive the connection. Drain the queued updates before
+// rechecking the archive and administrator role on the next turn.
+priv fn send_backup(mut page: Page, ops: std.sync.Channel<ftll.client.Op>) {
+    let .Some((serial, path)) = std.mem.replace(mut page.backup, .None) else { return }
+    let .Some(.SaveBackup(archive)) = page.state.preferences.host.pending.get_view(serial) else { return }
+    if !page.linked || !ftll.ui.backup_current(page.state, archive) {
+        ftll.ui.preference_failed(mut page.state, serial, "The backup or permissions changed. Check the backup again.")
+        return
+    }
+    let origin = area_origin(page.state, serial)
+    if ops.try_send(.Transfer(move origin, .Backup(archive.clone(), move path))).is_err() {
+        ftll.ui.preference_failed(mut page.state, serial, "Client busy. Try again")
+    }
 }

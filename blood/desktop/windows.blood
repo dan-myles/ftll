@@ -4,6 +4,8 @@ priv struct Page {
     id: u64
     state: ftll.ui.App
     linked: bool = false
+    peer: str = ""
+    backup: Option<(u64, str)> = .None
     draft_mounted: bool = false
     reconnect: Option<u64> = .None
     synth: Object = Object { raw: 0 }
@@ -101,6 +103,8 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                     desk.pages[i].state.preferences.connection.route = route
                     desk.pages[i].state.preferences.connection.round_trip = rtt
                 }
+                desk.pages[i].peer = info.name.clone()
+                desk.pages[i].state.preferences.connection.software = info.software.clone()
                 if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
                     ftll.ui.preference_result(mut desk.pages[i].state, serial, .Connected(info.name.clone()))
                 }
@@ -121,6 +125,8 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 state.preferences.connection.phase = page.state.preferences.connection.phase.clone()
                 state.preferences.connection.route = page.state.preferences.connection.route
                 state.preferences.connection.visible = page.state.preferences.connection.visible
+                state.preferences.connection.software = page.state.preferences.connection.software.clone()
+                state.preferences.connection.round_trip = page.state.preferences.connection.round_trip
                 if !page.state.thread.value.is_empty() && desk.store.seq.is_some() { state.watch = .Some(page.state.thread.clone()) }
                 if desk.store.seq is .Some(seq) {
                     ftll.ui.area_receive(mut state, .Shell(ftll.protocol.ShellSnapshot {
@@ -134,7 +140,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 }
                 if state.nav.page is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
                 if state.nav.panel is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
-                desk.pages.push(Page { id, linked: page.linked, state: move state })
+                desk.pages.push(Page { id, linked: page.linked, peer: page.peer.clone(), state: move state })
                 break
             }
         }

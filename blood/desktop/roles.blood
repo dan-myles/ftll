@@ -3,6 +3,7 @@ namespace ftll.desktop
 // A session picks exactly one target. Only an unconfigured client can enter
 // this loop. A different peer needs a new session with fresh channels.
 priv enum RoleJob {
+    Forget(ftll.client.Origin)
     Mac(ftll.client.Origin, u64, ftll.ui.MacTask, u64)
     Nearby(ftll.client.Origin)
     Ask(ftll.client.Origin, str)
@@ -15,7 +16,7 @@ priv enum RoleJob {
 
 priv fn job_origin(job: RoleJob) -> ftll.client.Origin {
     match job {
-        .Mac(id, _, _, _) | .Ask(id, _) | .Cancel(id, _) | .Confirm(id, _) | .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone()
+        .Forget(id) | .Mac(id, _, _, _) | .Ask(id, _) | .Cancel(id, _) | .Confirm(id, _) | .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone()
     }
 }
 
@@ -51,23 +52,40 @@ priv fn select_role(dir: str, move job: RoleJob) -> ftll.client.Launch needs {
             .Client
         }
         .Confirm(_, _) => .Client
-        .Mac | .Nearby(_) | .Ask(_, _) | .Cancel(_, _) | .Login(_) => fail .Protocol("Choose a role first")
+        .Forget | .Mac | .Nearby(_) | .Ask(_, _) | .Cancel(_, _) | .Login(_) => fail .Protocol("Choose a role first")
     }
     ftll.client.choose(dir, ftll.client.Choice { role }) catch { _ => fail .Protocol("Cannot save this Mac’s role") }
     ftll.client.launch()?
 }
 
-priv fn roles(first: bool, stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>, jobs: std.sync.Channel<RoleJob>, selected: std.sync.Channel<ftll.client.Launch>, events: std.sync.Channel<RoleReply>) needs {
+priv fn roles(first: bool, saved_pairing: Option<str>, stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>, jobs: std.sync.Channel<RoleJob>, selected: std.sync.Channel<ftll.client.Launch>, events: std.sync.Channel<RoleReply>) needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Dns, std.sys.Random,
     ftll.keychain.Security, ftll.link.OpenSsl, std.os.Libc, std.tasks.Tasks
 } {
     let .Some(dir) = ftll.client.root() else { return }
     let reviews = Map.new<u64, ReviewedMac>()
+    let pairing = saved_pairing.clone()
     let choosing = first
     let peers = Map.new<str, ftll.link.Nearby>()
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         let origin = job_origin(job)
+        if job is .Forget {
+            let .Some(expected) = pairing else {
+                if events.send(.Failed(move origin, "This session has no saved pairing.")).is_err() { return }
+                continue
+            }
+            let reply: RoleReply = if !stop_session(stop, stopped) {
+                .Failed(move origin, "Could not close the current session. Restart FTLL.")
+            } else if (try ftll.client.forget_pairing(dir, expected)).is_ok() {
+                .Forgot(move origin)
+            } else {
+                .Failed(move origin, "Could not forget this Construct. Restart FTLL to check the saved connection.")
+            }
+            let _ = events.send(move reply)
+            jobs.close()
+            return
+        }
         if job is .Mac(_, window, task, serial) {
             let reply = mac_work(dir, mut reviews, move origin, window, task, serial, stop, stopped)
             if events.send(move reply).is_err() { return }
@@ -112,6 +130,7 @@ priv fn roles(first: bool, stop: std.sync.Channel<bool>, stopped: std.sync.Chann
         }
         match try select_role(dir, move job) {
             .Ok(target) => {
+                pairing = target.pairing()
                 choosing = false
                 if selected.send(move target).is_err() { return }
             }

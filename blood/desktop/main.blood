@@ -83,13 +83,14 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     let .Some(dir) = ftll.client.root() else { return 2 }
     let saved = try ftll.client.choice(dir)
     let unpaired = saved is .Ok(.Some(ftll.client.Choice { role: .Client, .. })) && config is .Err(.Protocol("Pair with a Construct to connect"))
+    let pairing: Option<str> = if config is .Ok(target) { target.pairing() } else { .None }
     let first = unpaired || (saved is .Ok(.None) && config is .Err(_))
     let .Ok(env) = try role_env() else { return 2 }
     let selected = std.sync.Channel.new<ftll.client.Launch>(1)
     defer selected.release()
     let app = ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting", connection: "Connecting" }
     if saved is .Ok(.Some(choice)) { app.preferences.local = choice.role == .Commander }
-    if first { app.preferences.setup = ftll.ui.Onboarding { open: true, launch: true } }
+    if first { app.preferences.setup = ftll.ui.Onboarding { open: true, launch: !unpaired } }
     let stop = std.sync.Channel.new<bool>(1)
     defer stop.release()
     let stopped = std.sync.Channel.new<bool>(1)
@@ -98,7 +99,7 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     scope {
         let setup = fork {
             provide { std.sys.Env.Fixed(env.clone()) } {
-                roles(first, stop, stopped, choices, selected, replies)
+                roles(first, pairing, stop, stopped, choices, selected, replies)
             }
         }
         // Task cancellation is scope-wide. Keep the role worker and UI
@@ -225,6 +226,7 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
     let mark = brand_art(root, "construct-64")
     let home = brand_art(root, "construct-small")
     let wordmark = brand_art(root, "wordmark-small")
+    let zone: i64 = 0
     let calendar_minute: i64 = -1
     let tomorrow: Option<i64> = .None
     let began = std.sys.Clock.now()
@@ -235,7 +237,14 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
         app.transcript.head = ftll.ui.Point { row: 0, byte: 4 }
         std.sys.Stdio.eprintln(app.transcript.selected_text())
     }
-    if live { ftll.ui.start_preferences(mut app) }
+    if live {
+        ftll.ui.start_preferences(mut app)
+        if app.preferences.setup.open && !app.preferences.setup.launch {
+            let effects = ui.Cmds.new<ftll.ui.Msg>()
+            ftll.ui.update(mut app, .Preferences(.Onboard(.Next)), mut effects)
+            effects.drain { move _effect => () }
+        }
+    }
     let desk = Desktop { local: app.preferences.local, pages: [Page { id: 1, state: move app }] }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
@@ -285,9 +294,11 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             if calendar_minute != now / 60000 {
                 calendar_minute = now / 60000
                 tomorrow = tomorrow_morning()
+                zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1000000 }) ?? 0
             }
             for i in 0..desk.pages.len() {
                 desk.pages[i].state.now_ms = now
+                desk.pages[i].state.zone_seconds = zone
                 desk.pages[i].state.tomorrow_nine_ms = tomorrow
                 if desk.pages[i].state.side.civil {
                     let id = desk.pages[i].id
@@ -424,6 +435,10 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             if live {
                 ftll.ui.start_preferences(mut desk.pages[i].state)
                 if sensitive_turn(mut desk.pages[i], ops) { redraw = true }
+                if desk.pages[i].backup.is_some() {
+                    if updates.len() == 0 { send_backup(mut desk.pages[i], ops) }
+                    redraw = true
+                }
                 let blocked = mac_busy(desk) && mac_blocked(desk)
                 if preferences_turn(mut desk.pages[i], blocked, requests, ops, choices) { redraw = true }
             }
