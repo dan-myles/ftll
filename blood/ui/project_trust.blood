@@ -1,0 +1,115 @@
+namespace ftll.ui
+
+priv enum HeldRequest { Create(Creation), Send(Submission), Settings }
+
+priv struct TrustReview {
+    serial: u64
+    project: ftll.protocol.ProjectId
+    thread: ftll.protocol.ThreadId
+    warning: str
+    held: HeldRequest
+    review: Option<DraftLink> = .None
+    pending: Option<u64> = .None
+    confirmed: bool = false
+    error: str = ""
+}
+
+// The desktop currently forwards the satellite's message without its error code.
+// Only the standard folder warning can open a trust decision automatically.
+priv fn files_trust_required(mut app: App, serial: u64, reason: str) -> bool {
+    if !reason.starts_with("This folder has its own OpenCode config (") || app.nav.sheet.is_some()
+        || app.project_id.value.is_empty() || app.files.trust.is_some() { return false }
+    let held: HeldRequest = if app.creating is .Some(request) && request.serial == serial && request.project == app.project_id {
+        let .Some(create) = std.mem.replace(mut app.creating, .None) else { return false }
+        .Create(move create)
+    } else if app.pending_submit is .Some(request) && request.serial == serial {
+        let .Some(send) = std.mem.replace(mut app.pending_submit, .None) else { return false }
+        .Send(move send)
+    } else { return false }
+    app.files.trust = .Some(TrustReview { serial, project: app.project_id.clone(), thread: app.thread.clone(),
+        warning: reason.clone(), held, review: std.mem.replace(mut app.review, .None) })
+    app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "trust" })
+    true
+}
+
+priv fn trust_matches(app: App, review: TrustReview) -> bool {
+    if app.thread != review.thread || app.project_id != review.project || app.creating.is_some() || app.pending_submit.is_some() { return false }
+    if review.held is .Send(sent) {
+        let conversation: Option<u64> = if app.conversations.get_view(app.thread) is .Some(local) { .Some(local.revision) } else { .None }
+        return conversation == sent.conversation && app.draft == sent.draft && app.quote == sent.quote && app.attachments == sent.files && app.editing == sent.editing
+    }
+    true
+}
+
+priv fn trust_choose(mut app: App, serial: u64, trust: ftll.protocol.ProjectTrust, mut cmds: ui.Cmds<Msg>) {
+    let .Some(review) = app.files.trust else { return }
+    if review.serial != serial || review.pending.is_some() || !trust_matches(app, review)
+        || !(app.nav.sheet is .Some(route) && route.area == .Files && route.path == "trust") { return }
+    if review.confirmed {
+        if trust != .Undecided { return }
+        let .Some(done) = std.mem.replace(mut app.files.trust, .None) else { return }
+        app.nav.sheet = .None
+        match move done.held {
+            .Create(create) => { app.review = done.review; cmds.send(.NewDraft(create.prompt)) }
+            .Send(sent) => match sent.delivery {
+                .Queue => cmds.send(.Submit)
+                .Steer => cmds.send(.Steer)
+                .FirstBefore { .. } => app.problem = "Review the delivery deadline before sending again."
+            }
+            .Settings => ()
+        }
+        return
+    }
+    if trust == .Undecided || app.connection != "Connected" { return }
+    let command: ftll.protocol.Command = .Core(.ProjectTrustSet { project: review.project.clone(), trust })
+    let id = area_request(mut app, .Files, move command)
+    let .Some(active) = std.mem.replace(mut app.files.trust, .None) else { return }
+    active.pending = .Some(id)
+    active.error = ""
+    app.files.trust = .Some(move active)
+}
+
+priv fn trust_result(mut app: App, id: u64, error: str) -> bool {
+    if !(app.files.trust is .Some(active) && active.pending == .Some(id)) { return false }
+    let .Some(review) = std.mem.replace(mut app.files.trust, .None) else { return false }
+    review.pending = .None
+    review.confirmed = error.is_empty()
+    review.error = error.clone()
+    app.files.trust = .Some(move review)
+    true
+}
+
+priv fn close_trust(mut app: App) {
+    let .Some(review) = std.mem.replace(mut app.files.trust, .None) else { return }
+    if review.thread == app.thread && review.project == app.project_id && app.review.is_none() {
+        app.review = review.review
+    }
+}
+
+priv fn trust_view(app: App, mut v: ui.View<Msg>) {
+    let .Some(review) = app.files.trust else { return }
+    let t = app.theme
+    let id = review.serial
+    v.col("trust-$id", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.heading(mut v, t, "title", if review.confirmed { "Project settings saved" } else { "Trust this project?" })
+        let path = if app.side.list.project_index.lookup(review.project) is .Some(i) { app.side.list.projects[i].path.clone() } else { review.project.value.clone() }
+        ftll.design.paragraph(mut v, t, "folder", path, t.ink, ftll.design.TEXT_CODE)
+        if !trust_matches(app, review) {
+            ftll.design.paragraph(mut v, t, "changed", "The project, thread or draft changed. Review it again before continuing.", t.ink2)
+        } else if review.pending.is_some() {
+            ftll.design.heading(mut v, t, "saving", "Saving project settings…")
+        } else if review.confirmed {
+            let label = match review.held { .Create(_) => "Create thread", .Send(_) => "Retry message", .Settings => "Done" }
+            ftll.design.button(mut v, t, "retry", label, .Files(.Trust(id, .Undecided)), ftll.design.Button { tone: .Primary })
+        } else {
+            ftll.design.paragraph(mut v, t, "warning", review.warning, t.ink)
+            ftll.design.paragraph(mut v, t, "advice", "Only continue if you trust this folder.", t.ink2)
+            if !review.error.is_empty() { ftll.design.paragraph(mut v, t, "error", review.error, t.failure) }
+            v.row("choices", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "without", "Run without project config", .Files(.Trust(id, .WithoutProjectConfig)))
+                ftll.design.button(mut v, t, "trust", "Trust this project", .Files(.Trust(id, .Trusted)), ftll.design.Button { tone: .Primary })
+            }
+        }
+        ftll.design.button(mut v, t, "cancel", "Close", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+    }
+}

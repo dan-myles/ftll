@@ -171,7 +171,12 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "apply", "Restore selected files", .Files(.Script(rev, .Restore)), ftll.design.Button { tone: .Destructive })
             } else if state.scripts is .Some(data) {
                 if data.error is .Some(error) { ftll.design.paragraph(mut v, t, "error", error, t.failure) }
-                if !data.trusted { ftll.design.paragraph(mut v, t, "trust", "Review project trust before running scripts.", t.ink2) }
+                if !data.trusted {
+                    ftll.design.paragraph(mut v, t, "trust", "Review project trust before running scripts.", t.ink2)
+                    if !app.project_id.value.is_empty() {
+                        ftll.design.button(mut v, t, "settings", "Project configuration", .Navigate(Route { area: .Files, place: .Sheet, path: "trust" }))
+                    }
+                }
                 if data.config is .Some(config) {
                     for script in config.scripts {
                         ftll.design.row(mut v, t, "script-${script.id}", script.name, ftll.design.Row { detail: script.command.clone(), height: ftll.design.SIZE_THREAD_TWO, meta: if data.trusted { "Run" } else { "" } })

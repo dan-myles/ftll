@@ -64,6 +64,9 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
                 v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods {}, .Files(.Permission(thread.clone(), .Mode(modes[n]))))
             }
         }
+        if !app.project_id.value.is_empty() {
+            ftll.design.button(mut v, t, "trust", "Project configuration", .Navigate(Route { area: .Files, place: .Sheet, path: "trust" }))
+        }
         if !state.grants.is_empty() {
             ftll.design.heading(mut v, t, "grants", "Allowed in this thread")
             v.scroll("granted", ui.Box { max_h: ftll.design.SIZE_MACHINE }) { mut v =>

@@ -94,6 +94,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
+    if files_trust_required(mut app, serial, reason) { return }
     if app.models.accounts.read == .Some(serial) {
         app.models.accounts.read = .None
         app.problem = reason.clone()

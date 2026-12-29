@@ -1,6 +1,15 @@
 namespace ftll.ui
 
 priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "trust" {
+        let app = operations_scene("scripts-menu", dark)
+        app.nav.sheet = .None
+        app.project_id = ftll.protocol.ProjectId { value: "ftll" }
+        app.serial = 1
+        app.creating = .Some(Creation { project: app.project_id.clone(), serial: 1, prompt: "Open the event log" })
+        reject(mut app, 1, "This folder has its own OpenCode config (.opencode), which can run plugins, MCP servers and formatter commands outside FTLL's permission modes.")
+        return .Some(move app)
+    }
     if name == "permissions" {
         let app = operations_scene("scripts-menu", dark)
         app.files.thread = app.thread.value.clone()
@@ -155,9 +164,11 @@ priv fn operations_scene(name: str, dark: bool) -> App {
                 workaround: .Some("Copy the draft before reopening the file."), filed: [], discussion: []
             } }))
         } else {
+            let statuses: Map<str, u32> = Map.new()
+            statuses.insert(ftll.protocol.feedback.Status.Todo.name(), 1)
             feedback_reply(mut app, 1, .Feedback(.Page { value: ftll.protocol.feedback.Page {
                 query: ftll.protocol.feedback.Query { limit: 40 }, issues: [summary], total: 1, stats: ftll.protocol.feedback.Stats {
-                    open: 1, closed: 0, statuses: Map.new(), by_machine: [], by_model: [], reports: 2, with_workaround: 1,
+                    open: 1, closed: 0, statuses, by_machine: [], by_model: [], reports: 2, with_workaround: 1,
                     priorities: ftll.protocol.feedback.Priorities { counts: [0, 1, 0, 0] }, tags: []
                 }
             } }))

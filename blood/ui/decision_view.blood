@@ -22,7 +22,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
     let t = app.theme
     let id = row.revision
     let keys = app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
-        && app.models.picker == .Closed && !app.find.open && (inbox || (app.draft.is_empty() && app.terminal.is_none() && app.editing.is_none()))
+        && app.models.picker == .Closed && !app.find.open && (inbox || (app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
     if inbox && row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(thread.clone())) }
     if row.sending.is_some() { ftll.design.label(mut v, t, "sending", "Sending…", ftll.design.TEXT_UI, t.ink2); return }
     if app.connection != "Connected" { ftll.design.paragraph(mut v, t, "offline", "Reconnect to answer this request.", t.ink2); return }
@@ -90,6 +90,11 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
             }
         }
     }
+    if inbox { decision_actions(mut v, t, row, inbox, keys) }
+}
+
+priv fn decision_actions(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inbox: bool, keys: bool) {
+    let id = row.revision
     ftll.design.rule(mut v, t, "rule")
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
         if inbox { ftll.design.button(mut v, t, "skip", "Skip for now", respond(true, id, .Next), ftll.design.Button { tone: .Quiet }) }
@@ -164,7 +169,16 @@ priv fn files_inline(app: App, mut v: ui.View<Msg>) {
     if h == 0.0 { return }
     let r = app.files.inline
     if decision_current(r) is .Some(i) {
-        v.scroll("inline-${r.rows[i].revision}", ui.Box { h: .Fixed(h) }) { mut v => ticket_view(app, mut v, r.rows[i], false) }
+        let row = r.rows[i]
+        let footer = row.ask is .Questions && row.sending.is_none() && app.connection == "Connected"
+        v.col("inline-${row.revision}", ui.Box { h: .Fixed(h) }) { mut v =>
+            v.scroll("content", ui.Box { h: .Fill }) { mut v => ticket_view(app, mut v, row, false) }
+            if footer {
+                let keys = app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
+                    && app.models.picker == .Closed && !app.find.open && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()
+                decision_actions(mut v, app.theme, row, false, keys)
+            }
+        }
     } else { decision_notice(mut v, app.theme, r, false) }
 }
 
@@ -201,7 +215,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
 
 pub fn files_composer_enter(app: App) -> Msg {
     if !files_waiting(app) || app.connection != "Connected" || !app.draft.is_empty() || !app.attachments.is_empty()
-        || !app.quote.is_empty() || app.editing.is_some() || app.palette.open || app.review.is_some()
+        || !app.quote.is_empty() || has_conversation(app) || app.editing.is_some() || app.palette.open || app.review.is_some()
         || app.models.picker != .Closed || app.find.open || app.nav.sheet.is_some() || app.nav.page.is_some() || app.nav.panel.is_some() { return .Submit }
     let .Some(i) = decision_current(app.files.inline) else { return .Submit }
     let row = app.files.inline.rows[i]

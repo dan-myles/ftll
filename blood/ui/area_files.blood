@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct FilesArea {
+    trust: Option<TrustReview> = .None
     private_reply: PrivateReply = PrivateReply {}
     overview: Overview = Overview {}
     one_password: bool = false
@@ -26,6 +27,7 @@ pub enum FilesMsg {
     Command(u32)
     Overview(OverviewAction)
     Review(u64, ReviewAction)
+    Trust(u64, ftll.protocol.ProjectTrust)
     Permission(str, PermissionAction)
     Feedback(FeedbackAction)
     Script(u64, ScriptAction)
@@ -83,6 +85,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Overview(action) => queue_overview(mut app, action)
         .Review(rev, action) => request_review(mut app, rev, move action)
         .Command(9) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
+        .Trust(id, choice) => trust_choose(mut app, id, choice, mut cmds)
         .Permission(thread, action) => set_permission(mut app, thread, action)
         .Command(8) => cmds.send(.Navigate(Route { area: .Files, path: "feedback" }))
         .Feedback(action) => feedback_update(mut app, action)
@@ -95,6 +98,12 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Browse(action) => browse(mut app, move action, mut cmds)
         .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
         .Open(route) => {
+            if route.path == "trust" {
+                app.serial += 1
+                app.files.trust = .Some(TrustReview { serial: app.serial, thread: app.thread.clone(), project: app.project_id.clone(),
+                    held: .Settings, warning: "Project configuration can run plugins, MCP servers and formatter commands outside the agent’s permission controls." })
+                return
+            }
             if route.path == "permissions" { return }
             if route.path == "feedback" {
                 if app.files.feedback.request.is_none() { feedback_list(mut app, 0) }
@@ -118,6 +127,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         }
         .Close(.Page) => clear_private(mut app.files.private_reply)
         .Close(.Panel) => stop_grep(mut app)
+        .Close(.Sheet) => close_trust(mut app)
         .Close(_) => ()
         .Answer(inbox, revision, action) => {
             if inbox && (action is .Select || action is .Next) { clear_private(mut app.files.private_reply) }
@@ -128,6 +138,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
 
 priv fn files_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if place == .Page && app.nav.page is .Some(page) && page.path == "feedback" { feedback_view(app, mut v); return }
+    if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "trust" { trust_view(app, mut v); return }
     if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "permissions" { permissions_view(app, mut v); return }
     if place == .Sheet { script_view(app, mut v); return }
     if place == .Page && app.nav.page is .Some(page) && page.path == "search" { thread_lookup_view(app, mut v); return }
@@ -197,6 +208,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.inbox = Requests { notice: reason.clone() }
         }
         .Failed(id, reason) => {
+            if trust_result(mut app, id, reason) { return }
             if app.files.overview.pending == .Some(id) { app.files.overview.pending = .None; app.files.overview.error = reason.clone(); return }
             if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = reason.clone(); return }
             if app.files.feedback.request == .Some(id) {
@@ -212,6 +224,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             finish_request(mut app, id, reason)
         }
         .Reply(id, reply) => {
+            if trust_result(mut app, id, if reply is .Core(.Accepted) { "" } else { "Could not confirm project settings." }) { return }
             if app.files.overview.pending == .Some(id) {
                 app.files.overview.pending = .None
                 if !(reply is .Core(.Accepted)) { app.files.overview.error = "Could not confirm the inbox change." }

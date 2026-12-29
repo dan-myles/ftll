@@ -5,8 +5,9 @@ Paths are relative to native/crates/ftll-ui/src. Partial entries block cutover.
 | Rust | Blood | Coverage |
 |---|---|---|
 | approvals/mod.rs, card.rs, keys.rs, inbox.rs | approvals.blood, decision_view.blood, area_files.blood | Partial. Thread and queue requests, one-time and persistent permissions, dismiss, multiple answers, custom text, revision checks, pending sends, disconnect guard and withdrawal. Arrow keys, numbered choices and composer Enter. Missing history and remembered scope. Protocol 156 identifies answers by request key, so a change unseen by the client needs server validation. |
-| approvals/mode.rs | permissions.blood | Partial. Mode picker, number keys and grant revocation. Folder configuration missing. |
-| approvals/trust.rs, files.rs | | Missing trust review and question attachments. |
+| approvals/mode.rs | permissions.blood | Partial. Mode picker, number keys and grant revocation. Project trust settings available. |
+| approvals/trust.rs | project_trust.blood, ack.blood | Partial. Held creation and message review, preserve reviewed prompt and require a matching project, thread and draft before explicit retry. Only standard folder notices can trigger automatic review. Delivery deadlines need fresh confirmation. |
+| approvals/files.rs | | Missing question attachments. |
 | queue/mod.rs, decision.rs, view.rs | inbox.blood, decision_view.blood, area_files.blood | Partial. SubscribeQueue, selection by revision, consequences and answer routing. HTTPS and thread links, push hook preview and choices. Missing diagrams, source navigation and failed sends section. |
 | queue/overview.rs, private.rs, candidate.rs | queue_overview.blood, request_review.blood | Partial. Brief, digest, pause for one hour, masked private replies, hook preview and candidate patch review bound to the returned object ID. Refuses binary or incomplete hunks. Missing arbitrary pause duration, rich diff rendering and live vault verification. |
 | approvals/scenes.rs, queue/scenes.rs | files_scenes.blood | Partial. approval-command, approval-edit, approval-offline, question, question-single, inbox-queue, inbox-question, inbox-brief, inbox-private, git-push-inbox and autopilot-decision. |
