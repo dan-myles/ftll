@@ -1,0 +1,86 @@
+namespace ftll.tools
+
+// Exercise the same combined snapshot the desktop receives. Immutable requests
+// retain their IDs while the editable ones must reject the previous answer.
+priv fn waiting_keys(db: ftll.store.Db, dir: str) -> Vec<str>
+    needs { ftll.store.Sqlite, ftll.link.OpenSsl, ftll.construct.DreamCalendar, std.sys.Random }
+    fails { ftll.store.Error, ftll.construct.Rejected } {
+    let all = ftll.chief.entries(db)?
+    for row in move entries(db)? { all.push(move row) }
+    for row in move ftll.feedback.entries(db)? { all.push(move row) }
+    for row in move ftll.autopilot.entries(db)? { all.push(move row) }
+    let keys: Vec<str> = []
+    for entry in ftll.construct.combined_queue(db, dir, 100000, all)?.entries { keys.push(entry.key.clone()) }
+    keys
+}
+
+test "queue answers cannot follow an edited task, a new publication or a different idea destination" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.construct.DreamCalendar.Local,
+        ftll.construct.DreamChief.Unavailable, ftll.swarm.Contributions } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.chief.subject())?
+        subjects.register(ftll.feedback.subject())?
+        subjects.register(ftll.autopilot.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,"log_a")?, "log_a", true)?
+        defer ftll.store.close(move mirror)
+        mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}');
+            INSERT INTO threads VALUES('t','p',0,'{"status":"needs_approval"}');
+            INSERT INTO items VALUES('a','t',NULL,1,'running','{"id":"a","thread":"t","ordinal":1,"status":"running","body":{"type":"approval_request","approval":"a","action":"edit","resources":["file"],"always":[]}}');
+            INSERT INTO items VALUES('q','t',NULL,2,'running','{"id":"q","thread":"t","ordinal":2,"status":"running","body":{"type":"user_input_request","request":"q","title":"Which?","questions":[]}}');"#)?
+        db.batch(r#"INSERT INTO mirrors(log,machine) VALUES('log_a','m');
+            INSERT INTO machines VALUES('m','{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"offline","last_seen":1,"load":{"running_runs":0}}');
+            INSERT INTO outbox(request,machine,command,queued_at,expires_at) VALUES('pending','m','{}',1,200000);
+            INSERT INTO hubs(project,enabled,updated) VALUES('p',1,0);
+            INSERT INTO board_tasks(project,seq,title,status,creator,created,updated,round,review_waiting)
+                VALUES('p',1,'review','in_progress','worker',0,1,2,1);
+            INSERT INTO board_posts(project,channel,kind,thread,author,body,waiting,at)
+                VALUES('p','general','question','t','agent','Reply?',1,2);
+            INSERT INTO artifacts(project,slug,title,kind,latest,created,updated) VALUES('p','plan','Plan','text',1,0,0);
+            INSERT INTO artifact_comments(project,id,slug,version,anchor,text,actor,for_user,at) VALUES('p',1,'plan',1,'{}','OK?','agent',1,1);
+            INSERT INTO dream_runs(project,trigger,state,request,started,cap_at,touched,journal_upto,activity_upto,tasks)
+                VALUES('p','manual','finished','dream',0,1,1,0,0,'[{"seq":2,"title":"Work"}]');
+            INSERT INTO chief_choices(request,question,options,state,at) VALUES('pick','Go?','[{"title":"Yes"}]','waiting',1);
+            INSERT INTO chief_decisions(request,name,command,digest,reason,state,at) VALUES('run','edit','{}','digest','why','waiting',1);
+            INSERT INTO chief_ideas(request,author,text,at,options,state) VALUES('send','agent','Plan',1,'[{"project":"p","name":"Lead"}]','waiting');
+            INSERT INTO questions(id,thread,json) VALUES('q','t','{"id":"q","thread":"t","machine":"m","project":"p","text":"Ask","asked_at":1}');
+            INSERT INTO queue_notices(id,project,thread,level,dedupe,at,json) VALUES('n','p','t','attention','n',1,'{"id":"n","project":"p","thread":"t","machine":"m","level":"attention","title":"Ready","at":1}');
+            INSERT INTO issues(seq,title,intent,details,status,priority,words,created,updated,owner,repo,route,decision,generation)
+                VALUES(1,'title','','','todo',1,'',1,1,'p','repo','waiting','cost',1),(2,'title','','','todo',1,'',1,1,'p','repo','pending',NULL,0);
+            INSERT INTO cleanup_activation(repo,name,at) VALUES('repo','Project',1);
+            INSERT INTO autopilot_questions(key,at,entry) VALUES('autopilot:a',1,'{"key":"autopilot:a","kind":"notice","at":1,"title":"Merge?"}');"#)?
+        let before = waiting_keys(db, dir)?
+        let idea = for key in before { if key.starts_with("idea:") { break key.clone() } } else { fail ftll.store.Error.Invalid }
+        let change = TaskChange { project: ftll.protocol.ProjectId { value: "p" }, thread: ftll.protocol.ThreadId { value: "t" },
+            machine: ftll.protocol.MachineId { value: "m" }, title: "agent", seq: 1, request: "update", now: 3 }
+        edit_task(db, change, Change { body: .Some("Different scope") }, .Null, false)?
+        db.batch(r#"UPDATE chief_ideas SET options='[{"project":"another","name":"Lead"}]';
+            UPDATE artifacts SET latest=2;
+            UPDATE issues SET generation=2,decision='blocked' WHERE seq=1;
+            UPDATE hubs SET enabled=0;"#)?
+        let after = waiting_keys(db, dir)?
+        for key in ["approval:t:a","input:t:q","board:post:p:1","notice:n","choice:1","chief:1","ask:q","autopilot:a","cleanup:activate:1","alert:offline:m:1"] {
+            assert before.contains(key) && after.contains(key)
+        }
+        assert after.contains("board:grant:p:1:2.1") && after.contains("artifact:p:1.2") && after.contains("cleanup:1:2")
+        for key in [idea,"board:grant:p:1:2","artifact:p:1","dream:p:1","cleanup:1:1"] {
+            assert before.contains(key) && !after.contains(key)
+            let refused = try {
+                if key.starts_with("cleanup:") { ftll.feedback.answer(db,key,.Dismiss,5)? }
+                else {
+                    let cmd = ftll.protocol.QueueCommand.Answer { entry: key.clone(), answer: .Dismiss }
+                    let _ = ftll.construct.local_command(db,dir,"late",std.json.Value.parse(std.json.encode(cmd))?,5)?
+                }
+                false
+            } catch { ftll.construct.Rejected { code, .. } => code == "not_found" || code == "conflict", _ => ? }
+            assert refused
+        }
+        assert db.integer("SELECT count(*) FROM queue_answers",[])? == 0
+    }
+}

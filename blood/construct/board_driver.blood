@@ -13,7 +13,7 @@ pub fn expire_board(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fai
             let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: "board/expire/$project/$seq/$until", now }
             let holder = if lease.title.is_empty() { "thread ${lease.thread.value}" } else { lease.title.clone() }
             let _ = db.execute("UPDATE board_tasks SET status=CASE WHEN status='in_progress' THEN 'todo' ELSE status END,
-                lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,updated=?3 WHERE project=?1 AND seq=?2 AND lease_until=?4",
+                review_waiting=0,lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,updated=?3 WHERE project=?1 AND seq=?2 AND lease_until=?4",
                 [.Text(project.clone()), .Integer(seq.to_i64()), .Integer(now), .Integer(until)])?
             append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.LeaseExpired { project: change.project.clone(), seq, thread: lease.thread.clone() }))?
             append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: current.status, to: .Todo, by: .System }))?

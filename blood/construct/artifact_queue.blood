@@ -1,7 +1,13 @@
 namespace ftll.construct
 
+// Keep the original key for the first version. A new publication changes
+// where a reply is attached, even if the question itself looks unchanged.
+priv fn artifact_key(project: str, id: i64, version: i64) -> str {
+    if version == 1 { "artifact:$project:$id" } else { "artifact:$project:$id.$version" }
+}
+
 priv fn artifact_entries(db: ftll.store.Db, mut entries: Vec<ftll.protocol.QueueEntry>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    let sql = "SELECT c.project,c.id,c.text,c.anchor,c.thread,c.at,a.title FROM artifact_comments c
+    let sql = "SELECT c.project,c.id,c.text,c.anchor,c.thread,c.at,a.title,a.latest FROM artifact_comments c
         JOIN artifacts a ON a.project=c.project AND a.slug=c.slug
         WHERE c.for_user=1 AND c.resolved=0 AND c.parent IS NULL AND a.archived=0
         AND NOT EXISTS (SELECT 1 FROM artifact_comments r WHERE r.project=c.project AND r.parent=c.id AND r.actor='user')
@@ -10,7 +16,7 @@ priv fn artifact_entries(db: ftll.store.Db, mut entries: Vec<ftll.protocol.Queue
         let project = r[0].text()?
         let anchor = std.json.decode<ftll.protocol.hub.artifact.Anchor>(r[3].text()?) ?? .Document
         let prefix = if anchor is .Text { quote, .. } { "On \"${board_cut(quote,120)}\" in " } else { "On " }
-        entries.push(ftll.protocol.QueueEntry { key: "artifact:$project:${r[1].integer()?}", kind: .Question, at: r[5].integer()?,
+        entries.push(ftll.protocol.QueueEntry { key: artifact_key(project, r[1].integer()?, r[7].integer()?), kind: .Question, at: r[5].integer()?,
             title: board_cut(r[2].text()?, 200), detail: "$prefix${r[6].text()?}.", project: .Some(ftll.protocol.ProjectId { value: project }),
             thread: hub_thread(r[4]), swarm: .Some(true), other: .Some(true) })
     }
@@ -20,7 +26,10 @@ priv fn artifact_answer(db: ftll.store.Db, dir: str, key: str, answer: ftll.prot
     let end = std.text.rfind(key, ":") catch { _ => fail no_board_entry() }
     if end <= 9 { fail no_board_entry() }
     let project = ftll.protocol.ProjectId { value: key[9..end].clone() }
-    let id = std.num.parse_u64(key[end+1..key.len()]) catch { _ => fail no_board_entry() }
+    let suffix = key[end+1..key.len()].clone()
+    let parts = suffix.split(".")
+    if parts.is_empty() { fail no_board_entry() }
+    let id = std.num.parse_u64(parts[0]) catch { _ => fail no_board_entry() }
     if id > std.i64.MAX.to_u64() { fail no_board_entry() }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
@@ -35,9 +44,11 @@ priv fn artifact_answer(db: ftll.store.Db, dir: str, key: str, answer: ftll.prot
         db.commit()?
         return
     }
-    let rows = db.query("SELECT c.slug,c.text,a.latest FROM artifact_comments c JOIN artifacts a ON a.project=c.project AND a.slug=c.slug WHERE c.project=?1 AND c.id=?2 AND c.for_user=1 AND c.parent IS NULL",
+    let rows = db.query("SELECT c.slug,c.text,a.latest FROM artifact_comments c JOIN artifacts a ON a.project=c.project AND a.slug=c.slug WHERE c.project=?1 AND c.id=?2 AND c.for_user=1 AND c.parent IS NULL
+        AND c.resolved=0 AND a.archived=0
+        AND NOT EXISTS (SELECT 1 FROM artifact_comments r WHERE r.project=c.project AND r.parent=c.id AND r.actor='user')",
         [.Text(project.value.clone()), .Integer(id.to_i64())])?
-    if rows.is_empty() { fail no_board_entry() }
+    if rows.is_empty() || artifact_key(project.value, id.to_i64(), rows[0][2].integer()?) != key { fail no_board_entry() }
     let slug = rows[0][0].text()?
     let cmd: ftll.protocol.hub.artifact.Command = match choice {
         .Text { text } => .Comment { project: project.clone(), slug: slug.clone(), version: rows[0][2].integer()?.to_u64(), anchor: .Document, text: text.clone(), parent: .Some(id) }

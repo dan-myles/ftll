@@ -79,7 +79,8 @@ priv fn edit_task(db: ftll.store.Db,c: TaskChange,args: Change,source: std.json.
         let _ = db.execute("INSERT OR REPLACE INTO board_next(project,seq) VALUES(?1,?2+1)",key)?
         board_event(db,.TaskCreated { project: c.project.clone(),seq: c.seq,by: task_actor(c) },c.now)?
     }
-    let _ = db.execute("UPDATE board_tasks SET title=coalesce(?3,title),body=coalesce(?4,body),priority=coalesce(?5,priority),updated=?6 WHERE project=?1 AND seq=?2",
+    // A pending grant must be reviewed again after edits to the task or its dependencies.
+    let _ = db.execute("UPDATE board_tasks SET review_ask=review_ask+review_waiting,title=coalesce(?3,title),body=coalesce(?4,body),priority=coalesce(?5,priority),updated=?6 WHERE project=?1 AND seq=?2",
         [.Text(c.project.value.clone()),.Integer(c.seq.to_i64()),if args.title.is_some() { .Text(title.clone()) } else { .Null },ftll.captain.nullable(args.body),if args.priority is .Some(n) { .Integer(n.to_i64()) } else { .Null },.Integer(c.now)])?
     if args.labels is .Some(labels) {
         let _ = db.execute("DELETE FROM board_labels WHERE project=?1 AND seq=?2",key)?

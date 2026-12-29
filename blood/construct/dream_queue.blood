@@ -26,7 +26,7 @@ priv fn dream_answer(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAns
     if end <= 6 { fail no_board_entry() }
     let project = key[6..end].clone()
     let run = std.num.parse_u64(key[end+1..key.len()]) catch { _ => fail no_board_entry() }
-    if run > std.i64.MAX.to_u64() { fail no_board_entry() }
+    if run > std.i64.MAX.to_u64() || key != "dream:$project:$run" { fail no_board_entry() }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     if db.optional("SELECT answer FROM queue_answers WHERE entry=?1", [.Text(key.clone())])? is .Some(saved) {
@@ -36,7 +36,7 @@ priv fn dream_answer(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAns
         return
     }
     let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(run.to_i64())]
-    let rows = db.query("SELECT tasks,habits FROM dream_runs WHERE project=?1 AND id=?2 AND decided=0 AND state IN ('finished','partial') AND (tasks!='[]' OR habits!='[]')", args)?
+    let rows = db.query("SELECT tasks,habits FROM dream_runs WHERE project=?1 AND id=?2 AND decided=0 AND state IN ('finished','partial') AND (tasks!='[]' OR habits!='[]') AND EXISTS(SELECT 1 FROM hubs h WHERE h.project=dream_runs.project AND h.enabled=1)", args)?
     if rows.is_empty() { fail no_board_entry() }
     if answer is .Text { text } {
         if text != KEEP_DREAM && text != DISMISS_DREAM { fail bad_request() }
@@ -51,7 +51,7 @@ priv fn dream_answer(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAns
         if text == DISMISS_DREAM {
             let tasks = std.json.decode<Vec<ftll.protocol.hub.dream.ProposedTask>>(rows[0][0].text()?) catch { _ => fail .Invalid }
             for task in tasks {
-                if board_task(db, project, task.seq)? is .Some(current) && current.status == .Todo {
+                if board_task(db, project, task.seq)? is .Some(current) && current.status == .Todo && current.title == task.title {
                     let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: "queue/$key/task/${task.seq}", now }
                     let _ = move_task(db, change, task.seq, .Cancelled)?
                 }

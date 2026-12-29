@@ -97,6 +97,7 @@ priv fn review_decision(db: ftll.store.Db, change: BoardChange, seq: u64, ask: u
     let project = change.project.value
     let .Some(task) = board_task(db, project, seq)? else { fail missing_task(seq) }
     let .Some(review) = task.review else { fail board_conflict("This review request changed. Check the Board.") }
+    if task.lease is .Some(held) && held.until <= change.now { fail board_conflict("This review lease expired.") }
     if review.waiting != .Some(true) || review.ask != ask { fail board_conflict("This review request changed. Check the Board.") }
     let cap = review.cap
     let notice = "The user didn't grant task #$seq another review round. Release it, or ask the orchestrator what next."

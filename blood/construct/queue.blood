@@ -89,6 +89,12 @@ pub fn claim_answer(db: ftll.store.Db, mirror: ftll.store.Db, key: str, answer: 
     }
     let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
     if item.status != .Running || item.thread.value != parts[1] { fail Rejected { code: "conflict", message: "The request is no longer open" } }
+    let open = match item.body {
+        .ApprovalRequest { approval, decision: .None, .. } => parts[0] == "approval" && approval.value == parts[2]
+        .UserInputRequest { request, answers: .None, .. } => parts[0] == "input" && request.value == parts[2]
+        _ => false
+    }
+    if !open { fail Rejected { code: "not_found", message: "The request is no longer open" } }
     let (title, command) = decision_command(item, choice)?
     let route = DecisionRoute { thread: item.thread.clone(), command }
     let encoded = std.json.encode(choice)

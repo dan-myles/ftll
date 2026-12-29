@@ -40,7 +40,7 @@ priv fn board_answer(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAns
     let project = key[start..end].clone()
     let number = key[end+1..if grant { last } else { key.len() }].clone()
     let seq = std.num.parse_u64(number) catch { _ => fail no_board_entry() }
-    if seq > std.i64.MAX.to_u64() { fail no_board_entry() }
+    if seq > std.i64.MAX.to_u64() || number != "$seq" { fail no_board_entry() }
     let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: "queue/$key", now }
     let choice = answer.clone()
     if answer is .Text { text } {

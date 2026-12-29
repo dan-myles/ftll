@@ -31,7 +31,7 @@ priv fn restore(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.
     }
 }
 
-priv fn queue_entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn queue_entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
     let list = ftll.chief.entries(db)?
     let alerts = ftll.accounts.alerts(db)?
     for entry in move alerts { list.push(move entry) }
