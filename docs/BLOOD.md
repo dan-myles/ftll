@@ -68,11 +68,14 @@ output path to keep a binary after the temporary workspace is removed.
 
 ```sh
 scripts/blood-linux.sh test blood/terminals
+scripts/blood-linux.sh build ftll.cli.main --dev -o "$PWD/ftll"
 scripts/blood-linux.sh build ftll.opencode_smoke.main -o "$PWD/opencode-smoke"
 ```
 
 Start **Blood Linux** manually in GitHub Actions to run both architectures
-on Ubuntu 24.04. It also runs a live `opencode/big-pickle` session through
+on Ubuntu 24.04. It installs the CLI into an empty home, starts Construct
+and a satellite with `--no-opencode`, and checks the fleet subscription for
+the online machine. A separate step runs a live `opencode/big-pickle` session through
 the OpenCode driver in a fresh home, without repository credentials.
 
 ## Protocol API
