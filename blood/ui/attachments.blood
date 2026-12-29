@@ -36,6 +36,12 @@ pub fn attach_path(mut app: App, move path: str) {
     app.attachments.push(move path)
 }
 
+pub fn paste_image(mut app: App, move board: str, generation: i64, move kind: str) {
+    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
+    let serial = schedule_picture(mut app, .Paste, .BoardImage(move board, generation, move kind))
+    app.attached.saving.insert(serial, 0)
+}
+
 pub fn paste_bytes(mut app: App, png: bool, move bytes: Vec<u8>) {
     if bytes.is_empty() || app.editing.is_some() { return }
     if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
@@ -79,6 +85,10 @@ priv fn attachment_result(mut app: App, result: PictureResult, mut window: ui.Wi
     if result.target is .Paste {
         if app.attached.saving.remove(result.serial).is_none() { return }
         if !result.problem.is_empty() { app.problem = result.problem.clone(); return }
+        if attachment_bytes(app) + result.size > ftll.protocol.MAX_MESSAGE_BYTES {
+            app.problem = "Attachments can total at most 50 MB"
+            return
+        }
         attach_path(mut app, result.path.clone())
     } else {
         if !app.attachments.contains(result.path) || app.attached.previews.get_view(result.path) is .None { return }

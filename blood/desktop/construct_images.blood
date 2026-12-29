@@ -60,7 +60,7 @@ priv fn save_png(path: str, bytes: [u8]) -> bool needs { PngWriter } {
     }
 }
 
-// This worker uses immutable Foundation objects in its own autorelease
+// The picture worker keeps native objects inside its own autorelease
 // pool. Window and application selectors stay on the main thread.
 pub shareable extern service PngWriter {
     fn pool() -> u64 = "objc_autoreleasePoolPush"
@@ -68,6 +68,22 @@ pub shareable extern service PngWriter {
     fn sel_register(name: std.ffi.CStr) -> Selector = "sel_registerName"
     @objc_class("NSString") fn string() -> Class
     @objc("stringWithUTF8String:") fn text(cls: Class, s: std.ffi.CStr) -> Object
+    @objc_class("NSPasteboard") fn board() -> Class
+    @objc("pasteboardWithName:") fn named(cls: Class, name: Object) -> Option<Object>
+    @objc("changeCount") fn generation(obj: Object) -> i64
+    @objc("dataForType:") fn read(obj: Object, kind: Object) -> Option<Object>
+    @objc("length") fn length(obj: Object) -> u64
+    fn copy(obj: Object, sel: Selector, @ptr mut bytes: [u8], count: u64) = "objc_msgSend"
+    @objc("objectForKey:") fn property(obj: Object, name: Object) -> Option<Object>
+    @objc("unsignedLongLongValue") fn number(obj: Object) -> u64
+    fn release(obj: Object) = "CFRelease"
+    fn buffer(allocator: u64, capacity: i64) -> Option<Object> = "CFDataCreateMutable"
+    fn source(bytes: Object, options: u64) -> Option<Object> = "CGImageSourceCreateWithData"
+    fn metadata(source: Object, index: u64, options: u64) -> Option<Object> = "CGImageSourceCopyPropertiesAtIndex"
+    fn decode(source: Object, index: u64, options: u64) -> Option<Object> = "CGImageSourceCreateImageAtIndex"
+    fn destination(data: Object, kind: Object, count: u64, options: u64) -> Option<Object> = "CGImageDestinationCreateWithData"
+    fn append(dest: Object, image: Object, options: u64) = "CGImageDestinationAddImage"
+    fn finish(dest: Object) -> u8 = "CGImageDestinationFinalize"
     @objc_class("NSData") fn data_class() -> Class
     fn png_bytes(obj: Class, sel: Selector, @ptr bytes: [u8], count: u64) -> Object = "objc_msgSend"
     @objc("writeToFile:atomically:") fn write_file(obj: Object, path: Object, atomic: u8) -> u8

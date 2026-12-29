@@ -1,0 +1,88 @@
+namespace ftll.desktop
+
+// Snapshot only the board identity and its version on the window turn.
+// Finder also offers icons for some file selections. Keep the actual files.
+priv fn board_image(mut app: ftll.ui.App, board: Object) -> bool needs { Cocoa } {
+    let generation = Cocoa.generation(board)
+    let .Some(types) = Cocoa.types(board) else { return false }
+    if Cocoa.contains(types, ns(c"public.file-url")) != 0 { return false }
+    for kind in ["public.png", "public.tiff", "public.jpeg", "org.webmproject.webp", "com.compuserve.gif", "public.heic"] {
+        provide { std.mem.Arena } {
+            let .Ok(key) = try std.ffi.CStr.from_str(kind) else { continue }
+            if Cocoa.contains(types, ns(key)) == 0 { continue }
+            let .Some(label) = Cocoa.board_name(board) else { return false }
+            let name = Cocoa.bytes(label).to_str() ?? ""
+            ftll.ui.paste_image(mut app, move name, generation, kind.clone())
+            return true
+        }
+    }
+    false
+}
+
+// Match Rune's input and pixel budgets. ImageIO reads the first frame's
+// dimensions before allocating the bitmap. FTLL's per-file limit is
+// tighter than Rune's 32 MiB encoded image limit.
+priv const IMAGE_INPUT: u64 = 32 * 1024 * 1024
+priv const IMAGE_PIXELS: u64 = 64 * 1024 * 1024
+
+priv fn read_picture(mut result: ftll.ui.PictureResult, root: str, name: str, generation: i64, kind: str)
+    needs { PngWriter, std.sys.Fs, std.sys.Random } {
+    let pool = PngWriter.pool()
+    defer PngWriter.drain(pool)
+    result.problem = "Could not read the copied image"
+    if name.is_empty() { return }
+    let held: Option<Object> = .None
+    provide { std.mem.Arena } {
+        let .Ok(key) = try std.ffi.CStr.from_str(kind) else { return }
+        let .Ok(label) = try std.ffi.CStr.from_str(name) else { return }
+        let .Some(board) = PngWriter.named(PngWriter.board(), PngWriter.text(PngWriter.string(), label)) else { return }
+        result.problem = "Clipboard changed. Paste again"
+        if PngWriter.generation(board) != generation { return }
+        held = PngWriter.read(board, PngWriter.text(PngWriter.string(), key))
+        if PngWriter.generation(board) != generation { return }
+    }
+    result.problem = "Could not read the copied image"
+    let .Some(data) = held else { return }
+    let size = PngWriter.length(data)
+    if size == 0 { return }
+    let limit = if kind == "public.tiff" { 8 * IMAGE_INPUT } else { IMAGE_INPUT }
+    if size > limit { result.problem = "Copied image is too large"; return }
+    let .Some(source) = PngWriter.source(data, 0) else { return }
+    defer PngWriter.release(source)
+    let .Some(info) = PngWriter.metadata(source, 0, 0) else { return }
+    defer PngWriter.release(info)
+    let .Some(w_value) = PngWriter.property(info, PngWriter.text(PngWriter.string(), c"PixelWidth")) else { return }
+    let w = PngWriter.number(w_value)
+    let .Some(h_value) = PngWriter.property(info, PngWriter.text(PngWriter.string(), c"PixelHeight")) else { return }
+    let h = PngWriter.number(h_value)
+    if w == 0 || h == 0 { return }
+    if w > IMAGE_PIXELS / h { result.problem = "Copied image exceeds 64 megapixels"; return }
+    if kind == "public.png" {
+        store_image(mut result, root, data)
+        return
+    }
+    let .Some(pixels) = PngWriter.decode(source, 0, 0) else { return }
+    defer PngWriter.release(pixels)
+    let .Some(png) = PngWriter.buffer(0, 0) else { return }
+    defer PngWriter.release(png)
+    let .Some(dest) = PngWriter.destination(png, PngWriter.text(PngWriter.string(), c"public.png"), 1, 0) else { return }
+    defer PngWriter.release(dest)
+    PngWriter.append(dest, pixels, 0)
+    if PngWriter.finish(dest) != 0 { store_image(mut result, root, png) }
+}
+
+priv fn store_image(mut result: ftll.ui.PictureResult, root: str, png: Object)
+    needs { PngWriter, std.sys.Fs, std.sys.Random } {
+    let size = PngWriter.length(png)
+    if size == 0 { return }
+    if size > ftll.protocol.MAX_ATTACHMENT_BYTES { result.problem = "One attachment can be at most 20 MB"; return }
+    let bytes = Vec.filled<u8>(size, 0)
+    PngWriter.copy(png, PngWriter.sel_register(c"getBytes:length:"), mut bytes, size)
+    if bytes.len() < 24 || bytes[0..8] != [137,80,78,71,13,10,26,10] { return }
+    let path: Option<str> = try ftll.client.save_paste(root, true, bytes)
+    let .Some(saved) = path else { result.problem = "Could not save the pasted attachment"; return }
+    result.path = move saved
+    result.size = size
+    result.problem = ""
+    attachment_pixels(mut result, bytes)
+}

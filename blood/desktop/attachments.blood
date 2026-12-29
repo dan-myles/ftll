@@ -1,13 +1,11 @@
 namespace ftll.desktop
 
-// Only the pasteboard calls require the window thread. File I/O, image
-// decoding, resizing and clipboard encoding run on the picture worker.
-priv fn attachment_effects(mut app: ftll.ui.App, mut window: ui.Window) -> bool needs { ui.desktop.Host, ui.WindowHost } {
+// The window selects the representation. The picture worker fetches
+// image bytes, converts and saves them, and prepares the thumbnail.
+priv fn attachment_effects(mut app: ftll.ui.App, mut window: ui.Window) -> bool needs { ui.desktop.Host, ui.WindowHost, Cocoa } {
     let paste = std.mem.replace(mut app.attached.paste, false)
     if paste && app.editing.is_none() {
-        if (ui.desktop.clipboard_read_png() ?? .None) is .Some(bytes) {
-            ftll.ui.paste_bytes(mut app, true, move bytes)
-        } else {
+        if Cocoa.general(Cocoa.board()) is .Some(board) && !board_image(mut app, board) {
             let files = ui.desktop.clipboard_read_files() ?? []
             if !files.is_empty() {
                 for path in move files { ftll.ui.attach_path(mut app, move path) }
@@ -24,9 +22,12 @@ priv fn attachment_effects(mut app: ftll.ui.App, mut window: ui.Window) -> bool 
     paste
 }
 
-priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.PictureResult needs { std.sys.Fs, std.sys.Random } {
+priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.PictureResult needs { std.sys.Fs, std.sys.Random, PngWriter } {
     let result = ftll.ui.PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     match job.source {
+        .BoardImage(board, generation, kind) => {
+            read_picture(mut result, root, board, generation, kind)
+        }
         .Paste(png, bytes) => {
             let path: Option<str> = try ftll.client.save_paste(root, png, bytes)
             if path is .Some(saved) {

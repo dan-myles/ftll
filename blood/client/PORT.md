@@ -221,8 +221,23 @@ composer sent a 29,490-byte PNG and a 32,768-byte text paste. OpenCode's
 session_message contained both complete byte sequences. AttachmentRead
 returned the same PNG and copying it wrote a second clipboard image.
 The free Big Pickle quota prevented a reply in this run. This checked
-separate processes on one Mac. A physical second Mac and the live system
-pasteboard remain unverified.
+separate processes on one Mac. A physical second Mac remains unverified.
+
+Blood 0.0.26 converts TIFF on the main queue. desktop/pasteboard.blood
+instead captures the pasteboard name, type and change count, then reads
+and converts on the picture worker using ImageIO. It checks the first
+frame before decoding, with Rune’s 64 megapixel and 256 MiB TIFF limits.
+The saved PNG must fit FTLL’s 20 MiB file and 50 MiB message budgets.
+A Finder file URL takes precedence over a preview.
+
+A private NSPasteboard in the macOS GUI session exercised PNG copy and
+paste (118,026 identical bytes), JPEG plus a browser URL, TIFF alone,
+and a file URL with a space. Each image produced a decodable PNG and
+thumbnail. Changing the pasteboard before the worker ran, broken TIFF
+and invalid dimensions produced no attachment. The temporary harness
+used ui.desktop’s test hook for file and PNG writes. The general
+pasteboard was never used. The test supplied the formats directly
+without driving Finder or a browser.
 
 Desktop composer sends go through PromptJob.Stage with the number of
 leading local files. Append remote workspace mentions after those files. They travel

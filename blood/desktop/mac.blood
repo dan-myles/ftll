@@ -46,6 +46,12 @@ pub extern service Cocoa {
     @objc("isZoomed") fn zoomed(obj: Object) -> u8
     @objc("styleMask") fn style(obj: Object) -> u64
     fn set_frame(obj: Object, sel: Selector, move rect: StudioFrame) = "objc_msgSend"
+    @objc_class("NSPasteboard") fn board() -> Class
+    @objc("generalPasteboard") fn general(cls: Class) -> Option<Object>
+    @objc("name") fn board_name(obj: Object) -> Option<Object>
+    @objc("types") fn types(obj: Object) -> Option<Object>
+    @objc("containsObject:") fn contains(obj: Object, item: Object) -> u8
+    @objc("changeCount") fn generation(obj: Object) -> i64
     @objc_class("NSApplication") fn application() -> Class
     @objc_class("NSString") fn string() -> Class
     @objc_class("NSArray") fn array() -> Class

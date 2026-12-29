@@ -3,6 +3,7 @@ namespace ftll.ui
 pub enum PictureSource {
     Inspect(str)
     Paste(bool, Vec<u8>)
+    BoardImage(str, i64, str)
     CopyFile(str)
     CopyBytes(Vec<u8>)
     DataImage(str)
@@ -54,7 +55,7 @@ pub struct PictureResult {
 pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
-        .Paste | .Inspect | .CopyFile | .CopyBytes | .DataImage => { result.problem = "Attachments need a desktop window"; .None }
+        .BoardImage | .Paste | .Inspect | .CopyFile | .CopyBytes | .DataImage => { result.problem = "Attachments need a desktop window"; .None }
         .File(encoded) => {
             if encoded.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
                 && (try std.enc.base64_decode_vec(encoded, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE {
