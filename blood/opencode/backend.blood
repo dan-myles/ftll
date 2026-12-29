@@ -82,6 +82,30 @@ priv fn route(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll
     Route { api: client, id, restricted }
 }
 
+// Two ten-second subscription attempts and the maximum five-second backoff.
+priv const WAIT_NS: u64 = 25000000000
+
+priv fn stop_deadline(now: u64, until: u64) fails { ftll.backend.BackendError } {
+    if now >= until {
+        fail .Other("OpenCode never answered a Stop in this session, which may still land; FTLL sends nothing more here until OpenCode restarts, which FTLL does once nothing else runs on it")
+    }
+}
+
+priv fn await_stop(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId)
+    needs { std.sys.Clock } fails { ftll.backend.BackendError } {
+    let until = std.sys.Clock.now() + WAIT_NS
+    loop {
+        let held = std.sync.Shared.with_mutex(shared) { mut s =>
+            s.tracked.get_view(session.value) is .Some(t) && t.uncertain_stop
+        }
+        if !held { return }
+        let now = std.sys.Clock.now()
+        stop_deadline(now, until)?
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 25000000)))
+    }
+}
+
 priv fn begin(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
     run: ftll.protocol.RunId, prompt: Option<str>) fails { ftll.backend.BackendError } {
     let conflict = std.sync.Shared.with_mutex(shared) { mut s =>
@@ -184,6 +208,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn send(session: ftll.backend.SessionId, run: ftll.protocol.RunId, message: ftll.backend.MessageRef,
         prompt: ftll.backend.Prompt) fails { ftll.backend.BackendError } {
+        await_stop(shared, session)?
         let r = route(shared, session)?
         if r.restricted {
             let info = call(r.api, .Get, "session/${r.id}", "") catch { e => fail backend_error(e) }
@@ -277,11 +302,12 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn run_command(session: ftll.backend.SessionId, run: ftll.protocol.RunId, name: str, arguments: str)
         fails { ftll.backend.BackendError } {
+        await_stop(shared, session)?
         let r = route(shared, session)?
         if name == "goal" && goal_control(arguments) is .Some(action) {
             let message = goal(r.api, r.id, action) catch { e => fail backend_error(e) }
             let notice = Tracker { root: r.id.clone(), restricted: r.restricted, run: .Some(run.clone()) }
-            item(notice, r.id, "goal-${run.value}", .Completed, .SystemNotice { message })
+            item(mut notice, r.id, "goal-${run.value}", .Completed, .SystemNotice { message })
             finish(mut notice, .Completed)
             return
         }
@@ -291,6 +317,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn compact(session: ftll.backend.SessionId, run: ftll.protocol.RunId) fails { ftll.backend.BackendError } {
+        await_stop(shared, session)?
         let r = route(shared, session)?
         begin(shared, session, run, .None)?
         ftll.opencode.compact(r.api, r.id) catch { e => fail rejected(shared, session, run, .None, e) }

@@ -31,6 +31,16 @@ priv fn read_shell(c: Client, id: str, shell: Shell) -> (str, u64) needs { Netwo
 priv fn poll_shells(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
     needs { Network, ftll.backend.EventSink } {
     let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        for key in state.tracked.keys() {
+            if key.starts_with(RESTRICTED) != restricted { continue }
+            if state.tracked.get_view(key) is .Some(tracker) && tracker.waiting.is_empty() { continue }
+            if state.tracked.remove(key) is .Some(t) {
+                expire_claims(mut t, now)
+                state.tracked.insert(key.clone(), move t)
+            }
+        }
+    }
     let pending = std.sync.Shared.with_mutex(shared) { mut state =>
         let tasks: Vec<(str, str, Shell)> = []
         for key in state.tracked.keys_view() {
@@ -50,6 +60,7 @@ priv fn poll_shells(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
                     if current.key == shell.key && current.cursor == shell.cursor {
                         if read is .Ok((output, cursor)) {
                             if !output.is_empty() && cursor > current.cursor {
+                                keep_delta(mut t, current.key, output)
                                 emit(t, .TextDelta { key: current.key.clone(), text: output.clone() })
                             }
                             current.cursor = cursor

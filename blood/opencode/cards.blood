@@ -9,16 +9,95 @@ priv struct Card {
     pub prompt: str,
 }
 
-priv fn report_child(mut t: Tracker, child: str, status: ftll.protocol.ItemStatus, result: Option<str>)
+priv struct ChildCalls {
+    pub next: Option<str> = .None,
+    pub upcoming: Vec<str> = [],
+    pub admitted: Map<str, str> = Map.new(),
+    pub active: Vec<str> = [],
+    pub ended: std.VecDeque<Vec<Card>> = std.VecDeque.new(),
+    pub last: Option<str> = .None,
+    pub running: bool = false,
+}
+
+priv fn bind_call(mut t: Tracker, child: str, move card: Card) {
+    let key = if card.owner == t.root { card.key.clone() } else { "${card.owner}/${card.key}" }
+    if t.closed_cards.contains(key) { return }
+    if !t.background.contains(key) {
+        let calls = t.calls.remove(child) ?? ChildCalls {}
+        calls.upcoming.push(key.clone())
+        calls.next = .Some(key.clone())
+        t.calls.insert(child.clone(), move calls)
+        if !t.cards.contains(child) { t.cards.insert(child.clone(), key.clone()) }
+    }
+    t.background.insert(move key, move card)
+}
+
+priv fn report_card(mut t: Tracker, child: str, card: Card, status: ftll.protocol.ItemStatus, result: Option<str>)
     needs { ftll.backend.EventSink } {
-    let .Some(card) = t.background.remove(child) else { return }
     let current = t.run.clone()
     t.run = card.run.clone()
-    item(t, card.owner, card.key, status, .Subagent {
+    item(mut t, card.owner, card.key, status, .Subagent {
         session: child.clone(), agent: card.agent.clone(), description: card.description.clone(),
         prompt: card.prompt.clone(), result: result.clone(),
     })
     t.run = current
+}
+
+priv fn close_calls(mut t: Tracker, child: str, mut calls: ChildCalls, status: ftll.protocol.ItemStatus)
+    needs { ftll.backend.EventSink } {
+    let group: Vec<Card> = []
+    for key in calls.active {
+        if t.background.remove(key) is .Some(card) {
+            report_card(mut t, child, card, status, calls.last)
+            group.push(card.clone())
+            let _ = t.closed_cards.insert(key.clone())
+        }
+    }
+    calls.active.clear()
+    if !group.is_empty() { calls.ended.push_back(move group) }
+    while calls.ended.len() > 64 { let _ = calls.ended.pop_front() }
+    calls.running = false
+    calls.last = .None
+}
+
+priv fn child_lifecycle(mut t: Tracker, child: str, kind: str, data: std.json.Value) needs { ftll.backend.EventSink } {
+    let calls = t.calls.remove(child) ?? ChildCalls {}
+    let inbox = field(data, "inboxID").as_str() ?? string(field(data, "item"), "id")
+    match kind {
+        "session.inbox.enqueued" if !inbox.is_empty() => {
+            let payload = field(field(data, "item"), "payload")
+            let text = string(payload, "text")
+            for key in calls.upcoming {
+                if t.background.get_view(key) is .Some(card) && (card.prompt == text || calls.upcoming.len() == 1) {
+                    calls.admitted.insert(inbox.clone(), key.clone())
+                    break
+                }
+            }
+        },
+        "session.execution.started" => {
+            calls.running = true
+            calls.last = .None
+            if calls.next is .Some(key) { t.cards.insert(child.clone(), key.clone()) }
+            calls.next = .None
+        },
+        "session.inbox.delivered" => {
+            let key = calls.admitted.remove(inbox) ?? (calls.upcoming.get(0) ?? "")
+            if !key.is_empty() {
+                t.cards.insert(child.clone(), key.clone())
+                if calls.next == .Some(key.clone()) { calls.next = .None }
+                for i in 0..calls.upcoming.len() {
+                    if calls.upcoming[i] == key { let _ = calls.upcoming.remove(i) catch { NotFound { .. } => break }; break }
+                }
+                calls.active.push(move key)
+            }
+        },
+        "session.text.ended" => calls.last = field(data, "text").as_str(),
+        "session.execution.succeeded" | "session.execution.interrupted" | "session.execution.failed" => {
+            close_calls(mut t, child, mut calls, if kind == "session.execution.succeeded" { .Completed } else { .Failed })
+        },
+        _ => (),
+    }
+    t.calls.insert(child.clone(), move calls)
 }
 
 priv fn background_result(mut t: Tracker, entry: std.json.Value) needs { ftll.backend.EventSink } {
@@ -32,11 +111,18 @@ priv fn background_result(mut t: Tracker, entry: std.json.Value) needs { ftll.ba
     let status: ftll.protocol.ItemStatus = match string(metadata, "state") {
         "completed" | "" => .Completed, _ => .Failed,
     }
-    report_child(mut t, string(metadata, "childID"), status, .Some(text))
+    let child = string(metadata, "childID")
+    if t.calls.remove(child) is .Some(calls) {
+        let group = calls.ended.pop_front()
+        if group is .Some(cards) {
+            for card in cards { report_card(mut t, child, card, status, .Some(text.clone())) }
+        }
+        t.calls.insert(child.clone(), move calls)
+    }
 }
 
 priv fn child_read(mut t: Tracker, snap: Snapshot) needs { ftll.backend.EventSink } {
-    if snap.active || !snap.inbox.is_empty() || !t.background.contains(snap.id) { return }
+    if snap.active || !snap.inbox.is_empty() || !t.calls.contains(snap.id) { return }
     let .Some(last) = snap.history.get_view(0) else { return }
     if string(last, "type") != "idle" { return }
     let status: ftll.protocol.ItemStatus = if string(last, "outcome") == "succeeded" { .Completed } else { .Failed }
@@ -50,5 +136,11 @@ priv fn child_read(mut t: Tracker, snap: Snapshot) needs { ftll.backend.EventSin
         }
         if result is .Some(_) { break }
     }
-    report_child(mut t, snap.id, status, result)
+    if t.calls.remove(snap.id) is .Some(calls) {
+        calls.last = result
+        for key in calls.upcoming { calls.active.push(key.clone()) }
+        calls.upcoming.clear()
+        close_calls(mut t, snap.id, mut calls, status)
+        t.calls.insert(snap.id.clone(), move calls)
+    }
 }

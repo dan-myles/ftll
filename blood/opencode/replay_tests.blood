@@ -1,0 +1,131 @@
+namespace ftll.opencode
+
+// Recorded by driving the Rust Session.live, interrupted and Mapper.expire.
+// Each token is one input. A cut repeats the durable prefix with the child's
+// read floor installed, as Session.side_event does after a snapshot.
+priv fn fixture_event(token: str, seq: u64) -> std.json.Value fails { Error } {
+    let child = token.starts_with("c.")
+    let session = if child { "child" } else { "root" }
+    let code = if child { token[2..token.len()].clone() } else { token.clone() }
+    let data = std.json.object()
+    data.push("sessionID", .Str { value: session })
+    let kind = match code {
+        "+" => "execution.started",
+        "-" => "execution.succeeded",
+        "!" => "execution.interrupted",
+        "take" => { data.push("inboxID", .Str { value: "mine" }); "inbox.delivered" },
+        _ if code.contains(":") => {
+            let id = code[2..code.len()].clone()
+            data.push("id", .Str { value: id.clone() })
+            if code.starts_with("i:") { data.push("name", .Str { value: "subagent" }); "tool.input.started" }
+            else if code.starts_with("p:") {
+                data.push("metadata", raw(r#"{"sessionID":"child"}"#)?)
+                "tool.progress"
+            } else {
+                let input = std.json.object()
+                input.push("agent", .Str { value: "test" })
+                input.push("description", .Str { value: id.clone() })
+                input.push("prompt", .Str { value: id.clone() })
+                data.push("input", input.finish())
+                "tool.called"
+            }
+        },
+        _ => {
+            data.push("assistantMessageID", .Str { value: code.clone() })
+            data.push("ordinal", std.json.Value.from_u64(0))
+            data.push("text", .Str { value: code.clone() })
+            "text.ended"
+        },
+    }
+    let event = std.json.object()
+    let durable = std.json.object()
+    durable.push("seq", std.json.Value.from_u64(seq))
+    event.push("id", .Str { value: "e$seq" })
+    event.push("durable", durable.finish())
+    event.push("type", .Str { value: "session.$kind" })
+    event.push("data", data.finish())
+    event.finish()
+}
+
+priv fn trace_event(event: ftll.backend.BackendEvent) -> str {
+    let run = if event.run is .Some(r) { if r.value == "user" { "u" } else { "a" } } else { "_" }
+    let tag = match event.kind {
+        .RunStarted => "+",
+        .RunFinished { outcome: .Completed } => "-",
+        .RunFinished { outcome: .Interrupted { reason } } if reason == "user" => "!",
+        .Checkpoint { mark } => {
+            let m = std.json.decode<Mark>(mark) ?? Mark { cursor: "?", markers: 0 }
+            "#${m.markers}${m.cursor}"
+        },
+        .Item { key, parent, status, body } => {
+            let under = if parent is .Some(p) { "@$p" } else { "" }
+            match body {
+                .AssistantMessage { text, streaming: false } if status == .Completed => "$key=$text$under",
+                .Subagent { session, agent, description, prompt, result } if status == .Running =>
+                    "$key=$session/$agent/$description/$prompt$under",
+                .Subagent { result: .Some(note), .. } if note == "Moved to the subagent that started it." && status == .Completed => "moved",
+                _ => "?",
+            }
+        },
+        _ => "?",
+    }
+    "$run$tag"
+}
+
+priv fn trace_cut(tokens: Vec<str>, cut: u64) -> str fails { Error } {
+    let t = Tracker { root: "root", restricted: false, mark: .Some("") }
+    t.children.insert("child", "")
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } {
+        for pass in 0..2 {
+            if pass == 1 && (t.cards.contains("child") || t.standins.contains("child")) {
+                t.floor.insert("child", cut)
+            }
+            for i in 0..tokens.len() {
+                if pass == 0 && i >= cut { break }
+                let token = tokens[i]
+                if token == "prompt" || token == "stop" || token == "expire" {
+                    if pass == 1 && i < cut { continue }
+                    if token == "prompt" { t.run = .Some(ftll.protocol.RunId { value: "user" }); t.prompt = .Some("mine") }
+                    if token == "stop" { t.uncertain_stop = true }
+                    if token == "expire" { expire_claims(mut t, 6000000000) }
+                } else { apply_at(mut t, fixture_event(token, i + 1)?, 0) }
+            }
+        }
+    }
+    let result = ""
+    while events.try_recv() is .Ok(event) { if !result.is_empty() { result.push(" ") }; result.push(trace_event(event)) }
+    result
+}
+
+test "OpenCode run ownership and call attribution at every durable replay cut" {
+    let a = "atool:a=/// atool:a=/test/a/a atool:a=child/test/a/a"
+    let b = "atool:b=/// atool:b=/test/b/b atool:b=child/test/b/b"
+    let early = "achild/text:early:0=early@tool:a"
+    let loose = "achild/text:early:0=early@unclaimed:child"
+    let cases = [
+        ("prompt + other - + take ours -", "a+ atext:other:0=other _#1 a- utext:ours:0=ours _#2 u-"),
+        ("prompt + pre take ours -", "utext:pre:0=pre utext:ours:0=ours _#1 u-"),
+        ("prompt + take stop alive !", "utext:alive:0=alive _#1 u!"),
+        ("+ c.early i:a x:a p:a", "a+ $a $early"),
+        ("+ c.early expire i:a x:a p:a c.late", "a+ aunclaimed:child=child//Unclaimed subagent/ $loose $a $early amoved achild/text:late:0=late@tool:a"),
+        ("+ i:a x:a p:a c.+ c.one i:b x:b p:b c.still c.- c.+ c.two",
+            "a+ $a achild/text:one:0=one@tool:a $b achild/text:still:0=still@tool:a achild/text:two:0=two@tool:b"),
+    ]
+    for (source, expected) in cases {
+        let tokens: Vec<str> = []
+        for token in source.split(" ") { tokens.push(token.clone()) }
+        for cut in 0..=tokens.len() {
+            // Until claimed there is no child floor. Rust upserts the repeated
+            // durable item under the same key, then moves that key only once.
+            let got = trace_cut(tokens, cut)?
+            if source.starts_with("+ c.early expire") && cut == 2 { assert got == expected.replace(loose, "$loose $loose") }
+            else if source.starts_with("+ c.early i:") && cut >= 2 && cut < 5 { assert got == "$expected $early" }
+            else { assert got == expected }
+        }
+    }
+    stop_deadline(WAIT_NS - 1, WAIT_NS)?
+    assert (try stop_deadline(WAIT_NS, WAIT_NS)) is .Err(.Other(_))
+}

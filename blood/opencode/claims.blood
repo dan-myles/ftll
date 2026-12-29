@@ -1,0 +1,90 @@
+namespace ftll.opencode
+
+priv struct ClaimWait {
+    pub until: u64,
+    pub queue: Queue = Queue {},
+}
+
+priv struct Kept {
+    pub child: str,
+    pub status: ftll.protocol.ItemStatus,
+    pub body: ftll.protocol.TurnItemBody,
+    pub bytes: u64,
+}
+
+priv fn keep_body(mut t: Tracker, child: str, key: str, status: ftll.protocol.ItemStatus,
+    body: ftll.protocol.TurnItemBody) {
+    if !t.standins.contains(child) { return }
+    let size = std.json.encode(body).len()
+    if t.kept.remove(key) is .Some(old) { t.retained -= old.bytes }
+    if size > 4194304 { let _ = t.lost.insert(child.clone()); return }
+    t.retained += size
+    t.kept.insert(key.clone(), Kept { child: child.clone(), status, body: body.clone(), bytes: size })
+    while t.retained > 33554432 || t.kept.len() > 4096 {
+        let oldest = t.kept.keys_view()[0].clone()
+        let .Some(old) = t.kept.shift_remove(oldest) else { break }
+        t.retained -= old.bytes
+        let _ = t.lost.insert(old.child.clone())
+    }
+}
+
+priv fn keep_delta(mut t: Tracker, key: str, text: str) {
+    let .Some(old) = t.kept.remove(key) else { return }
+    t.retained -= old.bytes
+    let _ = old.body.append_text(text)
+    keep_body(mut t, old.child, key, old.status, old.body)
+}
+
+priv fn drain_claim(mut t: Tracker, child: str) needs { ftll.backend.EventSink } {
+    if t.waiting.remove(child) is .Some(wait) {
+        let queue = wait.queue.clone()
+        t.retained -= queue.bytes
+        if queue.dropped > 0 { missed_items(mut t, child, queue.dropped) }
+        while queue.events.pop_front() is .Some(raw) {
+            map_event(mut t, std.json.Value.parse(raw) ?? .Null)
+        }
+    }
+    if !t.cards.contains(child) || !t.standins.remove(child) { return }
+    let parent = t.cards.lookup(child)
+    for key in t.kept.keys() {
+        if t.kept.get_view(key) is .Some(current) && current.child == child {
+            let .Some(kept) = t.kept.shift_remove(key) else { continue }
+            t.retained -= kept.bytes
+            emit(t, .Item { key: key.clone(), status: kept.status, body: kept.body.clone(), parent: parent.clone() })
+        }
+    }
+    let note = if t.lost.remove(child) { "Some of its earlier work is still here; the rest moved to the subagent that started it." }
+        else { "Moved to the subagent that started it." }
+    fallback_card(mut t, child, .Some(note))
+}
+
+priv fn fallback_card(mut t: Tracker, child: str, note: Option<str>) needs { ftll.backend.EventSink } {
+    let root = t.root.clone()
+    if note is .None && !t.standins.insert(child.clone()) { return }
+    item(mut t, root, "unclaimed:$child", if note is .None { .Running } else { .Completed },
+        .Subagent { session: child.clone(), agent: "", description: "Unclaimed subagent", prompt: "", result: note.clone() })
+}
+
+priv fn expire_claims(mut t: Tracker, now: u64) needs { ftll.backend.EventSink } {
+    for child in t.waiting.keys() {
+        if t.waiting.get_view(child) is .Some(w) && w.until <= now {
+            fallback_card(mut t, child, .None)
+            drain_claim(mut t, child)
+        }
+    }
+}
+
+priv fn wait_for_claim(mut t: Tracker, child: str, event: std.json.Value, now: u64)
+    needs { ftll.backend.EventSink } {
+    let wait = t.waiting.remove(child) ?? ClaimWait { until: now + 5000000000 }
+    t.retained -= wait.queue.bytes
+    enqueue(mut wait.queue, event.encode())
+    t.retained += wait.queue.bytes
+    t.waiting.insert(child.clone(), move wait)
+    while t.retained > 33554432 || t.waiting.len() > 4096 {
+        let first = t.waiting.keys_view()[0].clone()
+        fallback_card(mut t, first, .None)
+        drain_claim(mut t, first)
+        if t.waiting.is_empty() { break }
+    }
+}

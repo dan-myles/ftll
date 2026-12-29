@@ -1,0 +1,85 @@
+namespace ftll.opencode
+
+// Ownership follows inbox delivery. Until then the execution can be a wake-up
+// from a background task. An ask has to be visible before it can be answered.
+priv struct Period {
+    pub id: str,
+    pub held: Queue = Queue {},
+    pub announced: bool = false,
+}
+
+priv fn decide(mut t: Tracker, ours: bool) needs { ftll.backend.EventSink } {
+    let .Some(period) = t.period.clone() else { return }
+    if period.announced { return }
+    let current = t.run.clone()
+    let queue = period.held.clone()
+    if ours { t.period = .None }
+    else {
+        t.period = .Some(Period { id: period.id.clone(), announced: true })
+        t.run = .Some(ftll.protocol.RunId { value: period.id.clone() })
+        emit(t, .RunStarted)
+    }
+    if queue.dropped > 0 { let root = t.root.clone(); missed_items(mut t, root, queue.dropped) }
+    while queue.events.pop_front() is .Some(raw) {
+        map_event(mut t, std.json.Value.parse(raw) ?? .Null)
+    }
+    t.run = current
+}
+
+priv fn period_event(mut t: Tracker, event: std.json.Value, kind: str) needs { ftll.backend.EventSink } {
+    if t.prompt is .Some(_) && !t.delivered && t.period is .None && kind == "session.execution.started" {
+        t.period = .Some(Period { id: "opencode:${string(event, "id")}" })
+        return
+    }
+    if t.period is .None { map_event(mut t, event); return }
+    let data = field(event, "data")
+    if kind == "session.inbox.delivered" && t.prompt == .Some(string(data, "inboxID")) {
+        decide(mut t, true)
+        map_event(mut t, event)
+        return
+    }
+    if kind == "session.renamed" || kind == "session.inbox.cancelled" {
+        map_event(mut t, event)
+        return
+    }
+    let end = kind.starts_with("session.execution.") && kind != "session.execution.started"
+    if end || kind == "permission.asked" || kind == "form.created" { decide(mut t, false) }
+    if t.period is .Some(waiting) && !waiting.announced {
+        let .Some(p) = std.mem.replace(mut t.period, .None) else { return }
+        enqueue(mut p.held, event.encode())
+        t.period = .Some(move p)
+        return
+    }
+    let .Some(period) = t.period else { return }
+    let user = t.run.clone()
+    let prompt = t.prompt.clone()
+    let joined = t.delivered
+    t.run = .Some(ftll.protocol.RunId { value: period.id.clone() })
+    t.prompt = .None
+    map_event(mut t, event)
+    t.run = user
+    t.prompt = prompt
+    if end {
+        t.period = .None
+        if joined { finish(mut t, terminal(kind)) }
+    }
+}
+
+priv fn terminal(kind: str) -> ftll.protocol.RunOutcome {
+    match kind {
+        "session.execution.succeeded" => .Completed,
+        "session.execution.interrupted" => .Interrupted { reason: "user" },
+        _ => .Failed { message: "OpenCode execution failed" },
+    }
+}
+
+priv fn enqueue(mut q: Queue, move text: str) {
+    if text.len() > 4194304 { q.dropped += 1; return }
+    q.bytes += text.len()
+    q.events.push_back(move text)
+    while q.events.len() > 2000 || q.bytes > 8388608 { let _ = discard_oldest(mut q) }
+}
+
+priv fn missed_items(mut t: Tracker, id: str, count: u64) needs { ftll.backend.EventSink } {
+    item(mut t, id, "missed:$count", .Failed, .SystemNotice { message: "Missed $count events while waiting for the subagent." })
+}

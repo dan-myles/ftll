@@ -35,7 +35,7 @@ priv fn replay_part(mut t: Tracker, session: str, msg: std.json.Value, active: b
             if kind == "text" { texts += 1 } else { thoughts += 1 }
             let key = "$kind:$id:$ordinal"
             let text = string(part, "text")
-            text_item(t, session, key, text, kind == "reasoning", streaming)
+            text_item(mut t, session, key, text, kind == "reasoning", streaming)
             if streaming {
                 let full = if t.root == session { key } else { "$session/$key" }
                 t.text.insert(move full, move text)
@@ -89,7 +89,7 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
         if snap.id != root.id {
             if !t.children.contains(snap.id) { t.children.insert(snap.id.clone(), snap.title.clone()) }
             if !unchanged && !t.cards.contains(snap.id) {
-                item(t, root.id, "unclaimed:${snap.id}", if snap.active { .Running } else { .Completed },
+                item(mut t, root.id, "unclaimed:${snap.id}", if snap.active { .Running } else { .Completed },
                     .Subagent { session: snap.id.clone(), agent: snap.title.clone(), description: snap.title.clone(), prompt: "" })
             }
         }
