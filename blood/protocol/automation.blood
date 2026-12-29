@@ -1,0 +1,255 @@
+namespace ftll.protocol.automation
+
+@derive(std.Json, Eq, Hash, Ord)
+@std.Json(transparent)
+pub struct AutomationId {
+    pub value: str,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Schedule {
+    Once {
+        date: str,
+        time: str,
+        timezone: str,
+    },
+    Interval {
+        every_ms: u64,
+    },
+    FixedTime {
+        time: str,
+        @std.Json(omit_empty) weekdays: Vec<Weekday> = [],
+        timezone: str,
+    },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Ending {
+    Any,
+    Completed,
+    Failed,
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Trigger {
+    Schedule {
+        schedule: Schedule,
+    },
+    ThreadFinished {
+        ending: Ending = .Any,
+        @std.Json(omit_empty) thread: Option<ftll.protocol.ThreadId> = .None,
+    },
+    PrChanged {
+        @std.Json(omit_empty) thread: Option<ftll.protocol.ThreadId> = .None,
+    },
+    Webhook,
+    TaskChanged {
+        @std.Json(omit_empty) state: Option<str> = .None,
+    },
+    IssueFiled,
+}
+
+@derive(std.Json)
+pub struct Template {
+    @std.Json(omit_empty) pub title: Option<str> = .None,
+    pub brief: str,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub captain: Option<ftll.protocol.captain.CaptainId> = .None,
+}
+
+@derive(std.Json)
+pub struct BatchAction {
+    pub brief: str = "",
+    @std.Json(omit_empty) pub title: str = "",
+    @std.Json(omit_empty) pub captain: Option<ftll.protocol.captain.CaptainId> = .None,
+    @std.Json(omit_empty) pub items: Vec<ftll.protocol.swarm.ItemSpec> = [],
+    @std.Json(omit_empty) pub items_from: Option<str> = .None,
+    @std.Json(omit_empty) pub models: Vec<str> = [],
+    pub max_parallel: u32 = 4,
+    pub retry: ftll.protocol.swarm.Retry = ftll.protocol.swarm.Retry { attempts: 2 },
+    pub collect: ftll.protocol.swarm.Collect = .Report,
+    @std.Json(omit_empty) pub stages: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Action {
+    WakeSwarm {
+        hint: str = "",
+        @std.Json(omit_empty) captain: Option<ftll.protocol.captain.CaptainId> = .None,
+    },
+    StartThread {
+        template: Template,
+    },
+    ContinueThread {
+        thread: ftll.protocol.ThreadId,
+        message: str,
+    },
+    LaunchSwarm {
+        @std.Json(flatten) value: BatchAction,
+    },
+}
+
+@derive(std.Json)
+pub struct Draft {
+    pub name: str,
+    pub trigger: Trigger,
+    pub action: Action,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum FireState {
+    Pending,
+    Done,
+    Failed,
+}
+
+@derive(std.Json)
+pub struct Fire {
+    pub key: str,
+    @std.Json(rename: "at") pub at_: i64,
+    pub reason: str,
+    pub state: FireState,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub message: str = "",
+}
+
+@derive(std.Json)
+pub struct Automation {
+    pub id: AutomationId,
+    pub project: ftll.protocol.ProjectId,
+    pub name: str,
+    pub trigger: Trigger,
+    pub action: Action,
+    pub paused: bool,
+    @std.Json(omit_empty) pub owner: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub cancel_on: Option<str> = .None,
+    pub words: str,
+    @std.Json(omit_empty) pub next_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub next: Option<str> = .None,
+    @std.Json(omit_empty) pub fires: Vec<Fire> = [],
+    pub created_at: i64,
+}
+
+@derive(std.Json)
+pub struct Automations {
+    pub automations: Vec<Automation>,
+    pub timezone: str = "",
+    @std.Json(omit_empty) pub hook_base: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Preview {
+    pub words: str,
+    pub next: Vec<str>,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "automation.create")
+    Create {
+        project: ftll.protocol.ProjectId,
+        draft: Draft,
+    },
+    @std.Json(rename: "automation.update")
+    Update {
+        automation: AutomationId,
+        draft: Draft,
+    },
+    @std.Json(rename: "automation.pause")
+    Pause {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.resume")
+    Resume {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.delete")
+    Delete {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.run")
+    Run {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.rotate_secret")
+    RotateSecret {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.preview")
+    Preview {
+        schedule: Schedule,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "automation.created")
+    Created {
+        automation: AutomationId,
+        @std.Json(omit_empty) secret: Option<str> = .None,
+    },
+    @std.Json(rename: "automation.preview")
+    Preview {
+        preview: Preview,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "automation.created")
+    Created {
+        automation: AutomationId,
+        project: ftll.protocol.ProjectId,
+        name: str,
+    },
+    @std.Json(rename: "automation.updated")
+    Updated {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.paused")
+    Paused {
+        automation: AutomationId,
+        @std.Json(omit_empty) reason: str = "",
+    },
+    @std.Json(rename: "automation.resumed")
+    Resumed {
+        automation: AutomationId,
+    },
+    @std.Json(rename: "automation.deleted")
+    Deleted {
+        automation: AutomationId,
+        @std.Json(omit_empty) reason: str = "",
+    },
+    @std.Json(rename: "automation.fired")
+    Fired {
+        automation: AutomationId,
+        key: str,
+        reason: str,
+    },
+    @std.Json(rename: "automation.settled")
+    Settled {
+        key: str,
+        state: FireState,
+    },
+}

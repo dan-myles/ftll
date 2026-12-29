@@ -1,0 +1,45 @@
+namespace ftll.protocol.automation
+
+test "serde automation Command" {
+    for line in [
+        r#"{"command":"automation.create","project":"sample","draft":{"name":"example","trigger":{"kind":"schedule","schedule":{"kind":"once","date":"example","time":"example","timezone":"example"}},"action":{"kind":"wake_swarm","hint":""}}}"#,
+        r#"{"command":"automation.update","automation":"sample","draft":{"name":"example","trigger":{"kind":"schedule","schedule":{"kind":"once","date":"example","time":"example","timezone":"example"}},"action":{"kind":"wake_swarm","hint":""}}}"#,
+        r#"{"command":"automation.pause","automation":"sample"}"#,
+        r#"{"command":"automation.resume","automation":"sample"}"#,
+        r#"{"command":"automation.delete","automation":"sample"}"#,
+        r#"{"command":"automation.run","automation":"sample"}"#,
+        r#"{"command":"automation.rotate_secret","automation":"sample"}"#,
+        r#"{"command":"automation.preview","schedule":{"kind":"once","date":"example","time":"example","timezone":"example"}}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde automation Reply" {
+    for line in [
+        r#"{"reply":"automation.created","automation":"sample"}"#,
+        r#"{"reply":"automation.preview","preview":{"words":"example","next":[]}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde automation Event" {
+    for line in [
+        r#"{"event":"automation.created","automation":"sample","project":"sample","name":"example"}"#,
+        r#"{"event":"automation.updated","automation":"sample"}"#,
+        r#"{"event":"automation.paused","automation":"sample"}"#,
+        r#"{"event":"automation.resumed","automation":"sample"}"#,
+        r#"{"event":"automation.deleted","automation":"sample"}"#,
+        r#"{"event":"automation.fired","automation":"sample","key":"example","reason":"example"}"#,
+        r#"{"event":"automation.settled","key":"example","state":"pending"}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
