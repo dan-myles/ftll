@@ -3,6 +3,10 @@ namespace ftll.ui
 // Only commands that can safely use the client's ordinary retry queue belong here.
 // A pending reply keeps only the information required to verify its result.
 pub enum SettingsAwait {
+    FirstRead(ftll.protocol.credential.AccountId, u64)
+    FirstCatalog(ftll.protocol.credential.AccountId, u64, u64)
+    FirstWrite(str, u64)
+    Providers
     Swarm
     Pause
     Boat
@@ -25,7 +29,9 @@ pub enum SettingsAwait {
     Update
     Inspect
     Servers
+    SaveServer(str, Vec<ftll.protocol.MachineId>)
     ChangeServer
+    InitialAssignment
     Assignments
 }
 
@@ -39,6 +45,7 @@ pub struct RemoteSettings {
     queue_id: u64 = 0
     live: bool = false
     loaded: bool = false
+    server_pending: bool = false
     changing_account: bool = false
     saving: bool = false
     outbox: Vec<SettingsCall> = []
@@ -76,6 +83,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
     match asked {
         .Setup(_) => "setup"
         .Read => "settings"
+        .Providers => "providers"
         .Boat => "boat"
         .Machines => "machines"
         .Local(_) => "local"
@@ -130,9 +138,12 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     let .Some(asked) = app.preferences.remote.pending.remove(id) else { return }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
-    if asked is .Write { app.preferences.remote.saving = false }
+    if asked is .Write || asked is .FirstWrite { app.preferences.remote.saving = false }
+    if asked is .SaveServer { app.preferences.remote.server_pending = false }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
+        if asked is .FirstCatalog || asked is .FirstRead { return }
+        if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
         if asked is .Setup { app.preferences.setup.busy = "" }
         app.preferences.error = reason.clone()
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
@@ -145,6 +156,23 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
 priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.protocol.Reply) {
     if asked is .Setup(wait) { setup_result(mut p, wait, reply); return }
     match reply {
+        .Settings(.Values { values }) if asked is .FirstRead => {
+            let .FirstRead(id, version) = asked else { return }
+            if p.remote.saving || values.rev < p.synced.rev { return }
+            p.synced = values.clone()
+            p.remote.loaded = true
+            for entry in values.entries { if entry.key == "models.default" { return } }
+            p.remote.queue(.Provider(.List { machine: .None }), .FirstCatalog(id.clone(), version, values.rev))
+        }
+        .Provider(.Catalog { catalog }) if asked is .FirstCatalog => { if asked is .FirstCatalog(id, version, rev) { first_catalog(mut p, id, version, rev, catalog) } }
+        .Settings(.Values { values }) if asked is .FirstWrite => {
+            let .FirstWrite(model, rev) = asked else { return }
+            if values.rev > rev && values.rev >= p.synced.rev && values.get("models.default", .Global) == .Some(.Str { value: model.clone() }) {
+                p.synced = values.clone()
+                p.first_model = model.clone()
+            } else { p.remote.queue(.Settings(.Get), .Read) }
+        }
+        .Provider(.Catalog { catalog }) if asked is .Providers => p.providers = catalog.providers.clone()
         .Core(.Accepted) if asked is .Pause || asked is .Swarm => ()
         .Provision(.Disconnected { .. }) if asked is .Boat => { p.rent = .None; p.fleet.boat = .None; p.disconnecting = false }
         .Provision(.Status { providers, machines, .. }) if asked is .Boat => {
@@ -197,8 +225,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             }
         }
         .Account(.Accounts { accounts }) if asked is .Accounts => {
-            p.accounts = accounts.clone()
-            p.accounts_loaded = true
+            first_account(mut p, accounts)
             if !accounts.is_empty() { p.remote.queue(.Account(.Usage), .Allowance) }
         }
         .Account(.Usage { reports }) if asked is .Allowance => p.allowance = reports.clone()
@@ -229,6 +256,15 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
         .Release(.Status { status }) if asked is .Update => p.services.update = .Some(status.clone())
         .Catalog(report) if asked is .Inspect => service_result(mut p, .ToolReport(report.clone()), "")
         .Config(.McpServers { servers }) if asked is .Servers => p.services.servers = servers.clone()
+        .Config(.Changed { .. }) if asked is .SaveServer => {
+            let .SaveServer(name, machines) = asked else { return }
+            if p.services.form.name.trim() == name { p.services.form = ToolForm {} }
+            p.remote.queue(.Config(.McpList), .Servers)
+            for machine in machines {
+                p.remote.queue(.Settings(.McpAssign { server: name.clone(), level: .Machine { machine: machine.clone() }, on_: true }), .InitialAssignment)
+            }
+        }
+        .Settings(.Assignments { .. }) if asked is .InitialAssignment => p.remote.queue(.Settings(.McpAssignments), .Assignments)
         .Config(.Changed { .. }) if asked is .ChangeServer => {
             p.services.form = ToolForm {}
             p.remote.queue(.Config(.McpList), .Servers)

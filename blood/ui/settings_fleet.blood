@@ -113,7 +113,11 @@ priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll
         .Machines => {
             machine_rows(p, t, mut v)
             if !p.fleet.admin { return true }
-            ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open)))
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "pair", "Pair a machine", .Preferences(.Machines("pair")))
+                ftll.design.button(mut v, t, "ssh", "Add over SSH", .Preferences(.Machines("ssh")))
+                ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open)))
+            }
             if p.fleet.network is .Some(network) {
                 ftll.design.label(mut v, t, "reach", "Who can connect", ftll.design.FONT_BODY_STRONG, t.ink)
                 if network.reach_fixed is .Some(reason) { ftll.design.paragraph(mut v, t, "fixed", reason, t.ink2) }

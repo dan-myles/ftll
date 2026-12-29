@@ -104,6 +104,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Machines(str)
     InstallCli
     ConfigureSlack
     Pause(i64)
@@ -225,6 +226,11 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         login_update(mut p, .Cancel)
     }
     match move action {
+        .Machines(path) => {
+            p.refresh_rows()
+            p.open = false
+            cmds.send(.Navigate(Route { area: .Machines, path }))
+        }
         .InstallCli => {
             if p.host.active && !p.host.installing {
                 p.error = ""

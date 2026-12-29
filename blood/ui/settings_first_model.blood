@@ -43,3 +43,26 @@ priv fn received_accounts(mut p: Preferences, move accounts: Vec<ftll.protocol.c
         refused = .Some(rev)
     }
 }
+
+// A newly observed account may add a default only against the revision
+// we read after observing it. A user edit at any level takes priority.
+priv fn first_account(mut p: Preferences, accounts: Vec<ftll.protocol.credential.Account>) {
+    let first = p.accounts_loaded && p.accounts.is_empty() && !accounts.is_empty()
+    p.accounts = accounts.clone()
+    p.accounts_loaded = true
+    if !first || p.remote.saving { return }
+    let account = accounts[0]
+    p.remote.queue(.Settings(.Get), .FirstRead(account.id.clone(), account.version))
+}
+
+priv fn first_catalog(mut p: Preferences, id: ftll.protocol.credential.AccountId, version: u64, rev: u64, catalog: ftll.protocol.provider.Catalog) {
+    if p.accounts.is_empty() || p.accounts[0].id != id || p.accounts[0].version != version || p.remote.saving || p.synced.rev != rev { return }
+    if catalog.default_model is .Some(chosen) && chosen != ftll.protocol.hub.project.FALLBACK_MODEL { return }
+    let key = "models.default"
+    for entry in p.synced.entries { if entry.key == key { return } }
+    let .Some(model) = model_of(p.accounts[0], catalog) else { return }
+    let value: std.json.Value = .Str { value: model.clone() }
+    if (try ftll.protocol.settings.check_set(key, .Global, .Some(value.clone()))).is_err() { return }
+    p.remote.saving = true
+    p.remote.queue(.Settings(.Set { key, level: .Global, value: .Some(move value), expect: .Some(rev) }), .FirstWrite(move model, rev))
+}

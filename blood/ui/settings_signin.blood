@@ -42,6 +42,12 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
     p.error = ""
     match move action {
         .List => {
+            if p.remote.live {
+                p.login = LoginForm { listing: true }
+                p.providers.clear()
+                p.remote.queue(.Provider(.List { machine: .None }), .Providers)
+                return
+            }
             let response = Client.preferences(.Provider(.List { machine: .None }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
             if response is .Provider(.Catalog { catalog }) {
                 p.providers = catalog.providers.clone()

@@ -228,6 +228,7 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
                     ftll.design.field(mut v, t, "value", hint, text, |move s| .Preferences(.Edit(d.key.clone(), move s)))
                     v.describe_label(d.title)
                     v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
+                    if d.control is .Model { model_choices(p, d, t, mut v) }
                     if d.key.starts_with("slack.") { slack_picker(p, d.key, value, t, mut v) }
                     if p.editing == d.key { ftll.design.button(mut v, t, "save", "Save", .Preferences(.Save(d.key.clone()))) }
                 }
@@ -248,7 +249,7 @@ priv fn settings_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
                     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
                     if p.catalog.key == "usage.prices" {
                         if ftll.protocol.settings.def(p.catalog.key) is .Some(d) { catalog_view(p, d, .Null, false, t, mut v) }
-                    } else if p.page == .Tools { tool_form(p.services.form, t, mut v) }
+                    } else if p.page == .Tools { tool_form(p, t, mut v) }
                     else if p.login.listing { login_view(p, t, mut v) }
                     else { vault_form(p, t, mut v) }
                 }

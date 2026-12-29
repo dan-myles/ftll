@@ -59,6 +59,7 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, t: ftll.de
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.button(mut v, t, "key", if provider.connected { "Replace key" } else { "Connect Boat" }, .Preferences(.Boat(.Key)))
         if provider.connected {
+            ftll.design.button(mut v, t, "machines", "Manage machines", .Preferences(.Machines("rent")))
             ftll.design.button(mut v, t, "disconnect", if p.disconnecting { "Confirm disconnect" } else { "Disconnect" }, .Preferences(.Boat(.Disconnect)), ftll.design.Button { tone: .Destructive })
         }
         ftll.design.button(mut v, t, "done", "Done", .Preferences(.Boat(.Close)))
