@@ -23,5 +23,8 @@ and resolves the caller from the authenticated link. Use wait_for on a worker.
 The recovery test uses SQLite and a local host fixture. It reopens a running
 build, proves its slot stays occupied and reads a log by byte offset. A crash
 between recording dispatch and sending can leave an unstarted build waiting
-for its lost deadline. Live transport, fleet notifications, lane reconnection,
-artifact exchange and complete tool output parity still need integration checks.
+for its lost deadline. A local ftll up with a second satellite took a queued build, selected the
+second host, transferred a dirty checkout and returned both output lines,
+Ninja progress and the artifact digest. The test seeded the queue with submit.
+Artifact placement through the agent tool, live lane reconnection and full
+tool output parity still need checks.

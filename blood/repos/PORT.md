@@ -17,7 +17,7 @@ Rust until the host supplies the authenticated routing and transport below.
 | edits.rs | edits.blood | Durable claims, replay, changed and uncertain request refusal. Cross-version intent fingerprints need verification. |
 | github/batch.rs, github/conditional.rs, github/feeds.rs, github/policy.rs | queries.blood, cache.blood, policy.blood, watch.blood | Direct queries, conditional REST, class caps, quota floors, cooldowns and stale result protection. PullFeed batches up to 32 aliases and compares fingerprints. |
 
-The CLI must supply `Checkouts` for project and link identity, verified blob
+The CLI provides `Routed` from live.blood as `Checkouts` for project and link identity, verified blob
 transfer, mirror locking, attachment and forwarding non-GitHub operations.
 Use `CachedGitHub` with `AccountHttp` scoped to a single account for an
 operation. Supply bounded HTTPS transport there. Keep one `Policy` per scope,
@@ -37,12 +37,14 @@ before issuing a new request. Claims currently remain on disk.
 Tests exercise a local Git round trip with ftll.worktree, URL rewriting,
 changed approvals, duplicate use, concurrent upstream moves, changed PR heads,
 repository replacement, visibility, cache invalidation and offline receipt
-replay. GitHub responses were fixtures. Live account integration, asynchronous
-clone scheduling, stale mirror fallback, autopilot callbacks, and
+replay. GitHub responses were fixtures. Live GitHub verification, fallback to GitHub CLI credentials, satellite
+clone cancellation, stale mirror fallback, Autopilot callbacks, and
 the full construct forwarding path still need work.
 
 
-The CLI calls open_github(dir) at startup. CachedGitHub scopes REST and
+Call open_github(dir) at startup. Keep session() for the listener lifetime and
+route repository work to serve(state,config,work,live). Account reads use
+the Construct vault’s unscoped github.token and the gateway’s verified TLS. CachedGitHub scopes REST and
 GraphQL reads to one credential. Read-only pages can reuse an hour-old
 entry on transport failure or rate limits. Fresh checks, mutations, diffs,
 permission errors and invalid replies do not use this fallback. The host

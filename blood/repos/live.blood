@@ -1,0 +1,168 @@
+namespace ftll.repos
+
+pub struct Session {
+    priv locked: Set<str>
+    priv fetched: Map<str,FetchState>
+    priv clones: Vec<Clone>
+    priv policy: Map<str,Policy>
+    priv scan_at: i64 = 0
+}
+
+pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> {
+    std.sync.Shared.new_mutex(Session { locked: Set.new(),fetched: Map.new(),clones: [],policy: Map.new() })
+}
+
+pub fn close(move state: std.sync.Shared<std.sync.Mutex<Session>>) { std.sync.Shared.release_mutex(move state) }
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns()/1000000 }
+
+priv fn request_id() -> str needs { std.sys.Random } fails { ftll.construct.Rejected } {
+    let id = std.Uuid.v4() catch { _ => fail reject("Cannot identify repository operation.") }
+    "repos-${id.text()}"
+}
+
+priv fn ask_link(live: ftll.construct.Live, machine: str, request: str, cmd: ftll.protocol.Command) -> ftll.protocol.Reply
+    needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(cmd.clone()))
+    let bytes = live.request(machine,std.bytes.of_str(std.json.encode(envelope)),120000)?
+    std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail reject("Invalid repository reply.") }
+}
+
+priv fn snapshot(db: ftll.store.Db, dir: str) -> ftll.protocol.ShellSnapshot
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.construct.Rejected } {
+    ftll.construct.shell_snapshot(db,dir) catch { _ => fail reject("Cannot read mirrored projects.") }
+}
+
+pub layer Routed(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,db: ftll.store.Db,live: view ftll.construct.Live): Checkouts
+    needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random,std.sys.Fs,ftll.link.OpenSsl } {
+    fn database() -> str { "${config.data_dir}/commander.sqlite" }
+    fn now() -> i64 { now_ms() }
+    fn root() -> str { config.data_dir.clone() }
+    fn blobs() -> ftll.blobs.Blobs { ftll.construct.blobs(config.data_dir) }
+    fn home() -> ftll.protocol.MachineId fails { ftll.construct.Rejected } {
+        if config.home is .Some(id) { return id.clone() }
+        let hosts = ftll.construct.machines(db) catch { _ => fail reject("Cannot read machines.") }
+        ftll.protocol.MachineId { value: ftll.construct.home_machine(hosts,.None)? }
+    }
+    fn projects() -> Vec<ftll.protocol.Project> fails { ftll.construct.Rejected } { snapshot(db,config.data_dir)?.projects.clone() }
+    fn checkout(machine: ftll.protocol.MachineId, thread: ftll.protocol.ThreadId) -> ftll.protocol.Project fails { ftll.construct.Rejected } {
+        let shell = snapshot(db,config.data_dir)?
+        for t in shell.threads {
+            if t.id != thread || t.machine != .Some(machine.clone()) { continue }
+            for p in shell.projects {
+                if p.id != t.project { continue }
+                for checkout in p.checkouts { if checkout.machine == machine { return p.clone() } }
+            }
+        }
+        fail reject("This machine no longer holds the checkout.")
+    }
+    fn forward(request: str, cmd: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
+        let routed = cmd.clone()
+        let target = ftll.construct.destination(db,config.data_dir,mut routed) catch { _ => fail reject("Cannot route repository command.") }
+        let .Some(machine) = target else { fail reject("Missing repository host.") }
+        std.json.encode(ask_link(live,machine,request,routed)?)
+    }
+    fn lock(key: ftll.protocol.RepoKey) fails { ftll.construct.Rejected } {
+        let acquired = std.sync.Shared.with_mutex(state) { mut s =>
+            if s.locked.len() >= 2 { false } else { s.locked.insert(key.as_str().to_owned()) }
+        }
+        if !acquired { fail reject("Repository sync in progress. Retry shortly.") }
+    }
+    fn unlock(key: ftll.protocol.RepoKey) { std.sync.Shared.with_mutex(state) { mut s => let _ = s.locked.remove(key.as_str()) } }
+    fn ask(machine: ftll.protocol.MachineId, cmd: ftll.protocol.ReposCommand) -> ftll.protocol.ReposReply fails { ftll.construct.Rejected } {
+        let .Repos(reply) = ask_link(live,machine.value,request_id()?,.Repos(cmd.clone()))? else { fail reject("Missing repository result.") }
+        reply.clone()
+    }
+    fn receive(machine: ftll.protocol.MachineId, blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected } {
+        live.receive_blob(config.data_dir,machine.value,blob.blob,blob.size)?
+    }
+    fn send(machine: ftll.protocol.MachineId, blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected } {
+        live.send_blob(config.data_dir,machine.value,blob.blob,blob.size)?
+    }
+    fn attach(machine: ftll.protocol.MachineId, path: str, existing: Option<ftll.protocol.ProjectId>) -> ftll.protocol.Project fails { ftll.construct.Rejected } {
+        let cmd: ftll.protocol.CoreCommand = match existing {
+            .Some(id) => .ProjectAttach { project: id.clone(),path: path.clone() }
+            .None => .ProjectAdd { path: path.clone() }
+        }
+        let .Core(.Project { project }) = ask_link(live,machine.value,request_id()?,.Core(cmd))? else { fail reject("Missing attached project.") }
+        if existing is .Some(id) && project.id != id { fail reject("Attached project changed.") }
+        project.clone()
+    }
+    fn enqueue(task: Clone) fails { ftll.construct.Rejected } {
+        let accepted = std.sync.Shared.with_mutex(state) { mut s =>
+            if (s.clones.any { item => item.machine == task.machine && item.job == task.job }) { true }
+            else if s.clones.len() >= 128 { false }
+            else { s.clones.push(task.clone()); true }
+        }
+        if !accepted { fail reject("Too many pending clones.") }
+    }
+    fn pending(machine: ftll.protocol.MachineId, job: str) -> bool {
+        std.sync.Shared.with_mutex(state) { mut s => s.clones.any { task => task.machine == machine && task.job == job } }
+    }
+    fn complete(machine: ftll.protocol.MachineId, job: str) {
+        std.sync.Shared.with_mutex(state) { mut s => s.clones.retain { task => task.machine != machine || task.job != job } }
+    }
+    fn mirrored(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId) fails { ftll.construct.Rejected } {
+        let deadline = std.sys.Clock.now()+10000000000
+        while std.sys.Clock.now() < deadline {
+            for p in snapshot(db,config.data_dir)?.projects {
+                if p.id == project && (p.checkouts.any { c => c.machine == machine }) { return }
+            }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        fail reject("Project registration is still pending.")
+    }
+    fn last_fetch(key: ftll.protocol.RepoKey) -> FetchState {
+        std.sync.Shared.with_mutex(state) { mut s => s.fetched.get_cloned(key.as_str()).unwrap_or(FetchState {}) }
+    }
+    fn save_fetch(key: ftll.protocol.RepoKey, value: FetchState) {
+        std.sync.Shared.with_mutex(state) { mut s => s.fetched.insert(key.as_str().to_owned(),value) }
+    }
+    fn recent() -> Vec<str> fails { ftll.construct.Rejected } {
+        let urls: Vec<str> = []
+        for p in snapshot(db,config.data_dir)?.projects {
+            if p.trust != .Trusted || p.sidebar.archived || p.sidebar.scratch { continue }
+            if p.remote is .Some(url) && p.repo.is_some() && ftll.protocol.RepoKey.remote(url) == p.repo && !urls.contains(url) { urls.push(url.clone()) }
+        }
+        urls
+    }
+}
+
+pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,work: ftll.construct.Work,live: Option<view ftll.construct.Live>)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let .Some(link) = live else { fail reject("Connect to the Construct to use repositories.") }
+    let dir = config.data_dir
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail reject("Cannot open the project registry.") }
+    defer ftll.store.close(move db)
+    provide { Routed(state,config,db,link) } {
+        if work is .Job { name: "refresh" } {
+            let task: Option<Clone> = std.sync.Shared.with_mutex(state) { mut s =>
+                if s.clones.is_empty() { .None } else { .Some(s.clones[0].clone()) }
+            }
+            if task is .Some(item) { item.run()?; return "" }
+            let now = now_ms()
+            let due = std.sync.Shared.with_mutex(state) { mut s =>
+                if s.scan_at > now && s.scan_at <= now+60000 { false }
+                else { s.scan_at = now+60000; true }
+            }
+            if !due { return "" }
+            let failed = false
+            for url in Checkouts.recent()? {
+                let .Some(key) = ftll.protocol.RepoKey.remote(url) else { continue }
+                // Do not create a new upstream connection merely because a
+                // satellite announced a project. Refresh existing mirrors only.
+                let path = "$dir/repos/${key.as_str().to_owned().replace(":","_")}.git"
+                if !(std.sys.Fs.exists("$path/HEAD") ?? false) { continue }
+                if (try Checkouts.lock(key)).is_err() { continue }
+                defer Checkouts.unlock(key)
+                let .Ok(m) = try open(dir,url) else { continue }
+                if (try refresh(m,false)).is_err() { failed = true }
+            }
+            if failed { fail reject("Some repository mirrors could not refresh.") }
+            return ""
+        }
+        let user = account(dir)?
+        defer release(move user)
+        provide { Http(state,dir,user),CachedGitHub } { handle(work)? }
+    }
+}

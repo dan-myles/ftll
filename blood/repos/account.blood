@@ -1,0 +1,129 @@
+namespace ftll.repos
+
+priv const BASE: str = "https://api.github.com"
+
+pub bundle Host = { ftll.gateway.Network,ftll.secrets.Sodium,ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Random }
+
+pub struct GitHubAccount {
+    priv token: str
+    priv scope: Vec<u8>
+}
+
+pub fn release(move account: GitHubAccount) {
+    let GitHubAccount { token,scope } = move account
+    token.zeroize()
+    scope.zeroize()
+}
+
+priv fn github_key(dir: str) -> str needs { Host } fails { ftll.construct.Rejected } {
+    let vault = ftll.secrets.open(dir) catch { _ => fail reject("Cannot open GitHub credentials.") }
+    defer ftll.secrets.close(move vault)
+    let (_,scope,secret) = vault.scoped("github.token") catch {
+        ftll.secrets.Error.NotFound => return ""
+        _ => fail reject("Cannot read GitHub credentials.")
+    }
+    defer ftll.secrets.wipe(move secret)
+    if !scope.projects.is_empty() || !scope.machines.is_empty() || !scope.kinds.is_empty() { fail reject("The GitHub credential is scoped to another use.") }
+    let raw: Vec<u8> = []
+    defer raw.zeroize()
+    for b in secret.expose() { raw.push(b) }
+    std.text.from_utf8(raw) catch { _ => fail reject("Invalid GitHub credential.") }
+}
+
+pub fn account(dir: str) -> GitHubAccount needs { Host } fails { ftll.construct.Rejected } {
+    let token = github_key(dir)?
+    errdefer token.zeroize()
+    let bytes = std.bytes.of_str(BASE)
+    defer bytes.zeroize()
+    bytes.push(0)
+    let raw = std.bytes.of_str(token)
+    defer raw.zeroize()
+    for b in raw { bytes.push(b) }
+    let scope = ftll.link.sha256(bytes) catch { _ => fail reject("Cannot identify GitHub account.") }
+    GitHubAccount { token,scope }
+}
+
+priv fn offline() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "unreachable",message: "GitHub did not respond in time." }
+}
+
+priv fn numeric(value: Option<str>) -> u64 {
+    if value is .Some(raw) { return std.num.parse_u64(raw) ?? 0 }
+    0
+}
+
+pub layer Http(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, user: GitHubAccount): AccountHttp
+    needs { ftll.gateway.Network } {
+    fn scope() -> Vec<u8> { user.scope.clone() }
+    fn base() -> str { BASE }
+    fn database() -> str { "$dir/github.sqlite" }
+    fn now() -> i64 { now_ms() }
+    fn budget() -> ftll.protocol.GitHubBudget {
+        let key = std.enc.hex_str(user.scope)
+        let now = now_ms()
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let p = s.policy.remove(key).unwrap_or(Policy.new())
+            let budget = p.budget(!user.token.is_empty(),now)
+            s.policy.insert(key.clone(),move p)
+            budget
+        }
+    }
+    fn send(method: str, path: str, body: str, diff: bool, etag: Option<str>, modified: Option<str>) -> Response fails { ftll.construct.Rejected } {
+        if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") || path.contains("#") { fail reject("Invalid GitHub path.") }
+        let verb: http.Method = match method {
+            "GET" => .Get
+            "POST" => .Post
+            "PATCH" => .Patch
+            "PUT" => .Put
+            "DELETE" => .Delete
+            _ => fail reject("Invalid GitHub method.")
+        }
+        let resource = if path == "/graphql" { Resource.Graphql } else { Resource.Core }
+        if user.token.is_empty() && method != "GET" { fail reject("Set github.token on the Construct to use GitHub.") }
+        let class = if method == "GET" || (path == "/graphql" && is_query(body)) { Class.Interactive } else { Class.Action }
+        let key = std.enc.hex_str(user.scope)
+        let now = now_ms()
+        let admission = std.sync.Shared.with_mutex(state) { mut s =>
+            let p = s.policy.remove(key).unwrap_or(Policy.new())
+            let result = try p.admit(resource,class,now,0)
+            s.policy.insert(key.clone(),move p)
+            result
+        }
+        let generation = admission?
+        let req = http.ClientRequest.new(verb,"$BASE$path").with_timeout(http.ClientTimeout { connect_ms: 5000,total_ms: 30000 })
+        if !body.is_empty() { req = req.with_json_body(body) }
+        let accept = if diff { "application/vnd.github.diff" } else { "application/vnd.github+json" }
+        req = req.with_header("Accept",accept) catch { _ => fail incomplete() }
+        req = req.with_header("User-Agent","FTLL-Construct") catch { _ => fail incomplete() }
+        if etag is .Some(tag) { req = req.with_header("If-None-Match",tag) catch { _ => fail incomplete() } }
+        if modified is .Some(date) { req = req.with_header("If-Modified-Since",date) catch { _ => fail incomplete() } }
+        if !user.token.is_empty() { req = req.with_bearer(user.token) catch { _ => fail reject("Invalid GitHub credential.") } }
+        defer http.internal.zeroize_client_request(mut req)
+        provide { ftll.gateway.Verified,http.DnsLookup } {
+            let stream = http.HttpStream.open(req,http.StreamConfig { allow_http: false,allow_private_ips: false,max_body_bytes: .Some(16777216) }) catch { _ => fail offline() }
+            defer http.HttpStream.close(move stream)
+            let status = stream.status()
+            let at = now_ms()
+            let limit = numeric(stream.header("x-ratelimit-limit"))
+            let left = numeric(stream.header("x-ratelimit-remaining"))
+            let reset = std.num.min(numeric(stream.header("x-ratelimit-reset")),253402300799).to_i64()*1000
+            let retry = std.num.min(numeric(stream.header("retry-after")),86400).to_i64()*1000
+            let restricted = status == 403 && (retry > 0 || (left == 0 && limit > 0))
+            let settled = std.sync.Shared.with_mutex(state) { mut s =>
+                let p = s.policy.remove(key).unwrap_or(Policy.new())
+                p.observe(resource,Quota { remaining: left,limit,reset },at)
+                let result = try p.settle(generation,status,restricted,if retry > 0 { .Some(at+retry) } else { .None },if left == 0 { .Some(reset) } else { .None },at)
+                s.policy.insert(key.clone(),move p)
+                result
+            }
+            settled?
+            let poll = std.num.min(numeric(stream.header("x-poll-interval")),3600).to_i64()*1000
+            let result = Response { status,body: "",etag: stream.header("etag"),modified: stream.header("last-modified"),poll_after: at+poll }
+            if !stream.is_ok() { return result }
+            let bytes = stream.read_all_bytes() catch { _ => fail offline() }
+            defer bytes.zeroize()
+            result.body = std.text.from_utf8(bytes) catch { _ => fail incomplete() }
+            result
+        }
+    }
+}

@@ -2,6 +2,9 @@ Package {
     name: "ftll.repos"
     ffi: Ffi {}
     deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.gateway", allow_ffi: true, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+        Dep { name: "ftll.secrets", allow_ffi: true }
         Dep { name: "ftll.blobs" }
         Dep { name: "ftll.link", allow_ffi: true }
         Dep { name: "ftll.construct", allow_ffi: true }
