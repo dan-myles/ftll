@@ -91,7 +91,9 @@ pub fn check_prompt(project: ftll.protocol.Project, thread: ftll.protocol.Thread
     if thread.project != project.id { fail ftll.protocol.RpcError.bad_request("Project does not own this thread") }
     check_mode(limit,thread.runtime_mode)?
     if !thread.project_config || project.trust == .Trusted { return }
-    let .Some(source) = project_config(project.path)? else { return }
+    let config = project_config(project.path)?
+    if config.is_none() && thread.workspace is .Some(workspace) { config = project_config(workspace.path)? }
+    let .Some(source) = config else { return }
     if project.trust == .WithoutProjectConfig {
         fail ftll.protocol.RpcError { code: .Conflict, message: "This thread reads the folder's own OpenCode config, which you chose not to run. Start a new thread to keep going." }
     }

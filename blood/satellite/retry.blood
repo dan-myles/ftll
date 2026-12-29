@@ -1,0 +1,99 @@
+namespace ftll.satellite
+
+pub struct Retry {
+    project: ftll.protocol.Project
+    thread: ftll.protocol.Thread
+    item: ftll.protocol.TurnItemId
+    session: str
+    message: str
+    replay: bool
+    prompt: str
+    files: Vec<ftll.protocol.Attachment>
+    source: Option<ftll.protocol.QueuedMessage>
+}
+
+priv fn retry_plan(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll.protocol.TurnItemId, source: Option<ftll.protocol.QueuedMessage>)
+    -> Preparation needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let owner = thread_record(db,thread)?
+    let project = project_record(db,owner.project)?
+    let queued: ftll.store.Value = if source is .Some(entry) { .Text(entry.id.value.clone()) } else { .Null }
+    let rows = db.query("SELECT o.session,o.message,o.json,o.refused,o.login FROM outbox o JOIN items i ON i.id=o.item AND i.thread=o.thread JOIN sessions s ON s.thread=o.thread AND s.session=o.session WHERE o.thread=?1 AND o.item=?2 AND o.discarded=0 AND o.queued IS ?3 AND (?3 IS NOT NULL OR o.failed IS NOT NULL)",
+        [.Text(thread.value.clone()),.Text(item.value.clone()),move queued])?
+    if rows.is_empty() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such undelivered message" } }
+    let row = rows[0]
+    if !(row[4] is .Null) || (owner.login is .Some(login) && login.pin.is_some()) { fail unsupported_feature("Pinned login verification is unavailable") }
+    let prompt = std.json.decode<StoredPrompt>(row[2].text()?) catch { _ => fail ftll.store.Error.Invalid }
+    if source is .Some(entry) && entry.login.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
+    let replay = if source is .Some(entry) { entry.maybe_received == .Some(true) } else { row[3].integer()? == 0 }
+    let files = load_blobs(db,"item:${item.value}",prompt.attachments)?
+    .Retry(Retry { thread: move owner, project: move project, item: item.clone(), session: row[0].text()?, message: row[1].text()?,
+        replay, prompt: move prompt.text, files: move files, source: source.clone() })
+}
+
+priv fn prepare_retry(job: Retry, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> PreparedMessage
+    needs { std.sys.Fs, std.sys.Random } fails { ftll.protocol.RpcError } {
+    check_prompt(job.project,job.thread,limit) catch {
+        ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+        _ => fail ftll.protocol.RpcError.internal("Could not check the project configuration")
+    }
+    for file in job.files {
+        if file is .Path { .. } { fail unsupported_feature("Retry requires the saved attachment bytes") }
+    }
+    let _ = ftll.files.check_message(job.prompt,job.files) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid stored message or attachment size") }
+    let run = new_run(job.thread.id,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a run") }
+    let queued = new_queue_id() catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a queue entry") }
+    let text = if job.source is .Some(entry) { entry.text.clone() } else { job.prompt.clone() }
+    PreparedMessage { project: job.project.clone(), thread: job.thread.clone(), item: job.item.clone(), session: job.session.clone(),
+        message: job.message.clone(), resolved: ftll.files.Resolved { files: job.files.clone() }, raw: [], queued: move queued,
+        source: job.source.clone(), text: move text, run: move run, steer: false, retry: .Some(job.replay), stored_text: job.prompt.clone() }
+}
+
+priv fn retry_message(db: ftll.store.Db, prepared: PreparedMessage, replay: bool, blocked: bool, now: i64)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = prepared.thread.id
+    let id = prepared.item
+    let stale = move_conflict("This delivery changed while preparing to retry")
+    let queued: ftll.store.Value = if prepared.source is .Some(entry) { .Text(entry.id.value.clone()) } else { .Null }
+    if db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND thread=?2 AND message=?3 AND session=?4 AND discarded=0 AND queued IS ?5 AND (?5 IS NOT NULL OR failed IS NOT NULL)",
+        [.Text(id.value.clone()),.Text(thread.value.clone()),.Text(prepared.message.clone()),.Text(prepared.session.clone()),move queued])? != 1 { fail stale }
+    let .Some(raw) = db.item(id.value)? else { fail stale }
+    let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    let .UserMessage { text, attachments } = item.body else { fail stale }
+    if item.thread != thread { fail stale }
+    if replay && item.run is .Some(previous) && db.integer("SELECT EXISTS(SELECT 1 FROM items WHERE thread=?1 AND run=?2 AND json->>'$.body.type'!='user_message')",
+        [.Text(thread.value.clone()),.Text(previous.value.clone())])? != 0 {
+        fail move_conflict("This message already has a response. Check the conversation before sending again.")
+    }
+    if prepared.source is .Some(entry) {
+        let current = read_queue(db,thread,entry.id)?
+        if std.json.encode(current) != std.json.encode(entry) || entry.item != .Some(id.clone()) { fail stale }
+        if blocked {
+            if entry.waiting_for_slot != .Some(true) {
+                let _ = append_event(db,.QueueWaiting { thread: thread.clone(), id: entry.id.clone() },now)?
+                let _ = append_event(db,.ThreadSlotWait { thread: thread.clone(), waiting: true },now)?
+            }
+            return .Core(.MessageQueued { id: entry.id.clone() })
+        }
+        if entry.text != text {
+            if replay || prepared.stored_text != text { fail move_conflict("This message must be retried unchanged") }
+            item.body = .UserMessage { text: entry.text.clone(), attachments: attachments.clone() }
+            let _ = db.execute("UPDATE outbox SET json=json_set(json,'$.text',?2) WHERE item=?1",[.Text(id.value.clone()),.Text(entry.text.clone())])?
+        }
+        drop_entry(db,thread,current,now,false)?
+    } else if blocked {
+        let message = ftll.protocol.QueuedMessage { id: prepared.queued.clone(), text: text.clone(), attachments: attachments.clone(),
+            item: .Some(id.clone()), returned: .Some(true), maybe_received: .Some(replay) }
+        let _ = append_event(db,.QueueReturned { thread: thread.clone(), message: move message },now)?
+        let _ = append_event(db,.QueueWaiting { thread: thread.clone(), id: prepared.queued.clone() },now)?
+        let _ = append_event(db,.ThreadSlotWait { thread: thread.clone(), waiting: true },now)?
+        return .Core(.Accepted)
+    }
+    let _ = append_event(db,.RunStarted(prepared.run.clone()),now)?
+    item.run = .Some(prepared.run.id.clone())
+    let _ = append_event(db,.ItemUpserted(move item),now)?
+    let _ = db.execute("UPDATE items SET run=?2 WHERE id=?1",[.Text(id.value.clone()),.Text(prepared.run.id.value.clone())])?
+    let _ = db.execute("UPDATE outbox SET queued=NULL,sent=0 WHERE item=?1",[.Text(id.value.clone())])?
+    let _ = append_event(db,.DeliveryRetrying { thread: thread.clone(), item: id.clone() },now)?
+    if prepared.source.is_some() { return .Core(.MessageSent { run: prepared.run.id.clone(), item: id.clone() }) }
+    .Core(.Accepted)
+}

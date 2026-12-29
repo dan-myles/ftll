@@ -220,3 +220,43 @@ test "queue recovery claims a completed run's next prompt once and holds on fail
         assert read_queue(db,thread,more.queued)?.text == "Hello"
     }
 }
+
+test "Retry preserves the original backend identity across a slot wait and receipt replay" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let first = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "a" },first,.Queue,2,.None)?
+        let _ = append_event(db,.DeliveryFailed { thread: thread.clone(), item: first.item.clone(), error: "Disconnected", refused: false },3)?
+        finish_run(db,thread,first.run.id,.Failed { message: "Disconnected" },3)?
+        let .Retry(plan) = retry_plan(db,thread,first.item,.None)? else { fail ftll.store.Error.Invalid }
+        let retry = prepare_retry(plan,.None,4)?
+        assert retry.retry == .Some(true)
+        let request = ftll.protocol.RequestId { value: "retry" }
+        let receipt = commit_message(db,request,retry,.Steer,4,.Some(0))?
+        assert receipt == commit_message(db,request,retry,.Steer,5,.None)?
+        assert db.running_runs()?.is_empty()
+        let entry = read_queue(db,thread,retry.queued)?
+        assert entry.item == .Some(first.item.clone()) && entry.maybe_received == .Some(true)
+        let .Retry(again) = retry_plan(db,thread,first.item,.Some(entry.clone()))? else { fail ftll.store.Error.Invalid }
+        let ready = prepare_retry(again,.None,6)?
+        assert take_due(db,ready,entry.id,.Some(1),6)?
+        assert !take_due(db,ready,entry.id,.Some(1),7)?
+        let saved = outbox(db,thread,false)?
+        assert saved.len() == 1 && saved[0].message == first.message && saved[0].item == first.item
+        assert db.integer("SELECT count(*) FROM items",[])? == 1
+        assert db.optional("SELECT run FROM items WHERE id=?1",[.Text(first.item.value.clone())])? == .Some(ready.run.id.value.clone())
+        let scheduler = Scheduler { state: Orchestrator {} }
+        let queue = std.sync.Channel.new<Work>(1)
+        defer std.sync.Channel.release(move queue)
+        dispatch_send(mut scheduler,db,ready,queue)?
+        let .Ok(.Deliver(job)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
+        assert job.prompt.replay && job.message.value == first.message && job.prompt.intent == .Start
+        delivery_done(db,job,.Err(.Refused("No provider")),8)?
+        assert db.integer("SELECT refused FROM outbox",[])? == 0
+    }
+}

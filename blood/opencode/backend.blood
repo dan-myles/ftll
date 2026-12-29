@@ -254,6 +254,26 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
             refresh(r.api, r.id, directory, home) catch { e => fail backend_error(e) }
         }
         let body = prompt_body(message.value, prompt) catch { e => fail backend_error(e) }
+        // A manual retry may have reached OpenCode before the client lost
+        // the acknowledgement. Reconcile that period under the original ID.
+        if prompt.replay && prompt.intent == .Start {
+            let batch = recover_root(r.api,r.id,.Some(message.value.clone())) catch { e => fail backend_error(e) }
+            if has_prompt(batch[0].history,message.value) {
+                begin(shared,session,run,.Some(message.value.clone()))?
+                defer dispatched(shared,session)
+                std.sync.Shared.with_mutex(shared) { mut s =>
+                    if s.tracked.remove(session.value) is .Some(t) {
+                        if t.run == .Some(run.clone()) {
+                            t.mark = .Some(std.json.encode(Mark { cursor: message.value.clone(), markers: 0 }))
+                            reconcile(mut t,batch)
+                        }
+                        s.tracked.insert(session.value.clone(),move t)
+                    }
+                }
+                return
+            }
+            if batch[0].active { fail .Busy }
+        }
         begin(shared, session, run, .Some(message.value.clone()))?
         std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(session.value) is .Some(t) {

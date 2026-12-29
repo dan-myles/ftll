@@ -53,6 +53,10 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
     }
     let waits = delivery == .Queue && (active.is_some() || waiting || draining)
     let blocked = !waits && active.is_none() && needs_slot(db,limit,prepared.source)?
+    if prepared.retry is .Some(replay) {
+        if active.is_some() { fail move_conflict("Retrying waits until the agent finishes. Stop it or wait.") }
+        return retry_message(db,prepared,replay,blocked,now)?
+    }
     if blocked && delivery is .FirstBefore { .. } {
         fail ftll.protocol.RpcError { code: .NoThreadSlot, message: "Waiting for a free thread slot." }
     }
