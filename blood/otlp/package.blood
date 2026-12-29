@@ -1,0 +1,5 @@
+Package {
+    name: "ftll.otlp"
+    deps: [Dep { name: "ftll.protocol" }, Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }]
+    ffi: Ffi { symbols: ["ftll_metrics"], common: Link { c_sources: ["metrics.c"] } }
+}

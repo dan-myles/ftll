@@ -1,0 +1,92 @@
+namespace ftll.otlp
+
+@derive(Copy,Eq)
+pub enum Level { Error, Warn, Info, Debug, Trace }
+
+pub struct Fields { priv values: Vec<(str,str)> = [] }
+
+priv fn bounded(value: str) -> str {
+    value[0..value.floor_char_boundary(std.num.min(value.len(),2048))].clone()
+}
+
+pub fn Fields.put(mut fields: Fields, key: str, value: str) {
+    for i in 0..fields.values.len() {
+        let (held,_) = fields.values[i]
+        if held == key {
+            fields.values[i] = (key.clone(),bounded(value))
+            return
+        }
+    }
+    fields.values.push((key.clone(),bounded(value)))
+}
+
+priv fn take(mut fields: Fields, key: str) -> Option<str> {
+    for i in 0..fields.values.len() {
+        let (held,_) = fields.values[i]
+        if held == key {
+            let .Ok((_,value)) = try fields.values.remove(i) else { return .None }
+            return .Some(move value)
+        }
+    }
+    .None
+}
+
+priv fn attributes(fields: Fields) -> str {
+    let out: Vec<str> = []
+    for pair in fields.values {
+        let (k,v) = pair
+        out.push("{\"key\":${std.json.encode(k)},\"value\":{\"stringValue\":${std.json.encode(v)}}}")
+    }
+    "[${std.text.join(out,",")}]"
+}
+
+pub struct Span {
+    priv epoch: u64
+    priv trace: str
+    priv id: str
+    priv parent: str
+    priv name: str
+    priv start: i64
+    pub fields: Fields = Fields {}
+}
+
+pub fn Export.start(x: Export, target: str, level: Level, name: str, parent: Option<view Span>) -> Option<Span> needs { std.sys.Clock,std.sys.Random } {
+    let epoch = active(x)
+    if epoch == 0 || !target.starts_with("ftll") || level == .Debug || level == .Trace { return .None }
+    let .Ok(uuid) = try std.Uuid.v4() else { return .None }
+    let trace = uuid.text().replace("-","")
+    let .Ok(sid) = try std.Uuid.v4() else { return .None }
+    let id = sid.text().replace("-","")
+    let inherited = ""
+    if parent is .Some(p) {
+        if p.epoch == epoch {
+            trace = p.trace.clone()
+            inherited = ",\"parentSpanId\":\"${p.id}\""
+        }
+    }
+    .Some(Span { epoch,trace: move trace,id: id[0..16].clone(),parent: move inherited,name: name.clone(),start: std.sys.Clock.wall().ns })
+}
+
+pub fn Export.finish(x: Export, move span: Span) needs { std.sys.Clock } {
+    if active(x) != span.epoch { return }
+    let name = take(mut span.fields,"otel.name") ?? span.name.clone()
+    let code: u64 = if take(mut span.fields,"otel.status_code") == .Some("ERROR") { 2 } else { 1 }
+    let end = std.sys.Clock.wall().ns
+    let json = "{\"traceId\":\"${span.trace}\",\"spanId\":\"${span.id}\",\"name\":${std.json.encode(name)},\"kind\":2,\"startTimeUnixNano\":\"${span.start}\",\"endTimeUnixNano\":\"$end\",\"attributes\":${attributes(span.fields)},\"status\":{\"code\":$code}${span.parent}}"
+    enqueue(x,span.epoch,.Span(move json))
+}
+
+pub fn Export.log(x: Export, target: str, level: Level, move fields: Fields, span: Option<view Span>) needs { std.sys.Clock } {
+    let epoch = active(x)
+    if epoch == 0 || !target.starts_with("ftll") || (level != .Error && level != .Warn) { return }
+    let severity: u64 = if level == .Error { 17 } else { 13 }
+    let label = if level == .Error { "ERROR" } else { "WARN" }
+    let body = take(mut fields,"message") ?? ""
+    fields.put("code.namespace",target)
+    let ids = ""
+    if span is .Some(s) {
+        if s.epoch == epoch { ids = ",\"traceId\":\"${s.trace}\",\"spanId\":\"${s.id}\"" }
+    }
+    let record = "{\"timeUnixNano\":\"${std.sys.Clock.wall().ns}\",\"severityNumber\":$severity,\"severityText\":\"$label\",\"body\":{\"stringValue\":${std.json.encode(body)}},\"attributes\":${attributes(fields)}$ids}"
+    enqueue(x,epoch,.Log(move record))
+}

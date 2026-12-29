@@ -1,0 +1,28 @@
+namespace ftll.otlp
+
+pub shareable extern service Metrics {
+    priv fn read(path: std.ffi.CStr, mut cpu: i64, mut rss: i64, mut available: i64) = "ftll_metrics"
+}
+
+priv fn gauge(name: str, value: i64, at: i64) -> str {
+    "{\"name\":\"$name\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"$at\",\"asInt\":\"$value\"}]}}"
+}
+
+priv fn sample(dir: str) -> Vec<str> needs { Metrics,std.sys.Clock } {
+    let cpu: i64 = -1
+    let rss: i64 = -1
+    let available: i64 = -1
+    provide { std.mem.Arena } {
+        let .Ok(path) = try std.ffi.CStr.from_str(dir) else { return [] }
+        Metrics.read(path,mut cpu,mut rss,mut available)
+    }
+    let at = std.sys.Clock.wall().ns
+    let out: Vec<str> = []
+    if cpu >= 0 {
+        let seconds = cpu.to_f64()/1000000.0
+        out.push("{\"name\":\"process.cpu.time\",\"unit\":\"s\",\"sum\":{\"aggregationTemporality\":2,\"isMonotonic\":true,\"dataPoints\":[{\"timeUnixNano\":\"$at\",\"asDouble\":$seconds}]}}")
+    }
+    if rss > 0 { out.push(gauge("ftll.process.memory.peak",rss,at)) }
+    if available >= 0 { out.push(gauge("ftll.storage.available",available,at)) }
+    move out
+}

@@ -1,0 +1,18 @@
+namespace ftll.otlp
+
+test "telemetry cannot leave loopback or ignore either opt-out" {
+    provide { std.sys.Env.Empty } {
+        let x = new()
+        defer close(move x)
+        assert x.set("http://127.0.0.1:4318/otlp",".")
+        assert !x.set("http://localhost.example.org:4318",".")
+        assert !x.set("http://127.0.0.1@remote",".")
+        assert !x.set("http://[::1]/bad\r\nHost: remote",".")
+        for key in ["DO_NOT_TRACK","OTEL_SDK_DISABLED"] {
+            let env = std.sys.EnvMap.from([(key.clone(),"true")])?
+            provide { std.sys.Env.Fixed(move env) } {
+                assert !x.set("http://localhost:4318",".")
+            }
+        }
+    }
+}

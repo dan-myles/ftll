@@ -1,0 +1,148 @@
+namespace ftll.otlp
+
+pub bundle Network = { std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup,http.Tls,Metrics }
+
+@derive(Eq)
+priv struct Destination { priv host: str, priv suffix: str, priv dir: str }
+pub struct Status { pub sent: u64 = 0, pub dropped: u64 = 0, pub failed: Option<str> = .None }
+priv struct State {
+    priv active: Option<Destination> = .None
+    priv generation: u64 = 0
+    priv status: Status = Status {}
+}
+priv enum Item { Wake, Span(str), Log(str) }
+pub linear struct Export {
+    priv state: std.sync.Shared<std.sync.Mutex<State>>
+    priv queue: std.sync.Channel<(u64,Item)>
+}
+
+pub fn new() -> Export {
+    Export { state: std.sync.Shared.new_mutex(State {}),queue: std.sync.Channel.new(4096) }
+}
+
+pub fn close(move exporter: Export) {
+    let Export { state,queue } = move exporter
+    std.sync.Channel.release(move queue)
+    std.sync.Shared.release_mutex(move state)
+}
+
+priv fn destination(address: str, dir: str) -> Option<Destination> needs { std.sys.Env } {
+    for key in ["DO_NOT_TRACK","OTEL_SDK_DISABLED"] {
+        if std.sys.Env.var(key) is .Some(value) {
+            let flag = std.text.lower(value.trim())
+            if flag == "1" || flag == "true" { return .None }
+        }
+    }
+    let .Some(endpoint) = ftll.protocol.settings.otlp_endpoint(address) ?? .None else { return .None }
+    let host = if endpoint.host == "::1" { "[::1]" } else { endpoint.host.clone() }
+    .Some(Destination { host: move host, suffix: ":${endpoint.port}${endpoint.path}", dir: dir.clone() })
+
+}
+
+pub fn Export.set(x: Export, address: str, dir: str) -> bool needs { std.sys.Env } {
+    let dest = destination(address,dir)
+    let epoch = std.sync.Shared.with_mutex(x.state,{ state =>
+        if state.active != dest {
+            state.generation += 1
+            state.active = dest.clone()
+        }
+        state.generation
+    })
+    if dest.is_some() { let _ = x.queue.try_send((epoch,.Wake)) }
+    dest.is_some()
+}
+
+pub fn Export.status(x: Export) -> Status {
+    std.sync.Shared.with_mutex(x.state,{ state => state.status.clone() })
+}
+
+priv fn active(x: Export) -> u64 {
+    std.sync.Shared.with_mutex(x.state,{ state => if state.active.is_some() { state.generation } else { 0 } })
+}
+
+pub fn Export.enabled(x: Export) -> bool { active(x) != 0 }
+
+priv fn enqueue(x: Export, epoch: u64, move item: Item) {
+    if x.queue.try_send((epoch,move item)) is .Err(_) {
+        std.sync.Shared.with_mutex(x.state,{ state => state.status.dropped += 1 })
+    }
+}
+
+priv fn request(host: str, suffix: str, body: str) -> Option<u16> needs { Network } {
+    let req = http.ClientRequest.new(.Post,"http://$host$suffix")
+        .with_timeout(http.ClientTimeout { connect_ms: 2000,total_ms: 2000 })
+        .with_json_body(body)
+    let .Ok(stream) = try http.HttpStream.open(req,http.StreamConfig { allow_http: true,allow_private_ips: true,max_body_bytes: .Some(65536) }) else { return .None }
+    defer http.HttpStream.close(move stream)
+    .Some(stream.status())
+}
+
+priv fn post(x: Export, epoch: u64, dest: Destination, signal: str, kind: str, field: str, items: Vec<str>) needs { Network } {
+    if items.is_empty() || active(x) != epoch { return }
+    let resource = r#"{"attributes":[{"key":"service.name","value":{"stringValue":"ftll"}},{"key":"service.version","value":{"stringValue":"0.2.0"}}]}"#
+    let body = "{\"resource$kind\":[{\"resource\":$resource,\"scope$kind\":[{\"scope\":{\"name\":\"ftll\"},\"$field\":[${std.text.join(items,",")}]}]}]}"
+    let suffix = "${dest.suffix}/v1/$signal"
+    let host = if dest.host == "localhost" { "127.0.0.1" } else { dest.host.clone() }
+    let code = request(host,suffix,body)
+    if code is .None && dest.host == "localhost" && active(x) == epoch { code = request("[::1]",suffix,body) }
+    let status = code ?? 0
+    let n = items.len()
+    std.sync.Shared.with_mutex(x.state,{ state =>
+        if status >= 200 && status < 300 {
+            state.status.sent += n
+            state.status.failed = .None
+        } else {
+            state.status.dropped += n
+            state.status.failed = .Some(if status == 0 { "Local collector unavailable" } else { "HTTP $status" })
+        }
+    })
+}
+
+pub fn Export.stop(x: Export) { x.queue.close() }
+
+pub fn Export.run(x: Export) needs { Network } {
+    let sampled: u64 = 0
+    let next: u64 = 0
+    loop {
+        let (epoch,target) = std.sync.Shared.with_mutex(x.state,{ state => (state.generation,state.active.clone()) })
+        let now = std.sys.Clock.now()
+        if target is .Some(dest) {
+            if sampled != epoch || now >= next {
+                post(x,epoch,dest,"metrics","Metrics","metrics",sample(dest.dir))
+                sampled = epoch
+                next = std.sys.Clock.now()+30000000000
+                continue
+            }
+        }
+        let wait = if next > now { next-now } else { 30000000000 }
+        let first = match x.queue.recv_timeout(wait) {
+            .Err(.Closed) => return
+            .Err(.Timeout) => continue
+            .Ok(item) => item.clone()
+        }
+        let .Some(dest) = target else { continue }
+        let spans: Vec<str> = []
+        let logs: Vec<str> = []
+        let until = std.sys.Clock.now()+500000000
+        let current = first.clone()
+        loop {
+            collect(current,epoch,mut spans,mut logs)
+            let time = std.sys.Clock.now()
+            if time >= until || spans.len()+logs.len() >= 256 || active(x) != epoch { break }
+            let .Ok(more) = x.queue.recv_timeout(until-time) else { break }
+            current = more.clone()
+        }
+        post(x,epoch,dest,"traces","Spans","spans",spans)
+        post(x,epoch,dest,"logs","Logs","logRecords",logs)
+    }
+}
+
+priv fn collect(pair: (u64,Item), epoch: u64, mut spans: Vec<str>, mut logs: Vec<str>) {
+    let (generation,item) = pair
+    if generation != epoch { return }
+    match item {
+        .Wake => ()
+        .Span(s) => spans.push(s.clone())
+        .Log(s) => logs.push(s.clone())
+    }
+}
