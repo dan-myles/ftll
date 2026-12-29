@@ -10,8 +10,12 @@ priv fn load_machines(root: str) -> Vec<image.Image> needs { std.sys.Fs } {
     move images
 }
 
+priv fn needs_machine_art(app: ftll.ui.App) -> bool {
+    app.machines.active || app.preferences.rent.is_some()
+}
+
 priv fn machine_images(mut app: ftll.ui.App, mut w: ui.Window, images: Vec<image.Image>) -> bool needs { ui.WindowHost } {
-    if !app.machines.active || !app.machines.art.is_empty() || images.is_empty() { return false }
+    if !needs_machine_art(app) || !app.machines.art.is_empty() || images.is_empty() { return false }
     for pixels in images {
         let .Some(icon) = ftll.design.upload(mut w, pixels) else { break }
         app.machines.art.push(icon)

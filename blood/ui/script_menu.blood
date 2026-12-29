@@ -9,8 +9,19 @@ priv struct ScriptAnchor {
 
 priv const SCRIPT_MENU_WIDTH: f32 = 256.0
 
+// Only advertise runnable project commands. The palette still opens the
+// full sheet for trust review, configuration errors and first-time setup.
+priv fn script_availability(mut app: App, scripts: ftll.protocol.Scripts) {
+    app.files.script_target = .None
+    if !scripts.trusted || scripts.error.is_some() { return }
+    if scripts.config is .Some(config) && !config.scripts.is_empty() {
+        app.files.script_target = .Some(app.thread.clone())
+    }
+}
+
 priv fn script_button(app: App, mut v: ui.View<Msg>, project: bool) {
     if app.thread.value.is_empty() || app.connection != "Connected" || app.transcript.manager { return }
+    if !(app.files.script_target is .Some(thread) && thread == app.thread) { return }
     let t = app.theme
     let thread = app.thread.value.clone()
     v.row("scripts", ui.Box { w: .Hug, h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: ftll.design.SPACE_X2,

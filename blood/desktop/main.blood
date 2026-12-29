@@ -609,7 +609,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 if !uploaded { std.sys.Stdio.eprintln("Image upload failed"); return 2 }
                 desk.pages[i].mounted = true
             }
-            if !loaded && desk.pages[i].state.machines.active {
+            if !loaded && needs_machine_art(desk.pages[i].state) {
                 if !requested { let _ = demand.try_send(true); requested = true }
                 if snap { images = machine_art.recv() ?? []; loaded = true }
                 else if machine_art.try_recv() is .Ok(batch) { images = move batch; loaded = true }

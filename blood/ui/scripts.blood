@@ -197,6 +197,8 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
     if app.files.scripts.thread != app.thread.value { return }
     match reply {
         .Repo(.Scripts { scripts }) => {
+            app.files.script_probe = .None
+            script_availability(mut app,scripts)
             script_output(mut app, scripts)
             app.files.scripts.scripts = .Some(scripts.clone())
         }

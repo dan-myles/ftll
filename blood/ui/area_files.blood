@@ -10,6 +10,8 @@ pub struct FilesArea {
     permissions: ThreadPermissions = ThreadPermissions {}
     feedback: FeedbackPanel = FeedbackPanel {}
     output: ScriptOutput = ScriptOutput {}
+    script_probe: Option<(u64,ftll.protocol.ThreadId)> = .None
+    script_target: Option<ftll.protocol.ThreadId> = .None
     script_anchor: Option<ScriptAnchor> = .None
     scripts: ScriptPanel = ScriptPanel {}
     edit_target: Option<EditTarget> = .None
@@ -223,6 +225,14 @@ priv fn finish_request(mut app: App, id: u64, error: str) {
 }
 
 priv fn files_area_receive(mut app: App, input: AreaInput) {
+    if app.files.script_probe is .Some((serial,thread)) {
+        if input is .Reply(id,reply) && id == serial {
+            if thread == app.thread && reply is .Repo(.Scripts { scripts }) { script_availability(mut app,scripts) }
+            app.files.script_probe = .None
+            return
+        }
+        if input is .Failed(id,_) && id == serial { app.files.script_probe = .None; return }
+    }
     match input {
         .Feed(id, .Plain(.Grep { value })) if app.files.browser.grep == .Some(id) => {
             grep_batch(mut app.files.browser, value)
@@ -237,6 +247,11 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             if snapshot.thread.id != app.thread { return }
             if app.files.thread != app.thread.value { app.files.permissions = ThreadPermissions {} }
             app.files.permissions.grants = snapshot.thread.grants.clone()
+            if app.preferences.host.active && !app.transcript.manager {
+                app.files.script_target = .None
+                let serial = area_request(mut app,.Files,.Repo(.ScriptsList { thread: app.thread.clone() }))
+                app.files.script_probe = .Some((serial,app.thread.clone()))
+            }
             app.files.scripts.run = .None
             for run in snapshot.runs { app.files.scripts.run = .Some(run.id.clone()) }
             reveal_hit(mut app)
