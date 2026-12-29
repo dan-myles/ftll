@@ -23,14 +23,50 @@ pub fn transcript_scene(dark: bool) -> App {
 
 priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool = false) {
     let ordinal = app.items.len()
+    app.backend = "opencode"
     apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem {
         thread: app.thread.clone(), id: ftll.protocol.TurnItemId { value: "i$ordinal" },
-        ordinal, status: if running { .Running } else { .Completed },
+        ordinal, started_at: .Some(64800000), status: if running { .Running } else { .Completed },
         run: .Some(ftll.protocol.RunId { value: "r1" }), body
     } }))
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    let app = scripted_scene(name, dark)?
+    if app.connection == "Scripted client" { app.connection = "Connected" }
+    if !app.side.loaded && (!app.recent.is_empty() || (!app.project_id.value.is_empty() && app.nav.page.is_none())) {
+        let project = app.project_id.clone()
+        let web = ftll.protocol.ProjectId { value: "p-website" }
+        let now: i64 = 64800000
+        if app.now_ms == 0 { app.now_ms = now }
+        let shell = ftll.protocol.ShellSnapshot {
+            seq: ftll.protocol.Seq { value: 1 }
+            projects: [
+                ftll.protocol.Project { id: project.clone(), name: app.project.clone(), path: "/src/ftll", created_at: 0 }
+                ftll.protocol.Project { id: web.clone(), name: "website", path: "/src/website", created_at: 0 }
+            ]
+            threads: [
+                ftll.protocol.Thread { id: app.thread.clone(), project: project.clone(), title: app.status.clone(),
+                    backend: "opencode", status: if app.run.is_some() { .Running } else { .Idle }, created_at: 0, updated_at: app.now_ms }
+                ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-web" }, project: move web, title: "Tighten the landing page copy",
+                    backend: "opencode", status: .Idle, created_at: 0, updated_at: app.now_ms - 14400000 }
+            ]
+        }
+        for i in 0..app.recent.len() {
+            shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-recent-$i" },
+                project: project.clone(), title: app.recent[i].clone(), backend: "opencode", status: .Idle,
+                created_at: 0, updated_at: app.now_ms - 14400000 - i.to_i64() })
+        }
+        side_area_receive(mut app, .Shell(move shell))
+    }
+    if name == "thread-copy-menu" {
+        app.side.list.selected.insert(app.thread.clone(), true)
+        app.side.menu = .Copy
+    }
+    .Some(move app)
+}
+
+priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
     if area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if name == "palette" || name == "palette-action" || name == "palette-no-command" {
@@ -66,6 +102,23 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         thread: ftll.protocol.ThreadId { value: "t-stream" }, theme: ftll.design.theme(dark),
         project_id: ftll.protocol.ProjectId { value: "p-ftll" }, status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
+    }
+    if name == "thread-window" || name == "thread-copy-menu" {
+        let sample = scripted_scene("demo", dark)?
+        sample.sidebar = name != "thread-window"
+        return .Some(move sample)
+    }
+    if name == "thread-starting" || name == "thread-sent" {
+        app.now_ms = 64800000
+        apply(mut app, .Core(.RunStarted { run: ftll.protocol.Run { thread: ftll.protocol.ThreadId { value: "t-stream" },
+            id: ftll.protocol.RunId { value: "r1" }, status: .Running, started_at: 50400000 } }))
+        app.backend = "opencode"
+        if name == "thread-sent" {
+            app.status = "Port the diff view"
+            item(mut app, .UserMessage { text: "Keep the cursor in view when the diff changes." })
+            app.backend = "codex"
+        }
+        return .Some(move app)
     }
     if name == "prompt-review" || name == "prompt-link" {
         composer_scene(mut app, "composer-idle")
@@ -115,14 +168,12 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         return .None
     }
     item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
-    app.transcript.push(single(Line { text: "OpenCode   18:00", kind: .Heading }))
     item(mut app, .Reasoning { text: "Looking at the OpenCode backend's event pump.", streaming: false })
     item(mut app, .CommandExecution { command: "rg -n Coalescer crates/", output: .Some("crates/ftll-opencode/src/coalesce.rs:12"), exit_code: .Some(0) })
     item(mut app, .AssistantMessage { text: "Deltas are joined in **`ftll-opencode`** before they reach the daemon:", streaming: true }, true)
     item(mut app, .AssistantMessage { text: "1.   `Coalescer::push` appends a delta to the one it holds when both are for the same item.", streaming: true }, true)
     item(mut app, .AssistantMessage { text: "2.   Anything else releases the held delta first, so order is kept.", streaming: true }, true)
     item(mut app, .AssistantMessage { text: "3.   The pump flushes every `33 ms`, about two frames at 60 Hz, so", streaming: true }, true)
-    app.transcript.push(single(Line { text: "Writing", kind: .Writing }))
     if name.starts_with("terminal-") {
         app.terminal_title = "zsh"
         let pane = new_pane(dark)
@@ -200,7 +251,6 @@ priv fn composer_scene(mut app: App, name: str) {
         }))
         return
     }
-    app.transcript.push(single(Line { text: "OpenCode   18:00", kind: .Heading }))
     item(mut app, .AssistantMessage { text: "`Store::append` writes each batch in one SQLite transaction.", streaming: running }, running)
     if !running { reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" }) }
     if name.starts_with("composer-queue") {

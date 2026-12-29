@@ -13,7 +13,7 @@ pub fn hit(t: Transcript, x: f32, y: f32) -> Point {
 priv fn wrap_hit(w: Wrap, line: u64, x: f32) -> u64 {
     let lo = w.starts[line]
     let hi = w.starts[line + 1]
-    let target = x - w.left + w.advances[lo]
+    let target = x - w.left - (if line == 0 { 0.0 } else { w.hang }) + w.advances[lo]
     while lo < hi {
         let mid = (lo + hi) / 2
         if target < (w.advances[mid] + w.advances[mid + 1]) / 2.0 { hi = mid }

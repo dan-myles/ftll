@@ -166,6 +166,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 app.models.accounts.refresh = run.login.is_some() || app.models.accounts.refresh
                 if app.models.picker == .Login { app.models.picker = .Closed }
                 app.stopped = false
+                app.started = run.started_at
                 app.run = .Some(run.id.clone())
             }
         }
@@ -224,6 +225,8 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
         .TodoList { todos } => single(Line { text: "${todos.len()} tasks" })
         .Usage => return
     }
+    message.author = !(item.body is .UserMessage || item.body is .SystemNotice || item.body is .Compaction)
+    if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
     message.turn = item.run.clone()
     if item.body is .AssistantMessage { message.reply = item.run.clone() }
     app.ordinals.insert(item.id.clone(), item.ordinal)
@@ -292,15 +295,18 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         current: snapshot.thread.login.clone() ?? ftll.protocol.credential.ThreadLogin { revision: 0 }, refresh: true
     }
     app.stopped = false
+    app.started = 0
     for run in snapshot.runs {
         app.stopped = run.status is .Interrupted
         if run.status is .Running {
+            app.started = run.started_at
             app.run = .Some(run.id.clone())
             app.models.accounts.running = run.login.clone()
         }
     }
     app.allowance.refresh = true
     app.project_id = snapshot.thread.project.clone()
+    app.backend = snapshot.thread.backend.clone()
     app.status = snapshot.thread.title.clone()
     app.model = snapshot.thread.model.clone() ?? snapshot.thread.backend.clone()
     app.models.id = snapshot.thread.model.clone() ?? ""

@@ -1,0 +1,62 @@
+namespace ftll.ui
+
+priv fn thread_margin(width: f32) -> f32 {
+    if width < 540.0 { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X12 }
+}
+
+priv fn turn_time(ms: i64, offset: i64) -> str {
+    let minutes = ((ms / 1000 + offset) % 86400 + 86400) % 86400 / 60
+    let h = minutes / 60
+    let m = minutes % 60
+    let hh = if h < 10 { "0$h" } else { "$h" }
+    let mm = if m < 10 { "0$m" } else { "$m" }
+    "$hh:$mm"
+}
+
+priv fn turn_author(t: Transcript, i: u64) -> bool {
+    let message = t.messages[i]
+    message.author && (i == 0 || !t.messages[i - 1].author || t.messages[i - 1].turn != message.turn)
+}
+
+priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
+    let t = app.theme
+    let name = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "claude" => "Claude", "" => "Agent", _ => app.backend.clone() }
+    let glyph = ftll.design.provider_glyph(app.backend) ?? ftll.design.GLYPH_TERMINAL
+    let y = ftll.design.SPACE_X5
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: ftll.design.SIZE_THREAD_LOCATION - ftll.design.SPACE_X2, w: app.transcript.width, h: 1.0 }, fill: t.line })
+    let _ = v.paint_text(name, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW, y, w: 150.0, h: 20.0 }, font: t.font(ftll.design.TEXT_UI_STRONG), color: t.ink })
+    let time = app.transcript.messages[i].time
+    if !time.is_empty() {
+        let _ = v.paint_text(time, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW + 10.0 + v.measure_text(name, t.font(ftll.design.TEXT_UI_STRONG)), y, w: 70.0, h: 20.0 }, font: t.font(ftll.design.FONT_META_SMALL), color: t.ink2 })
+    }
+    let _ = v.paint_text(glyph, ui.PaintText { at: ui.Rect { x: 0.0, y, w: 20.0, h: 20.0 }, font: ui.Font { face: 63, explicit_face: true, size_pt: 16.0, line_height: 20.0, trim_line_height: false }, color: t.ink })
+}
+
+priv fn thread_tail(app: App, mut v: ui.View<Msg>) {
+    if !app.transcript.working { files_inline(app, mut v); return }
+    let t = app.theme
+    v.row("working", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.activity(mut v, t, "mark")
+        let n = app.transcript.messages.len()
+        let starting = n == 0 || app.transcript.messages[n - 1].blocks[0].kind == .User
+        if starting {
+            let agent = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "" => "agent", _ => app.backend.clone() }
+            ftll.design.label(mut v, t, "verb", "Starting $agent…", ftll.design.TEXT_UI, t.ink2)
+        } else {
+            let title = if app.transcript.writing { "Writing" } else { "Working" }
+            ftll.design.label(mut v, t, "verb", title, ftll.design.TEXT_UI_STRONG, t.palette.sage)
+        }
+        if app.started > 0 && app.now_ms >= app.started {
+            let seconds = (app.now_ms - app.started) / 1000
+            let elapsed = if seconds < 60 { "${seconds}s" } else { side_age(app.now_ms, app.started) }
+            ftll.design.label(mut v, t, "duration", elapsed, ftll.design.FONT_META_SMALL, t.ink3)
+        }
+        let drift: ui.canvas.Drift = if app.headless || t.reduced_motion { .Still } else { .Slide { period_ns: 1800000000 } }
+        v.canvas("sweep", ui.Size.new(118.0, 6.0)) { mut ctx, _time =>
+            let a = ui.canvas.Pt.new(0.0, 3.0)
+            let b = ui.canvas.Pt.new(118.0, 3.0)
+            ctx.line(a, b, ui.canvas.StrokeStyle { width: 2.0, ink: t.palette.sage.with_alpha(0.24), dash_period: 4.0, dash_duty: 0.5 })
+            ctx.line(a, b, ui.canvas.StrokeStyle { width: 5.0, ink: t.palette.sage, s0: 0.4, s1: 0.54, dash_period: 4.0, dash_duty: 0.5, drift })
+        }
+    }
+}

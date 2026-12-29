@@ -72,7 +72,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood | Partial |
 | thread/links.rs | markdown.blood | Partial |
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
-| thread/mod.rs | chrome.blood, viewport.blood | Partial |
+| thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
 | thread/output.rs |  | Missing |
 | thread/quote.rs | composer.blood | Partial |
 | thread/recovery.rs |  | Missing |
@@ -80,7 +80,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/side.rs |  | Missing |
 | thread/state.rs | transcript.blood, selection.blood | Partial |
 | thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
-| thread/timeline.rs | layout.blood, heights.blood | Partial |
+| thread/timeline.rs | layout.blood, heights.blood, selection.blood | Partial. Wrapped lists use the same marker advance for drawing and selection. |
 | thread/tools.rs | viewport.blood | Partial |
 | widgets/confirm.rs |  | Missing |
 | widgets/menu.rs |  | Missing |

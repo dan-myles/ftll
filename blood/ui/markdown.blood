@@ -64,7 +64,7 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
 // A closing delimiter can restyle existing text without changing its bytes.
 // Reuse measured lines only when the earlier runs still have their faces.
 priv fn stable_faces(previous: Line, next: Line) -> bool {
-    if previous.level != next.level || previous.spans.len() > next.spans.len() { return false }
+    if previous.marker != next.marker || previous.level != next.level || previous.spans.len() > next.spans.len() { return false }
     for i in 0..previous.spans.len() {
         let a = previous.spans[i]
         let b = next.spans[i]
@@ -145,7 +145,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                 let kind: Kind = if batch.events[i] is .Heading { .Heading } else if quotes > 0 { .Quote } else { .Body }
                 let line = Line { text: "", kind, source, indent }
                 if batch.events[i] is .Heading { level, .. } { line.level = level }
-                if !marker.is_empty() { append_span(mut line, marker, .Plain); marker = "" }
+                if !marker.is_empty() { line.marker = marker.len(); append_span(mut line, marker, .Plain); marker = "" }
                 let state = InlineState {}
                 inl.parse(text.slice(batch.text)) { part => inline_event(mut line, mut state, part) }
                 place(mut m, mut at, move line)

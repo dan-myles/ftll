@@ -276,10 +276,6 @@ priv fn side_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui
 priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     if _place == .Page && side_index_open(app) { side_projects_view(app, mut v); return }
     let inbox = app.nav.page is .Some(route) && route.area == .Files && route.path == "inbox"
-    if !inbox && !app.side.loaded && !app.recent.is_empty() && app.side.menu == .None && app.side.list.page == .Threads && !app.side.filter {
-        legacy_navigation(app, mut v)
-        return
-    }
     let t = app.theme
     let style = v.style(ui.Style { bg: .Some(t.palette.sidebar), clip_children: true })
     let width = side_motion_width(app, mut v)

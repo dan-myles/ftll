@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Wrap {
+    hang: f32 = 0.0
     extended: bool = false
     paragraph_gap: f32 = 0.0
     width: f32 = 0.0
@@ -74,13 +75,15 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
     let bubble = line.kind == .User
     let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
     w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
-        else if line.kind == .Disclosure || line.kind == .Writing || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
+        else if line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
         else { 0.0 }
     if line.kind == .Code || line.kind == .CodeHeader { w.left += ftll.design.SPACE_X4 }
     w.left += line.indent.to_f32() * ftll.design.SPACE_X4
-    let limit = std.num.max(f.size_pt, width - if bubble { pad * 2.0 } else { w.left })
+    w.hang = if line.marker > 0 { advance(w, line.marker) } else { 0.0 }
+    let available = width - if bubble { pad * 2.0 } else { w.left }
     w.starts.push(lo)
     while lo < last {
+        let limit = std.num.max(f.size_pt, available - if lo == 0 { 0.0 } else { w.hang })
         let hi = lo + 1
         let space = lo
         while hi < last && text.byte(w.stops[hi - 1]) != 10 && w.advances[hi + 1] - w.advances[lo] <= limit {
@@ -93,7 +96,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
     }
     if last == 0 { w.starts.push(0) }
     let content = (w.starts.len() - 1).to_f32() * f.line_height
-    w.height = if line.kind == .Rule { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 }) }
+    w.height = if line.kind == .Rule { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X10 } else if line.marker > 0 { ftll.design.SPACE_X1 } else { 0.0 }) }
     w.inset = (w.height - content) / 2.0
     w.paragraph_gap = gap
     w.inset += gap
@@ -141,7 +144,8 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
         let f = font(theme, t.messages[i].blocks[k])
         let prose = construct && t.messages[i].blocks[k].kind == .Body
         if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
-        let gap = if prose && k > 0 && t.messages[i].blocks[k - 1].kind == .Body { ftll.design.SPACE_X3 } else { 0.0 }
+        let author = !construct && k == 0 && turn_author(t, i)
+        let gap = if author { ftll.design.SIZE_THREAD_LOCATION } else if prose && k > 0 && t.messages[i].blocks[k - 1].kind == .Body { ftll.design.SPACE_X3 } else { 0.0 }
         if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap) {
             changed = true
             let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
@@ -187,8 +191,12 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         app.transcript.host = host
         return area_prepare(mut app, r.area, host, width - sidebar - panel, height) || changed
     }
-    let margins = if app.demo { ftll.design.SPACE_X8 } else { ftll.design.SPACE_X12 * 2.0 }
+    let margins = if app.demo { ftll.design.SPACE_X8 } else { thread_margin(width - sidebar - panel) * 2.0 }
     let decision = if app.demo { 0 } else { ui.engine.units(files_inline_height(app)) }
+    let working = !app.demo && app.run.is_some() && decision == 0
+    app.transcript.working = working
+    app.transcript.writing = !app.open_items.is_empty()
+    if working { decision = ui.engine.units(ftll.design.SIZE_CONTROL_LG) }
     if app.transcript.decision_height != decision {
         app.transcript.decision_height = decision
         changed = true

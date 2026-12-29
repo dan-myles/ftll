@@ -4,6 +4,9 @@ pub struct App {
     speech: Speech = Speech {}
     window_id: u64 = 1
     open_window: Option<ftll.protocol.ThreadId> = .None
+    started: i64 = 0
+    backend: str = ""
+    zone_seconds: i64 = 0
     now_ms: i64 = 0
     tomorrow_nine_ms: Option<i64> = .None
     wordmark: Option<ftll.design.Art> = .None
@@ -182,6 +185,8 @@ pub fn reset_thread(mut app: App) {
     app.open_items.clear()
     app.status = "New thread"
     app.run = .None
+    app.started = 0
+    app.backend = ""
     app.draft = ""
     app.attachments.clear()
 }

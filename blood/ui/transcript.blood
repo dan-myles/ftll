@@ -4,13 +4,14 @@ namespace ftll.ui
 pub struct Point { row: u64 = 0, block: u64 = 0, byte: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum Kind { Body, Footer, Delivery, Files, User, Thought, Command, Heading, Writing, Raw, Disclosure, CodeHeader, Code, Rule, Quote, Image, Table }
+pub enum Kind { Body, Footer, Delivery, Files, User, Thought, Command, Heading, Raw, Disclosure, CodeHeader, Code, Rule, Quote, Image, Table }
 
 @derive(Eq)
 pub struct Link { start: u64, end: u64, url: str }
 
 pub struct Line {
     text: str
+    marker: u64 = 0
     delivery: Option<ftll.protocol.Undelivered> = .None
     files: Vec<SentFile> = []
     image: Option<ui.ImageId> = .None
@@ -30,6 +31,8 @@ pub struct Line {
 }
 
 pub struct Message {
+    author: bool = false
+    time: str = ""
     turn: Option<ftll.protocol.RunId> = .None
     reply: Option<ftll.protocol.RunId> = .None
     blocks: Vec<Line> = []
@@ -38,6 +41,8 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    working: bool = false
+    writing: bool = false
     decision_height: i64 = 0
     revision: u64 = 0
     messages: Vec<Message> = []
