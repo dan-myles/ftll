@@ -222,7 +222,7 @@ test "queue recovery claims a completed run's next prompt once and holds on fail
 }
 
 test "Retry preserves the original backend identity across a slot wait and receipt replay" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, ftll.store.Sqlite, WithoutAgent } {
         let db = ftll.store.open(":memory:",[satellite_subject()])?
         defer ftll.store.close(move db)
         db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
@@ -258,5 +258,46 @@ test "Retry preserves the original backend identity across a slot wait and recei
         assert job.prompt.replay && job.message.value == first.message && job.prompt.intent == .Start
         delivery_done(db,job,.Err(.Refused("No provider")),8)?
         assert db.integer("SELECT refused FROM outbox",[])? == 0
+    }
+}
+
+test "clear keeps the old transcript and a queued retry moves to the new session only once" {
+    provide { std.sys.Host, ftll.store.Sqlite, WithoutAgent } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let first = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "a" },first,.Queue,2,.None)?
+        let _ = append_event(db,.DeliveryFailed { thread: thread.clone(), item: first.item.clone(), error: "Disconnected", refused: false },3)?
+        finish_run(db,thread,first.run.id,.Failed { message: "Disconnected" },3)?
+        let .Retry(plan) = retry_plan(db,thread,first.item,.None)? else { fail ftll.store.Error.Invalid }
+        let retry = prepare_retry(plan,.None,4)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "retry" },retry,.Steer,4,.Some(0))?
+        let .Edit(clear) = conversation(db,thread,.None)? else { fail ftll.store.Error.Invalid }
+        let fresh = Edited.Cleared(ftll.backend.SessionId { value: "s2" },ftll.protocol.TurnItemId { value: "notice" })
+        let request = ftll.protocol.RequestId { value: "clear" }
+        let receipt = commit_edit(db,request,clear,fresh,5)?
+        assert receipt.starts_with("{\"Ok\":") && receipt == commit_edit(db,request,clear,fresh,6)?
+        assert db.integer("SELECT count(*) FROM items",[])? == 2
+        assert db.integer("SELECT count(*) FROM message_refs",[])? == 0
+        let old: Option<Edit> = try rewind_point(db,thread,first.item)
+        assert old.is_none()
+        let entry = read_queue(db,thread,retry.queued)?
+        let .Retry(again) = retry_plan(db,thread,first.item,.Some(entry.clone()))? else { fail ftll.store.Error.Invalid }
+        let ready = prepare_retry(again,.None,7)?
+        assert ready.session == "s2" && ready.item != first.item && ready.retry.is_none()
+        ready.message = "msg2"
+        assert take_due(db,ready,entry.id,.Some(1),7)?
+        assert !take_due(db,ready,entry.id,.Some(1),8)?
+        assert db.integer("SELECT count(*) FROM items",[])? == 3
+        assert db.integer("SELECT discarded FROM outbox WHERE message='msg1'",[])? == 1
+        finish_run(db,thread,ready.run.id,.Completed,9)?
+        let .Edit(rewind) = conversation(db,thread,.Some(ready.item.clone()))? else { fail ftll.store.Error.Invalid }
+        let .Rewind(ordinal,reference) = rewind.edit else { fail ftll.store.Error.Invalid }
+        assert reference.value == "msg2"
+        let _ = commit_edit(db,ftll.protocol.RequestId { value: "rewind" },rewind,.Rewound(ordinal),10)?
+        assert db.item(ready.item.value)?.is_none() && db.item(first.item.value)?.is_some()
     }
 }

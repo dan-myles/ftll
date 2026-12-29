@@ -1,0 +1,106 @@
+namespace ftll.satellite
+
+pub enum Edit {
+    Clear
+    Rewind(u64,ftll.backend.MessageRef)
+}
+
+pub struct Conversation {
+    thread: ftll.protocol.Thread
+    project: ftll.protocol.Project
+    root: FileRoot
+    session: ftll.backend.SessionId
+    edit: Edit
+}
+
+pub enum Edited {
+    Cleared(ftll.backend.SessionId,ftll.protocol.TurnItemId)
+    Rewound(u64)
+}
+
+priv fn rewind_point(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftll.protocol.TurnItemId) -> Edit
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let missing = ftll.protocol.RpcError { code: .NotFound, message: "No such message in this thread" }
+    let .Some(raw) = db.item(id.value)? else { fail missing }
+    let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    if item.thread != thread { fail missing }
+    let .UserMessage { .. } = item.body else { fail ftll.protocol.RpcError.bad_request("Only your own messages can be edited") }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM session_starts WHERE thread=?1 AND ordinal>?2)",[.Text(thread.value.clone()),.Integer(item.ordinal.to_i64())])? != 0 {
+        fail unsupported_feature("This message is from before the last /clear")
+    }
+    let .Some(reference) = db.optional("SELECT backend FROM message_refs WHERE item=?1",[.Text(id.value.clone())])? else {
+        fail unsupported_feature("The agent's ID for this message wasn't recorded")
+    }
+    .Rewind(item.ordinal,ftll.backend.MessageRef { value: move reference })
+}
+
+priv fn conversation(db: ftll.store.Db, id: ftll.protocol.ThreadId, item: Option<ftll.protocol.TurnItemId>) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = changing(db,id)?
+    if thread.status.is_running() { fail move_conflict("Stop the agent or wait for it to finish") }
+    let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
+        fail move_conflict("This thread has no session")
+    }
+    let edit: Edit = if item is .Some(target) { rewind_point(db,id,target)? } else {
+        if thread.login is .Some(login) && (login.revision > 0 || login.pin.is_some()) {
+            fail unsupported_feature("Starting a fresh session requires login verification")
+        }
+        .Clear
+    }
+    let project = project_record(db,thread.project)?
+    .Edit(Conversation { thread: move thread, project: move project, root: file_root(db,.Thread(id.clone()))?,
+        session: ftll.backend.SessionId { value: move session }, edit: move edit })
+}
+
+priv fn edit_conversation(job: Conversation, limit: Option<ftll.protocol.RuntimeMode>) -> Prepared
+    needs { ftll.backend.Backend, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let thread = job.thread
+    if thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
+    let directory = job.root.canonical()?
+    check_prompt(job.project,thread,limit) catch {
+        ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+        _ => fail ftll.protocol.RpcError.internal("Could not check project trust")
+    }
+    let result: Edited = match job.edit {
+        .Clear => {
+            let notice = new_item_id() catch { _ => fail ftll.protocol.RpcError.internal("Cannot allocate a notice") }
+            let session = ftll.backend.Backend.start_session(ftll.backend.StartSession {
+                directory: move directory, project_config: thread.project_config,
+                config: ftll.backend.SessionConfig { model: thread.model.clone(), variant: thread.variant.clone() }
+            }) catch { e => fail backend_error(e) }
+            .Cleared(move session,move notice)
+        }
+        .Rewind(ordinal,reference) => {
+            if !ftll.backend.Backend.capabilities().rewind { fail unsupported_feature("This backend cannot rewind a conversation") }
+            ftll.backend.Backend.rewind(job.session,reference) catch { e => fail backend_error(e) }
+            .Rewound(ordinal)
+        }
+    }
+    .Edited(job.clone(),move result)
+}
+
+priv fn commit_edit(db: ftll.store.Db, request: ftll.protocol.RequestId, job: Conversation, edit: Edited, now: i64) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let id = job.thread.id
+        let current = db.optional("SELECT session FROM sessions WHERE thread=?1 AND NOT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running') AND NOT EXISTS(SELECT 1 FROM transfer_out WHERE thread=?1)",[.Text(id.value.clone())]) catch { e => return .Err(.Store(e)) }
+        if current != .Some(job.session.value.clone()) { return .Err(conflict("The session changed while editing the conversation")) }
+        match edit {
+            .Rewound(ordinal) => {
+                let _ = append_event(db,.ItemsRemoved { thread: id.clone(), ordinal },now) catch { e => return .Err(.Store(e)) }
+            }
+            .Cleared(session,notice) => {
+                let next = db.next_ordinal(id.value) catch { e => return .Err(.Store(e)) }
+                let ordinal = next.to_u64()
+                let item = ftll.protocol.TurnItem { id: notice.clone(), thread: id.clone(), run: .None, ordinal,
+                    body: .SystemNotice { message: "Started a fresh session. The agent no longer sees the messages above." },
+                    status: .Completed, started_at: .Some(now), ended_at: .Some(now) }
+                let _ = append_event(db,.ItemUpserted(move item),now) catch { e => return .Err(.Store(e)) }
+                let _ = append_event(db,.ThreadSessionStarted { thread: id.clone(), ordinal },now) catch { e => return .Err(.Store(e)) }
+                let _ = append_event(db,.ThreadUsage { thread: id.clone(), usage: ftll.protocol.Usage { context_tokens: 0 } },now) catch { e => return .Err(.Store(e)) }
+                let _ = append_event(db,.ThreadSessionBound { thread: id.clone(), backend: job.thread.backend.clone(), session: session.value.clone(), fresh: true },now) catch { e => return .Err(.Store(e)) }
+            }
+        }
+        .Ok(.Core(.Accepted))
+    })?
+}

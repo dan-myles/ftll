@@ -228,6 +228,13 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                     if prepared is .Created(created) && receipt.starts_with("{\"Err\":") {
                         if queue.try_send(.Cleanup(created.session.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
                     }
+                    if prepared is .Edited(job,.Cleared(fresh,_)) {
+                        if receipt.starts_with("{\"Ok\":") {
+                            let _ = queue.try_send(.Forget(job.session.clone()))
+                        } else {
+                            let _ = queue.try_send(.Cleanup(fresh.clone()))
+                        }
+                    }
                     if previous is .Some(session) && receipt.starts_with("{\"Ok\":") {
                         let _ = queue.try_send(.Cleanup(ftll.backend.SessionId { value: session.clone() }))
                     }

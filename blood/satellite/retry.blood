@@ -10,6 +10,7 @@ pub struct Retry {
     prompt: str
     files: Vec<ftll.protocol.Attachment>
     source: Option<ftll.protocol.QueuedMessage>
+    moved: bool
 }
 
 priv fn retry_plan(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll.protocol.TurnItemId, source: Option<ftll.protocol.QueuedMessage>)
@@ -17,7 +18,7 @@ priv fn retry_plan(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll
     let owner = thread_record(db,thread)?
     let project = project_record(db,owner.project)?
     let queued: ftll.store.Value = if source is .Some(entry) { .Text(entry.id.value.clone()) } else { .Null }
-    let rows = db.query("SELECT o.session,o.message,o.json,o.refused,o.login FROM outbox o JOIN items i ON i.id=o.item AND i.thread=o.thread JOIN sessions s ON s.thread=o.thread AND s.session=o.session WHERE o.thread=?1 AND o.item=?2 AND o.discarded=0 AND o.queued IS ?3 AND (?3 IS NOT NULL OR o.failed IS NOT NULL)",
+    let rows = db.query("SELECT o.session,o.message,o.json,o.refused,o.login,s.session FROM outbox o JOIN items i ON i.id=o.item AND i.thread=o.thread JOIN sessions s ON s.thread=o.thread WHERE (s.session=o.session OR ?3 IS NOT NULL) AND o.thread=?1 AND o.item=?2 AND o.discarded=0 AND o.queued IS ?3 AND (?3 IS NOT NULL OR o.failed IS NOT NULL)",
         [.Text(thread.value.clone()),.Text(item.value.clone()),move queued])?
     if rows.is_empty() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such undelivered message" } }
     let row = rows[0]
@@ -26,12 +27,12 @@ priv fn retry_plan(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll
     if source is .Some(entry) && entry.login.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
     let replay = if source is .Some(entry) { entry.maybe_received == .Some(true) } else { row[3].integer()? == 0 }
     let files = load_blobs(db,"item:${item.value}",prompt.attachments)?
-    .Retry(Retry { thread: move owner, project: move project, item: item.clone(), session: row[0].text()?, message: row[1].text()?,
+    .Retry(Retry { thread: move owner, project: move project, item: item.clone(), session: row[5].text()?, moved: row[5].text()? != row[0].text()?, message: row[1].text()?,
         replay, prompt: move prompt.text, files: move files, source: source.clone() })
 }
 
 priv fn prepare_retry(job: Retry, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> PreparedMessage
-    needs { std.sys.Fs, std.sys.Random } fails { ftll.protocol.RpcError } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
     check_prompt(job.project,job.thread,limit) catch {
         ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
         _ => fail ftll.protocol.RpcError.internal("Could not check the project configuration")
@@ -43,6 +44,19 @@ priv fn prepare_retry(job: Retry, limit: Option<ftll.protocol.RuntimeMode>, now:
     let run = new_run(job.thread.id,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a run") }
     let queued = new_queue_id() catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a queue entry") }
     let text = if job.source is .Some(entry) { entry.text.clone() } else { job.prompt.clone() }
+    if job.moved && job.source is .Some(entry) {
+        let resolved = ftll.files.Resolved { files: job.files.clone() }
+        for meta in entry.attachments {
+            if meta.kind != .Path { continue }
+            let end = meta.name.len()
+            while end > 0 && meta.name.byte(end-1) == 47 { end -= 1 }
+            resolved.folders.push(meta.name[0..end].clone())
+        }
+        let item = new_item_id() catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a message") }
+        return PreparedMessage { project: job.project.clone(), thread: job.thread.clone(), item: move item, session: job.session.clone(),
+            message: ftll.backend.Backend.new_message_ref().value, resolved: move resolved, raw: [], queued: move queued,
+            source: job.source.clone(), text: move text, run: move run, steer: ftll.backend.Backend.capabilities().steer }
+    }
     PreparedMessage { project: job.project.clone(), thread: job.thread.clone(), item: job.item.clone(), session: job.session.clone(),
         message: job.message.clone(), resolved: ftll.files.Resolved { files: job.files.clone() }, raw: [], queued: move queued,
         source: job.source.clone(), text: move text, run: move run, steer: false, retry: .Some(job.replay), stored_text: job.prompt.clone() }

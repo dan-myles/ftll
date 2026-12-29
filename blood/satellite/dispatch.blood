@@ -3,6 +3,7 @@ namespace ftll.satellite
 // The state owner takes a short snapshot, hands it to a blocking worker
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
+    Edit(Conversation)
     Configure(ModelChange)
     Retry(Retry)
     Interrupt(ftll.backend.SessionId,ftll.protocol.RunId)
@@ -25,6 +26,7 @@ pub enum Preparation {
 }
 
 pub enum Prepared {
+    Edited(Conversation,Edited)
     Configured(ModelChange)
     Interrupted
     Deleted
@@ -64,6 +66,8 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
+        .Core(.ThreadClear { thread }) => conversation(db,thread,.None)?
+        .Core(.ThreadRewind { thread, item }) => conversation(db,thread,.Some(item.clone()))?
         .Core(.ThreadConfigure { thread, model, variant }) => model_change(db,thread,model,variant)?
         .Core(.ModelList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Models)
         .Core(.SlashCommandList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Commands)
@@ -243,6 +247,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             prepared.members = plan.projects.clone()
             .Created(move prepared)
         }
+        .Edit(job) => edit_conversation(job,limit)?
         .Configure(change) => configure_model(change)?
         .Retry(job) => {
             if job.thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
@@ -279,6 +284,7 @@ priv fn refusal(db: ftll.store.Db, call: MachineCall, error: ftll.protocol.RpcEr
 pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now: i64, limit: Option<u64>)
     -> str needs { ftll.store.Sqlite, MachineServices } fails { ftll.store.Error, ftll.protocol.RpcError } {
     match prepared {
+        .Edited(job,result) => commit_edit(db,call.request,job,result,now)?
         .Configured(change) => commit_model(db,call.request,change,now)?
         .Deleted => commit_management(db,call,.None,now)?
         .Interrupted => transact(db,call.request,{ => .Ok(.Core(.Accepted)) })?

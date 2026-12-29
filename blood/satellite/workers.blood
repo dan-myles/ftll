@@ -24,6 +24,7 @@ priv enum Work {
     Deliver(DeliveryJob)
     Automatic(AutomaticReply)
     Withdraw(Withdrawal)
+    Forget(ftll.backend.SessionId)
     Cleanup(ftll.backend.SessionId)
 }
 
@@ -73,6 +74,10 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
                 ftll.backend.BackendError.Unsupported { .. } => return .None
                 e => return .Some(.WorkerError(backend_error(e)))
             }
+            .None
+        }
+        .Forget(session) => {
+            ftll.backend.Backend.forget_session(session)
             .None
         }
         .Cleanup(session) => {

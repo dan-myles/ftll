@@ -72,6 +72,17 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
             }
             return .Core(.MessageQueued { id: current.id.clone() })
         }
+        if current.item is .Some(old) {
+            if db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND thread=?2 AND queued=?3 AND session!=?4 AND discarded=0",
+                [.Text(old.value.clone()),.Text(id.value.clone()),.Text(current.id.value.clone()),.Text(prepared.session.clone())])? != 1 {
+                fail move_conflict("The queued delivery changed before it could be sent")
+            }
+            if current.maybe_received == .Some(true) {
+                let _ = append_event(db,.DeliveryDiscarded { thread: id.clone(), item: old.clone() },now)?
+            } else {
+                let _ = append_event(db,.ItemWithdrawn { thread: id.clone(), item: old.clone() },now)?
+            }
+        }
         drop_entry(db,id,current,now,false)?
     } else if blocked || waits { return enqueue(db,prepared,blocked,now)? }
     let run = if active is .Some(running) {
