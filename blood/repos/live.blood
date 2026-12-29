@@ -189,6 +189,18 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
             defer release(move user)
             provide { Http(state,dir,user),CachedGitHub } {
                 if cmd is .Publish { .. } | .RepoCreate { .. } { return write_uplink(state,host,generation,cmd)? }
+                if cmd is .RepoPullRead { project,selector: .Number(number),fresh: false } && !user.token.is_empty() {
+                    let key = github_origin(checkout_origin(host,project)?)?
+                    let numbers: Vec<u64> = []
+                    for thread in snapshot(db,dir)?.threads {
+                        if thread.project != project { continue }
+                        if thread.pr is .Some(pr) && pr.watch && pr.number > 0 && pr.number <= 2147483647 && !numbers.contains(pr.number) {
+                            numbers.push(pr.number)
+                            if numbers.len() == 32 { break }
+                        }
+                    }
+                    if numbers.contains(number) { return std.json.encode(watched(key,numbers,number,now_ms())?) }
+                }
                 return read_uplink(host,cmd,!user.token.is_empty())?
             }
         }

@@ -45,6 +45,23 @@ pub fn PullFeed.due(feed: PullFeed, number: u64, now: i64) -> bool {
 // name nor user input is interpolated into the GraphQL document.
 pub fn PullFeed.refresh(mut feed: PullFeed, numbers: Vec<u64>, now: i64) -> Vec<(u64,ftll.protocol.PullRead)>
     needs { GitHub, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    poll(mut feed,numbers,now,true)?
+}
+
+// Repeated satellite reads of the same watched set share a cache entry.
+// Fresh inspections and mutations bypass it. A stable ordering lets a
+// different member of the set ask first on the next poll.
+priv fn watched(key: ftll.protocol.RepoKey, numbers: Vec<u64>, number: u64, now: i64)
+    -> ftll.protocol.PullRead needs { GitHub,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let feed = PullFeed.new(key)
+    let result = try poll(mut feed,numbers,now,false)
+    if result is .Err(reason) && reason.code == "limited" { return .Limited }
+    for (n,read) in result? { if n == number { return read.clone() } }
+    fail incomplete()
+}
+
+priv fn poll(mut feed: PullFeed, numbers: Vec<u64>, now: i64, fresh: bool) -> Vec<(u64,ftll.protocol.PullRead)>
+    needs { GitHub,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
     let repo = feed.repo.parts()
     if repo[0] != "github.com" || numbers.len() > 32 { fail reject("Invalid GitHub watch batch.") }
     let due: Vec<u64> = []
@@ -60,7 +77,7 @@ pub fn PullFeed.refresh(mut feed: PullFeed, numbers: Vec<u64>, now: i64) -> Vec<
     let fragments = THREAD.split("fragment ThreadFields")
     let query = r#"query Watch($owner:String!,$repo:String!){viewer{login} repository(owner:$owner,name:$repo){"#
     query.push("$selection }} fragment ThreadFields${fragments[1]}")
-    let data = graph(query,object([("owner",string(repo[1])),("repo",string(repo[2]))]))?
+    let data = graph_read(query,object([("owner",string(repo[1])),("repo",string(repo[2]))]),fresh)?
     let login = field(data,"viewer.login").as_str()
     let root = field(data,"repository")
     let changes: Vec<(u64,ftll.protocol.PullRead)> = []

@@ -27,6 +27,7 @@ test "offline reads preserve a pull without substituting it for another pull or 
         let feed = PullFeed.new(key)
         provide { ReadFixture(db.clone(),1000,200),CachedGitHub } {
             assert thread_pull(key,.Number(2),false)? is .Found { .. }
+            assert watched(key,[2,5],2,1000)? is .Found { .. }
             assert feed.refresh([5,2,5],1000)?.len() == 2
             assert feed.refresh([2,5],2000)?.is_empty()
             feed.observe(r#"[{"issue":{"number":2},"created_at":"1970-01-01T00:00:03Z"}]"#,false,4000)?
@@ -35,6 +36,7 @@ test "offline reads preserve a pull without substituting it for another pull or 
         }
         provide { ReadFixture(db.clone(),30000,503),CachedGitHub } {
             assert thread_pull(key,.Number(2),false)? is .Found { .. }
+            assert watched(key,[5,2],5,30000)? is .Missing
             assert (try thread_pull(key,.Number(5),false)).is_err()
             assert (try thread_pull(key,.Number(2),true)).is_err()
         }

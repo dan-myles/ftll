@@ -2,14 +2,14 @@
 
 Register `subject()`, `github_publications_subject()` and `forge_edits_subject()`
 in the commander database. Register `github_subject()` separately in
-`github.sqlite`. Use FFI permission for SQLite, OpenSSL and worktree. Keep
-Rust until the host supplies the authenticated routing and transport below.
+`github.sqlite`. Use FFI permission for SQLite, OpenSSL and worktree. The CLI supplies
+authenticated routing and transport.
 
 | Rust under ftll-commander/src/repos | Blood | Coverage |
 | --- | --- | --- |
 | mod.rs, carry.rs | carry.blood, refresh.blood, fetch.blood, upstream.blood | Placement, queued clone and cancellation checks, existing checkouts, exact branch and PR tips, candidate refs and blob handoff. |
 | mirror.rs | mirror.blood | Bare mirrors, refresh timestamps and backoff, checked effective URLs, atomic fetch, branch and tag bundles, batch exclusions and selected extra refs. |
-| publish.rs | actions.blood, publish.blood, upstream.blood, review.blood | Forward scope, link generation, pinned source and target, single-use filesystem claim, ancestry and lease, PR lookup and creation. |
+| publish.rs | forward.blood, actions.blood, publish.blood, upstream.blood, review.blood | Forward scope, link generation, pinned source and target, single-use filesystem claim, ancestry and lease, PR lookup and creation. |
 | create.rs | github.blood, upstream.blood | Account selection, project and visibility checks, creation receipt, first push and identity recheck. |
 | github.rs, github/cache.rs | github.blood, cache.blood | Account-scoped HTTP interface, conditional REST reads, revision-guarded cache, expiry and storage limits. |
 | issues.rs, pulls.rs | graph.blood, pulls.blood, queries.blood | Issue search, pages and thread references, thread PR selector and checks. |
@@ -40,9 +40,13 @@ issuing a new request. Claims currently remain on disk.
 Tests exercise a local Git round trip with ftll.worktree, URL rewriting,
 changed approvals, duplicate use, concurrent upstream moves, changed PR heads,
 repository replacement, visibility, cache invalidation and offline receipt
-replay. GitHub responses were fixtures. Live GitHub verification, satellite
-clone cancellation, stale mirror fallback, Autopilot callbacks, and
-the full construct forwarding path still need work.
+replay. GitHub responses were fixtures. The assembled CLI and satellite pushed a reviewed commit through the
+Construct. A local Git wrapper permitted only file transport, mapped a
+GitHub-shaped URL to a disposable bare repository and refused pushes outside
+the Construct. The tip matched the preview and exactly one claim remained.
+The satellite owner repeated the same check with a direct file origin.
+Live GitHub verification, end-to-end satellite clone cancellation, stale
+mirror fallback and Autopilot callbacks still need work.
 
 
 Call open_github(dir) at startup. Keep session() for the listener lifetime and
@@ -54,10 +58,12 @@ the hostname and prompt settings. Background Watch and Autopilot reads use
 the watch quota floor. CachedGitHub scopes REST and
 GraphQL reads to one credential. Read-only pages can reuse an hour-old
 entry on transport failure or rate limits. Fresh checks, mutations, diffs,
-permission errors and invalid replies do not use this fallback. The host
-keeps a PullFeed per account and repository, passes notification and issue
-event pages to observe, then publishes changes returned from refresh. Feed
-polling and app delivery still need a host. Autopilot uses fresh reads.
+permission errors and invalid replies do not use this fallback. On a numbered satellite read of a watched pull,
+the Construct batches up to 32 watched numbers from the same project.
+The shared cache keys the sorted query by account and repository. Fresh
+inspections skip the batch. Notification and issue-event hints are tested
+with fixtures. Automatic feed polling and app delivery still need a host.
+Autopilot uses fresh reads.
 
 The repos subject handles authenticated fetch, forge, review, issue and pull
 uplinks. Each requires a current link generation. Project reads also check
