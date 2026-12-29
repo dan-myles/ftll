@@ -9,6 +9,8 @@ priv struct BoardOutcome {
 }
 
 priv struct BoardChange {
+    actor: ftll.protocol.hub.board.Actor = .User
+    creator: str = "You"
     project: ftll.protocol.ProjectId
     request: str
     now: i64

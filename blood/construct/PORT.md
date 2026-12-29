@@ -29,7 +29,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `hub/board/queue.rs` | [board_queue.blood](board_queue.blood), [board_write.blood](board_write.blood) | Review grants and post decisions, atomic queue answers, receipt recovery, inbox and pending notices. Notice delivery uses the hub driver and the outbox. |
 | `hub/board/tool.rs` | [board.blood](../tools/board.blood) | Agent commands in ftll.tools. |
 | `hub/board/view.rs` | [board_view.blood](board_view.blood), [subscriptions.blood](subscriptions.blood) | Task and post subscriptions, counts, label facets, paging, detail and dependencies. Query optimization remains. |
-| `hub/bootstrap.rs` |  | Missing |
+| `hub/bootstrap.rs` | `bootstrap.blood` | Transactional project setup, seed receipts, cross-project admission and replay. Tool dispatch belongs to tools. |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
 | `hub/context.rs` | [hub_context.blood](hub_context.blood) | Authenticated project context, role, fleet hints, board, memory, artifacts and worker summaries. Captain merge requires host integration. |
 | `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | History, coverage, [claims](dream_claim.blood), [local and UTC scheduling](dream_schedule.blood), [driver](dream_driver.blood), [commands and guarded reverts](dream_commands.blood). Named time zones and Chief need host layers. Live worker lifecycle needs integration verification. |

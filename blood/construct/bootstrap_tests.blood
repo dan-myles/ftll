@@ -1,0 +1,29 @@
+namespace ftll.construct
+
+test "bootstrap is scoped to the caller and retries do not replace project instructions" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, ArtifactHtml.Unavailable } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(mirror_path(dir, "log_a")?, "log_a", true)?
+        defer ftll.store.close(move mirror)
+        db.batch("INSERT INTO mirrors(log,machine) VALUES('log_a','home')")?
+        mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{"id":"p","name":"P","path":"/work","created_at":0}'),('q','/other','{"id":"q","name":"Q","path":"/other","created_at":0}')"#)?
+        let t = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, machine: .Some(ftll.protocol.MachineId { value: "home" }), project: ftll.protocol.ProjectId { value: "p" }, title: "agent", backend: "", status: .Idle, created_at: 0, updated_at: 0 }
+        let input = ftll.protocol.ToolCall { caller: t.id.clone(), request: ftll.protocol.RequestId { value: "one" }, tool: "project_hub", arguments: r#"{"action":"bootstrap_project","goal":"check","project":"q"}"# }
+        let denied = try { let _ = bootstrap_project(db, dir, t, input, 1)?; false } catch { Rejected { code: "forbidden", .. } => true, _ => ? }
+        assert denied
+        input.arguments = r#"{"action":"bootstrap_project","goal":"check","dedupe":"first","instructions":"keep","memory":"notes","artifacts":[{"slug":"plan","content":"work"}],"tasks":[{"title":"check"}]}"#
+        let first = bootstrap_project(db, dir, t, input, 2)?
+        input.request.value = "two"
+        assert bootstrap_project(db, dir, t, input, 3)?.text == first.text
+        assert db.integer("SELECT count(*) FROM board_tasks WHERE creator='agent'", [])? == 1
+        assert db.integer("SELECT count(*) FROM artifacts WHERE pinned=1", [])? == 1
+        assert db.integer("SELECT count(*) FROM hub_inbox WHERE kind='project_message'", [])? == 1
+        assert db.integer("SELECT count(*) FROM memory_revisions", [])? == 2
+        assert std.sys.Fs.read_text("$dir/projects/p/memory/INSTRUCTIONS.md")? == "keep"
+    }
+}

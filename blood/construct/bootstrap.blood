@@ -1,0 +1,164 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct SeedArtifact { slug: str, title: Option<str> = .None, content: str }
+
+@derive(std.Json)
+priv struct SeedTask { title: str, body: str = "", priority: Option<u8> = .None, labels: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct Bootstrap {
+    project: Option<ftll.protocol.ProjectId> = .None
+    goal: str
+    instructions: Option<str> = .None
+    memory: Option<str> = .None
+    artifacts: Vec<SeedArtifact> = []
+    tasks: Vec<SeedTask> = []
+    model: Option<str> = .None
+    implementation_model: Option<str> = .None
+    review_model: Option<str> = .None
+    accept_messages: Option<bool> = .None
+    dedupe: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct SetupResult {
+    project: ftll.protocol.ProjectId
+    bootstrapped: bool = true
+    memory: Vec<MemoryOutcome> = []
+    artifacts: Vec<str> = []
+    tasks: Vec<u64> = []
+}
+
+priv fn Bootstrap.validate(boot: Bootstrap) -> ftll.protocol.hub.project.Settings fails { Rejected } {
+    if boot.goal.trim().is_empty() || boot.artifacts.len() > 20 || boot.tasks.len() > 100 { fail bad_request() }
+    if boot.dedupe is .Some(key) && (key.trim().is_empty() || key.len() > 200) { fail bad_request() }
+    let slugs: Set<str> = Set.new()
+    for seed in boot.artifacts {
+        ftll.protocol.hub.artifact.check_slug(seed.slug) catch { _ => fail bad_request() }
+        if !slugs.insert(seed.slug.clone()) || seed.content.trim().is_empty() || seed.content.len() > 262144 { fail bad_request() }
+    }
+    for task in boot.tasks {
+        if task.title.trim().is_empty() || (task.priority ?? 2) > 3 { fail bad_request() }
+        check_board_body(task.body)?
+        let _ = board_names(task.labels, true)?
+    }
+    let settings = ftll.protocol.hub.project.Settings { goal: .Some(boot.goal.trim()), model: boot.model.clone(), accept_messages: boot.accept_messages }
+    if boot.implementation_model.is_some() || boot.review_model.is_some() {
+        settings.worker_preferences = .Some(ftll.protocol.hub.project.WorkerPreferences { implementation: boot.implementation_model.clone(), review: boot.review_model.clone() })
+    }
+    settings.check() catch { e => fail board_invalid(e.message) }
+    settings
+}
+
+priv fn seed_memory(db: ftll.store.Db, change: BoardChange, path: str, body: str, mut files: Vec<MemoryFile>) -> MemoryOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let key = "${change.request}:$path"
+    if db.optional("SELECT outcome FROM memory_receipts WHERE request=?1", [.Text(key.clone())])? is .Some(raw) {
+        return std.json.decode<MemoryOutcome>(raw) catch { _ => fail .Invalid }
+    }
+    let .Agent { thread, .. } = change.actor else { fail bad_request() }
+    let (revision, previous) = read_memory(db, change.project.value, path, .None)?
+    let text = body.clone()
+    if path == ftll.protocol.hub.memory.RULES {
+        if revision != 0 { fail board_conflict("Project instructions have already been written.") }
+    } else {
+        text = previous.clone()
+        if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+        text.push(body)
+        if !text.ends_with("\n") { text.push("\n") }
+    }
+    let file = MemoryFile { thread: .Text(thread.value.clone()), path: path.clone(), actor: "system", text, previous, revision, note: if path == ftll.protocol.hub.memory.RULES { "write" } else { "append" } }
+    save_memory(db, change.project.value, file, change.now)?
+    files.push(move file)
+    let result = MemoryOutcome.Written { path: path.clone(), revision: revision + 1 }
+    let _ = db.execute("INSERT INTO memory_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text(key), .Text(std.json.encode(result)), .Integer(change.now)])?
+    bump_memory(db, change.project.value)?
+    result
+}
+
+priv fn seed_artifact(db: ftll.store.Db, dir: str, change: BoardChange, seed: SeedArtifact) needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ArtifactHtml } fails { ftll.store.Error, Rejected } {
+    let .Agent { thread, machine } = change.actor else { fail bad_request() }
+    let prefix = "${change.request}:artifact:${seed.slug}"
+    let edit = ArtifactChange { project: change.project.value.clone(), slug: seed.slug.clone(), actor: "system", thread: .Text(thread.value.clone()), machine: .Text(machine.value.clone()), request: "$prefix:publish", now: change.now }
+    if artifact_receipt(db, edit.request)?.is_none() {
+        let bytes = std.bytes.of_str(seed.content)
+        let mime = artifact_mime(.Markdown, bytes)?
+        let blob = blobs(dir).store(bytes) catch { _ => fail Rejected { code: "internal", message: "Could not store the artifact body." } }
+        let body = ArtifactBody { kind: .Markdown, blob, size: bytes.len(), mime }
+        let args = Publish { title: .Some(seed.title.clone() ?? seed.slug.clone()), note: .Some("bootstrap") }
+        let outcome = publish_version(db, edit, args, body)?
+        save_artifact(db, edit, outcome)?
+    }
+    edit.request = "$prefix:pin"
+    if artifact_receipt(db, edit.request)?.is_none() {
+        let _ = change_artifact(db, dir, edit, .Pin { project: change.project.clone(), slug: seed.slug.clone(), pinned: true })?
+    }
+}
+
+pub fn bootstrap_project(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ArtifactHtml, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
+    if input.caller != t.id { fail Rejected { code: "forbidden", message: "The calling thread changed." } }
+    let .Some(machine) = t.machine else { fail bad_request() }
+    let boot = std.json.decode<Bootstrap>(input.arguments) catch { _ => fail bad_request() }
+    let settings = boot.validate()?
+    let target = boot.project.clone() ?? t.project.clone()
+    let key = boot.dedupe.clone() ?? "request:${input.request.value}"
+    if !mirror_project_exists(db, dir, target.value)? { fail Rejected { code: "not_found", message: "There is no project ${target.value}." } }
+    let from = project_name(db, dir, t.project.value)?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let cross = target != t.project
+    if cross && db.integer("SELECT count(*) FROM hubs h JOIN hub_sessions s ON h.project=s.project WHERE h.enabled=1 AND h.project=?1 AND s.thread=?2", [.Text(t.project.value.clone()), .Text(t.id.value.clone())])? == 0 {
+        fail Rejected { code: "forbidden", message: "Only an orchestrator can set up another project's swarm." }
+    }
+    let args: Vec<ftll.store.Value> = [.Text(target.value.clone())]
+    for row in db.query("SELECT key,result FROM hub_bootstraps WHERE project=?1", args)? {
+        if row[0].text()? != key { fail board_conflict("Another key already claimed this project's setup.") }
+        if row[1] is .Text(saved) { db.commit()?; return ftll.protocol.ToolResult.ok(saved) }
+    }
+    if db.optional("SELECT settings FROM hubs WHERE project=?1", args)? is .Some(raw) {
+        let old = std.json.decode<ftll.protocol.hub.project.Settings>(raw) catch { _ => fail .Invalid }
+        if cross && !old.accepts_messages() { fail Rejected { code: "forbidden", message: "This project does not accept setup from other projects." } }
+        if old.goal.is_some() && db.integer("SELECT count(*) FROM hub_bootstraps WHERE project=?1", args)? == 0 { fail board_conflict("This swarm already has a goal.") }
+    }
+    let _ = db.execute("INSERT OR IGNORE INTO hub_bootstraps(project,key,caller,at) VALUES(?1,?2,?3,?4)", [.Text(target.value.clone()), .Text(key.clone()), .Text(t.id.value.clone()), .Integer(now)])?
+    let change = BoardChange { project: target.clone(), request: "bootstrap:${target.value}:$key", now, creator: t.title.clone(), actor: .Agent { thread: t.id.clone(), machine: machine.clone() } }
+    write_hub(db, dir, "${change.request}:enable", .Enable { project: target.clone(), goal: settings.goal.clone(), machine: .None }, target, now)?
+    write_hub(db, dir, "${change.request}:configure", .Configure { project: target.clone(), settings }, target, now)?
+    let result = SetupResult { project: target.clone() }
+    let files: Vec<MemoryFile> = []
+    if boot.instructions is .Some(text) && !text.trim().is_empty() { result.memory.push(seed_memory(db, change, ftll.protocol.hub.memory.RULES, text, mut files)?) }
+    if boot.memory is .Some(text) && !text.trim().is_empty() { result.memory.push(seed_memory(db, change, ftll.protocol.hub.memory.NOTES, text, mut files)?) }
+    for seed in boot.artifacts { seed_artifact(db, dir, change, seed)?; result.artifacts.push(seed.slug.clone()) }
+    for i in 0..boot.tasks.len() {
+        let seed = boot.tasks[i]
+        let item = change.clone()
+        item.request = "${change.request}:task:$i"
+        let outcome = if board_receipt(db, item.request)? {
+            let .Some(raw) = db.optional("SELECT json_extract(outcome,'$.Ok') FROM board_receipts WHERE request=?1", [.Text(item.request.clone())])? else { fail .Invalid }
+            std.json.decode<BoardOutcome>(raw) catch { _ => fail .Invalid }
+        } else {
+            let made = create_task(db, item, .TaskCreate { project: target.clone(), title: seed.title.clone(), body: seed.body.clone(), labels: seed.labels.clone(), priority: seed.priority })?
+            save_board(db, item, "{\"Ok\":${std.json.encode(made)}}")?
+            made
+        }
+        if outcome.task is .Some(task) { result.tasks.push(task.seq) }
+    }
+    let summary = if cross { "$from set this swarm up" } else { "This swarm was set up from a thread" }
+    board_inbox(db, change, "project_message", "$summary: ${result.tasks.len()} tasks on its Board", "read your memory, artifacts and Board, then begin: claim or delegate the most urgent ready task", change.request)?
+    let kept = std.json.encode(result)
+    let _ = db.execute("UPDATE hub_bootstraps SET result=?2 WHERE project=?1 AND key=?3", [.Text(target.value.clone()), .Text(kept.clone()), .Text(key)])?
+    let component = memory_component(target.value)?
+    let written: u64 = 0
+    errdefer {
+        for i in 0..written {
+            if files[i].revision == 0 { std.sys.Fs.remove("$dir/projects/$component/memory/${files[i].path}") ?? () }
+            else { write_memory_disk(dir, component, files[i].path, files[i].previous) ?? () }
+        }
+    }
+    for file in files {
+        write_memory_disk(dir, component, file.path, file.text) catch { std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not write project memory." }, _ => ? }
+        written += 1
+    }
+    db.commit()?
+    ftll.protocol.ToolResult.ok(kept)
+}

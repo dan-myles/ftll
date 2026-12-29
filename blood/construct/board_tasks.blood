@@ -41,13 +41,13 @@ priv fn create_task(db: ftll.store.Db, change: BoardChange, command: ftll.protoc
     let next = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?1),1)", [.Text(project.clone())])?
     if next > 100000 { fail board_conflict("this Board holds its most tasks (100000)") }
     let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(next)]
-    let _ = db.execute("INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,cap,created,updated) VALUES(?1,?2,?3,?4,'todo',?5,'You',2,?6,?6)",
-        [.Text(project.clone()), .Integer(next), .Text(name), .Text(body.clone()), .Integer(rank.to_i64()), .Integer(change.now)])?
+    let _ = db.execute("INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,cap,created,updated) VALUES(?1,?2,?3,?4,'todo',?5,?7,2,?6,?6)",
+        [.Text(project.clone()), .Integer(next), .Text(name), .Text(body.clone()), .Integer(rank.to_i64()), .Integer(change.now), .Text(change.creator.clone())])?
     let _ = db.execute("INSERT OR REPLACE INTO board_next(project,seq) VALUES(?1,?2+1)", args)?
     for tag in tags { let _ = db.execute("INSERT INTO board_labels(project,seq,label) VALUES(?1,?2,?3)", [.Text(project.clone()), .Integer(next), .Text(tag.clone())])? }
     for dep in deps { let _ = db.execute("INSERT INTO board_deps(project,seq,on_seq) VALUES(?1,?2,?3)", [.Text(project.clone()), .Integer(next), .Integer(dep.to_i64())])? }
     for slug in slugs { let _ = db.execute("INSERT INTO board_task_artifacts(project,seq,slug) VALUES(?1,?2,?3)", [.Text(project.clone()), .Integer(next), .Text(slug.clone())])? }
-    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskCreated { project: change.project.clone(), seq: next.to_u64(), by: .User }))?
+    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskCreated { project: change.project.clone(), seq: next.to_u64(), by: change.actor.clone() }))?
     BoardOutcome { task: board_task(db, project, next.to_u64())? }
 }
 
