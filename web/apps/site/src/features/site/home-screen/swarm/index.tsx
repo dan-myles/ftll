@@ -1,8 +1,8 @@
 /*
- * The film, behind everything on the page. Its projector is its own chunk, so
+ * The swarm, behind everything on the page. Its renderer is its own chunk, so
  * the words paint first; the canvas fades in from black with its first frame.
  */
-function project(canvas: HTMLCanvasElement) {
+function fly(canvas: HTMLCanvasElement) {
   let stop: (() => void) | null = null
   let stopped = false
   const start = async () => {
@@ -20,6 +20,6 @@ function project(canvas: HTMLCanvasElement) {
   }
 }
 
-export function Film() {
-  return <canvas aria-hidden="true" className="film" ref={project} />
+export function Swarm() {
+  return <canvas aria-hidden="true" className="swarm" ref={fly} />
 }

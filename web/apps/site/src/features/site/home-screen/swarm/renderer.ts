@@ -1,30 +1,31 @@
-import type { Shot } from "./reel.ts"
-
+import { momentAt } from "./clock.ts"
 import { DOWN_FRAGMENT, FINISH_FRAGMENT, PRINT_FRAGMENT } from "./print.ts"
-import { EVERY, SWARM, frameAt } from "./reel.ts"
 import {
-  GRAIN_FRAGMENT,
-  GRAIN_VERTEX,
-  SCENE_FRAGMENT,
+  FADE_FRAGMENT,
+  NIGHT_FRAGMENT,
+  PATH_SIDE,
   SCREEN_VERTEX,
-} from "./scenes.ts"
+  SPECK_FRAGMENT,
+  SPECK_VERTEX,
+} from "./shaders.ts"
 
 /*
- * Projects the film in raw WebGL2. A vision is drawn at one pixel per grain,
- * printed at full size, and given a little glow. It runs only while the page
- * is visible, and holds one still for visitors who ask for reduced motion.
+ * Draws the swarm in raw WebGL2, at one pixel per grain, over what it drew a
+ * moment before so that it leaves trails; then prints it at full size with a
+ * little glow. It runs only while the page is visible, and holds one still
+ * for visitors who ask for reduced motion.
  */
 
-/** A grain's side in CSS pixels, on wide screens and on narrow ones. */
-const GRAIN = 2.5
-const SMALL_GRAIN = 2
+/** A grain's side in CSS pixels. */
+const GRAIN = 2
 const LEVELS = 6
-/** How fast things move inside a vision, against the clock. */
-const PACE = 0.36
-/** Grains of sand on the attractor. */
-const SAND = 120_000
-/** The still that stands in for the film: the first vision, fully up. */
-const STILL = 4
+const SPECKS = 170_000
+/** How quickly trails fade, per second. */
+const FADE = 7
+/** How fast the smoke moves, against the clock. */
+const SMOKE = 0.4
+/** The still that stands in for the flight: landed, with the name up. */
+const STILL = 19
 
 interface Pass {
   at: (name: string) => WebGLUniformLocation | null
@@ -94,11 +95,12 @@ const target = (
   return { buffer, height, texture, width }
 }
 
-/** One long walk along the Lorenz attractor, centred and scaled to about one. */
-const attractor = () => {
-  const points = new Float32Array(SAND * 3)
+/** One long walk along the Lorenz attractor, centred and scaled to about one, as a texture. */
+const attractor = (gl: WebGL2RenderingContext) => {
+  const count = PATH_SIDE * PATH_SIDE
+  const points = new Float32Array(count * 4)
   let [x, y, z] = [0.6, 0.2, 21]
-  for (let i = -500; i < SAND; i += 1) {
+  for (let i = -500; i < count; i += 1) {
     const step = 0.0052
     const dx = 10 * (y - x)
     const dy = x * (28 - z) - y
@@ -107,26 +109,30 @@ const attractor = () => {
     y += dy * step
     z += dz * step
     if (i >= 0) {
-      points.set([x / 25, (z - 25) / 27, y / 27], i * 3)
+      points.set([x / 25, (z - 25) / 27, y / 27, 1], i * 4)
     }
   }
-  return points
-}
-
-const sand = (gl: WebGL2RenderingContext, program: WebGLProgram) => {
-  const vao = gl.createVertexArray()
-  gl.bindVertexArray(vao)
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ARRAY_BUFFER, attractor(), gl.STATIC_DRAW)
-  const at = gl.getAttribLocation(program, "a_at")
-  gl.enableVertexAttribArray(at)
-  gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 0, 0)
-  gl.bindVertexArray(null)
-  return vao
+  const texture = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, texture)
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, PATH_SIDE, PATH_SIDE)
+  gl.texSubImage2D(
+    gl.TEXTURE_2D,
+    0,
+    0,
+    0,
+    PATH_SIDE,
+    PATH_SIDE,
+    gl.RGBA,
+    gl.FLOAT,
+    points,
+  )
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  return texture
 }
 
 type Programs = Record<
-  "down" | "finish" | "grain" | "print" | "scene",
+  "down" | "fade" | "finish" | "night" | "print" | "speck",
   WebGLProgram
 >
 
@@ -136,36 +142,36 @@ const run = (
   programs: Programs,
   onReady: () => void,
 ) => {
-  const scene = pass(gl, programs.scene)
-  const grain = pass(gl, programs.grain)
+  const night = pass(gl, programs.night)
+  const fade = pass(gl, programs.fade)
+  const speck = pass(gl, programs.speck)
   const print = pass(gl, programs.print)
   const down = pass(gl, programs.down)
   const finish = pass(gl, programs.finish)
-  const grains = sand(gl, programs.grain)
+  const path = attractor(gl)
   const empty = gl.createVertexArray()
   const deep = gl.getExtension("EXT_color_buffer_float") !== null
   gl.getExtension("OES_texture_float_linear")
 
   const reduce = matchMedia("(prefers-reduced-motion: reduce)")
-  const look = { tx: 0, ty: 0, x: 0, y: 0 }
-  // `#12` in the address opens the film twelve seconds in.
+  const look = { force: 0, live: 0, tx: 0, ty: 0, x: 0, y: 0 }
+  const gust = { at: -100, x: 0, y: 0 }
+  // `#12` in the address opens the page twelve seconds in.
   let time = Number(location.hash.slice(1)) || 0
+  let step = 1 / 60
   let cell = 1
-  /** The vision that is leaving, and the one that is here. */
+  let sky: Target | null = null
+  /** The swarm as it was, and as it is: they swap each frame. */
   let past: Target | null = null
-  let vision: Target | null = null
+  let swarm: Target | null = null
   let sheet: Target | null = null
   let glow: Target[] = []
-  /** The film's own clock, which a press hurries along. */
-  let film = time
-  let hurry = 1
-  let hurried = 0
   let last = 0
   let frame = 0
   let ready = false
 
   const free = () => {
-    for (const image of [past, vision, sheet, ...glow]) {
+    for (const image of [sky, past, swarm, sheet, ...glow]) {
       if (image) {
         gl.deleteFramebuffer(image.buffer)
         gl.deleteTexture(image.texture)
@@ -177,18 +183,19 @@ const run = (
     const scale = Math.min(devicePixelRatio || 1, 2)
     const width = Math.max(8, Math.round(canvas.clientWidth * scale))
     const height = Math.max(8, Math.round(canvas.clientHeight * scale))
-    if (vision && canvas.width === width && canvas.height === height) {
+    if (swarm && canvas.width === width && canvas.height === height) {
       return
     }
     canvas.width = width
     canvas.height = height
-    const side = canvas.clientWidth < 700 ? SMALL_GRAIN : GRAIN
-    cell = Math.max(2, Math.round(side * scale))
+    cell = Math.max(2, Math.round(GRAIN * scale))
     free()
     const across = Math.ceil(width / cell)
     const up = Math.ceil(height / cell)
-    past = target(gl, across, up, { deep, sharp: false })
-    vision = target(gl, across, up, { deep, sharp: false })
+    const small = { deep, sharp: true }
+    sky = target(gl, across, up, small)
+    past = target(gl, across, up, small)
+    swarm = target(gl, across, up, small)
     sheet = target(gl, width, height, { deep, sharp: false })
     glow = Array.from({ length: LEVELS }, (_, i) =>
       target(
@@ -211,77 +218,79 @@ const run = (
     gl.useProgram(to.program)
   }
 
-  const feed = (to: Pass, name: string, unit: number, from: Target) => {
+  const feed = (to: Pass, name: string, unit: number, from: WebGLTexture) => {
     gl.activeTexture(gl.TEXTURE0 + unit)
-    gl.bindTexture(gl.TEXTURE_2D, from.texture)
+    gl.bindTexture(gl.TEXTURE_2D, from)
     gl.uniform1i(to.at(name), unit)
   }
 
-  const see = (into: Target, shot: Shot) => {
+  const flock = (from: Target, into: Target, name: number) => {
     const aspect = canvas.width / canvas.height
-    aim(into, scene)
-    gl.uniform1f(scene.at("u_time"), time * PACE)
-    gl.uniform1f(scene.at("u_part"), shot.part)
-    gl.uniform1f(scene.at("u_aspect"), aspect)
-    gl.uniform1f(scene.at("u_flip"), shot.flip)
-    gl.uniform2f(scene.at("u_focus"), ...shot.focus)
-    gl.uniform1i(scene.at("u_scene"), shot.scene)
-    gl.uniform2f(scene.at("u_look"), look.x, look.y)
+    const now = momentAt(time)
+    const keep = Math.exp(-FADE * step)
+    aim(into, fade)
+    feed(fade, "u_image", 0, from.texture)
+    gl.uniform1f(fade.at("u_keep"), keep)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    if (shot.scene !== SWARM) {
-      return
-    }
-    // The same sand on a smaller drawing piles up, so each grain weighs less.
-    const across = (into.height * Math.min(1, aspect * 0.86)) / 360
+
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE)
-    gl.useProgram(grain.program)
-    gl.bindVertexArray(grains)
-    gl.uniform1f(grain.at("u_time"), time * PACE)
-    gl.uniform1f(grain.at("u_part"), shot.part)
-    gl.uniform1f(grain.at("u_aspect"), aspect)
-    gl.uniform1f(grain.at("u_flip"), shot.flip)
-    gl.uniform1f(grain.at("u_gain"), Math.min(1.25, across ** 1.5))
-    gl.uniform1f(grain.at("u_count"), SAND)
-    gl.drawArrays(gl.POINTS, 0, SAND)
-    gl.bindVertexArray(empty)
+    gl.useProgram(speck.program)
+    feed(speck, "u_path", 0, path)
+    // The same swarm on a smaller drawing piles up, so each speck weighs less.
+    const size = (into.height * Math.min(1, aspect * 0.86)) / 450
+    gl.uniform1f(speck.at("u_weight"), Math.min(1.6, size ** 1.8) * (1 - keep))
+    gl.uniform1f(speck.at("u_time"), time)
+    gl.uniform1f(speck.at("u_landing"), now.landing)
+    gl.uniform1f(speck.at("u_leaving"), now.leaving)
+    gl.uniform1f(speck.at("u_name"), name)
+    gl.uniform1f(speck.at("u_aspect"), aspect)
+    gl.uniform1f(speck.at("u_gust"), time - gust.at)
+    gl.uniform2f(speck.at("u_gust_at"), gust.x * aspect, gust.y)
+    gl.uniform2f(speck.at("u_size"), into.width, into.height)
+    gl.uniform3f(speck.at("u_pointer"), look.x * aspect, look.y, look.live)
+    gl.drawArrays(gl.POINTS, 0, SPECKS)
     gl.disable(gl.BLEND)
   }
 
   const draw = () => {
-    if (!(past && vision && sheet)) {
+    if (!(sky && past && swarm && sheet)) {
       return
     }
-    const now = frameAt(film)
+    ;[past, swarm] = [swarm, past]
+    const { name } = momentAt(time)
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
-    if (now.from) {
-      see(past, now.from)
-    }
-    see(vision, now.to)
+
+    aim(sky, night)
+    gl.uniform1f(night.at("u_time"), time * SMOKE)
+    gl.uniform1f(night.at("u_aspect"), canvas.width / canvas.height)
+    gl.uniform2f(night.at("u_look"), look.x, look.y)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    flock(past, swarm, name)
 
     aim(sheet, print)
-    feed(print, "u_image", 0, now.from ? past : vision)
-    feed(print, "u_next", 1, vision)
-    gl.uniform1f(print.at("u_take"), now.take)
+    feed(print, "u_image", 0, sky.texture)
+    feed(print, "u_swarm", 1, swarm.texture)
     gl.uniform1f(print.at("u_cell"), cell)
-    gl.uniform1f(print.at("u_time"), time * PACE)
-    gl.uniform1f(print.at("u_name"), now.name)
+    gl.uniform1f(print.at("u_time"), time * SMOKE)
+    // The chrome waits for the specks to land, and goes before they do.
+    gl.uniform1f(print.at("u_name"), Math.max(0, name * 1.7 - 0.7))
     gl.uniform2f(print.at("u_screen"), canvas.width, canvas.height)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
     let from = sheet
     for (const level of glow) {
       aim(level, down)
-      feed(down, "u_image", 0, from)
+      feed(down, "u_image", 0, from.texture)
       gl.uniform2f(down.at("u_texel"), 1 / from.width, 1 / from.height)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       from = level
     }
     aim(null, finish)
-    feed(finish, "u_image", 0, sheet)
-    feed(finish, "u_near", 1, glow[3] ?? sheet)
-    feed(finish, "u_far", 2, from)
+    feed(finish, "u_image", 0, sheet.texture)
+    feed(finish, "u_near", 1, (glow[3] ?? sheet).texture)
+    feed(finish, "u_far", 2, from.texture)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
     if (!ready) {
@@ -296,13 +305,11 @@ const run = (
     const dt = last ? Math.min((now - last) / 1000, 0.1) : 0
     last = now
     time += dt
-    // A press carries the film to its next vision, without a jump.
-    const rate = film < hurried ? 5 : 1
-    hurry += (rate - hurry) * (1 - Math.exp(-2.5 * dt))
-    film += dt * hurry
-    const k = 1 - Math.exp(-1.6 * dt)
+    step = dt
+    const k = 1 - Math.exp(-4 * dt)
     look.x += (look.tx - look.x) * k
     look.y += (look.ty - look.y) * k
+    look.live += (look.force - look.live) * (1 - Math.exp(-2 * dt))
     draw()
     frame = running() ? requestAnimationFrame(tick) : 0
   }
@@ -310,7 +317,7 @@ const run = (
   const wake = () => {
     if (reduce.matches) {
       time = STILL
-      film = STILL
+      step = 1
       draw()
     } else if (!frame && running()) {
       last = 0
@@ -321,10 +328,21 @@ const run = (
   const onMove = (event: PointerEvent) => {
     look.tx = (event.clientX / innerWidth) * 2 - 1
     look.ty = 1 - (event.clientY / innerHeight) * 2
+    look.force = 1
   }
-  // A press moves on to the next vision.
-  const onPress = () => {
-    hurried = Math.max(hurried, film) + EVERY
+  const onLeave = () => {
+    look.force = 0
+  }
+  // A press sends a ring of wind through the swarm.
+  const onPress = (event: PointerEvent) => {
+    gust.at = time
+    gust.x = (event.clientX / innerWidth) * 2 - 1
+    gust.y = 1 - (event.clientY / innerHeight) * 2
+  }
+  const onLift = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") {
+      onLeave()
+    }
   }
   const onLost = (event: Event) => {
     event.preventDefault()
@@ -341,6 +359,8 @@ const run = (
   document.addEventListener("visibilitychange", wake)
   reduce.addEventListener("change", wake)
   addEventListener("pointermove", onMove, { passive: true })
+  addEventListener("pointerup", onLift, { passive: true })
+  document.documentElement.addEventListener("pointerleave", onLeave)
   canvas.addEventListener("pointerdown", onPress)
   canvas.addEventListener("webglcontextlost", onLost)
   wake()
@@ -351,13 +371,16 @@ const run = (
     document.removeEventListener("visibilitychange", wake)
     reduce.removeEventListener("change", wake)
     removeEventListener("pointermove", onMove)
+    removeEventListener("pointerup", onLift)
+    document.documentElement.removeEventListener("pointerleave", onLeave)
     canvas.removeEventListener("pointerdown", onPress)
     canvas.removeEventListener("webglcontextlost", onLost)
     free()
+    gl.deleteTexture(path)
   }
 }
 
-/** Starts the film on `canvas`; the returned function stops it. `null` without WebGL2. */
+/** Starts the swarm on `canvas`; the returned function stops it. `null` without WebGL2. */
 export const mount = (canvas: HTMLCanvasElement, onReady: () => void) => {
   const gl = canvas.getContext("webgl2", {
     alpha: false,
@@ -369,10 +392,11 @@ export const mount = (canvas: HTMLCanvasElement, onReady: () => void) => {
   }
   const programs = {
     down: link(gl, SCREEN_VERTEX, DOWN_FRAGMENT),
+    fade: link(gl, SCREEN_VERTEX, FADE_FRAGMENT),
     finish: link(gl, SCREEN_VERTEX, FINISH_FRAGMENT),
-    grain: link(gl, GRAIN_VERTEX, GRAIN_FRAGMENT),
+    night: link(gl, SCREEN_VERTEX, NIGHT_FRAGMENT),
     print: link(gl, SCREEN_VERTEX, PRINT_FRAGMENT),
-    scene: link(gl, SCREEN_VERTEX, SCENE_FRAGMENT),
+    speck: link(gl, SPECK_VERTEX, SPECK_FRAGMENT),
   }
   // Asking whether a program linked waits for the driver, so where the driver
   // can say it has finished in the background, ask that first.

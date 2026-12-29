@@ -2,7 +2,7 @@
 
 @source "../**/*.{ts,tsx}";
 
-/* A black page, whatever the visitor's appearance: the film is the light. */
+/* A black page, whatever the visitor's appearance: the swarm is the light. */
 
 @font-face {
   font-display: swap;
@@ -51,7 +51,7 @@
 }
 
 @layer components {
-  .film {
+  .swarm {
     height: 100%;
     inset: 0;
     opacity: 0;
@@ -62,7 +62,7 @@
     width: 100%;
   }
 
-  .film[data-live] {
+  .swarm[data-live] {
     opacity: 1;
   }
 
@@ -78,7 +78,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .film {
+    .swarm {
       transition: none;
     }
   }
