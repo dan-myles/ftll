@@ -1,13 +1,13 @@
 namespace ftll.chief
 
-priv fn open_chief(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn open_chief(db: ftll.store.Db, dir: str, now: i64, home: Option<ftll.protocol.MachineId>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let _ = db.execute("INSERT OR IGNORE INTO chief(id,created,updated) VALUES(1,?1,?1)", [.Integer(now)])?
     if paused(db)?.is_some() { return }
     let made = db.optional("SELECT project FROM chief WHERE project IS NOT NULL", [])?
     let project = made.clone() ?? ""
     if made.is_none() {
         let previous = db.optional("SELECT machine FROM outbox WHERE request='chief/project'", [])?
-        let host = if previous is .Some(m) { m.clone() } else { ftll.construct.home_machine(ftll.construct.machines(db)?, .None)? }
+        let host = if previous is .Some(m) { m.clone() } else if home is .Some(pin) { pin.value.clone() } else { ftll.construct.home_machine(ftll.construct.machines(db)?, .None)? }
         match ftll.captain.dispatch(db, "chief/project", host, .ScratchCreate {}, now)? {
             .Pending => return
             .Reply(.Thread { thread }) => {
@@ -69,11 +69,15 @@ priv fn undo(db: ftll.store.Db, request: str, idea: u64, now: i64) needs { ftll.
 }
 
 pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    tick_at(db, dir, now, .None)?
+}
+
+priv fn tick_at(db: ftll.store.Db, dir: str, now: i64, home: Option<ftll.protocol.MachineId>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     if db.integer("SELECT EXISTS(SELECT 1 FROM chief WHERE project IS NULL OR (paused=1 AND resume_at<=?1)) OR EXISTS(SELECT 1 FROM chief_followups WHERE state='open' AND check_at<=?1)", [.Integer(now)])? != 0 {
         db.batch("BEGIN IMMEDIATE")?
         errdefer db.rollback()
         due(db, now)?
-        if db.integer("SELECT count(*) FROM chief WHERE project IS NULL", [])? != 0 { open_chief(db, dir, now)? }
+        if db.integer("SELECT count(*) FROM chief WHERE project IS NULL", [])? != 0 { open_chief(db, dir, now, home)? }
         db.commit()?
     }
     for id in db.strings("SELECT id FROM chief_errands WHERE settled IS NULL ORDER BY at", [])? {
@@ -85,13 +89,17 @@ pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, st
 }
 
 pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.chief.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    command_at(db, dir, request, cmd, now, .None)?
+}
+
+priv fn command_at(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.chief.Command, now: i64, home: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
     if cmd is .Activity { return std.json.encode(ftll.protocol.chief.Reply.Activity { entries: activity(db, 100)? }) }
     if cmd is .Errand { spec } { return std.json.encode(ftll.protocol.chief.Reply.Errand { id: start(db, dir, request, spec, now)? }) }
     if cmd.changes() {
         db.batch("BEGIN IMMEDIATE")?
         errdefer db.rollback()
         match cmd {
-            .Open => open_chief(db, dir, now)?
+            .Open => open_chief(db, dir, now, home)?
             .Pause { stop_work } => control(db, dir, request, true, .None, stop_work, now)?
             .PauseUntil { until, stop_work } => control(db, dir, request, true, .Some(until), stop_work, now)?
             .Resume => control(db, dir, request, false, .None, false, now)?

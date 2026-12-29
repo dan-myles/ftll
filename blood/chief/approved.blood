@@ -35,6 +35,12 @@ priv fn route_approved(db: ftll.store.Db, dir: str, subjects: ftll.construct.Sub
 pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live) -> str
     needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock, ftll.construct.Handlers }
     fails { ftll.construct.Rejected } {
+    serve_at(dir, subjects, work, live, .None)?
+}
+
+pub fn serve_at(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live, home: Option<ftll.protocol.MachineId>) -> str
+    needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock, ftll.construct.Handlers }
+    fails { ftll.construct.Rejected } {
     let db = ftll.store.connect("$dir/commander.sqlite", false) catch { _ => fail ftll.captain.reject("internal", "Cannot open the construct database") }
     defer ftll.store.close(move db)
     db.busy_timeout(5000) catch { _ => fail ftll.captain.reject("internal", "Cannot configure the construct connection") }
@@ -44,7 +50,7 @@ pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.constr
             execute_approved(db, now) catch { _ => fail ftll.captain.reject("internal", "Could not record the approved command") }
         }
     }
-    run(db, dir, work, now) catch {
+    run_at(db, dir, work, now, home) catch {
         ftll.construct.Rejected { code, message } => fail ftll.captain.reject(code, message)
         _ => fail ftll.captain.reject("internal", "Construct storage failed")
     }

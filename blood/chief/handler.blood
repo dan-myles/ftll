@@ -1,10 +1,14 @@
 namespace ftll.chief
 
 pub fn run(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    run_at(db, dir, work, now, .None)?
+}
+
+pub fn run_at(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64, home: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     match work {
         .Command { request, json, .. } => {
             let cmd = std.json.decode<ftll.protocol.chief.Command>(json) catch { _ => fail ftll.captain.reject("bad_request", "Invalid chief command") }
-            command(db, dir, request, cmd, now)?
+            command_at(db, dir, request, cmd, now, home)?
         }
         .Uplink { machine, json, tag: "hub.context", .. } => {
             let request = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail ftll.captain.reject("bad_request", "Invalid context request") }
@@ -13,7 +17,7 @@ pub fn run(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> 
             let merged = merge(db, dir, machine, thread.value, hub, now)?
             std.json.encode(ftll.protocol.CoreReply.HubContext { context: merged })
         }
-        .Job { name: "chief" } => { tick(db, dir, now)?; "" }
+        .Job { name: "chief" } => { tick_at(db, dir, now, home)?; "" }
         _ => fail ftll.captain.reject("bad_request", "Unknown chief work")
     }
 }

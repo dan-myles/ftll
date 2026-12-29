@@ -153,6 +153,12 @@ test "only the holding satellite gets fresh captain instructions" {
         assert run(db, dir, request, 4)?.contains("private note")
         let other = ftll.construct.Work.Uplink { tag: "hub.context", machine: "other", generation: 1, caller: .Owner, json }
         assert !run(db, dir, other, 5)?.contains("private note")
+
+        let open = ftll.construct.Work.Command { request: "open", device: .None, json: r#"{"command":"chief.open"}"# }
+        let _ = run_at(db, dir, open, 6, .Some(ftll.protocol.MachineId { value: "home" }))?
+        let _ = run_at(db, dir, .Job { name: "chief" }, 7, .Some(ftll.protocol.MachineId { value: "other" }))?
+        assert ftll.construct.outbox_waiting(db, "home")? == 1
+        assert ftll.construct.outbox_waiting(db, "other")? == 0
     }
 }
 
