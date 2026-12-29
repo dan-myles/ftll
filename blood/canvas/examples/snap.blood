@@ -35,8 +35,9 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool,nar
     defer runner.close()
     runner.set_fonts(ftll.design.fonts("blood/design/assets"))
     runner.set_idle_wait_ms(0)
-    let app = Gallery { size: ui.Size.new(if narrow { 860.0 } else { 1180.0 },760.0),state: ftll.canvas.state(doc),theme: ftll.design.theme(dark) }
-    app.state.beside_chat = true
+    let session = ftll.canvas.session()
+    session.state.doc = doc.clone()
+    let app = Gallery { size: ui.Size.new(if narrow { 860.0 } else { 1180.0 },760.0),state: session.state,theme: ftll.design.theme(dark) }
     for line in source.lines() {
         if (try line.strip_prefix("# The user: ")) is .Ok(text) { app.chat.question = text.replace("\"","") }
         if (try line.strip_prefix("# Iris, unprompted: ")) is .Ok(text) { app.chat.reply = text.replace("\"","") }

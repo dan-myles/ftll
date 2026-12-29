@@ -15,6 +15,8 @@ pub struct Session {
     priv assistant: Option<ftll.protocol.TurnItemId> = .None,
 }
 
+pub fn session() -> Session { Session {} }
+
 priv fn Live.forget(mut live: Live,prefix: str) {
     for key in live.numbers.keys() { if key.starts_with(prefix) { let _ = live.numbers.remove(key) } }
     for key in live.words.keys() { if key.starts_with(prefix) { let _ = live.words.remove(key) } }
