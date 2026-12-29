@@ -93,6 +93,7 @@ priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64
         .ThreadSlotWait { waiting, .. } => { row.data.sidebar.waiting_for_slot = .Some(waiting); return false }
         .ThreadResumeSet { resume, .. } => { row.data.resume_at = resume; return false }
         .ThreadGroupSet { group, .. } => { row.data.group = group.clone(); return true }
+        .ThreadIssueSet { issue, .. } => { row.data.issue = issue.clone(); return true }
         .ThreadPrLinked { pr, .. } | .ThreadPrUpdated { pr, .. } => { row.data.pr = .Some(pr.clone()); return true }
         .ThreadPrUnlinked { .. } => { row.data.pr = .None; return true }
         _ => return false
