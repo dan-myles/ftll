@@ -14,6 +14,7 @@ pub struct CaptainDrive {
     saved: str = ""
     revision: u64 = 0
     editing: bool = false
+    history_open: bool = false
     historical: bool = false
     latest: u64 = 0
     current: str = ""
@@ -170,6 +171,7 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
             app.construct.drive.saved = text.clone()
             app.construct.drive.text = text.clone()
             app.construct.drive.editing = false
+            app.construct.drive.history_open = false
             app.construct.drive.revisions.clear()
         }
         .Written { captain, path, revision } if captain == app.construct.drive.captain && path == app.construct.drive.path => {
@@ -181,6 +183,7 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
             app.construct.drive.editing = false
         }
         .History { captain, path, revisions } if captain == app.construct.drive.captain && path == app.construct.drive.path => {
+            app.construct.drive.history_open = true
             app.construct.drive.revisions = revisions.clone()
         }
         _ => app.construct.error = "Drive returned a different file."
@@ -198,6 +201,7 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
     }
     if d.path.is_empty() {
         ftll.design.heading(mut v, t, "drive", "Drive")
+        if !app.construct.active { drive_tabs(app, mut v, 5) }
         let roots: Vec<str> = if d.captain == construct_id() { ["memory/USER.md", "AGENTS.md"] } else { ["AGENTS.md", "CREW.md", "NOTES.md"] }
         for path in roots {
             let existing = for f in d.files { if f.path == path { break true } } else { false }
@@ -259,11 +263,42 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
 
 // The rules distributed to workers and the captain’s own instructions
 // have different audiences. Keep the original Drive paths for writes.
+priv fn drive_tabs(app: App, mut v: ui.View<Msg>, selected: u64) {
+    let t = app.theme
+    let project = for cap in app.construct.hubs.captains {
+        if cap.id == app.construct.drive.captain { break cap.project.clone() }
+    } else { return }
+    let memory = for hub in app.construct.hubs.hubs { if hub.project == project && hub.enabled { break true } } else { false }
+    let tabs: Vec<u64> = [0, 1]
+    if !app.construct.drive.path.is_empty() { tabs.push(2) }
+    if memory { tabs.push(3); tabs.push(4) }
+    tabs.push(5)
+    let names = ["Rules", "Notes", "History", "Habits", "Dreams", "Files"]
+    let labels = [names[i].clone() for i in tabs]
+    let active = for n in 0..tabs.len() { if tabs[n] == selected { break n } } else { tabs.len() }
+    let per: u64 = if app.construct.size.w < 540.0 { 3 } else { 6 }
+    for row in 0..((tabs.len() + per - 1) / per) {
+        let first = row * per
+        let end = std.num.min(first + per, tabs.len())
+        ftll.design.tabs(mut v, t, "sections-$row", labels[first..end], if active >= first { active - first } else { 6 }) { j =>
+            match tabs[first + j] {
+                0 => .Construct(.Drive(.Root("CREW.md")))
+                1 => .Construct(.Drive(.Root("NOTES.md")))
+                2 => .Construct(.Drive(.History))
+                3 => .Hub(.ProjectMemory(project.clone(), false))
+                4 => .Hub(.ProjectMemory(project.clone(), true))
+                _ => .Construct(.Drive(.List))
+            }
+        }
+    }
+    ftll.design.rule(mut v, t, "line")
+}
+
 priv fn drive_document(app: App, mut v: ui.View<Msg>) {
     let d = app.construct.drive
     let t = app.theme
     let tab: u64 = if d.path == "CREW.md" { 0 } else if d.path == "NOTES.md" { 1 } else { 2 }
-    let labels = ["Rules", "Notes", "Instructions", "Files"]
+    let labels = ["Rules", "Notes", "Instructions"]
     let help = ["Shared with agents in this swarm.", "Notes for the captain.", "Instructions for the captain."]
     v.row("title", ui.Box { align: .Center }) { mut v =>
         v.col("heading", ui.Box { gap: 6.0 }) { mut v =>
@@ -272,11 +307,14 @@ priv fn drive_document(app: App, mut v: ui.View<Msg>) {
         }
         ftll.design.button(mut v, t, "edit", "Edit", .Construct(.Drive(.Edit)))
     }
-    v.col("roots", ui.Box { pad: ui.Insets { top: 10.0 } }) { mut v =>
-        ftll.design.tabs(mut v, t, "sections", labels, tab, |i| .Construct(.Drive(match i {
-            0 => .Root("CREW.md"), 1 => .Root("NOTES.md"), 2 => .Root("AGENTS.md"), _ => .List
-        })))
-        ftll.design.rule(mut v, t, "line")
+    drive_tabs(app, mut v, if d.history_open { 2 } else if tab == 2 { 5 } else { tab })
+    if d.history_open {
+        if d.revisions.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No revisions yet.", t.ink2) }
+        for r in d.revisions {
+            ftll.design.row(mut v, t, "revision-${r.revision}", "Revision ${r.revision}", ftll.design.Row { meta: "${r.bytes} bytes" })
+            v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
+        }
+        return
     }
     let i: u64 = 0
     for line in d.text.split("\n") {
@@ -288,12 +326,18 @@ priv fn drive_document(app: App, mut v: ui.View<Msg>) {
     }
     ftll.design.rule(mut v, t, "divider")
     v.row("history", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "revision", "Revision ${d.revision}", ftll.design.TEXT_UI_STRONG, t.ink)
-        v.spacer("fill", .Fill, .Hug)
+        v.col("detail", ui.Box { gap: 4.0 }) { mut v =>
+            ftll.design.label(mut v, t, "revision", "Revision ${d.revision}", ftll.design.TEXT_UI_STRONG, t.ink)
+            for file in d.files {
+                if file.path != d.path || file.revision != d.revision || file.at_ <= 0 || file.at_ > app.now_ms { continue }
+                let actor = match file.actor {
+                    .User => "you", .Pm | .Captain => "the orchestrator", .Worker => "an agent",
+                    .Errand => "an errand", .Dream => "a dream", .System => "the system"
+                }
+                ftll.design.label(mut v, t, "author", "Updated by $actor · ${side_age(app.now_ms, file.at_)}", ftll.design.TEXT_UI, t.ink2)
+                break
+            }
+        }
         ftll.design.button(mut v, t, "show", "History", .Construct(.Drive(.History)))
-    }
-    for r in d.revisions {
-        ftll.design.row(mut v, t, "revision-${r.revision}", "Revision ${r.revision}", ftll.design.Row { meta: "${r.bytes} bytes" })
-        v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
     }
 }

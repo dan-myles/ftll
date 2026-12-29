@@ -39,6 +39,7 @@ pub enum HubMsg {
     Workers(u64)
     Choose
     Project(ftll.protocol.ProjectId)
+    ProjectMemory(ftll.protocol.ProjectId, bool)
     Manage
     Goal(str)
     SaveGoal
@@ -65,6 +66,7 @@ pub enum HubMsg {
 pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) }
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
+    let destination = if msg is .ProjectMemory(_, dreams) { if dreams { "dreams" } else { "memory/3" } } else { "overview" }
     match move msg {
         .RevealWake(row, revision) => {
             if app.transcript.revision == revision && row < app.transcript.messages.len() && app.transcript.messages[row].wake {
@@ -108,7 +110,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Workers(start) => app.hub.activity.workers = start
         .Activity(filter, offset) => { app.hub.activity.dirty = app.hub.activity.dirty || filter != app.hub.activity.filter; app.hub.activity.filter = filter; app.hub.activity.offset = offset }
         .Choose => app.hub.choosing = !app.hub.choosing
-        .Project(project) => {
+        .Project(project) | .ProjectMemory(project, _) => {
             let .Some(i) = app.side.list.project_index.lookup(project) else { return }
             app.hub.project = move project
             app.hub.name = app.side.list.projects[i].name.clone()
@@ -119,7 +121,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             app.hub.board = ProjectBoard {}
             app.hub.studio = StudioPage {}
             app.hub.generation += 1
-            cmds.send(.Navigate(Route { area: .Hub, path: "overview" }))
+            cmds.send(.Navigate(Route { area: .Hub, path: destination }))
         }
         .Manage => {
             app.hub.manage = !app.hub.manage

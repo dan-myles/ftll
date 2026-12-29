@@ -37,6 +37,7 @@ pub enum CaptainAction {
     Fallback(str)
     Advanced
     Save
+    Leave(ftll.protocol.captain.CaptainId, bool)
     Demote
     Delete
     Confirm(ftll.protocol.captain.CaptainId)
@@ -56,6 +57,12 @@ priv fn captain_settings(cap: ftll.protocol.captain.Captain, access: bool) -> Ca
 priv fn captain_change(mut app: App, move action: CaptainAction) {
     if app.construct.swarm.editor is .Some(form) && form.serial != 0 { return }
     app.construct.error = ""
+    if action is .Leave(id, delete) {
+        if id.value != app.construct.swarm.selected || app.construct.swarm.editor.is_some() { return }
+        captain_change(mut app, .Edit(id.clone(), false))
+        captain_change(mut app, if delete { .Delete } else { .Demote })
+        return
+    }
     if action is .Edit(id, access) {
         for cap in app.construct.hubs.captains {
             if cap.id == id && cap.id.value == app.construct.swarm.selected {
@@ -69,7 +76,7 @@ priv fn captain_change(mut app: App, move action: CaptainAction) {
     let captain = edit.captain.clone()
     if captain.value != app.construct.swarm.selected { return }
     match move action {
-        .Cancel | .Edit => return
+        .Cancel | .Edit | .Leave => return
         .Toggle(id) => {
             if id != edit.project {
                 let projects: Vec<ftll.protocol.ProjectId> = []

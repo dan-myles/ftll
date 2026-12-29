@@ -133,6 +133,14 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
         }
     }
     let summary = if crew.len() == 1 { "1 agent" } else { "${crew.len()} agents" }
+    if owner is .Named { captain } {
+        for cap in app.construct.hubs.captains {
+            if cap.id != captain { continue }
+            if cap.issues == 1 { summary.push(" · 1 open task") }
+            else if cap.issues > 1 { summary.push(" · ${cap.issues} open tasks") }
+            break
+        }
+    }
     if waiting > 0 { summary.push(" · $waiting waiting on you") }
     ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_UI, t.ink2)
     ftll.design.label(mut v, t, "agents", "Agents", ftll.design.FONT_SUBHEAD, t.ink)
@@ -152,6 +160,10 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
         }
     }
     if owner is .Named { captain } {
+        v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
+            ftll.design.button(mut v, t, "demote", "Make it a thread", .Construct(.Captain(.Leave(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "delete", "Delete…", .Construct(.Captain(.Leave(captain.clone(), true))), ftll.design.Button { tone: .Quiet })
+        }
         ftll.design.button(mut v, t, "settings", "Swarm settings", .Construct(.Captain(.Edit(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
     }
 }

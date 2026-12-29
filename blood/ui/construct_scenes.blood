@@ -110,7 +110,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         id: ftll.protocol.captain.CaptainId { value: "parity" }, name: if named { "Parity" } else { "Release checks" },
         settings: ftll.protocol.hub.project.Settings { goal: .Some(if named { "Close the core parity gaps with T3 Code, one at a time." } else { "Verify desktop builds on every supported platform." }) },
         project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
-        turns: 4, session_started_at: 0, created_at: 0, crew })
+        issues: 4, turns: 4, session_started_at: 0, created_at: 0, crew })
     app.construct.swarm.named = name == "named-swarms"
     if name == "swarms" || name == "swarms-new" {
         app.now_ms = 1000000000
@@ -166,6 +166,9 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
     if named && name != "named-swarms" {
         app.construct.swarm.selected = "parity"
+        app.models.available.push(scene_model("big-pickle", "Big pickle", [], 128000))
+        app.models.id = "opencode/big-pickle"
+        update_model(mut app)
         if name == "named-swarm" {
             app.run = .Some(ftll.protocol.RunId { value: "r1" })
             app.started = 64800000
@@ -211,12 +214,13 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             drive_edit(mut app.construct.drive)
         }
         if name == "named-swarm-drive" {
+            app.now_ms = 64800000
             app.construct.swarm.tab = 2
             let rules = "## Before changing a shortcut\nCheck the keybindings table for conflicts on macOS and Linux.\n\n## Before opening a pull request\nRun the parity checker and include the affected rows in the report."
             app.construct.drive = CaptainDrive { captain: ftll.protocol.captain.CaptainId { value: "parity" },
                 path: "CREW.md", text: rules.clone(), current: rules.clone(), saved: rules.clone(), latest: 3, revision: 3 }
             for path in ["NOTES.md", "CREW.md", "AGENTS.md"] {
-                app.construct.drive.files.push(ftll.protocol.captain.DriveFile { path: path.clone(), revision: 1, bytes: 64, actor: .Captain, at_: 0 })
+                app.construct.drive.files.push(ftll.protocol.captain.DriveFile { path: path.clone(), revision: if path == "CREW.md" { 3 } else { 1 }, bytes: 64, actor: .Captain, at_: app.now_ms - 2400000 })
             }
         }
     }
@@ -316,6 +320,11 @@ priv fn construct_inbox(name: str, dark: bool) -> App {
     let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Inbox", connection: "Connected" }
     app.nav.page = .Some(Route { area: .Files, path: "inbox" })
     app.files.loaded = true
+    app.now_ms = 1764950400000
+    app.zone_seconds = -21600
+    side_location_scene(mut app, "projects")
+    app.side.list.working = false
+    app.side.list.layout()
     let ideas = name == "commander-ideas"
     let card = if ideas {
         ftll.protocol.Decision { question: "Which swarm should take this idea?", context: "Translate customer notifications.",
@@ -333,12 +342,12 @@ priv fn construct_inbox(name: str, dark: bool) -> App {
                 ftll.protocol.OptionChange { label: "Keep drafts on this device", consequence: "Drafts stay private on this device. Lose it and the drafts are gone.", diagram: .Some(.Mermaid { source: "flowchart LR\n  Mac --> Storage[Local disk]" }) },
                 ftll.protocol.OptionChange { label: "Sync across devices", consequence: "Users can switch devices, but the server gets a copy of each draft.", diagram: .Some(.Mermaid { source: "flowchart LR\n  Mac --> Server --> Laptop" }) }] }
     }
-    let entry = ftll.protocol.QueueEntry { key: "chief:decision", at: 0, title: card.question.clone(), kind: .Question,
+    let entry = ftll.protocol.QueueEntry { key: "chief:decision", at: app.now_ms - 120000, machine: .Some(ftll.protocol.MachineId { value: "Iris" }), title: card.question.clone(), kind: .Question,
         recommended: if ideas { .None } else { .Some(0) }, options: [option.label.clone() for option in card.options], decision_card: .Some(card.clone()) }
     refresh_inbox(mut app.files.inbox, mut app.files.revision, [move entry])
     if name == "commander-morning" {
         app.files.overview.open = true
-        app.files.overview.brief = .Some(ftll.protocol.QueueBrief { from_: 1, to: 7200001, dnd: .Some(true),
+        app.files.overview.brief = .Some(ftll.protocol.QueueBrief { from_: app.now_ms - 840000, to: app.now_ms, dnd: .Some(true),
             decisions: [ftll.protocol.QueueLine { text: card.question.clone() }], completed: [ftll.protocol.QueueLine { text: "Offline drafts · 12 tests passed" }] })
     }
     move app

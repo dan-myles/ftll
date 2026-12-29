@@ -6,7 +6,7 @@ priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identi
     if entry.project is .Some(project) { labels.push(project.value.clone()) }
     if entry.machine is .Some(machine) { labels.push(machine.value.clone()) }
     let t = Ticket {
-        revision, project: entry.project.clone(), machine: entry.machine.clone(), source: entry.key.clone(), identity, thread: entry.thread.clone(), meta: std.text.join(labels, " · "),
+        revision, asked_at: entry.at, project: entry.project.clone(), machine: entry.machine.clone(), source: entry.key.clone(), identity, thread: entry.thread.clone(), meta: std.text.join(labels, " · "),
         title: entry.title.clone(), detail: entry.detail.clone(), card: entry.decision_card.clone(), ask: .Notice
     }
     t.review.candidate = entry.key.starts_with("autopilot:") && entry.options.contains(ftll.protocol.autopilot.ALLOW)

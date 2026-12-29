@@ -10,7 +10,7 @@ shell routes these to Construct pages `construct`, `swarms` and
 | chief/mod, shell, view, pause | area_construct, construct_view | Editor formatting. The shared footer opens the existing Scripts restore review for the selected turn. Verify applying and undoing a restore in a disposable checkout. |
 | chief/canvas and children | ftll.canvas.Session, construct_live, construct_history and construct_view | Verify pointer resizing in a window. Image bindings and the remaining motion differences in the canvas port. |
 | chief/brief, scenes | construct_scenes, construct_brief, construct_decision, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
-| captains/mod, directory, view, form, create, repositories | swarms, swarm_create, captain_settings | Choose additional repos after creation in settings. Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
+| captains/mod, directory, view, form, create, repositories | swarms, swarm_create, captain_settings | Choose additional repos after creation in settings. Verify promotion, scheduling and multi-machine placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
 | captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
@@ -52,3 +52,18 @@ A disposable Rust commander with a local OpenCode session fixture accepted the
 Blood client's Construct open, pause and resume commands. The client received
 all four feeds, watched the Construct thread and released all four subscriptions
 on close. This exercise did not run a model or check the output of an agent.
+
+A separate disposable Blood `ftll up` run used a local OpenCode HTTP fixture
+for model responses. A headless desktop window created and woke a captain in
+a new Git project, subscribed to its thread, launched a batch and displayed
+the hub feed as all three workers ran and completed. It then opened Drive.
+Two more runs restored an explicit model. One converted the swarm to a thread
+and one confirmed deletion. Both observed removal in the hub feed. The
+deletion probe checked that the first click sent no command.
+The probe did not use an account or send work to a hosted model.
+
+Named Drive links to Habits and Dreams when the home project has an enabled
+hub. Instructions are in Files under `AGENTS.md`. File history is available
+on its own tab and below the active document. The morning summary uses the
+window’s current time zone offset, which can differ from the historical
+offset across a daylight saving change.

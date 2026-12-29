@@ -2,20 +2,28 @@ namespace ftll.ui
 
 priv fn respond(inbox: bool, id: u64, move action: DecisionAction) -> Msg { .Files(.Answer(inbox, id, move action)) }
 
-priv fn option_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, detail: str, active: bool, move action: Msg) {
+priv fn option_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, detail: str, active: bool, move action: Msg, multiple: bool = false) {
     let st = t.interactive(if active { t.select } else { ui.Color.clear() }, .Rest)
     st.border = .Some(if active { t.line_strong } else { t.line })
     st.border_w = 1.0
     st.radius = ftll.design.RADIUS_CONTROL
     v.row(key, ui.Box { gap: ftll.design.SPACE_X3, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(st) }) { mut v =>
-        ftll.design.icon(mut v, "pick", if active { ftll.design.GLYPH_CHECK } else { ftll.design.GLYPH_SQUARE }, t.ink2)
+        if multiple {
+            ftll.design.icon(mut v, "pick", if active { ftll.design.GLYPH_CHECK } else { ftll.design.GLYPH_SQUARE }, t.ink2)
+        } else {
+            let ink = if active { t.ink } else { t.ink2 }
+            v.col("radio", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style {
+                border: .Some(ink), border_w: 1.5, radius: 9.0 }), ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
+                if active { v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(ink), radius: 4.0 }), ..ui.Box.fixed(8.0, 8.0) }) }
+            }
+        }
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.paragraph(mut v, t, "title", title, t.ink, ftll.design.TEXT_UI_STRONG)
             if !detail.is_empty() { ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.TEXT_UI) }
         }
     }
     v.on_click(move action)
-    v.describe_radio(active)
+    if multiple { v.describe_switch(active) } else { v.describe_radio(active) }
 }
 
 // A clipped card can still register window shortcuts. Only bind them when
@@ -92,7 +100,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                     let focused = row.highlight == .Some((i, n))
                     if focused { cursor = stops.len() }
                     stops.push((i, n))
-                    option_row(mut v, t, "option-$i-$n", if focused { "›  ${option.label}" } else { option.label.clone() }, option.description.clone() ?? "", row.fields[i].picked.contains(n), respond(inbox, id, .Choose(i, n)))
+                    option_row(mut v, t, "option-$i-$n", if focused { "›  ${option.label}" } else { option.label.clone() }, option.description.clone() ?? "", row.fields[i].picked.contains(n), respond(inbox, id, .Choose(i, n)), q.multiple)
                     if row.card is .Some(card) && n < card.options.len() && card.options[n].label == option.label
                         && card.options[n].diagram is .Some(diagram) {
                         let compared = v.width() >= 800.0 && diagram is .Mermaid { source } && !decision_flow(source).is_empty()
@@ -164,12 +172,30 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
     let st = if !inbox && row.ask is .Permit { ftll.design.code_approval(t) } else { ui.Style { bg: .Some(t.base) } }
     v.col("request-${row.revision}", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X4), style: v.style(st) }) { mut v =>
         let origin = if inbox { request_origin(app.side.list, row) } else { row.meta.clone() }
+        if inbox && row.card.is_some() {
+            if row.source.starts_with("chief:") {
+                origin = "Construct"
+                if row.machine is .Some(machine) { origin.push(" · ${machine.value}") }
+            }
+            if row.asked_at > 0 && app.now_ms >= row.asked_at {
+                if !origin.is_empty() { origin.push(" · ") }
+                origin.push(side_age(app.now_ms, row.asked_at))
+            }
+        }
         if !inbox && row.ask is .Permit {
             v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.icon(mut v, "shield", ftll.design.GLYPH_SHIELD, t.palette.copper)
                 ftll.design.label(mut v, t, "title", row.title, ftll.design.TEXT_READ_STRONG, t.ink)
                 v.spacer("gap", .Fill, .Hug)
                 ftll.design.label(mut v, t, "meta", origin, ftll.design.TEXT_UI, t.ink2)
+            }
+        } else if inbox && row.card.is_some() && row.source.starts_with("chief:") {
+            v.row("heading", ui.Box { align: .Center, gap: 20.0 }) { mut v =>
+                v.col("summary", ui.Box { gap: 8.0 }) { mut v =>
+                    ftll.design.paragraph(mut v, t, "title", row.title, t.ink, ftll.design.FONT_DISPLAY)
+                    ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI)
+                }
+                ftll.design.button(mut v, t, "construct", "Open Construct", .Construct(.Command(0)))
             }
         } else {
             ftll.design.paragraph(mut v, t, "title", row.title, t.ink, if inbox && row.card.is_some() { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
@@ -222,6 +248,9 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
         let counts = if r.omitted > 0 { "Showing ${r.rows.len()} of ${files_inbox_count(app)}" } else { "$waiting waiting" }
         ftll.design.heading(mut v, t, "name", "Inbox", counts)
         v.spacer("fill", .Fill, .Hug)
+        if r.rows.len() > 1 && !app.files.overview.open && decision_current(r) is .Some(i) && r.rows[i].card.is_some() {
+            ftll.design.button(mut v, t, "next", "Next request", respond(true, 0, .Next))
+        }
         if app.files.overview.brief.is_some() || app.files.overview.digest.is_some() {
             ftll.design.button(mut v, t, "brief", if app.files.overview.open { "Show requests" } else { "Catch up" }, .Files(.Overview(.Toggle)))
         }
@@ -270,6 +299,11 @@ pub fn files_composer_enter(app: App) -> Msg {
 pub fn files_inbox_count(app: App) -> u64 { app.files.inbox.rows.len() + app.files.inbox.omitted }
 
 pub fn files_inbox_sidebar(app: App, mut v: ui.View<Msg>) {
+    let requests = app.files.inbox
+    if app.files.overview.open || (decision_current(requests) is .Some(i) && requests.rows[i].card.is_some()) {
+        side_content(app, mut v)
+        return
+    }
     let t = app.theme
     ftll.design.row(mut v, t, "new", "New thread", ftll.design.Row { glyph: ftll.design.GLYPH_SQUARE_PEN, meta: "⌘N" })
     v.on_click(.Reset)
