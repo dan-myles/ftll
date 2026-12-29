@@ -1,0 +1,29 @@
+# Construct subjects
+
+Add a dependency on `ftll.construct`. Export a pure `subject() -> ftll.construct.Subject`
+and a `handle(work: ftll.construct.Work) -> str fails { ftll.construct.Rejected }`
+with the services your package needs. The CLI composition layer registers each
+descriptor once with `subjects.register(your_package.subject())?` on a
+`ftll.construct.Subjects.new()`. Its layer for `ftll.construct.Handlers` switches
+on the subject name and calls that package's handle function. Reject unknown
+names. This keeps construct independent of the feature packages.
+
+- Use the Rust migration subject name and ordered SQL steps verbatim. For a
+  subject without tables, use its package name and an empty steps vector.
+  Register additional migration subjects separately. Startup reads
+  `subjects.all()` in registration order and migrates before starting jobs.
+- List exact command tags in `commands`. Each command has one owner. The
+  router checks the request scope before looking up `subjects.owner(tag)`.
+  Work.Command carries the original request id, the authenticated client
+  device id (None for the owner), and the JSON command. Decode with the
+  protocol type and return encoded Reply JSON. Use Rejected for RPC errors.
+  Agent tools use their authenticated satellite link for caller resolution.
+- List event tags in `events`. Each name from `subjects.listeners(tag)`
+  gets Work.Event with source log, sequence and encoded event. Deduplicate
+  durable effects by source log and sequence.
+- List background tasks in `jobs`. The host starts Work.Job by name in
+  its task scope after recovery. Event and job results carry no reply body.
+  Keep database claims atomic and network waits outside write transactions.
+
+The registration API is in `subjects.blood`. The host wiring and runtime
+dispatch are still pending.

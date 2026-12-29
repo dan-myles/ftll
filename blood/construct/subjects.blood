@@ -1,0 +1,69 @@
+namespace ftll.construct
+
+pub struct Subject {
+    pub name: str
+    pub steps: Vec<str>
+    pub commands: Vec<str>
+    pub events: Vec<str>
+    pub jobs: Vec<str>
+}
+
+pub enum Work {
+    Command { request: str, device: Option<str>, json: str }
+    Event { log: str, seq: u64, json: str }
+    Job { name: str }
+}
+
+pub struct Rejected {
+    pub code: str
+    pub message: str
+}
+
+pub service Handlers {
+    fn handle(subject: str, work: Work) -> str fails { Rejected }
+}
+
+pub struct Subjects {
+    priv entries: Vec<Subject>
+}
+
+pub fn Subjects.new() -> Subjects {
+    Subjects { entries: [] }
+}
+
+pub fn Subjects.register(mut subjects: Subjects, move subject: Subject) fails { Rejected } {
+    let names: Set<str> = Set.new()
+    for tag in subject.commands {
+        if tag.is_empty() || !names.insert(tag.clone()) || subjects.owner(tag) is .Some(_) {
+            fail Rejected { code: "bad_request", message: "Invalid or duplicate command $tag" }
+        }
+    }
+    for entry in subjects.entries {
+        if entry.name == subject.name {
+            fail Rejected { code: "bad_request", message: "Duplicate subject ${subject.name}" }
+        }
+    }
+    if subject.name.is_empty() {
+        fail Rejected { code: "bad_request", message: "Missing subject name" }
+    }
+    subjects.entries.push(move subject)
+}
+
+pub fn Subjects.owner(subjects: Subjects, tag: str) -> Option<str> {
+    for entry in subjects.entries {
+        if entry.commands.contains(tag) { return .Some(entry.name.clone()) }
+    }
+    .None
+}
+
+pub fn Subjects.listeners(subjects: Subjects, tag: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for entry in subjects.entries {
+        if entry.events.contains(tag) { names.push(entry.name.clone()) }
+    }
+    names
+}
+
+pub fn Subjects.all(subjects: Subjects) -> [Subject] {
+    subjects.entries.view_of()
+}

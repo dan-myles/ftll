@@ -1,0 +1,11 @@
+namespace ftll.construct
+
+test "a duplicate command cannot replace its handler or register any other routes" {
+    let subjects = Subjects.new()
+    subjects.register(Subject { name: "one", steps: [], commands: ["a"], events: ["e"], jobs: [] })?
+    let result = try subjects.register(Subject { name: "two", steps: [], commands: ["b", "a"], events: ["e"], jobs: [] })
+    assert result is .Err(_)
+    assert subjects.owner("a") == .Some("one")
+    assert subjects.owner("b") == .None
+    assert subjects.listeners("e") == ["one"]
+}
