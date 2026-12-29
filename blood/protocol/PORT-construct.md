@@ -18,7 +18,7 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | hub/dream.rs | hub_dream.blood | Wire types. Includes command and record helpers. |
 | captain.rs | captain.blood, captain_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | swarm.rs | swarm.blood, swarm_serde_tests.blood | Batch validation, launch expansion, rollups and wire examples. |
-| automation.rs | automation.blood, automation_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| automation.rs | automation.blood, automation_validation.blood, automation_serde_tests.blood | Schedule and action validation, webhook expansion, repository restrictions and wire examples. Using swarm planning for batch limits. |
 | executor.rs | executor.blood, executor_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | setup.rs | setup.blood, setup_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | fleet.rs | fleet.blood, fleet_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |

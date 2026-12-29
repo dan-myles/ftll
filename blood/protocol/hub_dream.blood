@@ -223,3 +223,14 @@ pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
         .Revert { project, .. } => project.clone(),
     }
 }
+
+pub struct Invalid { pub message: str }
+
+pub fn Config.check(config: Config) fails { Invalid } {
+    if config.idle_minutes < 1 || config.idle_minutes > 10080 { fail Invalid { message: "Invalid idle time" } }
+    if config.min_events < 1 || config.min_events > 10000 { fail Invalid { message: "Invalid event count" } }
+    if ftll.protocol.automation.parse_time(config.nightly_at).is_none() { fail Invalid { message: "Invalid nightly time" } }
+    if config.timezone is .Some(zone) && (zone.is_empty() || zone.len() > 64) { fail Invalid { message: "Invalid time zone" } }
+    if config.cap_minutes < 1 || config.cap_minutes > MAX_CAP_MINUTES { fail Invalid { message: "Invalid time cap" } }
+    if config.model is .Some(model) && (model.is_empty() || model.len() > 200) { fail Invalid { message: "Invalid model" } }
+}

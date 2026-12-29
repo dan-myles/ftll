@@ -336,3 +336,19 @@ pub fn Command.captain(command: Command) -> CaptainId {
         .DriveWrite { captain, .. } => captain.clone(),
     }
 }
+
+pub fn check_name(name: str) -> str fails { Invalid } {
+    let clean = name.trim()
+    if clean.is_empty() || std.text.char_count(clean) > MAX_NAME { fail Invalid { message: "Invalid captain name" } }
+    clean
+}
+
+pub fn check_id(id: CaptainId) fails { Invalid } {
+    if id.value.is_empty() || id.value.len() > MAX_ID || !ftll.protocol.is_plain(id.value) || id.value.contains(".") {
+        fail Invalid { message: "Invalid captain id" }
+    }
+}
+
+pub fn Command.changes_repositories(command: Command) -> bool {
+    match command { .Repositories { .. } => true, .Create { repositories, .. } => !repositories.is_empty(), _ => false }
+}

@@ -249,3 +249,45 @@ pub fn Command.changes(command: Command) -> bool {
         _ => true,
     }
 }
+
+pub fn Status.is_open(status: Status) -> bool { status != .Closed }
+
+pub fn Report.who(report: Report) -> str {
+    let model = match report.model {
+        .None => report.backend.clone(),
+        .Some(name) => match try std.text.rsplit_once(name, "/") { .Ok(pair) => pair.after, .Err(_) => name.clone() },
+    }
+    "$model on ${report.machine.value}"
+}
+
+pub struct Invalid { pub message: str }
+
+pub fn check_text(what: str, text: str, max: u64) fails { Invalid } {
+    if text.trim().is_empty() || std.text.char_count(text) > max { fail Invalid { message: "Invalid $what" } }
+}
+
+pub fn tags(input: Vec<str>) -> Vec<str> fails { Invalid } {
+    let result: Vec<str> = []
+    for raw in input {
+        let tag = std.text.lower(raw.trim())
+        if tag.is_empty() { continue }
+        if std.text.char_count(tag) > MAX_TAG { fail Invalid { message: "Tag too long" } }
+        for c in tag.chars() { if std.text.is_whitespace(c) { fail Invalid { message: "A tag is one word" } } }
+        if !result.contains(tag) { result.push(move tag) }
+    }
+    if result.len() > MAX_TAGS { fail Invalid { message: "Too many tags" } }
+    result
+}
+
+pub fn Command.validate(command: Command) fails { Invalid } {
+    match command {
+        .List { query } => { if query.text.len() > MAX_TITLE { fail Invalid { message: "Search text too long" } } },
+        .Triage { triage, .. } => {
+            if (triage.priority ?? 0) > LOWEST { fail Invalid { message: "Invalid priority" } }
+            if triage.tags is .Some(list) { let _ = tags(list)? }
+        },
+        .Comment { body, .. } => check_text("comment", body, MAX_COMMENT)?,
+        .Merge { seq, into } => { if seq == into { fail Invalid { message: "An issue cannot be merged into itself" } } },
+        _ => {},
+    }
+}

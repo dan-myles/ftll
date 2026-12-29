@@ -277,3 +277,18 @@ pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
         .RequestSet { project, .. } => project.clone(),
     }
 }
+
+pub fn names_request(text: str, id: u32) -> bool {
+    let tag = "R-$id"
+    let start: u64 = 0
+    while start < text.len() {
+        let .Ok(pos) = try std.text.find_from(text, tag, start) else { break }
+        start = pos + tag.len()
+        if pos > 0 {
+            let c = std.text.decode_char(text, std.text.floor_char_boundary(text, pos - 1)).c
+            if std.text.is_alphanumeric(c) || c == '-' { continue }
+        }
+        if start == text.len() || std.text.byte(text, start) < 48 || std.text.byte(text, start) > 57 { return true }
+    }
+    false
+}

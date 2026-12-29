@@ -140,3 +140,16 @@ pub fn Command.changes(command: Command) -> bool {
         _ => true,
     }
 }
+
+pub fn Mode.name(mode: Mode) -> str {
+    match mode { .Off => "off", .Managed => "managed", .Attach { .. } => "attach", .Cloud { .. } => "cloud" }
+}
+
+pub fn McpResponse.error(status: u16, id: std.json.Value, message: str) -> McpResponse {
+    let body = r#"{"error":{"code":-32000,"message":"#
+    body.push(std.json.encode(message))
+    body.push(r#"},"id":"#)
+    body.push(id.encode())
+    body.push(r#","jsonrpc":"2.0"}"#)
+    McpResponse { status, headers: [ftll.protocol.Pair { first: "content-type", second: "application/json" }], body: move body }
+}

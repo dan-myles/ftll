@@ -205,3 +205,6 @@ pub fn Ask.check(move ask: Ask) -> Ask fails { Invalid } {
     ask.dedupe = if key.is_empty() { .None } else { .Some(move key) }
     ask
 }
+
+pub fn Ask.level(ask: Ask) -> Level { ask.level ?? .Attention }
+pub fn Notice.asks(notice: Notice) -> bool { !notice.options.is_empty() }

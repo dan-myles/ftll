@@ -255,3 +255,9 @@ pub fn Settings.merged(current: Settings, change: Settings) -> Settings {
     if change.triage_issues.is_some() { result.triage_issues = change.triage_issues }
     result
 }
+
+pub fn Settings.coalesce_ms(s: Settings) -> u64 { s.coalesce_ms ?? COALESCE_MS }
+pub fn Settings.wakes_per_hour(s: Settings) -> u32 { s.wakes_per_hour ?? WAKES_PER_HOUR }
+pub fn Settings.rotate_turns(s: Settings) -> u32 { s.rotate_turns ?? ROTATE_TURNS }
+pub fn Settings.rotate_hours(s: Settings) -> u32 { s.rotate_hours ?? ROTATE_HOURS }
+pub fn Settings.fallback_model(s: Settings) -> str { s.fallback_model.clone() ?? FALLBACK_MODEL }

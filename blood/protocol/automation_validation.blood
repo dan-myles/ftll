@@ -1,0 +1,147 @@
+namespace ftll.protocol.automation
+
+pub struct Invalid { pub message: str }
+
+pub fn Weekday.index(day: Weekday) -> u64 {
+    match day { .Mon => 0, .Tue => 1, .Wed => 2, .Thu => 3, .Fri => 4, .Sat => 5, .Sun => 6 }
+}
+
+pub fn Weekday.short(day: Weekday) -> str {
+    match day { .Mon => "Mon", .Tue => "Tue", .Wed => "Wed", .Thu => "Thu", .Fri => "Fri", .Sat => "Sat", .Sun => "Sun" }
+}
+
+pub fn parse_time(text: str) -> Option<ftll.protocol.Triple<u8, u8, u8>> {
+    let fields = text.trim().split(":")
+    if fields.len() < 2 || fields.len() > 3 { return .None }
+    for field in fields {
+        if field.len() != 2 { return .None }
+        for c in field.chars() { if c < '0' || c > '9' { return .None } }
+    }
+    let h = std.num.parse_u64(fields[0]) ?? 60
+    let m = std.num.parse_u64(fields[1]) ?? 60
+    let s = if fields.len() == 3 { std.num.parse_u64(fields[2]) ?? 60 } else { 0 }
+    if h > 23 || m > 59 || s > 59 { return .None }
+    .Some(ftll.protocol.Triple { first: h.to_u8(), second: m.to_u8(), third: s.to_u8() })
+}
+
+pub fn parse_date(text: str) -> Option<ftll.protocol.Triple<i16, i8, i8>> {
+    let fields = text.trim().split("-")
+    if fields.len() != 3 || fields[0].len() != 4 || fields[1].len() != 2 || fields[2].len() != 2 { return .None }
+    let y = std.num.parse_u64(fields[0]) ?? 10000
+    let m = std.num.parse_u64(fields[1]) ?? 0
+    let d = std.num.parse_u64(fields[2]) ?? 0
+    if y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    .Some(ftll.protocol.Triple { first: y.to_i16(), second: m.to_i8(), third: d.to_i8() })
+}
+
+pub fn Schedule.check(schedule: Schedule) fails { Invalid } {
+    if schedule is .Once { date, .. } && parse_date(date).is_none() { fail Invalid { message: "Invalid date" } }
+    match schedule {
+        .Once { time, timezone, .. } | .FixedTime { time, timezone, .. } => {
+            if parse_time(time).is_none() || timezone.trim().is_empty() { fail Invalid { message: "Invalid time or missing time zone" } }
+        },
+        .Interval { every_ms } => {
+            if every_ms < MIN_INTERVAL_MS || every_ms > MAX_INTERVAL_MS { fail Invalid { message: "Interval must be between a minute and a year" } }
+        },
+    }
+}
+
+pub fn BatchAction.launch(action: BatchAction, move batch: ftll.protocol.swarm.BatchId, move project: ftll.protocol.ProjectId, name: str) -> ftll.protocol.swarm.Launch {
+    ftll.protocol.swarm.Launch {
+        batch: move batch, project: move project,
+        owner: match action.captain { .Some(id) => .Named { captain: id.clone() }, .None => .Project },
+        title: if action.title.trim().is_empty() { name.trim() } else { action.title.trim() },
+        brief: action.brief.clone(), items: action.items.clone(), models: action.models.clone(),
+        max_parallel: action.max_parallel, retry: action.retry, collect: action.collect, stages: action.stages.clone(),
+    }
+}
+
+priv fn selected(body: str, pointer: str) -> std.json.Value fails { Invalid } {
+    let .Ok(value) = try std.json.Value.parse(body) else { fail Invalid { message: "The body is not JSON" } }
+    if pointer.is_empty() { return value }
+    if !pointer.starts_with("/") { fail Invalid { message: "Invalid JSON pointer" } }
+    let path = pointer.split("/")
+    for i in 1..path.len() {
+        let key = std.text.replace(std.text.replace(path[i], "~1", "/"), "~0", "~")
+        if value.is_array() {
+            if key.starts_with("+") || (key.len() > 1 && key.starts_with("0")) { fail Invalid { message: "Invalid array index" } }
+            let index = std.num.parse_u64(key) ?? value.len()
+            let .Some(child) = value.at_view(index) else { fail Invalid { message: "Missing array item" } }
+            value = child.to_owned()
+        } else {
+            let .Some(child) = value.get_view(key) else { fail Invalid { message: "Missing field" } }
+            value = child.to_owned()
+        }
+    }
+    value
+}
+
+pub fn BatchAction.with_payload(action: BatchAction, body: str) -> BatchAction fails { Invalid } {
+    let .Some(pointer) = action.items_from else { return action.clone() }
+    let list = selected(body, pointer)?
+    if !list.is_array() || list.len() > ftll.protocol.swarm.MAX_ITEMS { fail Invalid { message: "Expected a bounded item list" } }
+    let result = action.clone()
+    result.items_from = .None
+    result.items = []
+    for i in 0..list.len() {
+        let .Some(entry) = list.at_view(i) else { fail Invalid { message: "Missing item" } }
+        let item: ftll.protocol.swarm.ItemSpec = match entry {
+            .Str { value } => ftll.protocol.swarm.ItemSpec { key: value.clone() },
+            .Number { value } => ftll.protocol.swarm.ItemSpec { key: value.text.clone() },
+            .Object { .. } => {
+                let .Ok(spec) = try std.json.decode<ftll.protocol.swarm.ItemSpec>(entry.encode()) else { fail Invalid { message: "Invalid item" } }
+                if spec.project.is_some() { fail Invalid { message: "A webhook cannot select a batch repository" } }
+                spec
+            },
+            _ => fail Invalid { message: "Expected a key or an object" },
+        }
+        result.items.push(move item)
+    }
+    result
+}
+
+pub fn BatchAction.check(action: BatchAction, trigger: Trigger) fails { Invalid } {
+    if action.brief.len() > ftll.protocol.swarm.MAX_BRIEF { fail Invalid { message: "Brief too long" } }
+    if action.items_from.is_some() != action.items.is_empty() { fail Invalid { message: "Give exactly one item source" } }
+    let probe = action.clone()
+    if action.items_from is .Some(pointer) {
+        if !(trigger is .Webhook) || !(pointer.is_empty() || pointer.starts_with("/")) { fail Invalid { message: "Expected a webhook and JSON pointer" } }
+        probe.items = [ftll.protocol.swarm.ItemSpec { key: "item", brief: if action.brief.trim().is_empty() { .Some("brief") } else { .None } }]
+    }
+    let launch = probe.launch(ftll.protocol.swarm.BatchId { value: "probe" }, ftll.protocol.ProjectId { value: "project" }, "Batch")
+    if (try launch.planned()) is .Err(error) { fail Invalid { message: error.message } }
+}
+
+pub fn Draft.check(draft: Draft) fails { Invalid } {
+    let name = draft.name.trim()
+    if name.is_empty() || std.text.char_count(name) > MAX_NAME { fail Invalid { message: "Invalid automation name" } }
+    if draft.trigger is .Schedule { schedule } { schedule.check()? }
+    match draft.action {
+        .WakeSwarm { hint, .. } => { if hint.len() > MAX_TEXT { fail Invalid { message: "Hint too long" } } },
+        .StartThread { template } => {
+            if template.brief.trim().is_empty() || template.brief.len() > MAX_TEXT || (template.title.clone() ?? "").len() > 1024 {
+                fail Invalid { message: "Invalid thread title or brief" }
+            }
+        },
+        .ContinueThread { message, .. } => {
+            if message.trim().is_empty() || message.len() > MAX_TEXT { fail Invalid { message: "Invalid message" } }
+        },
+        .LaunchSwarm { value } => value.check(draft.trigger)?,
+    }
+}
+
+pub fn Automation.last(automation: Automation) -> Option<Fire> {
+    if automation.fires.is_empty() { .None } else { .Some(automation.fires[0].clone()) }
+}
+
+pub fn Automations.get(list: Automations, id: AutomationId) -> Option<Automation> {
+    for automation in list.automations { if automation.id == id { return .Some(automation.clone()) } }
+    .None
+}
+
+test "webhooks can supply batch keys but cannot select a repository" {
+    let action = BatchAction { items_from: .Some("/a~1b/0") }
+    let parsed = action.with_payload(r#"{"a/b":[["one",2,{"key":"three"}]]}"#)?
+    assert(parsed.items.len() == 3 && parsed.items[1].key == "2" && parsed.items_from.is_none())
+    assert((try action.with_payload(r#"{"a/b":[[{"key":"three","project":"other"}]]}"#)) is .Err(_))
+}
