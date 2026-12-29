@@ -7,16 +7,22 @@ pub struct ToolForm {
     target: str = ""
     manage: str = ""
     revision: Option<ftll.protocol.config.Rev> = .None
-    report: str = ""
+    remote: bool = true
     removing: bool = false
 }
 
-pub enum ToolEdit { Machine(ftll.protocol.MachineId), Edit, Add, Cancel, Name(str), Target(str), Manage(str), Save, Remove }
+pub enum ToolEdit { Transport(bool), Machine(ftll.protocol.MachineId), Edit, Add, Cancel, Name(str), Target(str), Manage(str), Save, Remove }
 
 priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
+    if p.remote.server_pending && !(action is .Cancel) { return }
+    if (action is .Remove || action is .Edit) && p.remote.inspecting.contains(p.services.form.manage) { return }
     p.error = .None
     match move action {
+        .Transport(remote) => {
+            if p.services.form.open && p.services.form.revision.is_none() { p.services.form.remote = remote }
+        }
         .Machine(id) => {
+            if !p.services.form.open || p.services.form.revision.is_some() || !p.targets.contains(.Machine { machine: id.clone() }) { return }
             if p.services.form.machines.contains(id) { p.services.form.machines.retain { m => m != id } }
             else { p.services.form.machines.push(move id) }
         }
@@ -24,28 +30,43 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
         .Cancel => p.services.form = ToolForm {}
         .Name(text) => p.services.form.name = move text
         .Target(text) => p.services.form.target = move text
-        .Manage(name) => p.services.form = ToolForm { manage: move name }
+        .Manage(name) => {
+            for entry in p.services.servers {
+                if entry.server.name == name { p.services.form = ToolForm { manage: move name, revision: .Some(entry.revision) }; return }
+            }
+        }
         .Edit => {
             for entry in p.services.servers {
                 if entry.server.name != p.services.form.manage { continue }
+                if p.services.form.revision != .Some(entry.revision) { p.error = .Local("This server changed. Open it again."); return }
                 let target = match entry.server.transport {
                     .Local { command, .. } => std.text.join(command, " ")
                     .Remote { url, .. } => url.clone()
                     .Executor => return
                 }
-                p.services.form = ToolForm { open: true, name: entry.server.name.clone(), target, revision: .Some(entry.revision) }
+                p.services.form = ToolForm { open: true, name: entry.server.name.clone(), target, remote: entry.server.transport is .Remote, revision: .Some(entry.revision) }
                 return
             }
         }
         .Remove => {
+            let current = for entry in p.services.servers {
+                if entry.server.name == p.services.form.manage && p.services.form.revision == .Some(entry.revision) { break true }
+            } else { false }
+            if !current { p.error = .Local("This server changed. Open it again."); return }
             if !p.services.form.removing { p.services.form.removing = true; return }
             let name = p.services.form.manage.clone()
             service_request(mut p, .Tools(.McpDelete { name }))
         }
         .Save => {
+            if !p.services.form.open { return }
             let name = p.services.form.name.trim()
             let target = p.services.form.target.trim()
-            let transport: ftll.protocol.config.Transport = if target.starts_with("https://") || target.starts_with("http://") {
+            let url = target.starts_with("https://") || target.starts_with("http://")
+            if url != p.services.form.remote {
+                p.error = if url { .Local("Choose HTTP to use a server URL.") } else { .Local("Enter an HTTP server URL.") }
+                return
+            }
+            let transport: ftll.protocol.config.Transport = if url {
                 .Remote { url: target.clone() }
             } else { .Local { command: std.text.split_whitespace(target), cwd: .None } }
             let server = ftll.protocol.config.McpServer { name, transport, disabled: false, broker: [] }
@@ -73,7 +94,6 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
             let selected = p.services.form.machines.clone()
             let name = server.name.clone()
             if p.remote.live {
-                if p.remote.server_pending { p.error = .Local("Wait for the current server change."); return }
                 p.remote.server_pending = true
                 p.remote.queue(.Config(.McpPut { server, expect }), .SaveServer(name, selected))
                 return
@@ -89,72 +109,163 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
 }
 
 priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
     let form = p.services.form
-    if !form.open { ftll.design.button(mut v, t, "add", t.word("Add MCP server"), .Preferences(.Tool(.Add))) }
+    v.row("header", ui.Box { align: .Center, pad: ui.Insets { bottom: ftll.design.SPACE_X4 } }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", settings_word(t, "Tools"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            ftll.design.paragraph(mut v, t, "about", if es { "Servidores MCP compartidos por tu Construct." } else { "MCP servers shared by your construct." }, t.ink2)
+        }
+        ftll.design.button(mut v, t, "add", t.word("Add server"), .Preferences(.Tool(.Add)), ftll.design.Button { tone: .Primary })
+    }
+    let selected = for i in 0..p.targets.len() { if p.targets[i] == p.level { break i } } else { 0 }
+    let labels = [settings_word(t, target_name(level)) for level in p.targets]
+    ftll.design.rule(mut v, t, "scope-rule")
+    v.row("scope", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW + ftll.design.SPACE_X4, align: .Center, pad: ui.Insets { bottom: ftll.design.SPACE_X4 } }) { mut v =>
+        ftll.design.row(mut v, t, "label", if es { "Asignar servidores a" } else { "Assign servers for" },
+            ftll.design.Row { detail: if es { "Cada control solo cambia esta asignación." } else { "Each switch changes only this assignment." } })
+        v.col("input", ui.Box { w: .Fixed(ftll.design.SIZE_MENU) }) { mut v =>
+            ftll.design.select(mut v, t, "target", t.word("Settings scope"), labels, .Some(selected), p.menu == "tool-scope",
+                .Preferences(.Menu("tool-scope")), |i| .Preferences(.Target(p.targets[i].clone())))
+        }
+    }
     for entry in p.services.servers {
         let name = entry.server.name
+        let assigned = p.services.assignments.lookup(name) ?? []
+        let enabled = assigned.contains(p.level)
+        let managing = form.manage == name
         let detail = match entry.server.transport {
-            .Remote { .. } => t.word("Remote server")
-            .Local { .. } => t.word("Local command")
+            .Remote { .. } => "HTTP"
+            .Local { .. } => if es { "Servidor local" } else { "Local server" }
             .Executor => "Executor"
         }
+        if assigned.is_empty() { detail.push(if es { " · Sin asignar" } else { " · Not assigned" }) }
+        for level in assigned { detail.push(" · ${settings_word(t, target_name(level))}") }
+        if p.services.tested.lookup(name) is .Some(count) { detail.push(if es { " · $count herramientas" } else { " · $count tools" }) }
+        if p.services.exposed.lookup(name).is_some() { detail.push(if es { " · En Executor" } else { " · In Executor" }) }
+        if p.remote.inspecting.contains(name) { detail.push(if es { " · Comprobando…" } else { " · Checking…" }) }
+        if entry.server.disabled { detail.push(" · ${t.word("Disabled")}") }
         ftll.design.rule(mut v, t, "rule-$name")
-        v.col(name, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            v.row("server", ui.Box { align: .Center }) { mut v =>
+        v.col(name, ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.row("server", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.lamp(mut v, t, "status", if enabled && !entry.server.disabled { .Live } else { .Off }, ftll.design.SPACE_X2)
                 ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail })
-                ftll.design.button(mut v, t, "manage", t.word("Manage"), .Preferences(.Tool(.Manage(name.clone()))))
+                if managing { ftll.design.button(mut v, t, "done", t.word("Done"), .Preferences(.Tool(.Cancel))) }
+                else { ftll.design.button(mut v, t, "manage", t.word("Manage"), .Preferences(.Tool(.Manage(name.clone())))) }
+                ftll.design.switch(mut v, t, "assigned", "$name · ${settings_word(t, target_name(p.level))}", enabled,
+                    .Preferences(.Service(.Assignments(.McpAssign { server: name.clone(), level: p.level.clone(), on_: !enabled }))))
             }
-            if form.manage == name {
-                v.row("inspect", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    if !(entry.server.transport is .Executor) {
-                        ftll.design.button(mut v, t, "edit", t.word("Edit"), .Preferences(.Tool(.Edit)))
-                        ftll.design.button(mut v, t, "executor", t.word("Add to Executor"), .Preferences(.Service(.Inspect(.ToExecutor { name: name.clone() }))))
-                    }
-                    ftll.design.button(mut v, t, "test", t.word("Test server"), .Preferences(.Service(.Inspect(.Test { name: name.clone() }))))
-                }
-                if !form.report.is_empty() { ftll.design.paragraph(mut v, t, "report", form.report, t.ink2) }
+            if managing {
                 if !entry.used_by.is_empty() { ftll.design.paragraph(mut v, t, "usage", std.text.join(entry.used_by, ", "), t.ink2) }
-                let assigned = p.services.assignments.lookup(name) ?? []
-                for level in p.targets {
-                    let label = target_name(level)
-                    let enabled = assigned.contains(level)
-                    v.row(label, ui.Box { align: .Center }) { mut v =>
-                        ftll.design.label(mut v, t, "title", label, ftll.design.TEXT_UI, t.ink)
-                        v.spacer("space", .Fill, .Hug)
-                        ftll.design.switch(mut v, t, "assigned", "$name · $label", enabled,
-                            .Preferences(.Service(.Assignments(.McpAssign { server: name.clone(), level: level.clone(), on_: !enabled }))))
+                v.row("inspect", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    let quiet = ftll.design.Button { tone: .Quiet }
+                    ftll.design.button(mut v, t, "test", if es { "Probar" } else { "Test" }, .Preferences(.Service(.Inspect(.Test { name: name.clone() }))), quiet)
+                    if !(entry.server.transport is .Executor) {
+                        ftll.design.button(mut v, t, "executor", t.word("Add to Executor"), .Preferences(.Service(.Inspect(.ToExecutor { name: name.clone() }))), quiet)
+                        ftll.design.button(mut v, t, "edit", t.word("Edit"), .Preferences(.Tool(.Edit)), quiet)
                     }
+                    ftll.design.button(mut v, t, "remove", if form.removing { t.word("Confirm removal") } else { t.word("Remove") },
+                        .Preferences(.Tool(.Remove)), ftll.design.Button { tone: if form.removing { .Destructive } else { .Quiet } })
                 }
-                v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "remove", if form.removing { t.word("Confirm removal") } else { t.word("Remove server") }, .Preferences(.Tool(.Remove)), ftll.design.Button { tone: .Destructive })
-                    ftll.design.button(mut v, t, "done", t.word("Done"), .Preferences(.Tool(.Cancel)))
-                }
+                ftll.design.paragraph(mut v, t, "executor-help", if es { "Executor guarda las herramientas y sus claves en tu Construct. Añade un servidor a Executor para iniciar sesión allí." }
+                    else { "Executor keeps tools and their keys on your construct. Add a server to Executor to sign in there." }, t.ink2, ftll.design.TEXT_UI)
             }
         }
     }
 }
 
 priv fn tool_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
     let form = p.services.form
-    ftll.design.card(mut v, t, "form") { mut v =>
-        ftll.design.label(mut v, t, "heading", if form.revision.is_some() { t.word("Edit MCP server") } else { t.word("Add MCP server") }, ftll.design.FONT_BODY_STRONG, t.ink)
-        if form.revision.is_some() { ftll.design.label(mut v, t, "name", form.name, ftll.design.FONT_LABEL, t.ink) }
-        else { ftll.design.field(mut v, t, "name", t.word("Server name"), form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
-        ftll.design.field(mut v, t, "target", t.word("Server URL or command"), form.target, |move text| .Preferences(.Tool(.Target(move text))))
-        v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
-        if form.revision.is_none() {
-            ftll.design.label(mut v, t, "assign", t.word("Use on these machines"), ftll.design.FONT_BODY_STRONG, t.ink)
+    let editing = form.revision.is_some()
+    v.row("heading", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "title", if editing { t.word("Edit MCP server") } else if es { "Añadir un servidor MCP" } else { "Add an MCP server" }, ftll.design.BRAND_PANEL_TITLE, t.ink)
+        v.describe_heading()
+        v.spacer("space", .Fill, .Hug)
+        icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Preferences(.Tool(.Cancel)))
+    }
+    ftll.design.label(mut v, t, "name-label", t.word("Name"), ftll.design.FONT_BODY_STRONG, t.ink)
+    if editing { ftll.design.label(mut v, t, "name", form.name, ftll.design.BRAND_PANEL_TITLE, t.ink) }
+    else { ftll.design.field(mut v, t, "name", t.word("Server name"), form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
+    ftll.design.label(mut v, t, "transport-label", if es { "Transporte" } else { "Transport" }, ftll.design.FONT_BODY_STRONG, t.ink)
+    if editing { ftll.design.label(mut v, t, "transport", if form.remote { "HTTP" } else { "Local" }, ftll.design.TEXT_UI, t.ink2) }
+    else { ftll.design.segmented(mut v, t, "transport", ["HTTP", "Local"], if form.remote { 0 } else { 1 }, ftll.design.SIZE_DIALOG, |i| .Preferences(.Tool(.Transport(i == 0)))) }
+    let label = if form.remote { if es { "URL del servidor" } else { "Server URL" } } else { t.word("Command") }
+    ftll.design.label(mut v, t, "target-label", label, ftll.design.FONT_BODY_STRONG, t.ink)
+    ftll.design.field(mut v, t, "target", label, form.target, |move text| .Preferences(.Tool(.Target(move text))))
+    v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
+    if !editing {
+        v.col("machines", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             for level in p.targets {
                 let .Machine { machine } = level else { continue }
-                v.row(machine.value, ui.Box { align: .Center }) { mut v =>
-                    ftll.design.row(mut v, t, "label", machine.value)
-                    ftll.design.switch(mut v, t, "include", machine.value, form.machines.contains(machine), .Preferences(.Tool(.Machine(machine.clone()))))
+                let kept = form.machines.contains(machine)
+                let size = ftll.design.SPACE_X4
+                let box = v.style(ui.Style { border_w: 1.0, border: .Some(if kept { t.ink } else { t.line_strong }),
+                    bg: .Some(if kept { t.ink } else { ui.Color.clear() }), radius: ftll.design.RADIUS_CHIP, transition: t.transition(ftll.design.SNAP) })
+                v.row(machine.value, ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SPACE_X6 }) { mut v =>
+                    v.row("check", ui.Box { style: box, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
+                        if kept { ftll.design.icon(mut v, "tick", ftll.design.GLYPH_CHECK, t.base, ftll.design.SIZE_GLYPH) }
+                    }
+                    ftll.design.label(mut v, t, "label", machine.value, ftll.design.TEXT_UI, t.ink)
                 }
+                v.on_click(.Preferences(.Tool(.Machine(machine.clone()))))
+                v.describe_click_label(machine.value)
+                v.describe_switch(kept)
             }
         }
-        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "save", if form.revision.is_some() { t.word("Save") } else { t.word("Add server") }, .Preferences(.Tool(.Save)))
-            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Tool(.Cancel)))
+    }
+    ftll.design.paragraph(mut v, t, "hint", if es { "Guarda las claves en los secretos de tu Construct. No las incluyas en la URL ni en el comando." }
+        else { "Keep keys in your construct’s secrets. Leave them out of the URL or command." }, t.ink2, ftll.design.TEXT_UI)
+    ftll.design.rule(mut v, t, "divider")
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Tool(.Cancel)), ftll.design.Button { tone: .Quiet, hint: "esc" })
+        ftll.design.button(mut v, t, "save", if editing { t.word("Save") } else { t.word("Add server") }, .Preferences(.Tool(.Save)),
+            ftll.design.Button { tone: .Primary, hint: "↵", look: if p.remote.server_pending { .Disabled } else { .Rest } })
+    }
+}
+
+priv fn tool_report(mut p: Preferences, name: str, report: ftll.protocol.catalog.Reply) {
+    match report {
+        .Exposures { exposed } => p.services.exposed = exposed.clone()
+        .Tested { tools } => p.services.tested.insert(name.clone(), tools.len())
+        .Exposed { exposed, tools } => {
+            let _ = p.remote.latest.remove("exposures")
+            p.services.exposed.insert(name.clone(), exposed.clone())
+            if p.remote.live { p.remote.queue(.Catalog(.Exposed), .Exposures) }
+            p.services.tested.insert(name.clone(), tools.len())
         }
     }
+}
+
+// Each assignment returns the entire map. Wait for the previous write before
+// sending another and invalidate any reads that started before this write.
+priv fn queue_assignment(mut p: Preferences, server: str, level: ftll.protocol.settings.Level, on_: bool, move remaining: Vec<ftll.protocol.MachineId>, initial: bool) {
+    let _ = p.remote.latest.remove("assignments")
+    p.remote.server_pending = true
+    p.remote.queue(.Settings(.McpAssign { server: server.clone(), level: level.clone(), on_ }),
+        .AssignServer(server.clone(), level.clone(), on_, move remaining, initial))
+}
+
+priv fn next_assignment(mut p: Preferences, server: str, machines: Vec<ftll.protocol.MachineId>) {
+    if machines.is_empty() {
+        p.remote.queue(.Settings(.McpAssignments), .Assignments)
+        return
+    }
+    let remaining = machines.clone()
+    let machine = remaining.remove(0) catch { std.NotFound {} => return }
+    queue_assignment(mut p, server, .Machine { machine }, true, move remaining, true)
+}
+
+priv fn tool_catalog(mut p: Preferences, move servers: Vec<ftll.protocol.config.Catalogued>) {
+    for old in p.services.servers {
+        let same = for entry in servers {
+            if entry.server.name == old.server.name && entry.revision == old.revision { break true }
+        } else { false }
+        if same { continue }
+        let _ = p.services.tested.remove(old.server.name)
+        if p.services.form.manage == old.server.name { p.services.form = ToolForm {} }
+    }
+    p.services.servers = move servers
 }

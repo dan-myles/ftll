@@ -129,6 +129,7 @@ priv fn scripted_service(command: SettingsRequest, p: Preferences) -> Preference
             fail Unavailable { reason: "That update has already changed." }
         }
         .Tools(.McpList) => .Servers(s.servers.clone())
+        .Inspect(.Exposed) => .ToolReport(.Exposures { exposed: s.exposed.clone() })
         .Inspect(.Test { name }) | .Inspect(.ToExecutor { name }) => {
             let exists = for entry in s.servers { if entry.server.name == name { break true } } else { false }
             if !exists { fail Unavailable { reason: "Server no longer available." } }
@@ -224,9 +225,13 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
                 sample_tool("github", .Local { command: ["npx", "-y", "@modelcontextprotocol/server-github"], cwd: .None }),
                 sample_tool("linear", .Remote { url: "https://mcp.linear.app/mcp" })
             ]
+            p.targets.retain { level => !(level is .Machine) }
+            for host in ["Iris", "studio", "pi"] { p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: host.clone() } }) }
             p.services.assignments.insert("github", [.Global])
+            p.services.tested.insert("github", 26)
+            p.services.exposed.insert("linear", ftll.protocol.catalog.Exposed { app: "linear", slug: "linear", at_: 0 })
             if name == "settings-tools-add" { p.services.form = ToolForm { open: true, name: "sentry", target: "https://mcp.sentry.dev/mcp" } }
-            if name == "settings-tools-manage" { p.services.form.manage = "github" }
+            if name == "settings-tools-manage" { p.services.form = ToolForm { manage: "github", revision: .Some(p.services.servers[0].revision) } }
         }
         _ => return false
     }

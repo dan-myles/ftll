@@ -383,7 +383,14 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         }
         .ReviewCommand(cmd) => review_command(mut p, move cmd)
         .Service(request) => service_request(mut p, move request)
-        .Tool(edit) => tool_edit(mut p, move edit)
+        .Tool(edit) => {
+            let opening = edit is .Add || edit is .Edit
+            tool_edit(mut p, move edit)
+            if opening && p.services.form.open {
+                let field = if p.services.form.revision.is_some() { "target" } else { "name" }
+                cmds.focus(ui.key("page").child("settings-layer").child("sheet").child("center").child("scroll").child("form").child(field))
+            }
+        }
         .Store(event) => store_action(mut p, move event)
         .Vault(event) => {
             if p.login.listing && p.login.provider.is_empty() && (event is .Add || event is .Endpoint || event is .Import) { login_update(mut p, .Cancel) }

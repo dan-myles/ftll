@@ -35,11 +35,12 @@ pub enum SettingsAwait {
     Backup(str)
     Update
     UpdateLogs(str, ftll.protocol.UpdateTarget)
-    Inspect
+    Inspect(str, Option<ftll.protocol.config.Rev>)
+    Exposures
     Servers
     SaveServer(str, Vec<ftll.protocol.MachineId>)
     ChangeServer
-    InitialAssignment
+    AssignServer(str, ftll.protocol.settings.Level, bool, Vec<ftll.protocol.MachineId>, bool)
     Assignments
 }
 
@@ -54,6 +55,7 @@ pub struct RemoteSettings {
     live: bool = false
     loaded: bool = false
     server_pending: bool = false
+    inspecting: Set<str> = Set.new()
     changing_account: bool = false
     saving: bool = false
     outbox: Vec<SettingsCall> = []
@@ -87,6 +89,7 @@ priv fn load_remote_page(mut p: Preferences) {
         .Usage => { let days = p.services.days; p.remote.queue(.Settings(.Usage { days }), .Usage(days)) }
         .Tools => {
             p.remote.queue(.Config(.McpList), .Servers)
+            p.remote.queue(.Catalog(.Exposed), .Exposures)
             p.remote.queue(.Settings(.McpAssignments), .Assignments)
         }
         _ => ()
@@ -111,6 +114,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
         .GitHubBudget => "github-budget"
         .Usage(_) => "usage"
         .Slack(_) => "slack"
+        .Exposures => "exposures"
         .Servers => "servers"
         .Backup(name) if name.is_empty() => "backup"
         .Update | .UpdateLogs(_, _) => "update"
@@ -227,7 +231,26 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     if asked is .Update || asked is .UpdateLogs { app.preferences.services.pending_update = false }
     if asked is .Write || asked is .FirstWrite { app.preferences.remote.saving = false }
-    if asked is .SaveServer { app.preferences.remote.server_pending = false }
+    if asked is .Inspect(name, _) {
+        let _ = app.preferences.remote.inspecting.remove(name)
+        if input is .Failed {
+            let _ = app.preferences.services.tested.remove(name)
+            app.preferences.error = .Local("Could not confirm the server request.")
+            return
+        }
+    }
+    if asked is .SaveServer || asked is .ChangeServer || asked is .AssignServer { app.preferences.remote.server_pending = false }
+    if asked is .AssignServer(name, level, on_, remaining, initial) {
+        if input is .Reply(_, .Settings(.Assignments { assignments })) && (assignments.lookup(name) ?? []).contains(level) == on_ {
+            app.preferences.services.assignments = assignments.clone()
+            next_assignment(mut app.preferences, name, remaining)
+        } else {
+            app.preferences.error = if initial { .Local("Server saved. A machine assignment was not confirmed.") } else { .Local("Assignment not confirmed. Check the server and try again.") }
+            app.preferences.remote.queue(.Settings(.McpAssignments), .Assignments)
+        }
+        send_settings(mut app)
+        return
+    }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
         if asked is .Allowance { app.preferences.allowance.clear(); return }
@@ -381,22 +404,28 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             }
         }
         .Release(.Status { status }) if asked is .Update => p.services.update = .Some(status.clone())
-        .Catalog(report) if asked is .Inspect => service_result(mut p, .ToolReport(report.clone()), "")
-        .Config(.McpServers { servers }) if asked is .Servers => p.services.servers = servers.clone()
+        .Catalog(report) if asked is .Inspect => {
+            let .Inspect(name, revision) = asked else { return }
+            for entry in p.services.servers {
+                if entry.server.name == name && revision == .Some(entry.revision) { tool_report(mut p, name, report); return }
+            }
+        }
+        .Catalog(.Exposures { exposed }) if asked is .Exposures => p.services.exposed = exposed.clone()
+        .Config(.McpServers { servers }) if asked is .Servers => tool_catalog(mut p, servers.clone())
         .Config(.Changed { .. }) if asked is .SaveServer => {
             let .SaveServer(name, machines) = asked else { return }
             if p.services.form.name.trim() == name { p.services.form = ToolForm {} }
             p.remote.queue(.Config(.McpList), .Servers)
-            for machine in machines {
-                p.remote.queue(.Settings(.McpAssign { server: name.clone(), level: .Machine { machine: machine.clone() }, on_: true }), .InitialAssignment)
-            }
+            let _ = p.services.tested.remove(name)
+            next_assignment(mut p, name, machines)
         }
-        .Settings(.Assignments { .. }) if asked is .InitialAssignment => p.remote.queue(.Settings(.McpAssignments), .Assignments)
         .Config(.Changed { .. }) if asked is .ChangeServer => {
             p.services.form = ToolForm {}
+            p.remote.queue(.Settings(.McpAssignments), .Assignments)
             p.remote.queue(.Config(.McpList), .Servers)
         }
         .Settings(.Assignments { assignments }) if asked is .Assignments => {
+            if p.remote.server_pending { return }
             p.services.assignments = assignments.clone()
             p.remote.queue(.Config(.McpList), .Servers)
         }

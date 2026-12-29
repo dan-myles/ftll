@@ -15,6 +15,8 @@ pub struct SettingsServices {
     daily: Vec<ftll.protocol.UsageDay> = []
     servers: Vec<ftll.protocol.config.Catalogued> = []
     assignments: Map<str, Vec<ftll.protocol.settings.Level>> = Map.new()
+    tested: Map<str, u64> = Map.new()
+    exposed: Map<str, ftll.protocol.catalog.Exposed> = Map.new()
     form: ToolForm = ToolForm {}
 }
 
@@ -43,6 +45,7 @@ priv fn load_service(mut p: Preferences) needs { Client } {
         .Usage => { let days = p.services.days; service_request(mut p, .Usage(days)) }
         .Tools => {
             service_request(mut p, .Tools(.McpList))
+            if p.error.is_empty() { service_request(mut p, .Inspect(.Exposed)) }
             if p.error.is_empty() { service_request(mut p, .Assignments(.McpAssignments)) }
         }
         _ => ()
@@ -54,6 +57,22 @@ priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs
         if p.services.pending_update { return }
         p.services.pending_update = p.remote.live
     } else if command is .Update && p.services.pending_update { return }
+    let inspection = match command {
+        .Inspect(.Test { name }) | .Inspect(.ToExecutor { name }) => name.clone()
+        _ => ""
+    }
+    if !inspection.is_empty() {
+        if inspection != p.services.form.manage || p.remote.server_pending || p.remote.inspecting.contains(inspection) { return }
+        let current = for entry in p.services.servers {
+            if entry.server.name == inspection && p.services.form.revision == .Some(entry.revision) { break true }
+        } else { false }
+        if !current { p.error = .Local("This server changed. Open it again."); return }
+        if p.remote.live { let _ = p.remote.inspecting.insert(inspection.clone()) }
+    }
+    if command is .Assignments(.McpAssign) || command is .Tools(.McpDelete) {
+        if p.remote.server_pending { p.error = .Local("Wait for the current server change."); return }
+        p.remote.server_pending = p.remote.live
+    }
     let export = if command is .Backup(.Export { name }) { name.clone() } else { "" }
     if command is .Backup(.Now) {
         if p.services.copies.taking || (p.services.backup is .Some(status) && status.running) { return }
@@ -74,7 +93,9 @@ priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs
             .Usage(days) => p.remote.queue(.Settings(.Usage { days }), .Usage(days))
             .Tools(.McpList) => p.remote.queue(.Config(.McpList), .Servers)
             .Tools(cmd) => p.remote.queue(.Config(cmd.clone()), .ChangeServer)
-            .Inspect(cmd) => p.remote.queue(.Catalog(cmd.clone()), .Inspect)
+            .Inspect(.Exposed) => p.remote.queue(.Catalog(.Exposed), .Exposures)
+            .Inspect(cmd) => p.remote.queue(.Catalog(cmd.clone()), .Inspect(inspection.clone(), p.services.form.revision))
+            .Assignments(.McpAssign { server, level, on_ }) => queue_assignment(mut p, server, level, on_, [], false)
             .Assignments(cmd) => p.remote.queue(.Settings(cmd.clone()), .Assignments)
         }
         return
@@ -83,18 +104,17 @@ priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs
         Unavailable { reason } => { p.error = .Raw(move reason); return }
     }
     p.error = .None
+    if reply is .ToolReport(report) { tool_report(mut p, inspection, report); return }
     service_result(mut p, move reply, export)
 }
 
 priv fn service_result(mut p: Preferences, move reply: PreferenceReply, export: str) {
     match move reply {
         .Archive(archive) if !export.is_empty() && archive.name == export => p.services.archive = .Some(move archive)
-        .ToolReport(.Tested { tools }) => p.services.form.report = "${tools.len()} tools available"
-        .ToolReport(.Exposed { exposed, tools }) => p.services.form.report = "Executor registered ${tools.len()} tools for ${exposed.app}"
         .Backup(status) if export.is_empty() => p.services.backup = .Some(move status)
         .UpdateLogs(entries) => { if p.services.review is .Some(previous) { let review = previous.clone(); review.logs = .Some(move entries); p.services.review = .Some(move review) } }
         .Update(status) => p.services.update = .Some(move status)
-        .Servers(servers) => { p.services.servers = move servers; p.services.form = ToolForm {} }
+        .Servers(servers) => { tool_catalog(mut p, move servers); p.services.form = ToolForm {} }
         .Settings(.Assignments { assignments }) => p.services.assignments = move assignments
         .Settings(.Usage { days, models, daily }) => {
             p.services.days = days
@@ -114,7 +134,6 @@ priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
             app_update_view(p.connection,t,mut v)
             if p.services.update is .Some(status) { updates_view(status,t,mut v) }
         }
-        .Tools => tools_view(p, t, mut v)
         _ => return false
     }
     true
