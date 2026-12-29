@@ -37,3 +37,30 @@ test "build packs round trip and never write through a symlink" {
         assert (try unpack(dst, climb.view_of())).is_err()
     }
 }
+
+test "artifact collection and placement stay under pinned directories" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("artifacts")?
+        defer temp.close_quiet()
+        let base = temp.path()
+        std.sys.Fs.make_dir_all("$base/project/bin/App/lib")?
+        std.sys.write_text("$base/project/bin/App/lib/a", "test")?
+        std.sys.write_text("$base/project/bin/main", "binary")?
+        std.sys.write_text("$base/other", "outside")?
+        std.os.symlink("../..", "$base/project/bin/link")?
+        let root = std.os.DirFd.open_dir_nofollow("$base/project")?
+        defer root.close_quiet()
+        let found = artifacts(root, ["bin/*", "bin/link/*"])?
+        assert found.paths.len() == 2 && found.folders.contains("bin/App")
+        let (item, data) = collect(root, "bin/App", true, 0)?
+        assert (try place(root, "bin/link", item, data)).is_err()
+        assert (try place(root, "../out", item, data)).is_err()
+        let _ = place(root, "dist", item, data)?
+        assert std.sys.Fs.read_text("$base/project/dist/App/lib/a")? == "test"
+        let (file, bytes) = collect(root, "bin/main", false, item.size)?
+        assert (try place(root, "dist", file, [0])).is_err()
+        let _ = place(root, "dist", file, bytes)?
+        assert std.sys.Fs.read_text("$base/project/dist/main")? == "binary"
+        assert (try collect(root, "bin/link/other", false, 0)).is_err()
+    }
+}

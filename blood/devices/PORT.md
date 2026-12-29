@@ -5,9 +5,9 @@ Run machine operations on blocking workers. Setup takes installer bytes and chec
 | Rust satellite source | Blood and remaining work |
 | --- | --- |
 | fleet.rs | fleet.blood probes macOS and Linux tools. Missing Windows tools. Satellite core: cache and refresh. |
-| build/pack.rs | pack.blood reads and writes FTLLPACK1 with descriptor-relative extraction. Missing recursive folder collection and directory replacement. |
-| build/host.rs | build.blood manages mirrors and slots and runs non-secret builds with a process group deadline and merged log. Missing subdirectory runs, cancellation and artifact collection. |
-| build/tree.rs | build.blood captures dirty and untracked files and creates thin bundles. Missing artifact placement. Satellite core: blob storage and transfer. |
+| build/pack.rs | pack.blood reads and writes FTLLPACK1 with descriptor-relative extraction. artifacts.blood collects folders. Missing directory replacement. |
+| build/host.rs | build.blood manages mirrors and slots and runs non-secret builds with a process group deadline and merged log. artifacts.blood finds and collects output with walk globs and enforces per-file and remaining byte limits. Missing subdirectory runs and cancellation. |
+| build/tree.rs | build.blood captures dirty and untracked files and creates thin bundles. artifacts.blood verifies blob contents and places files and folders under a pinned root. Satellite core: blob storage and transfer. |
 | build/secret.rs | Missing merged output pipe and streaming redaction. Do not run secret builds. |
 | build/mod.rs | Satellite core: slot assignment, cancellation, transfer, build records and routing. |
 | devices/mod.rs | Satellite core: lease ownership, subscription routing and recovery. Missing catalog conversion. |

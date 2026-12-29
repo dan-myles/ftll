@@ -1,0 +1,120 @@
+namespace ftll.devices
+
+pub struct Found {
+    pub paths: Vec<str> = [],
+    pub folders: Set<str> = Set.new(),
+    pub limited: bool = false,
+}
+
+priv fn folder_at(root: std.os.DirFd, path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if path.is_empty() { return root.open_dir_at_nofollow(".")? }
+    parent(root, parts("$path/.entry")?, false)?
+}
+
+priv fn gather(root: std.os.DirFd, roots: [str], patterns: [str], archive: bool) -> Found
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let pending: Vec<str> = []
+    for name in roots { pending.push(name.clone()) }
+    let seen = Set.new<str>()
+    let result = Found {}
+    let entries: u64 = 0
+    while !pending.is_empty() {
+        let .Ok(path) = try pending.pop() else { break }
+        if !seen.insert(path.clone()) { continue }
+        let dir = folder_at(root, path) catch {
+            std.os.Errno { code } => {
+                if !archive && (code == std.os.ENOENT || code == std.os.ENOTDIR || code == std.os.ELOOP) { continue }
+                fail std.os.Errno { code }
+            }
+        }
+        defer dir.close_quiet()
+        for entry in dir.list_dir()? {
+            entries += 1
+            if entries > 500000 { result.limited = true; break }
+            if std.text.ascii_lower_str(entry.name) == ".git" || (!archive && entry.kind == .Symlink) { continue }
+            let rel = if path.is_empty() { entry.name.clone() } else { "$path/${entry.name}" }
+            if rel.len() > 1024 { fail invalid() }
+            let matched = for pattern in patterns {
+                if walk.glob_at(pattern, 0, rel, 0, .Sensitive) { break true }
+            } else { false }
+            if entry.kind == .Dir && !matched { pending.push(rel); continue }
+            if matched || archive {
+                if entry.kind == .Dir { let _ = result.folders.insert(rel.clone()) }
+                result.paths.push(rel)
+            }
+        }
+        if result.limited { break }
+    }
+    result.paths.sort()
+    result
+}
+
+pub fn artifacts(root: std.os.DirFd, globs: [str]) -> Found
+    needs { std.os.Libc } fails { std.os.Errno, ftll.protocol.InvalidBuild } {
+    if globs.len() > ftll.protocol.MAX_ARTIFACT_GLOBS { fail invalid() }
+    let patterns: Vec<str> = []
+    let roots: Vec<str> = []
+    for glob in globs {
+        ftll.protocol.relative(glob)?
+        let pattern = std.text.strip_prefix(glob, "./") ?? glob.clone()
+        let names = parts(pattern)?
+        let literal: Vec<str> = []
+        for i in 0..(names.len() - 1) {
+            let part = names[i]
+            if part.contains("*") || part.contains("?") || part.contains("[") || part.contains("{") { break }
+            literal.push(part.clone())
+        }
+        roots.push(std.text.join(literal, "/"))
+        patterns.push(pattern)
+    }
+    let found = gather(root, roots, patterns, false)?
+    if found.paths.len() > ftll.protocol.MAX_ARTIFACT_FILES {
+        found.paths = found.paths.slice(0, ftll.protocol.MAX_ARTIFACT_FILES)
+        found.limited = true
+    }
+    found
+}
+
+// Return one blob at a time so the caller can store it and charge its size before reading another.
+pub fn collect(root: std.os.DirFd, path: str, folder: bool, used: u64) -> (ftll.protocol.fleet.Artifact, Vec<u8>)
+    needs { std.os.Libc } fails { std.os.Errno } {
+    if used > ftll.protocol.MAX_ARTIFACTS_TOTAL { fail invalid() }
+    let cap = std.num.min(ftll.protocol.MAX_ARTIFACT, ftll.protocol.MAX_ARTIFACTS_TOTAL - used)
+    let names = parts(path)?
+    let leaf = names[names.len() - 1].clone()
+    let dir = parent(root, names, false)?
+    defer dir.close_quiet()
+    let data = if folder {
+        let found = gather(dir, [leaf.clone()], [], true)?
+        if found.limited { fail invalid() }
+        pack(dir, found.paths, cap)?
+    } else {
+        let fd = dir.open_at_bytes(leaf, std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0)?
+        defer std.os.close_quiet(move fd)
+        let meta = std.sys.stat_meta(fd.fstat()?)
+        if meta.kind != .File || meta.len > cap { fail invalid() }
+        let bytes = Vec.filled<u8>(meta.len, 0)
+        let at: u64 = 0
+        while at < meta.len {
+            let n = fd.read(mut bytes.items.slice_mut(at, meta.len))?
+            if n == 0 { fail invalid() }
+            at += n
+        }
+        bytes
+    }
+    let .Some(blob) = ftll.protocol.BlobId.parse(std.enc.hex_32(std.crypto.sha256(data))) else { fail invalid() }
+    (ftll.protocol.fleet.Artifact { path: path.clone(), size: data.len(), blob, dir: if folder { .Some(true) } else { .None } }, data)
+}
+
+pub fn place(root: std.os.DirFd, into: str, item: ftll.protocol.fleet.Artifact, bytes: [u8]) -> (str, u64)
+    needs { std.os.Libc } fails { std.os.Errno } {
+    if item.size != bytes.len() || bytes.len() > ftll.protocol.MAX_ARTIFACT ||
+        item.blob.as_str() != std.enc.hex_32(std.crypto.sha256(bytes)) { fail invalid() }
+    let names = parts(item.path)?
+    let dir = parent(root, parts("$into/.entry")?, true)?
+    defer dir.close_quiet()
+    if item.dir ?? false { return (item.path.clone(), unpack(dir, bytes)?.len()) }
+    let leaf = names[names.len() - 1].clone()
+    put(dir, leaf, 493, bytes, false)?
+    ("$into/$leaf", item.size)
+}

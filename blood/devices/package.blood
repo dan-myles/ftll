@@ -1,1 +1,9 @@
-Package { name: "ftll.devices", deps: [Dep { name: "ftll.protocol" }, Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }], ffi: Ffi {} }
+Package {
+    name: "ftll.devices"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "walk", source: .Blood, caps: [.Fs, .Env], allow_ffi: true }
+    ]
+}
