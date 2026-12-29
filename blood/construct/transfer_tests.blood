@@ -19,6 +19,14 @@ test "a move pins its source until the mirrored switch and queues cleanup once a
             if id == "a" { let _ = mirror.execute("INSERT INTO threads VALUES('t','p',0,?1)",[.Text(std.json.encode(thread))])? }
         }
         let command = ftll.protocol.TransferCommand.Move { thread: thread.id.clone(), to: ftll.protocol.MachineId { value: "b" } }
+        let destination = ftll.store.open_mirror(mirror_path(dir,"b")?,"b",false)?
+        defer ftll.store.close(move destination)
+        destination.batch("DELETE FROM projects")?
+        assert missing_checkouts(db,dir,"request",command)? == [thread.project.clone()]
+        let refused = try { let _ = begin_transfer(db,dir,"request",command,["a","b"],1)?; false } catch { Rejected { code: "bad_request",.. } => true, _ => ? }
+        assert refused
+        destination.batch("INSERT INTO projects VALUES('p','/work','{}')")?
+        assert missing_checkouts(db,dir,"request",command)?.is_empty()
         let first = begin_transfer(db,dir,"request",command,["a","b"],1)?
         assert begin_transfer(db,dir,"request",command,[],2)? == first
         assert begin_transfer(db,dir,"same-target",command,["a","b"],3)? == first
@@ -45,6 +53,7 @@ test "a move pins its source until the mirrored switch and queues cleanup once a
         defer ftll.store.close(move reopened)
         let .Some(after) = holder(reopened,dir,"t")? else { fail ftll.store.Error.Invalid }
         assert after.machine == "b"
+        assert missing_checkouts(reopened,dir,"request",command)?.is_empty()
         follow_move(mut state,reopened,"t")?
         follow_move(mut state,reopened,"t")?
         assert state.streams.len() == 2

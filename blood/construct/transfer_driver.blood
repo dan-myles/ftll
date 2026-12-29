@@ -95,7 +95,7 @@ priv fn drive_transfer(db: ftll.store.Db, dir: str, live: Live, thread: str, own
     }
 }
 
-priv fn transfer_work(dir: str, live: Live, work: Work, owner: LiveOwner) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Rejected } {
+priv fn transfer_work(dir: str, live: Live, work: Work, owner: LiveOwner) -> str needs { Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Rejected } {
     try {
         let db = ftll.store.connect("$dir/commander.sqlite",false)?
         defer ftll.store.close(move db)
@@ -105,6 +105,13 @@ priv fn transfer_work(dir: str, live: Live, work: Work, owner: LiveOwner) -> str
         }
         let .Command { request,json,.. } = work else { fail bad_request() }
         let command = std.json.decode<ftll.protocol.TransferCommand>(json) catch { _ => fail bad_request() }
+        if command is .Move { to,.. } && live.online()?.contains(to.value) {
+            for project in missing_checkouts(db,dir,request,command)? {
+                let ids: Vec<str> = [project.value.clone(),to.value.clone()]
+                let name = "checkout:${std.json.encode(ids)}"
+                let _ = Handlers.handle("repos",.Job { name },.Some(live))?
+            }
+        }
         let transfer = begin_transfer(db,dir,request,command,live.online()?,now_ms())?
         std.json.encode(ftll.protocol.TransferReply.Moving { transfer })
     } catch {

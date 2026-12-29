@@ -117,6 +117,14 @@ pub fn Live.request(live: Live, machine: str, move payload: Vec<u8>, timeout_ms:
     invoke(live, .None, .Some(machine.clone()), move payload, timeout_ms)?
 }
 
+pub fn Live.generation(live: Live, machine: str) -> u64 needs { std.sys.Clock } fails { Rejected } {
+    pin_feed(live,machine)?.generation
+}
+
+pub fn Live.request_pinned(live: Live, machine: str, generation: u64, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
+    exchange(live,.None,.Rpc,.Some(generation),.Some(machine.clone()),move payload,timeout_ms)?
+}
+
 pub fn Live.online(live: Live) -> Vec<str> needs { std.sys.Clock } fails { Rejected } {
     let bytes = invoke(live, .None, .None, [], 5000)?
     std.json.decode_bytes<Vec<str>>(bytes) catch { _ => fail offline() }

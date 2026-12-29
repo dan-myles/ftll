@@ -209,6 +209,11 @@ priv fn extract(file: str, source: str, expected: str) -> ftll.protocol.backup.B
 }
 
 pub fn restore_archive(dir: str, file: str) -> Saved needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, std.sys.IoError, Rejected, std.Malformed, std.json.Bad } {
+    let (_,before) = restore_archive_named(dir,file)?
+    move before
+}
+
+pub fn restore_archive_named(dir: str, file: str) -> (str,Saved) needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, std.sys.IoError, Rejected, std.Malformed, std.json.Bad } {
     let guard = lock(dir)?
     defer std.sys.Fs.close_quiet(move guard)
     let log = {
@@ -219,6 +224,7 @@ pub fn restore_archive(dir: str, file: str) -> Saved needs { ftll.store.Sqlite, 
     let source = "$dir/.archive-${fresh(12)?}"
     std.sys.Fs.create_dir_mode(source, 448)?
     defer { let _ = try std.sys.Fs.remove_tree(source) }
-    let _ = extract(file, source, log)?
-    restore_from(dir, source)?
+    let restored = extract(file, source, log)?
+    let before = restore_from(dir, source)?
+    (restored.name.clone(),move before)
 }

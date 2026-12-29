@@ -28,7 +28,7 @@ priv fn destination_log(db: ftll.store.Db, to: ftll.protocol.MachineId) -> Optio
     db.optional("SELECT log FROM mirrors JOIN machines ON machines.id=mirrors.machine AND log=machines.json->>'$.log' WHERE machines.id=?1",[.Text(to.value.clone())])?
 }
 
-priv fn check_move(db: ftll.store.Db, dir: str, thread: str, to: ftll.protocol.MachineId) -> Holder needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn inspect_move(db: ftll.store.Db, dir: str, thread: str, to: ftll.protocol.MachineId) -> (Holder,Vec<ftll.protocol.ProjectId>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let .Some(source) = holder(db,dir,thread)? else { fail Rejected { code: "not_found", message: "No such thread $thread" } }
     if source.machine == to.value { fail Rejected { code: "bad_request", message: "This thread is on ${to.value} already." } }
     let from = ftll.store.open_mirror(mirror_path(dir,source.log)?,source.log,false)?
@@ -38,16 +38,23 @@ priv fn check_move(db: ftll.store.Db, dir: str, thread: str, to: ftll.protocol.M
     let .Some(log) = destination_log(db,to)? else { fail Rejected { code: "not_found", message: "No machine ${to.value} has joined this construct" } }
     let dest = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
     defer ftll.store.close(move dest)
-    let projects: Vec<str> = [found.project.value.clone()]
+    let projects: Vec<ftll.protocol.ProjectId> = []
     if found.workspace is .Some(workspace) {
-        for member in workspace.repositories { projects.push(member.project.value.clone()) }
+        for member in workspace.repositories { projects.push(member.project.clone()) }
     }
+    if projects.is_empty() { projects.push(found.project.clone()) }
+    let missing: Vec<ftll.protocol.ProjectId> = []
     for project in projects {
-        if dest.project(project)?.is_none() {
-            fail Rejected { code: "bad_request", message: "${to.value} has no checkout of $project. Add one there first." }
-        }
+        if dest.project(project.value)?.is_none() { missing.push(project.clone()) }
     }
-    move source
+    (move source,move missing)
+}
+
+pub fn missing_checkouts(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.TransferCommand) -> Vec<ftll.protocol.ProjectId> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .Move { thread,to,.. } = command else { fail bad_request() }
+    if move_row(db,thread.value)? is .Some(row) && (row.request == request || !row.current.step.is_over()) { return [] }
+    let (_,missing) = inspect_move(db,dir,thread.value,to)?
+    move missing
 }
 
 pub fn begin_transfer(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.TransferCommand, online: Vec<str>, now: i64) -> ftll.protocol.TransferMove needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
@@ -61,7 +68,10 @@ pub fn begin_transfer(db: ftll.store.Db, dir: str, request: str, command: ftll.p
         }
         if !row.current.step.is_over() { fail Rejected { code: "conflict", message: "This thread is already moving to ${row.current.to.value}." } }
     }
-    let source = check_move(db,dir,thread.value,to)?
+    let (source,missing) = inspect_move(db,dir,thread.value,to)?
+    if !missing.is_empty() {
+        fail Rejected { code: "bad_request", message: "${to.value} has no checkout of ${missing[0].value}. Add one there first." }
+    }
     for machine in [source.machine.clone(),to.value.clone()] {
         if !online.contains(machine) { fail Rejected { code: "unreachable", message: "$machine is offline, so the thread can't move now." } }
     }

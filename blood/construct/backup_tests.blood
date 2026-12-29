@@ -78,7 +78,8 @@ test "backup archives reject secrets, traversal and corruption before a restore 
         let refused = try { let _ = restore_archive(dir, bad)?; false } catch { Rejected { .. } => true, _ => ? }
         assert refused && backups(dir)?.is_empty()
         assert std.sys.Fs.read_text(reach)? == "after"
-        let before = restore_archive(dir, archive.path)?
+        let (restored,before) = restore_archive_named(dir, archive.path)?
+        assert restored == archive.name
         assert std.sys.Fs.read_text(reach)? == "before"
         let _ = restore(dir, before.name)?
         assert std.sys.Fs.read_text(reach)? == "after"
