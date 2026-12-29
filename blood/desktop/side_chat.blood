@@ -1,0 +1,18 @@
+namespace ftll.desktop
+
+priv fn start_side(mut desk: Desktop, i: u64) -> bool needs { ftll.ui.Client } {
+    if desk.pages[i].first.is_none() { return false }
+    let child = desk.pages[i].state
+    if child.backend.is_empty() || child.transcript.host == 0 { return false }
+    let .Some(pending) = std.mem.replace(mut desk.pages[i].first, .None) else { return false }
+    let app = desk.pages[i].state
+    if pending.target != .Some(app.thread.clone()) || app.side_parent != .Some(pending.source.clone()) ||
+        !app.draft.is_empty() || !app.attachments.is_empty() || !app.quote.is_empty() || app.pending_submit.is_some() || app.editing.is_some() { return false }
+    for j in 0..desk.pages.len() {
+        if desk.pages[j].id != pending.window || desk.pages[j].peer != desk.pages[i].peer { continue }
+        if !ftll.ui.release_question(mut desk.pages[j].state, pending) { return false }
+        ftll.ui.first_question(mut desk.pages[i].state, move pending)
+        return true
+    }
+    false
+}

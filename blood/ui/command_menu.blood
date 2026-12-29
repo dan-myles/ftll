@@ -1,13 +1,15 @@
 namespace ftll.ui
 
-priv fn command_rows(mut menu: Mentions, commands: Vec<ftll.protocol.SlashCommand>) {
+priv fn command_rows(mut menu: Mentions, commands: Vec<ftll.protocol.SlashCommand>, branch: bool) {
     let query = std.text.lower(menu.query)
     menu.local.clear()
     menu.selected = 0
     let skill = menu.prefix == "$$"
     let prefix = if skill { "$$" } else { "/" }
     if !skill {
-        for (name, detail) in [("model", "Pick the model for this thread"), ("compact", "Summarize the conversation to free the context window"), ("clear", "Start a fresh session in this thread")] {
+        for (name, detail) in [("model", "Pick the model for this thread"), ("compact", "Summarize the conversation to free the context window"), ("clear", "Start a fresh session in this thread"),
+            ("side", "Ask a question in a separate fork"), ("btw", "Open a side chat, like /side")] {
+            if !branch && (name == "side" || name == "btw") { continue }
             if name.starts_with(query) { menu.local.push(Mention { label: "/$name", detail: detail.clone(), text: "/$name", builtin: true }) }
         }
     }
@@ -16,7 +18,7 @@ priv fn command_rows(mut menu: Mentions, commands: Vec<ftll.protocol.SlashComman
             if cmd.skill.is_some() != skill { continue }
             let lower = std.text.lower(cmd.name)
             if exact != lower.starts_with(query) || (!exact && (!skill || !lower.contains(query))) { continue }
-            if !skill && (lower == "model" || lower == "compact" || lower == "clear") { continue }
+            if !skill && (lower == "model" || lower == "compact" || lower == "clear" || lower == "side" || lower == "btw") { continue }
             let label = "$prefix${cmd.name}"
             menu.local.push(Mention { label: label.clone(), detail: cmd.description.clone() ?? "", text: label.clone() })
         }
@@ -26,7 +28,8 @@ priv fn command_rows(mut menu: Mentions, commands: Vec<ftll.protocol.SlashComman
 priv fn command_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     let t = app.theme
     let width = thread_width(app, v.width())
-    let left = v.width() - width - (panel_width(app, v.width()) ?? 0.0) + thread_margin(width)
+    let pane = branch_width(app, width)
+    let left = navigation_width(app, v.width()) + if pane > 0.0 { pane + ftll.design.SPACE_X6 } else { thread_margin(width) }
     let bottom = context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2
     if has_checkout(app) { bottom += ftll.design.SIZE_ROW }
     if app.terminal.is_some() && !app.terminal_hidden { bottom += ftll.design.SIZE_MACHINE }

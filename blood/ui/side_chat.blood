@@ -1,0 +1,105 @@
+namespace ftll.ui
+
+pub struct SideStart {
+    serial: u64
+    window: u64
+    source: ftll.protocol.ThreadId
+    revision: u64
+    draft: str
+    text: str
+    quote: bool
+    target: Option<ftll.protocol.ThreadId> = .None
+}
+
+priv fn can_branch(app: App) -> bool {
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
+    let row = app.side.list.rows[i]
+    !row.deleted && row.data.sidebar.can.fork && !row.data.sidebar.can.predates_forks && app.run.is_none()
+}
+
+priv fn side_context(app: App) -> bool {
+    !app.attachments.is_empty() || app.attached.paste || !app.attached.saving.is_empty() || !app.quote.is_empty() ||
+        !app.mentioned.is_empty() || has_conversation(app) || has_excerpts(app) || git_review_count(app) > 0
+}
+
+priv fn ask_side(mut app: App, move text: str, quote: bool) needs { Client } {
+    if app.branching.is_some() || app.pending_submit.is_some() || app.editing.is_some() { return }
+    if app.run.is_some() { app.problem = "Wait for this reply to finish before starting a side chat."; return }
+    if !can_branch(app) { app.problem = "This thread can’t be forked for a side chat."; return }
+    if !quote && side_context(app) { app.problem = "Open a side chat first, then add files or context there."; return }
+    if quote && text.trim().is_empty() { return }
+    if std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
+    let thread = app.thread.clone()
+    if !request(mut app, .ThreadSideChat { thread }) { return }
+    app.branching = .Some(SideStart { serial: app.serial, window: app.window_id, source: app.thread.clone(),
+        revision: app.prompts.revision, draft: app.draft.clone(), text, quote })
+    app.mentions = .None
+    app.context = false
+}
+
+priv fn original_question(app: App, pending: SideStart) -> bool {
+    app.window_id == pending.window && app.thread == pending.source && app.prompts.revision == pending.revision &&
+        app.draft == pending.draft && app.editing.is_none() && app.pending_submit.is_none() && (pending.quote || !side_context(app))
+}
+
+priv fn branch_reply(mut app: App, reply: ftll.protocol.Reply) {
+    let .Some(pending) = std.mem.replace(mut app.branching, .None) else { return }
+    if !original_question(app, pending) { return }
+    if reply is .Core(.Thread { thread }) && thread.id != pending.source && !thread.id.value.is_empty() &&
+        thread.project == app.project_id && thread.forked_from is .Some(origin) && origin.side_chat && origin.thread == pending.source {
+        pending.target = .Some(thread.id.clone())
+        app.open_window = .Some(thread.id.clone())
+        app.branching = .Some(move pending)
+    } else { app.problem = "Could not confirm the side conversation." }
+}
+
+// Keep the original draft until the other window has subscribed to
+// the expected fork. A slash at the start of the question is literal.
+pub fn release_question(mut app: App, pending: SideStart) -> bool {
+    if !original_question(app, pending) { return false }
+    if !pending.quote {
+        app.draft = ""
+        app.prompts.revision += 1
+        app.prompts.recall = .None
+    }
+    true
+}
+
+pub fn first_question(mut app: App, move pending: SideStart) needs { Client } {
+    if pending.quote { app.quote = move pending.text; return }
+    if pending.text.is_empty() { return }
+    app.draft = move pending.text
+    app.prompts.revision += 1
+    let command: ftll.protocol.CoreCommand = .MessageSend { thread: app.thread.clone(), text: app.draft.clone(), attachments: [], delivery: .Queue }
+    if request(mut app, move command) && app.pending_submit.is_none() { app.draft = "" }
+}
+
+priv fn branch_width(app: App, available: f32) -> f32 {
+    if app.side_parent.is_none() || app.transcript.inherited == 0 || available < 960.0 { return 0.0 }
+    available * (566.0 / 1096.0)
+}
+
+priv fn branch_heading(app: App, mut v: ui.View<Msg>) {
+    let .Some(parent) = app.side_parent else { return }
+    let t = app.theme
+    let title = if app.side.list.index.lookup(parent) is .Some(i) { app.side.list.rows[i].data.title.clone() } else { app.parent_title.clone() }
+    v.row("side-heading", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.label(mut v, t, "heading", "Side conversation", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.icon(mut v, "fork", ftll.design.GLYPH_GIT_FORK, t.ink3)
+        let font = t.font(ftll.design.TEXT_UI)
+        v.text_box("source", "From $title", .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
+    }
+    v.on_click(.WatchThread(parent.clone()))
+    v.describe_click_label("Open $title")
+}
+
+priv fn thread_body(app: App, thread: ui.Id) -> ui.Id {
+    if app.transcript.split { thread.child("split").child("body") } else { thread.child("body") }
+}
+
+pub fn composer_field(app: App) -> ui.Id {
+    if app.transcript.split {
+        return thread_body(app, ui.key("page").child("layers").child("shell").child("thread")).child("composer").child("editor").child("draft")
+    }
+    draft_field()
+}

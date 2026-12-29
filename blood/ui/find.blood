@@ -65,8 +65,14 @@ priv fn find_reveal(mut app: App, p: Point) {
     }
     app.find.revision = app.transcript.revision
     sync_height(mut app.transcript, p.row)
-    app.transcript.follow = false
-    app.transcript.scroll = app.transcript.heights.top(p.row) + app.transcript.messages[p.row].heights.top(p.block)
+    let y = app.transcript.heights.top(p.row) + app.transcript.messages[p.row].heights.top(p.block)
+    if app.transcript.split && p.row < app.transcript.inherited {
+        app.transcript.past_follow = false
+        app.transcript.past_scroll = y
+    } else {
+        app.transcript.follow = false
+        app.transcript.scroll = y
+    }
 }
 
 priv fn find_bar(app: App, mut v: ui.View<Msg>, progress: f32) {

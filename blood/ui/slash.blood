@@ -25,6 +25,10 @@ priv fn run_slash(mut app: App, text: str) -> bool needs { Client } {
     if !text.starts_with("/") || app.editing.is_some() { return false }
     let words = std.text.split_whitespace(text)
     let name = words[0][1..words[0].len()].clone()
+    if name == "side" || name == "btw" {
+        ask_side(mut app, text[words[0].len()..text.len()].trim().clone(), false)
+        return true
+    }
     if name == "goal" {
         if app.run.is_some() { app.problem = "Stop the current run or wait for it to finish before changing the goal."; return true }
         if !slash_available(app, name) { app.problem = "This session has no goal command available."; return true }

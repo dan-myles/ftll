@@ -218,7 +218,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
     }
 }
 
-priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true) {
+priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true, inherited: bool = false) {
     if eligible { goal_observe(mut app, item) }
     hub_turn_input(mut app.transcript, item)
     // The active request has a single interactive representation. Once
@@ -265,7 +265,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
     }
     message.author = !(item.body is .UserMessage || item.body is .Error || item.body is .SystemNotice || item.body is .Compaction)
     if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
-    if item.parent.is_none() {
+    if !inherited && item.parent.is_none() {
         if item.body is .AssistantMessage { message.source_item = .Some(item.id.clone()) }
         if item.body is .UserMessage && !message.wake {
             message.source_item = .Some(item.id.clone())
@@ -331,6 +331,8 @@ priv fn sync_height(mut transcript: Transcript, row: u64) {
 
 pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     if snapshot.thread.id != app.thread { return }
+    app.parent_title = if snapshot.thread.forked_from is .Some(origin) { origin.title.clone() } else { "" }
+    app.side_parent = if snapshot.thread.forked_from is .Some(origin) && origin.side_chat { .Some(origin.thread.clone()) } else { .None }
     stop_voice(mut app)
     app.transcript = Transcript { host: app.transcript.host }
     hub_focus(mut app.transcript, app.hub.snapshot.is_pm(app.thread), app.hub.all_activity)
@@ -346,8 +348,8 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         queue: snapshot.queue.clone(), usage: snapshot.usage,
         session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
     }
-    if snapshot.thread.forked_from is .Some(origin) {
-        let title = if origin.side_chat { "Side chat from" } else { "Forked from" }
+    if snapshot.thread.forked_from is .Some(origin) && !origin.side_chat {
+        let title = "Forked from"
         let link = single(Line { text: "$title ${origin.title}", kind: .Command })
         link.origin = .Some(origin.clone())
         app.transcript.push(move link)
@@ -358,9 +360,15 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     }
     let completed: Map<ftll.protocol.RunId, (i64,ftll.protocol.RunStatus)> = Map.new()
     for run in snapshot.runs { if !(run.status is .Running) { completed.insert(run.id.clone(), ((run.ended_at ?? run.started_at) - run.started_at,run.status)) } }
+    let inherited = app.side_parent.is_some()
     for i in 0..snapshot.items.len() {
         let item = snapshot.items[i]
-        upsert(mut app, item, item.run is .Some(key) && eligible.contains(key))
+        if inherited {
+            inherited = if item.run is .Some(id) { !completed.contains(id) && !eligible.contains(id) }
+                else { item.started_at is .Some(at) && at < snapshot.thread.created_at }
+        }
+        upsert(mut app, item, item.run is .Some(key) && eligible.contains(key), inherited)
+        if inherited { app.transcript.inherited = app.transcript.messages.len() }
         if item.run is .Some(id) && completed.lookup(id) is .Some((duration,status)) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
             finish_calls(mut app.transcript, id, duration)
             reply_footer(mut app.transcript, id)

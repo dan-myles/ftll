@@ -53,6 +53,11 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    inherited: u64 = 0
+    split: bool = false
+    past_scroll: i64 = 0
+    past_height: f32 = 0.0
+    past_follow: bool = true
     manager: bool = false
     focused: bool = false
     personal: Map<ftll.protocol.RunId, bool> = Map.new()

@@ -42,21 +42,23 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
     })
 }
 
-priv fn input(t: Transcript, e: ui.InputEvent) -> ui.Reply<Msg> {
-    if t.decision_height > 0 && !t.dragging && t.scroll + ui.engine.units(e.y) >= t.heights.total() {
+priv fn input(t: Transcript, e: ui.InputEvent, history: bool) -> ui.Reply<Msg> {
+    if t.split && !history && t.floor() >= t.heights.total() && !t.dragging { return .Pass }
+    if !history && t.decision_height > 0 && !t.dragging && t.scroll + ui.engine.units(e.y) >= t.heights.total() {
         if e.kind is .Wheel { dy, .. } { return .Send(.Scroll { dy, height: e.rect.h }) }
         return .Pass
     }
     match e.kind {
         .Down { button: .Middle, .. } => .Send(.Middle)
         .Down { button: .Right, .. } => .Send(.Context)
-        .Down { clicks, .. } => .Send(.Start { point: hit(t, e.x, e.y), clicks })
+        .Down { clicks, .. } => .Send(.Start { point: hit(t, e.x, e.y, history), clicks })
         .Move if t.dragging => {
             let edge = e.y - std.num.clamp(e.y, 0.0, e.rect.h)
-            .Send(.Extend { point: hit(t, e.x, e.y), x: e.x, edge: std.num.clamp(edge, -ftll.design.SIZE_BAR, ftll.design.SIZE_BAR) })
+            .Send(.Extend { point: hit(t, e.x, e.y, history), x: e.x, edge: std.num.clamp(edge, -ftll.design.SIZE_BAR, ftll.design.SIZE_BAR) })
         }
-        .Up { button: .Left } => .Send(.Activate(hit(t, e.x, e.y)))
+        .Up { button: .Left } => .Send(.Activate(hit(t, e.x, e.y, history)))
         .Up | .Cancel => .Send(.Release)
+        .Wheel { dy, .. } if history => .Send(.ScrollHistory(dy))
         .Wheel { dy, .. } => .Send(.Scroll { dy, height: e.rect.h })
         .Key { key: .Char { ch: 'a' }, .. } if e.mods.cmd => .Send(.All)
         .Key { key: .Char { ch: 'c' }, .. } if e.mods.cmd => .Send(.Copy)
@@ -120,7 +122,8 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         else if line.review.is_some() || (line.call.is_some() && k > 0 && app.transcript.messages[i].reply.is_some()) || line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
-    let count = (app.transcript.height / w.font.line_height).to_u64() + 2
+    let height = if app.transcript.split && i < app.transcript.inherited { app.transcript.past_height } else { app.transcript.height }
+    let count = (height / w.font.line_height).to_u64() + 2
     let stop = std.num.min(w.starts.len() - 1, first + count)
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
         if k == 0 && !app.construct.active && turn_author(app.transcript, i) {
@@ -233,23 +236,25 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     if line.kind == .Heading { v.describe_heading() }
 }
 
-pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
+pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
     let t = app.transcript
     v.col("viewport", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        if t.height <= 0.0 { return }
-        let end = t.heights.total()
-        let limit = t.scroll + ui.engine.height_units(t.height)
-        let card = t.decision_height > 0 && limit > end
-        if t.messages.is_empty() || t.scroll >= end {
+        let scroll = if history { t.past_scroll } else { t.scroll }
+        let height = if history { t.past_height } else { t.height }
+        if height <= 0.0 { return }
+        let end = if history { t.heights.top(t.inherited) } else { t.heights.total() }
+        let limit = scroll + ui.engine.height_units(height)
+        let card = !history && t.decision_height > 0 && limit > end
+        if t.messages.is_empty() || scroll >= end {
             if card {
-                let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: ui.engine.points(end - t.scroll), sticky: .None }
+                let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: ui.engine.points(end - scroll), sticky: .None }
                 v.list("decision", ui.Box { h: .Fill }, at) { mut v => thread_tail(app, mut v) }
             }
         } else {
-            let (first, start, top) = t.locate(t.scroll)
-            let (last, finish, _) = t.locate(limit)
+            let (first, start, top) = t.locate(scroll)
+            let (last, finish, _) = t.locate(std.num.min(end - 1, limit))
             let count = t.messages.len() + (if t.decision_height > 0 { 1 } else { 0 })
-            let at = ui.ListAt { first, end: if card { count } else { last + 1 }, count, anchor: first, top: ui.engine.points(top - t.scroll), sticky: .None }
+            let at = ui.ListAt { first, end: if card { count } else { last + 1 }, count, anchor: first, top: ui.engine.points(top - scroll), sticky: .None }
             v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
                 let row = first
                 while row <= last {
@@ -266,7 +271,7 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
                     v.col_ix(i, ui.Box {}) { mut v =>
                         let k = a
                         while k < b {
-                            let y = ui.engine.points(t.heights.top(i) + m.heights.top(k) - t.scroll)
+                            let y = ui.engine.points(t.heights.top(i) + m.heights.top(k) - scroll)
                             block_view(app, mut v, i, k, y)
                             let line = m.blocks[k]
                             k = if line.kind == .Disclosure && !line.expanded { line.until } else { k + 1 }
@@ -277,6 +282,6 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    v.on_input { move e => input(app.transcript, e) }
-    v.describe_pane_title("Transcript")
+    v.on_input { move e => input(app.transcript, e, history) }
+    v.describe_pane_title(if history { "At the time of the fork" } else { "Transcript" })
 }

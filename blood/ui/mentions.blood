@@ -138,8 +138,8 @@ priv fn mention_refresh(mut app: App) needs { Client } {
         }
         begin_references(mut app, mut m)
     } else if m.prefix != "@" {
-        if app.slash.project == app.project_id.value { command_rows(mut m, app.slash.entries) }
-        else { command_rows(mut m, []) }
+        if app.slash.project == app.project_id.value { command_rows(mut m, app.slash.entries, can_branch(app)) }
+        else { command_rows(mut m, [], can_branch(app)) }
     } else if !query.is_empty() {
         m.local = local_mentions(app, std.text.lower(query))
         let command = ftll.protocol.CoreCommand.FileSearch { project: app.project_id.clone(), query, limit: 8 }
@@ -187,7 +187,7 @@ priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Ms
             app.draft = app.prompt_editor.doc.to_str()
             app.prompts.revision += 1
             app.prompts.recall = .None
-            cmds.focus(draft_field())
+            cmds.focus(composer_field(app))
         }
     }
 }
@@ -197,7 +197,7 @@ priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     if m.prefix != "@" && !m.local.is_empty() { command_view(app, mut v, m); return }
     if m.prefix == "/" || m.prefix == "$$" { return }
     let t = app.theme
-    let left = navigation_width(app,v.width()) + ftll.design.SPACE_X4
+    let left = navigation_width(app,v.width()) + branch_width(app, thread_width(app, v.width())) + ftll.design.SPACE_X4
     let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0)
     let width = std.num.min(ftll.design.SIZE_GREETING, v.width() - left - ftll.design.SPACE_X4)
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })

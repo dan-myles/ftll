@@ -1,11 +1,15 @@
 namespace ftll.ui
 
-pub fn hit(t: Transcript, x: f32, y: f32) -> Point {
+pub fn hit(t: Transcript, x: f32, y: f32, history: bool = false) -> Point {
     if t.messages.is_empty() { return Point {} }
-    let (row, block, top) = t.locate(t.scroll + ui.engine.units(y))
+    let scroll = if history { t.past_scroll } else { t.scroll }
+    let pos = scroll + ui.engine.units(y)
+    if history { pos = std.num.min(pos, t.heights.top(t.inherited) - 1) }
+    else if t.split { pos = std.num.max(pos, t.heights.top(t.inherited)) }
+    let (row, block, top) = t.locate(pos)
     let w = t.messages[row].blocks[block].layout
     if w.starts.len() < 2 { return Point { row, block } }
-    let local = ui.engine.points(t.scroll - top) + y - w.inset
+    let local = ui.engine.points(scroll - top) + y - w.inset
     let line = std.num.min(w.starts.len() - 2, (std.num.max(0.0, local) / w.font.line_height).to_u64())
     Point { row, block, byte: wrap_hit(w, line, x) }
 }

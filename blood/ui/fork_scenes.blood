@@ -23,6 +23,8 @@ priv fn sample_fork(name: str, dark: bool) -> Option<App> {
         sample_item(mut s, .UserMessage { text: "How does the event log fold?" })
         sample_reply(mut s, "Every client folds the same events, in order.")
     }
+    // A side fork retains the original items without replaying RunStarted.
+    if side { let _ = s.runs.remove(0) catch { std.NotFound {} => return .None } }
     let app = App { theme: ftll.design.theme(dark) }
     sample_restore(mut app, s)
     if side { app.sidebar = false }

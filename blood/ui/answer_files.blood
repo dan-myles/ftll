@@ -72,7 +72,7 @@ pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec
     let clip = if inbox {
         shell.child("area-page").child("inbox").child("detail-$rev")
     } else {
-        let viewport = shell.child("thread").child("body").child("viewport")
+        let viewport = thread_body(app, shell.child("thread")).child("history").child("viewport")
         if !(scene.rect_of(viewport) is .Some(rect) && rect.contains(x, y)) { return .None }
         let list = if app.transcript.messages.is_empty() || app.transcript.scroll >= app.transcript.heights.total() { "decision" } else { "messages" }
         viewport.child(list).child("inline-$rev").child("content")

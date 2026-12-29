@@ -46,7 +46,7 @@ priv fn thread_width(app: App, width: f32) -> f32 {
 
 priv fn bar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    let find = v.scope_id().child("body").child("find").child("query")
+    let find = thread_body(app, v.scope_id()).child("find").child("query")
     let width = thread_width(app, v.width())
     let branch = app.git.workspace.current
     let busy = files_waiting(app) || app.run.is_some()
@@ -123,7 +123,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
     v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
         composer_context(app, mut v)
-        let hint = if app.editing.is_some() { "Edit the queued message" } else if app.run.is_some() && app.prompts.steer { "Steer the agent…" } else if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
+        let hint = if app.editing.is_some() { "Edit the queued message" } else if app.run.is_some() && app.prompts.steer { "Steer the agent…" } else if app.run.is_some() { "Queue a follow-up…" } else if app.side_parent.is_some() { "Ask a side question…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
         draft_view(app, mut v, hint)
         let length = prompt_counter(app.draft)
         let too_long = length > ftll.protocol.MAX_PROMPT_CHARS
@@ -218,37 +218,18 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>) {
         if app.nav.panel is .Some(panel) && panel.area == .Hub { hub_chat_tabs(app, mut v) }
         machine_thread_strip(app, mut v)
         connection_banner(app, mut v)
-        v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(thread_margin(thread_width(app, v.width())), ftll.design.SPACE_X3) }) { mut v =>
-            if app.construct.details is .Some(thread) && thread.id == app.thread && thread.forked_from is .Some(origin) {
-                let label = if origin.side_chat { "Side chat from" } else { "Forked from" }
-                ftll.design.button(mut v, t, "origin", "$label ${origin.title}", .Construct(.Origin(origin.clone())), ftll.design.Button { tone: .Quiet })
-            }
-            goal_panel(app, mut v)
-            let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
-            if app.find.open || search > 0.0 { find_bar(app, mut v, search) }
-            v.stack("history", ui.Box { h: .Fill }) { mut v =>
-                transcript_view(app, mut v)
-                if !app.transcript.follow && app.transcript.bottom() > app.transcript.scroll {
-                    v.col("jump",ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
-                        ftll.design.button(mut v,t,"latest","Jump to latest",.Latest)
-                    }
+        let full = thread_width(app, v.width())
+        let pane = branch_width(app, full)
+        if pane > 0.0 {
+            v.row("split", ui.Box { h: .Fill }) { mut v =>
+                v.col("past", ui.Box { w: .Fixed(pane), h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X6, ftll.design.SPACE_X3) }) { mut v =>
+                    transcript_view(app, mut v, true)
+                    ftll.design.label(mut v, t, "frozen", "At the time of the fork", ftll.design.TEXT_UI, t.ink3)
                 }
+                v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) })
+                conversation_body(app, mut v, ftll.design.SPACE_X6)
             }
-            if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
-                v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "copy", "Copy", .Copy)
-                    ftll.design.button(mut v, t, "quote", "Quote", .Quote)
-                }
-            }
-            if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
-            running_script(app, mut v)
-            queue_view(app, mut v)
-            transport(app, mut v)
-            offline_message(app, mut v)
-            allowance_view(app, mut v)
-            composer(app, mut v)
-            checkout_strip(app, mut v)
-        }
+        } else { conversation_body(app, mut v, thread_margin(full)) }
         terminal_view(app, mut v)
     }
 }
@@ -287,5 +268,38 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
         }
         v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "changes" }))
         v.describe_click_label(summary)
+    }
+}
+
+priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
+    let t = app.theme
+    v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(margin, ftll.design.SPACE_X3) }) { mut v =>
+        branch_heading(app, mut v)
+        goal_panel(app, mut v)
+        let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
+        if app.find.open || search > 0.0 { find_bar(app, mut v, search) }
+        v.stack("history", ui.Box { h: .Fill }) { mut v =>
+            transcript_view(app, mut v)
+            if !app.transcript.follow && app.transcript.bottom() > app.transcript.scroll {
+                v.col("jump",ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
+                    ftll.design.button(mut v,t,"latest","Jump to latest",.Latest)
+                }
+            }
+        }
+        if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
+            v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "copy", "Copy", .Copy)
+                ftll.design.button(mut v, t, "quote", "Quote", .Quote)
+                if can_branch(app) { ftll.design.button(mut v, t, "side-quote", "Side chat", .SideQuote) }
+            }
+        }
+        if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+        running_script(app, mut v)
+        queue_view(app, mut v)
+        transport(app, mut v)
+        offline_message(app, mut v)
+        allowance_view(app, mut v)
+        composer(app, mut v)
+        checkout_strip(app, mut v)
     }
 }

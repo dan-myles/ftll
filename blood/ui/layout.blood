@@ -113,12 +113,25 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
     true
 }
 
+pub fn Transcript.floor(t: Transcript) -> i64 {
+    if t.split { t.heights.top(t.inherited) } else { 0 }
+}
+
+pub fn Transcript.past_bottom(t: Transcript) -> i64 {
+    std.num.max(0, t.floor() - ui.engine.height_units(t.past_height))
+}
+
+pub fn Transcript.scroll_history(mut t: Transcript, dy: f32) {
+    t.past_scroll = std.num.clamp(t.past_scroll + ui.engine.units(dy), 0, t.past_bottom())
+    t.past_follow = t.past_scroll == t.past_bottom()
+}
+
 pub fn Transcript.bottom(t: Transcript) -> i64 {
-    std.num.max(0, t.heights.total() + t.decision_height - ui.engine.height_units(t.height))
+    std.num.max(t.floor(), t.heights.total() + t.decision_height - ui.engine.height_units(t.height))
 }
 
 pub fn Transcript.scroll_by(mut t: Transcript, dy: f32) {
-    t.scroll = std.num.clamp(t.scroll + ui.engine.units(dy), 0, t.bottom())
+    t.scroll = std.num.clamp(t.scroll + ui.engine.units(dy), t.floor(), t.bottom())
     t.follow = t.scroll == t.bottom()
 }
 
@@ -140,15 +153,32 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
         t.scroll = if t.follow { t.bottom() } else { std.num.clamp(t.scroll, 0, t.bottom()) }
         return changed
     }
-    let old = t.scroll
+    if t.split {
+        let before = t.floor()
+        if measure_pane(mut t, theme, host, width, t.past_height, false, true) { changed = true }
+        t.scroll += t.floor() - before
+    }
+    measure_pane(mut t, theme, host, width, height, construct, false) || changed
+}
+
+// Both panes use the same row ids and measured heights, so selection,
+// copying and item updates never need to translate or duplicate rows.
+priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32, construct: bool, history: bool) -> bool needs { ui.WindowHost } {
+    let changed = false
+    let old = if history { t.past_scroll } else { t.scroll }
+    let follow = if history { t.past_follow } else { t.follow }
+    let low = if history { 0 } else { t.floor() }
+    let end = if history { t.floor() } else { t.heights.total() }
+    let scroll = std.num.clamp(old, low, end)
     let view = ui.engine.height_units(height)
     let over = ui.engine.height_units(ftll.design.SIZE_THREAD_LOCATION)
-    let (anchor, block, top) = t.locate(t.scroll)
-    let within = t.scroll - top
-    let cursor = if t.follow { t.heights.total() - 1 } else { std.num.max(0, t.scroll - over) }
+    let (anchor, block, top) = t.locate(scroll)
+    let within = scroll - top
+    let cursor = if follow { end - 1 } else { std.num.max(low, scroll - over) }
     loop {
-        if cursor < 0 || cursor >= t.heights.total() { break }
+        if cursor < low || cursor >= t.heights.total() { break }
         let (i, k, y) = t.locate(cursor)
+        if history && i >= t.inherited { break }
         let f = font(theme, t.messages[i].blocks[k])
         let prose = construct && t.messages[i].blocks[k].kind == .Body
         if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
@@ -165,8 +195,9 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
             let sum = t.messages[i].heights.total()
             t.heights.set(i, sum)
         }
-        if t.follow {
-            if y <= t.bottom() - over { break }
+        if follow {
+            let bottom = if history { t.past_bottom() } else { t.bottom() }
+            if y <= bottom - over { break }
             cursor = y - 1
         } else {
             cursor = t.heights.top(i) + t.messages[i].heights.top(k + 1)
@@ -174,8 +205,10 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
         }
     }
     let adjusted = t.heights.top(anchor) + t.messages[anchor].heights.top(block) + within
-    t.scroll = if t.follow { t.bottom() } else { std.num.clamp(adjusted, 0, t.bottom()) }
-    changed || old != t.scroll
+    let bottom = if history { t.past_bottom() } else { t.bottom() }
+    let next = if follow { bottom } else { std.num.clamp(adjusted, low, bottom) }
+    if history { t.past_scroll = next } else { t.scroll = next }
+    changed || old != next
 }
 
 priv fn refresh(mut app: App) needs { ui.WindowHost } {
@@ -204,7 +237,9 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         app.transcript.host = host
         return area_prepare(mut app, r.area, host, width - sidebar - panel, height) || changed
     }
-    let margins = if app.demo { ftll.design.SPACE_X8 } else { thread_margin(width - sidebar - panel) * 2.0 }
+    let pane = branch_width(app, width - sidebar - panel)
+    app.transcript.split = pane > 0.0
+    let margins = if pane > 0.0 { pane + ftll.design.SPACE_X6 * 2.0 } else if app.demo { ftll.design.SPACE_X8 } else { thread_margin(width - sidebar - panel) * 2.0 }
     let decision = if app.demo { 0 } else { ui.engine.units(files_inline_height(app)) }
     let working = !app.demo && app.run.is_some() && decision == 0
     app.transcript.working = working
@@ -223,6 +258,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     }
     if tabbed(app, width) { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
     if has_checkout(app) { chrome += ftll.design.SIZE_ROW }
+    if app.side_parent.is_some() { chrome += ftll.design.SIZE_THREAD_TWO }
     chrome += goal_height(app)
     chrome += banner_height(app)
     chrome += machine_strip_height(app)
@@ -230,6 +266,9 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     if app.find.open { chrome += ftll.design.SIZE_BAR }
     let resized = prepare_terminal(mut app, width - sidebar - panel)
     let dock = if !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
+    if pane > 0.0 {
+        app.transcript.past_height = std.num.max(ftll.design.SIZE_ROW, height - dock - ftll.design.SIZE_THREAD_TWO * 2.0 - ftll.design.SPACE_X6 - ftll.design.SIZE_ROW)
+    }
     layout(mut app.transcript, app.theme, host, std.num.max(ftll.design.SIZE_ROW, width - sidebar - panel - margins),
         std.num.max(ftll.design.SIZE_ROW, height - chrome - dock)) || resized || changed
 }

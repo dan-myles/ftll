@@ -3,6 +3,7 @@ namespace ftll.desktop
 priv struct Page {
     id: u64
     state: ftll.ui.App
+    first: Option<ftll.ui.SideStart> = .None
     initial_size: ui.Size = ui.Size.new(1180.0, 760.0)
     linked: bool = false
     peer: str = ""
@@ -167,13 +168,22 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                         agents: desk.store.agents.keys(), default_runtime_mode: desk.store.default_runtime_mode
                     }))
                 }
+                let first: Option<ftll.ui.SideStart> = .None
                 if target is .Some(thread) {
+                    if page.state.branching is .Some(start) && start.target == target {
+                        first = .Some(start.clone())
+                        state.sidebar = false
+                    }
                     state.nav = ftll.ui.Navigation {}
                     state.watch = .Some(thread.clone())
                 }
                 if state.nav.page is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
                 if state.nav.panel is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
-                desk.pages.push(Page { id, linked: page.linked, peer: page.peer.clone(), state: move state })
+                let side = first.is_some()
+                desk.pages.push(Page { id, first, linked: page.linked, peer: page.peer.clone(), state: move state })
+                if side {
+                    for j in 0..desk.pages.len() { if desk.pages[j].id == source { desk.pages[j].state.branching = .None; break } }
+                }
                 break
             }
         }

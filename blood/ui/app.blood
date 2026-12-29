@@ -6,6 +6,9 @@ pub struct App {
     keymap: Keymap = Keymap {}
     speech: Speech = Speech {}
     window_id: u64 = 1
+    branching: Option<SideStart> = .None
+    parent_title: str = ""
+    side_parent: Option<ftll.protocol.ThreadId> = .None
     open_window: Option<ftll.protocol.ThreadId> = .None
     started: i64 = 0
     backend: str = ""
@@ -112,6 +115,7 @@ pub enum Msg {
     Activate(Point)
     Release
     Latest
+    ScrollHistory(f32)
     Scroll { dy: f32, height: f32 }
     All
     Copy
@@ -134,6 +138,7 @@ pub enum Msg {
     Resolve(ftll.protocol.TurnItemId, bool)
     Queue(ftll.protocol.QueuedId, QueueAction)
     Quote
+    SideQuote
     ClearQuote
     RemoveExcerpt(u64)
     CancelEdit
@@ -183,6 +188,8 @@ pub fn reset_thread(mut app: App) {
     app.allowance.refresh = false
     app.prompts.recall = .None
     app.prompts.revision += 1
+    app.branching = .None
+    app.side_parent = .None
     app.pending_submit = .None
     app.creating = .None
     app.terminal = .None
@@ -260,10 +267,12 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Edge => {
             let dy = app.transcript.edge
             if dy != 0.0 && app.transcript.dragging {
-                app.transcript.scroll_by(dy)
+                let history = app.transcript.split && app.transcript.anchor.row < app.transcript.inherited
+                if history { app.transcript.scroll_history(dy) } else { app.transcript.scroll_by(dy) }
                 refresh(mut app)
-                let y = if dy > 0.0 { app.transcript.height } else { 0.0 }
-                app.transcript.head = hit(app.transcript, app.transcript.pointer_x, y)
+                let height = if history { app.transcript.past_height } else { app.transcript.height }
+                let y = if dy > 0.0 { height } else { 0.0 }
+                app.transcript.head = hit(app.transcript, app.transcript.pointer_x, y, history)
                 cmds.after(std.time.millis(16), .Edge)
             }
         }
@@ -302,6 +311,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.transcript.scroll = app.transcript.bottom()
             refresh(mut app)
         }
+        .ScrollHistory(dy) => app.transcript.scroll_history(dy)
         .Scroll { dy, height } => {
             app.transcript.height = height
             app.transcript.scroll_by(dy)
@@ -352,6 +362,10 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Detach(i) => { let _ = app.attachments.remove(i) catch { std.NotFound {} => return } }
         .Dismiss => app.problem = ""
         .Quote => quote_selection(mut app)
+        .SideQuote => {
+            let text = app.transcript.selected_text()
+            ask_side(mut app, move text, true)
+        }
         .ClearQuote => app.quote = ""
         .RemoveExcerpt(id) => {
             for i in 0..app.excerpts.len() {
@@ -407,7 +421,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .FindOpen(id) => {
             app.palette = Palette {}
             app.find.open = true
-            cmds.focus(id)
+            if app.transcript.split { cmds.focus(thread_body(app, ui.key("page").child("layers").child("shell").child("thread")).child("find").child("query")) } else { cmds.focus(id) }
         }
         .FindQuery(q) => app.find.query = move q
         .FindStep(back) => find_step(mut app, back)
@@ -416,7 +430,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if app.palette.open {
                 app.palette = Palette {}
                 if app.nav.page.is_none() && app.nav.sheet.is_none() && (app.terminal_hidden || app.terminal.is_none()) {
-                    cmds.focus(draft_field())
+                    cmds.focus(composer_field(app))
                 }
             } else {
                 app.find = Find {}
@@ -445,7 +459,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.draft = "/goal ${app.goal.title}"
             app.prompts.revision += 1
             app.prompts.recall = .None
-            cmds.focus(draft_field())
+            cmds.focus(composer_field(app))
         }
         .NextCopy => if app.editing.is_none() && app.pending_submit.is_none() { app.next_copy = true }
         .CopyPrompt => copy_prompt_link(mut app)

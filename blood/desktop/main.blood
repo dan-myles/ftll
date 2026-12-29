@@ -576,6 +576,11 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 else if machine_art.try_recv() is .Ok(batch) { images = move batch; loaded = true }
             }
             let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
+            if live && start_side(mut desk, i) {
+                for page in desk.pages { r.invalidate(page.id) }
+                changed = true
+                redraw = true
+            }
             let _ = r.with_window(id) { mut w =>
                 if !desk.pages[i].art_loaded {
                     desk.pages[i].art_loaded = true

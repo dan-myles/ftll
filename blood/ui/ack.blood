@@ -57,6 +57,7 @@ priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs
 // The host has already checked the originating window and thread. A command
 // may complete after another action or an edit to the same field.
 pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool needs { Client } {
+    if app.branching is .Some(start) && start.serial == serial { branch_reply(mut app, reply); return false }
     if app.mentions is .Some(m) && m.loading == .Some(serial) {
         if std.mem.replace(mut app.mentions,.None) is .Some(active) {
             active.loading = .None
@@ -71,7 +72,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         if reply is .Core(.SlashCommands { commands }) {
             app.slash.entries = commands.clone()
             if std.mem.replace(mut app.mentions, .None) is .Some(m) {
-                if (m.prefix == "/" || m.prefix == "$$") && m.project == app.project_id && m.revision == app.prompts.revision { command_rows(mut m, commands) }
+                if (m.prefix == "/" || m.prefix == "$$") && m.project == app.project_id && m.revision == app.prompts.revision { command_rows(mut m, commands, can_branch(app)) }
                 app.mentions = .Some(move m)
             }
         }
@@ -155,6 +156,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
+    if app.branching is .Some(start) && start.serial == serial { app.branching = .None; app.problem = reason.clone(); return }
     if app.mentions is .Some(menu) && menu.loading == .Some(serial) {
         if std.mem.replace(mut app.mentions,.None) is .Some(m) { m.loading = .None; m.failed = true; app.mentions = .Some(move m) }
         return
