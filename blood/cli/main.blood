@@ -14,6 +14,14 @@ pub fn main() -> u8 {
             "doctor" => doctor_command(rest)
             "trace" => trace(rest)
             "backup" | "backups" | "export" | "import" => transfer_command(args[0],rest)
+            "providers" | "provider" | "machines" if !rest.is_empty() && rest[0] == "boat" => {
+                let provider = args[0] != "machines"
+                let usage = if provider { BOAT_PROVIDERS } else { BOAT_MACHINES }
+                boat(parse("boat",rest)?,provider) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
+                    e => problem(e)
+                }
+            }
             "providers" | "provider" => {
                 if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(PROVIDERS_USAGE) }
                 providers(parse("providers",rest)?) catch {

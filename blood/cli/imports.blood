@@ -1,0 +1,198 @@
+namespace ftll.cli
+
+priv struct Plan {
+    home: str
+    project: str
+    sources: Vec<ftll.protocol.setup.Source>
+    name: str
+    catalog: bool
+    selected: Vec<u64> = []
+    secrets: Map<str,u64> = Map.new()
+}
+
+priv fn plan_import(args: Args) -> Plan needs { std.sys.Fs,std.sys.Env } fails { Usage,ftll.link.LinkError } {
+    let catalog = args.command == "mcp"
+    let valid: Vec<str> = ["--from","--dry-run","--yes","--no-secrets","--home","--project-dir"]
+    if !catalog { valid.push("--name") }
+    only(args,valid)?
+    let from = args.flags.get_cloned("--from") ?? "all"
+    let sources: Vec<ftll.protocol.setup.Source> = match from {
+        "all" => [.Claude,.OpenCode,.Codex,.Cursor]
+        "claude" => [.Claude]
+        "codex" => [.Codex]
+        "cursor" => [.Cursor]
+        "opencode" => [.OpenCode]
+        _ => fail Usage { message:"--from takes claude, opencode, codex, cursor or all, not $from" }
+    }
+    let home = args.flags.get_cloned("--home") ?? (std.sys.Env.var("HOME") ?? "")
+    if home.is_empty() { fail ftll.link.LinkError.Protocol("set HOME") }
+    let path = args.flags.get_cloned("--project-dir") ?? "."
+    let name = args.flags.get_cloned("--name") ?? "imported"
+    if !ftll.protocol.config.is_name(name) { fail Usage { message:"${std.json.encode(name)} can't name a loadout" } }
+    Plan { home:move home,project:std.sys.Fs.resolve(path) ?? path.clone(),sources:move sources,name:move name,catalog }
+}
+
+priv fn scan_json(plan: Plan,scan: ftll.protocol.setup.Scan) -> str {
+    let rows: Vec<str> = []
+    let field = if plan.catalog { "entry" } else { "item" }
+    for index in plan.selected {
+        let row = scan.found[index]
+        let path = if row.from_.starts_with("~/") { "${plan.home}${row.from_[1..row.from_.len()]}" } else { row.from_.clone() }
+        let fields: Vec<str> = []
+        for s in row.secrets {
+            fields.push("{\"name\":${std.json.encode(s.name)},\"where\":${std.json.encode(s.what)},\"has_value\":${s.has_value}}")
+        }
+        let extra = if plan.catalog { "" } else { ",\"deadbolt\":[]" }
+        rows.push("{\"source\":${std.json.encode(row.source.name())},\"from\":${std.json.encode(path)},\"$field\":${std.json.encode(row.item)},\"detail\":${std.json.encode(row.detail)},\"secrets\":[${std.text.join(fields,",")}]$extra}")
+    }
+    "{\"found\":[${std.text.join(rows,",")}],\"notes\":${std.json.encode(scan.notes)}}"
+}
+
+priv fn pad_name(text: str,n: u64) -> str {
+    let used = std.num.min(n,std.text.char_count(text))
+    "$text${" ".repeat(n-used)}"
+}
+
+priv fn describe_scan(plan: Plan,scan: ftll.imports.Scan) -> str fails { ftll.link.LinkError } {
+    let printed: Vec<str> = []
+    if plan.catalog {
+        if plan.selected.is_empty() { printed.push("No MCP servers found in this machine's agent setups.") }
+        else { printed.push("MCP servers found on this machine:") }
+        for index in plan.selected {
+            let row = scan.shown.found[index]
+            printed.push("  ${pad_name(row.item[4..row.item.len()],24)} ${row.detail}  (from ${row.source.name()}, ${row.from_})")
+            for s in row.secrets {
+                let suffix = if s.has_value { "" } else { " (no value here)" }
+                printed.push("      ${s.what} -> secret:${s.name}$suffix")
+            }
+        }
+    } else {
+        let names: Vec<str> = []
+        for source in plan.sources { names.push(source.name()) }
+        printed.push("Looked in ${std.text.join(names,", ")} (home ${plan.home}, project ${plan.project}).")
+        if plan.selected.is_empty() { printed.push("Found nothing to copy.") }
+        for source in plan.sources {
+            let rows: Vec<Vec<str>> = [["  ITEM","FROM","WHAT"]]
+            for row in scan.shown.found {
+                if row.source == source { rows.push(["  ${row.item}",row.from_.clone(),row.detail.clone()]) }
+            }
+            if rows.len()>1 { printed.push("\n${source.name()}:\n${columns(rows)}") }
+        }
+        if !plan.secrets.is_empty() { printed.push("\nValues that look like secrets (shown hidden), kept as references:") }
+        for index in plan.selected {
+            for s in scan.shown.found[index].secrets {
+                let state = "no value here: the variable isn't set"
+                if s.has_value {
+                    let value = scan.secret(index,s.name) catch { e => fail .Protocol(e.message.clone()) }
+                    defer value.value.zeroize()
+                    state = "value found, ${std.text.char_count(value.value)} characters"
+                }
+                printed.push("  secret:${pad_name(s.name,32)} ${s.what} ($state)")
+            }
+        }
+        if !scan.shown.notes.is_empty() { printed.push("\nNotes:") }
+    }
+    if !plan.catalog || plan.selected.is_empty() { for note in scan.shown.notes { printed.push("  $note") } }
+    std.text.join(printed,"\n")
+}
+
+priv fn plural(n: u64) -> str { if n == 1 { "" } else { "s" } }
+
+priv fn import_config(args: Args) -> u8 needs { Client,std.sys.Env } fails { Usage,ftll.link.LinkError } {
+    let plan = plan_import(args)?
+    let scan = ftll.imports.scan(plan.home,plan.project,"",plan.sources)
+    defer ftll.imports.close(move scan)
+    for i in 0..scan.shown.found.len() {
+        if scan.shown.found[i].item.starts_with("mcp:") {
+            // The scanner has already rejected credential-bearing URLs and commands.
+            // Only inspect MCP entries here. Materializing a skill would write blobs.
+            let .Mcp(server) = scan.item(i,args.local.dir) catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) } else { continue }
+            scan.shown.found[i].detail = describe_server(server)
+        } else if scan.shown.found[i].item.starts_with("skill:") {
+            let words = scan.shown.found[i].detail.split(" ")
+            if words.len() == 4 && words[3] == "B" {
+                let bytes = std.num.parse_u64(words[2]) ?? 0
+                let unit = if words[0] == "1" { "file" } else { "files" }
+                let size = if bytes < 1024 { "$bytes B" } else { file_size(bytes) }
+                let detail = "${words[0]} $unit, $size"
+                scan.shown.found[i].detail = move detail
+            }
+        }
+        let row = scan.shown.found[i]
+        if plan.catalog && !row.item.starts_with("mcp:") { continue }
+        plan.selected.push(i)
+        for s in row.secrets { plan.secrets.insert(s.name.clone(),i) }
+    }
+    let dry = args.flags.contains("--dry-run")
+    if dry && args.json { return pretty(scan_json(plan,scan.shown)) }
+    let _ = print_line(describe_scan(plan,scan)?)
+    let count = plan.selected.len()
+    if count == 0 { return 0 }
+    let copy = !args.flags.contains("--no-secrets")
+    let what = if plan.catalog { "the catalog" } else { "the loadout ${plan.name}" }
+    let noun = if plan.catalog { "server" } else { "item" }
+    if dry {
+        let n = plan.secrets.len()
+        let extra = if !plan.catalog && n>0 && copy { " and $n secret value${plural(n)} are stored encrypted there" } else { "" }
+        return print_line("\nDry run: nothing was written. Without --dry-run, these $count $noun${plural(count)} go into $what on the construct$extra.")
+    }
+    if !args.flags.contains("--yes") && !confirm("\nCopy these into $what on the construct?",false)? { return print_line("Nothing was written.") }
+    apply_scan(args,plan,scan,copy)?
+}
+
+priv fn catalogue_items(local: Local,mut items: Vec<ftll.protocol.config.Item>) needs { Client } fails { ftll.link.LinkError } {
+    for i in 0..items.len() {
+        if items[i] is .Mcp(server) {
+            let ref_ = ftll.protocol.config.McpRef { name:server.name.clone() }
+            let _ = config_request(local,"ftll loadout",.McpPut { server:server.clone(),expect:.Any })?
+            items[i] = .McpRef(move ref_)
+        }
+    }
+}
+
+priv fn apply_scan(args: Args,plan: Plan,scan: ftll.imports.Scan,copy: bool) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    let items: Vec<ftll.protocol.config.Item> = []
+    let names: Vec<str> = []
+    for index in plan.selected {
+        let item = scan.item(index,args.local.dir) catch { e => fail .Protocol(e.message.clone()) }
+        names.push(item.name())
+        items.push(move item)
+    }
+    let stored: Vec<str> = []
+    let unset: Vec<str> = []
+    let keys = plan.secrets.keys()
+    keys.sort()
+    for key in keys {
+        let .Some(index) = plan.secrets.get_cloned(key) else { continue }
+        let available = for s in scan.shown.found[index].secrets { if s.name == key { break s.has_value } } else { false }
+        if !copy || !available { unset.push(key.clone()); continue }
+        let secret = scan.secret(index,key) catch { e => fail .Protocol(e.message.clone()) }
+        let _ = config_request(args.local,"ftll ${args.command}",.SecretSet { name:key.clone(),value:move secret })?
+        stored.push(key.clone())
+    }
+    catalogue_items(args.local,mut items)?
+    let output: Vec<str> = []
+    let name = plan.name
+    if plan.catalog {
+        output.push("Copied ${std.text.join(names,", ")} into the catalog.")
+    } else {
+        let entry = ftll.protocol.config.Loadout { name:name.clone(),description:"Copied from this machine's agent setups by ftll loadout import" }
+        let expect = ftll.protocol.config.Expect.New
+        if (try config_request(args.local,"ftll loadout",.LoadoutGet { name:name.clone() })) is .Ok(.Loadout { saved }) {
+            entry = saved.loadout.clone()
+            expect = .At { revision:saved.revision }
+        }
+        for item in items {
+            let key = item.reference()
+            let index = for i in 0..entry.items.len() { if entry.items[i].reference() == key { break i } } else { entry.items.len() }
+            if index == entry.items.len() { entry.items.push(item.clone()) } else { entry.items[index] = item.clone() }
+        }
+        entry.validate() catch { e => fail .Protocol(e.message.clone()) }
+        let .Changed { rev,.. } = config_request(args.local,"ftll loadout",.LoadoutPut { loadout:move entry,expect:move expect })? else { fail .Protocol("Expected a loadout change") }
+        output.push("Copied ${items.len()} item${plural(items.len())} into the loadout $name (r${rev.value}).")
+        if !stored.is_empty() { output.push("Stored ${std.text.join(stored,", ")} encrypted on the construct.") }
+    }
+    for key in unset { output.push("Secret $key has no value yet: set it with `ftll secret set $key`.") }
+    output.push(if plan.catalog { "Register them with Executor with `ftll mcp to-executor NAME`." } else { "Apply it everywhere with `ftll loadout assign $name --global`." })
+    print_line(std.text.join(output,"\n"))
+}

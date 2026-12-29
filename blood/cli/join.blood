@@ -11,42 +11,105 @@ priv fn secret(keys: ftll.keychain.Keychain, account: str) -> str needs { PairHo
     ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device identity") }
 }
 
+priv fn tls_join(endpoint: ftll.link.Endpoint,mut pin: ftll.link.Pin,greeting: ftll.protocol.Hello) -> str
+    needs { PairHost } fails { ftll.link.LinkError } {
+    let fd = endpoint.connect() catch { _ => fail .Closed }
+    let stream = ftll.link.Stream.take_tls(move fd,mut pin)?
+    defer stream.close()
+    let welcome = stream.dial(greeting)?
+    if welcome.role != .Commander { fail .InvalidHandshake }
+    welcome.name.clone()
+}
+
+priv fn iroh_join(peer: ftll.link.IrohTarget,key: ftll.link.MachineKey,relay: Option<str>,greeting: ftll.protocol.Hello) -> str
+    needs { PairHost } fails { ftll.link.LinkError } {
+    let name = ""
+    peer.run(key,relay) { conn =>
+        let stream = conn.stream(false) catch { e => return .Err(move e) }
+        defer stream.close()
+        let welcome = stream.dial(greeting) catch { e => return .Err(move e) }
+        if welcome.role != .Commander { return .Err(.InvalidHandshake) }
+        name = welcome.name.clone()
+        .Ok(())
+    } catch {
+        std.os.Errno { code: error } => fail .Io(error)
+        std.sys.IoError { .. } => fail .Closed
+        _ => ?
+    }
+    move name
+}
+
 priv fn redeem(target: ftll.link.Join, record: ftll.link.Joined, keys: ftll.keychain.Keychain, token: str) -> str
     needs { PairHost } fails { ftll.link.LinkError } {
     match target {
         .Link(endpoint,code,digest) => {
             let pin = ftll.link.Pin.exact(digest.clone())?
-            let fd = endpoint.connect() catch { _ => fail .Closed }
-            let stream = ftll.link.Stream.take_tls(move fd,mut pin)?
-            defer stream.close()
-            let welcome = stream.dial(hello(record.role,record.name,"code:$code:$token"))?
-            if welcome.role != .Commander { fail .InvalidHandshake }
-            welcome.name.clone()
+            tls_join(endpoint,mut pin,hello(record.role,record.name,"code:$code:$token"))?
         }
         .Iroh(peer,code) => {
             let account = record.key_account()
             let identity = secret(keys,account)?
+            defer identity.zeroize()
             let .Some(seed) = ftll.link.decode_base32(identity) else { fail .InvalidHandshake }
             let key = ftll.link.MachineKey.from_seed(move seed)?
             let _ = keys.set(account,identity) catch { _ => fail .Protocol("Cannot store device key") }
             let relay: Option<str> = if peer.relay is .Commander(_) { .Some(ftll.link.relay_token(code)?) } else { .None }
-            let name = ""
-            let greeting = hello(record.role,record.name,"code:$code:$token")
-            peer.run(key,relay) { conn =>
-                let stream = conn.stream(false) catch { e => return .Err(move e) }
-                defer stream.close()
-                let welcome = stream.dial(greeting) catch { e => return .Err(move e) }
-                if welcome.role != .Commander { return .Err(.InvalidHandshake) }
-                name = welcome.name.clone()
-                .Ok(())
-            } catch {
-                std.os.Errno { code: error } => fail .Io(error)
-                std.sys.IoError { .. } => fail .Closed
-                _ => ?
-            }
-            move name
+            iroh_join(peer,key,relay,hello(record.role,record.name,"code:$code:$token"))?
         }
-        _ => fail .Protocol("This build requires a pairing link with a code")
+        _ => fail .InvalidHandshake
+    }
+}
+
+priv fn ask_to_join(route: ftll.link.Join,mut record: ftll.link.Joined,keys: ftll.keychain.Keychain) -> (str,ftll.keychain.Store)
+    needs { PairHost } fails { ftll.link.LinkError } {
+    let token = ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device token") }
+    defer token.zeroize()
+    let identity = if record.endpoint.is_some() { ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device key") } } else { "" }
+    defer identity.zeroize()
+    let pin = ftll.link.Pin.learn()
+    let announced = false
+    loop {
+        let greeting = hello(record.role,record.name,if announced { "token:$token" } else { "ask:$token" })
+        let device = ftll.link.secret_hash(token)?
+        let result: Result<str,ftll.link.LinkError> = match route {
+            .Ask(endpoint) => {
+                let answer = try tls_join(endpoint,mut pin,greeting)
+                if pin.fingerprint() is .Some(value) { record.fingerprint = ftll.link.base32(value) }
+                move answer
+            }
+            .IrohAsk(peer) => {
+                let .Some(seed) = ftll.link.decode_base32(identity) else { fail .InvalidHandshake }
+                let key = ftll.link.MachineKey.from_seed(move seed)?
+                device = std.enc.hex_decode_vec(key.id()?) catch { _ => fail .InvalidHandshake }
+                try iroh_join(peer,key,.None,greeting)
+            }
+            _ => fail .InvalidHandshake
+        }
+        match result {
+            .Ok(name) => {
+                if record.endpoint.is_none() && record.fingerprint.is_empty() { fail .InvalidHandshake }
+                let store = keys.set(record.account(),token) catch { _ => fail .Protocol("Cannot store device token") }
+                if record.endpoint.is_some() { let _ = keys.set(record.key_account(),identity) catch { _ => fail .Protocol("Cannot store device key") } }
+                if announced { let _ = print_line("Approved.") }
+                return (name.clone(),store)
+            }
+            .Err(.Refused(reason)) if reason.code == .Pending => {
+                if !announced {
+                    let owner = if record.endpoint.is_some() { std.enc.hex_decode_vec(record.commander) catch { _ => fail .InvalidHandshake } }
+                        else { record.pin() ?? [] }
+                    let phrase = ftll.link.phrase(owner,device,record.endpoint.is_some())?
+                    let at = if record.endpoint.is_some() { "" } else { "at " }
+                    let what = if record.role == .Client { "a client" } else { "a satellite" }
+                    let lines = "Asked the construct $at${record.commander} to let this device join as $what.\n"
+                    if record.endpoint.is_none() { lines.push("Its certificate fingerprint is ${record.fingerprint}.\n") }
+                    lines.push("On the machine running the construct, run `ftll devices` and check that it shows this phrase:\n\nPhrase: $phrase\n\nApprove it only if the phrases match. Waiting for approval (Ctrl-C to stop)...")
+                    if print_line(lines) != 0 { fail .Closed }
+                    announced = true
+                }
+                std.sys.Clock.sleep(std.time.millis(1000))
+            }
+            .Err(e) => fail e.clone()
+        }
     }
 }
 
@@ -69,7 +132,8 @@ priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
             record.commander = endpoint.addr()
             record.fingerprint = ftll.link.base32(digest)
         }
-        .Iroh(peer,_) => {
+        .Ask(endpoint) => record.commander = endpoint.addr()
+        .Iroh(peer,_) | .IrohAsk(peer) => {
             record.commander = peer.id.clone()
             record.endpoint = .Some(peer.id.clone())
             record.addrs = peer.addrs.clone()
@@ -80,22 +144,27 @@ priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
                 .Public(url) => "pub:$url"
             })
         }
-        _ => fail .Protocol("This build requires a pairing link with a code")
     }
     let keys = ftll.keychain.open(dir)
-    let account = record.account()
-    let token = secret(keys,account)?
-    let storage = keys.set(account,token) catch { _ => fail .Protocol("Cannot store device token") }
     let old = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("Cannot read existing pairing") }
-    let commander = redeem(route,record,keys,token) catch {
-        ftll.link.LinkError.Refused(reason) => {
-            if old.is_none() {
-                keys.delete(account) catch { _ => std.sys.Stdio.eprintln("Could not remove refused device token") }
-                if record.endpoint.is_some() { keys.delete(record.key_account()) catch { _ => std.sys.Stdio.eprintln("Could not remove refused device key") } }
+    let (commander,storage) = if route is .Ask(_) || route is .IrohAsk(_) {
+        ask_to_join(route,mut record,keys)?
+    } else {
+        let account = record.account()
+        let token = secret(keys,account)?
+        defer token.zeroize()
+        let storage = keys.set(account,token) catch { _ => fail .Protocol("Cannot store device token") }
+        let commander = redeem(route,record,keys,token) catch {
+            ftll.link.LinkError.Refused(reason) => {
+                if old.is_none() {
+                    keys.delete(account) catch { _ => std.sys.Stdio.eprintln("Could not remove refused device token") }
+                    if record.endpoint.is_some() { keys.delete(record.key_account()) catch { _ => std.sys.Stdio.eprintln("Could not remove refused device key") } }
+                }
+                fail .Refused(reason.clone())
             }
-            fail .Refused(reason.clone())
+            _ => ?
         }
-        _ => ?
+        (move commander,storage)
     }
     record.save(dir) catch { _ => fail .Protocol("joined, but could not save $dir") }
     let what = if role == .Satellite { "a satellite" } else { "a client" }

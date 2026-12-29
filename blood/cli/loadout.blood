@@ -90,7 +90,7 @@ priv fn print_config(args: Args,reply: ftll.protocol.config.Reply,what: str) -> 
         }
         .Loadout { saved } => {
             let json = std.json.encode(saved.loadout)
-            let body = std.json.format_pretty(json) ?? json.clone()
+            let body = yaml_text(json)?
             print_line("# ${saved.loadout.name} \u{2014} changed at r${saved.revision.value}, ${assigned(saved.assigned)}\n$body")
         }
         .Effective { effective } => effective_set(what,effective)
@@ -153,8 +153,12 @@ priv fn assign_loadout(args: Args,name: str,on: bool) -> u8 needs { Client } fai
     print_line("Unassigned $name from $what (r${rev.value}). Machines drop what it brought.")
 }
 
-priv fn loadouts(args: Args) -> u8 needs { Client,std.sys.Env } fails { Usage,ftll.link.LinkError } {
+priv fn loadouts(args: Args) -> u8 needs { Client,std.sys.Env,std.sys.Process } fails { Usage,ftll.link.LinkError } {
     let w = args.words
+    if w.len() == 1 && w[0] == "import" { return import_config(args)? }
+    if w.len() == 2 && w[0] == "edit" { only(args,[])?; return edit_loadout(args,w[1])? }
+    if w.len() == 3 && w[0] == "export" { only(args,[])?; return export_loadout(args.local,w[1],w[2])? }
+    if w.len() == 2 && w[0] == "apply-dir" { only(args,[])?; return apply_folder(args.local,w[1])? }
     if w.len() >= 3 && w[0] == "add" { return change_item(args,true)? }
     if w.len() == 3 && w[0] == "rm" { return change_item(args,false)? }
     let what = ""

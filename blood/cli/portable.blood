@@ -1,0 +1,95 @@
+namespace ftll.cli
+
+priv fn write_skill(base: str,local: Local,skill: ftll.protocol.config.Skill) needs { std.sys.Fs } fails { std.sys.IoError,ftll.link.LinkError } {
+    for file in skill.files {
+        let source = "${local.dir}/blobs/${file.blob.as_str()}"
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(source,file.size)?
+        if bytes.len() != file.size || std.enc.hex_32(std.crypto.sha256(bytes)) != file.blob.as_str() {
+            fail ftll.link.LinkError.Protocol("Invalid blob for ${file.path}")
+        }
+        let path = "$base/skills/${skill.name}/${file.path}"
+        let parent = std.path.parent(path) catch { _ => fail ftll.link.LinkError.Protocol("Invalid skill path") }
+        let current = base.clone()
+        let relative = parent[base.len()..parent.len()].clone()
+        for part in relative.split("/") {
+            if part.is_empty() { continue }
+            current.push("/$part")
+            if (try std.sys.Fs.lstat(current)) is .Ok(info) {
+                if info.kind != .Dir { fail ftll.link.LinkError.Protocol("Expected a directory at $current") }
+            } else { std.sys.Fs.create_dir_mode(current,0o700)? }
+        }
+        let out = std.sys.AtomicFile.create(path,if file.executable == .Some(true) { 0o755 } else { 0o644 })?
+        out.write_all(bytes) catch { e => { std.sys.AtomicFile.abort(move out); fail e } }
+        std.sys.AtomicFile.commit_durable(move out,.Stable)?
+    }
+}
+
+priv fn export_loadout(local: Local,name: str,dir: str) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    let .Loadout { saved } = config_request(local,"ftll loadout",.LoadoutGet { name:name.clone() })? else { fail .Protocol("Expected a loadout") }
+    saved.loadout.validate() catch { e => fail .Protocol(e.message.clone()) }
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail .Protocol("Cannot create $dir") }
+    let base = std.sys.Fs.resolve(dir) catch { _ => fail .Protocol("Cannot resolve $dir") }
+    let loadout = saved.loadout.clone()
+    let items: Vec<str> = []
+    let count: u64 = 0
+    for item in loadout.items {
+        match item {
+            .Skill(skill) => {
+                write_skill(base,local,skill) catch {
+                    std.sys.IoError { .. } => fail .Protocol("Cannot export skill ${skill.name}")
+                    e => fail e
+                }
+                count += skill.files.len()
+                let fields: Map<str,str> = Map.new()
+                fields.insert("kind","skill")
+                fields.insert("name",skill.name.clone())
+                if skill.description is .Some(description) { fields.insert("description",description.clone()) }
+                fields.insert("dir","skills/${skill.name}")
+                items.push(std.json.encode(fields))
+            }
+            .McpRef(reference) => {
+                let .McpServer { entry } = config_request(local,"ftll loadout",.McpGet { name:reference.name.clone() })? else { fail .Protocol("Expected an MCP server") }
+                items.push(std.json.encode(ftll.protocol.config.Item.Mcp(entry.server.clone())))
+            }
+            _ => items.push(std.json.encode(item))
+        }
+    }
+    loadout.items = []
+    let json = std.json.encode(loadout)
+    if !items.is_empty() { json = "${json[0..json.len()-1]},\"items\":[${std.text.join(items,",")}]}" }
+    let text = yaml_text(json)?
+    publish("$base/loadout.yaml","$text\n",0o644) catch { _ => fail .Protocol("Cannot write $dir/loadout.yaml") }
+    print_line("Wrote $name (${items.len()} items, $count skill files) to $dir. Secrets stay on the construct as references.")
+}
+
+priv fn apply_folder(local: Local,dir: str) -> u8 needs { Client,std.sys.Env } fails { ftll.link.LinkError } {
+    let base = std.sys.Fs.resolve(dir) catch { _ => fail .Protocol("Cannot resolve $dir") }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$base/loadout.yaml",8388608) catch { _ => fail .Protocol("could not read $dir/loadout.yaml") }
+    let text = bytes.to_str() catch { _ => fail .Protocol("Expected UTF-8 in $dir/loadout.yaml") }
+    let doc = read_yaml(text)?
+    let .Some(root) = doc.root_id() else { fail .Protocol("Expected a loadout") }
+    let json = yaml_json(doc,root,true)?
+    let entry = std.json.decode<ftll.protocol.config.Loadout>(json) catch { _ => fail .Protocol("loadout.yaml: invalid loadout fields") }
+    if doc.get(root,"items") is .Some(list) {
+        for i in 0..entry.items.len() {
+            let .Skill(skill) = entry.items[i] else { continue }
+            let .Some(node) = doc.at(list,i) else { continue }
+            let .Some(field) = doc.get(node,"dir") else { continue }
+            let .Some(path) = doc.as_str(field) else { fail .Protocol("Expected a skill directory") }
+            let folder = std.sys.Fs.resolve(std.path.join(base,path)) catch { _ => fail .Protocol("Cannot resolve $path") }
+            if !folder.starts_with("$base/") { fail .Protocol("$path is outside $dir") }
+            let scan = ftll.imports.scan("","","",[])
+            defer ftll.imports.close(move scan)
+            ftll.imports.skill_dir(mut scan,.Claude,folder)
+            let .Skill(stored) = scan.item(0,local.dir) catch { e => fail .Protocol(e.message.clone()) } else { fail .Protocol("Expected skill files") }
+            let loaded = skill.clone()
+            loaded.files = stored.files.clone()
+            entry.items[i] = .Skill(move loaded)
+        }
+    }
+    entry.validate() catch { e => fail .Protocol(e.message.clone()) }
+    catalogue_items(local,mut entry.items)?
+    let name = entry.name.clone()
+    let .Changed { rev,.. } = config_request(local,"ftll loadout",.LoadoutPut { loadout:move entry,expect:.Any })? else { fail .Protocol("Expected a loadout change") }
+    print_line("Applied $dir as the loadout $name (r${rev.value}).")
+}

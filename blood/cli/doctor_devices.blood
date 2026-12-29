@@ -1,0 +1,84 @@
+namespace ftll.cli
+
+priv fn regular(path: str) -> bool needs { std.sys.Fs } {
+    let .Ok(target) = try std.sys.Fs.resolve(path) else { return false }
+    (try std.sys.Fs.stat(target)) is .Ok(info) && info.kind == .File
+}
+
+priv fn report_field(value: std.json.Value,key: str) -> str {
+    if value.get_view(key) is .Some(.Str { value:text }) { text.clone() } else { "" }
+}
+
+priv fn simlock_report(output: str) -> Vec<ftll.protocol.machine.Finding> {
+    let report = if (try std.json.Value.parse(output)) is .Ok(parsed) { parsed.clone() } else {
+        let lines = output.split("\n")
+        for i in 0..lines.len() {
+            if (try std.json.Value.parse(lines[lines.len()-i-1])) is .Ok(value) { break value.clone() }
+        } else { std.json.Value.Null }
+    }
+    if report.get_view("error") is .Some(error) {
+        let message = report_field(error,"message")
+        if message.is_empty() { message = "it gave no reason" }
+        return [finding(.Note,"Simlock can't check this machine: $message")]
+    }
+    let .Some(.List { items }) = report.get_view("findings") else { return [finding(.Note,"Simlock's doctor answered nothing FTLL can read.")] }
+    let rows: Vec<ftll.protocol.machine.Finding> = []
+    for i in 0..items.len() {
+        let row = items.get(i)
+        let platform = report_field(row,"platform")
+        let on = if platform.is_empty() { "" } else { " ($platform)" }
+        let message = report_field(row,"message")
+        let remedy = report_field(row,"remedy")
+        let kind = report_field(row,"kind")
+        let sentence = match kind {
+            "" => continue
+            "prerequisite-missing" => "Simlock$on: ${report_field(row,"prerequisite")} is missing. $message $remedy"
+            "driver-unavailable" => "Simlock$on can't lease devices: ${report_field(row,"detail")}"
+            "driver-advisory" => "Simlock$on: $message"
+            "service-broken" => "Simlock's login service is broken. $remedy"
+            _ => "Simlock$on: $kind. $message"
+        }
+        rows.push(finding(if kind == "service-broken" { .Fail } else { .Note },sentence.trim()))
+    }
+    if rows.is_empty() { rows.push(finding(.Ok,"Simlock found nothing wrong with this machine's devices.")) }
+    move rows
+}
+
+priv fn simlock_checks(root: str) -> Vec<ftll.protocol.machine.Finding> needs { ServiceHost } {
+    let path = std.sys.Env.var("FTLL_SIMLOCK_BIN") ?? (on_path("simlock") ?? "")
+    if path.is_empty() || !regular(path) {
+        if regular("$root/satellite/simlock.token") || regular("$root/simlock.token") {
+            return [finding(.Fail,"FTLL set Simlock up on this machine, but simlock isn't on PATH. Set it up again from the machine's tile.")]
+        }
+        return []
+    }
+    let cmd = std.sys.command(path)
+    cmd.args = ["doctor"]
+    cmd.timeout_ns = 30000000000
+    if (try std.sys.Process.run_status(cmd)) is .Ok(out) && !out.timed_out {
+        return simlock_report("${out.stdout}\n${out.stderr}")
+    }
+    [finding(.Note,"Simlock's doctor didn't answer: timed out or failed to start")]
+}
+
+priv fn device_checks(root: str,mut findings: Vec<ftll.protocol.machine.Finding>) needs { ServiceHost } {
+    for item in simlock_checks(root) {
+        let row = item.clone()
+        row.area = .Some(.DeviceMirror)
+        findings.push(move row)
+    }
+    for dir in ["$root/satellite",root.clone()] {
+        let ba = "$dir/tools/bin/ba"
+        if !regular(ba) {
+            if regular("$dir/baku.setup") { findings.push(finding(.Fail,"FTLL installed Baku on this machine, but its ba is gone. Retry on the machine's tile, or turn 3D off and on.")) }
+            continue
+        }
+        let cmd = std.sys.command(ba)
+        cmd.args = ["--version"]
+        cmd.timeout_ns = 30000000000
+        if (try std.sys.Process.run_status(cmd)) is .Ok(out) && !out.timed_out && out.status is .Code { code:0 } {
+            if ftll.devices.baku_version(out.stdout) is .Some(version) { findings.push(finding(.Ok,"Baku $version is installed for 3D.")) }
+            else { findings.push(finding(.Fail,"Baku's ba answered without a version.")) }
+        } else { findings.push(finding(.Fail,"Baku's ba ($ba) doesn't answer.")) }
+    }
+}

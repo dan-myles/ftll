@@ -111,7 +111,7 @@ priv fn pair(options: Trust)
     let expires = span(pairing.expires - std.time.wall_ns()/1000000)
     let kind = if (try ftll.link.Join.parse(pairing.link)) is .Ok(.Iroh(_,_)) { "key" } else { "fingerprint" }
     let note = if pairing.warning is .Some(warning) { "\nNote: $warning\n" } else { "" }
-    let text = "Pairing link for $what. It works once, and expires $expires:\n\n  ${pairing.link}\n\nOn the new machine, run:\n\n  ftll join$flag '${pairing.link}'\n\nConstruct $kind: ${pairing.fingerprint}\n$note"
+    let text = "Pairing link for $what. It works once, and expires $expires:\n\n  ${pairing.link}\n\n${pairing_qr(pairing.link)}On the new machine, run:\n\n  ftll join$flag '${pairing.link}'\n\nConstruct $kind: ${pairing.fingerprint}\n$note"
     std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { _ => fail .Closed }
 }
 

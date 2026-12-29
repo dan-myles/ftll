@@ -200,9 +200,10 @@ priv fn catalog_change(args: Args,name: str,add: bool) -> u8 needs { Client } fa
     print_line(text)
 }
 
-priv fn catalog(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+priv fn catalog(args: Args) -> u8 needs { Client,std.sys.Env } fails { Usage,ftll.link.LinkError } {
     let w = args.words
     if w.is_empty() || (w.len() == 1 && w[0] == "list") { only(args,[])?; return catalog_entries(args,.McpList)? }
+    if w.len() == 1 && w[0] == "import" { return import_config(args)? }
     if w[0] == "executor" { return executor_command(args)? }
     if w.len() == 2 {
         if w[0] == "add" || w[0] == "rm" { return catalog_change(args,w[1],w[0] == "add")? }

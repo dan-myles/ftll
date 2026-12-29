@@ -65,6 +65,7 @@ priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost, ftll.stor
     let dir = ftll.construct.default_data_dir() ?? "${opts.root}/commander"
     let port = std.num.parse_u16(std.sys.Env.var("FTLL_PORT") ?? "7420") ?? 7420
     findings.push(executor_check(Local { dir: move dir,port }))
+    device_checks(opts.root,mut findings)
     let failed = false
     let lines: Vec<str> = []
     for check in findings {

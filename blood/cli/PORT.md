@@ -10,32 +10,40 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   executor commands, scheduler, builds, issues, Slack, repos, Autopilot jobs and commands, captain, chief,
   swarm and private answers. Startup migrates the vault and GitHub database. Startup opens
   the gateway. macOS render workers need the design fonts from app assets,
-  FTLL_DESIGN_ASSETS or blood/design/assets. Linux has no renderer.
+  FTLL_DESIGN_ASSETS or blood/design/assets. A visual.render request to
+  an isolated up produced a 1360 x 128 PNG. Linux has no renderer.
   pages.blood routes nearby HTTP requests for MCP, hooks, visuals and artifacts.
 - up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Both roles run service log rotation when configured.
 - trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
-  satellite and client links over TCP/TLS and iroh. Missing QR output,
-  approval without a code. fleet.blood, roles.blood and ssh.blood
+  satellite and client links over TCP/TLS and iroh. Approval without a code passed with
+  matching phrases on both transports and both constructs. qr.blood prints
+  the shared ftll.qr symbol in two rows of modules per terminal line. fleet.blood, roles.blood and ssh.blood
   handle devices, machines list, remirror, role, add and rm. Verified pairing
   duties and role updates with both constructs. SSH failure and repeated
-  progress matched Rust. Successful SSH add still needs a Blood CLI check.
+  progress matched Rust. A Blood client added a machine over loopback
+  OpenSSH, saw it reconnect after restarting up and removed it.
   Some output and error strings still differ.
 - agent.rs, commands.blood implements tools, tools --json and owner call.
   agent.blood and mcp.blood handle paired calls and concurrent MCP stdio.
   Mixed Rust and Blood agent pairings and calls passed. Each call opens a
-  fresh link and reuses its request ID on retry. Forced disconnect remains
-  unverified. Agent names "." and ".." are rejected to protect the parent
+  fresh link and reuses its request ID on retry. A loopback test dropped the reply and confirmed that the
+  repeated call carried the original request ID. Agent names "." and ".." are rejected to protect the parent
   folder.
-  help.blood lists the full reference interface, including pending commands.
+  help.blood lists the commands. The in-process login relay replaces
+  CLIProxyAPI and its license flag.
 - accounts.rs and providers.rs, accounts.blood, account_ops.blood and
-  providers.blood implement credential and provider commands. Sign-in and
-  import still need live verification. Boat commands are missing. Fleet and Routes share SSH state and route
+  providers.blood implement credential and provider commands. A local OpenCode fixture
+  supplied a synthetic account. Listing and import passed without printing
+  its key. Live provider sign-in remains unverified. boat.blood covers provider and rental
+  commands. Status, list and guard matched Rust on both hosts. No live
+  Boat key or paid operation was used. Fleet and Routes share SSH state and route
   provisioning and updates.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
-  startup. Verified launchd on a disposable label. Linux systemd is pending
-  live verification. Verified --replace with a foreground FTLL and an unrelated
+  startup. Verified launchd on a disposable label. R1 verified install,
+  signed upgrades, rollback and cleanup under systemd on Linux x86_64
+  and arm64. Verified --replace with a foreground FTLL and an unrelated
   listener, plus rotation of a 16 MiB log through three copies.
 - update.rs and release.rs, update.blood handles local binary and Blood checkout
   updates, channel checks and signed installs. Local binary rollback and fresh
@@ -46,7 +54,9 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   The helper accepts no staged path. App and foreground launches reuse the
   original arguments. Managed jobs restart through launchd or systemd.
   Disposable macOS up and launchd runs took a signed update and recovered
-  from a broken build. Linux service recovery still needs a live check.
+  from a broken build. R1 reported
+  the same sequence on both Linux architectures, with signed upgrades
+  from 98 through 100 and automatic recovery to 100 after a broken 101.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status
   and uninstall with a login shell PATH check, marked profile entries and
@@ -56,12 +66,16 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   integrity, the listening process, network, accounts, Executor, OpenCode,
   GitHub CLI and app signing. Read-only integrity checks use the
   bundled SQLite with a shared five-second deadline.
-  Missing Simlock, Baku and some relay diagnostics. JSON and exit
+  Simlock and Baku fixtures matched Rust. Auto and n0 relay diagnostics
+  still need a live check. With a bare PATH, doctor checks the login shell as
+  well so it reports the OpenCode used by the satellite. JSON and exit
   codes matched Rust on a fresh folder and an isolated running up.
 - transfer.rs, transfer.blood and backup.blood handle export, import, backup
   list, now and restore. Verified bundles in both directions with Rust,
   wrong-passphrase refusal and named restore with disposable file keychains.
-  Archive restore, interactive passphrases and --move need CLI verification.
+  Verified archive restore by file and --move with both binaries refusing
+  to reopen the original construct. A pseudo-terminal check verified
+  mismatched passphrase refusal, export, import and echo restoration.
 - settings.rs and secret.rs, settings.blood implements settings and secret
   commands. Tested reads, writes, resets, hidden input over a pipe, repeated
   secret storage and removal with both constructs on disposable data.
@@ -72,5 +86,10 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   handle catalog entries, Executor, loadout creation, item changes,
   assignment, resolution and synchronization. Verified catalog, status,
   setting, rule and MCP changes against both hosts. Executor installation
-  and live MCP testing need a rehearsal. Missing import, edit, folder
-  export and apply-dir. Text show still prints JSON in place of YAML.
+  and live MCP testing need a rehearsal. imports.blood uses ftll.imports
+  for both CLI imports. document.blood, edit.blood and portable.blood
+  handle YAML, the editor and folder exchange. Rust and Blood read each
+  other's folders, including executable skills and catalog references.
+  Verified no-secrets and dry runs with a fabricated key. YAML aliases
+  are unsupported. Scanner notes and some human output can differ.
+  The scanner currently omits deadbolt references from the preview.

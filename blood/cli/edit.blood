@@ -1,0 +1,48 @@
+namespace ftll.cli
+
+priv fn checked_loadout(json: str) -> ftll.protocol.config.Loadout fails { ftll.link.LinkError } {
+    let entry = std.json.decode<ftll.protocol.config.Loadout>(json) catch { _ => fail .Protocol("Invalid loadout fields") }
+    entry.validate() catch { e => fail .Protocol(e.message.clone()) }
+    move entry
+}
+
+priv fn parse_edit(name: str,text: str) -> ftll.protocol.config.Loadout fails { ftll.link.LinkError } {
+    let doc = read_yaml(text)?
+    let .Some(root) = doc.root_id() else { fail .Protocol("Expected a loadout") }
+    let entry = checked_loadout(yaml_json(doc,root)?)?
+    if entry.name != name { fail .Protocol("the name must stay $name; make a new loadout to rename") }
+    move entry
+}
+
+priv fn edit_loadout(args: Args,name: str) -> u8 needs { Client,std.sys.Process,std.sys.Env } fails { ftll.link.LinkError } {
+    let .Loadout { saved } = config_request(args.local,"ftll loadout",.LoadoutGet { name:name.clone() })? else { fail .Protocol("Expected a loadout") }
+    let editor = std.sys.Env.var("VISUAL") ?? (std.sys.Env.var("EDITOR") ?? "vi")
+    let original = "${yaml_text(std.json.encode(saved.loadout))?}\n"
+    let id = std.Uuid.v4() catch { _ => fail .Protocol("Cannot create an edit file") }
+    let path = std.path.join(std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp","ftll-loadout-${id.text()}.yaml")
+    publish(path,original,0o600) catch { _ => fail .Protocol("Cannot write $path") }
+    let quoted = std.text.replace(path,"'","'\"'\"'")
+    let opts = std.sys.SpawnOptions { stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,own_group:false,reset_sigpipe:false }
+    loop {
+        let cmd = std.sys.raw_shell_command_for(.Posix,std.bytes.of_str("$editor '$quoted'")) catch { _ => fail .Protocol("Invalid editor") }
+        let status = std.sys.run_raw_inherit(cmd,opts) catch { _ => fail .Protocol("could not start $editor") }
+        if !(status is .Code { code:0 }) { fail .Protocol("$editor exited unsuccessfully; nothing changed") }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,8388608) catch { _ => fail .Protocol("Cannot read $path") }
+        let text = bytes.to_str() catch { _ => fail .Protocol("Expected UTF-8 in $path") }
+        if text == original {
+            std.sys.Fs.remove(path) ?? ()
+            return print_line("No changes.")
+        }
+        match move try parse_edit(name,text) {
+            .Ok(entry) => {
+                let reply = config_request(args.local,"ftll loadout",.LoadoutPut { loadout:move entry,expect:.At { revision:saved.revision } })?
+                std.sys.Fs.remove(path) ?? ()
+                return print_config(args,reply,"")?
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("That doesn't read as a loadout: ${link_reason(e)}")
+                if !confirm("Edit again?",true)? { return print_line("Nothing changed. Your edit is in $path.") }
+            }
+        }
+    }
+}

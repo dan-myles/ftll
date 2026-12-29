@@ -1,0 +1,92 @@
+namespace ftll.cli
+
+// Parse the wire JSON as flow YAML to keep protocol field order and scalar types.
+priv fn yaml_text(json: str) -> str fails { ftll.link.LinkError } {
+    let doc = yaml.parse(json) catch { _ => fail .Protocol("Cannot format the loadout") }
+    let .Some(root) = doc.root_id() else { fail .Protocol("Expected a loadout") }
+    yaml_node(doc,root,"")
+}
+
+priv fn yaml_scalar(value: str,pad: str) -> str {
+    if value.is_empty() { return "''" }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if (b < 32 && b != 10) || b == 127 { return std.json.encode(value) }
+    }
+    if value.contains("\n") {
+        if value.starts_with(" ") || value.starts_with("\n") || value.ends_with("\n\n") || value.contains(" \n") { return std.json.encode(value) }
+        let end = value.ends_with("\n")
+        let body = if end { value[0..value.len()-1].clone() } else { value.clone() }
+        let mark = if end { "|" } else { "|-" }
+        return "$mark\n$pad${body.replace("\n","\n$pad")}"
+    }
+    let punct = "-?:,[]{}#&*!|>'\"%@`"
+    let quoted = value.trim() != value || value.ends_with(":") || value.contains(": ") || value.contains(" #") ||
+        value.starts_with("---") || value.starts_with("...") || (value.byte(0)<128 && punct.contains(value[0..1]))
+    let typed = match value {
+        "true" | "false" | "True" | "False" | "TRUE" | "FALSE" | "null" | "Null" | "NULL" | "~" | ".nan" | ".inf" => true
+        _ => (try std.num.parse_f64(value)).is_ok() || value.starts_with("0x") || value.starts_with("0o")
+    }
+    if quoted || typed { "'${value.replace("'","''")}'" } else { value.clone() }
+}
+
+priv fn yaml_node(doc: yaml.Doc,id: yaml.NodeId,pad: str) -> str {
+    if doc.kind(id) == .Scalar {
+        let value = doc.as_str(id) ?? ""
+        if doc.scalar_style(id) == .Plain { return move value }
+        return yaml_scalar(value,pad)
+    }
+    let map = doc.kind(id) == .Map
+    let nested = "$pad  "
+    let rows: Vec<str> = []
+    let next = doc.first_child(id)
+    while next is .Some(child) {
+        next = doc.next_child(id,child)
+        if !map {
+            rows.push("- ${yaml_node(doc,child,nested)}")
+            continue
+        }
+        let key = yaml_scalar(doc.as_str(child) ?? "",pad)
+        let .Some(val) = next else { break }
+        next = doc.next_child(id,val)
+        let indent: view str = if doc.kind(val) == .Seq { pad } else { nested }
+        let sep = if doc.first_child(val).is_some() { "\n$indent" } else { " " }
+        rows.push("$key:$sep${yaml_node(doc,val,indent)}")
+    }
+    if rows.is_empty() { return if map { "{}" } else { "[]" } }
+    std.text.join(rows,"\n$pad")
+}
+
+priv fn read_yaml(text: str) -> yaml.Doc fails { ftll.link.LinkError } {
+    yaml.parse_with(text,yaml.Options { allow_duplicate_keys:false,max_depth:48,max_nodes:100000 }) catch {
+        e => fail .Protocol("Line ${e.line}, column ${e.col}: ${e.msg}")
+    }
+}
+
+priv fn yaml_json(doc: yaml.Doc,id: yaml.NodeId,folder: bool = false) -> str fails { ftll.link.LinkError } {
+    if doc.kind(id) == .Scalar {
+        if doc.is_null(id) { return "null" }
+        if doc.as_bool(id) is .Some(v) { return std.json.encode(v) }
+        if doc.as_i64(id) is .Some(v) { return std.json.encode(v) }
+        if doc.as_u64(id) is .Some(v) { return std.json.encode(v) }
+        if doc.as_f64(id) is .Some(v) { return std.json.encode(v) }
+        return std.json.encode(doc.as_str(id) ?? "")
+    }
+    if doc.kind(id) == .Alias { fail .Protocol("YAML aliases are unsupported") }
+    let fields: Vec<str> = []
+    let skill = folder && doc.get(id,"kind") is .Some(kind) && doc.as_str(kind) == .Some("skill") && doc.get(id,"dir").is_some()
+    if skill { fields.push("\"files\":[]") }
+    let next = doc.first_child(id)
+    while next is .Some(child) {
+        next = doc.next_child(id,child)
+        if doc.kind(id) == .Seq { fields.push(yaml_json(doc,child,folder)?); continue }
+        let .Some(key) = doc.as_str(child) else { fail .Protocol("Expected a text key") }
+        let .Some(value) = next else { fail .Protocol("Expected a value") }
+        next = doc.next_child(id,value)
+        if skill && key == "dir" { continue }
+        if skill && key == "files" { fail .Protocol("Skill must use either dir or files") }
+        fields.push("${std.json.encode(key)}:${yaml_json(doc,value,folder && key=="items")?}")
+    }
+    let body = std.text.join(fields,",")
+    if doc.kind(id) == .Seq { "[$body]" } else { "{$body}" }
+}

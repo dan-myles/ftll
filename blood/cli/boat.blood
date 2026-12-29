@@ -1,0 +1,149 @@
+namespace ftll.cli
+
+priv const BOAT_PROVIDERS: str = "ftll providers boat [status]\nftll providers boat connect            (the key from stdin, or typed unseen; never an argument)\nftll providers boat disconnect         (removes the key; machines stay at Boat)\nftll providers boat guard [--sizes small,default] [--ttl 1h] [--ttl-max 8h] [--running N] [--cap DOLLARS] [--keep-alive on|off]\n(each takes --port N, --data-dir D and --json)"
+priv const BOAT_MACHINES: str = "ftll machines boat [list]\nftll machines boat add [--name NAME] [--size small|default|large|xlarge] [--ttl 1h] [--roles threads,builds,devices]\nftll machines boat stop|resume|delete|retry ID\nftll machines boat cancel ID [--yes]   (delete an unfinished VM and its disk)\nftll machines boat drain ID [--then stop|delete]\n(each takes --port N, --data-dir D and --json)"
+
+priv fn boat_request(args: Args,move command: ftll.protocol.provision.Command) -> ftll.protocol.provision.Reply needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(args.local,"ftll boat",.Provision(move command))?
+    defer bytes.zeroize()
+    std.json.decode_bytes<ftll.protocol.provision.Reply>(bytes) catch { _ => fail .Protocol("the construct answered something else") }
+}
+
+priv fn boat_duration(text: str) -> u64 fails { Usage } {
+    let end: u64 = 0
+    while end<text.len() && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+    let invalid = Usage { message:"${std.json.encode(text)} isn't a duration like 90m, 2h or 1d" }
+    let n = std.num.parse_u64(text[0..end]) catch { _ => fail invalid }
+    let scale: u64 = match text[end..text.len()] { "" | "s" => 1, "m" => 60, "h" => 3600, "d" => 86400, _ => fail invalid }
+    if n > std.u64.MAX/scale { fail invalid }
+    n*scale
+}
+
+priv fn dollars(micro: u64) -> str {
+    let cents = micro/10000
+    if micro%10000 != 0 { cents += 1 }
+    let pad = if cents%100 < 10 { "0" } else { "" }
+    let sign = "$"
+    "$sign${cents/100}.$pad${cents%100}"
+}
+
+priv fn hours(secs: u64) -> str {
+    if secs%3600 == 0 { "${secs/3600} h" } else { "${secs/60} min" }
+}
+
+priv fn boat_provider(p: ftll.protocol.provision.Provider) -> str {
+    let text = if p.connected { "Boat: connected (${p.reference.clone() ?? "vault"})" } else { "Boat: not connected. Run `ftll providers boat connect` and paste a scoped key." }
+    if p.vault is .Some(vault) { text.push("\n  vault      $vault") }
+    if p.account is .Some(account) { text.push("\n  account    $account") }
+    text.push("\n  scope      ${p.scope.clone() ?? "not reported (needs account.read, which FTLL doesn't ask for)"}")
+    let g = p.guard
+    text.push("\n  sizes      ${std.text.join(g.sizes,", ")}")
+    text.push("\n  auto-stop  ${hours(g.ttl_default_secs)} by default, ${hours(g.ttl_max_secs)} at most")
+    if g.auto_extend { text.push(", kept alive while busy") }
+    text.push("\n  running    ${g.max_running} at most")
+    text.push("\n  spend      ${dollars(p.spent_micro_dollars)} of ${dollars(g.monthly_cap_micro_dollars)} this month")
+    if p.warn { text.push(" (past 80%)") }
+    move text
+}
+
+priv fn boat_machine(m: ftll.protocol.provision.Rented) -> str {
+    let text = "${m.id}  ${m.name}  ${m.size}  provider: ${m.provider_state}"
+    if !m.provider_status.is_empty() { text.push(" (${m.provider_status})") }
+    let ready = if m.ready { "ready" } else { "not ready" }
+    text.push("  FTLL: ${m.health}  $ready  ${dollars(m.cost_micro_dollars)} so far")
+    if m.op is .Some(op) { text.push("  [$op…]") }
+    if m.error is .Some(e) { text.push("\n    ${e.split("\n")[0]}") }
+    move text
+}
+
+priv fn show_boat(reply: ftll.protocol.provision.Reply) -> u8 needs { std.sys.Stdio } {
+    match reply {
+        .Machine { machine } => print_line(boat_machine(machine))
+        .Disconnected { message,.. } => print_line(message)
+        .Status { providers,machines,orphans } => {
+            let lines: Vec<str> = []
+            for p in providers { lines.push(boat_provider(p)) }
+            if machines.is_empty() { lines.push("No Boat machines. Add one with `ftll machines boat add`.") }
+            for m in machines { lines.push(boat_machine(m)) }
+            if !orphans.is_empty() { lines.push("${orphans.len()} VM${plural(orphans.len())} at Boat carry this construct's label but no record: ${std.text.join(orphans,", ")} (left alone)") }
+            print_line(std.text.join(lines,"\n"))
+        }
+    }
+}
+
+priv fn adjust_guard(args: Args) -> ftll.protocol.provision.Guard needs { Client } fails { Usage,ftll.link.LinkError } {
+    only(args,["--sizes","--ttl","--ttl-max","--running","--cap","--keep-alive"])?
+    let .Status { providers,.. } = boat_request(args,.Status)? else { fail ftll.link.LinkError.Protocol("the construct answered something else") }
+    let guard = for p in providers { if p.name == "boat" { break p.guard.clone() } } else { fail ftll.link.LinkError.Protocol("the construct has no Boat settings") }
+    if args.flags.get_cloned("--sizes") is .Some(sizes) {
+        guard.sizes = []
+        for word in sizes.split(",") { guard.sizes.push(word.trim()) }
+    }
+    if args.flags.get_cloned("--ttl") is .Some(text) { guard.ttl_default_secs = boat_duration(text)? }
+    if args.flags.get_cloned("--ttl-max") is .Some(text) { guard.ttl_max_secs = boat_duration(text)? }
+    if args.flags.get_cloned("--running") is .Some(text) {
+        guard.max_running = std.num.parse_u32(text) catch { _ => fail Usage { message:"--running is a number" } }
+    }
+    if args.flags.get_cloned("--cap") is .Some(text) {
+        let n = std.num.parse_f64(text.strip_prefix("$") ?? text.clone()) ?? -1.0
+        if !(n >= 0.0 && n < 18446744073709.0) { fail Usage { message:"--cap is dollars, like 20" } }
+        guard.monthly_cap_micro_dollars = (n*1000000.0+0.5).to_u64()
+    }
+    if args.flags.get_cloned("--keep-alive") is .Some(text) {
+        if text != "on" && text != "off" { fail Usage { message:"--keep-alive is on or off, not ${std.json.encode(text)}" } }
+        guard.auto_extend = text == "on"
+    }
+    move guard
+}
+
+priv fn boat(args: Args,providers: bool) -> u8 needs { Client,std.sys.Tty } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    let action = if w.len()>1 { w[1].clone() } else { "" }
+    let cmd: ftll.protocol.provision.Command = if w.len() == 1 || (w.len() == 2 && action == (if providers { "status" } else { "list" })) {
+        only(args,[])?
+        .Status
+    } else if providers {
+        let invalid = Usage { message:"unknown `ftll providers boat` command" }
+        if w.len() != 2 { fail invalid }
+        match action {
+            "connect" => {
+                only(args,[])?
+                .Connect { provider:"boat",key:ftll.protocol.credential.Secret.new(input_value("the Boat API key")?) }
+            }
+            "disconnect" => { only(args,[])?; .Disconnect { provider:"boat" } }
+            "guard" => .SetGuard { provider:"boat",guard:adjust_guard(args)? }
+            _ => fail invalid
+        }
+    } else if w.len() == 2 && action == "add" {
+        only(args,["--name","--size","--ttl","--roles"])?
+        let duties: Vec<str> = []
+        for duty in (args.flags.get_cloned("--roles") ?? "builds").split(",") {
+            if !duty.trim().is_empty() { duties.push(duty.trim()) }
+        }
+        let ttl: Option<u64> = if args.flags.get_cloned("--ttl") is .Some(text) { .Some(boat_duration(text)?) } else { .None }
+        .Add { provider:"boat",size:args.flags.get_cloned("--size") ?? "default",name:args.flags.get_cloned("--name"),duties:move duties,ttl_secs:ttl }
+    } else if w.len() == 3 {
+        let id = w[2]
+        match action {
+            "stop" => .Stop { id:id.clone() }
+            "resume" => .Resume { id:id.clone() }
+            "delete" => .Delete { id:id.clone() }
+            "retry" => .Retry { id:id.clone() }
+            "cancel" => {
+                only(args,["--yes"])?
+                if !args.flags.contains("--yes") && !confirm("Cancel setup for $id and delete its VM and disk?",false)? { return 0 }
+                .Cancel { id:id.clone() }
+            }
+            "drain" => {
+                only(args,["--then"])?
+                let next = args.flags.get_cloned("--then") ?? "stop"
+                if next != "stop" && next != "delete" { fail Usage { message:"--then is stop or delete, not ${std.json.encode(next)}" } }
+                .Drain { id:id.clone(),then:if next == "stop" { .Stop } else { .Delete } }
+            }
+            _ => fail Usage { message:"unknown `ftll machines boat` command" }
+        }
+    } else { fail Usage { message:"unknown `ftll machines boat` command" } }
+    let reply = boat_request(args,move cmd)?
+    if args.json { return pretty(std.json.encode(reply)) }
+    show_boat(reply)
+}

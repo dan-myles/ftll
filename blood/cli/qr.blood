@@ -1,0 +1,21 @@
+namespace ftll.cli
+
+priv fn white(qr: ftll.qr.Qr,x: u64,y: u64) -> bool {
+    x<4 || y<4 || x>=qr.side+4 || y>=qr.side+4 || qr.modules[(y-4)*qr.side+x-4]==0
+}
+
+// Two rows of modules per terminal row with a four-module quiet zone.
+priv fn pairing_qr(text: str) -> str {
+    let .Some(qr) = ftll.qr.pairing_code(text) else { return "" }
+    let n = qr.side
+    let output = ""
+    for row in 0..(n+9)/2 {
+        for x in 0..n+8 {
+            let top = white(qr,x,2*row)
+            let bottom = 2*row+1<n+8 && white(qr,x,2*row+1)
+            output.push(if top { if bottom { "█" } else { "▀" } } else if bottom { "▄" } else { " " })
+        }
+        output.push("\n")
+    }
+    move output
+}

@@ -85,16 +85,23 @@ priv fn network_findings(n: ftll.protocol.machine.Network,mut findings: Vec<ftll
     if n.endpoint is .Some(key) {
         let over = if n.transport == "iroh" { "pairing links name it" } else { "pairing links still name TCP (`--transport tcp`)" }
         findings.push(finding(.Ok,"The construct's iroh key is $key; $over."))
-        let mode = n.relay.clone() ?? "off"
+        let relay = n.relay.clone() ?? "off"
+        let auto = relay.starts_with("auto")
+        let prefix = if auto { "Relay mode auto" } else { "Relay mode" }
+        let mode = if relay.starts_with("auto (") && relay.ends_with(")") { relay[6..relay.len()-1].clone() } else { relay.clone() }
         let url = n.relay_url.clone() ?? ""
-        if mode == "off" { findings.push(finding(.Note,"Relay mode off: other machines reach this construct only by its address or on the LAN.")) }
-        else if n.relay_connected == .Some(true) {
+        if mode == "off" { findings.push(finding(.Note,"$prefix off: other machines reach this construct only by its address or on the LAN.")) }
+        else if mode == "n0" {
+            let why = if auto { " because other machines can't reach this construct's own relay" } else { "" }
+            let state = if n.relay_connected == .Some(false) { " It isn't connected to n0 right now." } else { "" }
+            findings.push(finding(.Note,"$prefix: n0's public relays and DNS$why. N0's public relays and DNS are free, rate-limited and meant for hobby use; traffic stays end-to-end encrypted, but n0 sees which keys talk to which.$state"))
+        } else if n.relay_connected == .Some(true) {
             let kind = if mode == "commander" { "its own relay" } else { "a relay you run" }
-            findings.push(finding(.Ok,"Relay mode: $kind, at $url; the construct is connected to it."))
+            findings.push(finding(.Ok,"$prefix: $kind, at $url; the construct is connected to it."))
         } else if n.relay_connected == .Some(false) {
             let why = if n.relay_error is .Some(error) { " ($error)" } else { "" }
-            findings.push(finding(.Fail,"Relay mode: the construct can't reach its relay at $url$why."))
-        } else { findings.push(finding(.Note,"Relay mode: $mode, at $url; not connected yet.")) }
+            findings.push(finding(.Fail,"$prefix: the construct can't reach its relay at $url$why."))
+        } else { findings.push(finding(.Note,"$prefix: $mode, at $url; not connected yet.")) }
     } else { findings.push(finding(.Note,"Other machines link to this construct over TCP and TLS (`--transport tcp`); iroh is off.")) }
     if n.warning is .Some(message) {
         let warning = message.replace("only this machine","Only this machine")
@@ -103,7 +110,11 @@ priv fn network_findings(n: ftll.protocol.machine.Network,mut findings: Vec<ftll
     for link in n.links {
         let kind = if link.role == .Satellite { "satellite" } else { "app" }
         let route = if link.route is .Some(r) { r.name() } else { "on an unknown path" }
-        findings.push(finding(.Ok,"The $kind ${link.name} links over ${link.transport}, $route."))
+        if link.route == .Some(.RelayedN0) && (link.relayed_secs ?? 0) >= 60 {
+            let port = "7420"
+            if !n.addrs.is_empty() && (try n.addrs[0].rsplit_once(":")) is .Ok(parts) { port = parts.after.clone() }
+            findings.push(finding(.Note,"The $kind ${link.name}: this link is going through n0's free relay because a direct path couldn't be made; terminals and large transfers may be slow. To fix it, open a port on the machine running the construct (UDP $port) or point `--relay <url>` at your own relay."))
+        } else { findings.push(finding(.Ok,"The $kind ${link.name} links over ${link.transport}, $route.")) }
     }
 }
 

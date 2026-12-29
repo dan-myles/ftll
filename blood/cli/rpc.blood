@@ -41,7 +41,7 @@ priv fn request(local: Local, name: str, move command: ftll.protocol.Command) ->
         .Backup(.Now) => 1800000
         .Executor(.Install) => 960000
         .Catalog(.Test { .. }) | .Catalog(.ToExecutor { .. }) | .Executor(.Configure { .. }) => 360000
-        _ if name == "ftll accounts" => 90000
+        _ if name == "ftll accounts" || name == "ftll boat" => 90000
         _ => 60000
     }
     let request = ftll.protocol.ClientRequest { id: request_id()?, request: .Command(move command) }
