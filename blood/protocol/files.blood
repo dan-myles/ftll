@@ -1,0 +1,282 @@
+namespace ftll.protocol
+
+pub const MAX_FILE_ENTRIES: u64 = 5_000
+pub const MAX_TEXT: u64 = 4 * 1024 * 1024
+pub const MAX_IMAGE: u64 = 8 * 1024 * 1024
+pub const MAX_SAVE: u64 = 1024 * 1024
+pub const MAX_FOUND: u32 = 200
+pub const MAX_GREP_MATCHES: u32 = 2_000
+pub const MAX_GREP_PER_FILE: u32 = 100
+pub const MAX_GREP_FILE: u64 = 1024 * 1024
+pub const GREP_BUDGET_MS: u64 = 10_000
+pub const MAX_GREP_LINE: u64 = 400
+pub const MAX_FILE_QUERY: u64 = 1_000
+pub const MAX_EXIST: u64 = 500
+
+@derive(Eq)
+pub enum Citation {
+    Path(str),
+    Symbol { path: str, name: str },
+}
+
+pub fn Citation.path(citation: Citation) -> view str {
+    match citation {
+        .Path(path) => path,
+        .Symbol { path, .. } => path,
+    }
+}
+
+@derive(std.Json)
+priv struct SymbolPath { path: str, name: str }
+
+impl std.Json for Citation {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Path(path) => std.Json.to_json(path, mut out, mut at),
+            .Symbol { path, name } => {
+                std.json.put(mut out, mut at, "{\"path\":")
+                std.Json.to_json(path, mut out, mut at)
+                std.json.put(mut out, mut at, ",\"name\":")
+                std.Json.to_json(name, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if read_variant<str>(bytes, mut at, depth) is .Some(path) { return .Path(move path) }
+        let symbol: SymbolPath = std.Json.from_json_at(bytes, mut at, depth)?
+        .Symbol { path: symbol.path, name: symbol.name }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "citation", found: .Missing }
+    }
+}
+
+@derive(Eq, Hash)
+pub enum FilesScope {
+    Thread(ThreadId),
+    Project(ProjectId),
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ThreadScope { thread: ThreadId }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ProjectScope { project: ProjectId }
+
+impl std.Json for FilesScope {
+    fn to_json(scope: Self, mut out: [u8], mut at: u64) {
+        match scope {
+            .Thread(id) => {
+                std.json.put(mut out, mut at, "{\"thread\":")
+                std.Json.to_json(id, mut out, mut at)
+            },
+            .Project(id) => {
+                std.json.put(mut out, mut at, "{\"project\":")
+                std.Json.to_json(id, mut out, mut at)
+            },
+        }
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if read_variant<ThreadScope>(bytes, mut at, depth) is .Some(scope) {
+            return .Thread(scope.thread)
+        }
+        let scope: ProjectScope = std.Json.from_json_at(bytes, mut at, depth)?
+        .Project(scope.project)
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "file scope", found: .Missing }
+    }
+}
+
+@derive(Eq, std.Json)
+pub struct FilesEntry {
+    pub name: str,
+    pub kind: EntryKind,
+    pub size: u64 = 0,
+    @std.Json(omit_empty) pub ignored: Option<bool> = .None,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum EntryKind {
+    Dir,
+    File,
+    Link,
+}
+
+@derive(Eq, std.Json)
+pub struct FileContent {
+    pub path: str,
+    pub size: u64,
+    pub hash: str,
+    pub body: FilesBody,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum FilesBody {
+    Text {
+        text: str,
+    },
+    Image {
+        mime: str,
+        base64: str,
+    },
+    Binary,
+    TooLarge {
+        limit: u64,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct FileMatch {
+    pub path: str,
+    @std.Json(omit_empty) pub directory: Option<bool> = .None,
+    @std.Json(omit_empty) pub positions: Vec<u32> = [],
+}
+
+@derive(Eq, std.Json)
+pub struct Editor {
+    pub id: str,
+    pub name: str,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct GrepQuery {
+    pub pattern: str,
+    @std.Json(omit_empty) pub regex: Option<bool> = .None,
+    @std.Json(omit_empty) pub case_sensitive: Option<bool> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct GrepFile {
+    pub path: str,
+    pub matches: Vec<GrepLine>,
+}
+
+@derive(Eq, std.Json)
+pub struct GrepLine {
+    pub line: u32,
+    pub text: str,
+    pub ranges: Vec<Vec<u32>>,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum GrepStop {
+    Matches,
+    Budget,
+    Lost,
+}
+
+@derive(Eq, std.Json)
+pub struct GrepDone {
+    pub searched: u32,
+    pub skipped: u32,
+    @std.Json(omit_empty) pub stopped: Option<GrepStop> = .None,
+    @std.Json(omit_empty) pub partial: Option<bool> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct GrepBatch {
+    pub files: Vec<GrepFile>,
+    @std.Json(omit_empty) pub done: Option<GrepDone> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "command")
+pub enum FilesCommand {
+    @std.Json(rename: "files.list") List {
+        scope: FilesScope,
+        dir: str,
+    },
+    @std.Json(rename: "files.read") Read {
+        scope: FilesScope,
+        path: str,
+    },
+    @std.Json(rename: "files.write") Write {
+        scope: FilesScope,
+        path: str,
+        text: str,
+        base: str,
+    },
+    @std.Json(rename: "files.find") Find {
+        scope: FilesScope,
+        query: str,
+        limit: u32,
+    },
+    @std.Json(rename: "files.editors") Editors {
+        scope: FilesScope,
+    },
+    @std.Json(rename: "files.open") Open {
+        scope: FilesScope,
+        path: str,
+        editor: str,
+        @std.Json(omit_empty) line: Option<u32> = .None,
+    },
+    @std.Json(rename: "files.exist") Exist {
+        scope: FilesScope,
+        paths: Vec<Citation>,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "reply")
+pub enum FilesReply {
+    @std.Json(rename: "files.entries") Entries {
+        dir: str,
+        entries: Vec<FilesEntry>,
+        @std.Json(omit_empty) truncated: Option<bool> = .None,
+    },
+    @std.Json(rename: "files.content") Content {
+        file: FileContent,
+    },
+    @std.Json(rename: "files.written") Written {
+        hash: str,
+        size: u64,
+    },
+    @std.Json(rename: "files.found") Found {
+        matches: Vec<FileMatch>,
+        indexed: u32,
+        complete: bool,
+    },
+    @std.Json(rename: "files.editors") Editors {
+        editors: Vec<Editor>,
+    },
+    @std.Json(rename: "files.missing") Missing {
+        missing: Vec<Citation>,
+        unchecked: u64 = 0,
+    },
+}
+
+pub fn FilesCommand.scope(command: FilesCommand) -> view FilesScope {
+    match command {
+        .List { scope, .. } => scope,
+        .Read { scope, .. } => scope,
+        .Write { scope, .. } => scope,
+        .Find { scope, .. } => scope,
+        .Editors { scope } => scope,
+        .Open { scope, .. } => scope,
+        .Exist { scope, .. } => scope,
+    }
+}
+
+pub fn FilesCommand.changes(command: FilesCommand) -> bool {
+    command is .Write { .. } || command is .Open { .. }
+}

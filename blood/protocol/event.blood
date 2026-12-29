@@ -94,6 +94,10 @@ pub enum CoreEvent {
         model: Option<str> = .None,
         variant: Option<str> = .None,
     },
+    @std.Json(rename: "thread.usage") ThreadUsage {
+        thread: ThreadId,
+        usage: Usage,
+    },
     @std.Json(rename: "items.removed") ItemsRemoved {
         thread: ThreadId,
         ordinal: u64,
@@ -178,6 +182,7 @@ pub enum Event {
     Swarm(ftll.protocol.swarm.Event),
     Executor(ftll.protocol.executor.Event),
     Catalog(ftll.protocol.catalog.Event),
+    Transfer(TransferEvent),
 }
 
 impl std.Json for Event {
@@ -193,6 +198,7 @@ impl std.Json for Event {
             .Swarm(value) => std.Json.to_json(value, mut out, mut at),
             .Executor(value) => std.Json.to_json(value, mut out, mut at),
             .Catalog(value) => std.Json.to_json(value, mut out, mut at),
+            .Transfer(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -210,6 +216,7 @@ impl std.Json for Event {
         if read_variant<ftll.protocol.swarm.Event>(bytes, mut at, depth) is .Some(value) { return .Swarm(move value) }
         if read_variant<ftll.protocol.executor.Event>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
         if read_variant<ftll.protocol.catalog.Event>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
+        if read_variant<TransferEvent>(bytes, mut at, depth) is .Some(value) { return .Transfer(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 
@@ -219,6 +226,7 @@ impl std.Json for Event {
 }
 
 pub fn Event.thread(event: Event) -> Option<view ThreadId> {
+    if event is .Transfer(.Progress { transfer }) { return .Some(transfer.thread) }
     let .Core(core) = event else { return .None }
     match core {
         .ThreadRenamed { thread, .. } => .Some(thread),
@@ -241,6 +249,7 @@ pub fn Event.thread(event: Event) -> Option<view ThreadId> {
         .ThreadResumeSet { thread, .. } => .Some(thread),
         .ThreadSlotWait { thread, .. } => .Some(thread),
         .ThreadConfigured { thread, .. } => .Some(thread),
+        .ThreadUsage { thread, .. } => .Some(thread),
         .ItemsRemoved { thread, .. } => .Some(thread),
         .QueueUpdated { thread, .. } => .Some(thread),
         .QueueRemoved { thread, .. } => .Some(thread),
@@ -267,6 +276,7 @@ pub fn Event.in_shell(event: Event) -> bool {
     match core {
         .ItemUpserted { .. } => false,
         .ItemTextAppended { .. } => false,
+        .ThreadUsage { .. } => false,
         .ItemsRemoved { .. } => false,
         .QueueUpdated { .. } => false,
         .QueueRemoved { .. } => false,

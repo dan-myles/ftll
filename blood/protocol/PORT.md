@@ -7,7 +7,7 @@
 | src/link.rs | link.blood | Handshake, version refusals, frame limits and KIND_ constants. |
 | src/lane.rs | lane.blood | Lane tickets, transfer limits and validated blob IDs. |
 | src/model.rs | model.blood | Turn items, approvals, permissions, outcomes and statuses. Project, Thread and Run await related records. |
-| src/composer.rs | composer.blood | Attachment metadata only so far. |
+| src/composer.rs | composer.blood | Attachment codecs, delivery, model and usage records. Queue state pending. |
 | src/event.rs | event.blood | Event records and routing for available core and machine events. More subjects pending. |
 | src/command.rs | command.blood | Core tags with available payloads, settings and provider dispatch. Further variants pending. |
 | src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, additional subscriptions and snapshots pending. |
@@ -16,3 +16,7 @@
 | src/git.rs | git.blood | Workspace validation, status, branch, diff, commit, push and pull request types and actions. |
 | src/terminal.rs | terminal.blood | Terminal identifiers, sizes, status, incremental binary codec and split tests. |
 | src/scene.rs | scene.blood | Stage and viewer messages, limits and incremental lane decoding. |
+| src/files.rs | files.blood | File scopes, citations, search, editor commands and replies. |
+| src/usage.rs | usage.blood | Price validation, daily usage, spend and cost calculation. |
+| src/visual.rs | visual.blood | Visual sources, limits, commands and replies. |
+| src/transfer.rs | transfer.blood | Moves, progress, commands, replies and events. |

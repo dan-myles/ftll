@@ -1,0 +1,65 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+pub enum VisualSource {
+    Html {
+        title: str,
+        html: str,
+        @std.Json(omit_empty) height: Option<u32> = .None,
+    },
+    Chart {
+        title: str,
+        @std.Json(raw) spec: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum VisualCommand {
+    @std.Json(rename: "visual.render") Render {
+        source: VisualSource,
+        dark: bool,
+        width: u32,
+        @std.Json(omit_empty) retry: Option<bool> = .None,
+    },
+    @std.Json(rename: "visual.open") Open {
+        source: VisualSource,
+        dark: bool,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum VisualReply {
+    @std.Json(rename: "visual.rendered") Rendered {
+        blob: BlobId,
+        width: u32,
+        height: u32,
+        scale: f32,
+        @std.Json(omit_empty) cut: Option<bool> = .None,
+    },
+    @std.Json(rename: "visual.link") Link {
+        url: str,
+        expires: i64,
+    },
+}
+
+pub const VISUAL_TOOL: str = "ftll_visual"
+pub const MAX_HTML: u64 = 60 * 1024
+pub const MAX_VISUAL_TITLE: u64 = 120
+pub const MIN_VISUAL_WIDTH: u32 = 240
+pub const MAX_VISUAL_WIDTH: u32 = 1600
+pub const MAX_VISUAL_HEIGHT: u32 = 4000
+
+pub fn VisualSource.title(source: VisualSource) -> view str {
+    match source {
+        .Html { title, .. } => title,
+        .Chart { title, .. } => title,
+    }
+}
+
+pub fn VisualSource.of_tool(name: str, input: str) -> Option<VisualSource> {
+    if name != VISUAL_TOOL { return .None }
+    (try decode<VisualSource>(input)).ok()
+}

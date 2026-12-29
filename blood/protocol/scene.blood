@@ -23,7 +23,7 @@ pub enum SceneQuality {
     Final,
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 pub struct FrameHead {
     pub take: u32,
     pub width: u32,
@@ -35,7 +35,7 @@ pub struct FrameHead {
     @std.Json(omit_empty) pub reframed: Option<bool> = .None,
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 @std.Json(tag: "up", rename_all: "snake_case")
 pub enum SceneUp {
     View {

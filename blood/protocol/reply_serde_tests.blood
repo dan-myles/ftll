@@ -2,6 +2,17 @@ namespace ftll.protocol
 
 test "Rust Reply fixtures round trip" {
     for line in [
+        r#"{"reply":"files.entries","dir":"sample","entries":[]}"#,
+        r#"{"reply":"files.content","file":{"path":"sample","size":1,"hash":"sample","body":{"type":"text","text":"sample"}}}"#,
+        r#"{"reply":"files.written","hash":"sample","size":1}"#,
+        r#"{"reply":"files.found","matches":[],"indexed":1,"complete":true}"#,
+        r#"{"reply":"files.editors","editors":[]}"#,
+        r#"{"reply":"files.missing","missing":[],"unchecked":0}"#,
+        r#"{"reply":"visual.rendered","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","width":1,"height":1,"scale":1.0}"#,
+        r#"{"reply":"visual.link","url":"sample","expires":1}"#,
+        r#"{"reply":"transfer.moving","transfer":{"id":"sample","thread":"sample","from":"sample","to":"sample","step":"freezing","started_at":1,"updated_at":1}}"#,
+        r#"{"reply":"transfer.exported","manifest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","manifest_size":1,"bundle_size":0}"#,
+        r#"{"reply":"transfer.imported","carried":"session"}"#,
         r#"{"reply":"message_sent","run":"sample","item":"sample"}"#,
         r#"{"reply":"accepted"}"#,
         r#"{"reply":"subscribed"}"#,
@@ -25,8 +36,17 @@ test "Rust Reply fixtures round trip" {
         r#"{"reply":"terminal_attached","terminal":{"thread":"sample","id":"sample","label":"sample","cwd":"sample","size":{"cols":1,"rows":1},"status":{"state":"running"},"created_at":1},"ticket":{"lane":1,"kind":"blob","route":"link"},"from":1,"reset":true}"#,
         r#"{"reply":"terminals","terminals":[]}"#,
         r#"{"reply":"message_queued","id":"sample"}"#,
+        r#"{"reply":"models","models":[],"default":null}"#,
         r#"{"reply":"suggestion","text":null}"#,
+        r#"{"reply":"slash_commands","commands":[]}"#,
+        r#"{"reply":"usage_limits","limits":null}"#,
+        r#"{"reply":"files","files":[]}"#,
         r#"{"reply":"app_bundle","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1,"build":"sample"}"#,
+        r#"{"reply":"pairing","pairing":{"link":"sample","role":"client","expires":1,"fingerprint":"sample"}}"#,
+        r#"{"reply":"device","device":{"id":"sample","name":"sample","role":"client","status":"active","created":1,"links":0}}"#,
+        r#"{"reply":"revoked","device":{"id":"sample","name":"sample","role":"client","status":"active","created":1,"links":0},"closed":1}"#,
+        r#"{"reply":"executor_mcp","response":{"status":200,"body":"sample"}}"#,
+        r#"{"reply":"attachment","attachment":{"name":"sample","mime":"text/plain","data":"YWJj"}}"#,
     ] {
         let message = decode<Reply>(line)?
         assert(std.json.encode(message) == line)

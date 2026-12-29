@@ -1,5 +1,22 @@
 namespace ftll.protocol
 
+@derive(Eq, std.Json)
+@std.Json(tag: "source", rename_all: "snake_case")
+pub enum Attachment {
+    Inline {
+        name: str,
+        mime: str,
+        data: InlineBytes,
+    },
+    Path {
+        path: str,
+    },
+    Skill {
+        id: str,
+        name: str,
+    },
+}
+
 @derive(Copy, Eq, std.Json)
 @std.Json(rename_all: "snake_case")
 pub enum AttachmentKind {
@@ -15,4 +32,162 @@ pub struct AttachmentMeta {
     pub kind: AttachmentKind,
     pub size: Option<u64> = .None,
     @std.Json(omit_empty) pub mime: Option<str> = .None,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Delivery {
+    Queue,
+    Steer,
+    FirstBefore {
+        deadline: i64,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum QueuedCommand {
+    Compact,
+    Slash {
+        name: str,
+        arguments: str,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct ModelInfo {
+    pub id: str,
+    pub name: str,
+    pub provider: str,
+    pub provider_name: str,
+    pub variants: Vec<str>,
+    pub context: Option<u64> = .None,
+    pub images: bool,
+}
+
+@derive(Eq, std.Json)
+pub struct SlashCommand {
+    pub name: str,
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty) pub skill: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct UsageLimits {
+    pub account: str,
+    pub meters: Vec<UsageMeter>,
+    @std.Json(omit_empty) pub url: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct UsageMeter {
+    pub label: str,
+    pub percent: f32,
+    pub limited: bool,
+    pub resets_at: Option<i64> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Undelivered {
+    pub item: TurnItemId,
+    pub error: str,
+    pub state: DeliveryState,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case", tag: "state")
+pub enum DeliveryState {
+    Refused,
+    Unconfirmed,
+    Discarded {
+        maybe_received: bool,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct AttachmentBytes {
+    pub name: str,
+    pub mime: str,
+    pub data: InlineBytes,
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Usage {
+    pub context_tokens: u64,
+    pub context_window: Option<u64> = .None,
+}
+
+pub const MAX_PROMPT_CHARS: u64 = 120000
+pub const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024
+pub const MAX_ATTACHMENTS: u64 = 20
+pub const MAX_MESSAGE_BYTES: u64 = 50 * 1024 * 1024
+pub const MAX_FRAME_BYTES: u64 = 80 * 1024 * 1024
+
+@derive(Eq)
+pub struct InlineBytes { pub bytes: Vec<u8> }
+
+impl std.Json for InlineBytes {
+    fn to_json(value: Self, mut out: [u8], mut at: u64) {
+        std.Json.to_json(std.enc.base64_str(value.bytes, .Standard), mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let text = std.json.get_str(bytes, mut at)?
+        let .Ok(data) = try std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) else {
+            fail std.json.Bad { at: start, expected: "base64", found: .Str }
+        }
+        InlineBytes { bytes: move data }
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "attachment bytes", found: .Missing }
+    }
+}
+
+pub fn Attachment.meta(attachment: Attachment) -> AttachmentMeta {
+    match attachment {
+        .Inline { name, mime, data } => AttachmentMeta {
+            name: name.clone(),
+            kind: if mime.starts_with("image/") { .Image } else { .File },
+            size: .Some(data.bytes.len()),
+            mime: .Some(mime.clone()),
+        },
+        .Path { path } => AttachmentMeta { name: path.clone(), kind: .Path },
+        .Skill { name, .. } => AttachmentMeta { name: name.clone(), kind: .Skill },
+    }
+}
+
+pub fn mime_for(name: str, data: [u8]) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if lower.ends_with(".png") { return "image/png" }
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { return "image/jpeg" }
+    if lower.ends_with(".gif") { return "image/gif" }
+    if lower.ends_with(".webp") { return "image/webp" }
+    if lower.ends_with(".pdf") { return "application/pdf" }
+    if (try std.bytes.validate_utf8(data)).is_ok() { return "text/plain" }
+    "application/octet-stream"
+}
+
+pub fn UsageLimits.fullest(limits: UsageLimits) -> Option<view UsageMeter> {
+    if limits.meters.is_empty() { return .None }
+    let best: u64 = 0
+    for i in 1..limits.meters.len() {
+        let a = limits.meters[i]
+        let b = limits.meters[best]
+        if (a.limited && !b.limited) || (a.limited == b.limited && !(a.percent < b.percent)) { best = i }
+    }
+    limits.meters.get_view(best)
+}
+
+pub fn DeliveryState.discarded(state: DeliveryState) -> DeliveryState {
+    match state {
+        .Refused => .Discarded { maybe_received: false },
+        .Unconfirmed => .Discarded { maybe_received: true },
+        .Discarded { .. } => state,
+    }
 }

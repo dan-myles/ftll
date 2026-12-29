@@ -17,6 +17,7 @@ test "Rust Request fixtures round trip" {
         r#"{"kind":"subscribe_fleet"}"#,
         r#"{"kind":"subscribe_flows"}"#,
         r#"{"kind":"subscribe_hub"}"#,
+        r#"{"kind":"subscribe_grep","scope":{"thread":"thr_1"},"query":{"pattern":"fn main"}}"#,
         r#"{"kind":"subscribe_automations"}"#,
         r#"{"kind":"subscribe_queue"}"#,
         r#"{"kind":"device_watch","lease":"ftll-t-1"}"#,

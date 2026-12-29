@@ -1,0 +1,119 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum TransferStep {
+    Freezing,
+    Exporting,
+    Carrying,
+    Importing,
+    Switching,
+    CleaningUp,
+    Done,
+    Failed,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Carried {
+    Session,
+    Brief,
+}
+
+@derive(Eq, std.Json)
+pub struct TransferMove {
+    pub id: str,
+    pub thread: ThreadId,
+    @std.Json(rename: "from") pub from_: MachineId,
+    pub to: MachineId,
+    pub step: TransferStep,
+    pub started_at: i64,
+    pub updated_at: i64,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+    @std.Json(omit_empty) pub carried: Option<Carried> = .None,
+    @std.Json(omit_empty) pub note: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum TransferCommand {
+    @std.Json(rename: "thread.move") Move {
+        thread: ThreadId,
+        to: MachineId,
+        interrupt: bool = false,
+    },
+    @std.Json(rename: "transfer.freeze") Freeze {
+        thread: ThreadId,
+        transfer: str,
+        to: MachineId,
+        interrupt: bool = false,
+    },
+    @std.Json(rename: "transfer.export") Export {
+        thread: ThreadId,
+        transfer: str,
+    },
+    @std.Json(rename: "transfer.import") Import {
+        transfer: str,
+        @std.Json(rename: "from") from_: MachineId,
+        manifest: BlobId,
+        @std.Json(omit_empty) bundle: Option<BlobId> = .None,
+    },
+    @std.Json(rename: "transfer.release") Release {
+        thread: ThreadId,
+        transfer: str,
+    },
+    @std.Json(rename: "transfer.thaw") Thaw {
+        thread: ThreadId,
+        transfer: str,
+    },
+    @std.Json(rename: "transfer.abandon") Abandon {
+        thread: ThreadId,
+        transfer: str,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "reply")
+pub enum TransferReply {
+    @std.Json(rename: "transfer.moving") Moving {
+        transfer: TransferMove,
+    },
+    @std.Json(rename: "transfer.exported") Exported {
+        manifest: BlobId,
+        manifest_size: u64,
+        @std.Json(omit_empty) bundle: Option<BlobId> = .None,
+        bundle_size: u64 = 0,
+    },
+    @std.Json(rename: "transfer.imported") Imported {
+        carried: Carried,
+        @std.Json(omit_empty) note: Option<str> = .None,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "event")
+pub enum TransferEvent {
+    @std.Json(rename: "transfer.progress") Progress {
+        transfer: TransferMove,
+    },
+}
+
+pub const MAX_TRANSFER_BRIEF: u64 = 48 * 1024
+pub const SHOWN_FOR: i64 = 24 * 60 * 60 * 1000
+
+pub fn TransferStep.is_over(step: TransferStep) -> bool { step is .Done || step is .Failed }
+
+pub fn TransferStep.switched(step: TransferStep) -> bool { step is .CleaningUp || step is .Done }
+
+pub fn TransferStep.number(step: TransferStep) -> u64 {
+    match step {
+        .Freezing => 1,
+        .Exporting => 2,
+        .Carrying => 3,
+        .Importing => 4,
+        .Switching => 5,
+        _ => 6,
+    }
+}
+
+pub fn TransferCommand.from_clients(command: TransferCommand) -> bool { command is .Move { .. } }

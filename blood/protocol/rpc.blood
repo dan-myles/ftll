@@ -59,6 +59,10 @@ pub enum PlainRequest {
     },
     SubscribeFleet,
     SubscribeHub,
+    SubscribeGrep {
+        scope: FilesScope,
+        query: GrepQuery,
+    },
     SubscribeAutomations,
     SubscribeQueue,
     SubscribeBoard {
@@ -119,6 +123,7 @@ pub enum Notification {
 @std.Json(tag: "kind", rename_all: "snake_case")
 pub enum PlainStreamItem {
     Git { @std.Json(flatten) value: GitStatus },
+    Grep { @std.Json(flatten) value: GrepBatch },
     Automations { @std.Json(flatten) value: ftll.protocol.automation.Automations },
     Board { @std.Json(flatten) value: ftll.protocol.hub.board.BoardPage },
 }

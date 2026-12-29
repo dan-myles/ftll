@@ -1,0 +1,65 @@
+namespace ftll.protocol
+
+@derive(Eq, std.Json)
+pub struct UsageDay {
+    pub date: str,
+    pub input: u64,
+    pub output: u64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct UsagePrice {
+    pub model: str,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+}
+
+@derive(std.Json)
+pub struct Spending {
+    pub model: Option<str> = .None,
+    pub runs: u64,
+    pub usage: TokenUsage,
+    pub cost: f64,
+    pub custom: bool,
+}
+
+pub const PRICES: str = "usage.prices"
+
+pub fn UsagePrice.valid(price: UsagePrice) -> bool {
+    let model = price.model
+    if model.len() > 256 || model.starts_with("ftll-pin-") { return false }
+    let slash = model.find("/") ?? 0
+    if slash == 0 || slash > 128 || slash + 1 == model.len() { return false }
+    for i in 0..slash {
+        let b = model.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' && b != '_' && b != ':' && b != '@' { return false }
+    }
+    if model.contains("\u{b}") || std.text.join(std.text.split_whitespace(model), "") != model { return false }
+    for value in [price.input, price.output, price.cache_read, price.cache_write] {
+        if !(value >= 0.0 && value <= 1000000.0) { return false }
+    }
+    true
+}
+
+pub fn UsagePrice.cost(price: UsagePrice, usage: TokenUsage) -> f64 {
+    (price.input * usage.input.to_f64()
+        + price.output * (usage.output.to_f64() + usage.reasoning.to_f64())
+        + price.cache_read * usage.cache_read.to_f64()
+        + price.cache_write * usage.cache_write.to_f64()) / 1000000.0
+}
+
+pub fn Spending.apply(mut spending: Spending, prices: [UsagePrice]) {
+    spending.custom = false
+    spending.cost = spending.usage.cost
+    let .Some(model) = spending.model else { return }
+    for price in prices {
+        if price.model == model {
+            spending.custom = true
+            spending.cost = price.cost(spending.usage)
+            return
+        }
+    }
+}

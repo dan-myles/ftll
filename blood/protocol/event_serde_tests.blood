@@ -2,6 +2,7 @@ namespace ftll.protocol
 
 test "Rust Event fixtures round trip" {
     for line in [
+        r#"{"event":"transfer.progress","transfer":{"id":"sample","thread":"sample","from":"sample","to":"sample","step":"freezing","started_at":1,"updated_at":1}}"#,
         r#"{"event":"thread.renamed","thread":"sample","title":"sample"}"#,
         r#"{"event":"run.finished","thread":"sample","run":"sample","outcome":{"status":"completed"}}"#,
         r#"{"event":"item.upserted","item":{"id":"sample","thread":"sample","run":null,"ordinal":1,"status":"running","body":{"type":"user_message","text":"sample"}}}"#,
@@ -25,6 +26,7 @@ test "Rust Event fixtures round trip" {
         r#"{"event":"thread.resume_set","thread":"sample","resume":null}"#,
         r#"{"event":"thread.slot_wait","thread":"sample","waiting":true}"#,
         r#"{"event":"thread.configured","thread":"sample","model":null,"variant":null}"#,
+        r#"{"event":"thread.usage","thread":"sample","usage":{"context_tokens":1,"context_window":null}}"#,
         r#"{"event":"items.removed","thread":"sample","ordinal":1}"#,
         r#"{"event":"queue.updated","thread":"sample","id":"sample","text":"sample"}"#,
         r#"{"event":"queue.removed","thread":"sample","id":"sample"}"#,
