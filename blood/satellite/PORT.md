@@ -12,5 +12,15 @@ and typed protocol payload. Keep transfer writes in the caller's transaction.
 | --- | --- |
 | src/store/schema.rs | schema.blood, schema_tests.blood |
 | src/approvals/policy.rs | policy.blood, policy_tests.blood |
+| src/server/mod.rs | handshake.blood accepts loopback clients. Missing dispatch and lifecycle. |
+| src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
+| tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. |
 
-Missing all other core modules, command dispatch and reference checks.
+A Rust satellite on an ephemeral loopback port created a project and imported
+a user message and reply. Subscription.start read the resulting database.
+Both complete notifications matched the Rust JSON at sequence 7, including
+the import notice and session boundary.
+
+Missing all other core modules and live interoperability checks.
+needs ftll.link: a deadline on Link.next_frame that preserves partial frames
+and lets the dispatch worker service outbound events and heartbeat timers.

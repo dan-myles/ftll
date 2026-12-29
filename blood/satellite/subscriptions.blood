@@ -1,0 +1,88 @@
+namespace ftll.satellite
+
+pub enum Topic { Shell, Thread(ftll.protocol.ThreadId), Log }
+
+pub struct Subscription {
+    pub id: ftll.protocol.RequestId
+    pub topic: Topic
+    pub cursor: i64 = 0
+    pub max_frame: u32
+}
+
+priv fn notification(sub: Subscription, move item: ftll.protocol.StreamItem) -> str fails { ftll.protocol.RpcError } {
+    let notice = ftll.protocol.Notification.Stream { subscription: sub.id.clone(), item: move item }
+    let payload = std.json.encode(notice)
+    if payload.len() >= sub.max_frame.to_u64() { fail ftll.protocol.RpcError.internal("Snapshot exceeds the peer's frame limit") }
+    move payload
+}
+
+priv fn events(sub: Subscription, rows: Vec<ftll.store.LogRow>) -> Vec<str> fails { ftll.protocol.RpcError, ftll.store.Error } {
+    let notices: Vec<str> = []
+    for row in rows {
+        let event = std.json.decode<ftll.protocol.Event>(row.json) catch { _ => fail ftll.store.Error.Invalid }
+        let record = ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: row.seq.to_u64() }, at: row.at, event: move event }
+        notices.push(notification(sub,.Event(move record))?)
+    }
+    move notices
+}
+
+pub fn Subscription.poll(mut sub: Subscription, db: ftll.store.Db) -> Vec<str> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let rows = db.log_after(sub.cursor,512)?
+    let selected: Vec<ftll.store.LogRow> = []
+    for row in rows {
+        let wanted = match sub.topic {
+            .Shell => row.shell
+            .Thread(id) => row.thread == .Some(id.value.clone())
+            .Log => true
+        }
+        if wanted { selected.push(row.clone()) }
+    }
+    let notices = events(sub,selected)?
+    if !rows.is_empty() { sub.cursor = rows[rows.len()-1].seq }
+    move notices
+}
+
+pub fn Subscription.start(mut sub: Subscription, db: ftll.store.Db, after: Option<ftll.protocol.Seq>, at: Option<i64>) -> Vec<str> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    db.begin()?
+    errdefer db.rollback()
+    let last = db.last_seq()?
+    if sub.topic is .Log {
+        let cursor = (after ?? ftll.protocol.Seq { value: 0 }).value
+        if cursor > last.to_u64() { fail ftll.protocol.RpcError { code: .Conflict, message: "This machine's log ends before the construct's cursor" } }
+        if cursor > 0 && at is .Some(time) {
+            let rows = db.log_after(cursor.to_i64()-1,1)?
+            if !rows.is_empty() && rows[0].seq == cursor.to_i64() && rows[0].at != time {
+                fail ftll.protocol.RpcError { code: .Conflict, message: "This machine's log was rewritten at event $cursor" }
+            }
+        }
+        db.commit()?
+        sub.cursor = cursor.to_i64()
+        return []
+    }
+    let thread: Option<str> = .None
+    if sub.topic is .Thread(id) {
+        if db.thread(id.value)?.is_none() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such thread ${id.value}" } }
+        thread = .Some(id.value.clone())
+    }
+    if after is .Some(seq) && seq.value <= last.to_u64() {
+        let rows = db.events_after(seq.value.to_i64(),thread)?
+        db.commit()?
+        let notices = events(sub,rows)?
+        sub.cursor = last
+        return move notices
+    }
+    let item: ftll.protocol.PlainStreamItem = if thread is .Some(id) {
+        let .Some(raw) = db.thread_snapshot(id)? else { fail ftll.store.Error.Invalid }
+        db.commit()?
+        let value = std.json.decode<ftll.protocol.ThreadSnapshot>(raw) catch { _ => fail ftll.store.Error.Invalid }
+        .Thread(move value)
+    } else {
+        let raw = db.shell_snapshot()?
+        db.commit()?
+        let value = std.json.decode<ftll.protocol.ShellSnapshot>(raw) catch { _ => fail ftll.store.Error.Invalid }
+        .Shell(move value)
+    }
+    let payload = notification(sub,.Plain(move item))?
+    sub.cursor = last
+    [move payload]
+}

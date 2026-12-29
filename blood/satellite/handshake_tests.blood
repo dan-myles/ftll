@@ -1,0 +1,36 @@
+namespace ftll.satellite
+
+test "only clients dial a satellite and legacy JSON clients receive an update notice" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, Socket } {
+        let local = welcome(ftll.protocol.MachineId { value: "m" },ftll.protocol.LogId { value: "log" },"ftll")
+        let roles: Vec<ftll.protocol.Role> = [.Commander,.Satellite,.Client]
+        for role in roles {
+            let (a,b) = ftll.link.memory_pair()?
+            defer std.sys.Net.close_quiet(move a)
+            defer std.sys.Net.close_quiet(move b)
+            let client = ftll.link.Stream.socket(a)?
+            defer client.close()
+            let server = ftll.link.Stream.socket(b)?
+            defer server.close()
+            let until = std.sys.Clock.now()+ftll.link.HANDSHAKE_NS
+            if role == .Client {
+                client.write(std.bytes.of_str("{\"type\":\"hello\",\"protocol\":6,\"client\":\"old app\"}\n"),until)?
+                let result: Option<ftll.link.Link> = try accept_client(b,server,local)
+                assert result.is_none()
+                let line = ""
+                while line.len() < 512 {
+                    let byte = client.read_exact(1,until)?
+                    if byte[0] == 10 { break }
+                    line.push(std.text.from_utf8(byte)?)
+                }
+                assert line.contains("goodbye") && line.contains("update the app")
+            } else {
+                client.send_handshake(.Hello(ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION, role, name: "peer" }),until)?
+                let result: Option<ftll.link.Link> = try accept_client(b,server,local)
+                assert result.is_none()
+                let .Refused(reason) = client.read_handshake(until)? else { fail ftll.link.LinkError.InvalidHandshake }
+                assert reason.code == .Role
+            }
+        }
+    }
+}

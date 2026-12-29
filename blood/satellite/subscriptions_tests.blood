@@ -1,0 +1,27 @@
+namespace ftll.satellite
+
+test "a mirror cannot follow a restored log or skip a failed frame" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let row = ftll.store.LogRow { seq: 0, at: 42, thread: .None, shell: true, json: r#"{"event":"runtime_mode.default_set","mode":"auto"}"# }
+        let _ = db.append(row)?
+        let sub = Subscription { id: ftll.protocol.RequestId { value: "s" }, topic: .Log, max_frame: 10 }
+        for seq in [1u64,2] {
+            let refused = false
+            let _ = sub.start(db,.Some(ftll.protocol.Seq { value: seq }),.Some(41)) catch {
+                ftll.protocol.RpcError { code: .Conflict, .. } => { refused = true; Vec.new<str>() }
+                e => fail e
+            }
+            assert refused && sub.cursor == 0
+        }
+        let too_big: Option<Vec<str>> = try sub.poll(db)
+        assert too_big.is_none() && sub.cursor == 0
+        sub.max_frame = ftll.protocol.MAX_FRAME
+        let page = sub.poll(db)?
+        assert page.len() == 1 && sub.cursor == 1
+        assert sub.poll(db)?.is_empty()
+        let _ = sub.start(db,.Some(ftll.protocol.Seq { value: 1 }),.Some(42))?
+        assert sub.cursor == 1
+    }
+}

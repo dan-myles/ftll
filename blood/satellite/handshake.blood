@@ -1,0 +1,31 @@
+namespace ftll.satellite
+
+pub shareable extern service Socket {
+    priv fn receive(fd: i32, mut buf: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv"
+}
+
+pub fn welcome(machine: ftll.protocol.MachineId, log: ftll.protocol.LogId, software: str) -> ftll.protocol.Welcome {
+    ftll.protocol.Welcome {
+        protocol: ftll.protocol.PROTOCOL_VERSION, role: .Satellite, name: machine.value.clone(),
+        max_frame: std.num.max(ftll.protocol.MAX_FRAME,ftll.protocol.MAX_FRAME_BYTES.to_u32()),
+        software: .Some(software.clone()), machine: .Some(machine.clone()), log: .Some(log.clone()),
+    }
+}
+
+pub fn accept_client(fd: view std.os.Fd, stream: ftll.link.Stream, local: ftll.protocol.Welcome) -> ftll.link.Link needs { Socket, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.link.LinkError, std.os.Errno } {
+    let raw = fd.borrow().raw_fd()
+    let ready = std.os.term_poll(raw,std.os.POLLIN,10000)
+    if ready == 0 { fail ftll.link.LinkError.Timeout }
+    if ready < 0 { fail ftll.link.LinkError.Io(-ready) }
+    let first: [u8; 1] = [0]
+    let peek: i32 = 2
+    if Socket.receive(raw,mut first,peek)? != 1 { fail ftll.link.LinkError.Closed }
+    if first[0] == 123 {
+        let reason = "this FTLL (ftll ${ftll.link.VERSION}) speaks protocol ${ftll.protocol.PROTOCOL_VERSION}; update the app"
+        let line = "{\"type\":\"goodbye\",\"reason\":${std.json.encode(reason)}}\n"
+        stream.write(std.bytes.of_str(line),std.sys.Clock.now()+ftll.link.HANDSHAKE_NS)?
+        fail ftll.link.LinkError.InvalidHandshake
+    }
+    let hello = stream.accept(local,{ h => ftll.link.trusted_role(h,[.Client]) })?
+    ftll.link.Link.new(false,local.max_frame,hello.max_frame)?
+}
