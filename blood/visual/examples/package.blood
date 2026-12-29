@@ -1,0 +1,8 @@
+Package {
+    name: "ftll.visual.fixtures"
+    caps: [.Env, .Stdio, .Fs, .Scheduler]
+    deps: [
+        Dep { name: "ftll.visual", allow_ffi: true, caps: [.Scheduler] }
+        Dep { name: "ftll.chart" }
+    ]
+}

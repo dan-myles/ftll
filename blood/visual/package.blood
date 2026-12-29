@@ -1,6 +1,6 @@
 Package {
     name: "ftll.visual"
-    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    caps: [.Scheduler]
     ffi: Ffi {
         symbols: ["CGColorSpaceCreateDeviceRGB","CGBitmapContextCreate","CGContextSetRGBFillColor","CGContextRelease","CGColorSpaceRelease","CGDataProviderCreateWithCFData","CGDataProviderRelease","CGFontCreateWithDataProvider","CGFontRelease","CTFontCreateWithGraphicsFont","CTFontGetGlyphsForCharacters","CTFontGetAdvancesForGlyphs","CTFontDrawGlyphs","CFDataCreate","CFRelease"]
         macos: Link { frameworks: ["CoreText","CoreGraphics","CoreFoundation"] }
