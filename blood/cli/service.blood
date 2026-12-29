@@ -142,7 +142,6 @@ priv fn service_action(opts: ServiceOptions) -> u8 needs { ServiceHost } fails {
         return print_line(text)
     }
     validate_flags(opts)?
-    if opts.replace { fail ServiceError { message: "Replacing a foreground process is not supported yet" } }
     let root = service_root(opts)?
     let binary = std.sys.Fs.resolve(opts.binary.clone() ?? std.sys.Process.self_path()?)?
     if std.sys.Fs.lstat(binary)?.kind != .File || root.contains("\n") || root.contains("\r") { fail ServiceError { message: "Invalid executable or data folder" } }
@@ -154,7 +153,7 @@ priv fn service_action(opts: ServiceOptions) -> u8 needs { ServiceHost } fails {
     private_dir("$root/logs")?
     private_dir(std.path.parent(file) ?? ".")?
     stop_job(m,before)?
-    let pid = activate(m,text,service) catch {
+    let pid = install_job(m,text,service,opts) catch {
         e => {
             restore_service(m,previous,before.loaded) catch { _ => fail ServiceError { message: "Could not start $label or restore its previous service. Check $file and $log." } }
             fail e
@@ -164,6 +163,38 @@ priv fn service_action(opts: ServiceOptions) -> u8 needs { ServiceHost } fails {
     if binary.contains("/target/") { output.push("\nNote: $binary is a build in a target folder; the service runs whatever is there after the next build.") }
     output.push("\nIt is running (pid $pid).")
     print_line(output)
+}
+
+priv fn install_job(m: Manager,text: str,spec: ServiceSpec,opts: ServiceOptions) -> u32 needs { ServiceHost } fails { ServiceError } {
+    if opts.replace && opts.role != "satellite" {
+        let port = if opts.role == "up" {
+            let up = parse_up(opts.flags) catch { e => fail ServiceError { message: e.message.clone() } }
+            up.construct.port
+        } else {
+            let config = ftll.construct.Config.from_args(opts.flags) catch { e => fail ServiceError { message: e.message.clone() } }
+            config.port
+        }
+        if port != 0 { replace_listener(port)? }
+    }
+    activate(m,text,spec)?
+}
+
+priv fn replace_listener(port: u16) needs { ServiceHost } fails { ServiceError } {
+    let pid = listener_pid(port)
+    if pid == 0 { return }
+    let name = process_name(pid)
+    let refused = ServiceError { message: "port $port is held by pid $pid ($name), not FTLL; --replace stops only FTLL" }
+    if pid <= 1 || name != "ftll" { fail refused.clone() }
+    let uid = checked("ps",["-o","uid=","-p","$pid"])?
+    let .Some(owner) = std.os.current_euid() else { fail refused.clone() }
+    if uid != "$owner" || listener_pid(port) != pid || process_name(pid) != name { fail refused.clone() }
+    let _ = print_line("Stopping the FTLL already on port $port (pid $pid) so the service runs in its place.")
+    let _ = checked("kill",["-TERM","$pid"])?
+    let deadline = std.sys.Clock.now()+30000000000
+    while listener_pid(port) == pid {
+        if std.sys.Clock.now() >= deadline { fail ServiceError { message: "pid $pid didn't stop within 30s" } }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
 }
 
 priv fn activate(m: Manager, text: str, spec: ServiceSpec) -> u32 needs { ServiceHost } fails { ServiceError } {

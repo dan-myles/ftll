@@ -1,0 +1,91 @@
+namespace ftll.cli
+
+priv const EXPORT_USAGE: str = "ftll export FILE [--move] [--data-dir PATH]   (the passphrase typed, or on stdin)"
+priv const IMPORT_USAGE: str = "ftll import FILE [--data-dir PATH]   (the passphrase typed, or on stdin)"
+
+priv bundle Transfer = { Client, std.sys.Env, std.sys.Process, std.sys.Tty, ftll.construct.BundleCrypto, ftll.keychain.Security, ftll.store.Sqlite }
+
+priv fn pass_line(prompt: str) -> str needs { std.sys.Stdio,std.sys.Tty } fails { std.sys.IoError,std.Malformed,ftll.link.LinkError } {
+    let raw = std.bytes.Bytes.new()
+    defer raw.zeroize()
+    if std.sys.Stdio.is_tty(0) {
+        raw = std.sys.Tty.prompt_no_echo(prompt,1048576)?
+    } else {
+        while std.sys.Stdio.read_in_max(mut raw,1)? != 0 {
+            if raw.byte(raw.len()-1) == 10 { break }
+            if raw.len() > 1048576 { fail ftll.link.LinkError.Protocol("passphrase too long") }
+        }
+    }
+    let end = raw.len()
+    while end > 0 && (raw.byte(end-1) == 10 || raw.byte(end-1) == 13) { end -= 1 }
+    raw.to_str_range(0,end)?
+}
+
+priv fn transfer(command: str, args: [str]) -> u8 needs { Transfer }
+    fails { Usage,ftll.link.LinkError,ftll.construct.Rejected,std.sys.IoError,std.Malformed,std.json.Bad,ftll.store.Error } {
+    if command == "backup" || command == "backups" { return backup(parse("backup",args)?)? }
+    let exporting = command == "export"
+    let moved = false
+    let file = ""
+    let dir: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg == "--data-dir" {
+            if i == args.len() { fail Usage { message: "--data-dir needs the construct's data folder" } }
+            dir = .Some(args[i].clone())
+            i += 1
+        } else if exporting && arg == "--move" { moved = true }
+        else if arg.starts_with("-") { fail Usage { message: "unknown option $arg" } }
+        else if file.is_empty() { file = arg.clone() }
+        else { fail Usage { message: "one file, not also ${std.json.encode(arg)}" } }
+    }
+    if file.is_empty() { fail Usage { message: "name the bundle file" } }
+    let root = if dir is .Some(d) { d.clone() } else { ftll.construct.default_data_dir()? }
+    if exporting {
+        if std.sys.Fs.exists(file)? { fail ftll.link.LinkError.Protocol("$file is already there; export to a new file") }
+        let pass = pass_line("A passphrase to seal the bundle's secrets (at least 12 characters, not shown): ")?
+        defer pass.zeroize()
+        if pass.is_empty() { fail ftll.link.LinkError.Protocol("no passphrase given") }
+        if std.sys.Stdio.is_tty(0) {
+            let again = pass_line("The same passphrase again: ")?
+            defer again.zeroize()
+            if again != pass { fail ftll.link.LinkError.Protocol("the two passphrases differ; nothing was exported") }
+        }
+        let result = ftll.construct.export_bundle(root,file,pass,moved)?
+        let text = "Exported the construct (${result.log}) to $file: ${result.entries} files, ${file_size(result.bytes)}.\nIts secrets are sealed with your passphrase. Keep the passphrase apart from the file."
+        if moved { text.push("\nThis construct won't start here again (start it with --override to undo the move). On the new machine: `ftll import $file`, then `ftll up`. Machines and apps that reach it over iroh follow it; others connect again with its new address.") }
+        return print_line(text)
+    }
+    let manifest = ftll.construct.bundle_manifest(file)?
+    std.sys.Stdio.eprintln("Importing construct ${manifest.log} (exported by ftll ${manifest.ftll}, ${manifest.entries.len()} files) into $root.")
+    let pass = pass_line("The bundle's passphrase (not shown): ")?
+    defer pass.zeroize()
+    if pass.is_empty() { fail ftll.link.LinkError.Protocol("no passphrase given") }
+    let result = ftll.construct.import_bundle(file,root,pass)?
+    let text = "Imported construct ${result.log} into $root: ${result.entries} files, ${file_size(result.bytes)}, every checksum matched."
+    if result.keychain is .Some(store) {
+        let name = match store { .File => "a file only you can read", .Mac => "the macOS Keychain", .SecretService => "the Secret Service keyring" }
+        text.push("\nIts secrets key is in $name.")
+    }
+    if !result.moved { text.push("\nThis bundle wasn't exported as a move: if the construct it came from still runs, stop it for good before you start this one, so two constructs never run one fleet.") }
+    print_line("$text\nStart it with `ftll up` (or `ftll construct --data-dir $root`).")
+}
+
+priv fn transfer_command(command: str,args: [str]) -> u8 needs { Transfer } {
+    if (command == "backup" || command == "backups") && !args.is_empty() && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") { return print_line(BACKUP_USAGE) }
+    transfer(command,args) catch {
+        Usage { message } => {
+            let usage = match command { "export" => EXPORT_USAGE, "import" => IMPORT_USAGE, _ => BACKUP_USAGE }
+            std.sys.Stdio.eprintln("ftll: $message\nusage: $usage")
+            2
+        }
+        ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); 1 }
+        std.sys.IoError { path,.. } => { std.sys.Stdio.eprintln("ftll: could not access $path"); 1 }
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => { std.sys.Stdio.eprintln("ftll: could not access the construct database"); 1 }
+        std.Malformed {} => { std.sys.Stdio.eprintln("ftll: expected UTF-8"); 1 }
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("ftll: invalid backup metadata"); 1 }
+        e => problem(e)
+    }
+}

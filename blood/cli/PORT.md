@@ -12,8 +12,7 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   subjects and the visual worker still need wiring. Startup opens the gateway.
   pages.blood routes nearby HTTP requests for MCP, hooks, visuals and artifacts.
 - up.rs, up.blood starts both roles in one process. The bound port passes
-  from the construct to its satellite, including --port 0. Missing service
-  ownership and log rotation.
+  from the construct to its satellite, including --port 0. Both roles run service log rotation when configured.
 - trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
   satellite and client links over TCP/TLS and iroh. Missing QR output,
   approval without a code, fleet roles and agents. fleet.blood handles devices,
@@ -29,7 +28,8 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
   startup. Verified launchd on a disposable label. Linux systemd is pending
-  live verification. Missing --replace and rotation.
+  live verification. Verified --replace with a foreground FTLL and an unrelated
+  listener, plus rotation of a 16 MiB log through three copies.
 - update.rs and release.rs, update.blood handles local binary and Blood checkout
   updates, channel checks and signed installs. Local binary rollback and fresh
   readiness were verified with launchd. R1 verified signed installs, invalid signatures
@@ -44,3 +44,7 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   GitHub CLI and app signing. SQLite checks need the sqlite3 command.
   Missing trace, Simlock, Baku and some relay diagnostics. JSON and exit
   codes matched Rust on a fresh folder and an isolated running up.
+- transfer.rs, transfer.blood and backup.blood handle export, import, backup
+  list, now and restore. Verified bundles in both directions with Rust,
+  wrong-passphrase refusal and named restore with disposable file keychains.
+  Archive restore, interactive passphrases and --move need CLI verification.

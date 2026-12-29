@@ -1,7 +1,7 @@
 namespace ftll.cli
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ftll.terminals.JobControl, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.gateway.Https, ftll.slack.Tls } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ftll.terminals.JobControl, ftll.construct.BundleCrypto, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.gateway.Https, ftll.slack.Tls } {
         let args = std.os.args()
         if args.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
         let rest = args[1..]
@@ -12,6 +12,7 @@ pub fn main() -> u8 {
             "path" => path_command(rest)
             "service" => service_command(rest)
             "doctor" => doctor_command(rest)
+            "backup" | "backups" | "export" | "import" => transfer_command(args[0],rest)
             "providers" | "provider" => {
                 if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(PROVIDERS_USAGE) }
                 providers(parse("providers",rest)?) catch {
@@ -55,14 +56,24 @@ pub fn main() -> u8 {
             }
             "update" => update_command(rest)
             "update-watch" => ftll.satellite.update_watch(rest)
-            "satellite" => ftll.satellite.standalone(rest)
-            "construct" | "commander" => {
-                let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
-                serve(config,.None)
-            }
-            "up" => {
-                let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
-                serve(up.construct,.Some(up.satellite.clone()))
+            "satellite" | "construct" | "commander" | "up" => {
+                let stop = std.sync.Channel.new<bool>(1)
+                defer std.sync.Channel.release(move stop)
+                let log = std.sys.Env.var_non_empty("FTLL_SERVICE_LOG")
+                scope {
+                    let rotation = fork {
+                        if log is .Some(path) { rotate_service_log(path,stop) }
+                    }
+                    defer std.tasks.Task.cancel(move rotation)
+                    defer stop.close()
+                    if args[0] == "satellite" { return ftll.satellite.standalone(rest) }
+                    if args[0] == "up" {
+                        let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
+                        return serve(up.construct,.Some(up.satellite.clone()))
+                    }
+                    let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
+                    return serve(config,.None)
+                }
             }
             _ => { std.sys.Stdio.eprintln("ftll: unknown command ${args[0]}\n$USAGE"); 2 }
         }

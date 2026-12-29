@@ -1,0 +1,67 @@
+namespace ftll.cli
+
+priv const BACKUP_USAGE: str = "ftll backup [list]          the construct's backups, newest first, and where they live\nftll backup now             take one now (the construct running)\nftll backup restore NAME    restore a saved backup with the construct stopped\nftll backup restore FILE    restore an archive on its original construct, keeping a backup to undo\n(each takes --port N, --data-dir D and --json)"
+
+priv fn file_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes bytes" }
+    let (unit,suffix) = if bytes >= 1073741824 { (1073741824u64,"GB") } else if bytes >= 1048576 { (1048576u64,"MB") } else { (1024u64,"KB") }
+    let scaled = (bytes % unit)*10
+    let tenths = (bytes/unit)*10 + scaled/unit
+    let rem = scaled % unit
+    if rem > unit/2 || (rem == unit/2 && tenths % 2 == 1) { tenths += 1 }
+    "${tenths/10}.${tenths%10} $suffix"
+}
+
+priv fn list_backups(items: [ftll.protocol.backup.Backup]) -> str needs { std.sys.Clock } {
+    if items.is_empty() { return "  none yet" }
+    let rows: Vec<Vec<str>> = [["NAME","TAKEN","WHY","SIZE"]]
+    for b in items {
+        let at = ""
+        if b.at_ >= -9223372036854 && b.at_ <= 9223372036854 {
+            if (try std.time.local(std.time.Timestamp { ns: b.at_*1000000 })) is .Ok(date) { at = std.time.format_civil(date,"%Y-%m-%d %H:%M") }
+        }
+        rows.push([b.name.clone(),move at,b.reason.name(),file_size(b.bytes)])
+    }
+    columns(rows)
+}
+
+priv fn ask_backups(local: Local, now: bool) -> ftll.protocol.backup.Status needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(local,"ftll backup",.Backup(if now { .Now } else { .List }))?
+    let .Ok(.Status { status }) = try std.json.decode_bytes<ftll.protocol.backup.Reply>(bytes) else { fail .Protocol("Expected a backup status") }
+    status.clone()
+}
+
+priv fn backup(args: Args) -> u8 needs { Client,ftll.store.Sqlite }
+    fails { Usage,ftll.link.LinkError,ftll.construct.Rejected,std.sys.IoError,std.Malformed,std.json.Bad,ftll.store.Error } {
+    let w = args.words
+    let dir = args.local.dir
+    if w.len() == 2 && w[0] == "restore" {
+        let name = w[1]
+        let regular = if (try std.sys.Fs.stat(name)) is .Ok(info) { info.kind == .File } else { false }
+        let (restored,before) = if name.contains("/") || regular {
+            ftll.construct.restore_archive_named(dir,name)?
+        } else { (name.clone(),ftll.construct.restore(dir,name)?) }
+        return print_line("Restored $restored. The state before it is kept as ${before.name}; restore that to undo. Start the construct again.")
+    }
+    let now = w.len() == 1 && w[0] == "now"
+    if !now && !w.is_empty() && (w.len() != 1 || w[0] != "list") {
+        fail Usage { message: "unknown backup command ${std.json.encode(std.text.join(w," "))}" }
+    }
+    let status = ask_backups(args.local,now) catch { error => {
+        if now { fail error }
+        let items: Vec<ftll.protocol.backup.Backup> = []
+        for b in ftll.construct.backups(dir)? {
+            let .Some(reason) = ftll.protocol.backup.Reason.parse(b.info.reason) else { continue }
+            items.push(ftll.protocol.backup.Backup { name: b.name.clone(),at_: b.info.at,reason,bytes: b.info.bytes })
+        }
+        if args.json { return pretty(std.json.encode(items)) }
+        return print_line("Backups in $dir/backups (the construct isn't running):\n${list_backups(items)}")
+    } }
+    if args.json { return pretty(std.json.encode(status)) }
+    let text = ""
+    if now && status.last() is .Some(b) { text.push("Took ${b.name} (${file_size(b.bytes)}).\n") }
+    let nightly = if status.nightly { "one every night" } else { "none taken at night" }
+    text.push("Backups in ${status.folder} (keeping ${status.keep}, $nightly):\n${list_backups(status.backups)}")
+    if status.error is .Some(error) { text.push("\nThe last backup failed: $error") }
+    print_line(text)
+}
