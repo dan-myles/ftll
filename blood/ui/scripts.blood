@@ -215,7 +215,7 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
         .Repo(.Pulled { pulled }) => app.files.scripts.note = if pulled.changed() { "Updated ${pulled.branch}" } else { "Already up to date" }
         .Repo(.RestorePlan { plan }) if script_turn(app.files.scripts) == .Some(plan.run.clone()) => {
             app.files.scripts.plan = .Some(plan.clone())
-            app.files.scripts.excluded.clear()
+            app.files.scripts.excluded = [file.path.clone() for file in plan.files if file.yours]
         }
         .Repo(.Restored { restored }) => {
             app.files.scripts.plan = .None
