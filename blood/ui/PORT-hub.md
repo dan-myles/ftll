@@ -9,15 +9,15 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 | hub/scenes.rs | hub_scenes.blood | Partial. Home, overview, board, artifacts, activity, usage, memory and dreams. |
 | hub/board | hub_board.blood | Partial. Server paging, facets, sort, task detail with dependency and artifact links, user status changes by drag or button, create task, post, reply and review actions. Missing advanced task fields and full keyboard shortcuts. |
 | hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_bridge.blood | Partial. See below. |
-| hub/memory.rs, hub/memory | hub_memory.blood | Partial. File listing, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Missing full multiline editor. |
-| hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_dream.blood | Partial. Snapshot wakes, sessions, metrics, dream scheduling and model settings, run review, linked proposals, start, stop and confirmed revert. Missing tool filters and full timeline. |
+| hub/memory.rs, hub/memory | hub_memory.blood | Partial. File creation and sections, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Missing full multiline editor. |
+| hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_activity.blood, hub_dream.blood | Partial. Snapshot wakes, sessions, metrics, dream scheduling and model settings, run review, linked proposals, start, stop and confirmed revert. Fifteen-minute chart of recorded runs and events, tool filter and paged history. Limited to recent loaded thread data, no tool outcome yet. |
 | hub/outbox.rs | decision_view.blood, area_files.blood | Partial. Uses the shared inbox for answers. |
 | hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Missing edit, scheduling and webhooks. |
-| hub/notify.rs, hub/threads.rs, hub/turn.rs, hub/workspace.rs | | Missing |
+| hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood | Partial. Paged agents and shared thread navigation. |
+| hub/notify.rs, hub/turn.rs | | Missing |
 
 The desktop shell owns live startup, area command transport, thread selection and native view lifetime.
 Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, document comments, resolution and explicit HTML opening use the area transport.
 The injected script is the existing window.ftll API required by artifact documents.
-Authority stays in Blood. Missing CDN consent,
-annotation tools. VoiceOver, large history and full motion
+Authority stays in Blood. Missing CDN consent and annotation tools. VoiceOver, large history and full motion
 parity remain unverified.

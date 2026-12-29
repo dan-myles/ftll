@@ -25,7 +25,7 @@ priv fn home_summary(list: SideList) -> HomeSummary {
     let result = HomeSummary {}
     for i in 0..list.rows.len() {
         let row = list.rows[i]
-        if row.deleted || row.data.sidebar.shelf is .Archived { continue }
+        if row.deleted || list.hidden.contains(row.data.id) || row.data.sidebar.shelf is .Archived { continue }
         if list.project_index.lookup(row.data.project) is .Some(p) && list.projects[p].sidebar.archived { continue }
         match row.data.status {
             .NeedsInput | .NeedsApproval => result.waiting.add(list, i)

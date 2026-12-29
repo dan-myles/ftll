@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 priv struct ProjectMemory {
+    section: u64 = 5
+    habit: Option<u32> = .None
+    new_path: str = ""
     request: u64 = 0
     history: Vec<ftll.protocol.hub.memory.Revision> = []
     compare: Option<u64> = .None
@@ -18,6 +21,11 @@ priv struct ProjectMemory {
 }
 
 pub enum MemoryAction {
+    Section(u64)
+    NewPath(str)
+    New
+    Revise(u32)
+    Update
     Read(str)
     History
     Compare(u64)
@@ -46,6 +54,42 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
     let memory = app.hub.memory
     if memory.request != 0 { return }
     let cmd: ftll.protocol.hub.memory.Command = match move action {
+        .Section(i) => {
+            app.hub.memory.section = i
+            app.hub.memory.habit = .None
+            app.hub.memory.start = 0
+            app.hub.memory.draft = ""
+            return
+        }
+        .NewPath(path) => { app.hub.memory.new_path = move path; return }
+        .New => {
+            let path = memory.new_path.clone()
+            let _ = ftll.protocol.hub.memory.check_path(path) catch {
+                ftll.protocol.hub.memory.InvalidPath {} => { app.hub.problem = "Choose INSTRUCTIONS.md, MEMORY.md or a valid facts, topics or episodic path."; return }
+            }
+            for file in memory.files { if file.path == path { app.hub.problem = "That file already exists."; return } }
+            app.hub.memory.path = move path
+            app.hub.memory.revision = 0
+            app.hub.memory.edit = true
+            app.hub.memory.lines = [""]
+            app.hub.memory.start = 0
+            return
+        }
+        .Revise(id) => {
+            for item in memory.habits {
+                if item.id != id { continue }
+                let text = item.text.clone()
+                app.hub.memory.habit = .Some(id)
+                app.hub.memory.draft = move text
+                return
+            }
+            return
+        }
+        .Update => {
+            let .Some(id) = memory.habit else { return }
+            let old = for item in memory.habits { if item.id == id { break item.text.clone() } } else { return }
+            .HabitEdit { project: move project, habit: id, expected_text: move old, text: memory.draft.clone() }
+        }
         .List => .List { project: move project }
         .Read(path) => .Read { project: move project, path: move path }
         .History => .History { project: move project, path: memory.path.clone() }
@@ -85,7 +129,7 @@ priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.
     app.hub.memory.request = 0
     match reply {
         .Listing { project, files, requests, habits, .. } => if project == app.hub.project {
-            app.hub.memory = ProjectMemory { files: files.clone(), requests: requests.clone(), habits: habits.clone() }
+            app.hub.memory = ProjectMemory { section: app.hub.memory.section, files: files.clone(), requests: requests.clone(), habits: habits.clone() }
         }
         .File { project, path, text, revision } => if project == app.hub.project {
             app.hub.memory.path = path.clone()
@@ -155,33 +199,73 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
-    ftll.design.label(mut v, t, "heading", "Memory", ftll.design.BRAND_PAGE_TITLE, t.ink)
-    v.col("files", ui.Box {}) { mut v =>
-        for file in m.files {
-            ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: "Revision ${file.revision}", meta: hub_age(app.now_ms, file.at_) })
-            v.on_click(.Hub(.Memory(.Read(file.path.clone()))))
+    memory_tabs(app, mut v, m.section)
+    if m.section == 3 || m.section == 6 {
+        let requests = m.section == 6
+        ftll.design.field(mut v, t, "draft", if requests { "What should the swarm remember?" } else { "Describe a habit" }, m.draft, |move text| .Hub(.Memory(.Draft(move text))))
+        if m.habit.is_some() {
+            v.row("edit", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "save", "Save habit", .Hub(.Memory(.Update)))
+                ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Memory(.Section(3))))
+            }
+        } else if !m.draft.trim().is_empty() {
+            ftll.design.button(mut v, t, "add", if requests { "Add request" } else { "Add habit" }, .Hub(.Memory(.Add(!requests))))
         }
+    } else {
+        v.col("files", ui.Box {}) { mut v =>
+            for file in m.files {
+                if m.section == 0 && file.section != .Rules { continue }
+                if m.section == 1 && file.section != .Notes { continue }
+                if m.section == 2 && file.section != .Journal { continue }
+                ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: "Revision ${file.revision}", meta: hub_age(app.now_ms, file.at_) })
+                v.on_click(.Hub(.Memory(.Read(file.path.clone()))))
+            }
+        }
+        if m.section == 5 {
+            v.row("new", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.field(mut v, t, "name", "topics/example.md", m.new_path, |move text| .Hub(.Memory(.NewPath(move text))))
+                ftll.design.button(mut v, t, "create", "New file", .Hub(.Memory(.New)))
+            }
+        }
+        return
     }
-    ftll.design.field(mut v, t, "draft", "Remember a habit or request", m.draft, |move text| .Hub(.Memory(.Draft(move text))))
-    if !m.draft.trim().is_empty() {
-        v.row("add", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "habit", "Add habit", .Hub(.Memory(.Add(true))))
-            ftll.design.button(mut v, t, "request", "Add request", .Hub(.Memory(.Add(false))))
+    if m.section == 6 {
+        for request in m.requests {
+            v.row("request-${request.id}", ui.Box { align: .Center }) { mut v =>
+                ftll.design.paragraph(mut v, t, "text", request.text, t.ink)
+                ftll.design.button(mut v, t, "toggle", if request.open { "Close request" } else { "Reopen" }, .Hub(.Memory(.Request(request.id, !request.open))))
+            }
         }
-    }
-    for request in m.requests {
-        v.row("request-${request.id}", ui.Box { align: .Center }) { mut v =>
-            ftll.design.paragraph(mut v, t, "text", request.text, t.ink)
-            ftll.design.button(mut v, t, "toggle", if request.open { "Close request" } else { "Reopen" }, .Hub(.Memory(.Request(request.id, !request.open))))
-        }
+        return
     }
     for habit in m.habits {
-        v.row("habit-${habit.id}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        if habit.state != .Probation && habit.state != .Kept { continue }
+        v.col("habit-${habit.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.paragraph(mut v, t, "text", habit.text, t.ink)
-            if habit.state == .Probation {
-                ftll.design.button(mut v, t, "keep", "Keep", .Hub(.Memory(.Habit(habit.id, .Keep))))
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Revise(habit.id))))
+                if habit.state == .Probation {
+                    ftll.design.button(mut v, t, "keep", "Keep", .Hub(.Memory(.Habit(habit.id, .Keep))))
+                } else { ftll.design.button(mut v, t, "promote", "Promote to rule", .Hub(.Memory(.Habit(habit.id, .Promote)))) }
                 ftll.design.button(mut v, t, "dismiss", "Dismiss", .Hub(.Memory(.Habit(habit.id, .Dismiss))))
             }
+        }
+    }
+}
+
+priv fn memory_tabs(app: App, mut v: ui.View<Msg>, section: u64) {
+    let t = app.theme
+    let labels = ["Rules", "Notes", "History", "Habits", "Dreams", "Files", "Your requests"]
+    ftll.design.label(mut v, t, "heading", labels[section], ftll.design.BRAND_PAGE_TITLE, t.ink)
+    let per: u64 = if v.width() >= 540.0 { 7 } else { 4 }
+    for row in 0..((labels.len() + per - 1) / per) {
+        let first = row * per
+        let last = std.num.min(first + per, labels.len())
+        ftll.design.tabs(mut v, t, "sections-$row", labels[first..last], if section >= first { section - first } else { 7 }) { j =>
+            let i = j + first
+            if i == 4 { .Navigate(Route { area: .Hub, path: "dreams" }) }
+            else if section == 4 { .Navigate(Route { area: .Hub, path: "memory/$i" }) }
+            else { .Hub(.Memory(.Section(i))) }
         }
     }
 }

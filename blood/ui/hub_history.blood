@@ -23,20 +23,27 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
         return
     }
     if path == "dreams" { dream_view(app, mut v, hub.dream); return }
-    ftll.design.heading(mut v, t, "heading", "History", if hub.turns == 1 { "1 turn" } else { "${hub.turns} turns" })
-    for entry in hub.pending {
-        ftll.design.row(mut v, t, "pending-${entry.id}", entry.summary, ftll.design.Row { meta: "Pending" })
-        if entry.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
+    activity_list(app, mut v, hub)
+}
+
+priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, all: bool) {
+    let t = app.theme
+    let start = if all && app.hub.activity.workers < hub.workers.len() { app.hub.activity.workers } else { 0 }
+    let stop = std.num.min(hub.workers.len(), start + (if all { 40 } else { 5 }))
+    v.col("workers", ui.Box {}) { mut v =>
+        ftll.design.heading(mut v, t, "heading", if all { "Threads" } else { "Agents" }, "${hub.workers.len()}")
+        for i in start..stop {
+            let worker = hub.workers[i]
+            let machine = if worker.machine is .Some(id) { id.value.clone() } else { "" }
+            ftll.design.rule(mut v, t, "line-$i")
+            ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)), detail: machine })
+            v.on_click(.WatchThread(worker.thread.clone()))
+            v.describe_click_label("Open ${worker.title}")
+        }
     }
-    for wake in hub.wakes {
-        let state = match wake.state { .Sending => "Sending", .Sent => "Sent", .Done => "Handled", .Failed => "Failed" }
-        ftll.design.row(mut v, t, "wake-${wake.id}", if wake.events == 1 { "1 event" } else { "${wake.events} events" }, ftll.design.Row {
-            detail: std.text.join(wake.summaries, " · "), meta: "$state · ${hub_age(app.now_ms, wake.at_)}"
-        })
-        v.on_click(.WatchThread(wake.thread.clone()))
-    }
-    for id in hub.sessions {
-        ftll.design.row(mut v, t, id.value, id.value, ftll.design.Row { detail: "Previous session" })
-        v.on_click(.WatchThread(id.clone()))
+    if start >= 40 { ftll.design.button(mut v, t, "prev", "Previous threads", .Hub(.Workers(start - 40))) }
+    if stop < hub.workers.len() {
+        if all { ftll.design.button(mut v, t, "next", "Next threads", .Hub(.Workers(stop))) }
+        else { ftll.design.button(mut v, t, "more", "All threads", .Navigate(Route { area: .Hub, path: "threads" })) }
     }
 }

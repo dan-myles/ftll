@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    let extra: Vec<str> = ["hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
+    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
     if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
@@ -33,10 +33,19 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     app.side.list.load(shell)
     app.hub.home = home_summary(app.side.list)
     if extra.contains(name) {
-        let path = match name { "hub-automations" => "automations", "hub-activity" => "history", "hub-usage" => "usage", "dreaming" | "dream-settings" => "dreams", _ => "memory" }
+        let path = match name { "hub-threads" => "threads", "hub-activity-tools" => "history", "hub-automations" => "automations", "hub-activity" => "history", "hub-usage" => "usage", "dreaming" | "dream-settings" => "dreams", _ => "memory" }
         app.nav.page = .Some(Route { area: .Hub, path: move path })
         app.hub.memory.files.push(ftll.protocol.hub.memory.File { path: "MEMORY.md", section: .Notes, revision: 4, size: 140, actor: .Pm, at_: 5400000 })
         app.hub.memory.requests.push(ftll.protocol.hub.memory.UserRequest { id: 1, text: "Keep the build fast.", open: true, at_: 0 })
+        if name == "hub-memory-habits" {
+            app.hub.memory.section = 3
+            app.hub.memory.habits.push(ftll.protocol.hub.memory.Habit { id: 1, text: "Run the checks before pushing.", state: .Probation, actor: .Pm, at_: 0, updated: 0 })
+        }
+        if name == "hub-memory-history" {
+            app.hub.memory.path = "MEMORY.md"
+            app.hub.memory.revision = 4
+            app.hub.memory.history.push(ftll.protocol.hub.memory.Revision { revision: 3, actor: .Pm, at_: 5200000, note: "Record board paging", size: 93 })
+        }
         if name == "hub-memory-edit" {
             app.hub.memory.path = "MEMORY.md"
             app.hub.memory.revision = 4
@@ -45,6 +54,16 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         }
         hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: 5580000, thread: shell.threads[0].id.clone(), events: 1,
             state: .Done, summaries: ["Event log in SQLite finished on studio"] })
+        if name == "hub-activity" || name == "hub-activity-tools" {
+            for i in 0..3 {
+                let id = shell.threads[i].id.clone()
+                let recent = RecentTurns {}
+                recent.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "run-$i" }, thread: id.clone(), status: .Completed, started_at: 5200000 + i.to_i64() * 120000, ended_at: .Some(5420000 + i.to_i64() * 120000) })
+                recent.tools.push(ToolUse { id: ftll.protocol.TurnItemId { value: "item-$i" }, name: "Command", at: 5390000 })
+                app.hub.activity.threads.insert(move id, move recent)
+            }
+            if name == "hub-activity-tools" { app.hub.activity.filter = 1 }
+        }
         hub.metrics.wakes_day = 4
         hub.metrics.usage.push(ftll.protocol.hub.project.RoleUsage { role: .Some(.Worker), runs: 3, input: 12800, output: 6400, cost: 1.25 })
         hub.dream.runs.push(ftll.protocol.hub.dream.Run { id: 1, project: project.clone(), trigger: .Manual, state: .Running,

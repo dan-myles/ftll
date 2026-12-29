@@ -139,9 +139,10 @@ priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Ru
 
 priv fn dream_view(app: App, mut v: ui.View<Msg>, dreams: ftll.protocol.hub.dream.Dreams) {
     let t = app.theme
+    memory_tabs(app, mut v, 4)
     let review = app.hub.dream
     v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.heading(mut v, t, "heading", "Dreams", "${dreams.waiting} waiting")
+        ftll.design.heading(mut v, t, "heading", "Recent runs", "${dreams.waiting} waiting")
         ftll.design.button(mut v, t, "settings", if review.editing { "Cancel" } else { "Settings" }, .Hub(.Dream(.Edit)))
         if !review.editing {
             if dreams.live() is .Some(run) { ftll.design.button(mut v, t, "stop", "Stop dream", .Hub(.Dream(.Stop(run.id)))) }

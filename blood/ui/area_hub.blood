@@ -8,6 +8,7 @@ pub struct HubArea {
     manage: bool = false
     goal: str = ""
     confirm_stop: bool = false
+    activity: ActivityCache = ActivityCache {}
     dream: DreamReview = DreamReview {}
     rules: ProjectRules = ProjectRules {}
     memory: ProjectMemory = ProjectMemory {}
@@ -24,6 +25,8 @@ pub struct HubArea {
 }
 
 pub enum HubMsg {
+    Activity(u64, u64)
+    Workers(u64)
     Choose
     Project(ftll.protocol.ProjectId)
     Manage
@@ -52,6 +55,8 @@ pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) 
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Workers(start) => app.hub.activity.workers = start
+        .Activity(filter, offset) => { app.hub.activity.dirty = app.hub.activity.dirty || filter != app.hub.activity.filter; app.hub.activity.filter = filter; app.hub.activity.offset = offset }
         .Choose => app.hub.choosing = !app.hub.choosing
         .Project(project) => {
             let .Some(i) = app.side.list.project_index.lookup(project) else { return }
@@ -107,6 +112,11 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Dream(action) => dream_update(mut app, move action)
         .Board(action) => board_update(mut app, move action)
         .Open(route) => {
+            if route.path == "chat" {
+                for hub in app.hub.snapshot.hubs {
+                    if hub.project == app.hub.project && hub.pm is .Some(thread) { cmds.send(.WatchThread(thread.clone())); return }
+                }
+            }
             if route.path == "issues" { cmds.send(.Navigate(Route { area: .Git, path: "issues" })); return }
             if route.path == "automations" {
                 let feed = area_follow(mut app, .Hub, .SubscribeAutomations)
@@ -114,11 +124,20 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             }
             app.hub.manage = false
             app.hub.choosing = false
+            app.hub.activity.offset = 0
+            app.hub.activity.workers = 0
+            app.hub.activity.dirty = true
+            app.hub.activity.filter = 0
             if app.hub.project.value.is_empty() || route.path == "home" {
                 app.hub.project = app.project_id.clone()
                 app.hub.name = app.project.clone()
             }
-            if route.path == "memory" { app.hub.memory = ProjectMemory {}; memory_update(mut app, .List) }
+            if route.path == "memory" || route.path.starts_with("memory/") {
+                let section = if route.path == "memory" { 5 } else { std.num.min(6, std.num.parse_u64(route.path[7..]) ?? 5) }
+                app.hub.memory = ProjectMemory { section }
+                app.nav.page = .Some(Route { area: .Hub, path: "memory" })
+                memory_update(mut app, .List)
+            }
             if route.path == "board" || route.path.starts_with("board/") {
                 app.hub.board = ProjectBoard { query: ftll.protocol.hub.board.BoardView.tasks(app.hub.project, 50) }
                 if route.path.starts_with("board/") {
@@ -200,11 +219,15 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
                 app.hub.feed = id
             }
         }
+        .Thread(snapshot) => remember_turns(mut app.hub.activity, snapshot)
         .Sidebar(_) => {
             app.hub.home_dirty = true
             app.hub.studio.dirty = true
         }
         .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed {
+            side_hubs(mut app.side, value)
+            app.hub.home_dirty = true
+            app.hub.activity.dirty = true
             app.hub.snapshot = value.clone()
             app.hub.studio.dirty = true
             studio_refresh(mut app)
@@ -267,9 +290,20 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
     }
 }
 
-priv fn hub_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
+priv fn hub_area_apply(mut app: App, event: ftll.protocol.Event) {
+    let now = app.now_ms
+    remember_event(mut app.hub.activity, event, now)
+}
 priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
     app.hub.width = std.num.max(width, 128.0)
+    if app.hub.activity.dirty && app.nav.page is .Some(page) && page.area == .Hub && page.path == "history" {
+        let rows: Vec<HubEvent> = for hub in app.hub.snapshot.hubs {
+            if hub.project == app.hub.project { break activity_rows(app.hub.activity, hub) }
+        } else { [] }
+        app.hub.activity.rows = move rows
+        app.hub.activity.dirty = false
+        return true
+    }
     if app.hub.home_dirty && app.nav.page is .Some(route) && route.path == "home" {
         app.hub.home = home_summary(app.side.list)
         app.hub.home_dirty = false
@@ -315,11 +349,11 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         return
     }
     if !home {
-        let paths = ["overview", "inbox", "memory", "board", "artifacts", "dreams", "history", "usage", "automations"]
-        let labels = ["Overview", "Inbox", "Memory", "Board", "Artifacts", "Dreams", "History", "Usage", "Automations"]
-        let current: u64 = 0
+        let paths = ["overview", "threads", "memory", "board", "artifacts", "automations", "chat"]
+        let labels = ["Overview", "Threads", "Memory", "Board", "Artifacts", "Automations", "Chat"]
+        let current: u64 = if route.path == "dreams" { 2 } else { 0 }
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
-        let per_row: u64 = if v.width() >= 700.0 { 9 } else if v.width() >= 430.0 { 5 } else { 3 }
+        let per_row: u64 = if v.width() >= 585.0 { 7 } else if v.width() >= 430.0 { 5 } else { 3 }
         v.col("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
             for row in 0..((paths.len() + per_row - 1) / per_row) {
                 let start = row * per_row
@@ -358,6 +392,12 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
     if path == "overview" && app.hub.manage { hub_manage(app, mut v); return }
     for hub in app.hub.snapshot.hubs {
         if hub.project != app.hub.project { continue }
+        if path == "threads" { hub_workers(app, mut v, hub, true); return }
+        if path == "chat" {
+            if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Open swarm chat", .WatchThread(id.clone())) }
+            else { ftll.design.label(mut v, t, "empty", "The swarm has no active chat.", ftll.design.TEXT_UI, t.ink2) }
+            return
+        }
         if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
         ftll.design.label(mut v, t, "title", "Overview", ftll.design.BRAND_PAGE_TITLE, t.ink)
         if hub.settings.goal is .Some(goal) { ftll.design.label(mut v, t, "goal", goal, ftll.design.FONT_BODY, t.ink2) }
@@ -370,14 +410,12 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                 if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Chat", .WatchThread(id.clone())) }
             }
         }
-        v.col("agents", ui.Box {}) { mut v =>
-            ftll.design.label(mut v, t, "heading", "Agents", ftll.design.FONT_HEADING, t.ink)
-            for worker in hub.workers {
-                ftll.design.rule(mut v, t, "line-${worker.thread.value}")
-                ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)) })
-                v.on_click(.WatchThread(worker.thread.clone()))
-            }
+        v.row("links", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }))
+            ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
+            ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
         }
+        hub_workers(app, mut v, hub, false)
         return
     }
     ftll.design.label(mut v, t, "empty", "No swarm for this project", ftll.design.FONT_HEADING, t.ink2)
