@@ -12,6 +12,7 @@ pub struct Live {
     priv wake: std.sys.Waker
     priv tail: Option<TailRequest> = .None
     priv service: ServiceAccess = .None
+    priv outside: Option<u64> = .None
     priv chief: bool = false
     priv origin: Option<(str,u64)> = .None
 }
@@ -19,6 +20,7 @@ pub struct Live {
 priv fn scoped_live(owner: LiveOwner, task: Task) -> Live {
     let live = Live { calls: owner.calls.sink(), wake: owner.wake.share() }
     live.service = service_access(task)
+    if task.subject == "tools" && task.slot != 0 && task.work is .Command { .. } { live.outside = .Some(task.slot) }
     live.chief = task.subject == "chief" && task.work is .Job { name: "chief" }
     if task.work is .Uplink { machine, generation, .. } { live.origin = .Some((machine.clone(),generation)) }
     if task.work is .Uplink { tag: "executor.mcp", generation, .. } && !task.notice {
@@ -167,6 +169,7 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
     for _ in 0..128 {
         let .Ok(call) = live.calls.try_recv() else { break }
         if call.tail.is_some() { tails.push(move call); continue }
+        if call.io is .Network(_) | .Remirror(_) { dispatch_machine(db,listener,mut state,move call); continue }
         if call.io is .Approved { dispatch_approval(db, listener, move call); continue }
         if call.io is .Health {
             let health: Option<ftll.protocol.machine.BackendHealth> = .None

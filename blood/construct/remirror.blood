@@ -94,3 +94,42 @@ priv fn remirror_request(mut state: Broker, db: ftll.store.Db, dir: str, caller:
         std.sys.IoError { .. } | ftll.store.Error.Invalid | ftll.store.Error.WrongLog | ftll.store.Error.Newer | ftll.store.Error.Sql(_) => .Some(error_frame(id,"internal","Could not rebuild the mirror. Retry this request."))
     }
 }
+
+pub fn Live.network(live: Live) -> ftll.protocol.machine.Network needs { std.sys.Clock } fails { Rejected } {
+    let .Some(slot) = live.outside else { fail service_denied() }
+    let bytes = exchange(live,.None,.Network(slot),.None,.None,[],5000)?
+    std.json.decode_bytes<ftll.protocol.machine.Network>(bytes) catch { _ => fail bad_request() }
+}
+
+pub fn Live.remirror(live: Live, machine: str, request: str) needs { std.sys.Clock } fails { Rejected } {
+    let .Some(slot) = live.outside else { fail service_denied() }
+    let _ = exchange(live,.None,.Remirror(slot),.None,.Some(machine.clone()),std.bytes.of_str(request),60000)?
+}
+
+priv fn dispatch_machine(db: ftll.store.Db, listener: Listener, mut state: Broker, move call: LiveCall)
+    needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let LiveCall { io, answer, payload, machine, deadline, .. } = move call
+    let result: Result<Vec<u8>,Rejected> = try {
+        if std.sys.Clock.now() >= deadline { fail offline() }
+        match io {
+            .Network(slot) => {
+                let .Some(session) = state.sessions.get_view(slot) else { fail offline() }
+                if session.satellite { fail service_denied() }
+                if session.caller is .Device { id, scopes } && (!scopes.contains("read") || !active_client(db,id)) { fail service_denied() }
+                .Ok(std.bytes.of_str(std.json.encode(network_status(listener))))
+            }
+            .Remirror(slot) => {
+                let _ = service_caller(db,state,slot)?
+                let .Some(name) = machine else { fail bad_request() }
+                let request = std.bytes.to_str(payload) catch { _ => fail bad_request() }
+                remirror(mut state,db,listener.dir,ftll.protocol.MachineId { value: name.clone() },request,now_ms())?
+                .Ok([])
+            }
+            _ => fail bad_request()
+        }
+    } catch {
+        Rejected { code, message } => .Err(Rejected { code, message })
+        _ => .Err(Rejected { code: "internal", message: "The machine request failed" })
+    }
+    finish_live(move answer,move result)
+}

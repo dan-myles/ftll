@@ -47,8 +47,14 @@ priv fn edit(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.confi
     -> str needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
+    let reply = edit_locked(db,dir,request,cmd,now)?
+    db.commit()?
+    move reply
+}
+
+priv fn edit_locked(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.config.Command, now: i64)
+    -> str needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     if db.optional("SELECT reply FROM config_receipts WHERE request=?1",[.Text(request.clone())])? is .Some(reply) {
-        db.rollback()
         return reply
     }
     let rev = ftll.protocol.config.Rev { value: ftll.vaults.revision(db)?+1 }
@@ -124,6 +130,5 @@ priv fn edit(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.confi
         _ => fail invalid("Unsupported loadout command")
     }
     let reply = ftll.vaults.record(db,request,now,description,events)?
-    db.commit()?
     move reply
 }

@@ -1,0 +1,94 @@
+namespace ftll.loadouts
+
+// assignments() orders by scope and target, matching Settings Level order.
+// Only references in the reserved loadout for that level belong in Settings.
+priv fn assigned_servers(db: ftll.store.Db) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let loads = definitions(db)?
+    let assignments: Map<str,Vec<ftll.protocol.settings.Level>> = Map.new()
+    for a in ftll.vaults.assignments(db)? {
+        let level: ftll.protocol.settings.Level = match a.scope {
+            .Global => .Global
+            .Machine { machine } => .Machine { machine: machine.clone() }
+            .Project { project } => .Project { project: project.clone() }
+        }
+        if ftll.protocol.settings.loadout_for(level) != a.loadout { continue }
+        let .Some(load) = loads.get_view(a.loadout) else { continue }
+        for item in load.items {
+            let .McpRef(reference) = item else { continue }
+            let levels = assignments.remove(reference.name) ?? []
+            if !levels.contains(level) { levels.push(level.clone()) }
+            assignments.insert(reference.name.clone(),move levels)
+        }
+    }
+    std.json.encode(ftll.protocol.settings.Reply.Assignments { assignments })
+}
+
+priv fn settings_command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.settings.Command, now: i64)
+    -> str needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if cmd is .McpAssignments {
+        db.begin()?
+        errdefer db.rollback()
+        let reply = assigned_servers(db)?
+        db.commit()?
+        return reply
+    }
+    let .McpAssign { server, level, on_ } = cmd else { fail invalid("Expected an MCP assignment") }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT reply FROM config_receipts WHERE request=?1",[.Text(request.clone())])? is .Some(reply) {
+        db.commit()?
+        return reply
+    }
+    if on_ && db.integer("SELECT count(*) FROM config_mcp WHERE name=?1",[.Text(server.clone())])? == 0 {
+        fail missing("the catalog has no MCP server $server")
+    }
+    let name = ftll.protocol.settings.loadout_for(level)
+    let load = ftll.protocol.config.Loadout { name: name.clone(), description: "MCP servers assigned in FTLL's Settings" }
+    let expect: ftll.protocol.config.Expect = .New
+    for row in db.query("SELECT json,revision FROM config_loadouts WHERE name=?1",[.Text(name.clone())])? {
+        load = std.json.decode<ftll.protocol.config.Loadout>(row[0].text()?) catch { _ => fail .Invalid }
+        expect = .At { revision: ftll.protocol.config.Rev { value: row[1].integer()?.to_u64() } }
+    }
+    let had = for item in load.items { if item is .McpRef(r) && r.name == server { break true } } else { false }
+    if had != on_ {
+        if on_ { load.items.push(.McpRef(ftll.protocol.config.McpRef { name: server.clone() })) }
+        else { load.items.retain { item => !(item is .McpRef(r) && r.name == server) } }
+        let _ = edit_locked(db,dir,"$request/1",.LoadoutPut { loadout: move load, expect },now)?
+    }
+    if on_ {
+        let scope: ftll.protocol.config.Scope = match level {
+            .Global => .Global
+            .Machine { machine } => .Machine { machine: machine.clone() }
+            .Project { project } => .Project { project: project.clone() }
+        }
+        let assignment = ftll.protocol.config.Assignment { loadout: name.clone(), scope }
+        let _ = edit_locked(db,dir,"$request/2",.Assign { assignment },now)?
+    }
+    let reply = assigned_servers(db)?
+    let _ = db.execute("INSERT INTO config_receipts(request,reply,at) VALUES(?1,?2,?3)",[.Text(request.clone()),.Text(reply.clone()),.Integer(now)])?
+    db.commit()?
+    move reply
+}
+
+test "MCP settings commit both revisions together and replay without restoring a removed reference" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let server = ftll.protocol.config.McpServer { name: "docs", transport: .Local { command: ["docs"],cwd: .None }, disabled: false,broker: [] }
+        let _ = edit(db,"","catalog",.McpPut { server,expect: .New },1)?
+        let on = ftll.protocol.settings.Command.McpAssign { server: "docs",level: .Global,on_: true }
+        let invalid_target = ftll.protocol.settings.Command.McpAssign { server: "docs",level: .Machine { machine: ftll.protocol.MachineId { value: "missing" } },on_: true }
+        let denied: Option<str> = try settings_command(db,"","missing",invalid_target,2)
+        assert denied.is_none() && ftll.vaults.revision(db)? == 1
+        let first = settings_command(db,"","on",on,3)?
+        assert first.contains("docs") && first.contains("global") && ftll.vaults.revision(db)? == 3
+        let off = ftll.protocol.settings.Command.McpAssign { server: "docs",level: .Global,on_: false }
+        let empty = settings_command(db,"","off",off,4)?
+        assert !empty.contains("docs")
+        assert settings_command(db,"","on",on,5)? == first
+        assert settings_command(db,"","read",.McpAssignments,6)? == empty
+        assert ftll.vaults.revision(db)? == 4
+    }
+}

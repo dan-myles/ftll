@@ -24,6 +24,8 @@ priv enum LaneOp {
     Collect(u64)
     Pin
     Health
+    Network(u64)
+    Remirror(u64)
     Accept(PortKey,ftll.protocol.LaneTicket)
     Offer(PortKey,u64)
     Read(PortKey,bool)

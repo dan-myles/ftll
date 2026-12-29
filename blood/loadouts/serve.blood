@@ -35,6 +35,9 @@ priv fn route(db: ftll.store.Db, dir: str, move work: ftll.construct.Work, link:
         }
         .Command { request,json, .. } => {
             defer json.zeroize()
+            if (try std.json.decode<ftll.protocol.settings.Command>(json)) is .Ok(setting) {
+                return settings_command(db,dir,request,setting,std.sys.Clock.wall().ns/1000000)?
+            }
             let cmd = std.json.decode<ftll.protocol.config.Command>(json) catch { _ => fail invalid("Invalid config request") }
             if cmd is .Status { return std.json.encode(status(db,dir)?) }
             if cmd is .Sync { machine } {
