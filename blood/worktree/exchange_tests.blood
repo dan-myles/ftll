@@ -5,8 +5,7 @@ test "group exchange rejects stale data and replays without swapping twice" {
         let tmp = std.r#test.TempDir.with_prefix("restore-group")?
         defer tmp.close_quiet()
         let base = tmp.path()
-        let root = "$base/group"
-        let members = [
+        let members: Vec<ftll.protocol.Repository> = [
             ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p" }, folder: "apps/p" },
             ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "q" }, folder: "q" },
         ]
@@ -17,8 +16,15 @@ test "group exchange rejects stale data and replays without swapping twice" {
             std.sys.write_text("$repo/file", "clean")?
             let _ = read(repo, ["add", "file"])?
             let _ = read(repo, ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-m", "init"])?
-            let _ = read(repo, ["worktree", "add", "--detach", "$root/${member.folder}", "HEAD"])?
         }
+        let request = GroupRequest { request: ftll.protocol.RequestId { value: "fixture" }, members: members.clone(),
+            projects: ["$base/p", "$base/q"], branch_prefix: "test/" }
+        let root = prepare_group(base, request)?.path
+        assert prepare_group(base, request)?.path == root
+        let other = request.clone()
+        other.members[1].folder = "other"
+        let changed: Option<ftll.protocol.Workspace> = try prepare_group(base, other)
+        assert changed.is_none()
         let clean = capture_group(root, members)?
         for member in members { std.sys.write_text("$root/${member.folder}/file", "dirty")? }
         let dirty = capture_group(root, members)?
@@ -31,5 +37,15 @@ test "group exchange rejects stale data and replays without swapping twice" {
         assert capture_group(root, members)? == clean
         assert exchange_group(root, members, clean, dirty)? == 2
         assert capture_group(root, members)? == dirty
+        let ws = ftll.protocol.Workspace { path: root.clone(), worktree: true, repositories: members.clone() }
+        let dirty_result: Option<Vec<str>> = try parkable(ws, request.projects, .Clean)
+        assert dirty_result.is_none()
+        std.sys.write_text("$root/unowned", "keep")?
+        let unsafe_result: Option<Vec<str>> = try parkable(ws, request.projects, .Force)
+        assert unsafe_result.is_none()
+        std.sys.Fs.remove("$root/unowned")?
+        retire_group(base, ws, request.projects, .Force)?
+        retire_group(base, ws, request.projects, .Force)?
+        assert !std.sys.Fs.exists(root)?
     }
 }

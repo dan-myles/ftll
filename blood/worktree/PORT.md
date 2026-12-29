@@ -14,9 +14,9 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
 | git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
 | git/workspace.rs | run.blood and workspace.blood validate and manage worktrees with request markers. Missing PR checkout. |
-| git/group.rs | group.blood validates grouped checkpoint identity. Missing grouped worktree creation. Satellite core: ordered locks and ownership. |
+| git/group.rs | group.blood validates grouped checkpoint identity. create_group.blood records request intent and validates nested linked checkouts on retry. Satellite core: ordered locks and ownership. |
 | git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
-| git/retire.rs | Missing atomic retirement and administrative cleanup. |
+| git/retire.rs | retire.blood checks unmanaged files, renames the root, repairs linked paths and removes each worktree. Satellite core: lock the layout, check ownership and persist parked branches before removal. |
 | git/watch.rs | watch.blood monitors Git directories with a periodic fallback and offers status_worker for dedicated threads. Satellite core: subscription fanout and lifecycle. |
 | git/create.rs | publish.blood checks origin, branch, HEAD and hook approvals before first publication. Satellite core: create the repository and register the checkout. |
 | git/preview.rs | preview.blood computes outgoing range digests, stats and summaries. |

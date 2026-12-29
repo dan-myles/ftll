@@ -1,0 +1,86 @@
+namespace ftll.worktree
+
+priv fn managed(dir: std.os.DirFd, prefix: str, members: [ftll.protocol.Repository])
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    for entry in dir.list_dir()? {
+        if entry.kind != .Dir { fail .Invalid }
+        let path = "$prefix${entry.name}"
+        let member = false
+        let nested = false
+        for item in members {
+            if item.folder == path { member = true }
+            if item.folder.starts_with("$path/") { nested = true }
+        }
+        if member { continue }
+        if !nested { fail .Invalid }
+        let child = dir.open_dir_at_nofollow(entry.name)?
+        defer child.close_quiet()
+        managed(child, "$path/", members)?
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Retirement { Automatic, Clean, Force }
+
+// Call only after the core has checked exclusive ownership and quiescence. It
+// persists the branch list before automatic retirement and clears it on failure.
+pub fn parkable(workspace: ftll.protocol.Workspace, projects: [str], mode: Retirement)
+    -> Vec<str> needs { std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Fs }
+    fails { Error, std.os.Errno, std.sys.IoError } {
+    let members = workspace.repositories
+    if !workspace.worktree || members.len() < 2 || members.len() != projects.len() { fail .Invalid }
+    ftll.protocol.check_layout(members[0].project, members) catch { _ => fail .Invalid }
+    let root = pin_cwd(workspace.path)?
+    defer root.close_quiet()
+    managed(root, "", members)?
+    let branches: Vec<str> = []
+    for i in 0..members.len() {
+        let dir = "${workspace.path}/${members[i].folder}"
+        let _ = listed(projects[i], dir)?
+        if mode != .Force && !read(dir, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"])?.is_empty() { fail .Invalid }
+        if mode == .Automatic {
+            let .Some(branch) = removable(dir)? else { fail .Invalid }
+            branches.push(branch)
+        }
+    }
+    branches
+}
+
+pub fn retire_group(parent: str, workspace: ftll.protocol.Workspace, projects: [str], mode: Retirement)
+    needs { std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.os.Errno, std.sys.IoError } {
+    let tag = std.path.file_name(workspace.path) catch { _ => fail .Invalid }
+    let home = "$parent/.groups"
+    if tag.len() != 64 || workspace.path != "$home/$tag" || !workspace.worktree ||
+        workspace.repositories.len() < 2 || workspace.repositories.len() != projects.len() { fail .Invalid }
+    check_oid(tag)?
+    ftll.protocol.check_layout(workspace.repositories[0].project, workspace.repositories) catch { _ => fail .Invalid }
+    let dir = pin_cwd(home)?
+    defer dir.close_quiet()
+    let parked = ".retired-$tag"
+    let retired = "$home/$parked"
+    if std.sys.Fs.exists(workspace.path)? {
+        if std.sys.Fs.exists(retired)? { fail .Invalid }
+        let _ = parkable(workspace, projects, mode)?
+        dir.rename_at_bytes(tag, dir, parked)?
+    }
+    if !std.sys.Fs.exists(retired)? { return }
+    let root = dir.open_dir_at_nofollow(parked)?
+    defer root.close_quiet()
+    managed(root, "", workspace.repositories)?
+    for i in 0..projects.len() {
+        let project = projects[i]
+        let folder = workspace.repositories[i].folder
+        let path = "$retired/$folder"
+        if std.sys.Fs.exists(path)? {
+            validate_workspace(project, path)?
+            let _ = git(project, ["worktree", "repair", "--", path.clone()], 60, [])?
+            remove_worktree(project, path, true)?
+        }
+        let at = std.path.parent(folder) ?? ""
+        while !at.is_empty() && at != "." {
+            std.os.rmdir_bytes("$retired/$at") catch { std.os.Errno { .. } => break }
+            at = std.path.parent(at) ?? ""
+        }
+    }
+    dir.unlink_at(parked, std.os.AT_REMOVEDIR)?
+}

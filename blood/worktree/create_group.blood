@@ -1,0 +1,123 @@
+namespace ftll.worktree
+
+pub struct GroupRequest {
+    pub request: ftll.protocol.RequestId,
+    pub branch_prefix: str,
+    pub members: Vec<ftll.protocol.Repository>,
+    pub projects: Vec<str>,
+    pub imported: Option<Vec<str>> = .None,
+}
+
+pub fn root_tag(request: ftll.protocol.RequestId, importing: bool) -> str {
+    let bytes = std.bytes.Bytes.new()
+    if importing { bytes.push_str("import\0") }
+    bytes.push_str(request.value)
+    std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+}
+
+priv fn mkdirs(home: std.os.DirFd, path: str) needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let dir = home.open_dir_at_nofollow(".")?
+    defer dir.close_quiet()
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { fail .Invalid }
+        dir.mkdir_at_bytes(part, 448) catch {
+            std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } }
+        }
+        let next = dir.open_dir_at_nofollow(part)?
+        dir.close_quiet()
+        dir = move next
+    }
+}
+
+priv fn intent(home: std.os.DirFd, name: str, request: GroupRequest, branch: str) -> Option<Vec<str>>
+    needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let fd = home.open_at_bytes(name, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK, 0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail std.os.Errno { code }
+        }
+    }
+    defer std.os.close_quiet(move fd)
+    let meta = std.sys.stat_meta(fd.fstat()?)
+    if meta.kind != .File || meta.len > 65536 { fail .Invalid }
+    let raw = Vec.filled<u8>(meta.len, 0)
+    let at: u64 = 0
+    while at < meta.len {
+        let n = fd.read(mut raw.items.slice_mut(at, meta.len))?
+        if n == 0 { fail .Invalid }
+        at += n
+    }
+    let fields = std.json.decode_bytes<Vec<std.json.Value>>(raw) catch { _ => fail .Invalid }
+    if fields.len() != 3 || fields[1].as_str() != .Some(branch.clone()) { fail .Invalid }
+    let saved = std.json.decode<Vec<ftll.protocol.Repository>>(std.json.encode(fields[0])) catch { _ => fail .Invalid }
+    let bases = std.json.decode<Vec<str>>(std.json.encode(fields[2])) catch { _ => fail .Invalid }
+    if saved != request.members || bases.len() != saved.len() { fail .Invalid }
+    if request.imported is .Some(ids) && ids != bases { fail .Invalid }
+    let _ = encode_trees(saved, bases)?
+    .Some(bases)
+}
+
+priv fn save_intent(home: std.os.DirFd, name: str, text: str) needs { std.os.Libc, std.sys.Random }
+    fails { std.os.Errno } {
+    let tmp = "${std.enc.hex_str(std.sys.Random.bytes(16)?)}.tmp"
+    let fd = home.open_at_bytes(tmp, std.os.O_CREAT | std.os.O_WRONLY | std.os.O_EXCL | std.os.O_CLOEXEC, 384)?
+    defer std.os.close_quiet(move fd)
+    defer { let _ = try home.unlink_at(tmp, 0) }
+    std.os.write_all(fd, text)?
+    home.link_at_bytes(tmp, home, name, 0)?
+}
+
+// The caller supplies canonical project roots in layout order and holds all common-dir locks.
+pub fn prepare_group(parent: str, request: GroupRequest) -> ftll.protocol.Workspace
+    needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random }
+    fails { Error, std.os.Errno, std.sys.IoError } {
+    if request.members.len() < 2 || request.members.len() != request.projects.len() || request.request.value.is_empty() { fail .Invalid }
+    ftll.protocol.check_layout(request.members[0].project, request.members) catch { _ => fail .Invalid }
+    let tag = root_tag(request.request, request.imported.is_some())
+    let branch = "${request.branch_prefix}group-${tag[0..16]}"
+    let heads: Vec<str> = []
+    let commons = Set.new<str>()
+    for project in request.projects {
+        if read(project, ["rev-parse", "--show-toplevel"])?.trim() != project { fail .Invalid }
+        let common = read(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
+        if !commons.insert(std.sys.Fs.resolve(common)?) { fail .Invalid }
+        check_branch(project, branch)?
+        heads.push(revision(project, "HEAD^{commit}")?)
+    }
+    if request.imported is .Some(ids) { heads = ids.clone() }
+    let _ = encode_trees(request.members, heads)?
+    let base = pin_cwd(parent)?
+    defer base.close_quiet()
+    mkdirs(base, ".groups")?
+    let home = base.open_dir_at_nofollow(".groups")?
+    defer home.close_quiet()
+    let root = "$parent/.groups/$tag"
+    let name = "$tag.json"
+    if intent(home, name, request, branch)? is .Some(saved) { heads = saved.clone() }
+    else {
+        if std.sys.Fs.exists(root)? { fail .Invalid }
+        for project in request.projects {
+            if !execute(project, ["rev-parse", "--verify", "--quiet", "refs/heads/$branch"], 20, [], 256, true)?.is_empty() { fail .Invalid }
+        }
+        save_intent(home, name, "[${std.json.encode(request.members)},${std.json.encode(branch)},${std.json.encode(heads)}]")?
+    }
+    mkdirs(home, tag)?
+    for i in 0..request.members.len() {
+        let project = request.projects[i]
+        let folder = request.members[i].folder
+        let path = "$root/$folder"
+        if !std.sys.Fs.exists(path)? {
+            let sub = std.path.parent(folder) ?? ""
+            if !sub.is_empty() && sub != "." { mkdirs(home, "$tag/$sub")? }
+            let tip = execute(project, ["rev-parse", "--verify", "--quiet", "refs/heads/$branch"], 20, [], 256, true)?.trim()
+            if !tip.is_empty() && tip != heads[i] { fail .Invalid }
+            let args: Vec<str> = if tip.is_empty() {
+                ["-c", "core.hooksPath=/dev/null", "worktree", "add", "-b", branch.clone(), "--", path.clone(), heads[i].clone()]
+            } else { ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--", path.clone(), branch.clone()] }
+            let _ = git(project, args, 60, [])?
+        }
+        let item = listed(project, path)?
+        if item.branch != .Some(branch.clone()) || revision(path, "HEAD")? != heads[i] { fail .Invalid }
+    }
+    ftll.protocol.Workspace { path: root, worktree: true, repositories: request.members.clone() }
+}
