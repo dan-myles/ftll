@@ -230,6 +230,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
+    if s.page == .Threads && !app.side.filter { side_shelves(app,mut v) }
     if s.page == .Threads && !app.side.filter && s.archived > 0 {
         side_link(mut v, t, "archive", t.word("Archived"), .Page(.Archive), ftll.design.GLYPH_ARCHIVE, "${s.archived}")
         v.spacer("bottom-gap", .Hug, .Fixed(ftll.design.SPACE_X2))

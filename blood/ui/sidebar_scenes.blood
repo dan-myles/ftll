@@ -194,7 +194,7 @@ priv fn side_list_scene(name: str, dark: bool) -> Option<App> {
     if name == "sidebar-menu-before-forks" { shell.threads[5].sidebar.can = ftll.protocol.Abilities { predates_forks: true } }
     side_area_receive(mut app, .Shell(move shell))
     app.headless = true
-    if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false); app.side.list.scroll = ftll.design.SIZE_THREAD * 3.0 }
+    if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false) }
     if name == "sidebar-search" || name == "sidebar-matches" {
         app.side.list.page = .Search
         app.side.list.query = "event"

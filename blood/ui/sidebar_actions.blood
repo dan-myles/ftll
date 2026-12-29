@@ -330,18 +330,14 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Fold(key) => {
             let .Some(g) = app.side.list.sections.lookup(key) else { return }
             let collapsed = app.side.list.collapsed.lookup(key) ?? app.side.list.groups[g].fold
-            if collapsed && app.side.list.groups[g].fold {
-                let y: f32 = 0.0
-                for other in app.side.list.display {
-                    if other == g { break }
-                    let group = app.side.list.groups[other]
-                    if !side_visible(group, app.side.list) { continue }
-                    y += side_header_height(group, app.side.list)
-                    if !side_closed(group, app.side.list) { y += group.body_height() }
-                }
-                app.side.list.scroll = std.num.max(0.0, y - ftll.design.SIZE_THREAD * 2.0)
-            } else { app.side.list.scroll = 0.0 }
+            if app.side.list.groups[g].fold { app.side.list.groups[g].scroll = 0.0 }
+            else { app.side.list.scroll = 0.0 }
             app.side.list.collapsed.insert(move key, !collapsed)
+        }
+        .ScrollFold(key, dy, height) => {
+            let .Some(g) = app.side.list.sections.lookup(key) else { return }
+            let limit = std.num.max(0.0, app.side.list.groups[g].body_height() - height)
+            app.side.list.groups[g].scroll = std.num.clamp(app.side.list.groups[g].scroll + dy, 0.0, limit)
         }
         .Scroll(dy, height) => {
             let limit = std.num.max(0.0, side_extent(app.side.list) - height)

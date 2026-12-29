@@ -51,6 +51,11 @@ priv fn sample_shell(mut app: App, name: str) -> bool {
             app.side = move background.side
             app.hub = move background.hub
             app.now_ms = background.now_ms
+            for i in 0..app.side.list.rows.len() {
+                app.side.list.rows[i].data.machine = .Some(ftll.protocol.MachineId { value: "studio" })
+                app.side.list.rows[i].branch = if app.side.list.rows[i].data.workspace.is_some() { "files" } else { "main" }
+            }
+            app.side.list.layout()
             let s = sample_snapshot("New thread")
             s.thread.id.value = "t-new"
             s.thread.machine = .Some(ftll.protocol.MachineId { value: "studio" })

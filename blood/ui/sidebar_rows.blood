@@ -47,22 +47,47 @@ priv fn side_status(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protoco
     }
 }
 
-priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.Thread, age: str, name: str, limited: bool, offset: i64) {
-    v.row("detail", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        if row.resume_at is .Some(resume) && resume.after == row.sidebar.finished && (row.status == .Failed || row.status == .Interrupted) {
-            let when = turn_time(resume.at,offset)
-            ftll.design.label(mut v,t,"resumes","${t.word("Resumes at")} $when",ftll.design.TEXT_LIST_META,t.ink3)
-            return
-        }
-        if limited { ftll.design.label(mut v,t,"paused",if t.language == .Spanish { "En pausa por límite de uso" } else { "Paused at usage limit" },ftll.design.TEXT_LIST_META,t.ink3) }
-        else if row.status is .Failed { ftll.design.label(mut v, t, "failed", t.word("Failed"), ftll.design.TEXT_LIST_META, t.failure) }
-        if row.pr is .Some(pr) {
+priv fn side_words(t: ftll.design.Theme, row: SideThread, offset: i64) -> str {
+    let thread = row.data
+    if !thread.status.is_running() && thread.sidebar.waiting_for_slot == .Some(true) {
+        return if t.language == .Spanish { "En espera de un espacio" } else { "Waiting for a slot" }
+    }
+    if thread.resume_at is .Some(resume) && resume.after == thread.sidebar.finished && (thread.status == .Failed || thread.status == .Interrupted) {
+        return "${t.word("Resumes at")} ${turn_time(resume.at,offset)}"
+    }
+    match thread.status {
+        .NeedsApproval => t.word("Waits for approval")
+        .NeedsInput => t.word("Waits for an answer")
+        .Failed => if row.limited { if t.language == .Spanish { "En pausa por límite de uso" } else { "Paused at usage limit" } } else { t.word("Failed") }
+        _ => ""
+    }
+}
+
+priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SideThread, branch: str, machine: str, project: str, offset: i64) {
+    let thread = row.data
+    let words = side_words(t,row,offset)
+    let font = t.font(ftll.design.TEXT_LIST_META)
+    v.row("detail", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+        if thread.pr is .Some(pr) {
             let state: ftll.design.PrState = match pr.state { .Draft => .Draft, .Merged => .Merged, .Closed => .Closed, .Open => .Open }
             let checks: ftll.design.Checks = match pr.checks { .None => .None, .Pending => .Pending, .Passing => .Passing, .Failing => .Failing }
             ftll.design.pr_badge(mut v, t, "pull", pr.number, state, checks)
-        } else if !name.is_empty() { ftll.design.label(mut v, t, "project", name, ftll.design.TEXT_LIST_META, t.ink3) }
-        v.spacer("fill", .Fill, .Hug)
-        if row.status != .Idle { ftll.design.label(mut v, t, "age", age, ftll.design.TEXT_LIST_META, t.ink3) }
+        }
+        if !branch.is_empty() && words.is_empty() {
+            let ink = if thread.pr.is_some() { t.ink3 } else { t.palette.copper }
+            ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, ink, ftll.design.ICON_SMALL)
+            v.text_box("checkout", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
+        } else if !words.is_empty() {
+            let ink = if side_waits(thread) { t.signal } else if thread.status == .Failed && !row.limited && thread.resume_at.is_none() { t.failure } else { t.ink3 }
+            v.text_box("words", words, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
+        } else if !project.is_empty() {
+            v.text_box("project",project,.Fill,.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink3) }))
+        }
+        if !machine.is_empty() {
+            ftll.design.icon(mut v,"machine",ftll.design.GLYPH_SERVER,t.ink3,ftll.design.ICON_SMALL)
+            let width = if branch.is_empty() && words.is_empty() && project.is_empty() { 120.0 } else { 58.0 }
+            v.text_box("host",machine,.Fixed(std.num.min(width,v.measure_text(machine,font)+1.0)),.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink3) }))
+        }
     }
 }
 
@@ -87,8 +112,12 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let age = t.word(side_age(std.num.max(app.now_ms, s.now), thread.updated_at))
     let stamp = row.revision * 64 + (if selected { 1 } else { 0 }) + (if dragging { 2 } else { 0 }) +
         (if e.tall { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
-    let machine = side_machine_name(app, thread.machine)
-    let branch = if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { s.branch.clone() } else { "" }
+    let machine = if e.location || side_away(s,thread) { side_machine_name(app, thread.machine) } else { "" }
+    let branch = ""
+    if thread.workspace is .Some(w) && w.worktree {
+        for part in w.path.split("/") { if !part.is_empty() { branch = part.clone() } }
+    } else if thread.pr is .Some(pr) { branch = pr.head.clone() }
+    else if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { branch = s.branch.clone() }
     let key = "thread-${thread.id.value}"
     let spanish = t.language == .Spanish
     if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
@@ -126,13 +155,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                         let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
                         if row.moving is .Some(progress) && progress.step != .Done {
                             ftll.design.label(mut v, t, "transfer", side_transfer_text(t, progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink3 })
-                        } else if !branch.is_empty() && thread.pr.is_none() && thread.resume_at.is_none() && thread.status != .Failed {
-                            v.row("branch", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
-                                ftll.design.icon(mut v, "mark", ftll.design.GLYPH_GIT_BRANCH, t.palette.copper, ftll.design.ICON_SMALL)
-                                v.text_box("name", branch, .Fill, .Fixed(ftll.design.TEXT_LIST_META.line_height),
-                                    v.style(ui.Style { font: t.font(ftll.design.TEXT_LIST_META), color: .Some(t.palette.copper) }))
-                            }
-                        } else { side_detail(mut v, t, thread, age, name, row.limited && thread.status == .Failed, app.zone_seconds) }
+                        } else { side_detail(mut v, t, row, branch, machine, name, app.zone_seconds) }
                     }
                 }
             }
@@ -179,11 +202,8 @@ priv fn side_visible(g: SideSection, s: SideList) -> bool {
 
 priv fn side_closed(g: SideSection, s: SideList) -> bool { s.collapsed.lookup(g.key) ?? g.fold }
 
-priv fn side_header_height(g: SideSection, s: SideList) -> f32 {
-    if g.location_rows() { return ftll.design.SIZE_ROW }
-    if !g.fold { return ftll.design.SIZE_THREAD }
-    if g.key == "settled" && s.sections.lookup("snoozed") is .Some(i) && !s.groups[i].rows.is_empty() { return ftll.design.SIZE_THREAD }
-    ftll.design.SIZE_THREAD + ftll.design.SPACE_X5
+priv fn side_header_height(g: SideSection) -> f32 {
+    if g.location_rows() { ftll.design.SIZE_ROW } else { ftll.design.SIZE_THREAD }
 }
 
 pub fn SideSection.body_height(g: SideSection) -> f32 {
@@ -194,8 +214,8 @@ priv fn side_extent(s: SideList) -> f32 {
     let h: f32 = 0.0
     for group_id in s.display {
         let g = s.groups[group_id]
-        if !side_visible(g, s) { continue }
-        h += side_header_height(g, s)
+        if g.fold || !side_visible(g, s) { continue }
+        h += side_header_height(g)
         if !side_closed(g, s) { h += g.body_height() }
     }
     h
@@ -250,10 +270,10 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
     v.col("threads", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         for group_id in s.display {
             let g = s.groups[group_id]
-            if !side_visible(g, s) { continue }
+            if g.fold || !side_visible(g, s) { continue }
             let start = offset
             let closed = side_closed(g, s)
-            let rows_top = start + side_header_height(g, s)
+            let rows_top = start + side_header_height(g)
             offset = rows_top + (if closed { 0.0 } else { g.body_height() })
             if offset <= scroll { continue }
             if start > scroll + v.height() { break }
@@ -267,14 +287,10 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                 let y: f32 = 0.0
                 for group_id in s.display {
                     let g = s.groups[group_id]
-                    if !side_visible(g, s) { continue }
-                    let header = side_header_height(g, s)
+                    if g.fold || !side_visible(g, s) { continue }
+                    let header = side_header_height(g)
                     y += header
                     if y > scroll {
-                        if header > ftll.design.SIZE_THREAD {
-                            v.spacer("fold-gap", .Hug, .Fixed(ftll.design.SPACE_X5 - 1.0))
-                            ftll.design.rule(mut v, app.theme, "shelves")
-                        }
                         side_header(app, mut v, app.theme, s, g, side_closed(g, s))
                     }
                     if side_closed(g, s) { continue }
@@ -296,6 +312,42 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
             .Leave if s.held => .Send(.Side(.Hold(false)))
             .Wheel { dy, .. } => .Send(.Side(.Scroll(dy, ev.rect.h)))
             _ => .Pass
+        }
+    }
+}
+
+// Fold rows have a separate viewport so opening a shelf never moves the
+// main project list. Build only the visible slice, even for large archives.
+priv fn side_shelves(app: App, mut v: ui.View<Msg>) {
+    let s = app.side.list
+    let divided = false
+    for key in ["snoozed", "settled"] {
+        let .Some(i) = s.sections.lookup(key) else { continue }
+        let g = s.groups[i]
+        if !side_visible(g,s) { continue }
+        if !divided { ftll.design.rule(mut v,app.theme,"shelves"); divided = true }
+        let closed = side_closed(g,s)
+        side_header(app,mut v,app.theme,s,g,closed)
+        if closed { continue }
+        let height = std.num.min(g.top(std.num.min(6,g.rows.len())), v.height()*0.18)
+        let scroll = std.num.min(g.scroll, std.num.max(0.0,g.body_height()-height))
+        let first = g.first(scroll)
+        let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: g.top(first)-scroll, sticky: .None }
+        v.list("rows-$key", ui.Box { h: .Fixed(height), style: v.style(ui.Style { clip_children: true }) }, at) { mut v =>
+            v.col("rows",ui.Box {}) { mut v =>
+                for n in first..g.rows.len() {
+                    if g.top(n) >= scroll+height { break }
+                    side_row(app,mut v,g.rows[n])
+                }
+            }
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Wheel { dy, .. } => .Send(.Side(.ScrollFold(key.clone(),dy,ev.rect.h)))
+                .Move if !s.held => .Send(.Side(.Hold(true)))
+                .Leave if s.held => .Send(.Side(.Hold(false)))
+                _ => .Pass
+            }
         }
     }
 }

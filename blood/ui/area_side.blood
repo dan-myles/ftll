@@ -109,6 +109,7 @@ pub enum SideMsg {
     Fold(str)
     Hold(bool)
     Scroll(f32, f32)
+    ScrollFold(str, f32, f32)
     Press(u64, f32, bool, bool)
     Drag(f32)
     Drop(f32)
@@ -228,6 +229,11 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .FeedStopped(handle, _) if app.side.copying.feed == .Some(handle) => app.side.copying.feed = .None
+        .Git(thread, status) => {
+            if app.side.list.index.lookup(thread) is .Some(i) {
+                app.side.list.rows[i].branch = if status.repo { status.branch.clone() ?? (status.head.clone() ?? "") } else { "" }
+            }
+        }
         .Shell(shell) => {
             end_copy(mut app)
             app.side.hover = .None

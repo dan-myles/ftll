@@ -379,20 +379,37 @@ priv fn recent_in_project(app: App, mut v: ui.View<Msg>) {
         if newest.len() > 3 { newest.truncate(3) }
     }
     if newest.is_empty() { return }
-    v.scroll("recents", ui.Box { h: .Fill, pad: ui.Insets { top: ftll.design.SPACE_X6 }, gap: ftll.design.SPACE_X2 }) { mut v =>
+    v.scroll("recents", ui.Box { h: .Fill, pad: ui.Insets { top: ftll.design.SPACE_X6 } }) { mut v =>
         ftll.design.label(mut v,t,"title",if t.language == .Spanish { "Recientes en ${app.project}" } else { "Recent in ${app.project}" },ftll.design.TEXT_READ_STRONG,t.ink)
+        v.spacer("recent-gap",.Hug,.Fixed(ftll.design.SPACE_X3+1.0))
         for i in newest {
             let thread = list.rows[i].data
-            let detail = match thread.status {
-                .NeedsApproval => t.word("Needs approval")
-                .NeedsInput => t.word("Needs input")
-                _ => if thread.machine.is_some() { side_machine_name(app,thread.machine) } else { thread.backend.clone() }
+            let detail = side_words(t,list.rows[i],app.zone_seconds)
+            if detail.is_empty() {
+                if thread.machine.is_some() { detail = side_machine_name(app,thread.machine) }
+                let branch = list.rows[i].branch
+                if !branch.is_empty() {
+                    if !detail.is_empty() { detail.push(" · ") }
+                    detail.push(branch)
+                }
+                if detail.is_empty() { detail = thread.backend.clone() }
             }
             ftll.design.rule(mut v,t,"rule-$i")
-            ftll.design.row(mut v,t,"thread-$i",thread.title,ftll.design.Row { height: ftll.design.SIZE_THREAD_TWO,
-                detail, meta: side_age(app.now_ms,thread.updated_at), glyph: if thread.status == .Idle { ftll.design.GLYPH_GIT_BRANCH } else { "" },
-                status: if thread.status == .Running { .Some(.Running) } else if side_waits(thread) { .Some(.Waiting) } else { .None } })
+            v.row("thread-$i",ui.Box { h: .Fixed(ftll.design.SIZE_NEW_THREAD_ROW-1.0), align: .Center, gap: ftll.design.SPACE_X3+1.0,
+                style: v.style(t.interactive(t.row_ground,.Rest)) }) { mut v =>
+                v.row("mark",ui.Box { w: .Fixed(16.0), align: .Center, justify: .Center }) { mut v =>
+                    if thread.status == .Idle && thread.sidebar.waiting_for_slot != .Some(true) {
+                        ftll.design.icon(mut v,"branch",ftll.design.GLYPH_GIT_BRANCH,t.ink3)
+                    } else { side_status(mut v,t,thread,"",list.rows[i].limited) }
+                }
+                v.col("body",ui.Box { gap: ftll.design.SPACE_X1-1.0 }) { mut v =>
+                    v.text_box("name",thread.title,.Fill,.Fixed(ftll.design.TEXT_NEW_THREAD_TITLE.line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_NEW_THREAD_TITLE), color: .Some(t.ink) }))
+                    v.text_box("detail",detail,.Fill,.Fixed(ftll.design.TEXT_NEW_THREAD_META.line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_NEW_THREAD_META), color: .Some(t.ink3) }))
+                }
+                ftll.design.label(mut v,t,"time",t.word(side_age(app.now_ms,thread.updated_at)),ftll.design.TEXT_NEW_THREAD_TIME,t.ink3)
+            }
             v.on_click(.WatchThread(thread.id.clone()))
+            v.describe_click_label("${thread.title} · $detail")
         }
     }
 }
