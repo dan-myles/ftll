@@ -70,6 +70,8 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     let environment = std.sys.Env.snapshot()
     let tools = ftll.tools.runtime()
     defer ftll.tools.close(move tools)
+    let ssh = ftll.ssh.session()
+    defer ftll.ssh.close(move ssh)
     let gateway = ftll.gateway.runtime()
     defer ftll.gateway.close(move gateway)
     let listeners = std.sync.Channel.new<std.os.Fd>(1)
@@ -87,10 +89,10 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
             }
         }
         defer std.tasks.Task.cancel(move web)
-        provide { Startup(listeners.sink()), Bound(ports.sink(),move role,tools.share()), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
-            Routes(config,environment,routes,ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),gateway.share(),tools.share()),
+        provide { Startup(listeners.sink()), Fleet(environment,ssh.share()), Bound(ports.sink(),move role,tools.share()), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
+            Routes(config,environment,routes,ssh.share(),ftll.construct.updates(),ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),gateway.share(),tools.share()),
             Pages(config.data_dir,routes,environment,tools.share()) } {
-            ftll.construct.run_with_pages(config,move registry) catch {
+            ftll.construct.run_with_fleet(config,move registry) catch {
                 ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
                 _ => { std.sys.Stdio.eprintln("ftll: Cannot run construct"); return 1 }
             }

@@ -9,18 +9,22 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   connects tools, canvas, accounts, loadouts, secrets, setup, catalog,
   executor commands, scheduler, builds, issues, Slack, repos, Autopilot jobs and commands, captain, chief,
   swarm and private answers. Startup migrates the vault and GitHub database. Remaining
-  subjects, the visual worker and gateway listener still need wiring.
+  subjects and the visual worker still need wiring. Startup opens the gateway.
   pages.blood routes nearby HTTP requests for MCP, hooks, visuals and artifacts.
 - up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Missing service
   ownership, log rotation, doctor, and update hooks.
 - trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
   satellite and client links over TCP/TLS and iroh. Missing QR output,
-  approval without a code, fleet roles, agents, devices and machines.
+  approval without a code, fleet roles and agents. fleet.blood handles devices,
+  machines list and remirror. SSH add and rm are pending.
   Some output and error strings still differ.
 - agent.rs, commands.blood implements tools, tools --json and owner call.
   Named agents, MCP stdio and reconnect with request replay are missing.
   help.blood lists the full reference interface, including pending commands.
+- accounts.rs, accounts.blood lists accounts and supports --json. Other
+  account commands are pending. Fleet and Routes share SSH state, route
+  provision and updates, and keep host installation disabled.
 - service/, update.rs, doctor/ and other commands are missing.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status

@@ -7,6 +7,7 @@ priv fn subjects() -> ftll.construct.Subjects fails { ftll.construct.Rejected } 
     ftll.builds.register(mut all)?
     all.register(ftll.captain.subject())?
     all.register(ftll.chief.subject())?
+    all.register(ftll.construct.update_subject())?
     all.register(ftll.feedback.subject())?
     all.register(ftll.loadouts.catalog_subject())?
     all.register(ftll.loadouts.executor_subject())?

@@ -1,0 +1,75 @@
+namespace ftll.cli
+
+priv fn columns(rows: [Vec<str>]) -> str {
+    let widths: Vec<u64> = []
+    for _ in rows[0] { widths.push(0) }
+    for row in rows {
+        for i in 0..row.len() {
+            let width: u64 = 0
+            for _ in row[i].chars() { width += 1 }
+            if width > widths[i] { widths[i] = width }
+        }
+    }
+    let output = ""
+    for row in rows {
+        let line = ""
+        for i in 0..row.len() {
+            line.push(row[i])
+            if i+1 < row.len() {
+                let pad = widths[i]+2
+                for _ in row[i].chars() { pad -= 1 }
+                line.push(" ".repeat(pad))
+            }
+        }
+        output.push("${line.trim_end()}\n")
+    }
+    output.trim_end()
+}
+
+priv fn accounts(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+    if !args.words.is_empty() && (args.words.len() != 1 || args.words[0] != "list") {
+        fail Usage { message: "unknown accounts command ${std.json.encode(std.text.join(args.words," "))}" }
+    }
+    let bytes = request(args.local,"ftll accounts",.Account(.List))?
+    defer bytes.zeroize()
+    let .Ok(.Accounts { accounts }) = try std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) else {
+        fail ftll.link.LinkError.Protocol("the construct answered something else")
+    }
+    if args.json {
+        let json = std.json.encode(accounts)
+        return print_line(std.json.format_pretty(json) ?? json.clone())
+    }
+    if accounts.is_empty() { return print_line("No accounts yet. Add one with `ftll accounts add-key PROVIDER`, `ftll accounts sign-in PROVIDER` or `ftll accounts add-endpoint NAME --base-url URL`.") }
+    let rows: Vec<Vec<str>> = [["ID","PROVIDER","LABEL","KIND","STATE","MACHINES (* in use there)"]]
+    for a in accounts {
+        let state = match a.state {
+            .Ok => "ok"
+            .Expiring => "expiring"
+            .NeedsSignIn { reason } => "sign in again: $reason"
+            .Rejected { reason } => "refused: $reason"
+        }
+        let kind = match a.kind { .Key => "key", .Oauth => "oauth", .Endpoint => "endpoint" }
+        let machines: Vec<str> = []
+        for m in a.machines {
+            let mark = match m.applied { .Applied => "", .Pending => " (on its way)", .Failed { .. } => " (failed)" }
+            let star = if m.active { "*" } else { "" }
+            machines.push("${m.machine.value}$star$mark")
+        }
+        let label = if a.active == .Some(true) { "${a.label} (in use)" } else { a.label.clone() }
+        rows.push([a.id.value.clone(),a.integration.clone(),move label,move kind,move state,std.text.join(machines," ")])
+    }
+    print_line(columns(rows))
+}
+
+priv const ACCOUNTS_USAGE: str = r#"ftll accounts [list]
+ftll accounts add-key PROVIDER [--label L] [--machines A,B]      (the key from stdin, or typed unseen)
+ftll accounts add-endpoint NAME --base-url URL [--models M1,M2] [--machines A,B]
+ftll accounts sign-in PROVIDER [--method ID] [--machine M] [--label L] [--answer K=V,..] [--again ID]
+ftll accounts local --from MACHINE
+ftll accounts import --from MACHINE ID [ID..]
+ftll accounts activate ID [--machine M]
+ftll accounts thread THREAD [ID|default]
+ftll accounts rename ID LABEL
+ftll accounts limit ID --machines A,B|all
+ftll accounts remove ID
+(each takes --port N, --data-dir D and --json)"#

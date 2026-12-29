@@ -61,11 +61,10 @@ priv fn trust_args(args: [str], join: bool) -> Trust needs { std.sys.Env } fails
 }
 
 priv fn span(ms: i64) -> str {
-    let seconds = ms / 1000
-    if seconds < 60 { return "in $seconds s" }
-    if seconds < 3600 { return "in ${seconds/60} min" }
-    if seconds < 86400 { return "in ${seconds/3600} h" }
-    "in ${seconds/86400} days"
+    let seconds = if ms < 0 { -(ms/1000) } else { ms/1000 }
+    let amount = if seconds < 60 { "$seconds s" } else if seconds < 3600 { "${seconds/60} min" }
+        else if seconds < 86400 { "${seconds/3600} h" } else { "${seconds/86400} days" }
+    if ms >= 0 { "in $amount" } else if seconds < 5 { "just now" } else { "$amount ago" }
 }
 
 priv fn pair(options: Trust)

@@ -1,0 +1,114 @@
+namespace ftll.cli
+
+priv const DEVICES_USAGE: str = "ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]"
+priv const MACHINES_USAGE: str = "ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]"
+
+priv fn role_name(role: ftll.protocol.Role) -> str {
+    match role { .Satellite => "satellite", .Client => "client", .Commander => "construct" }
+}
+
+priv fn show_devices(devices: [ftll.protocol.machine.Device]) -> u8 needs { std.sys.Stdio, std.sys.Clock } {
+    if devices.is_empty() { return print_line("No devices yet. Pair one with `ftll pair`.") }
+    let now = std.time.wall_ns()/1000000
+    let pending = ""
+    let paired = ""
+    for d in devices {
+        let role = role_name(d.role)
+        let id = d.id.value
+        if d.status == .Pending {
+            if pending.is_empty() { pending.push("Waiting for approval:\n") }
+            pending.push("  $id  ${d.name}  $role, asked ${span(d.created-now)}\n")
+            if d.phrase is .Some(phrase) { pending.push("    phrase: $phrase\n") }
+            pending.push("    If the device shows the same phrase, run: ftll devices approve $id\n")
+        } else {
+            if paired.is_empty() { paired.push("Paired:") }
+            let label = if d.role == .Client { "client (${scope_names(d.scopes)})" } else { role.clone() }
+            let seen = if d.links > 1 { "linked now, ${d.links} links" }
+                else if d.links == 1 { "linked now" }
+                else if d.last_seen is .Some(t) { "last linked ${span(t-now)}" } else { "never linked" }
+            paired.push("\n  $id  ${d.name}  $label, $seen")
+        }
+    }
+    if pending.is_empty() { return print_line(paired) }
+    if paired.is_empty() { return print_line(pending) }
+    print_line("$pending\n$paired")
+}
+
+priv fn devices(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+    let words = args.words
+    let action = if words.is_empty() { "list" } else { words[0].clone() }
+    let cmd: ftll.protocol.machine.Command = if action == "list" && words.len() <= 1 { .DeviceList }
+        else if (action == "approve" || action == "revoke") && words.len() <= 2 {
+            if words.len() < 2 { fail Usage { message: "`ftll devices $action` needs a device id or name" } }
+            let id = ftll.protocol.machine.DeviceId { value: words[1].clone() }
+            if action == "approve" { .DeviceApprove { device: move id, scopes: args.scopes.clone() } }
+            else { .DeviceRevoke { device: move id } }
+        } else { fail Usage { message: "unknown devices command ${std.json.encode(std.text.join(words," "))}" } }
+    let reply = rpc(args.local,"ftll devices",.Machine(move cmd))?
+    match reply {
+        .Devices { devices } => show_devices(devices)
+        .Device { device } => {
+            let role = if device.role == .Client { "a client with ${scope_names(device.scopes)}" } else { "a ${role_name(device.role)}" }
+            print_line("Approved ${device.name} (${device.id.value}) as $role. It links on its next try.")
+        }
+        .Revoked { device, closed } => {
+            let links = if closed == 0 { "it had no live links" } else if closed == 1 { "its 1 live link is closed" } else { "its $closed live links are closed" }
+            print_line("Revoked ${device.name} (${device.id.value}): its token is forgotten and $links. To bring it back, pair it again.")
+        }
+        _ => fail ftll.link.LinkError.Protocol("Unexpected devices response")
+    }
+}
+
+priv fn machines(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+    let words = args.words
+    if words.len() == 2 && words[0] == "remirror" {
+        let machine = ftll.protocol.MachineId { value: words[1].clone() }
+        let _ = request(args.local,"ftll machines",.Machine(.Remirror { machine: move machine }))?
+        return print_line("Mirroring ${words[1]} again from the start of its log. The old mirror is kept beside it, in the construct's mirrors folder.")
+    }
+    if !words.is_empty() && (words.len() != 1 || words[0] != "list") {
+        fail Usage { message: "unknown machines command ${std.json.encode(std.text.join(words," "))}" }
+    }
+    let .Machines { machines } = rpc(args.local,"ftll machines",.Machine(.List))? else { fail ftll.link.LinkError.Protocol("Expected a machine list") }
+    let output = ""
+    if machines.is_empty() { output.push("No machines yet. Pair one with `ftll pair` and `ftll join`.\n") }
+    for m in machines {
+        let state = if m.status == .Offline { "offline, last seen ${span(m.last_seen-std.time.wall_ns()/1000000)}" }
+            else if m.route is .Some(route) { "online, ${route.name()}" } else { "online" }
+        output.push("  ${m.id.value}  ${m.os} ${m.arch}  $state\n")
+        if m.diverged is .Some(d) {
+            output.push("      Its history went backwards, so the construct stopped mirroring it: ${d.reason}. Run `ftll machines remirror ${m.id.value}` to mirror it again from the start of its log.\n")
+        }
+    }
+    if (try rpc(args.local,"ftll machines",.Machine(.Network))) is .Ok(.Network { network }) {
+        let first = true
+        for link in network.links {
+            if link.role != .Client { continue }
+            if first { output.push("\nApps linked now:\n"); first = false }
+            let route = if link.route is .Some(r) { r.name() } else { "unknown" }
+            output.push("  ${link.name}  over ${link.transport}, $route\n")
+        }
+    }
+    print_line(output.trim_end())
+}
+
+priv fn fleet(args: Args, device: bool) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+    if device { devices(args)? } else { machines(args)? }
+}
+
+priv layer Fleet(environment: std.sys.EnvMap, move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>): ftll.construct.FleetExtras needs { ftll.store.Sqlite, std.sys.Fs } {
+    let ssh: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>> = move hosts
+    defer ftll.ssh.close(move ssh)
+    fn one_password_available() -> bool {
+        provide { std.sys.Env.Fixed(environment.clone()) } { ftll.tools.op_available() }
+    }
+    fn canvas_since(db: ftll.store.Db, after: Option<u64>, replay: bool, now: i64) -> Vec<ftll.protocol.canvas.Down>
+        fails { ftll.store.Error, ftll.construct.Rejected } {
+        ftll.tools.canvas_since(db,after,replay,now)?
+    }
+    fn contribute(db: ftll.store.Db, mut snapshot: ftll.protocol.machine.Fleet, now: i64)
+        fails { ftll.store.Error, ftll.construct.Rejected } {
+        ftll.ssh.contribute(mut snapshot,ftll.ssh.jobs(ssh))
+        ftll.provision.contribute(db,mut snapshot,now)?
+    }
+}

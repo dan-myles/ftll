@@ -10,6 +10,21 @@ pub fn main() -> u8 {
             "--version" | "-V" | "version" => print_line("ftll ${ftll.link.VERSION}")
             "tools" => tools(rest)
             "path" => path_command(rest)
+            "accounts" => {
+                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(ACCOUNTS_USAGE) }
+                accounts(parse("accounts",rest)?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ACCOUNTS_USAGE"); 2 }
+                    e => problem(e)
+                }
+            }
+            "devices" | "machines" => {
+                let device = args[0] == "devices"
+                let usage = if device { DEVICES_USAGE } else { MACHINES_USAGE }
+                fleet(parse(args[0],rest)?,device) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
+                    e => problem(e)
+                }
+            }
             "call" => {
                 call(parse("call",rest)?) catch {
                     Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir D]"); 2 }

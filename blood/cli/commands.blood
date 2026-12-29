@@ -46,7 +46,7 @@ priv fn parse(command: str, args: [str]) -> Args needs { std.sys.Env } fails { U
         let flag = args[i]
         i += 1
         if !flag.starts_with("--") { options.words.push(flag.clone()); continue }
-        if flag == "--json" && command == "backup" { options.json = true; continue }
+        if flag == "--json" && (command == "backup" || command == "accounts") { options.json = true; continue }
         if i == args.len() { fail Usage { message: "$flag needs a value" } }
         let value = args[i]
         i += 1

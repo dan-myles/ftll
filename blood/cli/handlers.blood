@@ -1,29 +1,34 @@
 namespace ftll.cli
 
-priv bundle Workers = { std.tasks.Tasks, std.sys.Threads, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
+priv bundle Workers = { std.sys.Threads, ftll.release.Verify, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
     ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
+    move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>,
+    move rollout: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>>,
     move retry_state: std.sync.Shared<std.sync.Mutex<ftll.loadouts.Delivery>>, move repositories: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>,
     move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>, move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>, move t: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
+    let ssh: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>> = move hosts
+    let updates: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>> = move rollout
     let repos: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>> = move repositories
     let delivery: std.sync.Shared<std.sync.Mutex<ftll.loadouts.Delivery>> = move retry_state
     let accounts: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>> = move a
     let gateway: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>> = move g
     let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move t
+    defer ftll.ssh.close(move ssh)
+    defer ftll.construct.close_updates(move updates)
     defer close_delivery(move delivery)
     defer ftll.repos.close(move repos)
     defer ftll.tools.close(move tools)
     defer ftll.gateway.close(move gateway)
     defer ftll.accounts.close(move accounts)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
-        provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief } {
+        provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief, ftll.construct.UpdateHost.Disabled } {
             if subject == "slack" { return ftll.slack.serve_work(config.data_dir,work,live)? }
-            if subject == "repos" { return ftll.repos.serve(repos,config,work,live)? }
+            if subject == "ssh" { return ftll.ssh.serve(ssh,config,work,live)? }
+            if subject == "updates" { return ftll.construct.serve_updates(updates,config,work,live)? }
             if subject == "config" && work is .Job { .. } { return ftll.loadouts.retry(delivery,config.data_dir,live)? }
-            provide { Commands(config,environment,tools.share()) } {
-                if subject == "credentials" { return ftll.accounts.serve(accounts,config.data_dir,work.clone(),live)? }
-                if subject == "executor" { return ftll.gateway.serve_executor(gateway,config.data_dir,work.clone(),live)? }
+            provide { Commands(config,environment,repos.share(),accounts.share(),gateway.share(),tools.share()) } {
                 if live is .Some(link) {
                     if subject == "autopilot" && work is .Job { .. } { return ftll.autopilot.serve_job(repos,config,work,link)? }
                     if subject == "canvas" { return ftll.tools.serve_canvas(config.data_dir,registry,work,link)? }
@@ -37,14 +42,27 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
 }
 
 priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
+    move repositories: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>,
+    move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>,
+    move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>,
     move state: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
     let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move state
+    let repos: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>> = move repositories
+    let accounts: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>> = move a
+    let gateway: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>> = move g
+    defer ftll.repos.close(move repos)
+    defer ftll.gateway.close(move gateway)
+    defer ftll.accounts.close(move accounts)
     defer ftll.tools.close(move tools)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
         let dir = config.data_dir
         provide { std.sys.Env.Fixed(environment.clone()) } {
             match subject {
+                "repos" => ftll.repos.serve(repos,config,work,live)?
+                "credentials" => ftll.accounts.serve(accounts,dir,work.clone(),live)?
+                "executor" => ftll.gateway.serve_executor(gateway,dir,work.clone(),live)?
                 "visual" => ftll.tools.serve_visual(dir,work,tools)?
+                "provision" => ftll.provision.serve_work(dir,work)?
                 "config" => ftll.loadouts.serve(dir,work.clone(),live)?
                 "secrets" => ftll.loadouts.serve_secrets(dir,work.clone(),live)?
                 "catalog" => ftll.gateway.serve_catalog(dir,work.clone())?
@@ -73,7 +91,7 @@ priv fn unavailable(subject: str) -> ftll.construct.Rejected {
     ftll.construct.Rejected { code: "unsupported", message: "This construct cannot handle $subject yet" }
 }
 
-priv fn stored(config: ftll.construct.Config, subject: str, work: ftll.construct.Work) -> str needs { Workers }
+priv fn stored(config: ftll.construct.Config, subject: str, work: ftll.construct.Work) -> str needs { Workers, std.sys.Env }
     fails { ftll.store.Error, ftll.construct.Rejected } {
     let dir = config.data_dir
     let db = ftll.store.connect("$dir/commander.sqlite",false)?
@@ -84,7 +102,7 @@ priv fn stored(config: ftll.construct.Config, subject: str, work: ftll.construct
         "captain" => ftll.captain.run(db,dir,work,now)?
         "chief" => ftll.chief.run_at(db,dir,work,now,config.home)?
         "swarm" => ftll.swarm.run(db,dir,work,now)?
-        "private_answers" => ftll.tools.private_answer(db,dir,work.clone(),now)?
+        "private_answers" => ftll.tools.private_answer_with_env(db,dir,work.clone(),now)?
         _ => fail unavailable(subject)
     }
 }
