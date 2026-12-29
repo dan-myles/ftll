@@ -129,9 +129,10 @@ they can contain plaintext gateway tokens.
 ## Automatic service updates
 
 The --service rehearsal invokes ftll update explicitly.
-automatic.py only requests release checks. The service decides when to
-install. It should move from 98 to 99 to 100, then return to 100 when 101
-fails after database recovery. On all three platforms the service
+automatic.py selects the nightly channel once. It requests a check for
+the first and broken builds. The service must discover the second nightly
+on its own timer, wait for the agent, install and keep its channel. A third
+nightly fails after database recovery and must roll back to the second. On all three platforms the service
 starts with a minimal PATH. Its login profile finds a symlink to OpenCode.
 A local endpoint holds an OpenCode turn during the second upgrade until
 the updater reports a running turn. Each run first checks the satellite

@@ -43,12 +43,16 @@ class Model(Handler):
         print("Delivered model response", flush=True)
 
 
+def nightly(number):
+    return f"v99.0.0-nightly.202612{number - 75:02d}0317.g{number:07x}"
+
+
 def build(home, missing=False):
     public = signing_key(home)
     for number in range(98, 99 if missing else 102):
         dest = home / str(number)
         dest.mkdir()
-        test_build(dest, f"v{number}.0.0", public, broken=number == 101)
+        test_build(dest, nightly(number), public, broken=number == 101)
 
 
 def exercise(stack, home, builds, missing=False):
@@ -103,7 +107,7 @@ def exercise(stack, home, builds, missing=False):
             "--listen", "loopback", "--transport", "tcp", "--relay", "off")
     ready = data / "update-ready"
     client, stream, machine, version = connect(stack, port, data)
-    if version != "98.0.0":
+    if version != nightly(98)[1:]:
         raise RuntimeError("Unexpected initial version")
     seq = itertools.count(20)
 
@@ -119,9 +123,12 @@ def exercise(stack, home, builds, missing=False):
             raise RuntimeError("The service did not stay available without OpenCode")
         print("Service usable without OpenCode", flush=True)
         return
+    call("settings.set", level={"on": "global"}, key="updates.channel", value="nightly")
     for number in (99, 100, 101):
+        if call("update.status")["status"]["channel"] != "nightly":
+            raise RuntimeError("Service lost its nightly channel")
         pid = ready.read_text().strip()
-        tag = f"v{number}.0.0"
+        tag = nightly(number)
         busy = number == 100
         if busy:
             call("project.trust.set", project=project, trust="trusted")
@@ -141,10 +148,13 @@ def exercise(stack, home, builds, missing=False):
         offer(server, api, builds, builds / str(number) / "src", tag)
         server.visible = True
         print("Checking", tag, flush=True)
-        phase = call("update.check")["status"]["phase"]
-        if phase != dict(phase="ready", version=tag[1:]):
-            raise RuntimeError(f"Expected a staged release, got {phase}")
-        if busy:
+        if not busy:
+            phase = call("update.check")["status"]["phase"]
+            if phase != dict(phase="ready", version=tag[1:]):
+                raise RuntimeError(f"Expected a staged release, got {phase}")
+        else:
+            # Let the first nightly discover its successor on its own timer.
+            print("Waiting for scheduled release discovery", flush=True)
             def waiting():
                 phase = call("update.status")["status"]["phase"]
                 return phase["phase"] == "waiting" and phase["running"] > 0
@@ -174,7 +184,7 @@ def exercise(stack, home, builds, missing=False):
         if f"pid {new}" not in service("status"):
             raise RuntimeError("Ready PID does not match service")
         client, stream, current, version = connect(stack, port, data)
-        if current != machine or version != ("100.0.0" if number == 101 else tag[1:]):
+        if current != machine or version != nightly(min(number, 100))[1:]:
             raise RuntimeError("Wrong machine or version after restart")
         wire["wait_for_mirror"](client, stream, 9, "project", project)
         if busy:
