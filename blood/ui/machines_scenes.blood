@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "fleet-devices-preview", "machines-approve", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat", "state-machines-loading", "state-no-machines"]
+    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "fleet-devices-preview", "machines-approve", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat-review", "boat", "state-machines-loading", "state-no-machines"]
     if !names.contains(name) { return .None }
     let .Some(app) = side_area_scene("sidebar", dark) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
@@ -84,7 +84,16 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         let provider = ftll.protocol.provision.Provider { name: "mock", connected: true, guard, spent_micro_dollars: 1240000, warn: false }
         let machine = ftll.protocol.provision.Rented { id: "mock-1", name: "boat-71be04", provider: "mock", size: "small", duties: ["builds"], provider_state: "running", health: "offline", cost_micro_dollars: 54000, created_at: 0, ready: false }
         f.rent = .Some(ftll.protocol.provision.Rent { provider, machines: [machine] })
-        if name != "boat" {
+        if name == "boat-confirm" {
+            let stopped = ftll.protocol.provision.Rented { id: "mock-2", name: "boat-c02d55", provider: "mock", size: "small", duties: ["builds"], provider_state: "stopped", health: "offline", cost_micro_dollars: 32000, created_at: 0, ready: false }
+            if f.rent is .Some(r) {
+                let list = r.clone()
+                list.machines.push(stopped.clone())
+                f.rent = .Some(move list)
+            }
+            app.machines.page = .Rent
+            app.machines.change = .Some(delete_rental(stopped))
+        } else if name != "boat" {
             app.machines.page = .AddRent
             app.machines.edit = "build-box"
             app.machines.rental = RentForm { size: "small", duration: 3600 }
@@ -92,6 +101,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     }
     app.machines.fleet = .Some(move f)
     refresh_motion(mut app.machines)
-    if name == "boat-confirm" { review_rental(mut app.machines) }
+    if name == "boat-review" { review_rental(mut app.machines) }
+    machine_sheet(mut app)
     .Some(move app)
 }

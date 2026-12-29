@@ -4,6 +4,7 @@ namespace ftll.ui
 pub enum MachinePage { Map, Hosts, Builds, Devices, Pair, Ssh, Versions, Rent, AddRent, Rename }
 
 pub struct MachineChange {
+    action: str = "Confirm"
     title: str
     detail: str
     command: ftll.protocol.Command
@@ -144,7 +145,14 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     app.machines.page = page
     if page == .AddRent && app.machines.fleet is .Some(f) && f.rent is .Some(r) {
         let g = r.provider.guard
-        app.machines.rental = RentForm { size: if g.sizes.is_empty() { "" } else { g.sizes[0].clone() }, duration: g.ttl_default_secs }
+        let size = if g.sizes.contains("default") { "default" } else if g.sizes.is_empty() { "" } else { g.sizes[0].clone() }
+        let n = r.machines.len()+1
+        while n > 0 {
+            let name = "boat-$n"
+            if !(for vm in r.machines { if vm.name == name { break true } } else { false }) { app.machines.edit = move name; break }
+            n -= 1
+        }
+        app.machines.rental = RentForm { size, duration: g.ttl_default_secs }
     }
     if app.machines.subscription == 0 {
         let id = area_follow(mut app, .Machines, .SubscribeFleet)
@@ -157,9 +165,25 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     if page == .Versions { machine_request(mut app, .Update(.Status)) }
 }
 
+// The sheet shares the Machines page subscription. Dismissing it must leave
+// the page and the current machine intact.
+priv fn machine_sheet(mut app: App) {
+    let open = app.machines.change.is_some() || (app.machines.page == .AddRent && app.machines.fleet.is_some())
+    if app.nav.sheet is .Some(sheet) {
+        if !open && sheet.area == .Machines { app.nav.sheet = .None }
+    } else if open && app.nav.page is .Some(page) && page.area == .Machines {
+        app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "review" })
+    }
+}
+
 pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cmds<Msg>) {
+    defer machine_sheet(mut app)
     match move msg {
         .Open(route) => machine_page(mut app, machine_path(route.path))
+        .Close(.Sheet) => {
+            app.machines.change = .None
+            if app.machines.page == .AddRent { app.machines.page = .Rent; app.machines.error = "" }
+        }
         .Close(_) => stop_machines(mut app)
         .Command(code) => {
             let path = match code { 1 => "map", 2 => "builds", 3 => "devices", _ => "machines" }
@@ -193,7 +217,10 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .Install => app.machines.install = !app.machines.install
         .CopyBinary => app.machines.copy_binary = !app.machines.copy_binary
         .Edit(value) => app.machines.edit = move value
-        .Ask(change) => app.machines.change = .Some(move change)
+        .Ask(change) => {
+            if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
+            app.machines.change = .Some(move change)
+        }
         .Cancel => app.machines.change = .None
         .Confirm => {
             if app.machines.change is .Some(change) && app.machines.pending == 0 {
@@ -203,10 +230,12 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                     app.machines.error = "The fleet changed. Review the action again."
                     return
                 }
+                if command is .Provision(.Add { .. }) { app.machines.page = .Rent }
                 machine_request(mut app, move command)
             }
         }
         .Submit => {
+            if app.machines.pending != 0 { return }
             match app.machines.page {
                 .AddRent => review_rental(mut app.machines)
                 .Pair => {
@@ -229,7 +258,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                     let no_copy = !app.machines.copy_binary
                     let how = if install { "install the background agent" } else { "start the agent for this connection" }
                     let source = if no_copy { "use the remote FTLL binary" } else { "copy FTLL if needed" }
-                    app.machines.change = .Some(MachineChange { title: "Add $target over SSH?", detail: "FTLL will connect using your SSH configuration, $source and $how.", command: .Machine(.SshAdd { value: ftll.protocol.machine.SshAdd { target, install: .Some(install), no_copy: .Some(no_copy) } }) })
+                    app.machines.change = .Some(MachineChange { action: "Add machine", title: "Add $target over SSH?", detail: "FTLL will connect using your SSH configuration, $source and $how.", command: .Machine(.SshAdd { value: ftll.protocol.machine.SshAdd { target, install: .Some(install), no_copy: .Some(no_copy) } }) })
                 }
                 .Rename => {
                     let name = app.machines.edit.trim()
@@ -300,9 +329,19 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
 // Last-seen timestamps and running costs change while a review is open.
 priv fn review_changed(command: ftll.protocol.Command, old: ftll.protocol.machine.Fleet, fresh: ftll.protocol.machine.Fleet) -> bool {
     match command {
-        .Provision(_) => {
+        .Provision(action) => {
             let .Some(before) = old.rent else { return true }
             let .Some(after) = fresh.rent else { return true }
+            if action is .Delete { id } {
+                let stable = false
+                for vm in after.machines {
+                    if vm.id != id || vm.op.is_some() || vm.provider_state != "stopped" { continue }
+                    for old_vm in before.machines {
+                        if old_vm.id == id && old_vm.provider_id == vm.provider_id && old_vm.name == vm.name && old_vm.provider == vm.provider { stable = true }
+                    }
+                }
+                if !stable { return true }
+            }
             let a = before.provider
             let b = after.provider
             return a.name != b.name || a.connected != b.connected || a.reference != b.reference ||
@@ -326,6 +365,7 @@ priv fn review_changed(command: ftll.protocol.Command, old: ftll.protocol.machin
 }
 
 pub fn machines_area_receive(mut app: App, input: AreaInput) {
+    defer machine_sheet(mut app)
     let s = app.machines
     match input {
         .Feed(id, .Plain(.Fleet { value })) if id == s.subscription => {
@@ -427,7 +467,7 @@ priv fn machines_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
 
 priv fn machines_area_apply(mut app: App, event: ftll.protocol.Event) {
     if event is .Transfer(.Progress { transfer }) && app.machines.change is .Some(c) &&
-        c.command is .Transfer(.Move { thread, .. }) && thread == transfer.thread { app.machines.change = .None }
+        c.command is .Transfer(.Move { thread, .. }) && thread == transfer.thread { app.machines.change = .None; machine_sheet(mut app) }
 }
 
 priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
@@ -436,7 +476,7 @@ priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f3
         let clear_slots = std.mem.replace(mut app.machines.clear_slots, [])
         let art = std.mem.replace(mut app.machines.art, [])
         let s = app.machines
-        app.machines = MachinesArea { active: true, page: s.page, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
+        app.machines = MachinesArea { active: true, page: if s.page == .AddRent { .Rent } else { s.page }, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
         return true
     }
     if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
@@ -454,6 +494,7 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
         app.machines.clear_slots.clear()
     }
     if !app.machines.active { return false }
+    if app.connection == "Disconnected" && app.nav.sheet is .Some(sheet) && sheet.area == .Machines { app.nav.sheet = .None; return true }
     let shown = !app.preferences.open && app.nav.sheet.is_none() && app.nav.page is .Some(page) && page.area == .Machines
     if !shown {
         let traffic = app.machines.traffic

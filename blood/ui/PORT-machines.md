@@ -17,7 +17,7 @@ authoritative for roles, device access, leases, builds and rentals.
 | fleet/mod.rs, view.rs, inspector.rs | machines_activity, machines_view | Build status, progress, cancellation, logs and artifact paths. Host and current-thread filters. No artifact download or inline transcript inspector |
 | fleet/map/mod.rs, motion.rs, view.rs | machines_map, area_machines, desktop/machines_art | Staggered layout with eased zoom, measured traffic, device and satellite routes, RTT, link details, particle directions, pan, zoom and filters. Missing stable ring positions across changes, pinch zoom and burst pulses |
 | fleet/mirror.rs, watch.rs, keyboard.rs | machines_activity, area_machines, desktop/machines_video, ftll.video | Two independent H.264 previews, one focused lease with touch and key input. No MJPEG or clipboard paste. US keyboard only |
-| boat/mod.rs, list.rs, view.rs, sheets.rs | machines_rent, machines_actions, settings_boat | Checks running limits, monthly spending and setup state. No price estimate on the wire. Auto-stop choices include provider limits and 1, 2, 4 and 8 hours where permitted. No orphan recovery UI |
+| boat/mod.rs, list.rs, view.rs, sheets.rs | machines_rent, machines_actions, settings_boat | Separate rental, charge and deletion sheets. Checks running limits, monthly spending and setup state. Shows session cost when reported. No price estimate on the wire. Auto-stop choices include provider limits and 1, 2, 4 and 8 hours where permitted. No orphan recovery UI |
 | machines/scenes.rs, machines/transfer/scenes.rs, fleet/scenes.rs, fleet/map/scenes.rs, boat/scenes.rs | machines_scenes | Partial scene catalog. Live preview scene reads the bundled test stream from the checkout. Focus and still previews use the original design images |
 
 ## Local verification
@@ -26,7 +26,8 @@ Run the desktop with --scene and --snap under a temporary HOME and
 FTLL_DATA_DIR with FTLL_KEYCHAIN=file. Use machines, machines-map,
 machines-map-quiet, machines-satellite, machines-ssh-failed, machines-pair,
 machines-versions, fleet-builds, fleet-devices, fleet-devices-live, fleet-devices-preview, fleet-device-focus, boat,
-boat-add or boat-confirm. The rental scenes use a mock provider. Scripted
+boat-add, boat-review or boat-confirm. Boat review shows rental terms.
+Boat confirm deletes a stopped mock machine. The rental scenes use a mock provider. Scripted
 commands have no network access. No paid provider was used.
 
 The live preview scene exercises different sequences from one bundled H.264
@@ -43,5 +44,7 @@ Construct. Both returned a satellite pairing link that rendered as a QR code.
 Only the Rust check queried update status. Identical flow reports can be
 suppressed, so the last rates stand until a new sample or disconnection.
 A separate headless probe checked quiet and hidden redraws, late frames,
-independent streams, focus, expiry, touches, HID input and cancellation, single submission and failure of a
-mock rental. Neither probe is part of the test suite.
+independent streams, focus, expiry, touches and HID input. Mock rental checks
+covered cancellation, single submission, rejection, a changing monthly cap
+and a stopped machine restarting during deletion review. These probes are
+outside the test suite.

@@ -1,7 +1,13 @@
 namespace ftll.ui
 
 priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, title: str, detail: str, move command: ftll.protocol.Command) {
-    machine_button(mut v, t, key, label, .Ask(MachineChange { title: title.clone(), detail: detail.clone(), command: move command }))
+    let action = match command {
+        .Update(.Fleet { .. }) => "Update fleet"
+        .Machine(.DeviceApprove { .. }) => "Approve"
+        .Build(.Cancel { .. }) => "Cancel build"
+        _ => label.clone()
+    }
+    machine_button(mut v, t, key, label, .Ask(MachineChange { action, title: title.clone(), detail: detail.clone(), command: move command }))
 }
 
 priv fn update_progress(progress: ftll.protocol.UpdateProgress) -> str {
@@ -178,7 +184,7 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
             }
         }
         .Fleet(.Release { lease }) => {
-            if f.activity is .Some(a) { for l in a.leases { if l.id == lease { return true } } }
+            if f.activity is .Some(a) { for l in a.leases { if l.id == lease && l.expires > app.now_ms { return true } } }
         }
         .Machine(.DeviceRevoke { device }) | .Machine(.DeviceApprove { device, .. }) => {
             if !f.admin || f.you == .Some(device.clone()) { return false }
@@ -210,7 +216,7 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
                     .Stop { id } | .Drain { id, .. } => id == m.id && m.provider_state == "running" && m.op.is_none()
                     .Resume { id } | .Delete { id } => id == m.id && m.provider_state == "stopped" && m.op.is_none()
                     .Cancel { id } => id == m.id && rental_setup(m)
-                    .Retry { id } => id == m.id && m.error.is_some()
+                    .Retry { id } => id == m.id && m.error.is_some() && m.op.is_none()
                     _ => false
                 }
                 if same { return true }

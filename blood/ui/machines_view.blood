@@ -1,6 +1,7 @@
 namespace ftll.ui
 
-pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
+    if place == .Sheet { machine_review(app,mut v); return }
     let t = app.theme
     let s = app.machines
     let tabs = ["Map", "Machines", "Builds", "Devices"]
@@ -26,15 +27,6 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
                 if s.pending != 0 { ftll.design.label(mut v, t, "pending", "Waiting for the Construct…", ftll.design.TEXT_UI, t.ink2) }
                 if app.connection == "Disconnected" {
                     ftll.design.paragraph(mut v, t, "offline", "Lost the connection to the Construct. Check your network while FTLL reconnects.", t.ink2)
-                } else if s.change is .Some(c) {
-                    ftll.design.card(mut v, t, "change") { mut v =>
-                        ftll.design.label(mut v, t, "title", c.title, ftll.design.FONT_HEADING, t.ink)
-                        ftll.design.paragraph(mut v, t, "detail", c.detail, t.ink2)
-                        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                            machine_button(mut v, t, "cancel", "Cancel", .Cancel)
-                            machine_button(mut v, t, "confirm", "Confirm", .Confirm)
-                        }
-                    }
                 } else if s.fleet is .Some(f) {
                     machine_overview(app, f, mut v)
                 } else if s.error.is_empty() { ftll.design.label(mut v, t, "loading", "Loading machines…", ftll.design.FONT_BODY, t.ink2) }
@@ -42,6 +34,32 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             }
         }
     }
+}
+
+priv fn machine_review(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let s = app.machines
+    let title = if s.change is .Some(c) { c.title.clone() } else { "Add a Boat machine" }
+    v.col("review", ui.Box { gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
+        v.row("heading", ui.Box { align: .Center }) { mut v =>
+            v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_TITLE) }))
+            icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Cancel",.CloseArea(.Sheet))
+        }
+        if s.change is .Some(c) {
+            v.scroll("body",ui.Box { max_h: std.num.max(82.0,v.height()-214.0) }) { mut v =>
+                ftll.design.paragraph(mut v,t,"detail",c.detail,t.ink,ftll.design.TEXT_READ)
+            }
+            ftll.design.rule(mut v,t,"line")
+            v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
+                ftll.design.button(mut v,t,"cancel","Cancel",.Machines(.Cancel),ftll.design.Button { tone: .Quiet, large: true })
+                ftll.design.button(mut v,t,"confirm",c.action,.Machines(.Confirm),ftll.design.Button { tone: .Primary, large: true })
+            }
+        } else if s.page == .AddRent && s.fleet is .Some(f) {
+            rental_form(app,f,mut v)
+        }
+    }
+    v.describe_dialog()
+    v.describe_label(title)
 }
 
 priv fn machine_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, move msg: MachinesMsg) {
