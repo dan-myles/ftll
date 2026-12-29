@@ -148,11 +148,19 @@ priv fn install_release(move download: Download, open: str -> bool) needs {
     app_command("/usr/bin/ditto", ["-x", "-k", copy, into.clone()])?
     let new = "$into/FTLL.app"
     if std.sys.Fs.lstat(new)?.kind != .Dir { fail ftll.release.Error.Unpack }
-    if download.expected is .Some(expected) {
-        let actual = ftll.link.file_digest("$new/Contents/MacOS/ftll") catch { _ => fail ftll.release.Error.Tampered }
-        if expected.len() != 12 || !actual.starts_with(expected) { fail ftll.release.Error.Tampered }
+    let binary = "$new/Contents/MacOS/ftll"
+    let build = ftll.link.file_digest(binary) catch { _ => fail ftll.release.Error.Tampered }
+    if download.expected is .Some(expected) && (expected.len() != 12 || !build.starts_with(expected)) {
+        fail ftll.release.Error.Tampered
     }
-    ftll.release.says_version("$new/Contents/MacOS/ftll", download.version)?
+    ftll.release.says_version(binary, download.version)?
+    // A colocated service may have installed the staged release while we
+    // waited for consent. Its rollback copy still belongs to that update.
+    let installed: Option<str> = try ftll.link.file_digest("${download.at}/Contents/MacOS/ftll")
+    if installed == .Some(build.clone()) {
+        if !open(download.at) { fail ftll.release.Error.Unpack }
+        return
+    }
     swap_app(download.at, new, open)?
 }
 
@@ -239,6 +247,11 @@ test "changing the staged archive prevents install and a failed launch restores 
         }
         replace_bundle(at, zip, build, |path| path == at)?
         assert std.sys.Fs.exists("$at/Contents/MacOS/ftll")? && std.sys.Fs.exists("$at.prev/old")?
+        std.sys.Fs.make_dir_all(stage)?
+        std.sys.Fs.write("$stage/${ftll.release.APP_ASSET}", zip)?
+        let staged = Download { at: at.clone(), dir: stage.clone(), version: "99.0.0", digest: digest.clone() }
+        install_release(move staged, |path| path == at)?
+        assert std.sys.Fs.exists("$at.prev/old")?
     }
 }
 
