@@ -70,7 +70,7 @@ priv fn rule_filter(mut v: ui.View<Msg>, t: ftll.design.Theme, rules: ProjectRul
                     let state = states[i].clone()
                     let label = labels[i]
                     let on = form.task_state == state
-                    ftll.design.chip(mut v, t, "status-$i", label, if on { .Focus } else { .Rest })
+                    ftll.design.chip(mut v, t, "status-$i", label, if on { .Focus } else { .Rest }, if on { ftll.design.GLYPH_CHECK } else { "" })
                     v.on_click(.Hub(.Rule(.TaskState(move state))))
                     v.describe_radio(on)
                 }

@@ -382,7 +382,7 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
                 v.row("days", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                     for day in ftll.protocol.automation.Weekday.all() {
                         let selected = form.weekdays.contains(day)
-                        ftll.design.chip(mut v, t, day.short(), day.short(), if selected { .Focus } else { .Rest })
+                        ftll.design.chip(mut v, t, day.short(), day.short(), if selected { .Focus } else { .Rest }, if selected { ftll.design.GLYPH_CHECK } else { "" })
                         v.on_click(.Hub(.Rule(.Weekday(day))))
                         v.describe_click_label("${day.short()} selected $selected")
                     }
