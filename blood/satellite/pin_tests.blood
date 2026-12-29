@@ -43,3 +43,24 @@ test "a successful provider response cannot echo a key split across chunks" {
         assert client.read_exact(6,limit)? == std.bytes.of_str("ok\nend")
     }
 }
+
+test "startup declares a pinned model on the new loopback port before account delivery" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let account = ftll.protocol.credential.Wanted { id: ftll.protocol.credential.AccountId { value: "acc_a" }, version: 4,
+            integration: "openai", label: "personal", kind: .Key, value: ftll.protocol.credential.Value.key(ftll.link.new_token()?) }
+        let .Some(route) = route_for(account,[]) else { fail account_error() }
+        let .Some(model) = route.model("openai/gpt-4o") else { fail account_error() }
+        let login = ftll.protocol.credential.ThreadLogin { revision: 1, pin: .Some(route.choice.pin.clone()) }
+        let _ = append_event(db,.ThreadLoginChanged { thread: ftll.protocol.ThreadId { value: "t1" }, login },2)?
+        db.batch("UPDATE threads SET json=json_set(json,'$.model','openai/gpt-4o')")?
+        let loadout = Loadout { dir: "", blobs: ftll.blobs.Blobs { dir: "" }, relay_port: 4321 }
+        restore_aliases(db,mut loadout)?
+        let .Some(entry) = loadout.aliases.lookup(route.alias) else { fail account_error() }
+        let text = entry.encode()
+        assert text.contains(model) && text.contains("http://127.0.0.1:4321/v1")
+        assert !text.contains(account.id.value) && !text.contains(route.token.expose())
+    }
+}

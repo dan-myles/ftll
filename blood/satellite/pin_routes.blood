@@ -16,6 +16,10 @@ priv fn route_tag(value: str) -> str {
     digest[0..32].clone()
 }
 
+priv fn pin_alias(account: ftll.protocol.credential.AccountId) -> str { "ftll-pin-${route_tag(account.value)}" }
+
+priv fn pin_model(version: u64, name: str) -> str { route_tag("$version:$name") }
+
 priv fn builtin_chat(id: str) -> Option<ftll.protocol.credential.Endpoint> {
     let names: Vec<str> = []
     let base = match id {
@@ -78,10 +82,10 @@ priv fn route_for(wanted: ftll.protocol.credential.Wanted, endpoints: Vec<ftll.p
     let models: Map<str,str> = Map.new()
     for model in endpoint.models {
         if models.contains(model.id) { return .None }
-        let tagged = route_tag("${wanted.version}:${model.id}")
+        let tagged = pin_model(wanted.version,model.id)
         models.insert(model.id.clone(),move tagged)
     }
-    let alias = "ftll-pin-${route_tag(wanted.id.value)}"
+    let alias = pin_alias(wanted.id)
     let .Ok(uuid) = try std.Uuid.v4() else { return .None }
     let .Ok(token) = try ftll.link.new_token() else { return .None }
     let choice = ftll.protocol.credential.LoginChoice { pin: ftll.protocol.credential.Pin { account: wanted.id.clone(), version: wanted.version },
@@ -104,13 +108,13 @@ pub fn PinRoute.authorize(route: PinRoute, model: str, auth: str) -> Option<str>
     .None
 }
 
-priv fn route_provider(route: PinRoute, port: u16) -> std.json.Value {
+priv fn route_provider(alias: str, tags: Map<str,str>, port: u16) -> std.json.Value {
     let models = std.json.object()
-    for key in route.models.keys_view() {
-        let .Some(id) = route.models.lookup(key) else { continue }
+    for key in tags.keys_view() {
+        let .Some(id) = tags.lookup(key) else { continue }
         let model = std.json.object()
         model.push("name",.Str { value: id.clone() })
-        model.push("modelID",.Str { value: "${route.alias}/$id" })
+        model.push("modelID",.Str { value: "${alias}/$id" })
         models.push(id,model.finish())
     }
     let settings = std.json.object()
@@ -118,7 +122,7 @@ priv fn route_provider(route: PinRoute, port: u16) -> std.json.Value {
     let provider = std.json.object()
     provider.push("settings",settings.finish())
     provider.push("models",models.finish())
-    provider.push("name",.Str { value: route.alias.clone() })
+    provider.push("name",.Str { value: alias.clone() })
     provider.push("package",.Str { value: "@ai-sdk/openai-compatible" })
     provider.finish()
 }
@@ -143,15 +147,13 @@ priv fn pin_config(config: std.json.Value, aliases: Map<str,std.json.Value>) -> 
     root.finish().encode()
 }
 
-priv fn install_routes(mut state: Credentials, mut loadout: Loadout, accounts: Vec<ftll.protocol.credential.Wanted>,
-    endpoints: Vec<ftll.protocol.credential.Endpoint>, rows: Vec<ftll.backend.StoredCredential>, mut keep: Set<str>)
-    needs { std.sys.Fs, std.sys.Random, std.os.Libc, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
-    if state.ingress == 0 { return }
+priv fn prepare_routes(state: Credentials, mut loadout: Loadout, accounts: Vec<ftll.protocol.credential.Wanted>,
+    endpoints: Vec<ftll.protocol.credential.Endpoint>, rows: Vec<ftll.backend.StoredCredential>) -> Map<str,PinRoute>
+    needs { std.sys.Random } fails { ftll.protocol.RpcError } {
     let routes: Map<str,PinRoute> = Map.new()
+    if state.ingress == 0 { return move routes }
     for account in accounts {
         let id = account.id.value
-        let .Some(copy) = state.copies.get_view(id) else { continue }
-        if !copy.usage_allowed || copy.version != account.version { continue }
         let .Some(route) = route_for(account,endpoints) else { continue }
         let reserved = for row in rows {
             if row.integration == route.alias && !row.id.starts_with("${route.alias}-") { break true }
@@ -167,14 +169,19 @@ priv fn install_routes(mut state: Credentials, mut loadout: Loadout, accounts: V
                 }
             }
         }
-        loadout.aliases.insert(route.alias.clone(),route_provider(route,state.ingress))
+        loadout.aliases.insert(route.alias.clone(),route_provider(route.alias,route.models,state.ingress))
         routes.insert(id.clone(),move route)
     }
+    move routes
+}
+
+priv fn install_routes(mut state: Credentials, routes: Map<str,PinRoute>, rows: Vec<ftll.backend.StoredCredential>, mut keep: Set<str>)
+    needs { ftll.backend.Backend } fails { ftll.protocol.RpcError } {
     state.routes = Map.new()
-    if routes.is_empty() { return }
-    loadout.providers(endpoints) catch { _ => fail account_error() }
     for id in routes.keys_view() {
         let .Some(route) = routes.lookup(id) else { continue }
+        let .Some(copy) = state.copies.get_view(id) else { continue }
+        if !copy.usage_allowed || copy.version != route.choice.pin.version { continue }
         let value = ftll.protocol.credential.Value.key(route.token.expose())
         let installed = for row in rows {
             if row.id == route.local && row.integration == route.alias && row.active && matches_token(row.value,route.token) { break true }
@@ -225,4 +232,25 @@ priv fn relay_account(rows: Vec<ftll.backend.StoredCredential>, wanted: ftll.pro
     copies.insert(wanted.id.value.clone(),AccountCopy { local, version: wanted.version, value: wanted.value.clone(), integration: wanted.integration.clone(),
         endpoint: .Some(route.endpoint.clone()), usage_allowed: true, relay: .Some(ftll.protocol.credential.Secret.new(move token)) })
     .Applied
+}
+
+// Rebuild only public model names. Authentication still requires a fresh snapshot.
+priv fn restore_aliases(db: ftll.store.Db, mut loadout: Loadout) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let aliases: Map<str,Map<str,str>> = Map.new()
+    for row in db.query("SELECT DISTINCT json->>'$.login.pin',json->>'$.model' FROM threads WHERE json->>'$.login.pin' IS NOT NULL",[])? {
+        let .Text(raw) = row[0] else { continue }
+        let .Text(model) = row[1] else { continue }
+        let .Ok(pin) = try std.json.decode<ftll.protocol.credential.Pin>(raw) else { continue }
+        let end = model.find("/") catch { std.NotFound {} => continue }
+        let name = model[end+1..model.len()].clone()
+        let alias = pin_alias(pin.account)
+        let tags = aliases.lookup(alias) ?? Map.new()
+        let tag = pin_model(pin.version,name)
+        tags.insert(tag.clone(),move tag)
+        aliases.insert(alias,move tags)
+    }
+    for alias in aliases.keys_view() {
+        let .Some(tags) = aliases.get_view(alias) else { continue }
+        loadout.aliases.insert(alias.clone(),route_provider(alias,tags,loadout.relay_port))
+    }
 }

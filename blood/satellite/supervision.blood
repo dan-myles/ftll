@@ -140,6 +140,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
         equipment.loadout.providers([]) catch { _ => fail ftll.opencode.Error.Invalid }
         equipment.keys.delete(PASSWORD_ACCOUNT) catch { _ => fail ftll.opencode.Error.Invalid }
     } else {
+        restore_aliases(db,mut equipment.loadout)?
         equipment.loadout.restarted() catch { _ => fail ftll.opencode.Error.Invalid }
     }
     let external: Option<ftll.opencode.Client> = if external_server(equipment.loadout.dir,equipment.keys) is .Some((url,password)) {
