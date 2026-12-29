@@ -39,7 +39,11 @@ priv fn redact(value: std.json.Value) -> std.json.Value {
     match value {
         .Object { keys, values } => {
             let obj = std.json.object()
-            for i in 0..keys.len() {
+            // Tool text follows serde_json's sorted object keys at every depth.
+            let indices: Vec<u64> = []
+            for i in 0..keys.len() { indices.push(i) }
+            indices.sort_by { a,b => std.text.cmp(keys.get(a),keys.get(b)) }
+            for i in indices {
                 let key = keys.get(i)
                 let hidden = match key {
                     "secret" | "token" | "password" | "api_key" | "apiKey" | "access_token" | "refresh_token" => true

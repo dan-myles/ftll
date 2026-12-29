@@ -43,6 +43,7 @@ priv fn push_again(db: ftll.store.Db,dir: str,call: Call,cmd: ftll.protocol.Comm
     let approval = ftll.protocol.HookApproval { digest: hooks.digest.clone(),choice }
     let retry: ftll.protocol.Command = match cmd {
         .Core(.GitAction { thread,action,commit,pr,paths,reviewed,.. }) => {
+            if lookup(db,dir,thread.value)?.project!=hooks.project { fail refused("Push target changed.") }
             let digest: Option<str> = if hooks.preview is .Some(preview) { .Some(preview.digest.clone()) } else { reviewed.clone() }
             .Core(.GitAction { thread: thread.clone(),action,commit: commit.clone(),pr: pr.clone(),paths: paths.clone(),reviewed: digest,approved_hooks: .Some(approval.clone()) })
         }

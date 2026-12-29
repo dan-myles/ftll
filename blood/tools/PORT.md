@@ -12,11 +12,11 @@ session or scopes from arguments.
 
 | ftll-commander/src | Blood | Remaining work |
 | --- | --- | --- |
-| tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Chief decision requests, pauses and targeted audit are wired. push.blood binds a hook approval to the caller, preview and hook digest. runtime joins concurrent calls by authenticated principal, tool and request. Delegate waits up to five seconds for the first child mirror. |
+| tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction and sorted JSON object keys for command replies. Chief decision requests, pauses and targeted audit are wired. push.blood binds a hook approval to the caller, preview and hook digest. It rechecks the caller and target after the wait. runtime joins concurrent calls by authenticated principal, tool and request. Delegate waits up to five seconds for the first child mirror. |
 | tools/outside.rs | dispatch | Paired tool.call. serve_http admits a bearer with the construct authentication layer. The host must restrict peers to the local machine or LAN, terminate TLS and bound the body before buffering. The CLI owns listener registration and the outside transport. |
 | tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Crew and app Inbox projection through entries and queue_answer. Routed waits up to 600 seconds, polling the registry at 250 ms intervals. |
 | tools/ask/private.rs | private | Metadata-only request_secret and admin-only create, revision, receipt and acknowledgement. Administrator 1Password references use a bounded op read outside the transaction. Recheck the device and question under the write lock. The standalone private_answer without Env and Process refuses references. The vault and registry use separate databases. A crash after vault creation can leave an unregistered name that needs owner recovery. |
-| secrets/tool.rs, feedback/tool.rs | dispatch, live | Routed passes the authenticated machine and scoped request to vaults.tool, and uses feedback.Mirrors and LocalVault for issue. build.blood provides authenticated Build Agent, per-spec approval and waits through builds.Routed. |
+| secrets/tool.rs, feedback/tool.rs | dispatch, live | Routed passes the authenticated machine and scoped request to vaults.tool, and rechecks the reporting machine before providing LinkedReporter with the linked checkout and backend health. LocalVault handles private issue data. build.blood provides authenticated Build Agent, per-spec approval and waits through builds.Routed. |
 | tools/machines.rs | machines | Role and load listing, status. Reported labels, roles and unavailable capabilities come from current link generations. Route overlay remains. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Autopilot control always marks the requester as an agent. Local dream, hub, artifact, board, memory and queue commands use construct.local_command. Registered handlers receive the live link for repository and account work. Machine network and remirror still require the listener. streams implements Git status, linked PRs, bounded grep and account names. Outside callers can read automation and swarm snapshots. The outside queue includes pending questions, Chief decisions, account alerts, cleanup and Autopilot reviews. Outside swarm batches use outside_tool_at with read or operate checked before dispatch. |
 | tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Chief launches bind token reservations to their children. Offline messages use the construct outbox for 24 hours and waits follow delivery. Transfer uses the construct driver and waits up to five minutes. Wake-driven waits remain. |
@@ -37,4 +37,18 @@ policy changes belong to people. The tool surface for paired clients follows
 the granted scopes. A thread cannot answer Inbox questions, alter its login
 or runtime mode, or move a transcript to another project. Use captain_drive
 for named swarm files. Machine status filters other projects' threads.
-Other unimplemented actions are gaps, not product decisions.
+People review Git hooks, builds, vault access, board grants, cleanup, Chief
+decisions and Autopilot proposals. An agent answering any of these could
+authorize its own work. The same rule protects standing orders, persistent
+habits and changes to a swarm's repositories because they change what later
+runs can do. Opening files in another app stays with the person at that
+machine. Ordinary Inbox replies remain available to paired operators.
+
+## Verification
+
+On isolated, empty constructs, Rust and Blood matched on the CLI catalog,
+MCP initialization and listing, a rejected credential and ten reads through
+both the CLI and HTTP. These covered machine, project, swarm, automation,
+thread and loadout lists, queue list and questions, settings and Inbox.
+Populated fleets, live providers, hardware, real 1Password and every mutation
+have not been compared end to end. Treat remaining gaps as missing features.

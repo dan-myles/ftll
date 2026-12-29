@@ -22,7 +22,9 @@ priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjec
         }
         if input.tool=="secret" { return ftll.vaults.tool(db,dir,machine,input,live) }
         if input.tool=="issue" {
-            provide { ftll.feedback.Mirrors(dir.clone(),.Some(input.caller.clone())),ftll.feedback.LocalVault(dir.clone()) } {
+            let owner = lookup(db,dir,input.caller.value) catch { _ => fail refused("Unknown reporting thread.") }
+            if owner.machine!=.Some(ftll.protocol.MachineId { value: machine.clone() }) { fail refused("The calling thread moved.") }
+            provide { ftll.feedback.LinkedReporter(dir.clone(),input.caller.clone(),input.checkout.clone(),live.health(machine) ?? .None),ftll.feedback.LocalVault(dir.clone()) } {
                 return ftll.feedback.tool_at(db,input.request.value,input.arguments,now) catch { _ => fail invalid("Issue storage failed.") }
             }
         }
