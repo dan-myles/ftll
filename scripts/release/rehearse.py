@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 
-wire = runpy.run_path(str(Path(__file__).resolve().parents[1] / "blood-linux-smoke.py"))
+wire = runpy.run_path(str(Path(__file__).resolve().parents[1] / "linux-smoke.py"))
 request = wire["request"]
 LINUX = platform.system() == "Linux"
 ASSET = f"ftll-{platform.machine()}-unknown-linux-gnu.tar.gz" if LINUX else "ftll-aarch64-apple-darwin.tar.gz"
@@ -66,8 +66,8 @@ def test_build(home, tag, public, broken=False):
     builder = ["blood"]
     if LINUX:
         (src / "scripts").mkdir()
-        shutil.copy2(repo / "scripts/blood-linux.sh", src / "scripts")
-        builder = ["bash", "scripts/blood-linux.sh"]
+        shutil.copy2(repo / "scripts/linux.sh", src / "scripts")
+        builder = ["bash", "scripts/linux.sh"]
     subprocess.run([*builder, "build", "ftll.cli.main", "--dev", "-o", str(src / "ftll")], cwd=src,
                    env=dict(os.environ, BLOOD_JOBS="3"), check=True)
     subprocess.run(["tar", "-czf", ASSET, "ftll"], cwd=src, check=True,

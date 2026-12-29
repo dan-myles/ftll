@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - run: scripts/blood-release/toolchain.sh
+      - run: scripts/release/toolchain.sh
       - name: Exercise signed upgrades and failed restart under systemd
         if: runner.os == 'Linux'
         run: |
@@ -65,7 +65,7 @@ jobs:
           echo "$digest  $archive" | sha256sum -c -
           mkdir "$RUNNER_TEMP/agent"
           tar -xzf "$archive" -C "$RUNNER_TEMP/agent"
-          PATH="$RUNNER_TEMP/agent:$PATH" python3 -Bu scripts/blood-release/automatic.py --also-foreground
+          PATH="$RUNNER_TEMP/agent:$PATH" python3 -Bu scripts/release/automatic.py --also-foreground
   verify:
     if: ${{ !inputs.systemd_only }}
     needs: [version, build]

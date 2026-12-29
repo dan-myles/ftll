@@ -7,7 +7,7 @@ home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 export HOME="$home" FTLL_KEYCHAIN=file FTLL_DATA_DIR="$home/data"
 if [[ $(uname -s) == Linux ]]; then
-  scripts/blood-linux.sh
+  scripts/linux.sh
 else
   scripts/blood-check.sh --full
 fi

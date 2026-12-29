@@ -12,7 +12,7 @@ scripts/ui-snaps.sh demo sidebar      # inspect both themes on macOS
 ```
 
 Use Blood 0.0.26. Run the full checks before shipping. For Linux use
-`scripts/blood-linux.sh` to select the correct native archives.
+`scripts/linux.sh` to select the correct native archives.
 Run FTLL exercises with a temporary HOME and FTLL_DATA_DIR and FTLL_KEYCHAIN=file.
 Never point tests at someone's service, login keychain, or working data.
 Do not copy system executables into test installations on macOS.

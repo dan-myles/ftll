@@ -14,4 +14,4 @@ call. Sweep idle processes every 30 seconds and retire them after 15 minutes.
 The gateway seals a copy of every live URL token. Backups substitute a vault
 reference in memory before writing SQLite pages. Allow memory for the full
 Construct database. A restore needs its matching vault and one startup to
-rebuild the URLs. See the [rollback guide](../../scripts/blood-release/README.md#rollback-limits).
+rebuild the URLs. See the [rollback guide](../../scripts/release/README.md#rollback-limits).

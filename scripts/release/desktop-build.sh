@@ -6,7 +6,7 @@ export BLOOD_JOBS=3
 work=$(cd "${1:?private temporary folder}" && pwd)
 [[ -z $(ls -A "$work") ]] || { echo "Use a fresh empty temporary directory" >&2; exit 1; }
 (
-  cd scripts/blood-release
+  cd scripts/release
   python3 -B - "$work" <<'PYTHON'
 from pathlib import Path
 import sys
@@ -22,11 +22,11 @@ src=$(mktemp -d)
 trap 'rm -rf "$src"' EXIT
 mkdir -p "$src/scripts"
 cp -R blood workspace.blood package.lock "$src/"
-cp -R scripts/blood-release scripts/install.sh scripts/blood-linux-smoke.py "$src/scripts/"
+cp -R scripts/release scripts/install.sh scripts/linux-smoke.py "$src/scripts/"
 sed -i '' "s|^pub const PUBLIC_KEY: str = .*|pub const PUBLIC_KEY: str = \"$public\"|" "$src/blood/release/verify.blood"
 grep -q "$public" "$src/blood/release/verify.blood"
 export HOME="$src/home" FTLL_DATA_DIR="$src/home/data" FTLL_KEYCHAIN=file FTLL_UPDATE_SOURCE=http://127.0.0.1:1
 mkdir "$HOME"
 for step in 1 2; do
-  "$src/scripts/blood-release/build.sh" "v99.0.0-nightly.2026122${step}0317.g000000$step" "$work/$step"
+  "$src/scripts/release/build.sh" "v99.0.0-nightly.2026122${step}0317.g000000$step" "$work/$step"
 done

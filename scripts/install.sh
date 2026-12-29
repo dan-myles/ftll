@@ -24,7 +24,7 @@
 set -euo pipefail
 
 repo=dan-myles/ftll
-tag="" # Set by scripts/blood-release/build.sh for release assets.
+tag="" # Set by scripts/release/build.sh for release assets.
 listen=""
 from=""
 prefix=""

@@ -5,10 +5,10 @@ The script builds release binaries and writes JSON lines. Save runs outside
 the checkout and compare the same options on the same machine.
 
 ```sh
-scripts/blood-speed.py --only scenes --runs 5 > /tmp/ftll-scenes.jsonl
-scripts/blood-speed.py --only scenes --runs 5 --baseline /tmp/ftll-scenes.jsonl
-scripts/blood-speed.py --only edit
-scripts/blood-speed.py --only fleet --turns 0
+scripts/speed.py --only scenes --runs 5 > /tmp/ftll-scenes.jsonl
+scripts/speed.py --only scenes --runs 5 --baseline /tmp/ftll-scenes.jsonl
+scripts/speed.py --only edit
+scripts/speed.py --only fleet --turns 0
 ```
 
 The edit measurement uses a temporary clone. The fleet uses a local model

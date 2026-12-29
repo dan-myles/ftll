@@ -52,7 +52,7 @@ a process limit of 1,024 for the rehearsal, allowing more when other
 processes under the same user need room. It never raises an inherited
 limit. Append `--nproc 512` for a manual run with at most 126 carriers.
 Run the check separately with
-`python3 -Bu scripts/blood-release/restart.py target/blood-check/ftll.cli.main --case normal --check-threads`.
+`python3 -Bu scripts/release/restart.py target/blood-check/ftll.cli.main --case normal --check-threads`.
 See [Measuring FTLL on a Mac](BLOOD-SPEED.md) for release and edit timings.
 
 If `package.lock` conflicts during a rebase onto main, resolve the package
@@ -67,7 +67,7 @@ git rebase --continue
 
 ## Headless Linux
 
-Run `scripts/blood-linux.sh` on x86_64 or arm64 Linux to check and test the
+Run `scripts/linux.sh` on x86_64 or arm64 Linux to check and test the
 headless packages. The script selects the native OpenSSL and libsodium
 archives in a temporary workspace. Blood 0.0.26 selects library directories
 by OS only, and LLD rejects an archive for the wrong architecture.
@@ -76,9 +76,9 @@ For a single command, pass Blood arguments to the script. Use an absolute
 output path to keep a binary after the temporary workspace is removed.
 
 ```sh
-scripts/blood-linux.sh test blood/terminals
-scripts/blood-linux.sh build ftll.cli.main --dev -o "$PWD/ftll"
-scripts/blood-linux.sh build ftll.opencode_smoke.main -o "$PWD/opencode-smoke"
+scripts/linux.sh test blood/terminals
+scripts/linux.sh build ftll.cli.main --dev -o "$PWD/ftll"
+scripts/linux.sh build ftll.opencode_smoke.main -o "$PWD/opencode-smoke"
 ```
 
 Start **Blood Linux** manually in GitHub Actions to run both architectures
@@ -95,7 +95,7 @@ run. To check interoperability locally, use `--satellite` to select
 a second binary. Both roles use a temporary home and a file keychain.
 
 ```sh
-python3 scripts/blood-linux-smoke.py ./ftll --satellite ./other-ftll --opencode "$(command -v opencode)"
+python3 scripts/linux-smoke.py ./ftll --satellite ./other-ftll --opencode "$(command -v opencode)"
 ```
 
 ## Protocol API

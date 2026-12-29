@@ -48,7 +48,7 @@ jobs:
           [ -n "$record" ] || { echo "$TAG's message records no local gate at $commit; tag with scripts/release.sh"; exit 1; }
           echo "$record"
           git checkout --quiet --detach "$commit"
-          test "v$(scripts/blood-release/version.sh)" = "$TAG"
+          test "v$(scripts/release/version.sh)" = "$TAG"
 
   checks:
     needs: gate

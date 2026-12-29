@@ -21,8 +21,8 @@ case $(uname -sm) in
     blood build ftll.cli.main --release -o "$bin/ftll"
     blood build ftll.desktop.main --release -o "$bin/ftll-desktop"
     cp -R blood/design/assets FTLL.app/Contents/Resources/
-    cp "$root/scripts/blood-release/AppIcon.icns" FTLL.app/Contents/Resources/
-    sed "s/@VERSION@/${tag#v}/g" "$root/scripts/blood-release/Info.plist" > FTLL.app/Contents/Info.plist
+    cp "$root/scripts/release/AppIcon.icns" FTLL.app/Contents/Resources/
+    sed "s/@VERSION@/${tag#v}/g" "$root/scripts/release/Info.plist" > FTLL.app/Contents/Info.plist
     plutil -lint FTLL.app/Contents/Info.plist
     printf 'APPL????' > FTLL.app/Contents/PkgInfo
     for file in "$bin"/*; do
@@ -37,15 +37,15 @@ case $(uname -sm) in
     target=$(uname -m)-unknown-linux-gnu
     bin=.
     mkdir scripts
-    cp "$root/scripts/blood-linux.sh" scripts/
-    bash scripts/blood-linux.sh build ftll.cli.main --release -o "$PWD/ftll"
+    cp "$root/scripts/linux.sh" scripts/
+    bash scripts/linux.sh build ftll.cli.main --release -o "$PWD/ftll"
     ;;
   *) echo "Unsupported platform" >&2; exit 2 ;;
 esac
 mkdir home
 export HOME="$PWD/home" FTLL_KEYCHAIN=file FTLL_DATA_DIR="$PWD/home/data"
 test "$("$bin/ftll" --version)" = "ftll ${tag#v}"
-python3 "$root/scripts/blood-linux-smoke.py" "$bin/ftll" --up
+python3 "$root/scripts/linux-smoke.py" "$bin/ftll" --up
 COPYFILE_DISABLE=1 tar -czf "ftll-$target.tar.gz" -C "$bin" ftll
 mv "ftll-$target.tar.gz" "$out/"
 if [[ $target == aarch64-apple-darwin ]]; then mv FTLL-macos-arm64.zip "$out/"; fi

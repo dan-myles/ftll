@@ -30,16 +30,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - run: scripts/blood-release/toolchain.sh
+      - run: scripts/release/toolchain.sh
       - name: Refuse a release outside the isolated home
         if: runner.os == 'macOS'
-        run: scripts/blood-release/check-home.sh
+        run: scripts/release/check-home.sh
       - name: Package and check the installed release
         run: |
           rm -rf dist
-          nice -n 10 scripts/blood-release/build.sh "$TAG" dist
+          nice -n 10 scripts/release/build.sh "$TAG" dist
           test -s "dist/ftll-${{ matrix.target }}.tar.gz"
-          scripts/blood-release/install-test.sh dist "$TAG"
+          scripts/release/install-test.sh dist "$TAG"
           if [[ "$RUNNER_OS" == Linux ]]; then rm dist/install.sh; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

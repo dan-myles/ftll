@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure FTLL on macOS. Run from a clean checkout with scripts/blood-speed.py."""
+"""Measure FTLL on macOS. Run from a clean checkout with scripts/speed.py."""
 import argparse
 import contextlib
 import ctypes
@@ -23,10 +23,10 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-wire = runpy.run_path(str(ROOT / "scripts/blood-linux-smoke.py"))
+wire = runpy.run_path(str(ROOT / "scripts/linux-smoke.py"))
 samples = defaultdict(list)
 if sys.platform != "darwin":
-    raise SystemExit("blood-speed.py requires macOS process counters")
+    raise SystemExit("speed.py requires macOS process counters")
 lib = ctypes.CDLL(None)
 scale = (ctypes.c_uint32 * 2)()
 if lib.mach_timebase_info(ctypes.byref(scale)):
@@ -609,7 +609,7 @@ def main():
             subprocess.run(["git", "clone", "-q", "--shared", ".", edit], check=True)
             subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=edit, check=True)
         if args.only != "edit":
-            release = ROOT / "target/blood-speed"
+            release = ROOT / "target/speed"
             if args.only == "launch":
                 release /= "launch"
             release.mkdir(parents=True, exist_ok=True)

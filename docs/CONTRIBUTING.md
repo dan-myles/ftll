@@ -24,7 +24,7 @@ test without an agent, use a free loopback port in a disposable home.
 )
 ```
 
-On Linux use `scripts/blood-linux.sh build ftll.cli.main --dev -o "$PWD/ftll"`.
+On Linux use `scripts/linux.sh build ftll.cli.main --dev -o "$PWD/ftll"`.
 There is no Linux desktop. The [Blood guide](BLOOD.md) covers manifests,
 wire encodings and the two native Linux architectures.
 

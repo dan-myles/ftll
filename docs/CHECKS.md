@@ -16,7 +16,7 @@ Run `scripts/ui-snaps.sh demo settings-tools` and inspect both themes in
 [Mac checklist](../blood/desktop/README.md). A snapshot cannot verify focus,
 VoiceOver, system dialogs or the menu bar.
 
-For a release, follow [the rehearsal](../scripts/blood-release/README.md).
+For a release, follow [the rehearsal](../scripts/release/README.md).
 Keep the original signed archives outside the checkout. Never move an Apple
 system executable into a fixture. macOS may reject its relocated signature
 and stall system-wide program launches. Use a script or a Blood build.

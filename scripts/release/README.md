@@ -19,8 +19,8 @@ data and protocols come from the versions on real machines.
 ```sh
 export BLOOD_JOBS=3
 dir=$(mktemp -d)
-scripts/blood-release/build.sh v99.0.0 "$dir/good"
-python3 -B scripts/blood-release/published.py "$dir/good"
+scripts/release/build.sh v99.0.0 "$dir/good"
+python3 -B scripts/release/published.py "$dir/good"
 ```
 
 The first run uses gh to download the last Rust nightly and all three
@@ -32,7 +32,7 @@ The test checks the original signatures and tag comments on every run.
 Each published CLI creates its own state under launchd. Its updater must
 offer the candidate and reject the disposable signature. After the harness
 verifies the local signature, that same published CLI performs the restart
-with `ftll update --from`. Both nightlies must reopen the migrated folder,
+with `ftll update --from`. The rollback nightly must reopen the migrated folder,
 both gateway URLs and a new thread after returning to Rust.
 
 For protocols 105 and 128 the satellite must request the Blood Construct's
@@ -70,9 +70,9 @@ The open apps use their normal update controls.
   set -e
   builds=$(mktemp -d)
   trap 'rm -rf "$builds"' EXIT
-  scripts/blood-release/desktop-build.sh "$builds"
-  python3 -Bu scripts/blood-release/desktop.py "$builds"
-  python3 -Bu scripts/blood-release/desktop.py "$builds" --separate --admin
+  scripts/release/desktop-build.sh "$builds"
+  python3 -Bu scripts/release/desktop.py "$builds"
+  python3 -Bu scripts/release/desktop.py "$builds" --separate --admin
 )
 ```
 
@@ -129,8 +129,8 @@ a login service or OpenCode. It uses a verified published CLI, a loopback
 Executor and disposable credentials.
 
 ```sh
-python3 -B scripts/blood-release/published.py "$dir/good" --catalog-only --old latest-rust
-scripts/blood-release/install-test.sh "$dir/good" v99.0.0
+python3 -B scripts/release/published.py "$dir/good" --catalog-only --old latest-rust
+scripts/release/install-test.sh "$dir/good" v99.0.0
 blood/client/fixtures/check-release.sh "$dir/good/FTLL-macos-arm64.zip"
 ```
 
@@ -202,7 +202,7 @@ the updater reports a running turn. Each run first checks the satellite
 and project in a separate home without OpenCode. Use --missing to run only
 that check. Select systemd_only in the manual workflow to skip packaging.
 
-Run `python3 -Bu scripts/blood-release/automatic.py --foreground` to repeat
+Run `python3 -Bu scripts/release/automatic.py --foreground` to repeat
 the first two upgrades without a service manager. The test normally caps its soft
 process limit at 1024 and allows extra room on a busy host. Blood 0.0.26
 budgets a quarter of that for OS threads and reserves two. A limit of 1024
@@ -222,7 +222,7 @@ service manager again after reconnecting.
 
 ## Restart with an existing thread
 
-Run `python3 -B scripts/blood-release/restart.py BEFORE AFTER` with two
+Run `python3 -B scripts/release/restart.py BEFORE AFTER` with two
 Blood CLI builds and OpenCode on PATH. Omit AFTER to restart the same
 build. Repeat with `--pinned` to select a specific login. The normal case
 allows OpenCode reuse. The slow and interrupted cases stop both disposable
@@ -232,20 +232,20 @@ work without polling for a new account receipt, and a second send must
 produce another answer. Use `--case normal`, `--case slow` or
 `--case interrupted` to isolate a failure.
 
-Run `python3 -B scripts/blood-release/restart.py RUST BLOOD --rollback`
+Run `python3 -B scripts/release/restart.py RUST BLOOD --rollback`
 with the verified Rust CLI and the Blood candidate. It sends on a pinned
 thread through Rust, Blood, Rust and Blood again. It also sends on an
 ordinary thread after rollback and re-upgrade. The local model rejects an
 incorrect key, so merely finding the account cannot pass the check.
 
-On a Mac with a graphical session, `python3 -B scripts/blood-release/window.py
+On a Mac with a graphical session, `python3 -B scripts/release/window.py
 /path/to/FTLL.app` opens the signed installation on a temporary fleet with
 50 projects and 400 threads. The native window must draw and stay alive
 for ten seconds. This covers menu installation after the first frame.
 
 ## Dependency audit
 
-Run `python3 scripts/blood-release/audit.py` on Apple silicon with Zig 0.17.1.
+Run `python3 scripts/release/audit.py` on Apple silicon with Zig 0.17.1.
 It compares the SQLite 3.50.2 amalgamation and rebuilds both copies of
 libsodium 1.0.23 and OpenSSL 4.1.1 with the repository's QUIC patch. The
 comparison ignores ar member times and owners on Darwin, Zig cache hashes

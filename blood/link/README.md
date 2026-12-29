@@ -93,7 +93,7 @@ cc -mmacosx-version-min=15.0 -Ivendor/include tests/roots.c quic.c \
 ```
 
 On Linux use the matching vendor directory and omit the framework and
-deployment flags. For the Blood tests, run `scripts/blood-linux.sh test blood/link`
+deployment flags. For the Blood tests, run `scripts/linux.sh test blood/link`
 from the repository root to select the native archives for LLD on x86_64
 and arm64. The C test uses an in-memory trust store to check a valid
 certificate and specific failures for untrusted, wrong-host and expired

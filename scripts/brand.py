@@ -243,7 +243,7 @@ def write_iconset(name, art):
                 original.resize((pixels, pixels), Image.NEAREST).save(
                     folder / f"icon_{size}x{size}{suffix}.png"
                 )
-        path = ROOT / "scripts/blood-release" / (name + ".icns")
+        path = ROOT / "scripts/release" / (name + ".icns")
         subprocess.run(["iconutil", "-c", "icns", folder, "-o", path], check=True)
 
 

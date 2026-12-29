@@ -52,7 +52,7 @@ jobs:
             exit 0
           fi
           # Use the next minor once the Blood version has shipped.
-          version="$(scripts/blood-release/version.sh)"
+          version="$(scripts/release/version.sh)"
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             IFS=. read -r major minor _ <<< "$version"
             version="$major.$((minor + 1)).0"

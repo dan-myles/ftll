@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 git fetch --quiet origin main --tags
 commit="$(git rev-parse HEAD)"
 [ "$commit" = "$(git rev-parse origin/main)" ] || die "HEAD isn't origin/main; pull or check it out first"
-workspace="$(scripts/blood-release/version.sh)"
+workspace="$(scripts/release/version.sh)"
 [ "$workspace" = "$version" ] || die "blood/link/build.blood says $workspace, not $version"
 [ -f "docs/releases/$tag.md" ] || die "no notes at docs/releases/$tag.md"
 ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "tag $tag already exists"

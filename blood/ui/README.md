@@ -152,8 +152,8 @@ for an ISO date. For a sentence with changing parts, branch on
 `t.language == .Spanish` and keep the parts in the natural order for each
 language. Do the lookup when drawing, including after a language change.
 
-Add a translation with `python3 scripts/blood-i18n.py --add "Open report" "Abrir informe"`.
-Run `python3 scripts/blood-i18n.py` for warnings with file names and line
+Add a translation with `python3 scripts/i18n.py --add "Open report" "Abrir informe"`.
+Run `python3 scripts/i18n.py` for warnings with file names and line
 numbers. It checks literal lookups, settings fields and common control
 arguments. Review computed strings, interpolation and layout in both languages
 separately. Prefix a scene name with `es-` for a Spanish snapshot.

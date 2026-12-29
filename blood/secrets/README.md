@@ -27,5 +27,5 @@ zig build -j4 -Dtarget=$arch-linux-gnu -Doptimize=ReleaseFast -Dtest=false -Dsha
 ```
 
 Copy each lib/libsodium.a into vendor/$arch as libftllsodium.a.
-Run `scripts/blood-linux.sh test blood/secrets` from the repository root.
+Run `scripts/linux.sh test blood/secrets` from the repository root.
 The script selects the native archive for LLD on x86_64 and arm64.

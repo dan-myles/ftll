@@ -1,4 +1,4 @@
-"""Run with python3 scripts/blood-autopilot-smoke.py from a Blood checkout.
+"""Run with python3 scripts/autopilot-smoke.py from a Blood checkout.
 
 Build the separate smoke entry point with its local GitHub transport.
 OpenCode and GitHub are stand-ins. Every Git push targets a local bare repo.
@@ -18,8 +18,8 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
-FIX = SCRIPTS / "blood-autopilot"
-WIRE = runpy.run_path(str(SCRIPTS / "blood-linux-smoke.py"))
+FIX = SCRIPTS / "autopilot"
+WIRE = runpy.run_path(str(SCRIPTS / "linux-smoke.py"))
 
 
 def build(dest):

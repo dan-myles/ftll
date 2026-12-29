@@ -74,4 +74,4 @@ done
 
 # The release updater needs OpenCode events even on small machines.
 # Exercise both sides of a restart with a held, local model response.
-python3 -Bu scripts/blood-release/restart.py "$programs/ftll.cli.main" --case normal --check-threads
+python3 -Bu scripts/release/restart.py "$programs/ftll.cli.main" --case normal --check-threads
