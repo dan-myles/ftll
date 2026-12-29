@@ -63,15 +63,20 @@ pub fn AutomaticReply.send(reply: AutomaticReply) needs { ftll.backend.Backend }
 }
 
 pub fn Orchestrator.failed_reply(mut state: Orchestrator, db: ftll.store.Db, job: AutomaticReply, now: i64)
-    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.protocol.RpcError } {
-    if !state.answered.remove(job.id) { return }
-    apply_backend(db,job.thread,job.event,now)?
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+    if !state.answered.contains(job.id) { return }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(job.thread.value.clone())])? == .Some(job.event.session.value.clone()) {
+        apply_backend(db,job.thread,job.event,now)?
+    }
+    db.commit()?
+    let _ = state.answered.remove(job.id)
 }
 
-pub fn Orchestrator.receive(mut state: Orchestrator, db: ftll.store.Db, thread: ftll.protocol.ThreadId, event: ftll.backend.BackendEvent, now: i64)
-    -> Option<AutomaticReply> needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.protocol.RpcError } {
+priv fn reduce_event(mut state: Orchestrator, db: ftll.store.Db, thread: ftll.protocol.ThreadId, event: ftll.backend.BackendEvent, now: i64)
+    -> Option<AutomaticReply> needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
     if event.kind is .Item { key, status, body, .. } && body.request() is .Some(id) {
-        if db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])? != .Some(event.session.value.clone()) { return .None }
         let previous = slot(db,thread,key)?
         if state.answered.contains(id) {
             if status == .Running { return .None }

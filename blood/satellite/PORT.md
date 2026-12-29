@@ -31,10 +31,10 @@ typed data for transfer landing when needed.
 | src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
 | src/projects.rs | projects.blood |
 | src/threads.rs | threads.blood |
-| src/queue.rs | threads.blood |
-| src/orchestrator.rs | orchestrator.blood, events.blood and recovery.blood. Missing worker loop, lost periods and independent runs. |
+| src/queue.rs | threads.blood and queue.blood |
+| src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. Missing worker loop and independent run scheduling. |
 | src/orchestrator/slots.rs | admission.blood reads the next durable ticket. Missing drain scheduling. |
-| src/orchestrator/composer.rs | admission.blood commits new messages. Missing retries, send now, queue commands and slash commands. |
+| src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Missing retries, send now and slash commands. |
 | src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. Missing worker scheduling. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. Missing dispatch and lifecycle. |

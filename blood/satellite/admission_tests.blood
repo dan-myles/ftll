@@ -72,14 +72,71 @@ test "automatic reads stay hidden, stale approvals release updates and restart r
         assert restored[0].message.value == send.message && restored[0].prompt.replay
         let event = report("s1",run,.Item { key: "response", status: .Running, body: .AssistantMessage { text: "", streaming: true }, parent: .None })
         let _ = state.receive(db,thread,event,5)?
-        for delta in ["first"," second"] {
-            let _ = state.receive(db,thread,report("s1",run,.TextDelta { key: "response", text: delta.clone() }),6)?
-        }
+        let batch = [
+            report("s1",run,.TextDelta { key: "response", text: "first" }),
+            report("s1",run,.TextDelta { key: "response", text: " second" }),
+            report("s1",run,.Usage { context_tokens: 42 }),
+            report("s1",run,.Checkpoint { mark: "after" })
+        ]
+        let before = db.last_seq()?
+        db.batch("CREATE TRIGGER abort_mark BEFORE UPDATE OF mark ON sessions BEGIN SELECT RAISE(ABORT,'blocked'); END")?
+        let rolled_back: Option<Vec<AutomaticReply>> = try state.receive_batch(db,thread,batch,6)
+        assert rolled_back.is_none() && db.last_seq()? == before
+        db.batch("DROP TRIGGER abort_mark")?
+        let _ = state.receive_batch(db,thread,batch,6)?
+        assert bindings(db)?[0].mark == .Some("after")
+        assert db.integer("SELECT json->>'$.context_tokens' FROM usage WHERE thread='t1'",[])? == 42
         let _ = state.receive(db,thread,report("s1",run,.RunFinished { outcome: .Completed }),7)?
         let .Some(saved) = slot(db,thread,"response")? else { fail ftll.store.Error.Invalid }
         let .Some(raw) = db.item(saved.id.value)? else { fail ftll.store.Error.Invalid }
         let item = std.json.decode<ftll.protocol.TurnItem>(raw)?
         assert item.body is .AssistantMessage { text: "first second", streaming: false }
         assert db.pending_requests("t1")?.is_empty()
+    }
+}
+
+test "removing the head passes its slot and replay cannot remove the next entry" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let first = prepared(db)?
+        let second = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "a" },first,.Queue,2,.Some(0))?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "b" },second,.Queue,3,.Some(0))?
+        assert next_ticket(db)? == .Some(first.queued.value.clone())
+        let remove = ftll.protocol.RequestId { value: "remove" }
+        let result = change_queue(db,remove,thread,first.queued,.Remove,4)?
+        assert result.outcome.contains("accepted")
+        assert change_queue(db,remove,thread,second.queued,.Remove,5)?.outcome == result.outcome
+        assert next_ticket(db)? == .Some(second.queued.value.clone())
+        let wrong = ftll.protocol.ThreadId { value: "other" }
+        let refused = change_queue(db,ftll.protocol.RequestId { value: "edit" },wrong,second.queued,.Update("changed"),6)?
+        assert refused.outcome.contains("Err")
+        assert read_queue(db,thread,second.queued)?.text == "Hello"
+    }
+}
+
+test "discarding an unconfirmed message withdraws it once" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let first = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "a" },first,.Queue,2,.None)?
+        let state = Orchestrator {}
+        let event = report("s1",first.run.id,.NotTaken { message: ftll.backend.MessageRef { value: "msg1" }, error: "unconfirmed", withdrawn: false })
+        let _ = state.receive(db,thread,event,3)?
+        let request = ftll.protocol.RequestId { value: "discard" }
+        let result = discard_delivery(db,request,thread,first.item,4)?
+        assert result.withdraw.is_some()
+        assert discard_delivery(db,request,thread,first.item,5)?.withdraw.is_none()
+        assert outbox(db,thread,false)?.is_empty()
     }
 }

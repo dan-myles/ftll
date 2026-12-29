@@ -1,0 +1,106 @@
+namespace ftll.satellite
+
+pub enum QueueEdit { Update(str), Move(u32), Remove }
+
+pub struct Withdrawal {
+    pub session: ftll.backend.SessionId
+    pub message: ftll.backend.MessageRef
+}
+
+pub fn Withdrawal.send(job: Withdrawal) needs { ftll.backend.Backend } fails { ftll.backend.BackendError } {
+    ftll.backend.Backend.withdraw(job.session,job.message)?
+}
+
+pub struct QueueResult {
+    pub outcome: str
+    pub withdraw: Option<Withdrawal> = .None
+}
+
+priv fn withdrawal(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll.protocol.TurnItemId)
+    -> Option<Withdrawal> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT session,message FROM outbox WHERE item=?1 AND thread=?2 AND discarded=0 AND refused=0",[.Text(item.value.clone()),.Text(thread.value.clone())])?
+    if rows.is_empty() { return .None }
+    .Some(Withdrawal { session: ftll.backend.SessionId { value: rows[0][0].text()? }, message: ftll.backend.MessageRef { value: rows[0][1].text()? } })
+}
+
+priv fn read_queue(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftll.protocol.QueuedId)
+    -> ftll.protocol.QueuedMessage needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let raw = db.optional("SELECT json FROM queue WHERE thread=?1 AND id=?2",[.Text(thread.value.clone()),.Text(id.value.clone())])?
+    let .Some(json) = raw else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such queued message" } }
+    std.json.decode<ftll.protocol.QueuedMessage>(json) catch { _ => fail ftll.store.Error.Invalid }
+}
+
+priv fn drop_entry(db: ftll.store.Db, thread: ftll.protocol.ThreadId, entry: ftll.protocol.QueuedMessage, now: i64, promote: bool)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let head = db.optional("SELECT id FROM queue WHERE thread=?1 ORDER BY position LIMIT 1",[.Text(thread.value.clone())])?
+    let _ = append_event(db,.QueueRemoved { thread: thread.clone(), id: entry.id.clone() },now)?
+    if entry.waiting_for_slot != .Some(true) { return }
+    if promote && head == .Some(entry.id.value.clone()) {
+        let next = db.optional("SELECT json FROM queue WHERE thread=?1 ORDER BY position LIMIT 1",[.Text(thread.value.clone())])?
+        if next is .Some(raw) {
+            let queued = std.json.decode<ftll.protocol.QueuedMessage>(raw) catch { _ => fail .Invalid }
+            if queued.waiting_for_slot != .Some(true) && queued.error.is_none() {
+                let _ = append_event(db,.QueueWaiting { thread: thread.clone(), id: queued.id.clone() },now)?
+            }
+        }
+    }
+    if db.integer("SELECT count(*) FROM thread_slots s JOIN queue q ON q.id=s.id WHERE q.thread=?1",[.Text(thread.value.clone())])? == 0 {
+        let _ = append_event(db,.ThreadSlotWait { thread: thread.clone(), waiting: false },now)?
+    }
+}
+
+priv fn edit_entry(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftll.protocol.QueuedId, edit: QueueEdit, now: i64)
+    -> Option<Withdrawal> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let entry = read_queue(db,thread,id)?
+    match edit {
+        .Update(text) => {
+            let _ = ftll.files.check_message(text,[]) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid message text") }
+            if entry.command.is_some() || entry.maybe_received == .Some(true) {
+                fail ftll.protocol.RpcError { code: .Conflict, message: "This entry cannot be edited. Remove it or send it unchanged." }
+            }
+            let _ = append_event(db,.QueueUpdated { thread: thread.clone(), id: id.clone(), text: text.clone() },now)?
+        }
+        .Move(to) => {
+            let _ = append_event(db,.QueueMoved { thread: thread.clone(), id: id.clone(), to },now)?
+        }
+        .Remove => {
+            if entry.item is .Some(item) && entry.maybe_received == .Some(true) {
+                let job = withdrawal(db,thread,item)?
+                let _ = append_event(db,.DeliveryDiscarded { thread: thread.clone(), item: item.clone() },now)?
+                drop_entry(db,thread,entry,now,true)?
+                return move job
+            }
+            drop_entry(db,thread,entry,now,true)?
+            if entry.item is .Some(item) {
+                let _ = append_event(db,.ItemWithdrawn { thread: thread.clone(), item: item.clone() },now)?
+            }
+        }
+    }
+    .None
+}
+
+pub fn change_queue(db: ftll.store.Db, request: ftll.protocol.RequestId, thread: ftll.protocol.ThreadId, id: ftll.protocol.QueuedId, edit: QueueEdit, now: i64)
+    -> QueueResult needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let job: Option<Withdrawal> = .None
+    let outcome = transact(db,request,{ =>
+        job = edit_entry(db,thread,id,edit,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(.Core(.Accepted))
+    })?
+    QueueResult { outcome: move outcome, withdraw: move job }
+}
+
+pub fn discard_delivery(db: ftll.store.Db, request: ftll.protocol.RequestId, thread: ftll.protocol.ThreadId, item: ftll.protocol.TurnItemId, now: i64)
+    -> QueueResult needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let job: Option<Withdrawal> = .None
+    let outcome = transact(db,request,{ =>
+        let found = db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND thread=?2 AND failed IS NOT NULL AND discarded=0 AND queued IS NULL",[.Text(item.value.clone()),.Text(thread.value.clone())]) catch { e => return .Err(.Store(e)) }
+        if found == 0 { return .Err(.Refused(ftll.protocol.RpcError { code: .NotFound, message: "No such undelivered message" })) }
+        job = withdrawal(db,thread,item) catch { e => return .Err(.Store(e)) }
+        let _ = append_event(db,.DeliveryDiscarded { thread: thread.clone(), item: item.clone() },now) catch { e => return .Err(.Store(e)) }
+        .Ok(.Core(.Accepted))
+    })?
+    QueueResult { outcome: move outcome, withdraw: move job }
+}
