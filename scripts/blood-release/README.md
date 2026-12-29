@@ -14,14 +14,41 @@ signed. Linux ships the headless CLI on x86-64 and arm64.
 ## Local checks on Apple silicon
 
 Use Blood 0.0.26, minisign 2, OpenCode, Python 3 and the Xcode command line
-tools. Use a Rust debug build with its matching ftll-desktop beside it.
-Only debug Rust accepts a disposable verification key. Run from the repo root.
+tools. Run from the repo root. Start with the published binaries so the
+data and protocols come from the versions on real machines.
+
+```sh
+export BLOOD_JOBS=3
+dir=$(mktemp -d)
+scripts/blood-release/build.sh v99.0.0 "$dir/good"
+python3 -B scripts/blood-release/published.py "$dir/good"
+```
+
+The first run uses gh to download the oldest and newest Rust nightlies
+available at cutover and all three stable releases. Keep the verified
+archives in `target/r1/published` because nightly retention is seven builds.
+The test checks the original signatures and tag comments on every run.
+Each published CLI creates its own state under launchd. Its updater must
+offer the candidate and reject the disposable signature. After the harness
+verifies the local signature, that same published CLI performs the restart
+with `ftll update --from`. Both nightlies must reopen the migrated folder,
+both gateway URLs and a new thread after returning to Rust.
+
+For protocols 105 and 128 the satellite must request the Blood Construct's
+exact tag and fetch its signature. A separate positive check serves a real
+signed Rust nightly on loopback, installs it with the old satellite's
+`ftll update --self` and checks that it rejoins Blood with its old pairing.
+This does not exercise a production signature on Blood.
+
+## Additional signing and watchdog checks
+
+Only a debug Rust build accepts a disposable verification key. Use it with
+its matching ftll-desktop for these checks. Its version string can match an
+older release even when its protocol and database schema are newer.
 
 ```sh
 export BLOOD_JOBS=3
 rust="$HOME/.ftll-coord/ref/bin/ftll"
-dir=$(mktemp -d)
-scripts/blood-release/build.sh v99.0.0 "$dir/good"
 scripts/blood-release/install-test.sh "$dir/good" v99.0.0
 blood/client/fixtures/check-release.sh "$dir/good/FTLL-macos-arm64.zip"
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --app

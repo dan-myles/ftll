@@ -138,12 +138,12 @@ def wait_for(label, check):
     raise TimeoutError(label)
 
 
-def connect(stack, port, data):
+def connect(stack, port, data, protocol=156):
     client = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=60))
     stream = stack.enter_context(client.makefile("rb"))
     preamble = b"FTLL-LINK/1\n"
     client.sendall(preamble)
-    wire["send"](client, b"\x01", dict(type="hello", protocol=156, role="client", name="rehearsal",
+    wire["send"](client, b"\x01", dict(type="hello", protocol=protocol, role="client", name="rehearsal",
                                         auth="local:" + (data / "local.token").read_text().strip()))
     if stream.read(len(preamble)) != preamble:
         raise RuntimeError("Invalid preamble")
