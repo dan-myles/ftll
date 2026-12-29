@@ -2,12 +2,36 @@ namespace ftll.construct
 
 // Workers submit a one-shot call to the socket owner. Only the owner assigns
 // a wire id, and only the same authenticated feed generation can answer it.
-pub struct Live {
+priv struct LiveOwner {
     priv calls: std.sync.Channel<LiveCall>
     priv wake: std.sys.Waker
 }
 
+pub struct Live {
+    priv calls: std.sync.Sink<LiveCall>
+    priv wake: std.sys.Waker
+    priv tail: Option<TailRequest> = .None
+    priv origin: Option<(str,u64)> = .None
+}
+
+priv fn scoped_live(owner: LiveOwner, task: Task) -> Live {
+    let live = Live { calls: owner.calls.sink(), wake: owner.wake.share() }
+    if task.work is .Uplink { machine, generation, .. } { live.origin = .Some((machine.clone(),generation)) }
+    if task.work is .Uplink { tag: "executor.mcp", generation, .. } && !task.notice {
+        live.tail = .Some(TailRequest { slot: task.slot, id: task.id, stamp: task.stamp, generation })
+    }
+    move live
+}
+
+priv fn release_live(move live: Live) {
+    let Live { calls, wake, .. } = move live
+    std.sync.Sink.release(move calls)
+    std.sys.Waker.release(move wake)
+}
+
 priv linear struct LiveCall {
+    tail: Option<(TailRequest,TailOp)> = .None
+    generation: Option<u64> = .None
     machine: Option<str>
     payload: Vec<u8>
     deadline: u64
@@ -41,19 +65,21 @@ priv fn refuse_live(move call: LiveCall) {
     finish_live(move answer, .Err(offline()))
 }
 
-priv fn shutdown_live(move live: Live) {
-    let Live { calls, wake } = move live
+priv fn shutdown_live(move live: LiveOwner) {
+    let LiveOwner { calls, wake } = move live
     std.sync.Channel.close_drain(move calls) { move call => refuse_live(move call) }
     std.sys.Waker.release(move wake)
 }
 
-priv fn invoke(live: Live, move machine: Option<str>, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
+priv fn invoke(live: Live, tail: Option<(TailRequest,TailOp)>, move machine: Option<str>, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
     let answers = std.sync.Channel.new<Result<Vec<u8>, Rejected>>(1)
     defer std.sync.Channel.close_drain(move answers) { move reply =>
         match move reply { .Ok(bytes) => bytes.zeroize(), _ => () }
     }
     let timeout = timeout_ms.to_u64() * 1000000
-    let call = LiveCall { machine, payload, deadline: std.sys.Clock.now() + timeout, answer: answers.sink() }
+    let generation: Option<u64> = .None
+    if live.origin is .Some((source, serial)) && machine is .Some(target) && source == target { generation = .Some(serial) }
+    let call = LiveCall { tail, generation, machine, payload, deadline: std.sys.Clock.now() + timeout, answer: answers.sink() }
     match live.calls.try_send(move call) {
         .Err(.Closed { item } | .Full { item }) => { refuse_live(move item); fail offline() }
         .Ok(_) => live.wake.wake()
@@ -66,12 +92,17 @@ priv fn invoke(live: Live, move machine: Option<str>, move payload: Vec<u8>, tim
 }
 
 pub fn Live.request(live: Live, machine: str, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
-    invoke(live, .Some(machine.clone()), move payload, timeout_ms)?
+    invoke(live, .None, .Some(machine.clone()), move payload, timeout_ms)?
 }
 
 pub fn Live.online(live: Live) -> Vec<str> needs { std.sys.Clock } fails { Rejected } {
-    let bytes = invoke(live, .None, [], 5000)?
+    let bytes = invoke(live, .None, .None, [], 5000)?
     std.json.decode_bytes<Vec<str>>(bytes) catch { _ => fail offline() }
+}
+
+pub fn Live.labels(live: Live) -> Map<str,Vec<ftll.protocol.fleet.Label>> needs { std.sys.Clock } fails { Rejected } {
+    let bytes = invoke(live, .None, .None, std.bytes.of_str("labels"), 5000)?
+    std.json.decode_bytes<Map<str,Vec<ftll.protocol.fleet.Label>>>(bytes) catch { _ => fail offline() }
 }
 
 priv fn reject_waiter(move waiter: Waiting) {
@@ -97,7 +128,7 @@ priv fn still_active(db: ftll.store.Db, state: Broker, slot: u64) -> bool needs 
     true
 }
 
-priv fn dispatch_live(db: ftll.store.Db, live: Live, mut waiting: Vec<Waiting>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
+priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mut tails: Vec<LiveCall>, mut waiting: Vec<Waiting>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
     let now = std.sys.Clock.now()
     let i = waiting.len()
     while i > 0 {
@@ -110,19 +141,27 @@ priv fn dispatch_live(db: ftll.store.Db, live: Live, mut waiting: Vec<Waiting>, 
     }
     for _ in 0..128 {
         let .Ok(call) = live.calls.try_recv() else { break }
+        if call.tail.is_some() { tails.push(move call); continue }
         let .Some(machine) = call.machine else {
             let machines: Vec<str> = []
+            let labels: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new()
+            let detected = !call.payload.is_empty()
             for slot in state.sessions.keys_view() {
                 if state.sessions.get_view(slot) is .Some(s) && s.feed is .Some(f) && state.feeds.links.lookup(f.machine) == .Some(f.cursor.generation) && still_active(db, state, slot) {
-                    machines.push(f.machine.clone())
+                    if detected {
+                        let items = if listener.reports.get_view(f.machine) is .Some(report) { report.labels.clone() } else { [] }
+                        labels.insert(f.machine.clone(),move items)
+                    }
+                    else { machines.push(f.machine.clone()) }
                 }
             }
             machines.sort_by { a, b => std.text.cmp(a,b) }
             let LiveCall { answer, .. } = move call
-            finish_live(move answer, .Ok(std.bytes.of_str(std.json.encode(machines))))
+            finish_live(move answer, .Ok(std.bytes.of_str(if detected { std.json.encode(labels) } else { std.json.encode(machines) })))
             continue
         }
         let .Some(generation) = state.feeds.links.lookup(machine) else { refuse_live(move call); continue }
+        if call.generation is .Some(origin) && origin != generation { refuse_live(move call); continue }
         let .Some(slot) = current_link(state, generation) else { refuse_live(move call); continue }
         if !still_active(db, state, slot) || waiting.len() >= 128 || now >= call.deadline || (if slot >= ftll.link.BRIDGE_FIRST { transport.paused.contains(slot) } else { host.pause(slot) }) {
             refuse_live(move call)

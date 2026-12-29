@@ -113,3 +113,17 @@ the queue applies policy and pagination. `answer` owns its transaction for
 `chief:` and `idea:` decisions. `on_return` runs inside the transaction
 that stores a new return brief. These operations borrow the owner's
 connection and must finish without waiting on a network call.
+
+## Uplink callbacks and response streams
+
+The broker pins a callback to the originating generation whenever an uplink
+handler calls `live.request` on its own machine. `live.labels()?` returns the
+detected labels of current authenticated machines, keyed by machine ID.
+
+An `executor.mcp` handler can call `live.begin_tail(response)?` with an empty
+body and no ticket. This sends the reply immediately. Send bytes with
+`live.write_tail(move bytes)?` and close with `live.finish_tail()?`. The
+handler then returns an empty string. Writes wait for peer credit and split
+at the protocol chunk limit. The broker resets an unfinished stream when
+the handler exits, including on error. A replacement link cannot take over
+a stream. All three methods need `std.sys.Clock` and can fail with `Rejected`.

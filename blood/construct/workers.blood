@@ -37,10 +37,12 @@ priv struct Done {
     blob: Option<ftll.protocol.BlobId>
 }
 
-priv fn handler(live: Live, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
+priv fn handler(owner: LiveOwner, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
     loop {
         let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         defer erase_task(move task)
+        let live = scoped_live(owner,task)
+        defer release_live(move live)
         let frame = try {
             let text = Handlers.handle(task.subject, task.work, .Some(live))?
             defer std.text.zeroize(mut text)
@@ -106,8 +108,10 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
+    let tails: Vec<LiveCall> = []
+    defer Vec.drain_with(move tails) { move call => refuse_live(move call) }
     let waiting: Vec<Waiting> = []
     defer Vec.drain_with(move waiting) { move waiter => reject_waiter(move waiter) }
     let transport = Transport {}
@@ -230,6 +234,10 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             }
             if done.refresh { state.fleet = .None; state.revision += 1 }
             if done.notice { continue }
+            if abort_tail(mut state, done.slot, done.stamp) is .Some(reset) {
+                send_peer(mut host,mut transport,done.slot,reset)
+                continue
+            }
             let key = (done.slot, done.id)
             let .Some((serial, expires)) = pending.lookup(key) else { continue }
             if serial != done.stamp { continue }
@@ -282,7 +290,8 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             publish_flows(mut watchers, state, listener, mut host, mut transport, now, db)
             sample = now + ftll.protocol.flows.SAMPLE_MS * 1000000
         }
-        dispatch_live(db, live, mut waiting, mut state, mut host, mut transport)
+        dispatch_live(db, listener, live, mut tails, mut waiting, mut state, mut host, mut transport)
+        dispatch_tails(db, mut tails, mut pending, mut state, mut host, mut transport)
         flush_bridge(mut transport, bridge)
     }
 }
@@ -303,8 +312,11 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
     defer std.sync.Channel.close_drain(move backups) { move task => erase_task(move task) }
     let results = std.sync.Channel.new<Done>(1024)
     defer std.sync.Channel.close_drain(move results) { move done => erase_input(.Frame(move done.frame)) }
-    let live = Live { calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
+    let live = LiveOwner { calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
     defer shutdown_live(move live)
+    // The channel closes when its last producer leaves, even between requests.
+    let producer = live.calls.sink()
+    defer std.sync.Sink.release(move producer)
     let stop = std.sync.WaitFlag.new()
     defer std.sync.WaitFlag.close(move stop)
     let dir = listener.dir.clone()

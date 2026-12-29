@@ -1,0 +1,142 @@
+namespace ftll.construct
+
+@derive(Copy)
+priv struct TailRequest { slot: u64, id: u64, stamp: u64, generation: u64 }
+
+@derive(Copy, Eq)
+priv enum TailOp { Begin, Data, Finish }
+
+@derive(Copy)
+priv struct Tail {
+    stamp: u64
+    lane: u64
+    expires: u64
+    ready: bool = false
+}
+
+priv fn tail_call(live: Live, op: TailOp, move bytes: Vec<u8>) needs { std.sys.Clock } fails { Rejected } {
+    let .Some(target) = live.tail else { bytes.zeroize(); fail unsupported() }
+    let _ = invoke(live,.Some((target,op)),.None,move bytes,60000)?
+}
+
+pub fn Live.begin_tail(live: Live, response: ftll.protocol.executor.McpResponse) needs { std.sys.Clock } fails { Rejected } {
+    if response.stream.is_some() || !response.body.is_empty() { fail bad_request() }
+    tail_call(live,.Begin,std.bytes.of_str(std.json.encode(response)))?
+}
+
+pub fn Live.write_tail(live: Live, move bytes: Vec<u8>) needs { std.sys.Clock } fails { Rejected } {
+    defer bytes.zeroize()
+    let offset: u64 = 0
+    while offset < bytes.len() {
+        let end = std.num.min(offset + ftll.protocol.DATA_CHUNK, bytes.len())
+        let chunk = std.bytes.Bytes.with_capacity(end-offset)
+        chunk.push_bytes(bytes[offset..end])
+        tail_call(live,.Data,std.bytes.Bytes.into_vec(move chunk))?
+        offset = end
+    }
+}
+
+pub fn Live.finish_tail(live: Live) needs { std.sys.Clock } fails { Rejected } {
+    tail_call(live,.Finish,[])?
+}
+
+priv fn tail_input(mut session: Session, input: Input, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } fails { ftll.link.LinkError } {
+    let now = std.sys.Clock.now() / 1000000
+    let i = session.tails.len()
+    while i > 0 {
+        i -= 1
+        let lane = session.tails[i].lane
+        let reset = !session.tails[i].ready && now >= session.tails[i].expires
+        if reset { frames.push(.LaneReset(lane,"Tail ticket expired")) }
+        else if input is .Frame(frame) {
+            match frame {
+                .LaneAccept(id,window) if id == lane => {
+                    frames.push(session.lanes.confirm(id,window,now)?)
+                    session.tails[i].ready = true
+                }
+                .LaneCredit(id,n) if id == lane => session.lanes.grant(id,n,now)?
+                .LaneEnd(id) if id == lane => { let _ = session.lanes.end(id,true)? }
+                .LaneReset(id,_) if id == lane => { reset = true }
+                .LaneData(id,_) if id == lane => { frames.push(.LaneReset(lane,"Tail is read only")); reset = true }
+                _ => ()
+            }
+        }
+        if reset { session.lanes.reset(lane); let _ = session.tails.try_remove(i) }
+    }
+}
+
+priv fn abort_tail(mut state: Broker, slot: u64, stamp: u64) -> Option<ftll.link.Frame> {
+    let .Some(s) = state.sessions.get_view(slot) else { return .None }
+    if s.tails.is_empty() { return .None }
+    let .Some(session) = state.sessions.remove(slot) else { return .None }
+    let result: Option<ftll.link.Frame> = .None
+    for i in 0..session.tails.len() {
+        if session.tails[i].stamp == stamp {
+            let lane = session.tails[i].lane
+            session.lanes.reset(lane)
+            let _ = session.tails.try_remove(i)
+            result = .Some(.LaneReset(lane,"The stream stopped before it finished"))
+            break
+        }
+    }
+    state.sessions.insert(slot,move session)
+    result
+}
+
+priv fn tail_frame(mut session: Session, target: TailRequest, op: TailOp, bytes: Vec<u8>, now: u64) -> Option<ftll.link.Frame> fails { Rejected } {
+    if op == .Begin {
+        if session.tails.len() >= 16 { fail offline() }
+        let response = std.json.decode_bytes<ftll.protocol.executor.McpResponse>(bytes) catch { _ => fail bad_request() }
+        let ticket = session.lanes.offer(.Tail,.None,now)
+        session.tails.push(Tail { lane: ticket.lane.value, stamp: target.stamp, expires: now + ftll.protocol.TICKET_TTL_MS })
+        response.stream = .Some(move ticket)
+        return .Some(.Reply(target.id,std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.ExecutorMcp { response }))))
+    }
+    for i in 0..session.tails.len() {
+        if session.tails[i].stamp != target.stamp { continue }
+        if !session.tails[i].ready { return .None }
+        let lane = session.tails[i].lane
+        if op == .Data { return session.lanes.send(lane,bytes) catch { _ => fail offline() } }
+        let end = session.lanes.end(lane,false) catch { _ => fail offline() }
+        session.lanes.reset(lane)
+        let _ = session.tails.try_remove(i)
+        return end
+    }
+    fail offline()
+}
+
+priv fn dispatch_tails(db: ftll.store.Db, mut calls: Vec<LiveCall>, mut pending: Map<(u64,u64),(u64,u64)>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let i = calls.len()
+    while i > 0 {
+        i -= 1
+        let .Some((target, op)) = calls[i].tail else { continue }
+        let slot = target.slot
+        let key = (slot,target.id)
+        let allowed = now < calls[i].deadline && still_active(db,state,slot)
+        if op == .Begin {
+            if pending.lookup(key) is .Some((stamp,expires)) { allowed = allowed && stamp == target.stamp && now < expires }
+            else { allowed = false }
+        }
+        let frame: Option<ftll.link.Frame> = .None
+        if allowed && state.sessions.get_view(slot) is .Some(s) && s.feed is .Some(f) && f.cursor.generation == target.generation && state.feeds.links.lookup(f.machine) == .Some(target.generation) {
+            if slot >= ftll.link.BRIDGE_FIRST {
+                if transport.paused.contains(slot) || transport.output.len() >= 1024 { continue }
+            } else if host.pause(slot) { continue }
+            let .Some(session) = state.sessions.remove(slot) else { continue }
+            let response = try tail_frame(mut session,target,op,calls[i].payload,now/1000000)
+            state.sessions.insert(slot,move session)
+            if response is .Ok(value) {
+                if value.is_none() { continue }
+                frame = value.clone()
+            }
+        }
+        let .Some(call) = calls.try_remove(i) else { continue }
+        let .Some(out) = frame else { refuse_live(move call); continue }
+        if op == .Begin { let _ = pending.remove(key) }
+        send_peer(mut host,mut transport,slot,out)
+        let LiveCall { answer, payload, .. } = move call
+        payload.zeroize()
+        finish_live(move answer,.Ok([]))
+    }
+}
