@@ -12,12 +12,13 @@ priv fn connected(c: Client) -> http.HttpStream needs { Network, http.Tls } fail
 @derive(Copy, Eq)
 priv enum Goal { Reply, Permission, Kill, Interrupt }
 
-priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str, text: str, goal: Goal)
+priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str, text: str, goal: Goal, parent: Option<str>)
     needs { Network, http.Tls, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let parser = Decoder {}
     send(c, session, id, ftll.backend.prompt(text))?
     let began = std.sys.Clock.now()
     let answer = ""
+    let root = parent.clone() ?? session.clone()
     let permitted = false
     let stopped = false
     while std.sys.Clock.now() - began < 90000000000 {
@@ -35,8 +36,17 @@ priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str,
                 let previous = std.mem.replace(mut stream, move next)
                 http.HttpStream.close(move previous)
                 parser = Decoder {}
-                let snapshots = recover(c, [session.clone()])?
-                if !has_prompt(snapshots[0].permissions, request) { fail Error.Gap }
+                let snapshots = recover(c, [root.clone()])?
+                let found = false
+                for snap in snapshots {
+                    if snap.id == session && snap.parent == parent && has_prompt(snap.permissions, request) { found = true }
+                }
+                if !found { fail Error.Gap }
+                if parent is .Some(_) {
+                    let approval = ftll.protocol.ApprovalId { value: request.clone() }
+                    if asker(c, root, "permission", approval)? != session { fail Error.Gap }
+                    std.sys.Stdio.write_out("recovered child request through parent session\n")?
+                }
                 std.sys.Stdio.write_out("reconnected with pending read permission confirmed\n")?
             }
             reply(c, session, request, allow)?
@@ -82,11 +92,11 @@ priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
         model: .Some(FALLBACK_MODEL), variant: .None,
     })?
     std.sys.Stdio.write_out("session created, permissions confirmed\n")?
-    run_until(c, mut stream, session, ids.next("msg")?, "Reply with only READY. Do not use tools.", .Reply)?
-    run_until(c, mut stream, session, ids.next("msg")?, "Use the read tool on ${config.home}/sample.txt and reply with only its contents.", .Permission)?
-    run_until(c, mut stream, session, ids.next("msg")?, "List the first 1000 integers in words.", .Interrupt)?
+    run_until(c, mut stream, session, ids.next("msg")?, "Reply with only READY. Do not use tools.", .Reply, .None)?
+    run_until(c, mut stream, session, ids.next("msg")?, "Use the read tool on ${config.home}/sample.txt and reply with only its contents.", .Permission, .None)?
+    run_until(c, mut stream, session, ids.next("msg")?, "List the first 1000 integers in words.", .Interrupt, .None)?
     let last = ids.next("msg")?
-    run_until(c, mut stream, session, last, "Write 100 paragraphs about mountains.", .Kill)?
+    run_until(c, mut stream, session, last, "Write 100 paragraphs about mountains.", .Kill, .None)?
     if !signal_group(server.pid, "-KILL") { fail Error.Startup }
     (session, last)
 }
@@ -161,6 +171,15 @@ priv fn exercise(config: ServerConfig)
                 if item.kind is .RunFinished { outcome } {
                     if !(outcome is .Completed) || !answer.contains("READY") { fail Error.Invalid }
                     std.sys.Stdio.write_out("backend streamed READY after restart\n")?
+                    let body = std.json.object()
+                    body.push("parentID", .Str { value: session.clone() })
+                    body.push("permissions", raw(std.json.encode(fixed_rules()))?)
+                    body.push("model", raw(std.json.encode(model_ref(FALLBACK_MODEL, .None)?))?)
+                    let child = string(field(call(c, .Post, "session", body.finish().encode())?, "data"), "id")
+                    confirm_rules(c, child, fixed_rules())?
+                    run_until(c, mut stream, child, ids.next("msg")?,
+                        "Use the read tool on ${config.home}/sample.txt and reply with only its contents.",
+                        .Permission, .Some(session.clone()))?
                     return
                 }
             }

@@ -3,6 +3,11 @@ namespace ftll.opencode
 priv fn replay_part(mut t: Tracker, session: str, msg: std.json.Value, active: bool)
     needs { ftll.backend.EventSink } {
     let id = string(msg, "id")
+    for key in t.settled.keys_view() {
+        if t.settled.get_view(key) is .Some(closed) && !closed.message.is_empty() && closed.message == id {
+            emit(t, .RequestRecovered { key: closed.key.clone() })
+        }
+    }
     let parts = rows(msg, "content")
     let texts: u64 = 0
     let thoughts: u64 = 0
@@ -77,10 +82,11 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
     let skip = mark.markers
     let idle = false
     for snap in snapshots {
+        let unchanged = snap.seq is .Some(seq) && t.floor.lookup(snap.id) == .Some(seq)
         if snap.seq is .Some(seq) { t.floor.insert(snap.id.clone(), seq) }
         if snap.id != root.id {
-            t.children.insert(snap.id.clone(), snap.title.clone())
-            if !t.cards.contains(snap.id) {
+            if !t.children.contains(snap.id) { t.children.insert(snap.id.clone(), snap.title.clone()) }
+            if !unchanged && !t.cards.contains(snap.id) {
                 item(t, root.id, "unclaimed:${snap.id}", if snap.active { .Running } else { .Completed },
                     .Subagent { session: snap.id.clone(), agent: snap.title.clone(), description: snap.title.clone(), prompt: "" })
             }
@@ -94,7 +100,7 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
                 if t.mark is .None && t.run is .None && string(msg, "type") == "idle" { start = i; break }
             }
             if queued || missing { start = 0 }
-        }
+        } else if unchanged { start = 0 }
         for i in 0..start {
             let msg = snap.history[start - i - 1]
             let kind = string(msg, "type")
@@ -115,6 +121,8 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
             }
             if kind == "assistant" { replay_part(mut t, snap.id, msg, snap.active) }
         }
+        if snap.id != root.id { child_read(mut t, snap) }
+        for entry in snap.inbox { background_result(mut t, entry) }
         for permission in snap.permissions {
             let _ = pending.insert(string(permission, "id"))
             ask(mut t, snap.id, permission, false, true)
@@ -158,11 +166,16 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
         let .Some((generation, cursor)) = ticket else { missed = .Some(.Gap); continue }
         let batch = recover_root(c, root, if cursor.is_empty() { .None } else { .Some(cursor) }) catch {
             Error.Http(404) => {
-                std.sync.Shared.with_mutex(shared) { mut s =>
+                let stale = std.sync.Shared.with_mutex(shared) { mut s =>
+                    if s.tracked.get_view(key) is .Some(current) && (current.generation != generation || current.dispatching) {
+                        return true
+                    }
                     if s.tracked.remove(key) is .Some(t) {
                         finish(mut t, .Failed { message: "OpenCode no longer has this session." })
                     }
+                    false
                 }
+                if stale { missed = .Some(.Gap) }
                 continue
             },
             err => { missed = .Some(err); continue },

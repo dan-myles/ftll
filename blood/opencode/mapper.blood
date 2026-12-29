@@ -13,9 +13,15 @@ test "restricted sessions are known to their own server" {
     assert waiting.restricted && waiting.root == "ses_b" && waiting.mark is .None
 }
 
+priv struct ClosedRequest {
+    pub key: str,
+    pub message: str,
+}
+
 priv struct Request {
     pub session: str,
     pub form: bool,
+    pub run: Option<ftll.protocol.RunId>,
     pub data: std.json.Value,
 }
 
@@ -37,9 +43,10 @@ pub struct Tracker {
     priv floor: Map<str, u64> = Map.new(),
     pub children: Map<str, str> = Map.new(),
     priv shells: Map<str, Shell> = Map.new(),
+    priv background: Map<str, Card> = Map.new(),
     priv cards: Map<str, str> = Map.new(),
     priv open: Map<str, Request> = Map.new(),
-    priv settled: Map<str, bool> = Map.new(),
+    priv settled: Map<str, ClosedRequest> = Map.new(),
     priv text: Map<str, str> = Map.new(),
     priv tools: Map<str, Tool> = Map.new(),
 }
@@ -104,15 +111,25 @@ priv fn ask(mut t: Tracker, id: str, data: std.json.Value, form: bool, confirmed
     if !is_segment(key) || t.open.contains(key) { return }
     if confirmed { let _ = t.settled.remove(key) }
     if t.settled.contains(key) { return }
-    let req = Request { session: id.clone(), form, data: data.clone() }
+    let req = Request { session: id.clone(), form, run: t.run.clone(), data: data.clone() }
     request_item(t, req, .Running, .Null)
     t.open.insert(move key, move req)
 }
 
 priv fn settle(mut t: Tracker, key: str, data: std.json.Value, status: ftll.protocol.ItemStatus)
     needs { ftll.backend.EventSink } {
-    if t.open.remove(key) is .Some(req) { request_item(t, req, status, data) }
-    t.settled.insert(key.clone(), true)
+    let closed = ClosedRequest { key: "", message: "" }
+    if t.open.remove(key) is .Some(req) {
+        let prefix = if req.session == t.root { "" } else { "${req.session}/" }
+        let kind = if req.form { "question" } else { "approval" }
+        closed.key = "$prefix$kind:$key"
+        closed.message = string(field(req.data, "source"), "messageID")
+        let current = t.run.clone()
+        t.run = req.run.clone()
+        request_item(t, req, status, data)
+        t.run = current
+    }
+    t.settled.insert(key.clone(), move closed)
     if t.settled.len() > 4096 {
         let oldest = t.settled.keys_view()[0].clone()
         let _ = t.settled.shift_remove(oldest)
@@ -153,6 +170,12 @@ priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.
             let child = string(meta, "sessionID")
             let agent = field(input, "agent").as_str() ?? string(input, "subagent_type")
             if is_segment(child) {
+                if status == .Running {
+                    t.background.insert(child.clone(), Card {
+                        owner: id.clone(), key: key.clone(), run: t.run.clone(), agent: agent.clone(),
+                        description: string(input, "description"), prompt: string(input, "prompt"),
+                    })
+                } else { let _ = t.background.remove(child) }
                 t.children.insert(child.clone(), agent.clone())
                 t.cards.insert(child.clone(), if id == t.root { key.clone() } else { "$id/$key" })
             }
@@ -188,6 +211,14 @@ pub fn Tracker.apply(mut t: Tracker, event: std.json.Value) needs { ftll.backend
     }
     let prefix = if id == t.root { "" } else { "$id/" }
     match kind {
+        "session.inbox.enqueued" => background_result(mut t, field(data, "item")),
+        "session.step.failed" if string(field(data, "error"), "type") != "aborted" =>
+            item(t, id, "error:${string(event, "id")}", .Failed, .Error { message: "The step failed." }),
+        "session.retry.scheduled" => {
+            let attempt = field(data, "attempt").as_u64() ?? 1
+            item(t, id, "retry:${string(data, "assistantMessageID")}", .Completed,
+                .SystemNotice { message: "Retrying (attempt $attempt)" })
+        },
         "session.inbox.delivered" | "session.inbox.cancelled" if id == t.root =>
             inbox_event(mut t, string(data, "inboxID"), kind == "session.inbox.cancelled"),
         "permission.asked" => ask(mut t, id, data, false, false),
@@ -285,7 +316,9 @@ priv fn mark_of(t: Tracker) -> Mark {
 priv fn live_end(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { ftll.backend.EventSink } {
     if t.run is .None || (t.prompt is .Some(_) && !t.delivered) { return }
     let mark = mark_of(t)
+    let prompt = t.prompt.clone()
     finish(mut t, move outcome)
+    if prompt is .Some(id) { save_mark(mut t, id, 1); return }
     if mark.markers < std.u32.MAX { save_mark(mut t, mark.cursor, mark.markers + 1) }
 }
 

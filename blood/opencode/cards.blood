@@ -1,0 +1,54 @@
+namespace ftll.opencode
+
+priv struct Card {
+    pub owner: str,
+    pub key: str,
+    pub run: Option<ftll.protocol.RunId>,
+    pub agent: str,
+    pub description: str,
+    pub prompt: str,
+}
+
+priv fn report_child(mut t: Tracker, child: str, status: ftll.protocol.ItemStatus, result: Option<str>)
+    needs { ftll.backend.EventSink } {
+    let .Some(card) = t.background.remove(child) else { return }
+    let current = t.run.clone()
+    t.run = card.run.clone()
+    item(t, card.owner, card.key, status, .Subagent {
+        session: child.clone(), agent: card.agent.clone(), description: card.description.clone(),
+        prompt: card.prompt.clone(), result: result.clone(),
+    })
+    t.run = current
+}
+
+priv fn background_result(mut t: Tracker, entry: std.json.Value) needs { ftll.backend.EventSink } {
+    let payload = field(entry, "payload")
+    let metadata = field(payload, "metadata")
+    if string(entry, "type") != "synthetic" || string(metadata, "source") != "subagent" { return }
+    let text = string(payload, "text")
+    if (try text.find(">")) is .Ok(start) && (try std.text.rfind(text, "</background-result>")) is .Ok(end) && start < end {
+        text = text[start + 1..end].trim().clone()
+    }
+    let status: ftll.protocol.ItemStatus = match string(metadata, "state") {
+        "completed" | "" => .Completed, _ => .Failed,
+    }
+    report_child(mut t, string(metadata, "childID"), status, .Some(text))
+}
+
+priv fn child_read(mut t: Tracker, snap: Snapshot) needs { ftll.backend.EventSink } {
+    if snap.active || !snap.inbox.is_empty() || !t.background.contains(snap.id) { return }
+    let .Some(last) = snap.history.get_view(0) else { return }
+    if string(last, "type") != "idle" { return }
+    let status: ftll.protocol.ItemStatus = if string(last, "outcome") == "succeeded" { .Completed } else { .Failed }
+    let result: Option<str> = .None
+    for i in 1..snap.history.len() {
+        let message = snap.history[i]
+        if string(message, "type") == "idle" { break }
+        if string(message, "type") != "assistant" { continue }
+        for part in rows(message, "content") {
+            if string(part, "type") == "text" { result = field(part, "text").as_str() }
+        }
+        if result is .Some(_) { break }
+    }
+    report_child(mut t, snap.id, status, result)
+}
