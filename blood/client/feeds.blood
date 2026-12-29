@@ -39,3 +39,58 @@ priv fn feed_item(mut state: State, handle: u64, move item: ftll.protocol.Stream
     if !done { state.feeds.insert(handle, move request) }
     emit(out, .Feed(handle, move item))?
 }
+
+// Keep these handles stable across reconnect. Host-selected views use
+// smaller numbers so they can be cancelled independently.
+pub const FLEET: u64 = std.u64.MAX
+pub const HUB: u64 = std.u64.MAX - 1
+pub const AUTOMATIONS: u64 = std.u64.MAX - 2
+pub const QUEUE: u64 = std.u64.MAX - 3
+pub const CANVAS: u64 = std.u64.MAX - 4
+
+priv fn commander_feeds(mut state: State) {
+    state.feeds.insert(FLEET, .SubscribeFleet)
+    state.feeds.insert(HUB, .SubscribeHub)
+    state.feeds.insert(AUTOMATIONS, .SubscribeAutomations)
+    state.feeds.insert(QUEUE, .SubscribeQueue)
+    state.feeds.insert(CANVAS, .SubscribeCanvas { conversation: ftll.protocol.captain.CaptainId { value: ftll.protocol.canvas.CHIEF } })
+}
+
+pub struct Views {
+    pub git: Map<ftll.protocol.ThreadId, ftll.protocol.GitStatus> = Map.new()
+    pub fleet: Option<ftll.protocol.machine.Fleet> = .None
+    pub hubs: Option<ftll.protocol.hub.project.Hubs> = .None
+    pub automations: Option<ftll.protocol.automation.Automations> = .None
+    pub queue: Option<ftll.protocol.Queue> = .None
+    pub board: Option<ftll.protocol.hub.board.BoardPage> = .None
+    pub flows: Option<ftll.protocol.flows.Flows> = .None
+    pub canvases: Map<ftll.protocol.captain.CaptainId, ftll.protocol.canvas.Document> = Map.new()
+}
+
+pub fn Views.apply(mut views: Views, update: Update) fails { ftll.protocol.canvas.Refusal } {
+    match update {
+        .Connected(true) => views = Views {}
+        .Git(thread, status) => views.git.insert(thread.clone(), status.clone())
+        .Sidebar(record) => {
+            if record.event is .Core(.ThreadDeleted { thread }) { let _ = views.git.remove(thread) }
+        }
+        .Feed(_, item) => match item {
+            .Plain(.Fleet { value }) => views.fleet = .Some(value.clone())
+            .Plain(.Hub { value }) => views.hubs = .Some(value.clone())
+            .Plain(.Automations { value }) => views.automations = .Some(value.clone())
+            .Plain(.Queue { value }) => views.queue = .Some(value.clone())
+            .Plain(.Board { value }) => views.board = .Some(value.clone())
+            .Plain(.Flows { value }) => views.flows = .Some(value.clone())
+            .Canvas(.Snapshot { conversation, document }) => views.canvases.insert(conversation.clone(), document.clone())
+            .Canvas(.Patch { patch, .. }) => {
+                if views.canvases.remove(patch.conversation) is .Some(doc) {
+                    let result = try doc.apply(patch)
+                    views.canvases.insert(patch.conversation.clone(), move doc)
+                    result?
+                }
+            }
+            _ => ()
+        }
+        _ => ()
+    }
+}

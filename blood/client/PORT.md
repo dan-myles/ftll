@@ -19,7 +19,7 @@ rows block cutover.
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and relays unverified |
 | connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and backup export needs live verification |
-| store.rs | store.blood, connection.blood, ../ui/client.blood | Partial. Shell and selected thread. Missing ancillary views |
+| store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
 | terminal.rs | terminal.blood, connection.blood | Partial. Attach, output, input, resize and reconnect. List and close requests. Missing multiple live terminals per thread |
@@ -74,3 +74,8 @@ runs and one TLS run each got both snapshots, a command reply, and an
 exact 1,300,000-byte random blob round trip. Replacing the test Construct
 with a fresh identity at the same address produced “Construct certificate
 changed. Connection refused” in the live app.
+
+A Commander connection follows fleet, hub, automations, queue and canvas
+on handles std.u64.MAX down to std.u64.MAX - 4. Use lower handles for
+Follow. The direct QUIC probe received all five initial views before both
+watch snapshots and completed the command and blob round trip.

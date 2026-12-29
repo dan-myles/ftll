@@ -35,6 +35,7 @@ pub enum Update {
     Stored(Origin, ftll.protocol.BlobId)
     Bytes(Origin, Vec<u8>)
     Feed(u64, ftll.protocol.StreamItem)
+    Git(ftll.protocol.ThreadId, ftll.protocol.GitStatus)
     FeedStopped(u64, str)
     Screen(str, Vec<u8>)
     Stage(ftll.protocol.ThreadId, ftll.protocol.SceneDown)
@@ -153,6 +154,7 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     for thread in state.watched.keys_view() {
         if state.watched.get_view(thread) is .Some(cursor) { subscribe(mut live, stream, .Thread(thread.clone()), cursor)? }
     }
+    if welcome.role == .Commander { commander_feeds(mut state) }
     for handle in state.feeds.keys() {
         let .Some(request) = state.feeds.get_view(handle) else { continue }
         if request is .SubscribeGrep {
@@ -174,12 +176,25 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     }
 }
 
-priv fn notify(mut state: State, live: Session, bytes: Vec<u8>, out: std.sync.Channel<Update>) fails { ftll.link.LinkError } {
+priv fn notify(mut state: State, mut live: Session, stream: ftll.link.Stream, bytes: Vec<u8>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
     let .Stream { subscription, item } = std.json.decode<ftll.protocol.Notification>(text) catch { _ => fail .Protocol("Unreadable Construct event") }
-    let .Some(topic) = live.subscriptions.get_view(subscription) else { return }
+    let .Some(topic) = live.subscriptions.lookup(subscription) else { return }
     match topic {
-        .Feed(handle) => feed_item(mut state, handle, move item, out)?
+        .Feed(handle) => {
+            if item is .Canvas(.Patch { patch, .. }) {
+                let .Some(.SubscribeCanvas { conversation, after }) = state.feeds.lookup(handle) else { return }
+                if conversation != patch.conversation || after != .Some(patch.base) {
+                    unfollow(mut state, mut live, stream, handle)?
+                    let request = ftll.protocol.PlainRequest.SubscribeCanvas { conversation, after }
+                    follow(mut live, stream, handle, request)?
+                    state.feeds.insert(handle, move request)
+                    return
+                }
+            }
+            if item is .Plain(.Grep { value }) && value.done.is_some() { let _ = live.subscriptions.remove(subscription) }
+            feed_item(mut state, handle, move item, out)?
+        }
         .Shell => match move item {
             .Plain(.Shell { value }) => { state.shell.after = .Some(value.seq); emit(out, .Shell(move value))? }
             .Event(record) => {
@@ -192,6 +207,7 @@ priv fn notify(mut state: State, live: Session, bytes: Vec<u8>, out: std.sync.Ch
         .Thread(thread) => {
             let .Some(cursor) = state.watched.lookup(thread) else { return }
             match move item {
+                .Plain(.Git { value }) => { emit(out, .Git(thread.clone(), move value))?; return }
                 .Plain(.Thread { value }) => {
                     if value.thread.id != thread { fail .Protocol("Unexpected thread snapshot") }
                     cursor.after = .Some(value.seq)
@@ -266,6 +282,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             if state.jobs.get_view(id) is .Some(pending) { start_transfer(mut live, stream, id, pending)? }
         }
         .Follow(handle, request) => {
+            if handle >= CANVAS { emit(out, .FeedStopped(handle, "Reserved subscription handle"))?; return }
             match request {
                 .SubscribeGrep | .SubscribeFleet | .SubscribeHub | .SubscribeAutomations | .SubscribeQueue |
                 .SubscribeBoard | .SubscribeFlows | .SubscribeCanvas | .SubscribeLive | .SubscribeLog => ()
@@ -458,7 +475,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             .Ping(n) => write(stream, live.limit, .Pong(n))?
             .Goodbye(_) => fail .Closed
             .Handshake(_) => fail .InvalidHandshake
-            .Notify(bytes) => notify(mut state, live, bytes, out)?
+            .Notify(bytes) => notify(mut state, mut live, stream, bytes, out)?
             .Reply(key, bytes) => answer(mut state, mut live, stream, key, bytes, false, out)?
             .Error(key, bytes) => answer(mut state, mut live, stream, key, bytes, true, out)?
             .LaneAccept(id, window) => {
