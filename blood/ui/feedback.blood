@@ -282,11 +282,12 @@ priv fn feedback_list_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: Feedbac
                 if issue.comments > 0 { detail.push(if t.language == .Spanish { " · Comentarios: ${issue.comments}" } else { " · ${issue.comments} comments" }) }
                 if !issue.tags.is_empty() { detail.push(" · ${std.text.join(issue.tags,", ")}") }
                 ftll.design.rule(mut v,t,"line-${issue.seq}")
-                v.row("issue-${issue.seq}",ui.Box { gap: 10.0, min_h: 90.0, pad: ui.Insets.xy(0.0,15.0) }) { mut v =>
+                v.row("issue-${issue.seq}",ui.Box { gap: 10.0, min_h: 90.0, pad: ui.Insets.xy(0.0,15.0),
+                    style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
                     ftll.design.label(mut v,t,"id","#${issue.seq}  P${issue.priority}",ftll.design.TEXT_FIGURE,t.ink2)
                     v.col("body",ui.Box { gap: 6.0 }) { mut v =>
                         v.text_box("title",issue.title,.Fill,.Fixed(t.font(ftll.design.TEXT_READ_STRONG).line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_READ_STRONG),color: .Some(t.ink) }))
-                        if issue.cleanup is .Some(state) { ftll.design.label(mut v,t,"cleanup",t.word(cleanup_label(state)),ftll.design.TEXT_UI,t.palette.signal) }
+                        if issue.cleanup is .Some(state) { ftll.design.label(mut v,t,"cleanup",t.word(cleanup_label(state)),ftll.design.TEXT_UI,cleanup_ink(t, state)) }
                         ftll.design.paragraph(mut v,t,"detail",detail,t.ink2,ftll.design.TEXT_UI)
                     }
                     ftll.design.label(mut v,t,"age",side_age(now,issue.updated),ftll.design.TEXT_FIGURE,t.ink2)
@@ -299,6 +300,14 @@ priv fn feedback_list_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: Feedbac
             if page.query.offset >= page.query.limit { feedback_button(mut v, t, "previous", t.word("Previous"), .Page(page.query.offset - page.query.limit)) }
             if page.query.offset + page.query.limit < page.total { feedback_button(mut v, t, "next", t.word("Next"), .Page(page.query.offset + page.query.limit)) }
         }
+    }
+}
+
+priv fn cleanup_ink(t: ftll.design.Theme, state: ftll.protocol.feedback.Cleanup) -> ui.Color {
+    match state {
+        .Activation | .NeedsYou => t.signal
+        .Queued => t.ink2
+        .Fixed | .Fixing => t.live
     }
 }
 
@@ -407,7 +416,7 @@ priv fn issue_view(mut v: ui.View<Msg>, app: App, issue: ftll.protocol.feedback.
             ftll.design.rule(mut v,t,"task-bottom")
         }
         if info.cleanup is .Some(state) {
-            ftll.design.label(mut v,t,"cleanup",t.word(cleanup_label(state)),ftll.design.TEXT_UI,if state is .Fixed || state is .Fixing { t.live } else { t.palette.signal })
+            ftll.design.label(mut v,t,"cleanup",t.word(cleanup_label(state)),ftll.design.TEXT_UI,cleanup_ink(t, state))
         }
         v.row("status", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             for status in ftll.protocol.feedback.Status.all() {

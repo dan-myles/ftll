@@ -75,15 +75,8 @@ priv fn feedback_scene(name: str, dark: bool) -> Option<App> {
     app.files.feedback.request = .Some(1)
     let page = sample_feedback_page(name == "fleet-issues-empty")
     if name == "motion-issues" {
-        let rows: Vec<ftll.protocol.feedback.Summary> = [sample_issue(43,"Port 7420 already taken when two constructs start",.Triage,1,"Codex on Iris",1,true,"iOS",5)]
-        for issue in page.issues { rows.push(issue.clone()) }
-        page.issues = move rows
-        page.total += 1
-        page.stats.open += 1
-        page.stats.reports += 2
-        page.issues[1].reports += 2
-        page.stats.statuses.insert(ftll.protocol.feedback.Status.Triage.name(),3)
-        page.stats.by_model[0].second += 2
+        app.feed = SceneFeed { name: name.clone(), thread: app.thread.value.clone(),
+            times: [300, 1000, 1700, 2400, 3100, 3800, 4500, 5200, 5900, 6600] }
     }
     if name == "fleet-issues" || name == "fleet-issues-empty" || name == "motion-issues" {
         feedback_reply(mut app, 1, .Feedback(.Page { value: move page }))
@@ -111,10 +104,61 @@ priv fn feedback_scene(name: str, dark: bool) -> Option<App> {
         summary.task = .Some(ftll.protocol.feedback.TaskLink { project: summary.project.clone(),
             seq: if name == "fleet-issues-assigned" { 10412 } else { 31 }, done: name == "fleet-issues-task" || name == "fleet-issues-fixed" })
     }
+    sample_issue_detail(mut app, move summary)
+    .Some(move app)
+}
+
+priv fn sample_issue_detail(mut app: App, move summary: ftll.protocol.feedback.Summary) {
+    app.files.feedback.request = .Some(1)
     app.files.feedback.target = .Some(summary.seq)
     feedback_reply(mut app, 1, .Feedback(.Issue { value: ftll.protocol.feedback.Issue { summary,
         intent: "Running the iOS smoke test before merging the pairing fix.", details: "simctl: No available devices for iOS 18.5",
         workaround: .Some("Run the test on studio. It has the iOS 18.5 runtime and an available simulator."),
         filed: [sample_report("Iris", "main", "45ae18c", 5), sample_report("studio", "fix/pairing", "b8ded91", 26), sample_report("Iris", "main", "93c88e4", 1440)], discussion: [] } }))
-    .Some(move app)
+}
+
+priv fn feed_issues(mut app: App, step: u64) {
+    if !(app.nav.page is .Some(route) && route.area == .Files && route.path == "feedback") { return }
+    if step >= 6 && step <= 8 {
+        let summary = sample_feedback_page(false).issues[0].clone()
+        summary.tags.push("simulators")
+        if step >= 7 { summary.status = .InProgress; summary.priority = 1 }
+        if step == 8 {
+            summary.task = .Some(ftll.protocol.feedback.TaskLink { project: summary.project.clone(), seq: 31, done: false })
+        }
+        sample_issue_detail(mut app, move summary)
+        return
+    }
+    let page = sample_feedback_page(false)
+    if step < 5 {
+        let rows: Vec<ftll.protocol.feedback.Summary> = [
+            sample_issue(43, "Port 7420 already taken when two constructs start", .Triage, 1, "Codex on Iris", 1, true, "iOS", 5)
+        ]
+        for issue in page.issues { rows.push(issue.clone()) }
+        page.issues = move rows
+        page.total += 1
+        page.stats.open += 1
+        page.stats.statuses.insert(ftll.protocol.feedback.Status.Triage.name(), 3)
+        if step >= 1 {
+            page.stats.reports += 2
+            page.issues[1].reports += 2
+            page.stats.by_model[0].second += 2
+        }
+        if step == 2 {
+            page.query.sort = .Priority
+            page.issues.sort_by(|a: ftll.protocol.feedback.Summary, b: ftll.protocol.feedback.Summary| -> std.Ordering {
+                a.priority.cmp(b.priority).then(b.seq.cmp(a.seq))
+            })
+        }
+        if step == 4 {
+            page.query.statuses = [.InProgress]
+            page.issues = [issue.clone() for issue in page.issues if issue.status == .InProgress]
+            page.total = page.issues.len().to_u32()
+        }
+    }
+    app.files.feedback.issue = .None
+    app.files.feedback.target = .None
+    app.files.feedback.query = page.query.clone()
+    app.files.feedback.request = .Some(1)
+    feedback_reply(mut app, 1, .Feedback(.Page { value: move page }))
 }
