@@ -196,9 +196,13 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 }
             }
             if route.path == "issues" { cmds.send(.Navigate(Route { area: .Git, path: "issues" })); return }
-            if route.path == "automations" {
+            if route.path == "automations" || route.path == "automations/new" {
                 let feed = area_follow(mut app, .Hub, .SubscribeAutomations)
                 app.hub.rules = ProjectRules { feed }
+                if route.path == "automations/new" {
+                    app.nav.page = .Some(Route { area: .Hub, path: "automations" })
+                    rule_update(mut app, .Create)
+                }
             }
             app.hub.manage = false
             app.hub.choosing = false
@@ -280,6 +284,15 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 app.hub.project = app.project_id.clone()
                 app.hub.name = app.project.clone()
             }
+            if code == 15 || code == 16 {
+                if app.nav.page is .Some(page) && page.area == .Hub && page.path == "automations" {
+                    if code == 16 && !app.hub.rules.creating { rule_update(mut app, .Create) }
+                    return
+                }
+                let path = if code == 16 { "automations/new" } else { "automations" }
+                cmds.send(.Navigate(Route { area: .Hub, path }))
+                return
+            }
             if code == 12 { cmds.send(.Hub(.Start(app.hub.project.clone()))); return }
             if code == 13 {
                 let _ = area_request(mut app, .Hub, .Hub(.Disable { project: app.hub.project.clone() }))
@@ -322,6 +335,8 @@ priv fn hub_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "home", title: "Home", command: .Area(.Hub, 0) })
     let inside = app.nav.page is .Some(page) && page.area == .Hub && page.path != "home"
     if !inside && app.project_id.value.is_empty() { return }
+    entries.push(CommandEntry { id: "automations.show", title: "Show automations", command: .Area(.Hub, 15) })
+    entries.push(CommandEntry { id: "automations.new", title: "New automation", command: .Area(.Hub, 16) })
     let names = ["Project memory", "Project artifacts", "Swarm activity", "Swarm usage", "Swarm dreams", "Project inbox"]
     let ids = ["memory", "artifacts", "history", "usage", "dreams", "inbox"]
     for i in 0..names.len() {
@@ -359,6 +374,9 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         }
         .Thread(snapshot) => remember_turns(mut app.hub.activity, snapshot)
         .Sidebar(record) => {
+            if record.event is .Core(.ProjectUpdated { project }) && project.id == app.hub.project {
+                app.hub.name = project.name.clone()
+            }
             if record.event is .Core(.ItemTextAppended | .ItemUpserted) { return }
             app.hub.groups.dirty = true
             app.hub.home_dirty = true
@@ -382,6 +400,9 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         }
         .Feed(id, .Plain(.Automations { value })) => if id == app.hub.rules.feed {
             app.hub.rules.hook_base = value.hook_base.clone()
+            if app.hub.rules.timezone.is_empty() && app.hub.rules.creating && app.hub.rules.form.zone.is_empty() {
+                app.hub.rules.form.zone = value.timezone.clone()
+            }
             app.hub.rules.timezone = value.timezone.clone()
             app.hub.rules.entries.clear()
             for rule in value.automations { if rule.project == app.hub.project { app.hub.rules.entries.push(rule.clone()) } }
@@ -512,6 +533,10 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
         let title = if home { "Home" } else { app.hub.name.clone() }
         ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
+        if !home && app.side.list.project_index.lookup(app.hub.project) is .Some(p) {
+            v.on_click(.Side(.Show(.EditProject(p))))
+            v.describe_click_label("Edit project identity")
+        }
         if !home && app.side.list.projects.len() > 1 {
             icon_button(mut v, t, "projects", ftll.design.GLYPH_CHEVRON_DOWN, "Choose project", .Hub(.Choose))
         }

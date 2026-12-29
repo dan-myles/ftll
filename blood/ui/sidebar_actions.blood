@@ -182,6 +182,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.list.selected.clear()
             app.side.list.release_order()
         }
+        .ReorderSwarm(key, dy) => move_swarm(mut app, key, dy)
         .Swarm(project) => {
             app.side.menu = .None
             cmds.send(.Hub(.Start(move project)))
@@ -196,6 +197,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             cmds.send(.Side(.Show(.InlineRename)))
         }
         .Command(code) => {
+            if code == 18 { cmds.send(.Preferences(.InstallCli)); return }
             if code >= 21 && code <= 29 { cmds.send(.Side(.Jump(code.to_u64() - 20))); return }
             if code == 9 || code == 10 {
                 if side_adjacent(app.side.list, app.thread, code == 9) is .Some(slot) { side_visit(mut app, slot, true, mut cmds) }

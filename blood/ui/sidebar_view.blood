@@ -84,15 +84,55 @@ priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Opt
             name: name.clone(), goal: goal.clone() ?? "", status, agents: workers.len().to_u32(), waiting: count, paused, unread
         })
         v.on_click(.Navigate(Route { area: .Construct, path: "swarms/$key" }))
+        if key.starts_with("project/") {
+            v.on_drag { ev =>
+                if ev.kind == .End { return .Some(.Side(.ReorderSwarm(key.clone(), ev.dy))) }
+                .None
+            }
+        }
+    }
+}
+
+@derive(Eq, Ord)
+priv struct SwarmPosition {
+    rank: u32
+    name: str
+    hub: u64
+    project: u64
+}
+
+priv fn swarm_order(app: App) -> Vec<SwarmPosition> {
+    let order: Vec<SwarmPosition> = []
+    for i in 0..app.hub.snapshot.hubs.len() {
+        let hub = app.hub.snapshot.hubs[i]
+        if !hub.enabled { continue }
+        let .Some(p) = app.side.list.project_index.lookup(hub.project) else { continue }
+        order.push(SwarmPosition { rank: hub.rank ?? std.u32.MAX, name: std.text.lower(app.side.list.projects[p].name), hub: i, project: p })
+    }
+    order.sort()
+    order
+}
+
+priv fn move_swarm(mut app: App, key: str, dy: f32) {
+    let order = swarm_order(app)
+    let ids = [app.hub.snapshot.hubs[row.hub].project.clone() for row in order]
+    for i in 0..ids.len() {
+        if "project/${ids[i].value}" != key { continue }
+        let target = (i.to_f32() + (dy / ftll.design.SIZE_THREAD_TWO).round()).clamp(0.0, (ids.len() - 1).to_f32()).to_u64()
+        if target == i { return }
+        let moved = ids.remove(i) catch { std.NotFound {} => return }
+        ids.insert(target, move moved) catch { std.NotFound {} => return }
+        let _ = area_request(mut app, .Side, .Hub(.Reorder { projects: move ids }))
+        return
     }
 }
 
 priv fn side_swarms(app: App, mut v: ui.View<Msg>) {
     let hubs = app.hub.snapshot
     let heading = false
-    for hub in hubs.hubs {
-        if !hub.enabled { continue }
-        let .Some(p) = app.side.list.project_index.lookup(hub.project) else { continue }
+    for entry in swarm_order(app) {
+        let hub = hubs.hubs[entry.hub]
+        let p = entry.project
         if !heading { ftll.design.label(mut v, app.theme, "swarms", "Swarms", ftll.design.TEXT_SECTION, app.theme.ink2); heading = true }
         side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, hub.paused)
     }

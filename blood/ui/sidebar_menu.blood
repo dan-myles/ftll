@@ -234,6 +234,15 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 if menu == .Create || menu == .Clone {
                     ftll.design.field(mut v, t, "parent", "Parent folder (optional)", app.side.setup.parent, { move text => .Side(.Parent(move text)) })
                 }
+                if menu == .Create {
+                    if ftll.protocol.project_slug(app.side.edit.trim()) is .Some(leaf) {
+                        let path = app.side.setup.parent.trim()
+                        let parent = if path.is_empty() { "~/Developer" } else { path.clone() }
+                        let joiner = if parent.ends_with("/") { "" } else { "/" }
+                        ftll.design.paragraph(mut v, t, "destination", "$parent$joiner$leaf", t.ink)
+                    }
+                    ftll.design.paragraph(mut v, t, "git", "Creates a Git repository on main with a README and a first commit. Git is required on the selected machine.", t.ink2)
+                }
                 if menu == .Clone && !app.side.setup.parent.trim().is_empty() && ftll.protocol.repo_name(app.side.edit) is .Some(repo) {
                     let parent = app.side.setup.parent.trim()
                     let joiner = if parent.ends_with("/") { "" } else { "/" }

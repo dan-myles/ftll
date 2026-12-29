@@ -49,3 +49,5 @@ the app sidebar, and comments flow below the document. Sharing excludes comments
 by default. Opting in includes only reviewed comments on that version.
 The swarm chat uses the shared right panel, with different width limits from Rune. Worker rows, recent activity and the alert still have
 different spacing and controls.
+
+The hub title opens project identity. The Swarms sidebar sorts ranked projects first and sends the new order on drop. Desktop reports foreground presence once a minute for catch-up briefs. The palette opens Automations or its new-rule editor without replacing a draft already open there. Live drag, return from an extended absence and real scheduled delivery have not been checked together.

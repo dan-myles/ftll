@@ -154,7 +154,11 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
                 let project = app.side.list.projects[p]
                 if !project.sidebar.archived || !std.text.lower(project.name).contains(query) { continue }
                 if !heading { ftll.design.heading(mut v, t, "archived", "Recently archived"); heading = true }
-                side_link(mut v, t, "archive-$p", project.name, .ProjectArchive(p), ftll.design.GLYPH_FOLDER, "Restore")
+                let title = if project.sidebar.archived_at is .Some(ms) && ms >= 0 && ms <= 9223372036854 {
+                    let date = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+                    "${project.name} · ${date[0..10]}"
+                } else { project.name.clone() }
+                side_link(mut v, t, "archive-$p", title, .ProjectArchive(p), ftll.design.GLYPH_FOLDER, "Restore")
             }
         }
     }

@@ -4,6 +4,12 @@ namespace ftll.desktop
 priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused: u64, front: bool)
     needs { ui.desktop.Host, ui.WindowHost, ftll.ui.Client, Cocoa, std.sys.Stdio } {
     if desk.pages.is_empty() { return }
+    let now = desk.pages[0].state.now_ms
+    if front && desk.pages[0].state.files.loaded && desk.pages[0].state.connection == "Connected" &&
+        (desk.last_seen == 0 || now < desk.last_seen || now - desk.last_seen >= 60000) {
+        desk.last_seen = now
+        let _ = ftll.ui.area_request(mut desk.pages[0].state, .Hub, .Queue(.Seen))
+    }
     let count = ftll.ui.waiting_on_you(desk.pages[0].state)
     if desk.badge != .Some(count) {
         desk.badge = .Some(count)

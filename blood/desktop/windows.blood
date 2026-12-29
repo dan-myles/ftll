@@ -19,6 +19,7 @@ priv struct Desktop {
     window: WindowStore = WindowStore {}
     updater: AppUpdater = AppUpdater {}
     badge: Option<u64> = .None
+    last_seen: i64 = 0
     prompts: PromptStore = PromptStore {}
     viewing: str = ""
     drafts: DraftStore = DraftStore {}

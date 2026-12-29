@@ -56,3 +56,5 @@ The desktop calls sidebar_clock.blood only after the user submits a civil
 time. Relative durations stay in the UI. Device settings, GitHub browsing,
 transfer progress and undo have been exercised with synthetic responses.
 No external repository was cloned or published during these checks.
+
+New project previews the destination and explains Git setup. All projects shows the recorded archive date on restore entries. The palette also reaches the This Mac command installer.

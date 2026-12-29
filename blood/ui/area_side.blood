@@ -106,6 +106,7 @@ pub enum SideMsg {
     Menu(u64, f32, f32)
     NewWindow
     Swarm(ftll.protocol.ProjectId)
+    ReorderSwarm(str, f32)
     Title(ui.FieldChange)
     RenameCurrent
     Regenerate
@@ -154,6 +155,7 @@ pub enum SideMsg {
 }
 
 priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "cli.install", title: "Install the ftll command in your terminal", command: .Area(.Side, 18) })
     entries.push(CommandEntry { id: "side.projects", title: "Browse projects", command: .Area(.Side, 8) })
     entries.push(CommandEntry { id: "side.inbox", title: "Open inbox", command: .Area(.Side, 1) })
     entries.push(CommandEntry { id: "side.search", title: "Search threads", command: .Area(.Side, 2), chord: 'f', shift: true, shortcut: "⇧⌘F" })
