@@ -195,6 +195,7 @@ priv fn pages() -> Vec<str> {
         "tour/brief",
 
         "gallery/indicators",
+        "gallery/plan",
         "gallery/pairing",
         "gallery/batch",
         "gallery/dream",

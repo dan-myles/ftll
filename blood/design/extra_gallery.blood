@@ -6,7 +6,24 @@ priv fn additional_gallery(mut v: ui.View<Event>, g: Gallery) {
     let t = g.t
     let w = SIZE_MEASURE_MIN
     v.col("sample", ui.Box { w: ui.Sizing.fixed(w), gap: SPACE_X4, align: .Center }) { mut v =>
-        if g.page == "gallery/indicators" {
+        if g.page == "gallery/plan" {
+            let names: Vec<str> = ["Overview", "Threads", "Pull requests", "Machines", "Activity", "Settings"]
+            let fit = tab_fit(mut v, t, names, g.selected, w)
+            let labels: Vec<str> = []
+            for i in fit.shown { labels.push(names[i].clone()) }
+            if !fit.hidden.is_empty() { labels.push(t.word("More")) }
+            tabs(mut v, t, "sections", labels, g.selected) { i => Event.Select(i) }
+            v.col("list", ui.Box { gap: SPACE_X1 }) { mut v =>
+                orchestrator_row(mut v, t, "swarm", OrchestratorRow { name: "Parity", goal: "Review the release", status: .Waiting, agents: 3, waiting: 1, unread: 2 })
+                plan_step(mut v, t, "review", .Done, "Review the changes", "2m")
+                plan_step(mut v, t, "build", .Running, "Build the app", "1 of 2")
+                spawned_row(mut v, t, "mac", .Running, "Build macOS", "Iris", "Compiling")
+                spawned_row(mut v, t, "linux", .Waiting, "Build Linux", "forge", "Needs approval")
+                plan_step(mut v, t, "ship", .Idle, "Publish the build", "Queued", true)
+            }
+            segmented_progress(mut v, t, "live", 63, .Some(g.tick))
+            segmented_progress(mut v, t, "targets", 50)
+        } else if g.page == "gallery/indicators" {
             let lamps: [Lamp; 7] = [.Live,.On,.Off,.Unavailable,.Signal,.Fault,.Offline]
             let states: [PrState; 4] = [.Open,.Draft,.Merged,.Closed]
             let checks: [Checks; 4] = [.Pending,.None,.Passing,.Failing]

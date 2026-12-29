@@ -246,3 +246,22 @@ and `.Streaks`. Choose `.Soft` or `.Grain` for a less pronounced dot pattern.
 On glass mix `ink3` toward `ink2` by 0.85 as in the sky gallery. Use
 `masthead(mut v, t, "header", wordmark, .Some(strip))` for Lookout and pass
 `.None` for the plain title. The three `backdrop/sky/` scenes show all four skies.
+
+## Plans and palette results
+
+For grouped search, keep one `PaletteItem` per result in display order. Set
+`group` only on the first result of a section. The host owns filtering, up and
+down navigation, dismissal and the action for opening beside the current pane.
+Use `tab_fit` to get the visible and overflow indices for the available width.
+
+```blood
+ftll.design.palette_results(mut v, t, "palette", query, names, index, items,
+    { move s => Msg.Search(move s) }) { i => Msg.Open(i) }
+let fit = ftll.design.tab_fit(mut v, t, labels, selected, width)
+ftll.design.orchestrator_row(mut v, t, "swarm", summary)
+ftll.design.plan_step(mut v, t, "step", .Running, title, elapsed)
+ftll.design.spawned_row(mut v, t, "agent", .Running, title, machine, activity)
+ftll.design.segmented_progress(mut v, t, "build", percent, .Some(tick))
+```
+
+Omit the tick for measured target progress. See `gallery/plan`.

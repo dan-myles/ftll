@@ -23,7 +23,7 @@ priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui
         .Answer => g.pending = false
         .Toggle => g.checked = !g.checked
         .Select(i) => { g.selected = i; if g.page.starts_with("dock/question/") { g.value = "" } }
-        .Edit(value) => { g.value = move value; if g.page.starts_with("dock/question/") { g.selected = 2 } }
+        .Edit(value) => { g.value = move value; if g.page.contains("palette") { g.selected = 0 } else if g.page.starts_with("dock/question/") { g.selected = 2 } }
         .Input(i, text) => g.inputs[i] = move text
         .Action => g.checked = !g.checked
     }
@@ -278,14 +278,25 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
     } else if g.page.starts_with("float/palette/") || g.page == "screen/palette" || g.page == "motion/palette/open" {
         let all: Vec<str> = ["Outbox answers reach the captain", "Outbox view on the Fleet screen", "Terminal over the protocol", "Construct: Outbox store", "Open Needs you", "Route this thread to another machine", "Check out a pull request", "Run cargo sqlx migrate run"]
         let results: Vec<str> = []
-        for text in all {
-            if ((g.value == "out" || g.value.is_empty()) && !text.contains("sqlx")) || (!g.value.is_empty() && std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(g.value))) { results.push(text.clone()) }
+        let details: Vec<PaletteItem> = []
+        let meta: [str; 8] = ["thread on forge", "PR 41 in ftll", "thread on relay-1", "thread on Iris", "3 waiting", "", "", "approval on forge"]
+        let groups: [str; 8] = ["Waiting on you", "Waiting on you", "Threads", "Threads", "Commands", "Commands", "Commands", "Waiting on you"]
+        let states: [Option<Status>; 8] = [.Some(.Waiting), .Some(.Waiting), .Some(.Running), .Some(.Done), .None, .None, .None, .Some(.Waiting)]
+        let last = ""
+        for i in 0..all.len() {
+            let text = all[i]
+            if ((g.value == "out" || g.value.is_empty()) && i < 7) || (!g.value.is_empty() && std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(g.value))) {
+                results.push(text.clone())
+                details.push(PaletteItem { group: if last == groups[i] { "" } else { groups[i].clone() },
+                    status: states[i], meta: meta[i].clone(), shortcut: if i == 4 { "⌘2" } else { "" } })
+                last = groups[i].clone()
+            }
         }
         if !results.is_empty() {
             v.key(.Up, ui.Mods {}, .Select((g.selected + results.len() - 1) % results.len()))
             v.key(.Down, ui.Mods {}, .Select((g.selected + 1) % results.len()))
         }
-        command_palette(mut v, g.t, "palette", g.value, results, g.selected, { move s => Event.Edit(move s) }) { i => Event.Select(i) }
+        palette_results(mut v, g.t, "palette", g.value, results, g.selected, details, { move s => Event.Edit(move s) }) { i => Event.Select(i) }
         v.key(.Escape, ui.Mods {}, .Toggle)
     } else if g.page == "kit/popover/open" {
         v.col("anchor", ui.Box { w: ui.Sizing.fixed(SIZE_MACHINE), gap: SPACE_X1 }) { mut v =>

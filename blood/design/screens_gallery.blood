@@ -277,7 +277,7 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
             if g.page.starts_with("float/dialog/") { layer(mut v, g) }
             else {
                 let toast = g.page.starts_with("float/toast/")
-                let pad = if palette { ui.Insets { top: 108.0 } } else if toast { ui.Insets { bottom: 316.0, right: SIZE_PANEL + SPACE_X8 } } else { ui.Insets { top: 62.0, left: 296.0 } }
+                let pad = if palette { ui.Insets { top: std.num.min(PALETTE_TOP, v.height() * 0.15) } } else if toast { ui.Insets { bottom: 316.0, right: SIZE_PANEL + SPACE_X8 } } else { ui.Insets { top: 62.0, left: 296.0 } }
                 v.col("overlay", ui.Box { h: .Fill, pad, align: if palette { .Center } else if toast { .End } else { .Start }, justify: if toast { .End } else { .Start },
                     style: v.style(ui.Style { bg: .Some(if palette { t.scrim } else { ui.Color.clear() }) }) }) { mut v =>
                     layer(mut v, g)
