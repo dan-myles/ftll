@@ -1,6 +1,6 @@
 namespace ftll.tools
 
-pub shareable service Router {
+pub service Router {
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected }
 }
 

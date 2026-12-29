@@ -1,6 +1,7 @@
 # Construct agent tools
 
-Register subject() and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
+Register subject(), canvas_subject(), and the captain, chief and swarm subjects. Pass canvas work to canvas_command(db, work, now)
+and tool work to serve_work(dir, subjects, work, live), or provide your own Router and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
 Give uplink(db, dir, machine, call, now) the authenticated satellite machine.
 Provide Router.command with the construct's command dispatcher, which must
 join concurrent retries and honor the supplied derived request id. Each
@@ -14,11 +15,12 @@ session or scopes from arguments.
 | tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Wake and Inbox projection remain. |
 | tools/ask/private.rs | | Missing. Secret answers fail closed. |
 | tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
-| tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. Needs host router and subject handlers. Stream actions and remaining typed reads missing. |
+| tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Local commands need their registered handlers. Stream actions and remaining typed reads missing. |
 | tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Transfer, offline reconciliation, chief budgets and wake-driven waits remain. |
 | chief/idea | idea | Intake, ranking, delivery and audit. User choice and undo need chief integration. |
 | tools/terminal.rs, devices.rs | | Missing. |
-| canvas/mod.rs, canvas/tool.rs, visual.rs | | Missing. |
+| canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. Transcript feed, subscriptions and act remain. |
+| visual.rs | | Missing. |
 
 ## Human actions
 

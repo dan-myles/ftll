@@ -1,0 +1,145 @@
+namespace ftll.tools
+
+pub fn canvas_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject { name: "canvas", steps: ["CREATE TABLE canvas (
+            conversation TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL,
+            document TEXT NOT NULL,
+            at INTEGER NOT NULL
+        );
+        CREATE TABLE canvas_log (
+            conversation TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            patch TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            PRIMARY KEY (conversation, revision)
+        );
+        CREATE TABLE canvas_sources (
+            item TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL,
+            bytes INTEGER NOT NULL,
+            line INTEGER NOT NULL,
+            inside INTEGER NOT NULL
+        );
+        CREATE TABLE canvas_receipts (
+            request TEXT PRIMARY KEY,
+            outcome TEXT NOT NULL,
+            at INTEGER NOT NULL
+        );"], commands: ["canvas.describe","canvas.clear","canvas.act"], events: [], jobs: [], uplinks: [] }
+}
+
+priv const RULES: str = "# Drawing on the canvas\n\nThe screen beside this conversation is where the user decides. You can draw anything on it, but\nevery composition answers one question first: **what does the user need to decide, and what would\nthey need to see to decide it well and fast?**\n\nWrite a ```canvas block in your reply. Each line paints the moment it ends, and the transcript\nshows \"Drew on the canvas\" where the block was. `ftll_canvas describe` returns every block's\nprops, the canvas as it stands, and notes on refused lines.\n\n**Draw first.** Open the fence in your first sentence, before any tool call. Start with `clear`,\nthen the figure and the options from what you already know, live values bound. Then call tools\nand patch with `->` as answers come back. A canvas that appears in a second beats a perfect one\nin a minute. Before you say nothing is working on something, search threads by title\n(`ftll_thread` `search`, or `list` with `scope=all`): idle and recent ones too, not only running.\n\n## The shape of a canvas\n\n1. **The situation:** only the live state needed to judge it, bound so it stays true.\n2. **The options:** what each changes (time, cost, risk, who waits) and whether it can be undone.\n3. **Your recommendation and why**, in the chat in a sentence or two. It's also the option in\n   focus by default, and that is never the most destructive one.\n4. **Confirm:** each `option` and `whatif` carries its own confirm. **Those are the decision's\n   only actions:** never add `say` or `decide` chips that repeat an option.\n\n- **One decision in focus.** Each `option`, `compare`, `whatif` or `decide` is a decision; the\n  newest (or the one marked `focus`) is drawn and the rest wait as tags.\n- **A figure that carries information:** at least one signature block, bound to live state,\n  whenever the decision has a shape: `strand` for flow or load, `dial` or a `timeline` rim for\n  time, `slabs` for capacity, `graph` for dependencies. Never as decoration.\n- **A middle path is a third `option`**, never a paragraph. Reasons go in the chat or a card's\n  \"why\", not in loose text on the canvas.\n- **Manipulate the figure itself** when that maps 1:1 to the choice (`whatif` on a strand, shelf\n  or rim). A drag only proposes.\n- **Say what happens if they do nothing** (`deadline`) when time matters.\n- **Nothing to decide:** `calm \"Nothing needs you.\" \"what would change that\"`. Don't draw a\n  dashboard for its own sake.\n- **Change, don't redraw:** `->` on the ids already there (`ctx -> \"new words\"`); `clear` only for a\n  new subject.\n\n## Language\n\n```text\nclear | clear keep a,b          ground drift|field|graphite|none\nid = kind \"text\" k=v ...        make or replace     id k=v ...     set, lands at once\nid -> k=v ... via=glide         spring to it        - a, b         fade out and remove\npulse id                        one beat            chat left|right w=360 | chat float at= w= h=\ndefine name(p, q=1)             body lines start with \".\", then \"end\"; use: id = name p=...\n```\n\n- **Values:** `24` pt, `40%` of the parent, `x,y`, `-90deg`, `300ms`, `\"words\"`, bare tokens,\n  `@source:id.field`, `{expr}`, `$$param`. Quote any value with a space (`waits=\"support coverage\"`).\n  List items are quoted when they hold a colon:\n  `events=\"25%:Ship\"`.\n- **Ids:** a dotted id (`east.l`) is a child that moves and fades with its parent.\n- **Place** with `at=x,y w= h=`, or hang a node on another with `at=id:pin`\n  (`tl t tr l c r bl b br`) or `at=id:42%` along a strand, rim or graph, then `+dx,dy`\n  (`+-24,8` to go left). Anchor only to lines above.\n- **Bind, don't copy:** a binding works as a prop or as a block's text (`metric \"Load\"\n  @machine:forge.load`). It can read thread, run, swarm, machine, pr, build, queue, usage and\n  fleet; `describe` gives each field's unit. Only a share (0-1) takes `unit=\"%\"`: `load` is a count\n  of running runs.\n- **Expressions** use `t i n u w h`, arithmetic, `?:`, `sin cos noise lerp clamp smooth ease`.\n\n## Decision blocks\n\n- **`option \"Title\" \"why\"`**: a title of 2 to 5 words, and a why of one line that says something\n  else; the chat carries the reasoning. It takes `time cost risk waits` (deltas, like `\"-17 min\"`),\n  `undo=undoable|costly|one-way`, `recommended`, and `entry=choice:<id> pick=<n>`.\n- **Two or more options are always a compare:** `cmp = compare`, then `cmp.a = option …`,\n  `cmp.b = option …` lines. It lays them side by side and marks where they differ.\n- **`whatif \"Name\" stops=\"3:what happens\",…`** is a control the user drags across your\n  projections. A stop's value is shown on the control, so keep it short and without a colon. `value=` is the\n  stop shown first (from 0, your pick), and the stops line up with the options of `entry=`. With\n  `on=<id> prop=<prop>` the drag also previews on a figure (a strand's `lanes`, slabs' `lift`).\n- **`deadline \"If you do nothing\" \"what happens\" by=<time or binding>`**, and\n  `waiting \"Who\" @…waiting` for who is held up.\n- **`decided`** has `items=\"3:00: kept ten minutes, API was flaky\",…`, newest last: the trail of\n  what the user chose and why.\n\n## Composition\n\n- **One focal area, no gaps:** place the figure across the top (`at=6%,6% w=88% h=36%`), then\n  leave `at=` off the compare, whatif, deadline and waiting: they flow under it at the house\n  spacing. To pin one, hang it on a block (`at=checks:bl+0,32`), never a share. No title.\n  Under a title or context line, hang the figure on the text (`at=b:bl+0,24`), never a share.\n- **Words on the figure** are `label` (\"Name · value\" over a muted line) or `tag` (a pill), hung\n  on what they name with `at=id:pin` or `at=id:42%`. `metric` is one bound figure; `spark` a trend.\n- `grains` draw your own particle figures, `panel` goes under text over a field, `rect r=pill`\n  and `circle` are nodes, `line` a connector.\n\n## House style\n\n- **Tones:** silver and ink carry everything. Copper marks the one change, or sage when it is\n  growth. `fail` is broken, `ok` recovered, `live` running; `muted` and `faint` are context.\n  Amber belongs to the queue: never write it.\n- **Defaults are the style.** Never name a colour, font or duration, and write fewer props.\n- **Words:** sentence case, no em dashes, \"A → B\" for a change. Titles up to 5 words, second\n  lines up to 6. Text goes on ground or a `panel`, never over a moving field.\n- **Motion:** the defaults are right. Move something only when the motion means something (`flow`\n  is a rate), and never say something only through motion.\n\n## Actions\n\nNothing on the canvas acts by itself, and a press is the user's:\n\n- An option's or whatif's confirm, or a bare `go = decide choice:<id>`, answers the decision\n  named by `entry=` in that decision's own words. After you draw, file it with `ftll_chief`\n  `decide` (`question`, `options` as `{title, changes}`, `recommended` index): it answers at once\n  with `entry`, the key; wire each option with `cmp.a -> entry=<key> pick=0`. Until then an\n  option's confirm sends its title as the user's reply.\n  Anything that changes the fleet goes through a filed decision. An approval opens the Inbox card.\n- `more = say \"Show me the flaky tests\"` sends exactly those words as the user's message. Only on a\n  canvas with no decision: beside one, it is refused.\n- `o = open \"Open #412\" \"pr:ftll/412\"` opens a thread, swarm, machine, PR or build.\n\nA drawn chip has done nothing yet. A refused line is skipped and the rest runs; `describe` lists\nthe notes.\n\n## Examples\n\nPull the strand to choose; its confirm commits:\n\n```canvas\nclear\nground drift\nforge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow={.02 + .01*@machine:forge.load}\natlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms\nload = metric \"Forge runs\" @machine:forge.load at=forge:88%+0,-24 pin=b\npull = whatif \"Threads to atlas\" on=atlas prop=lanes stops=\"1:Forge 84%, atlas 30%\",\"2:Forge 66%, atlas 41%\",\"3:Forge 58%, atlas 52%\" value=2 entry=chief:spread-ios\ndue = deadline \"If you do nothing\" \"iOS builds queue past 18:00\" by=\"18:00\"\n```\n\nThree ways forward under a line of time; the cards and deadline flow under it:\n\n```canvas\nclear\nground drift\nrim = timeline events=\"0%:Now\",\"45%:Review lands 9:00\",\"90%:Release 10:00\" at=6%,8% w=88%\nchecks = metric \"#431 checks\" @pr:ftll/431.checks at=rim:bl+0,28\ncmp = compare focus w=88%\ncmp.a = option \"Wait for review\" \"Ships with evidence\" time=\"tomorrow 9:00\" undo=undoable recommended\ncmp.b = option \"Ship with a reviewer on call\" \"Flaky tests rerun green first\" time=\"tonight +40 min\" undo=costly\ncmp.c = option \"Ship tonight as is\" \"Unreviewed, on a flaky path\" risk=\"checkout breaks\" undo=costly\ndue = deadline \"If you do nothing\" \"It ships with tomorrow's release\" by=\"10:00\"\n```\n\nNothing to decide:\n\n```canvas\nclear\nground drift\nquiet = calm \"Nothing needs you.\" \"I'll ask before studio's disk reaches 95%.\" at=8%,40%\ndisk = metric \"Studio disk\" @machine:studio.disk unit=\"%\" at=quiet:bl+0,24\n```\n"
+
+priv fn paint(db: ftll.store.Db, mut doc: ftll.protocol.canvas.Document, ops: Vec<ftll.protocol.canvas.Op>, origin: ftll.protocol.canvas.Origin, now: i64) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let patch = ftll.canvas.patch(doc,ops)
+    patch.origin = origin.clone()
+    patch.conversation.value = ftll.protocol.canvas.CHIEF
+    ftll.canvas.apply_ops(mut doc,ops) catch { e => return .Some(e.why.clone()) }
+    let key = ftll.protocol.canvas.CHIEF
+    let rev = doc.revision.to_i64()
+    let _ = db.execute("INSERT INTO canvas_log VALUES(?1,?2,?3,?4)",[.Text(key.clone()),.Integer(rev),.Text(std.json.encode(patch)),.Integer(now)])?
+    if rev%32 == 0 {
+        let _ = db.execute("INSERT OR REPLACE INTO canvas VALUES(?1,?2,?3,?4)",[.Text(key.clone()),.Integer(rev),.Text(std.json.encode(doc)),.Integer(now)])?
+        let _ = db.execute("DELETE FROM canvas_log WHERE conversation=?1 AND revision<=?2",[.Text(key.clone()),.Integer(rev-256)])?
+    }
+    .None
+}
+
+priv fn document(db: ftll.store.Db, now: i64) -> ftll.protocol.canvas.Document needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let key = ftll.protocol.canvas.CHIEF
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    if db.optional("SELECT document FROM canvas WHERE conversation=?1",[.Text(key.clone())])? is .Some(json) {
+        doc = std.json.decode<ftll.protocol.canvas.Document>(json) catch { _ => fail .Invalid }
+    }
+    for json in db.strings("SELECT patch FROM canvas_log WHERE conversation=?1 AND revision>?2 ORDER BY revision",[.Text(key.clone()),.Integer(doc.revision.to_i64())])? {
+        let patch = std.json.decode<ftll.protocol.canvas.Patch>(json) catch { _ => fail .Invalid }
+        if patch.conversation.value != key { fail .Invalid }
+        doc.apply(patch) catch { _ => fail .Invalid }
+    }
+    if doc.revision == 0 {
+        let compiler = ftll.canvas.compiler()
+        for line in ftll.canvas.TODAY.lines() {
+            if compiler.line(doc,line) is .Ops(ops) {
+                if paint(db,mut doc,ops,.Construct,now)?.is_some() { fail .Invalid }
+            }
+        }
+    }
+    doc
+}
+
+priv fn description(doc: ftll.protocol.canvas.Document) -> str {
+    let out = "In a reply, draw by writing a ```canvas block in your message: it paints line by line as you write. `apply` is only for work outside a reply.\n\n$RULES\n${ftll.canvas.describe()}\nOn the canvas now:\n```canvas\n${ftll.canvas.write(doc)}```\n"
+    if !doc.notes.is_empty() { out.push("\nNotes, newest last:\n") }
+    for note in doc.notes {
+        let at = match note.origin {
+            .Tool => "a tool call"
+            .Person => "the person"
+            .Construct => "the Construct"
+            .Line { line, .. } => "line $line"
+        }
+        out.push("- $at: ${note.text}\n")
+    }
+    out
+}
+
+priv fn draw(db: ftll.store.Db, t: ftll.protocol.Thread, call: Call, action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if !ftll.chief.is_chief(db,t.id.value)? { fail refused("ftll_canvas is Construct's own tool.") }
+    if receipt(db,call)? is .Some(saved) { db.commit()?; return saved.clone() }
+    let doc = document(db,call.now)?
+    if action == "describe" { db.commit()?; return ftll.protocol.ToolResult.ok(description(doc)) }
+    let answer = std.json.object()
+    if action == "clear" {
+        if paint(db,mut doc,[.Clear { keep: [] }],.Tool,call.now)? is .Some(why) { fail invalid(why) }
+    } else {
+        if action != "apply" || call.args.get_view("source").is_none() { fail invalid("Expected apply with source, clear or describe.") }
+        let compiler = ftll.canvas.compiler()
+        let notes: Vec<str> = []
+        let n: u64 = 0
+        for line in field(call.args,"source").lines() {
+            n += 1
+            let error: Option<str> = match compiler.line(doc,line) {
+                .Nothing => .None
+                .Ops(ops) => paint(db,mut doc,ops,.Tool,call.now)?
+                .Refused(why) => .Some(why.clone())
+            }
+            if error is .Some(why) {
+                let text = "line $n: $why"
+                notes.push(text.clone())
+                let note = ftll.protocol.canvas.Note { text: clip(text,300,""), origin: .Tool }
+                let _ = paint(db,mut doc,[.Note { note }],.Tool,call.now)?
+            }
+        }
+        answer.push("refused",std.json.Value.parse(std.json.encode(notes)) catch { _ => fail .Invalid })
+        answer.push("note",.Str { value: "Drawn. In a reply, write the ```canvas block in your message instead: it paints line by line while the user reads." })
+    }
+    answer.push("revision",std.json.Value.parse("${doc.revision}") catch { _ => fail .Invalid })
+    let result = record_result(db,call,ftll.protocol.ToolResult.json(answer.finish()))?
+    db.commit()?
+    result
+}
+
+pub fn canvas_command(db: ftll.store.Db, work: ftll.construct.Work, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Command { request, json, .. } = work else { fail invalid("Expected a canvas command.") }
+    let cmd = std.json.decode<ftll.protocol.canvas.Command>(json) catch { _ => fail invalid("Invalid canvas command.") }
+    let id = match cmd {
+        .Describe { conversation } | .Clear { conversation } | .Act { conversation, .. } => conversation.value.clone()
+    }
+    if id != ftll.protocol.canvas.CHIEF { fail invalid("no such canvas") }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let doc = document(db,now)?
+    if cmd is .Describe { .. } {
+        db.commit()?
+        return std.json.encode(ftll.protocol.canvas.Reply.Described { revision: doc.revision, text: description(doc) })
+    }
+    if cmd is .Act { .. } { fail invalid("Canvas actions are unavailable.") }
+    if db.optional("SELECT outcome FROM canvas_receipts WHERE request=?1",[.Text(request.clone())])?.is_none() {
+        if paint(db,mut doc,[.Clear { keep: [] }],.Person,now)? is .Some(why) { fail invalid(why) }
+        let _ = db.execute("INSERT INTO canvas_receipts(request,outcome,at) VALUES(?1,?2,?3)",[.Text(request.clone()),.Text(r#"{"Ok":null}"#),.Integer(now)])?
+        let _ = db.execute("DELETE FROM canvas_receipts WHERE at<?1",[.Integer(now-604800000)])?
+    }
+    db.commit()?
+    std.json.encode(ftll.protocol.CoreReply.Accepted)
+}

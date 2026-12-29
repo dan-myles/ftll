@@ -1,0 +1,50 @@
+namespace ftll.tools
+
+priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
+    needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
+        let routed = command.clone()
+        let target = ftll.construct.destination(db,dir,mut routed) catch {
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Could not resolve the target.")
+            _ => ?
+        }
+        let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(move routed))
+        if target is .Some(machine) {
+            let bytes = live.request(machine,std.bytes.of_str(std.json.encode(envelope)),60000)?
+            defer bytes.zeroize()
+            let reply = std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail invalid("Invalid satellite reply.") }
+            return std.json.encode(reply)
+        }
+        local(db,dir,request,command,subjects,work) catch {
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Could not run the command.")
+            _ => ?
+        }
+    }
+}
+
+priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.Command, subjects: ftll.construct.Subjects, original: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl, ftll.construct.Handlers }
+    fails { ftll.store.Error, ftll.construct.Rejected } {
+    let now = std.time.wall_ns()/1000000
+    if command is .Core(.ProjectList) {
+        return std.json.encode(ftll.protocol.CoreReply.Projects { projects: ftll.construct.shell_snapshot(db,dir)?.projects })
+    }
+    if command is .Settings(settings) { return ftll.construct.settings_request(db,dir,request,settings,now)? }
+    let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(command.clone()))
+    let .Command { device, .. } = original else { fail refused("That command requires an app link.") }
+    let .Outside { link, .. } = outside(db,device)? else { fail .Invalid }
+    let value = std.json.Value.parse(std.json.encode(envelope.request)) catch { _ => fail .Invalid }
+    link.allow(value)?
+    if command is .Machine(_) { return ftll.construct.route(db,link,std.json.encode(envelope),now,.None)? }
+    subjects.dispatch(link,request,value)?
+}
+
+pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live) -> str
+    needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.construct.Handlers }
+    fails { ftll.construct.Rejected } {
+        let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
+        defer ftll.store.close(move db)
+        provide { Routed(db,dir,live,subjects,work) } {
+            handle(db,dir,work,std.time.wall_ns()/1000000)?
+        }
+    }

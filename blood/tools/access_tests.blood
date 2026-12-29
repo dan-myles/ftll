@@ -22,6 +22,9 @@ test "link ownership precedes replay and command targets come from the typed act
         std.sys.Fs.make_dir_all("$dir/mirrors")?
         let subjects = ftll.construct.Subjects.new()
         subjects.register(subject())?
+        subjects.register(canvas_subject())?
+        subjects.register(ftll.captain.subject())?
+        subjects.register(ftll.chief.subject())?
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         assert db.integer("SELECT version FROM schema_versions WHERE subject='tools'", [])? == 4
@@ -38,6 +41,14 @@ test "link ownership precedes replay and command targets come from the typed act
         assert handle(db, dir, link, 10)?.contains("child")
         assert invoke(db, dir, "m", "mode", r#"{"action":"launch","brief":"go","runtime_mode":"full_access"}"#)?.text.contains("stricter")
         assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
+        let drawing = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "draw" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "canvas", arguments: r#"{"action":"apply","source":"clear","caller":"chief"}"# }
+        assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
+        db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('t','chief','test',1)")?
+        let drawn = uplink(db,dir,"m",drawing,10)?
+        assert drawn.error.is_none() && drawn.text.contains("revision")
+        assert uplink(db,dir,"m",drawing,10)? == drawn
+        db.batch("DELETE FROM captain_sessions")?
+        assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         let args = r#"{"action":"rename","thread":"child","title":"first","command":"thread.delete","caller":"sibling"}"#
         let first = invoke(db, dir, "m", "r", args)?
         assert first.error.is_none() && first.text.contains("r/rename")
@@ -52,6 +63,9 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
     provide { ftll.store.Sqlite, std.sys.Host, ftll.link.OpenSsl, Inspect } {
         let subjects = ftll.construct.Subjects.new()
         subjects.register(subject())?
+        subjects.register(canvas_subject())?
+        subjects.register(ftll.captain.subject())?
+        subjects.register(ftll.chief.subject())?
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','ci','client','read','active',X'00',1)")?
