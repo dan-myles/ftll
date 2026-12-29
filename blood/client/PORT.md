@@ -29,8 +29,8 @@ rows block cutover.
 | userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
 | app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Missing fleet offer handling and signed fake server test |
 | this_mac.rs | missing | Survey and removal |
-| stage.rs | missing | Scene lanes |
-| screen.rs | missing | Screen lanes |
+| stage.rs | media.blood | Stage frames, orbit and view replay |
+| screen.rs | media.blood | Device screen bytes and input |
 
 needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
 needs ftll.ui: asynchronous preference replies, navigation by thread ID and

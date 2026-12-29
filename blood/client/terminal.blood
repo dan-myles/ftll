@@ -45,7 +45,7 @@ priv struct Pty {
 
 priv fn attach(mut live: Session, stream: ftll.link.Stream, thread: ftll.protocol.ThreadId, pty: Pty) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let _ = plain(mut live, stream, .TerminalAttach { thread: thread.clone(), terminal: pty.terminal.clone(),
-        size: pty.size, after: pty.offset, open: .Some(ftll.protocol.TerminalOpen {}) }, .Terminal(thread.clone()))?
+        size: pty.size, after: pty.offset, open: if pty.offset.is_none() { .Some(ftll.protocol.TerminalOpen {}) } else { .None } }, .Terminal(thread.clone()))?
 }
 
 priv fn flush_input(mut state: State, mut live: Session, stream: ftll.link.Stream) needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {

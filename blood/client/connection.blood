@@ -7,6 +7,10 @@ pub struct Origin {
 }
 
 pub enum Op {
+    Observe(Watch)
+    Stop(Watch)
+    ScreenInput(str, ftll.protocol.fleet.Input)
+    StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Send(Origin, ftll.protocol.CoreCommand)
     Watch(ftll.protocol.ThreadId)
     Terminal(ftll.protocol.ThreadId)
@@ -15,6 +19,9 @@ pub enum Op {
 }
 
 pub enum Update {
+    Screen(str, Vec<u8>)
+    Stage(ftll.protocol.ThreadId, ftll.protocol.SceneDown)
+    Ended(Watch)
     Connected(bool)
     Problem(str)
     Failed(Origin, str)
@@ -39,13 +46,14 @@ priv struct Pending {
 }
 
 priv struct State {
+    media: Map<Watch, Option<ftll.protocol.SceneUp>> = Map.new()
     shells: Map<ftll.protocol.ThreadId, Pty> = Map.new()
     shell: Cursor = Cursor {}
     watched: Map<ftll.protocol.ThreadId, Cursor> = Map.new()
     pending: Map<ftll.protocol.RequestId, Pending> = Map.new()
 }
 
-priv enum Purpose { Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
+priv enum Purpose { Media(Watch), Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
 
 priv struct Flight {
     id: ftll.protocol.RequestId
@@ -54,6 +62,7 @@ priv struct Flight {
 }
 
 priv struct Session {
+    media: Map<u64, Media> = Map.new()
     limit: u32
     next: u64 = 1
     flights: Map<u64, Flight> = Map.new()
@@ -103,6 +112,7 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     if welcome.machine.is_none() || welcome.log.is_none() { fail .Protocol("Construct has no event log") }
     let reset = state.shell.log != welcome.log
     if reset {
+        state.media.clear()
         state.shells.clear()
         state.shell = Cursor { log: welcome.log.clone() }
         for thread in state.watched.keys() { state.watched.insert(thread.clone(), Cursor {}) }
@@ -112,6 +122,7 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     for thread in state.watched.keys_view() {
         if state.watched.get_view(thread) is .Some(cursor) { subscribe(mut live, stream, .Thread(thread.clone()), cursor)? }
     }
+    for watch in state.media.keys_view() { watch_media(mut live, stream, watch)? }
     for thread in state.shells.keys_view() {
         if state.shells.get_view(thread) is .Some(pty) { attach(mut live, stream, thread, pty)? }
     }
@@ -172,6 +183,28 @@ priv fn incoming(stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Fr
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     match move op {
+        .Observe(watch) => {
+            if state.media.contains(watch) { return }
+            state.media.insert(watch.clone(), .None)
+            watch_media(mut live, stream, watch)?
+        }
+        .Stop(watch) => {
+            let _ = state.media.remove(watch)
+            for id in live.media.keys() {
+                if live.media.get_view(id) is .Some(lane) && lane.watch == watch {
+                    let _ = live.media.remove(id)
+                    live.lanes.reset(id)
+                    write(stream, live.limit, .LaneReset(id, "Stopped watching"))?
+                }
+            }
+        }
+        .ScreenInput(lease, input) => media_input(mut live, .Screen(move lease), input.framed())?
+        .StageInput(thread, message) => {
+            let watch = Watch.Stage(move thread)
+            if !state.media.contains(watch) { return }
+            if message is .View { .. } { state.media.insert(watch.clone(), .Some(message)) }
+            media_input(mut live, watch, message.framed())?
+        }
         .Watch(thread) => {
             if state.watched.contains(thread) { return }
             state.watched.insert(thread.clone(), Cursor {})
@@ -227,6 +260,7 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     }
     let reply = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail .Protocol("Invalid command reply") }
     match flight.purpose {
+        .Media(watch) => media_reply(mut live, stream, state, watch, reply)?
         .Resize => ()
         .Subscribe => if !(reply is .Core(.Subscribed)) { fail .Protocol("Expected subscription acknowledgement") }
         .Command(origin) => {
@@ -270,6 +304,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             let .Ok(op) = ops.try_recv() else { break }
             dispatch(mut state, mut live, stream, move op, out)?
         }
+        flush_media(mut live, stream)?
         flush_input(mut state, mut live, stream)?
         let .Some(frame) = incoming(stream, idle)? else { continue }
         idle = std.sys.Clock.now() + ftll.link.IDLE_NS
@@ -287,11 +322,19 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
                     terminal_data(mut state, mut terminal, data, out)?
                     live.terminals.insert(id, move terminal)
                 }
+                if live.media.remove(id) is .Some(lane) {
+                    media_data(mut lane, data.clone(), out)?
+                    live.media.insert(id, move lane)
+                }
                 if live.lanes.consume(id, data.len())? is .Some(credit) { write(stream, live.limit, move credit)? }
             }
             .LaneEnd(id) | .LaneReset(id, _) => {
                 live.lanes.reset(id)
                 let _ = live.terminals.remove(id)
+                if live.media.remove(id) is .Some(lane) {
+                    let _ = state.media.remove(lane.watch)
+                    emit(out, .Ended(lane.watch.clone()))?
+                }
             }
             .Request(id, _, _) => {
                 let error = ftll.protocol.RpcError { code: .Internal, message: "Unsupported client request" }
