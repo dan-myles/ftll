@@ -1,0 +1,35 @@
+namespace ftll.protocol.swarm
+
+test "serde swarm Command" {
+    for line in [
+        r#"{"command":"swarm.launch","batch":"sample","project":"sample","owner":{"swarm":"named","captain":"sample"},"title":"example","brief":"","items":[],"placement":{"on":"any"},"max_parallel":4,"retry":{"attempts":2,"failed":true,"lost_after_s":30},"collect":"report"}"#,
+        r#"{"command":"swarm.cancel","batch":"sample"}"#,
+        r#"{"command":"swarm.report","batch":"sample"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde swarm Reply" {
+    for line in [
+        r#"{"reply":"swarm.report","batch":"sample","text":"example"}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde swarm Event" {
+    for line in [
+        r#"{"event":"swarm.launched","batch":"sample","project":"sample","owner":{"swarm":"named","captain":"sample"},"title":"example","items":1}"#,
+        r#"{"event":"swarm.canceled","batch":"sample"}"#,
+        r#"{"event":"swarm.settled","batch":"sample","state":"running","rollup":{"queued":1,"running":1,"waiting":1,"done":1,"failed":1,"canceled":1}}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

@@ -1,0 +1,178 @@
+namespace ftll.protocol.swarm
+
+@derive(std.Json, Eq, Hash, Ord)
+@std.Json(transparent)
+pub struct BatchId {
+    pub value: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "swarm", rename_all: "snake_case")
+pub enum Owner {
+    Named {
+        captain: ftll.protocol.captain.CaptainId,
+    },
+    Project,
+}
+
+@derive(std.Json)
+pub struct ItemSpec {
+    @std.Json(omit_empty) pub project: Option<ftll.protocol.ProjectId> = .None,
+    pub key: str,
+    @std.Json(omit_empty) pub input: Option<str> = .None,
+    @std.Json(omit_empty) pub brief: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "on", rename_all: "snake_case")
+pub enum Placement {
+    Any,
+    Machines {
+        machines: Vec<ftll.protocol.MachineId>,
+    },
+}
+
+@derive(std.Json, Copy)
+pub struct Retry {
+    pub attempts: u32,
+    pub failed: bool = true,
+    pub lost_after_s: u32 = 30,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Collect {
+    None,
+    Report,
+    Review,
+}
+
+@derive(std.Json)
+pub struct Launch {
+    pub batch: BatchId,
+    pub project: ftll.protocol.ProjectId,
+    pub owner: Owner,
+    pub title: str,
+    pub brief: str = "",
+    pub items: Vec<ItemSpec>,
+    @std.Json(omit_empty) pub models: Vec<str> = [],
+    pub placement: Placement = .Any,
+    pub max_parallel: u32 = 4,
+    pub retry: Retry = Retry { attempts: 2 },
+    pub collect: Collect = .Report,
+    @std.Json(omit_empty) pub stages: Vec<str> = [],
+    @std.Json(omit_empty) pub worktree: Option<bool> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum ItemState {
+    Queued,
+    Starting,
+    Running,
+    Waiting,
+    Done,
+    Failed,
+    Canceled,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum BatchState {
+    Running,
+    Done,
+    Canceled,
+}
+
+@derive(std.Json)
+pub struct Item {
+    pub project: ftll.protocol.ProjectId,
+    pub key: str,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    pub state: ItemState,
+    pub attempt: u32,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub started_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub ended_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub note: Option<str> = .None,
+    @std.Json(omit_empty) pub answer: Option<str> = .None,
+}
+
+@derive(std.Json, Copy)
+pub struct Rollup {
+    pub queued: u32,
+    pub running: u32,
+    pub waiting: u32,
+    pub done: u32,
+    pub failed: u32,
+    pub canceled: u32,
+}
+
+@derive(std.Json)
+pub struct Batch {
+    pub id: BatchId,
+    pub project: ftll.protocol.ProjectId,
+    pub owner: Owner,
+    pub title: str,
+    pub by: str,
+    pub state: BatchState,
+    pub max_parallel: u32,
+    pub retry: Retry,
+    pub collect: Collect,
+    @std.Json(omit_empty) pub models: Vec<str> = [],
+    pub items: Vec<Item>,
+    pub created_at: i64,
+    @std.Json(omit_empty) pub ended_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub report: Option<bool> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "swarm.launch")
+    Launch {
+        @std.Json(flatten) value: Launch,
+    },
+    @std.Json(rename: "swarm.cancel")
+    Cancel {
+        batch: BatchId,
+    },
+    @std.Json(rename: "swarm.report")
+    Report {
+        batch: BatchId,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "swarm.report")
+    Report {
+        batch: BatchId,
+        text: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "swarm.launched")
+    Launched {
+        batch: BatchId,
+        project: ftll.protocol.ProjectId,
+        owner: Owner,
+        title: str,
+        items: u32,
+    },
+    @std.Json(rename: "swarm.canceled")
+    Canceled {
+        batch: BatchId,
+    },
+    @std.Json(rename: "swarm.settled")
+    Settled {
+        batch: BatchId,
+        state: BatchState,
+        rollup: Rollup,
+    },
+}
