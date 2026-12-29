@@ -9,7 +9,7 @@ priv fn board_refs(db: ftll.store.Db, args: Vec<ftll.store.Value>, reverse: bool
     items
 }
 
-priv fn board_task(db: ftll.store.Db, project: str, seq: u64) -> Option<ftll.protocol.hub.board.Task> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+pub fn board_task(db: ftll.store.Db, project: str, seq: u64) -> Option<ftll.protocol.hub.board.Task> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq.to_i64())]
     let sql = "SELECT title,status,priority,created,updated,lease_thread,lease_machine,lease_until,lease_title,branch,head,pr,round,cap,review_waiting,review_ask FROM board_tasks WHERE project=?1 AND seq=?2"
     let rows = db.query(sql, args)?

@@ -1,6 +1,6 @@
 namespace ftll.construct
 
-priv fn expire_board(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+pub fn expire_board(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let due = db.query("SELECT project,seq,lease_until FROM board_tasks WHERE lease_until IS NOT NULL AND lease_until<=?1 ORDER BY lease_until,project,seq", [.Integer(now)])?
     for row in due {
         let project = row[0].text()?
