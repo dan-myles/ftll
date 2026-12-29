@@ -28,3 +28,4 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | chief.rs | chief.blood, chief_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | credential.rs | credential.blood, credential_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | provision.rs | provision.blood, provision_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| secret.rs | secret.blood, secret_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
