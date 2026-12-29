@@ -2,19 +2,17 @@ namespace ftll.tools
 
 priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
     needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
+        remote(live,machine,request,action)?
+    }
+
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
         let routed = command.clone()
         let target = ftll.construct.destination(db,dir,mut routed) catch {
             ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Could not resolve the target.")
             _ => ?
         }
-        let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(move routed))
-        if target is .Some(machine) {
-            let bytes = live.request(machine,std.bytes.of_str(std.json.encode(envelope)),60000)?
-            defer bytes.zeroize()
-            let reply = std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail invalid("Invalid satellite reply.") }
-            return std.json.encode(reply)
-        }
+        if target is .Some(machine) { return remote(live,machine,request,.Command(move routed))? }
         local(db,dir,request,command,subjects,work) catch {
             ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Could not run the command.")
             _ => ?
@@ -51,3 +49,11 @@ pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.constr
             handle(db,dir,work,std.time.wall_ns()/1000000)?
         }
     }
+
+priv fn remote(live: ftll.construct.Live,machine: str,request: str,action: ftll.protocol.Request) -> str needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },action.clone())
+    let bytes = live.request(machine,std.bytes.of_str(std.json.encode(envelope)),60000)?
+    defer bytes.zeroize()
+    let reply = std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail invalid("Invalid satellite reply.") }
+    std.json.encode(reply)
+}

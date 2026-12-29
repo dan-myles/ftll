@@ -1,0 +1,20 @@
+namespace ftll.tools
+
+priv fn terminal(db: ftll.store.Db,dir: str,call: Call,action: str) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite,std.sys.Random,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let t = lookup(db,dir,field(call.args,"thread"))?
+    reach(db,call.agent,t,action!="list" && action!="read")?
+    let machine = machine_of(t)?
+    if action=="list" {
+        let reply = Router.satellite(machine,"${call.request}/list",.Plain(.TerminalList { thread: t.id.clone() }))?
+        let .Ok(.Terminals { terminals }) = try std.json.decode<ftll.protocol.CoreReply>(reply) else { fail invalid("Invalid terminal list.") }
+        return rendered("{\"terminals\":${std.json.encode(terminals)}}")?
+    }
+    if action!="close" { fail invalid("Terminal lanes are unavailable.") }
+    if receipt(db,call)? is .Some(saved) { return saved.clone() }
+    let name = if call.args.get_view("terminal").is_some() { field(call.args,"terminal") } else { "agent" }
+    let .Some(id) = ftll.protocol.TerminalId.parse(name) else { fail invalid("A terminal's name is 1 to 128 letters, digits, `.`, `_` or `-`.") }
+    let reply = Router.satellite(machine,"${call.request}/close",.Plain(.TerminalClose { thread: t.id.clone(),terminal: id.clone() }))?
+    let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(reply) else { fail invalid("The machine did not confirm the close.") }
+    keep(db,call,rendered("{\"terminal\":${std.json.encode(id)},\"status\":\"closed\"}")?)?
+}

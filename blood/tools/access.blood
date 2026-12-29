@@ -31,7 +31,7 @@ priv fn outside(db: ftll.store.Db, device: Option<str>) -> Agent needs { ftll.st
     if rows.is_empty() { fail refused("This device is no longer paired.") }
     let scopes = rows[0][1].text()?.split(",")
     if !scopes.contains("read") { fail refused("This device needs the read scope.") }
-    .Outside { name: rows[0][0].text()?, link: .Device { id: id.clone(), scopes } }
+    .Outside { name: agent_name(rows[0][0].text()?), link: .Device { id: id.clone(), scopes } }
 }
 
 priv fn lookup(db: ftll.store.Db, dir: str, id: str) -> ftll.protocol.Thread needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {

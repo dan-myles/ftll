@@ -56,3 +56,7 @@ pub fn visual_command(db: ftll.store.Db, blobs: ftll.blobs.Blobs, pool: std.sync
     let _ = db.execute("INSERT OR REPLACE INTO visual_renders(blob,used_at) VALUES(?1,?2)",[.Text("${blob.as_str()}"),.Integer(now)])?
     std.json.encode(ftll.protocol.VisualReply.Rendered { blob,width: png.width,height: png.height,scale: 2.0,cut: if png.cut { .Some(true) } else { .None } })
 }
+
+priv layer CheckedHtml: ftll.construct.ArtifactHtml {
+    fn allowed(html: str) -> bool { (try ftll.visual.sanitize(html)) is .Ok(_) }
+}

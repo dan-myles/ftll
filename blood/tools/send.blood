@@ -27,7 +27,7 @@ priv fn started(db: ftll.store.Db, call: Call, id: str, machine: str, depth: i64
     needs { Router, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let request = "${call.request}/$step"
     let cmd = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: id.clone() }, text: text.clone(), delivery: if steer { .Steer } else { .Queue } }
-    let response = Router.command(request, .Core(move cmd))?
+    let response = Router.satellite(machine,request,.Command(.Core(move cmd)))?
     let reply = std.json.decode<ftll.protocol.CoreReply>(response) catch { _ => fail invalid("Invalid message reply.") }
     let sent = Sent { thread: id.clone(), machine: machine.clone(), run: .None, queued: .None, hop: depth, status: "running" }
     let pending: ftll.store.Value = .Null
@@ -167,11 +167,11 @@ priv fn launch(db: ftll.store.Db, dir: str, call: Call) -> Launched
     if child.project != project || child.id.value == agent_key(call.agent) { fail refused("Invalid child thread.") }
     if pin is .Some(login) {
         let revision = if child.login is .Some(current) { current.revision } else { 0 }
-        let confirmed = Router.command("${call.request}/login", .Core(.ThreadLoginSet { thread: child.id.clone(), revision, selection: .Pin(login.clone()) }))?
+        let confirmed = Router.satellite(machine,"${call.request}/login", .Command(.Core(.ThreadLoginSet { thread: child.id.clone(), revision, selection: .Pin(login.clone()) })))?
         let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(confirmed) else { fail refused("The machine did not confirm the child's login.") }
     }
     if input.runtime_mode is .Some(mode) {
-        let confirmed = Router.command("${call.request}/mode", .Core(.ThreadRuntimeModeSet { thread: child.id.clone(), mode }))?
+        let confirmed = Router.satellite(machine,"${call.request}/mode", .Command(.Core(.ThreadRuntimeModeSet { thread: child.id.clone(), mode })))?
         let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(confirmed) else { fail refused("The machine did not confirm the child's runtime mode.") }
     }
     let id = child.id.value

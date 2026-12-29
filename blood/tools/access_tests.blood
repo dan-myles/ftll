@@ -1,6 +1,12 @@
 namespace ftll.tools
 
 priv layer Inspect: Router {
+    fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
+        if machine=="m" && action is .Command(.Core(.MessageSend { thread,text,.. })) && text.contains("hello") {
+            return std.json.encode(ftll.protocol.CoreReply.MessageSent { item: ftll.protocol.TurnItemId { value: "item" },run: ftll.protocol.RunId { value: "$request/${thread.value}" } })
+        }
+        fail refused("unexpected satellite request")
+    }
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
         if command is .Core(.ThreadRename { thread, title }) {
             return std.json.encode("$request ${thread.value} $title")
@@ -97,6 +103,8 @@ test "link ownership precedes replay and command targets come from the typed act
         assert uplink(db,dir,"m",drawing,10)? == drawn
         db.batch("DELETE FROM captain_sessions")?
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
+        let sent = invoke(db,dir,"m","send",r#"{"action":"send","thread":"child","text":"hello","machine":"other"}"#)?
+        assert sent.error.is_none() && sent.text.contains("send/send/child")
         let args = r#"{"action":"rename","thread":"child","title":"first","command":"thread.delete","caller":"sibling"}"#
         let first = invoke(db, dir, "m", "r", args)?
         assert first.error.is_none() && first.text.contains("r/rename")
@@ -119,6 +127,14 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','ci','client','read','active',X'00',1)")?
+        let ping = r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#
+        let peer = ftll.construct.Peer { remote: true,secure: false }
+        let random = std.enc.hex_str(std.sys.Random.bytes(32)?)
+        let auth = "Bearer local:$random"
+        assert outside_http(db,"",peer,random,HttpRequest { authorization: auth.clone(),method: "POST",body: ping.clone() },2)?.status == 401
+        peer.remote = false
+        assert outside_http(db,"",peer,random,HttpRequest { authorization: "Bearer bogus",method: "POST",body: ping.clone() },2)?.status == 401
+        assert outside_http(db,"",peer,random,HttpRequest { authorization: auth.clone(),method: "POST",body: ping.clone() },2)?.body.contains("result")
         let work = ftll.construct.Work.Command { request: "r", device: .Some("d"), json: r#"{"kind":"command","command":"tool.call","tool":"thread","arguments":{"action":"rename","thread":"t","title":"ok","scopes":["admin"]}}"# }
         assert handle(db, "", work, 1)?.contains("operate")
         db.batch("UPDATE devices SET scopes='read,operate'")?

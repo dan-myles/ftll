@@ -57,6 +57,7 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         return result
     }
     if call.tool == "inbox" { return inbox(db, call, action)? }
+    if call.tool == "terminal" { return terminal(db,dir,call,action)? }
     if call.tool == "thread" { return thread_action(db, dir, call, action)? }
     if call.tool == "commander" { return idea(db, dir, call)? }
     if call.tool == "machine" { return machines(db, dir, call)? }
@@ -92,6 +93,10 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
         }
         let id = input.request.value
         if id.starts_with("dispatch:") || id.starts_with("outside:") || id.contains("/") { fail refused("Reserved request id.") }
+        if input.arguments.len()>ftll.protocol.MAX_ARGUMENTS { fail invalid("The arguments are too large.") }
+        if input.tool=="project_artifact" {
+            provide { CheckedHtml } { return ftll.construct.project_artifact(db,dir,t,input,now)? }
+        }
         if input.tool=="project_memory" { return ftll.construct.project_memory(db,dir,t,input,now)? }
         let turn: Option<str> = match input.run { .Some(r) => .Some(r.value.clone()), .None => .None }
         let call = Call { agent: .Thread(move t), request: id.clone(), tool: input.tool.clone(), args: arguments(input.arguments)?, run: turn, now }

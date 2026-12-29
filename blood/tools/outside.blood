@@ -1,0 +1,57 @@
+namespace ftll.tools
+
+pub struct HttpReply {
+    pub status: u16
+    pub body: str
+    pub json: bool = false
+}
+
+priv fn agent_name(raw: str) -> str {
+    let name = ""
+    for c in raw.trim().chars() {
+        if name.len()==64 { break }
+        if c<128 && (std.text.is_ascii_alnum(c.to_u8()) || c=='.' || c=='_' || c=='-') { std.text.push_char(mut name,c) }
+        else { name.push("-") }
+    }
+    if name.is_empty() { "agent" } else { name }
+}
+
+pub struct HttpRequest {
+    pub authorization: str
+    pub method: str
+    pub body: str
+}
+
+pub fn outside_http(db: ftll.store.Db,dir: str,peer: ftll.construct.Peer,local: str,input: HttpRequest,now: i64) -> HttpReply
+    needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let denied = HttpReply { status: 401,body: "Invalid MCP credential" }
+    let .Ok(raw) = try std.text.strip_prefix(input.authorization,"Bearer ") else { return denied }
+    let token = raw.trim()
+    defer std.text.zeroize(mut token)
+    if token.is_empty() || token.len()>1024 { return denied }
+    let auth = if token.starts_with("local:") {
+        if local.is_empty() || token.len()==6 || peer.remote { return denied }
+        token.clone()
+    } else { "token:$token" }
+    let hello = ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION,role: .Client,name: "mcp",auth: .Some(auth) }
+    let caller = ftll.construct.admit(db,hello,peer,local,now) catch {
+        ftll.construct.Rejected { code: "role",.. } => return HttpReply { status: 403,body: "that token is a satellite's, not an agent's" }
+        ftll.construct.Rejected { .. } => return denied
+        _ => ?
+    }
+    if input.method!="POST" { return HttpReply { status: 405,body: "post JSON-RPC messages" } }
+    if input.body.len()>1048576 { return HttpReply { status: 413,body: "message is too large" } }
+    let device: Option<str> = match caller { .Owner => .None,.Device { id,.. } => .Some(id.clone()) }
+    let agent = outside(db,device) catch { ftll.construct.Rejected { .. } => return denied, _ => ? }
+    match ftll.mcp.receive(.Outside,input.body) {
+        .Notification => HttpReply { status: 202,body: "" }
+        .Reply(reply) => HttpReply { status: 200,body: reply.clone(),json: true }
+        .Invoke { id,call } => {
+            let nonce = std.sys.Random.bytes(12) catch { std.os.Errno { .. } => return HttpReply { status: 500,body: "Cannot allocate request" } }
+            let request = "outside:${device.clone() ?? "owner"}:http:${std.enc.hex_str(nonce)}"
+            let args = arguments(call.arguments) catch { e => return HttpReply { status: 200,body: ftll.mcp.rendered(id,ftll.protocol.ToolResult.error(e.message)),json: true } }
+            let result = run(db,dir,Call { agent,request,tool: call.tool.clone(),args,now })?
+            HttpReply { status: 200,body: ftll.mcp.rendered(id,result),json: true }
+        }
+    }
+}

@@ -3,7 +3,7 @@ namespace ftll.tools
 @derive(std.Json)
 priv struct Lead { project: str, captain: Option<str>, name: str }
 priv struct Ranked { points: u64, lead: Lead }
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct Received { idea: i64, received: bool = true }
 
 priv fn terms(text: str) -> Set<str> {

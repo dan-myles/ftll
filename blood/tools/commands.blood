@@ -1,6 +1,7 @@
 namespace ftll.tools
 
 pub service Router {
+    fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected }
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected }
 }
 

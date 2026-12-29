@@ -11,19 +11,20 @@ session or scopes from arguments.
 | ftll-commander/src | Blood | Remaining work |
 | --- | --- | --- |
 | tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Chief decision requests, pauses and targeted audit are wired. Concurrent claims and mirror wait remain. |
-| tools/outside.rs | dispatch | Paired tool.call. HTTP bearer listener and stdio host remain. |
+| tools/outside.rs | dispatch | Paired tool.call. outside_http admits a bearer with the construct authentication layer. The host must restrict peers to the local machine or LAN, terminate TLS and bound the body before buffering. HTTP listener and stdio host remain. |
 | tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Crew Inbox projection is transactional. Wake and app Inbox projection remain. |
 | tools/ask/private.rs | | Missing. Secret answers fail closed. |
 | tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Local commands need their registered handlers. Stream actions and remaining typed reads missing. |
 | tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Chief launches reserve tokens. Transfer, offline reconciliation, reservation release and wake-driven waits remain. |
 | chief/idea | idea | Intake, ranking, delivery and audit. User choice and undo need chief integration. |
-| tools/terminal.rs, devices.rs | | Missing. |
+| tools/terminal.rs, devices.rs | terminal | List and close via the satellite. Interactive lanes and devices missing. |
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. Transcript feed, subscriptions and act remain. |
 | visual.rs | visual | Route visual work to visual_command(db, blobs, pool, work, now) with live ftll.visual workers. Sanitized HTML and checked charts render to the blob store. Browser links, prewarming and cleanup remain. |
 | hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. tasks and lease implement edits, claims, dependencies, completion, review limits and unblocking. Task moves call the scheduler. Automatic captain labels remain. |
 | hub/outbox.rs | hub | notify_user for project leads, timers in timers.blood and two-hop project messaging in federation.blood. Construct notices, grooming, bootstrap and dream triggers remain. |
 | hub/memory/tool.rs | dispatch | project_memory uses the construct handler after verifying the calling thread. Dream inputs and finish remain. |
+| hub/artifact/tool.rs | dispatch, visual | project_artifact delegates to construct with the visual HTML sanitizer. Host upload support remains. |
 
 ## Human actions
 
