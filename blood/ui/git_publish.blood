@@ -94,10 +94,18 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let f = app.git.form
     if f.action.commits() {
+        v.row("selection", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
+            ftll.design.label(mut v, t, "source", app.git.workspace.current, ftll.design.TEXT_CODE, t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            let total = app.git.reader.files.len()
+            let selected = total - std.num.min(total, f.excluded.len())
+            let count = if selected == total { if total == 1 { "1 file" } else { "$total files" } } else { "$selected of $total files" }
+            git_button(mut v, t, "paths", if f.details { "$count  ⌃" } else { "$count  ⌄" }, .Edit(.Details))
+        }
+        if f.details { commit_paths(app, mut v) }
         ftll.design.label(mut v, t, "commit", "Commit message", ftll.design.TEXT_READ_STRONG, t.ink)
         git_editor(mut v, t, f, .Commit)
-    }
-    if f.action.commits() {
         v.row("pull", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
             v.col("name", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "title", "Pull request", ftll.design.TEXT_READ_STRONG, t.ink)
@@ -117,10 +125,6 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
     }
     git_editor(mut v, t, f, .Pull)
     sheet_switch(mut v, t, "draft", "Create as draft", f.draft, .Git(.Edit(.Draft)))
-    if f.action.commits() {
-        ftll.design.label(mut v, t, "files", "Files to commit", ftll.design.TEXT_READ_STRONG, t.ink)
-        commit_paths(app, mut v)
-    }
 }
 
 priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {

@@ -82,6 +82,11 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
     git_bind(mut app)
     app.git.actions_open = false
     match move msg {
+        .Command(4) => {
+            if app.git.pending.is_none() && app.git.proposal.is_none() && app.nav.sheet.is_none() && app.nav.page.is_none() && app.nav.panel.is_none() && !app.thread.value.is_empty() {
+                git_edit(mut app, .Begin(.CommitPushPr))
+            }
+        }
         .Command(n) => {
             let page = n >= 2 || (app.nav.page is .Some(route) && route.area == .Git)
             cmds.send(.Navigate(Route { area: .Git, place: if page { .Page } else { .Panel }, path: if n == 2 { "pulls" } else if n == 3 { "issues" } else { "changes" } }))
@@ -101,6 +106,9 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Cancel => app.git.proposal = .None
         .Confirm => {
             let .Some(proposal) = std.mem.replace(mut app.git.proposal, .None) else { return }
+            if proposal.command is .Core(.GitAction { .. }) && app.nav.panel.is_none() && app.nav.page.is_none() {
+                app.nav.panel = .Some(Route { area: .Git, place: .Panel, path: "changes" })
+            }
             review_confirm(mut app, move proposal.command)
         }
         _ if app.git.proposal.is_some() => ()
@@ -223,7 +231,10 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
     }
 }
 
-priv fn git_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+priv fn git_area_commands(app: App, mut entries: Vec<CommandEntry>) {
+    if app.nav.sheet.is_none() && app.nav.page.is_none() && app.nav.panel.is_none() && !app.thread.value.is_empty() {
+        entries.push(CommandEntry { id: "git.publish", title: "Commit, push and open PR", command: .Area(.Git, 4) })
+    }
     entries.push(CommandEntry { id: "pulls.show", title: "Pull requests", command: .Area(.Git, 2) })
     entries.push(CommandEntry { id: "issues.show", title: "Repository issues", command: .Area(.Git, 3) })
     entries.push(CommandEntry { id: "git.changes", title: "Show changes", command: .Area(.Git, 1), chord: 'g', shift: true, shortcut: "⇧⌘G" })
