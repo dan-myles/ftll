@@ -1,0 +1,128 @@
+namespace ftll.imports
+
+// Replace comments with whitespace so tokens cannot be joined. A trailing
+// comma is dropped only when its next non-space token closes the container.
+pub fn strip_jsonc(text: str) -> str {
+    let out = ""
+    let quoted = false
+    let escape = false
+    let comma = false
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        i += 1
+        if quoted {
+            if escape { escape = false }
+            else if b == 92 { escape = true }
+            else if b == 34 { quoted = false }
+            continue
+        }
+        if b == 47 && i < text.len() && (text.byte(i) == 47 || text.byte(i) == 42) {
+            out.push(text[start..i-1])
+            if text.byte(i) == 47 {
+                while i < text.len() && text.byte(i) != 10 { i += 1 }
+            } else {
+                i += 1
+                while i+1 < text.len() && !(text.byte(i) == 42 && text.byte(i+1) == 47) { i += 1 }
+                if i+1 >= text.len() { out.zeroize(); return "" }
+                i += 2
+            }
+            start = i
+            out.push(" ")
+            continue
+        }
+        if b == 32 || b == 10 || b == 13 || b == 9 { continue }
+        if comma {
+            if b != 93 && b != 125 { out.push(",") }
+            comma = false
+        }
+        if b == 44 { out.push(text[start..i-1]); start = i; comma = true }
+        if b == 34 { quoted = true }
+    }
+    out.push(text[start..text.len()])
+    move out
+}
+
+priv fn wipe_json(move json: std.json.Value) {
+    match move json {
+        .Str { value } => value.zeroize()
+        .List { items } => while items.len() > 0 { wipe_json(items.pop()) }
+        .Object { keys,values } => {
+            while keys.len() > 0 { let key = keys.pop(); key.zeroize() }
+            while values.len() > 0 { wipe_json(values.pop()) }
+        }
+        _ => ()
+    }
+}
+
+priv fn config(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, project: str) needs { std.sys.Fs,std.sys.Env } {
+    let .Some(text) = text_file(path,16777216) else { return }
+    defer text.zeroize()
+    let json = if source == .Codex {
+        let .Ok(parsed) = try toml.parse(text) else { scan.shown.notes.push("Skipped unreadable Codex settings"); return }
+        toml.encode_json(parsed,false)
+    } else { strip_jsonc(text) }
+    defer json.zeroize()
+    let .Ok(root) = try std.json.Value.parse(json) else { scan.shown.notes.push("Skipped unreadable MCP settings"); return }
+    defer wipe_json(move root)
+    match source {
+        .Claude | .Cursor => {
+            if root.get_view("mcpServers") is .Some(obj) { servers(mut scan,source,path,obj) }
+            if source == .Claude && root.get_view("projects") is .Some(projects) && projects.get_view(project) is .Some(row) && row.get_view("mcpServers") is .Some(obj) {
+                servers(mut scan,source,path,obj)
+            }
+        }
+        .Codex => if root.get_view("mcp_servers") is .Some(obj) { servers(mut scan,source,path,obj) }
+        .OpenCode => {
+            if root.get_view("mcp") is .Some(mcp) {
+                if mcp.get_view("servers") is .Some(obj) { servers(mut scan,source,path,obj) }
+                else { servers(mut scan,source,path,mcp) }
+            }
+            for key in ["agent","agents"] {
+                let .Some(.Object { keys,values }) = root.get_view(key) else { continue }
+                for i in 0..keys.len() {
+                    let prompt = field(values[i],"system") ?? (field(values[i],"prompt") ?? "")
+                    agent(mut scan,source,path,keys[i],values[i],prompt)
+                }
+            }
+            for instruction in strings(root,"instructions") {
+                let file = if instruction.starts_with("/") { instruction.clone() } else { "${scan.home}/.config/opencode/$instruction" }
+                let name = std.path.file_name(file) ?? "rule"
+                let stem = std.path.with_extension(name,"") ?? name.clone()
+                rule(mut scan,source,file,item_name("opencode-$stem"))
+            }
+        }
+    }
+}
+
+pub fn scan(home: str, project: str, machine: str, sources: Vec<ftll.protocol.setup.Source>) -> Scan needs { std.sys.Env,std.sys.Fs } {
+    let result = Scan { home: home.clone(),shown: ftll.protocol.setup.Scan { machine: machine.clone(),found: [] },candidates: [] }
+    for source in sources {
+        match source {
+            .Claude => {
+                folder(mut result,source,"$home/.claude/skills",true)
+                folder(mut result,source,"$home/.claude/agents",false)
+                for path in ["$home/.claude.json","$home/.claude/settings.json","$home/.claude/settings.local.json","$project/.mcp.json"] { config(mut result,source,path,project) }
+                rule(mut result,source,"$home/.claude/CLAUDE.md","claude-md")
+            }
+            .Codex => {
+                config(mut result,source,"$home/.codex/config.toml",project)
+                folder(mut result,source,"$home/.codex/skills",true)
+                rule(mut result,source,"$home/.codex/AGENTS.md","codex-agents-md")
+            }
+            .Cursor => {
+                config(mut result,source,"$project/.cursor/mcp.json",project)
+                if project != home { config(mut result,source,"$home/.cursor/mcp.json",project) }
+            }
+            .OpenCode => {
+                let dir = "$home/.config/opencode"
+                for file in ["opencode.json","opencode.jsonc","config.json"] { config(mut result,source,"$dir/$file",project) }
+                for name in ["agent","agents"] { folder(mut result,source,"$dir/$name",false) }
+                for name in ["skill","skills"] { folder(mut result,source,"$dir/$name",true) }
+                rule(mut result,source,"$dir/AGENTS.md","opencode-agents-md")
+            }
+        }
+    }
+    move result
+}

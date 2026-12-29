@@ -1,0 +1,146 @@
+namespace ftll.imports
+
+pub fn looks_secret(key: str, value: str) -> bool {
+    if value.trim().is_empty() || !ftll.protocol.config.secret_refs(value).is_empty() { return false }
+    let upper = std.text.ascii_upper_str(key)
+    for word in ["TOKEN","SECRET","PASSWORD","PASSWD","API_KEY","APIKEY","ACCESS_KEY","PRIVATE_KEY","CREDENTIAL","COOKIE","AUTHORIZATION","X-API-KEY","API-KEY"] {
+        if upper.contains(word) { return true }
+    }
+    if upper.ends_with("_KEY") || upper.ends_with("_PAT") { return true }
+    for prefix in ["sk-","sk_","ghp_","gho_","ghs_","ghu_","github_pat_","glpat-","xoxb-","xoxp-","AKIA","AIza","Bearer ","hf_","npm_","shpat_"] {
+        if value.starts_with(prefix) { return true }
+    }
+    if value.len() < 32 { return false }
+    let digit = false
+    let letter = false
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b >= '0' && b <= '9' { digit = true }
+        else if std.text.is_ascii_alnum(b) { letter = true }
+        else if b != '-' && b != '_' && b != '=' && b != '+' { return false }
+    }
+    digit && letter
+}
+
+priv fn secret_name(text: str) -> str {
+    let name = ""
+    for c in std.text.ascii_upper_str(text).chars() {
+        if name.len() == ftll.protocol.config.MAX_NAME { break }
+        if c >= '0' && c <= '9' && name.is_empty() { name.push("_") }
+        if c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' { name.push_scalar(c) } else { name.push("_") }
+    }
+    if ftll.protocol.config.is_secret_name(name) { move name } else { "SECRET" }
+}
+
+priv fn remember(mut entry: Candidate, name: str, what: str, move raw: Option<str>) {
+    let present = false
+    if move raw is .Some(text) {
+        if text.is_empty() || entry.values.contains(name) { text.zeroize() }
+        else { entry.values.insert(name.clone(),move text) }
+        present = entry.values.contains(name)
+    }
+    entry.secrets.push(ftll.protocol.setup.FoundSecret { name: name.clone(),what: what.clone(),has_value: present })
+}
+
+priv fn replace_value(mut entry: Candidate, server: str, kind: str, key: str, value: str)
+    -> str needs { std.sys.Env } {
+    let what = "$kind $key of mcp:$server"
+    if value.starts_with("$") {
+        let end = value.len()
+        let name = if value.starts_with(r#"${"#) && value.ends_with("}") { value[2..end-1].clone() } else { value[1..end].clone() }
+        if ftll.protocol.config.is_secret_name(name) {
+            remember(mut entry,name,what,std.sys.Env.var(name))
+            return "secret:$name"
+        }
+    }
+    let out = ""
+    let pos: u64 = 0
+    while pos < value.len() {
+        let .Ok(at) = try value[pos..value.len()].find(r#"${"#) else { break }
+        let start = pos+at+2
+        let .Ok(close) = try value[start..value.len()].find("}") else { break }
+        let name = value[start..start+close].clone()
+        if !ftll.protocol.config.is_secret_name(name) { break }
+        remember(mut entry,name,what,std.sys.Env.var(name))
+        out.push(value[pos..start-2])
+        out.push("{secret:$name}")
+        pos = start+close+1
+    }
+    if pos > 0 { out.push(value[pos..value.len()]); return move out }
+    if looks_secret(key,value) {
+        let name = secret_name("${server}_$key")
+        remember(mut entry,name,what,.Some(value.clone()))
+        return "secret:$name"
+    }
+    value.clone()
+}
+
+priv fn field(obj: std.json.Value, key: str) -> Option<str> {
+    let .Some(value) = obj.get_view(key) else { return .None }
+    value.as_str()
+}
+
+priv fn strings(obj: std.json.Value, key: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let .Some(value) = obj.get_view(key) else { return [] }
+    if value is .List { items } {
+        for i in 0..items.len() { if items[i].as_str() is .Some(s) { result.push(move s) } }
+    } else if value.as_str() is .Some(s) { result.push(move s) }
+    move result
+}
+
+priv fn variables(mut entry: Candidate, server: str, kind: str, obj: std.json.Value, key: str, mut result: Map<str,str>) needs { std.sys.Env } {
+    let .Some(.Object { keys,values }) = obj.get_view(key) else { return }
+    for i in 0..keys.len() {
+        let value = if values[i].is_bool() || values[i].is_number() { values[i].encode() }
+            else if values[i].as_str() is .Some(s) { s.clone() } else { continue }
+        defer value.zeroize()
+        result.insert(keys[i].clone(),replace_value(mut entry,server,kind,keys[i],value))
+    }
+}
+
+priv fn server(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, name: str, obj: std.json.Value) needs { std.sys.Env } {
+    let disabled = (obj.get_view("disabled") is .Some(v) && v.as_bool() == .Some(true)) ||
+        (obj.get_view("enabled") is .Some(e) && e.as_bool() == .Some(false))
+    let entry = Candidate { item: .Rule(ftll.protocol.config.Rule { name: name.clone(),text: "" }) }
+    let detail = "Remote MCP server"
+    let transport: ftll.protocol.config.Transport = if field(obj,"url") is .Some(url) {
+        if url.contains("@") || url.contains("?") || url.contains("#") {
+            scan.shown.notes.push("Skipped mcp:$name because its URL may contain credentials")
+            return
+        }
+        let headers: Map<str,str> = Map.new()
+        variables(mut entry,name,"header",obj,"headers",mut headers)
+        if source == .Codex {
+            if field(obj,"bearer_token_env_var") is .Some(key) && ftll.protocol.config.is_secret_name(key) {
+                remember(mut entry,key,"header Authorization of mcp:$name",std.sys.Env.var(key))
+                headers.insert("Authorization","Bearer {secret:$key}")
+            }
+            variables(mut entry,name,"header",obj,"http_headers",mut headers)
+        }
+        .Remote { url: url.clone(),headers: move headers }
+    } else {
+        let command = strings(obj,"command")
+        for arg in strings(obj,"args") { command.push(arg.clone()) }
+        if command.is_empty() { return }
+        for arg in command {
+            if looks_secret("",arg) || arg.contains("--token") || arg.contains("--api-key") || arg.contains("--password") {
+                scan.shown.notes.push("Skipped mcp:$name because its command may contain credentials")
+                return
+            }
+        }
+        let env: Map<str,str> = Map.new()
+        variables(mut entry,name,"env",obj,if obj.get_view("env").is_some() { "env" } else { "environment" },mut env)
+        detail = "Local MCP server"
+        .Local { command: move command,env: move env,cwd: field(obj,"cwd") }
+    }
+    entry.item = .Mcp(ftll.protocol.config.McpServer { name: name.clone(),transport: move transport,disabled,broker: [] })
+    add(mut scan,source,path,detail,move entry)
+}
+
+priv fn servers(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, obj: std.json.Value) needs { std.sys.Env } {
+    let .Object { keys,values } = obj else { return }
+    for i in 0..keys.len() {
+        if values[i].is_object() { server(mut scan,source,path,item_name(keys[i]),values[i]) }
+    }
+}

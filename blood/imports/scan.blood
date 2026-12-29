@@ -1,0 +1,120 @@
+namespace ftll.imports
+
+priv struct File {
+    path: str
+    bytes: u64
+    executable: bool
+}
+
+priv struct Candidate {
+    item: ftll.protocol.config.Item
+    files: Vec<File> = []
+    root: str = ""
+    secrets: Vec<ftll.protocol.setup.FoundSecret> = []
+    values: Map<str,str> = Map.new()
+}
+
+pub struct Scan {
+    pub shown: ftll.protocol.setup.Scan
+    priv candidates: Vec<Candidate>
+    priv home: str
+}
+
+priv fn invalid() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "bad_request",message: "Import source unavailable or changed" }
+}
+
+priv fn wipe(move candidate: Candidate) {
+    for key in candidate.values.keys() {
+        if candidate.values.remove(key) is .Some(raw) { raw.zeroize() }
+    }
+}
+
+pub fn close(move scan: Scan) {
+    while !scan.candidates.is_empty() {
+        if scan.candidates.try_pop() is .Some(candidate) { wipe(move candidate) }
+    }
+}
+
+pub fn item_name(text: str) -> str {
+    let result = ""
+    for c in text.chars() {
+        if result.len() == ftll.protocol.config.MAX_NAME { break }
+        if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { result.push_scalar(c) }
+        else if !result.is_empty() { result.push_scalar(if c == '.' || c == '_' { c } else { '-' }) }
+    }
+    if result.is_empty() { "item" } else { move result }
+}
+
+priv fn add(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, detail: str, move candidate: Candidate) {
+    let reference = candidate.item.reference()
+    let from = if path.starts_with("${scan.home}/") { "~${path[scan.home.len()..path.len()]}" } else { path.clone() }
+    for row in scan.shown.found {
+        if row.item == reference {
+            scan.shown.notes.push("Skipped duplicate $reference in $from. Kept ${row.from_}.")
+            wipe(move candidate)
+            return
+        }
+    }
+    if candidate.files.is_empty() && (try candidate.item.validate()).is_err() {
+        scan.shown.notes.push("Skipped invalid $reference in $from")
+        wipe(move candidate)
+        return
+    }
+    for name in candidate.values.keys() {
+        for previous in scan.candidates {
+            if previous.values.get_view(name) is .Some(held) && candidate.values.get_view(name) is .Some(value) && held != value {
+                scan.shown.notes.push("Different values for $name. Using the first.")
+                if candidate.values.remove(name) is .Some(old) { old.zeroize() }
+                candidate.values.insert(name.clone(),held.to_owned())
+                break
+            }
+        }
+    }
+    scan.shown.found.push(ftll.protocol.setup.Found { source,item: move reference,from_: move from,detail: detail.clone(),secrets: candidate.secrets.clone() })
+    scan.candidates.push(move candidate)
+}
+
+pub fn Scan.secret(scan: Scan, index: u64, name: str) -> ftll.protocol.config.SecretValue fails { ftll.construct.Rejected } {
+    if index >= scan.candidates.len() { fail invalid() }
+    let .Some(value) = scan.candidates[index].values.lookup(name) else { fail invalid() }
+    ftll.protocol.config.SecretValue { value: move value }
+}
+
+pub fn Scan.item(scan: Scan, index: u64, dir: str) -> ftll.protocol.config.Item
+    needs { std.sys.Fs,std.sys.Random } fails { ftll.construct.Rejected } {
+    if index >= scan.candidates.len() { fail invalid() }
+    let entry = scan.candidates[index]
+    let .Skill(info) = entry.item else { return entry.item.clone() }
+    let store = ftll.blobs.Blobs { dir: "$dir/blobs" }
+    let result = info.clone()
+    for file in entry.files {
+        let bytes = read("${entry.root}/${file.path}",file.bytes) catch { _ => fail invalid() }
+        defer bytes.zeroize()
+        if bytes.len() != file.bytes { fail invalid() }
+        let blob = store.store(bytes) catch { _ => fail invalid() }
+        result.files.push(ftll.protocol.config.SkillFile { path: file.path.clone(),blob: move blob,size: file.bytes,executable: if file.executable { .Some(true) } else { .None } })
+    }
+    result.validate() catch { _ => fail invalid() }
+    .Skill(move result)
+}
+
+priv fn read(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow) catch { _ => fail invalid() }
+    defer std.sys.Fs.close_quiet(move fd)
+    let meta = std.sys.Fs.stat_fd(fd) catch { _ => fail invalid() }
+    if meta.kind != .File || meta.len > limit { fail invalid() }
+    let data = std.bytes.Bytes.with_capacity(meta.len)
+    errdefer data.zeroize()
+    while data.len() < meta.len {
+        let got = std.sys.Fs.read_at(fd,data.len(),meta.len-data.len(),mut data) catch { _ => fail invalid() }
+        if got == 0 { fail invalid() }
+    }
+    std.bytes.Bytes.into_vec(move data)
+}
+
+priv fn text_file(path: str, limit: u64) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(raw) = try read(path,limit) else { return .None }
+    defer raw.zeroize()
+    try std.text.from_utf8_slice(raw)
+}

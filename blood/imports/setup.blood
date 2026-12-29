@@ -1,0 +1,52 @@
+namespace ftll.imports
+
+priv fn clear(state: std.sync.Shared<std.sync.Mutex<Option<Scan>>>) {
+    let old = std.sync.Shared.with_mutex(state) { mut current => current.take() }
+    if move old is .Some(scan) { close(move scan) }
+}
+
+// Each setup command gets a private scan. Only the display model crosses
+// the wire, and blobs are staged only for the selected skill.
+priv layer Local(move home: str, move dir: str, move machine: str): ftll.setup.Import needs { std.sys.Env,std.sys.Fs,std.sys.Random } {
+    let state: std.sync.Shared<std.sync.Mutex<Option<Scan>>> = std.sync.Shared.new_mutex<Option<Scan>>(.None)
+    defer clear(state)
+
+    fn begin() fails { ftll.construct.Rejected } {
+        if home.is_empty() || !home.starts_with("/") { fail invalid() }
+        clear(state)
+    }
+
+    fn end() { clear(state) }
+
+    fn scan(sources: Vec<ftll.protocol.setup.Source>) -> ftll.protocol.setup.Scan fails { ftll.construct.Rejected } {
+        clear(state)
+        std.sync.Shared.with_mutex(state) { mut current =>
+            let found = ftll.imports.scan(home,home,machine,sources)
+            let shown = found.shown.clone()
+            current = .Some(move found)
+            move shown
+        }
+    }
+
+    fn item(index: u64) -> ftll.protocol.config.Item fails { ftll.construct.Rejected } {
+        std.sync.Shared.with_mutex(state) { mut current =>
+            let .Some(found) = current else { fail invalid() }
+            found.item(index,dir)?
+        }
+    }
+
+    fn secret(index: u64, name: str) -> ftll.protocol.config.SecretValue fails { ftll.construct.Rejected } {
+        std.sync.Shared.with_mutex(state) { mut current =>
+            let .Some(found) = current else { fail invalid() }
+            found.secret(index,name)?
+        }
+    }
+}
+
+pub fn serve_setup(dir: str, machine: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+    -> str needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    provide { Local(move home,dir.clone(),machine.clone()) } {
+        ftll.setup.handle_at(dir,work,link)?
+    }
+}

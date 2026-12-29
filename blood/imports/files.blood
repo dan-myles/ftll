@@ -1,0 +1,103 @@
+namespace ftll.imports
+
+priv fn entries(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Ok(meta) = try std.sys.Fs.lstat(path) else { return [] }
+    if meta.kind != .Dir { return [] }
+    let result: Vec<str> = []
+    for entry in std.sys.Fs.list(path) ?? [] { result.push(entry.name.clone()) }
+    result.sort()
+    move result
+}
+
+priv fn walk(root: str, prefix: str, mut files: Vec<File>, mut total: u64)
+    needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    if prefix.len() > ftll.protocol.config.MAX_PATH { fail invalid() }
+    for name in entries("$root/$prefix") {
+        let rel = "$prefix$name"
+        let meta = std.sys.Fs.lstat("$root/$rel") catch { _ => fail invalid() }
+        if meta.kind == .Dir {
+            if name.starts_with(".") || name == "node_modules" { continue }
+            walk(root,"$rel/",mut files,mut total)?
+        } else if meta.kind == .File {
+            if files.len() >= ftll.protocol.config.MAX_SKILL_FILES || meta.len > ftll.protocol.config.MAX_SKILL_BYTES-total { fail invalid() }
+            total += meta.len
+            files.push(File { path: move rel,bytes: meta.len,executable: (meta.mode & 73) != 0 })
+        }
+    }
+}
+
+priv fn front_matter(text: str) -> (std.json.Value,str) {
+    let normalized = text.replace("\r\n","\n")
+    if !normalized.starts_with("---\n") { return (.Null,move normalized) }
+    let .Ok(end) = try normalized[4..normalized.len()].find("\n---") else { return (.Null,move normalized) }
+    let body = normalized[end+8..normalized.len()].trim().clone()
+    let .Ok(doc) = try yaml.parse(normalized[4..end+4]) else { return (.Null,move body) }
+    let .Some(root) = doc.root_id() else { return (.Null,move body) }
+    let fields: Map<str,str> = Map.new()
+    for key in ["name","description","mode","model"] {
+        if doc.get(root,key) is .Some(id) && doc.as_str(id) is .Some(value) { fields.insert(key.clone(),value.clone()) }
+    }
+    (std.json.Value.parse(std.json.encode(fields)) ?? std.json.Value.Null,move body)
+}
+
+priv fn lines(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == 10 { n += 1 } }
+    if text.is_empty() || text.ends_with("\n") { n } else { n+1 }
+}
+
+priv fn rule(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, name: str) needs { std.sys.Fs } {
+    let .Some(text) = text_file(path,ftll.protocol.config.MAX_TEXT) else { return }
+    if text.trim().is_empty() { return }
+    let detail = "${lines(text)} lines"
+    let item = ftll.protocol.config.Item.Rule(ftll.protocol.config.Rule { name: name.clone(),text: move text })
+    add(mut scan,source,path,detail,Candidate { item: move item })
+}
+
+priv fn agent(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, name: str, front: std.json.Value, body: str) {
+    if body.trim().is_empty() { return }
+    let model = field(front,"model")
+    if model is .Some(s) && (!s.contains("/") || s.starts_with("/") || s.ends_with("/")) {
+        scan.shown.notes.push("Omitted invalid model from agent:$name")
+        model = .None
+    }
+    let mode: ftll.protocol.config.AgentMode = match field(front,"mode") {
+        .Some("primary") => .Primary
+        .Some("all") => .All
+        _ => .Subagent
+    }
+    let entry = ftll.protocol.config.Agent { name: item_name(name),description: field(front,"description"),prompt: body.trim().clone(),mode,model: move model,permissions: .None }
+    add(mut scan,source,path,"${lines(body)} lines of prompt",Candidate { item: .Agent(move entry) })
+}
+
+pub fn agent_path(mut scan: Scan, source: ftll.protocol.setup.Source, path: str) needs { std.sys.Fs } {
+    let .Some(text) = text_file(path,ftll.protocol.config.MAX_TEXT) else { return }
+    let (front,body) = front_matter(text)
+    let file = std.path.file_name(path) ?? "agent"
+    let stem = if file.ends_with(".md") { file[0..file.len()-3].clone() } else { file.clone() }
+    agent(mut scan,source,path,field(front,"name") ?? stem,front,body)
+}
+
+pub fn skill_dir(mut scan: Scan, source: ftll.protocol.setup.Source, path: str) needs { std.sys.Fs } {
+    let .Ok(meta) = try std.sys.Fs.lstat(path) else { return }
+    if meta.kind != .Dir { return }
+    let .Some(text) = text_file("$path/SKILL.md",ftll.protocol.config.MAX_TEXT) else { return }
+    let (front,_) = front_matter(text)
+    let name = item_name(field(front,"name") ?? (std.path.file_name(path) ?? "skill"))
+    let files: Vec<File> = []
+    let total: u64 = 0
+    if (try walk(path,"",mut files,mut total)).is_err() || files.is_empty() {
+        scan.shown.notes.push("Skipped unreadable or oversized skill:$name")
+        return
+    }
+    let detail = "${files.len()} files, $total B"
+    let skill = ftll.protocol.config.Skill { name: move name,description: field(front,"description"),files: [] }
+    add(mut scan,source,path,detail,Candidate { item: .Skill(move skill),root: path.clone(),files: move files })
+}
+
+priv fn folder(mut scan: Scan, source: ftll.protocol.setup.Source, dir: str, skills: bool) needs { std.sys.Fs } {
+    for name in entries(dir) {
+        if skills { skill_dir(mut scan,source,"$dir/$name") }
+        else if name.ends_with(".md") { agent_path(mut scan,source,"$dir/$name") }
+    }
+}

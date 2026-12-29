@@ -1,0 +1,50 @@
+namespace ftll.imports
+
+test "setup displays references, stages only selected files and keeps literal credentials private" {
+    provide { std.sys.Host,ftll.store.Sqlite,ftll.secrets.Sodium } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let home = dir.path()
+        for path in [".claude/skills/example/.hidden",".claude/agents",".codex",".config/opencode",".cursor"] {
+            std.sys.Fs.make_dir_all("$home/$path")?
+        }
+        std.sys.write_text("$home/.claude/skills/example/SKILL.md","---\nname: docs\n---\nA skill")?
+        std.sys.write_text("$home/.claude/skills/example/.hidden/private","excluded")?
+        std.sys.write_text("$home/.claude/agents/plan.md","---\nmode: primary\n---\nA prompt")?
+        std.sys.write_text("$home/.claude.json",r#"{"mcpServers":{"test":{"command":"echo","env":{"API_KEY":"synthetic-test"}}}}"#)?
+        std.sys.write_text("$home/.cursor/mcp.json",r#"{"mcpServers":{"test":{"command":"other"},"private":{"command":"echo","args":["--password","synthetic-test"]}}}"#)?
+        std.sys.write_text("$home/.codex/config.toml",r#"[mcp_servers.second]
+url = "https://example.invalid/mcp"
+bearer_token_env_var = "FTLL_FAKE_MISSING_TEST_VAR"
+"#)?
+        std.sys.write_text("$home/.config/opencode/opencode.jsonc",r#"{/* test */"mcp":{"servers":{"third":{"command":["echo"],"environment":{"TOKEN":"synthetic-test"},},}},}"#)?
+        let result = scan(home,home,"example",[.Claude,.Codex,.OpenCode,.Cursor])
+        defer close(move result)
+        assert result.shown.found.len() == 5
+        assert result.shown.found[0].item == "skill:docs"
+        assert result.shown.found[1].item == "agent:plan"
+        assert result.shown.found[2].secrets[0].name == "TEST_API_KEY"
+        assert !result.shown.found[3].secrets[0].has_value
+        assert !std.json.encode(result.shown).contains("synthetic-test")
+        assert !std.json.encode(result.item(2,home)?).contains("synthetic-test")
+        assert !std.sys.Fs.exists("$home/blobs")?
+        let .Skill(skill) = result.item(0,home)? else { fail invalid() }
+        assert skill.files.len() == 1
+        let secret = result.secret(2,"TEST_API_KEY")?
+        defer secret.value.zeroize()
+        assert secret.value == "synthetic-test"
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.setup.subject())?
+        subjects.register(ftll.loadouts.subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open("$home/commander.sqlite",subjects)?
+        defer ftll.store.close(move db)
+        provide { Local(home.clone(),home.clone(),"one") } {
+            let work = ftll.construct.Work.Command { request: "apply",device: .None,json: r#"{"command":"setup.import_apply","sources":["claude"],"items":["mcp:test","skill:docs"]}"# }
+            let response = ftll.setup.handle_at(home,work,.None)?
+            assert response.contains("TEST_API_KEY") && !response.contains("synthetic-test")
+            let saved = db.optional("SELECT json FROM config_mcp WHERE name='test'",[])? ?? ""
+            assert saved.contains("secret:TEST_API_KEY") && !saved.contains("synthetic-test")
+        }
+    }
+}

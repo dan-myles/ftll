@@ -1,0 +1,16 @@
+Package {
+    name: "ftll.imports"
+    test_caps: [.Fs,.Random,.Clock,.Env]
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.construct", allow_ffi: true }
+        Dep { name: "ftll.setup", allow_ffi: true }
+        Dep { name: "ftll.loadouts", allow_ffi: true }
+        Dep { name: "ftll.vaults", allow_ffi: true }
+        Dep { name: "ftll.blobs" }
+        Dep { name: "ftll.secrets", allow_ffi: true }
+        Dep { name: "ftll.store", allow_ffi: true }
+        Dep { name: "toml",source: .Blood }
+        Dep { name: "yaml",source: .Blood }
+    ]
+}
