@@ -1,0 +1,80 @@
+namespace ftll.protocol
+
+pub const PREAMBLE: str = "FTLL-LINK/1\n"
+pub const MAX_FRAME: u32 = 16 * 1024 * 1024
+
+pub const KIND_HANDSHAKE: u8 = 0x01
+pub const KIND_REQUEST: u8 = 0x02
+pub const KIND_REPLY: u8 = 0x03
+pub const KIND_ERROR: u8 = 0x04
+pub const KIND_NOTIFY: u8 = 0x05
+pub const KIND_CANCEL: u8 = 0x06
+pub const KIND_PING: u8 = 0x07
+pub const KIND_PONG: u8 = 0x08
+pub const KIND_GOODBYE: u8 = 0x09
+pub const KIND_LANE_ACCEPT: u8 = 0x10
+pub const KIND_LANE_DATA: u8 = 0x11
+pub const KIND_LANE_CREDIT: u8 = 0x12
+pub const KIND_LANE_END: u8 = 0x13
+pub const KIND_LANE_RESET: u8 = 0x14
+pub const KIND_OPTIONAL: u8 = 0x80
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Role { Commander, Satellite, Client }
+
+@derive(Eq, std.Json)
+pub struct Hello {
+    pub protocol: u32,
+    pub role: Role,
+    pub name: str,
+    @std.Json(omit_empty) pub auth: Option<str> = .None,
+    pub max_frame: u32 = MAX_FRAME,
+    @std.Json(omit_empty) pub software: Option<str> = .None,
+    @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Welcome {
+    pub protocol: u32,
+    pub role: Role,
+    pub name: str,
+    pub max_frame: u32 = MAX_FRAME,
+    @std.Json(omit_empty) pub software: Option<str> = .None,
+    @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
+    @std.Json(omit_empty) pub log: Option<LogId> = .None,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum RefusalCode { Version, Role, Auth, Pending, Machine }
+
+@derive(Eq, std.Json)
+pub struct VersionMismatch {
+    pub dialer: u32,
+    pub acceptor: u32,
+    pub release: str,
+}
+
+@derive(Eq, std.Json)
+pub struct Refusal {
+    pub code: RefusalCode,
+    pub reason: str,
+    @std.Json(omit_empty) pub software: Option<str> = .None,
+    @std.Json(omit_empty) pub mismatch: Option<VersionMismatch> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Handshake {
+    Hello { @std.Json(flatten) hello: Hello },
+    Welcome { @std.Json(flatten) welcome: Welcome },
+    Refused { @std.Json(flatten) refusal: Refusal },
+}
+
+test "missing frame limit means the default" {
+    let json = r#"{"type":"welcome","protocol":3,"role":"commander","name":"home"}"#
+    let msg = decode<Handshake>(json)?
+    assert(msg == Handshake.Welcome { welcome: Welcome { protocol: 3, role: .Commander, name: "home" } })
+    assert(std.json.encode(msg) == r#"{"type":"welcome","protocol":3,"role":"commander","name":"home","max_frame":16777216}"#)
+}
