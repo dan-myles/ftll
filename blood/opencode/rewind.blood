@@ -1,0 +1,78 @@
+namespace ftll.opencode
+
+// A read-only preflight gives the satellite a durable starting point before
+// either revert request goes on the wire.
+pub fn rewind_start(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
+    message: ftll.backend.MessageRef) -> u64 needs { Network } fails { ftll.backend.BackendError } {
+    let r = route(shared,session)?
+    if !is_segment(message.value) { fail .Refused("Invalid message ID") }
+    let .Some(before) = sequence(r.api,r.id) catch { e => fail backend_error(e) } else { fail .InDoubt }
+    idle(r.api,r.id) catch { e => fail backend_error(e) }
+    let found = call(r.api,.Get,"session/${r.id}/message/${message.value}","") catch { e => fail backend_error(e) }
+    let entry = field(found,"data")
+    if string(entry,"id") != message.value || string(entry,"type") != "user" { fail .Refused("Cannot find the original user message") }
+    let info = call(r.api,.Get,"session/${r.id}","") catch { e => fail backend_error(e) }
+    if string(field(info,"data"),"id") != r.id || !field(field(info,"data"),"revert").is_null() { fail .Busy }
+    let after = sequence(r.api,r.id) catch { e => fail backend_error(e) }
+    if after != .Some(before) { fail .Busy }
+    before
+}
+
+// OpenCode can retain only the sequence, without the event bodies. Staging
+// adds one event and leaves the original user message in place. Committing
+// adds a second event, clears the stage and removes that exact message.
+priv fn file_free(staged: std.json.Value, message: str) -> bool {
+    let files = field(staged,"files")
+    string(staged,"messageID") == message && field(staged,"partID").is_null() &&
+        field(staged,"snapshot").is_null() && (files.is_null() || (files.is_array() && rows(staged,"files").is_empty()))
+}
+
+priv fn check_boundary(c: Client, id: str, message: str, after: u64) -> bool needs { Network } fails { Error } {
+    let .Some(cursor) = sequence(c,id)? else { fail .Gap }
+    idle(c,id)?
+    let data = field(call(c,.Get,"session/$id","")?,"data")
+    if string(data,"id") != id { fail .Gap }
+    let staged = field(data,"revert")
+    let present = match try call(c,.Get,"session/$id/message/$message","") {
+        .Ok(found) => {
+            let entry = field(found,"data")
+            if string(entry,"id") != message || string(entry,"type") != "user" { fail .Gap }
+            true
+        }
+        .Err(.Http(404)) => false
+        .Err(e) => fail e
+    }
+    if sequence(c,id)? != .Some(cursor) || cursor < after { fail .Gap }
+    if staged.is_null() {
+        if present { return false }
+        if cursor-after == 2 { return true }
+        fail .Gap
+    }
+    if !present || cursor-after != 1 || !file_free(staged,message) { fail .Gap }
+    let _ = call(c,.Post,"session/$id/revert/commit","")?
+    true
+}
+
+pub fn finish_rewind(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
+    message: ftll.backend.MessageRef, after: u64, resume: bool) -> bool needs { Network } fails { ftll.backend.BackendError } {
+    let r = route(shared,session)?
+    if !is_segment(message.value) { fail .InDoubt }
+    if !resume {
+        let seq = sequence(r.api,r.id) catch { e => fail backend_error(e) }
+        if seq != .Some(after) { return false }
+        let body = std.json.object()
+        body.push("messageID",.Str { value: message.value.clone() })
+        body.push("files",.Bool { value: false })
+        let _ = call(r.api,.Post,"session/${r.id}/revert/stage",body.finish().encode()) catch { e => fail backend_error(e) }
+    }
+    check_boundary(r.api,r.id,message.value,after) catch { e => fail backend_error(e) }
+}
+
+test "recovery commits only a whole message rewind without workspace changes" {
+    let staged = std.json.Value.parse(r#"{"messageID":"user","files":[]}"#)?
+    assert file_free(staged,"user")
+    assert !file_free(staged,"other")
+    assert !file_free(std.json.Value.parse(r#"{"messageID":"user","partID":"part"}"#)?,"user")
+    assert !file_free(std.json.Value.parse(r#"{"messageID":"user","snapshot":"saved"}"#)?,"user")
+    assert !file_free(std.json.Value.parse(r#"{"messageID":"user","files":[{}]}"#)?,"user")
+}

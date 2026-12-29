@@ -1,0 +1,105 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+priv struct Rewind {
+    thread: ftll.protocol.ThreadId
+    request: ftll.protocol.RequestId
+    session: str
+    item: ftll.protocol.TurnItemId
+    message: str
+    ordinal: u64
+    after: u64
+    next: i64
+}
+
+// Store the agent cursor before staging the reversible boundary. Both
+// processes can now die without losing which user message was selected.
+priv fn reserve_rewind(db: ftll.store.Db, call: MachineCall, job: Conversation, after: u64)
+    -> Rewind needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Core(.ThreadRewind { thread,item }) = call.command else { fail .Invalid }
+    let .Rewind(ordinal,reference) = job.edit else { fail .Invalid }
+    if job.thread.id != thread { fail .Invalid }
+    let plan = Rewind { thread: thread.clone(), request: call.request.clone(), session: job.session.value.clone(),
+        item: item.clone(), message: reference.value.clone(), ordinal, after, next: db.next_ordinal(thread.value)? }
+    let _ = db.execute("INSERT INTO meta(key,value) VALUES(?1,?2)",[.Text("rewind:${thread.value}"),.Text(std.json.encode(plan))])?
+    move plan
+}
+
+priv fn rewind_current(db: ftll.store.Db, plan: Rewind) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.next_ordinal(plan.thread.value)? != plan.next { return false }
+    db.integer("SELECT count(*) FROM sessions s JOIN items i ON i.thread=s.thread JOIN message_refs m ON m.item=i.id WHERE s.thread=?1 AND s.session=?2 AND i.id=?3 AND i.ordinal=?4 AND m.backend=?5 AND NOT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running') AND NOT EXISTS(SELECT 1 FROM transfer_out WHERE thread=?1)",
+        [.Text(plan.thread.value.clone()),.Text(plan.session.clone()),.Text(plan.item.value.clone()),.Integer(plan.ordinal.to_i64()),.Text(plan.message.clone())])? == 1
+}
+
+priv fn settle_rewind(db: ftll.store.Db, plan: Rewind, applied: bool, now: i64) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let changed = db.execute("DELETE FROM meta WHERE key=?1 AND value=?2",[.Text("rewind:${plan.thread.value}"),.Text(std.json.encode(plan))])?
+    if db.receipt(plan.request.value)? is .Some(previous) {
+        db.commit()?
+        return move previous
+    }
+    if changed != 1 { fail .Invalid }
+    let result = if applied && rewind_current(db,plan)? {
+        let _ = append_event(db,.ItemsRemoved { thread: plan.thread.clone(), ordinal: plan.ordinal },now)?
+        let ok = ftll.protocol.Reply.Core(.Accepted)
+        "{\"Ok\":${std.json.encode(ok)}}"
+    } else {
+        let error = move_conflict("The conversation changed before the rewind could finish. Review the thread before retrying.")
+        "{\"Err\":${std.json.encode(error)}}"
+    }
+    db.save_receipt(plan.request.value,result)?
+    db.commit()?
+    move result
+}
+
+priv fn restore_rewinds(mut run: Scheduler, db: ftll.store.Db) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for raw in db.strings("SELECT value FROM meta WHERE key GLOB 'rewind:*' ORDER BY rowid",[])? {
+        let plan = std.json.decode<Rewind>(raw) catch { _ => fail .Invalid }
+        run.rewind_requests.insert(plan.request.clone())
+        run.rewinds.insert(plan.thread.clone(),move plan)
+    }
+}
+
+priv fn resume_rewinds(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    if run.rewinds.is_empty() || run.rewind_due > std.sys.Clock.now() { return }
+    run.rewind_due = std.u64.MAX
+    for thread in run.rewinds.keys() {
+        let .Some(plan) = run.rewinds.get_view(thread) else { continue }
+        if run.state.inflight.contains(thread) { run.rewind_due = std.sys.Clock.now()+1000000000; continue }
+        if !rewind_current(db,plan)? {
+            let _ = settle_rewind(db,plan,false,now)?
+            let _ = run.rewind_requests.remove(plan.request)
+            let _ = run.rewinds.remove(thread)
+            continue
+        }
+        if run.active >= 16 || run.state.reserve(thread,plan.request) != .Start {
+            run.rewind_due = std.sys.Clock.now()+1000000000
+            continue
+        }
+        if queue.try_send(.Rewind(plan.to_owned(),true)).is_err() {
+            run.state.release(thread,plan.request)
+            run.rewind_due = std.sys.Clock.now()+1000000000
+            continue
+        }
+        run.active += 1
+    }
+}
+
+priv fn check_rewind(worker: Worker, job: Conversation) -> Prepared
+    needs { ftll.opencode.Network, std.sys.Fs, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
+    let .Some(agent) = worker.backend else { fail repair_error("OpenCode is unavailable") }
+    let .Rewind(_,message) = job.edit else { fail move_conflict("Expected a rewind") }
+    let _ = check_conversation(job,worker.limit)?
+    let after = ftll.opencode.rewind_start(agent,job.session,message) catch { e => fail backend_error(e) }
+    .RewindReady(job.clone(),after)
+}
+
+priv fn apply_rewind(worker: Worker, plan: Rewind, resume: bool) -> Option<bool> needs { ftll.opencode.Network } {
+    let .Some(agent) = worker.backend else { return .None }
+    let session = ftll.backend.SessionId { value: plan.session.clone() }
+    let message = ftll.backend.MessageRef { value: plan.message.clone() }
+    try ftll.opencode.finish_rewind(agent,session,message,plan.after,resume)
+}

@@ -15,6 +15,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    Rewind(Rewind,bool)
     Park(ParkJob)
     RetireFiles(MoveFiles)
     RemoveAnswers(ftll.protocol.ThreadId)
@@ -49,6 +50,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    Rewound(Rewind,bool,Option<bool>)
     ParkingDone(ParkJob,Parked)
     RetiredFiles(str)
     RetiredSession(str,bool)
@@ -101,7 +103,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, rpc: view Option<Constr
             remove_answers(std.path.join(data,QUESTION_FILES),thread) ?? ()
             .None
         }
-        .Park(_) | .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .Rewind(_,_) | .Park(_) | .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -210,6 +212,16 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Prepare(request,.Edit(plan)) && plan.edit is .Rewind(_,_) {
+            let result: Result<Prepared,ftll.protocol.RpcError> = provide { http.DnsLookup } { try check_rewind(worker,plan) }
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
+        if job is .Rewind(plan,resume) {
+            let applied = provide { http.DnsLookup } { apply_rewind(worker,plan,resume) }
+            if worker.sender.send(.Done(.Rewound(plan.clone(),resume,applied))).is_err() { return }
+            continue
+        }
         if job is .Pilot(task) {
             let (result,restored) = pilot_worker(worker,task)
             if worker.sender.send(.Done(.Piloted(task.clone(),move result,restored))).is_err() { return }

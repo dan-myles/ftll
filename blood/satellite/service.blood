@@ -162,6 +162,8 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     defer { listener.jobs.close(); close_shells(move shells) }
     let available = backend is .Some(agent) && (std.sync.Shared.with_mutex(agent) { mut s => !s.deferred })
     let run = Scheduler { state: move state, agents: available }
+    restore_rewinds(mut run,db)?
+    if !run.rewinds.is_empty() { run.rewind_due = 0 }
     configure_idle(mut run.idle,persisted.settings)
     set_shelf_delay(mut run,persisted.settings)
     want_pull(mut run,persisted.settings,queue)
@@ -171,6 +173,11 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     observe_commits(mut run,db,before,std.sys.Clock.now())?
     loop {
         let now = std.sys.Clock.now()
+        if run.agents && !run.restarting && now >= run.rewind_due {
+            let wall = std.sys.Clock.wall().ns/1000000
+            resume_rewinds(mut run,db,queue,wall)?
+            schedule(mut run,db,listener,queue,wall)?
+        }
         if now >= run.shelf_wake {
             run.shelf_wake = now+30000000000
             if tidy_shelves(db,run.settle_seconds,std.sys.Clock.wall().ns/1000000)? {
@@ -217,6 +224,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         wake = std.num.min(wake,run.parking.next)
         wake = std.num.min(wake,run.shelf_wake)
         wake = std.num.min(wake,run.clone_scan)
+        if run.agents && !run.restarting { wake = std.num.min(wake,run.rewind_due) }
         if run.agents { wake = std.num.min(wake,std.num.min(run.resume_wake,run.watch_due)) }
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }

@@ -329,7 +329,20 @@ test "clear keeps the old transcript and a queued retry moves to the new session
         let .Edit(rewind) = conversation(db,thread,.Some(ready.item.clone()))? else { fail ftll.store.Error.Invalid }
         let .Rewind(ordinal,reference) = rewind.edit else { fail ftll.store.Error.Invalid }
         assert reference.value == "msg2"
-        let _ = commit_edit(db,ftll.protocol.RequestId { value: "rewind" },rewind,.Rewound(ordinal),10)?
+        let call = MachineCall { peer: .Commander, request: ftll.protocol.RequestId { value: "rewind" },
+            command: .Core(.ThreadRewind { thread: thread.clone(), item: ready.item.clone() }) }
+        let plan = reserve_rewind(db,call,rewind,17)?
+        assert plan.ordinal == ordinal && rewind_current(db,plan)?
+        let scheduler = Scheduler { state: Orchestrator {} }
+        restore_rewinds(mut scheduler,db)?
+        let .Some(restored) = scheduler.rewinds.get_view(thread) else { fail ftll.store.Error.Invalid }
+        assert restored.after == 17
+        db.batch("CREATE TRIGGER crash BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'crash'); END")?
+        assert (try settle_rewind(db,restored,true,10)).is_err()
+        assert db.item(ready.item.value)?.is_some()
+        db.batch("DROP TRIGGER crash")?
+        let saved = settle_rewind(db,restored,true,11)?
+        assert settle_rewind(db,restored,false,12)? == saved
         assert db.item(ready.item.value)?.is_none() && db.item(first.item.value)?.is_some()
     }
 }

@@ -8,7 +8,7 @@
 | src/http.rs | http.blood, recovery.blood | Authenticated, bounded requests, version check, history |
 | src/server.rs | server.blood | Isolated process group launch and shutdown. Replacement with backoff in pump.blood |
 | src/sse.rs | events.blood | Incremental HTTP chunks, CRLF, multiline data and 16 MiB event limit |
-| src/composer.rs | composer.blood | Session creation, prompt IDs, skills and file attachments. Slash command dispatch and rewind in session.blood. Model settings, skills and usage in composer.blood and credentials.blood |
+| src/composer.rs | composer.blood | Session creation, prompt IDs, skills and file attachments. Slash command dispatch and rewind in session.blood. rewind.blood checks a journaled boundary against the stable sequence, user message and file-free stage. OpenCode can omit historical event bodies. Model settings, skills and usage in composer.blood and credentials.blood |
 | src/approvals.rs | approvals.blood, events.blood, recovery.blood | Rules, read-back, permission replies, child discovery. Form answers in session.blood |
 | src/providers.rs | providers.blood, providers_tests.blood | Catalog, account actions, OAuth and command sign-in. Failure details limited to safe messages. |
 | src/context.rs | session.blood | Project context, planner rules, instruction read-back |
