@@ -143,7 +143,7 @@ pub enum PreferenceAction {
     BrowserLogin
     LoginFlow(LoginAction)
     Catalog(CatalogAction)
-    Diagnose(ftll.protocol.MachineId)
+    Health(HealthAction)
     Swarm(ftll.protocol.hub.Command)
     Duty(str, ftll.protocol.settings.Level, Option<bool>)
     Connection(ConnectionAction)
@@ -189,6 +189,7 @@ priv fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page
     p.configure_slack = false
     p.services.form = ToolForm {}
     if page != .Accounts { p.subscriptions = false }
+    p.fleet.health.expanded = false
     p.page = page
     p.directory = false
     p.searching = false
@@ -315,7 +316,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .CopyInvitation | .CopyLogin(_) | .BrowserLogin => ()
         .LoginFlow(event) => login_update(mut p, move event)
         .Catalog(event) => catalog_update(mut p, move event)
-        .Diagnose(machine) => diagnose(mut p, move machine)
+        .Health(event) => health_action(mut p, move event)
         .Swarm(command) => change_swarm(mut p, move command)
         .Duty(key, level, on) => {
             let previous = std.mem.replace(mut p.level, move level)
@@ -358,6 +359,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             let page = p.page
             p.select(page)
             if page == .ThisMac { load_service(mut p) }
+            if page == .Diagnostics { check_online(mut p, true) }
             if p.remote.live { reload_settings(mut p) } }
         .Close => {
             if p.mac.review.is_some() { p.mac.review = .None; p.mac.typed = "" }
@@ -374,7 +376,11 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             else if p.directory || p.searching { let page = p.page; p.select(page) }
             else { p.open = false }
         }
-        .Page(page) => { p.select(page); load_service(mut p) }
+        .Page(page) => {
+            p.select(page)
+            if page == .Diagnostics { check_online(mut p, true) }
+            load_service(mut p)
+        }
         .Directory => {
             let page = p.page
             p.select(page)

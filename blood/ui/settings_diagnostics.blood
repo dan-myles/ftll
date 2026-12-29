@@ -1,0 +1,130 @@
+namespace ftll.ui
+
+pub struct HealthChecks {
+    expanded: bool = false
+    checking: Map<str, bool> = Map.new()
+    errors: Map<str, str> = Map.new()
+    fixing: Map<str, bool> = Map.new()
+    reports: Map<str, ftll.protocol.machine.Diagnosis> = Map.new()
+}
+
+pub enum HealthAction {
+    Toggle
+    All
+    Check(ftll.protocol.MachineId)
+    Fix(ftll.protocol.MachineId, i64, str)
+}
+
+priv fn checks_busy(checks: HealthChecks, id: str) -> bool {
+    checks.checking.contains(id) || checks.fixing.contains(id)
+}
+
+priv fn check_machine(mut p: Preferences, machine: ftll.protocol.MachineId) {
+    if checks_busy(p.fleet.health, machine.value) { return }
+    let _ = p.fleet.health.errors.remove(machine.value)
+    p.fleet.health.checking.insert(machine.value.clone(), true)
+    p.remote.queue(.Machine(.Diagnose { machine: .Some(machine.clone()) }), .Diagnose(machine.clone()))
+}
+
+priv fn health_connected(p: Preferences) -> bool {
+    p.connection.phase is .Connected || p.connection.phase is .Back
+}
+
+priv fn check_online(mut p: Preferences, refresh: bool) {
+    if !p.open || p.page != .Diagnostics || !p.remote.live || !health_connected(p) { return }
+    let ids = [m.id.clone() for m in p.fleet.machines if m.status == .Online]
+    for id in ids {
+        if !refresh && (p.fleet.health.reports.contains(id.value) || p.fleet.health.errors.contains(id.value)) { continue }
+        check_machine(mut p, id)
+    }
+}
+
+priv fn health_action(mut p: Preferences, move event: HealthAction) needs { Client } {
+    if !p.open || p.page != .Diagnostics { return }
+    match move event {
+        .Toggle => p.fleet.health.expanded = !p.fleet.health.expanded
+        .All => {
+            if p.remote.live { check_online(mut p, true); return }
+            let ids = [m.id.clone() for m in p.fleet.machines if m.status == .Online]
+            for id in ids { health_action(mut p, .Check(id.clone())) }
+        }
+        .Check(id) => {
+            if !online_machine(p, id) || checks_busy(p.fleet.health, id.value) { return }
+            if p.remote.live { check_machine(mut p, id); return }
+            let reply = try Client.preferences(.Machine(.Diagnose { machine: .Some(id.clone()) }), p)
+            if reply is .Ok(.Diagnosis(report)) && report.machine == id {
+                p.fleet.health.reports.insert(id.value.clone(), report.clone())
+            } else { p.fleet.health.errors.insert(id.value.clone(), "No report for this machine.") }
+        }
+        .Fix(id, at, version) => {
+            if !p.fleet.admin || !online_machine(p, id) || checks_busy(p.fleet.health, id.value) || p.fleet.health.errors.contains(id.value) { return }
+            let .Some(report) = p.fleet.health.reports.get_view(id.value) else { return }
+            if report.at_ != at || version.is_empty() { return }
+            for finding in report.findings {
+                if finding.fix is .Some(.InstallOpencode { version: wanted }) && wanted == version {
+                    if !p.remote.live { p.error = "Installation is unavailable in the scripted client."; return }
+                    p.fleet.health.fixing.insert(id.value.clone(), true)
+                    p.remote.queue(.Update(.Opencode { machine: id.clone(), version: version.clone() }), .Repair(id.clone()))
+                    return
+                }
+            }
+        }
+    }
+}
+
+priv fn online_machine(p: Preferences, id: ftll.protocol.MachineId) -> bool {
+    if !health_connected(p) { return false }
+    for m in p.fleet.machines { if m.id == id { return m.status == .Online } }
+    false
+}
+
+priv fn health_reply(mut p: Preferences, asked: SettingsAwait, input: AreaInput) {
+    if asked is .Repair(id) {
+        let _ = p.fleet.health.fixing.remove(id.value)
+        if input is .Failed(_, reason) { p.error = reason.clone() }
+        if online_machine(p, id) { check_machine(mut p, id) }
+        return
+    }
+    let .Diagnose(id) = asked else { return }
+    let _ = p.fleet.health.checking.remove(id.value)
+    if !online_machine(p, id) { return }
+    if input is .Reply(_, .Core(.Diagnosis { diagnosis })) && diagnosis.machine == id {
+        p.fleet.health.reports.insert(id.value.clone(), diagnosis.clone())
+    } else {
+        let reason = if input is .Failed(_, message) { message.clone() } else { "No matching report for this machine." }
+        p.fleet.health.errors.insert(id.value.clone(), move reason)
+    }
+}
+
+priv fn health_report(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let checks = p.fleet.health
+    for m in p.fleet.machines {
+        let id = m.id.value
+        let online = health_connected(p) && m.status == .Online
+        let busy = checks_busy(checks, id)
+        ftll.design.rule(mut v, t, "before-$id")
+        v.col("report-$id", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.row("machine", ui.Box { align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "name", m.display_name(), ftll.design.Row { status: .Some(if online { .Online } else { .Offline }) })
+                if online {
+                    let text = if checks.fixing.contains(id) { "Installing OpenCode…" } else if busy { "Checking…" } else { "Run checks" }
+                    ftll.design.button(mut v, t, "check", text, .Preferences(.Health(.Check(m.id.clone()))), ftll.design.Button { look: if busy { .Disabled } else { .Rest } })
+                }
+            }
+            if checks.errors.lookup(id) is .Some(error) { ftll.design.paragraph(mut v, t, "error", error, t.failure); return }
+            let .Some(report) = checks.reports.get_view(id) else { return }
+            if !online { ftll.design.paragraph(mut v, t, "previous", "Last checked while online", t.ink2) }
+            for i in 0..report.findings.len() {
+                let finding = report.findings[i]
+                let status: ftll.design.Status = match finding.verdict { .Ok => .Done, .Note => .Idle, .Fail => .Failed }
+                v.row_ix(i, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.mark(mut v, t, "mark", status)
+                    ftll.design.paragraph(mut v, t, "text", finding.sentence, t.ink)
+                    if online && !busy && p.fleet.admin && finding.fix is .Some(.InstallOpencode { version }) {
+                        ftll.design.button(mut v, t, "fix", "Install OpenCode $version", .Preferences(.Health(.Fix(m.id.clone(), report.at_, version.clone()))))
+                    }
+                }
+            }
+        }
+    }
+}

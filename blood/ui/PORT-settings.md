@@ -17,8 +17,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/accounts_view.rs | settings_vault, settings_subscriptions | Subscription filter, account actions, allowance reset times, sign-in status and version-checked renewal. The full account view still lacks expiry details. |
 | settings/accounts_view/sheets.rs | settings_view, settings_vault, settings_signin | Key, subscription, custom endpoint, machine and import sheets. Keyboard focus containment and geometry differ. |
 | settings/backups.rs | settings_backups, settings_services | Schedule, recent copies and history, manual backup, matched admin export, SaveBackup with permission recheck and restore commands. Polls running jobs. UTC dates, desktop picker and transfer wired, live save unverified. |
-| settings/diagnostics.rs | settings_fleet | Explicit checks and verdicts. Fix actions missing. |
-| settings/diagnostics/summary.rs | settings_summary | Connection, database findings and capacity. Live session readings and copy missing. |
+| settings/diagnostics.rs | settings_diagnostics, settings_fleet | Automatic online checks, per-machine results, report expansion and OpenCode repair with a fresh check after success or failure. Live repair unverified. Grouping of notes differs. |
+| settings/diagnostics/summary.rs | settings_summary | Connection, store integrity, active runs, build and device readiness and doctor totals. Time formatting and indicators differ. |
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. Later machine application events and delayed catalog refresh missing. |
 | settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
 | settings/repositories.rs | settings_catalog | Project and folder fields with protocol validation. Project picker and reordering available. Credential checks missing. |
@@ -31,7 +31,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/tools.rs | settings_tools | Add, edit with revision, delete, assign by level, test and send to Executor. Initial machine assignments follow save. Broker details incomplete. |
 | settings/updates.rs | settings_services | Check, release notes, install and errors. Schema controls for release channel, automatic updates and install window. Host update unverified. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. Per-app restart missing. |
-| settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive model price rows missing. |
+| settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive models retain an Edit price row. |
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars and date labels. Hover and localization incomplete. |
 | settings/worker_tools.rs | settings_fleet | Defaults, machine switches, inheritance and availability. Capacity and detail editors missing. |
 | onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
@@ -63,7 +63,9 @@ A temporary scripted exercise skipped an outstanding scan and delivered its repl
 
 A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted. A project limits check delivered the previous project’s response after switching projects. Only the selected project’s reply populated the meters.
 
-A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. The native automation transport closed before the new keyboard check. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
+A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
+
+An isolated Diagnostics exercise refused stale versions, the wrong report time and non-admin actions. Two clicks produced one command. A failed repair queued a fresh check, a mismatched reply stayed out of the report, and an offline host was skipped. No installation was attempted.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.505 ms and maximum 1.062 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.841 ms and maximum 1.185 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
@@ -156,7 +158,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-backups | 7.87 | 8.96 | Dates, retention rows and export controls |
 | settings-backups-first | 6.62 | 7.83 | Dates, retention rows and export controls |
 | settings-chat | 7.23 | 8.35 | Sidebar, tabs, type, controls and section spacing |
-| settings-diagnostics | 8.07 | 9.75 | Sidebar, tabs, type, controls and section spacing |
+| settings-diagnostics | 6.86 | 8.91 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs | 7.06 | 8.16 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs-split | 7.25 | 8.24 | Sidebar, tabs, type, controls and section spacing |
 | settings-directory | 8.08 | 8.22 | Sidebar, tabs, type, controls and section spacing |

@@ -9,23 +9,9 @@ pub struct FleetPreferences {
     boat: Option<ftll.protocol.provision.Rent> = .None
     network: Option<ftll.protocol.machine.Network> = .None
     hosts: Map<str, ftll.protocol.fleet.Host> = Map.new()
-    diagnoses: Map<str, ftll.protocol.machine.Diagnosis> = Map.new()
+    health: HealthChecks = HealthChecks {}
     running: Map<str, bool> = Map.new()
     messages: Map<str, bool> = Map.new()
-}
-
-priv fn diagnose(mut p: Preferences, move id: ftll.protocol.MachineId) needs { Client } {
-    let _ = p.fleet.diagnoses.remove(id.value)
-    if p.remote.live {
-        p.remote.queue(.Machine(.Diagnose { machine: .Some(id.clone()) }), .Diagnose(move id))
-        return
-    }
-    let request: PreferenceRequest = .Machine(.Diagnose { machine: .Some(id.clone()) })
-    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
-    if reply is .Diagnosis(report) && report.machine == id {
-        p.error = ""
-        p.fleet.diagnoses.insert(id.value.clone(), report.clone())
-    } else { p.error = "No report for this machine." }
 }
 
 priv fn change_swarm(mut p: Preferences, move command: ftll.protocol.hub.Command) needs { Client } {
@@ -135,26 +121,6 @@ priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll
         }
         .Swarms => swarms_view(p, hubs, t, mut v)
         .WorkerTools => tool_matrix(p, t, mut v)
-        .Diagnostics => {
-            diagnosis_summary(p, t, mut v)
-            for level in p.targets {
-                let .Machine { machine } = level else { continue }
-                v.col(machine.value, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    v.row("machine", ui.Box { align: .Center }) { mut v =>
-                        ftll.design.row(mut v, t, "name", machine.value)
-                        ftll.design.button(mut v, t, "check", "Run checks", .Preferences(.Diagnose(machine.clone())))
-                    }
-                    if p.fleet.diagnoses.get_view(machine.value) is .Some(report) {
-                        for i in 0..report.findings.len() {
-                            let finding = report.findings[i]
-                            let status: ftll.design.Status = match finding.verdict { .Ok => .Done, .Note => .Idle, .Fail => .Failed }
-                            ftll.design.row(mut v, t, "finding-$i", finding.sentence, ftll.design.Row { status: .Some(status) })
-                        }
-                    }
-                }
-                ftll.design.rule(mut v, t, "after-${machine.value}")
-            }
-        }
         _ => return false
     }
     true

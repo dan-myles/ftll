@@ -150,6 +150,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         } else { false }
         if !found { return .None }
     }
+    if p.page == .Diagnostics { health_scene(mut p, app.now_ms) }
     if p.page == .ThisMac {
         p.local = false
         p.connection.route = .Lan
@@ -419,4 +420,33 @@ priv fn sample_rent(connected: bool) -> ftll.protocol.provision.Rent {
         guard: ftll.protocol.provision.Guard { sizes: ["small", "medium"], max_running: 2,
             monthly_cap_micro_dollars: 50000000, ttl_default_secs: 3600, ttl_max_secs: 14400, auto_extend: false }
     } }
+}
+
+priv fn health_scene(mut p: Preferences, now: i64) {
+    p.connection.phase = .Connected
+    p.connection.route = .Lan
+    p.fleet.loaded = true
+    p.fleet.admin = true
+    p.fleet.hosts.clear()
+    for name in ["Iris", "studio"] {
+        let machine = ftll.protocol.MachineId { value: name.clone() }
+        p.fleet.machines.push(ftll.protocol.machine.Machine { id: machine.clone(), name: name.clone(), os: "macOS", arch: "arm64",
+            software: "FTLL", log: ftll.protocol.LogId { value: name.clone() }, status: .Online, last_seen: now,
+            load: .Some(ftll.protocol.machine.Load { running_runs: 2 }) })
+        let findings: Vec<ftll.protocol.machine.Finding> = [ftll.protocol.machine.Finding { area: .Some(.Store), verdict: .Ok, sentence: "Store integrity passed." }]
+        if name == "studio" {
+            p.fleet.hosts.insert(name.clone(), ftll.protocol.fleet.Host { roles: ftll.protocol.fleet.Roles { build: true, build_slots: 4, devices: true },
+                capabilities: [ftll.protocol.fleet.Capability { key: "builds", state: .Available }] })
+            findings.push(ftll.protocol.machine.Finding { area: .Some(.DeviceMirror), verdict: .Note, sentence: "Simlock is missing on studio." })
+            findings.push(ftll.protocol.machine.Finding { verdict: .Fail, sentence: "OpenCode is version 2.3.9. FTLL needs 2.4.6.", fix: .Some(.InstallOpencode { version: "2.4.6" }) })
+            findings.push(ftll.protocol.machine.Finding { verdict: .Note, sentence: "No FTLL service is installed." })
+        } else {
+            for text in ["OpenCode 2.4.6 is on PATH.", "The GitHub CLI is signed in.", "The FTLL service is running.", "Port 7420 belongs to FTLL."] {
+                findings.push(ftll.protocol.machine.Finding { verdict: .Ok, sentence: text.clone() })
+            }
+            findings.push(ftll.protocol.machine.Finding { verdict: .Note, sentence: "Deadbolt isn’t installed." })
+        }
+        findings.push(ftll.protocol.machine.Finding { verdict: .Ok, sentence: "The data folder is writable." })
+        p.fleet.health.reports.insert(name.clone(), ftll.protocol.machine.Diagnosis { machine, at_: now - 120000, findings })
+    }
 }

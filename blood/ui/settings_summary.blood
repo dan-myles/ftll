@@ -1,33 +1,124 @@
 namespace ftll.ui
 
-priv fn diagnosis_summary(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let failed: Vec<str> = []
-    let checked: u64 = 0
-    let machines: u64 = 0
-    let builds: u64 = 0
-    let devices: u64 = 0
-    for level in p.targets {
-        let .Machine { machine } = level else { continue }
-        machines += 1
-        if p.fleet.hosts.get_view(machine.value) is .Some(host) {
-            if host.roles.build && host.roles.cordon != .Some(true) { builds += host.roles.build_slots.to_u64() }
-            if host.roles.devices && host.roles.cordon != .Some(true) { devices += host.device_capacity.to_u64() }
+priv fn health_line(t: ftll.design.Theme, mut v: ui.View<Msg>, title: str, text: str, status: ftll.design.Status) {
+    ftll.design.rule(mut v, t, "before-$title")
+    ftll.design.row(mut v, t, title, title, ftll.design.Row { status: .Some(status), meta: text.clone(), height: ftll.design.SIZE_ROW_TWO })
+}
+
+priv fn host_reading(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, devices: bool) {
+    let title = if devices { "Device mirror" } else { "Build host" }
+    let key = if devices { "devices" } else { "builds" }
+    let ready = ""
+    for m in p.fleet.machines {
+        if !health_connected(p) || m.status != .Online { continue }
+        let name = m.display_name()
+        let id = m.id.value
+        let checks = p.fleet.health
+        if devices && !checks_busy(checks, id) && !checks.errors.contains(id) && checks.reports.get_view(id) is .Some(report) {
+            for finding in report.findings {
+                if finding.area == .Some(.DeviceMirror) && finding.verdict != .Ok {
+                    health_line(t, mut v, title, "Check Simlock on $name", .Waiting)
+                    return
+                }
+            }
         }
-        let .Some(report) = p.fleet.diagnoses.get_view(machine.value) else { continue }
-        let passed = false
-        let uncertain = false
-        for check in report.findings {
-            if check.area != .Some(.Store) { continue }
-            if check.verdict == .Fail { failed.push(machine.value.clone()); passed = false; break }
-            if check.verdict == .Note { uncertain = true }
-            passed = true
-        }
-        if passed && !uncertain { checked += 1 }
+        let .Some(host) = p.fleet.hosts.get_view(id) else { continue }
+        if (devices && !host.roles.devices) || (!devices && !host.roles.build) { continue }
+        if host.roles.cordon == .Some(true) { health_line(t, mut v, title, "$name · Draining", .Running); return }
+        let state = for cap in host.capabilities { if cap.key == key { break cap.state } } else { ftll.protocol.fleet.CapState.Unavailable }
+        if state == .Installing { health_line(t, mut v, title, "$name · Installing…", .Running); return }
+        if state != .Available { health_line(t, mut v, title, "$name · Unavailable", .Offline); return }
+        if ready.is_empty() { ready = name.clone() }
     }
-    let live = p.connection.phase is .Connected || p.connection.phase is .Back
-    let status: ftll.design.Status = if !failed.is_empty() { .Failed } else if checked == machines && machines > 0 { .Done } else { .Idle }
-    let detail = if !failed.is_empty() { "Failed on ${std.text.join(failed, ", ")}" } else if checked == 0 { "Not checked yet" } else { "$checked of $machines checked" }
-    ftll.design.row(mut v, t, "connection", "Connection", ftll.design.Row { detail: p.construct.clone(), status: .Some(if live { .Online } else { .Idle }) })
-    ftll.design.row(mut v, t, "databases", "Databases", ftll.design.Row { detail, status: .Some(status) })
-    ftll.design.row(mut v, t, "capacity", "Fleet capacity", ftll.design.Row { detail: "$builds build slots · $devices devices" })
+    if ready.is_empty() { health_line(t, mut v, title, "No host online", .Idle) }
+    else { health_line(t, mut v, title, "$ready · Ready", .Done) }
+}
+
+priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let checks = p.fleet.health
+    let checking = false
+    let online: u64 = 0
+    let verified: u64 = 0
+    let missing: u64 = 0
+    let failed = ""
+    let active: u64 = 0
+    let loaded = true
+    let passed: u64 = 0
+    let warnings: u64 = 0
+    let failures: u64 = 0
+    let latest: i64 = 0
+    for machine in p.fleet.machines {
+        if !health_connected(p) || machine.status != .Online { continue }
+        online += 1
+        if machine.load is .Some(load) { active += load.running_runs.to_u64() } else { loaded = false }
+        let id = machine.id.value
+        if checks_busy(checks, id) { checking = true; continue }
+        if checks.errors.contains(id) { missing += 1; continue }
+        let .Some(report) = checks.reports.get_view(id) else { missing += 1; continue }
+        latest = std.num.max(latest, report.at_)
+        let known = false
+        let uncertain = false
+        for finding in report.findings {
+            match finding.verdict { .Ok => passed += 1, .Note => warnings += 1, .Fail => failures += 1 }
+            if finding.area != .Some(.Store) { continue }
+            if finding.verdict == .Fail { failed = machine.display_name() }
+            if finding.verdict == .Note { uncertain = true }
+            if finding.verdict == .Ok { known = true }
+        }
+        if known && !uncertain { verified += 1 }
+    }
+    v.row("header", ui.Box { align: .Center }) { mut v =>
+        v.col("title", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "heading", "Diagnostics", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            ftll.design.paragraph(mut v, t, "about", "Health checks on each machine.", t.ink2)
+        }
+        ftll.design.button(mut v, t, "check", if checking { "Checking…" } else { "Run checks" }, .Preferences(.Health(.All)),
+            ftll.design.Button { tone: .Primary, look: if checking || online == 0 { .Disabled } else { .Rest } })
+    }
+    v.col("readings", ui.Box {}) { mut v =>
+        let c = p.connection
+        let live = c.phase is .Connected || c.phase is .Back
+        let route = match c.route {
+            .Local => "This Mac", .Lan => "LAN", .Direct => "Direct", .Ssh => "SSH",
+            .Relayed | .RelayedCommander | .RelayedN0 => "Relay"
+        }
+        if c.round_trip is .Some(ms) { route.push(" · $ms ms") }
+        if live { health_line(t, mut v, "Construct connection", route, .Online) }
+        else if c.phase is .Connecting || c.phase is .Reconnecting { health_line(t, mut v, "Construct connection", "Connecting…", .Running) }
+        else { health_line(t, mut v, "Construct connection", "Disconnected", .Failed) }
+        if !failed.is_empty() { health_line(t, mut v, "Store integrity", "Failed on $failed", .Failed) }
+        else if checking { health_line(t, mut v, "Store integrity", "Checking…", .Running) }
+        else if online == 0 || verified != online { health_line(t, mut v, "Store integrity", "Not verified", .Idle) }
+        else { health_line(t, mut v, "Store integrity", "Passed", .Done) }
+        if online == 0 { health_line(t, mut v, "Agent sessions", "No machines online", .Idle) }
+        else if !loaded { health_line(t, mut v, "Agent sessions", "Waiting for load", .Idle) }
+        else { health_line(t, mut v, "Agent sessions", "$active active", .Done) }
+        host_reading(p, t, mut v, false)
+        host_reading(p, t, mut v, true)
+    }
+    v.col("doctor", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X4),
+        style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CARD }) }) { mut v =>
+        let age = if checking { "Checking…" } else if online == 0 { "No machines online" }
+            else if latest <= 0 || now < latest { "No recent check" } else if now - latest < 60000 { "Just now" }
+            else if now - latest < 3600000 { "${(now - latest) / 60000} min ago" } else { backup_date(latest) }
+        ftll.design.label(mut v, t, "time", "ftll doctor   ·   $age", ftll.design.TEXT_CODE, t.ink)
+        if online > 0 && !checking {
+            let extra = if missing == 0 { "" } else { "   $missing unavailable" }
+            let warning = if warnings == 1 { "warning" } else { "warnings" }
+            ftll.design.paragraph(mut v, t, "totals", "$passed passed   $warnings $warning   $failures failed$extra", if failures > 0 { t.failure } else { t.ink2 }, ftll.design.TEXT_CODE)
+        }
+    }
+    ftll.design.rule(mut v, t, "before-report")
+    v.row("details", ui.Box { align: .Center }) { mut v =>
+        ftll.design.row(mut v, t, "report", "Diagnostic report", ftll.design.Row { detail: "Review the report before sharing it.", height: ftll.design.SIZE_ROW_TWO })
+        ftll.design.button(mut v, t, "toggle", if checks.expanded { "Hide report" } else { "View report" }, .Preferences(.Health(.Toggle)))
+    }
+    if checks.expanded {
+        health_report(p, t, mut v)
+        ftll.design.rule(mut v, t, "before-export")
+        ftll.design.label(mut v, t, "telemetry", "Usage data", ftll.design.TEXT_READ_STRONG, t.ink)
+        ftll.design.label(mut v, t, "default", "Local export is off by default", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "notice", "FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the construct disables local export too.", t.ink2)
+    }
 }

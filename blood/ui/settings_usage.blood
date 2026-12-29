@@ -201,3 +201,23 @@ priv fn usage_by_provider(models: Vec<ftll.protocol.Spending>, t: ftll.design.Th
         }
     }
 }
+
+// Keep a saved price editable even when the selected period has no runs.
+priv fn inactive_prices(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let .Some(data) = p.synced.get("usage.prices", .Global) else { return }
+    let active: Map<str, bool> = Map.new()
+    for entry in p.services.models { if entry.model is .Some(name) { active.insert(name.clone(), true) } }
+    for i in 0..data.len() {
+        let .Some(entry) = data.at_view(i) else { continue }
+        let model = entry.get("model") ?? .Null
+        let name = model.as_str() ?? ""
+        if active.contains(name) || !ftll.protocol.settings.is_model(name) { continue }
+        ftll.design.rule(mut v, t, "before-price-$i")
+        v.row("price-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: "No usage in this period", height: ftll.design.SIZE_ROW_TWO })
+            ftll.design.button(mut v, t, "edit", "Edit price", .Preferences(.Catalog(.Price(name.clone()))),
+                ftll.design.Button { tone: .Quiet, look: if p.remote.saving { .Disabled } else { .Rest } })
+            v.describe_click_label("Edit price for $name")
+        }
+    }
+}

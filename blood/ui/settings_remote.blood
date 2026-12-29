@@ -16,6 +16,7 @@ pub enum SettingsAwait {
     Machines
     Network(Option<ftll.protocol.machine.Reach>)
     Diagnose(ftll.protocol.MachineId)
+    Repair(ftll.protocol.MachineId)
     Accounts
     ChangeAccount
     Login(u64)
@@ -71,6 +72,7 @@ priv fn reload_settings(mut p: Preferences) {
 priv fn load_remote_page(mut p: Preferences) {
     match p.page {
         .Accounts => p.remote.queue(.Account(.List), .Accounts)
+        .Diagnostics => check_online(mut p, false)
         .Secrets => p.remote.queue(.Secret(.Overview), .Secrets)
         .Machines => p.remote.queue(.Machine(.Network), .Network(.None))
         .Updates => { if !p.services.pending_update { p.remote.queue(.Update(.Status), .Update) } }
@@ -135,7 +137,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         return
     }
     match input {
-        .Feed(id, .Plain(.Fleet { value })) if id == app.preferences.remote.fleet => { fleet_snapshot(mut app.preferences, value); return }
+        .Feed(id, .Plain(.Fleet { value })) if id == app.preferences.remote.fleet => { fleet_snapshot(mut app.preferences, value); check_online(mut app.preferences, false); send_settings(mut app); return }
         .Feed(id, .Plain(.Queue { value })) if id == app.preferences.remote.queue_id => { app.preferences.paused = value.dnd_until; return }
         .FeedStopped(id, reason) => {
             if id == app.preferences.remote.fleet { app.preferences.remote.fleet = 0; app.preferences.fleet.loaded = false; app.preferences.fleet.admin = false }
@@ -150,6 +152,11 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     let .Some(asked) = app.preferences.remote.pending.remove(id) else { return }
     let sensitive = id == app.preferences.host.sensitive_id
     if sensitive { app.preferences.host.sensitive_id = 0 }
+    if asked is .Diagnose || asked is .Repair {
+        health_reply(mut app.preferences, asked, input)
+        send_settings(mut app)
+        return
+    }
     if asked is .CancelLogin { return }
     if asked is .Login(generation) {
         if generation != app.preferences.login_generation {
@@ -274,15 +281,13 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             if p.fleet.loaded { return }
             p.targets.retain { level => !(level is .Machine) }
             for machine in machines { p.targets.push(.Machine { machine: machine.id.clone() }) }
+            p.fleet.machines = machines.clone()
+            check_online(mut p, false)
             if !p.targets.contains(p.level) { p.level = .Global }
         }
         .Core(.Network { network }) => {
             if asked is .Network(reach) && (reach.is_none() || network.reach == reach) { p.fleet.network = .Some(network.clone()) }
             else { p.error = "Network access was not confirmed." }
-        }
-        .Core(.Diagnosis { diagnosis }) => {
-            if asked is .Diagnose(id) && diagnosis.machine == id { p.fleet.diagnoses.insert(id.value.clone(), diagnosis.clone()) }
-            else { p.error = "No report for this machine." }
         }
         .Account(.Local { machine, credentials }) => {
             if asked is .Local(id) && id == machine { local_result(mut p, machine, credentials) }
