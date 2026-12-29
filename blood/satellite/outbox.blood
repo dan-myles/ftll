@@ -91,3 +91,16 @@ pub fn outbox(db: ftll.store.Db, thread: ftll.protocol.ThreadId, stopped: bool) 
     }
     move result
 }
+
+// Check ownership and the byte limit in the same read as the blob. A stale
+// item ID must not expose attachments from another thread.
+priv fn item_attachment(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll.protocol.TurnItemId, position: u32)
+    -> Option<ftll.protocol.AttachmentBytes> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT b.name,b.mime,b.data FROM items i JOIN attachment_blobs b ON b.owner='item:'||i.id WHERE i.thread=?1 AND i.id=?2 AND b.position=?3 AND length(b.data)<=?4",
+        [.Text(thread.value.clone()),.Text(item.value.clone()),.Integer(position.to_i64()),.Integer(ftll.protocol.MAX_ATTACHMENT_BYTES.to_i64())])?
+    if rows.is_empty() { return .None }
+    let row = rows.pop() catch { _ => fail .Invalid }
+    let cell = row.pop() catch { _ => fail .Invalid }
+    let .Blob(bytes) = move cell else { fail .Invalid }
+    .Some(ftll.protocol.AttachmentBytes { name: row[0].text()?, mime: row[1].text()?, data: ftll.protocol.InlineBytes { bytes: move bytes } })
+}

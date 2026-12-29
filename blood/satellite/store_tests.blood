@@ -86,6 +86,11 @@ test "a reopened outbox keeps backend identity, raw bytes, session cursor and qu
         let prompts = outbox(db,thread,false)?
         assert prompts.len() == 1 && prompts[0].message == "msg1"
         assert prompts[0].attachments[0] == attachment
+        let item = prompts[0].item.clone()
+        let .Some(saved) = item_attachment(db,thread,item,0)? else { fail ftll.store.Error.Invalid }
+        assert saved.data.bytes == [0,1,255] && saved.name == "file"
+        assert item_attachment(db,ftll.protocol.ThreadId { value: "t2" },item,0)?.is_none()
+        assert item_attachment(db,thread,item,1)?.is_none()
         assert bindings(db)?[0].mark == .Some("mark")
         assert db.integer("SELECT count(*) FROM thread_slots WHERE id='q1'",[])? == 1
     }
