@@ -17,7 +17,7 @@ of repositories leaves the project's choice alone.
 | sidebar/mod.rs, layout.rs, list.rs | sidebar.blood, sidebar_events.blood, sidebar_rows.blood | Partial. Stable indexed rows, project and time order, named groups, Working, Inbox, folds, held placement and visible range. Active ungrouped side chats follow a visible parent, with descendants shown at one depth. |
 | sidebar/projects.rs, threads.rs | sidebar_rows.blood | Partial. Status, pinned, unread, PR state, check state, click, selection and shelf-local drag. Hover shows title, project, machine, status, activity, transfer, PR, issue and checkout details from the loaded row. |
 | sidebar/orchestrators.rs, rail.rs | sidebar_view.blood | Partial. Uses the Hub subscription for swarms and captains. Destination pages depend on their owners. |
-| sidebar/actions.rs, menus.rs, toasts.rs | sidebar_actions.blood, sidebar_menu.blood, area_side.blood | Partial. Multi-select, grouping, shelves, read, fork, title, delete confirmation, revision-checked undo. Open in new window. Five-second Undo survives an early click while waiting for placement revisions. |
+| sidebar/actions.rs, menus.rs, toasts.rs | sidebar_actions.blood, sidebar_menu.blood, sidebar_copy.blood, area_side.blood | Partial. Copy uses a temporary thread subscription for the latest top-level reply and GitWorktrees for the branch. Bracket and number shortcuts follow visible rows. Command-Z accepts pending or confirmed Undo. Multi-select, grouping, shelves, read, fork, title, delete confirmation, revision-checked undo. Open in new window. Five-second Undo survives an early click while waiting for placement revisions. |
 | sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch after a pause or on Return. Arrow keys select a result and Return opens it. Jumps to a loaded matching item. Highlights marked title and snippet ranges. |
 | sidebar/tabs.rs | sidebar_tabs.blood, chrome.blood | Partial. Closed-sidebar tabs, paging, open and close with neighbour selection, ⌘W. Horizontal wheel events page the tabs. |
 | sidebar/tests.rs, scenes/sidebar.rs, organize/scenes.rs, create/scenes.rs | sidebar_scenes.blood | Partial. Scripted snapshots including inline rename, archived thread restore, project details, owner selection, clone progress, rate limiting and search states. |
@@ -33,7 +33,7 @@ of repositories leaves the project's choice alone.
 Use the desktop with --scene sidebar, sidebar-menu, sidebar-rename,
 sidebar-confirm, sidebar-grouped, sidebar-groups, sidebar-working,
 sidebar-filter, sidebar-settled, sidebar-archived, sidebar-toast or
-sidebar-search. Additional scenes cover sidebar-create, sidebar-publish,
+sidebar-search. Copy actions appear in thread-copy-menu. Additional scenes cover sidebar-create, sidebar-publish,
 sidebar-menu-before-forks, sidebar-side-chat, sidebar-swarms, sidebar-tabs, projects-index, projects-filter, import-conversation, sidebar-preview, sidebar-transfer, sidebar-github, sidebar-matches and sidebar-snooze. Use --light for the light palette. The scripted client
 rejects live area commands. Pictures do not verify persistence across devices.
 

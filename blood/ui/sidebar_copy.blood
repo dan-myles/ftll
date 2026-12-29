@@ -1,0 +1,64 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum CopyPart { Title, Link, Id, Folder, Branch, Response }
+
+pub struct SideCopy {
+    target: Option<ftll.protocol.ThreadId> = .None
+    feed: Option<u64> = .None
+    worktrees: Option<u64> = .None
+    folder: Option<str> = .None
+    branch: Option<str> = .None
+    response: Option<str> = .None
+}
+
+priv fn last_response(items: [ftll.protocol.TurnItem]) -> Option<str> {
+    let i = items.len()
+    while i > 0 {
+        i -= 1
+        let item = items[i]
+        if item.parent.is_none() && item.body is .AssistantMessage { text, .. } && !text.is_empty() {
+            return .Some(text.clone())
+        }
+    }
+    .None
+}
+
+priv fn end_copy(mut app: App) {
+    if app.side.copying.feed is .Some(handle) { area_unfollow(mut app, handle) }
+    app.side.copying = SideCopy {}
+}
+
+priv fn begin_copy(mut app: App) {
+    end_copy(mut app)
+    if app.side.list.selected.len() != 1 { return }
+    let id = app.side.list.selected.keys_view()[0].clone()
+    let .Some(i) = app.side.list.index.lookup(id) else { return }
+    let row = app.side.list.rows[i].data
+    let .Some(p) = app.side.list.project_index.lookup(row.project) else { return }
+    let project = app.side.list.projects[p]
+    let folder: Option<str> = if row.workspace is .Some(work) { .Some(work.path.clone()) }
+        else { .Some(side_move_path(project, row.machine) ?? project.path.clone()) }
+    let request: ftll.protocol.CoreCommand = .GitWorktrees { project: row.project.clone(), thread: .Some(id.clone()) }
+    let git = project.git != .Some(false)
+    let feed = area_follow(mut app, .Side, .SubscribeThread { thread: id.clone() })
+    let worktrees: Option<u64> = if git { .Some(area_request(mut app, .Side, .Core(move request))) } else { .None }
+    app.side.copying = SideCopy { target: .Some(move id), feed: .Some(feed), worktrees, folder }
+}
+
+priv fn copy_part(mut app: App, id: ftll.protocol.ThreadId, part: CopyPart) {
+    let .Some(i) = app.side.list.index.lookup(id) else { return }
+    let data = app.side.copying
+    let value: Option<str> = match part {
+        .Title => .Some(app.side.list.rows[i].data.title.clone())
+        .Id => .Some(id.value.clone())
+        .Link => .Some("ftll://thread/${id.value}")
+        .Branch if data.target.is_none() && id == app.thread && app.git.thread == id.value => if app.git.workspace.status is .Some(status) { status.branch.clone() } else { .None }
+        .Folder if data.target == .Some(id.clone()) => data.folder.clone()
+        .Branch if data.target == .Some(id.clone()) => data.branch.clone()
+        .Response if data.target == .Some(id.clone()) => data.response.clone()
+        _ => .None
+    }
+    if value.is_none() { app.problem = "Nothing available to copy"; return }
+    app.clipboard = move value
+}

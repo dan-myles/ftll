@@ -66,6 +66,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
             branch: .Some(app.git.workspace.current.clone()), ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, at: 0 })
         app.side.list.selected.insert(app.thread.clone(), true)
         app.side.menu = .Copy
+        app.side.copying = SideCopy { target: .Some(app.thread.clone()), folder: .Some("/src/Worktree"), branch: .Some(app.git.workspace.current.clone()), response: .Some("Done") }
     }
     .Some(move app)
 }

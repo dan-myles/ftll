@@ -44,6 +44,28 @@ priv fn side_pick(mut s: SideList, i: u64, anchor: Option<ftll.protocol.ThreadId
     s.selected.insert(move id, true)
 }
 
+priv fn side_adjacent(s: SideList, thread: ftll.protocol.ThreadId, forward: bool) -> Option<u64> {
+    let last: Option<u64> = .None
+    let first: Option<u64> = .None
+    let found = false
+    for index in s.display {
+        let group = s.groups[index]
+        if !side_visible(group, s) || side_closed(group, s) { continue }
+        for entry in group.rows {
+            let row = s.rows[entry.slot]
+            if row.deleted { continue }
+            if first.is_none() { first = .Some(entry.slot) }
+            if found { return .Some(entry.slot) }
+            if row.data.id == thread {
+                if !forward { return .Some(last ?? entry.slot) }
+                found = true
+            }
+            last = .Some(entry.slot)
+        }
+    }
+    if forward && !found { first } else { last }
+}
+
 priv fn side_visit(mut app: App, i: u64, remember: bool, mut cmds: ui.Cmds<Msg>) {
     if i >= app.side.list.rows.len() || app.side.list.rows[i].deleted { return }
     let id = app.side.list.rows[i].data.id.clone()
@@ -174,10 +196,28 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             cmds.send(.Side(.Show(.InlineRename)))
         }
         .Command(code) => {
+            if code >= 21 && code <= 29 { cmds.send(.Side(.Jump(code.to_u64() - 20))); return }
+            if code == 9 || code == 10 {
+                if side_adjacent(app.side.list, app.thread, code == 9) is .Some(slot) { side_visit(mut app, slot, true, mut cmds) }
+                return
+            }
+            if code == 11 { cmds.send(.Side(.Undo)); return }
+            if code >= 12 && code <= 14 {
+                let part: CopyPart = match code { 12 => .Link, 13 => .Id, _ => .Branch }
+                let target = app.thread.clone()
+                copy_part(mut app, target, part)
+                return
+            }
             app.sidebar = true
+            if code == 15 {
+                let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+                side_pick(mut app.side.list, i, .None, false, false)
+                cmds.send(.Side(.Show(.Snooze)))
+                return
+            }
             if code == 8 { cmds.send(.Side(.Projects)); return }
             if code == 1 { cmds.send(.Navigate(Route { area: .Files, path: "inbox" })); return }
-            if code >= 5 {
+            if code >= 5 && code <= 7 {
                 let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
                 let shelf = app.side.list.rows[i].data.sidebar.shelf
                 let next: ftll.protocol.Shelf = match code {
@@ -311,7 +351,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             let pos = n
             for group_id in app.side.list.display {
                 let group = app.side.list.groups[group_id]
-                if side_closed(group, app.side.list) { continue }
+                if !side_visible(group, app.side.list) || side_closed(group, app.side.list) { continue }
                 if pos > 0 && pos <= group.rows.len() {
                     let slot = group.rows[pos - 1].slot
                     side_visit(mut app, slot, true, mut cmds)
@@ -340,6 +380,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             if menu is .Workspace(p) { app.side.setup.machine = side_saved_machine(app,p) }
             app.side.menu = menu
             app.side.edit = ""
+            if menu == .Copy { begin_copy(mut app) }
             if menu == .GitHub {
                 let serial = area_request(mut app, .Side, .Placement(.GitHubRepos))
                 app.side.setup.pending = .Some(serial)
@@ -444,6 +485,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         other => side_organize(mut app, other)
     }
+    if app.side.menu != .Copy && app.side.copying.target.is_some() { end_copy(mut app) }
     if previous != app.serial && app.side.placing.contains(app.serial) {
         app.side.toast = app.serial
         cmds.after(std.time.millis(5000), .Side(.Expire(app.serial)))
@@ -535,8 +577,8 @@ priv fn side_organize(mut app: App, action: SideMsg) {
             if action is .Read(read) && app.thread == id {
                 app.side.unread_intent = if read { .None } else { .Some(id.clone()) }
             }
-            if action is .Copy(link) {
-                app.clipboard = .Some(if link { "ftll://thread/${id.value}" } else { app.side.list.rows[i].data.title.clone() })
+            if action is .Copy(part) {
+                copy_part(mut app, id, part)
                 break
             }
             if action is .Shelve(shelf) && app.side.list.rows[i].data.sidebar.shelf == shelf { continue }

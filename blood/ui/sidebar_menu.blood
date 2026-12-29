@@ -21,7 +21,7 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
     if only {
         side_choice(mut v, t, "Rename…", .Show(.Rename), "F2")
         if row.sidebar.can.predates_forks {
-            side_choice(mut v, t, "Copy link", .Copy(true))
+            side_choice(mut v, t, "Copy link", .Copy(.Link))
             ftll.design.rule(mut v, t, "rule")
             ftll.design.paragraph(mut v, t, "why", "Fork unavailable. This thread predates saved agent sessions.", t.ink3, ftll.design.TEXT_CAPTION)
         }
@@ -104,8 +104,14 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         match menu {
             .None => ()
             .Copy => {
-                side_option(mut v, t, "Copy title", .Copy(false))
-                side_option(mut v, t, "Copy link", .Copy(true))
+                let data = app.side.copying
+                side_choice(mut v, t, "Copy title", .Copy(.Title))
+                side_choice(mut v, t, "Copy link", .Copy(.Link), "⌥⌘C")
+                side_choice(mut v, t, "Thread ID", .Copy(.Id), "⇧⌘C")
+                if data.folder.is_some() { side_choice(mut v, t, "Folder path", .Copy(.Folder)) }
+                if data.branch.is_some() { side_choice(mut v, t, "Branch name", .Copy(.Branch)) }
+                if data.response.is_some() { side_choice(mut v, t, "Last response", .Copy(.Response)) }
+                else { ftll.design.paragraph(mut v, t, "response", if data.feed.is_some() { "Loading response…" } else { "Response unavailable" }, t.ink3) }
             }
             .Thread => side_thread_menu(app, mut v)
             .Import => ()
@@ -171,6 +177,9 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                     ftll.design.rule(mut v, t, "custom")
                     ftll.design.field(mut v, t, "duration", "2h, Fri 5pm or Dec 24", app.side.edit, { move text => .Side(.Edit(move text)) })
                     v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
+                    if !app.side.edit.trim().is_empty() {
+                        ftll.design.paragraph(mut v, t, "wake", side_wake_preview(app), t.ink2)
+                    }
                     side_option(mut v, t, "Snooze until then", .Submit)
                 }
             }
@@ -291,6 +300,7 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
     let width = if menu == .Thread || menu is .Project { 256.0 } else { ftll.design.SIZE_MENU }
     let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
     let rows: f32 = match menu {
+        .Copy => 7.0
         .Thread => 14.0
         .Project => 10.0
         .Import | .Publish => 16.0

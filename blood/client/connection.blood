@@ -309,7 +309,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
         .Follow(handle, request) => {
             if handle >= CANVAS { emit(out, .FeedStopped(handle, "Reserved subscription handle"))?; return }
             match request {
-                .SubscribeGrep | .SubscribeFleet | .SubscribeHub | .SubscribeAutomations | .SubscribeQueue |
+                .SubscribeThread | .SubscribeGrep | .SubscribeFleet | .SubscribeHub | .SubscribeAutomations | .SubscribeQueue |
                 .SubscribeBoard | .SubscribeFlows | .SubscribeCanvas | .SubscribeLive | .SubscribeLog => ()
                 _ => { emit(out, .FeedStopped(handle, "Invalid subscription"))?; return }
             }

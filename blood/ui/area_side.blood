@@ -7,6 +7,7 @@ pub struct SideArea {
     workspaces: Map<str, bool> = Map.new()
     workspace_dirty: bool = false
     workspace_request: Option<(u64, ftll.protocol.ProjectId, bool)> = .None
+    copying: SideCopy = SideCopy {}
     civil: bool = false
     hover: Option<u64> = .None
     hover_generation: u64 = 0
@@ -108,7 +109,7 @@ pub enum SideMsg {
     Title(ui.FieldChange)
     RenameCurrent
     Regenerate
-    Copy(bool)
+    Copy(CopyPart)
     Code
     History(bool)
     Tabs(u64)
@@ -155,7 +156,21 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "side.inbox", title: "Open inbox", command: .Area(.Side, 1) })
     entries.push(CommandEntry { id: "side.search", title: "Search threads", command: .Area(.Side, 2), chord: 'f', shift: true, shortcut: "⇧⌘F" })
     entries.push(CommandEntry { id: "side.archive", title: "Show archived threads", command: .Area(.Side, 3) })
+    if app.side.menu == .None && app.nav.sheet.is_none() && !app.preferences.open {
+        for n in 1..=9 {
+            entries.push(CommandEntry { id: "thread.jump.$n", title: "Open thread $n", command: .Area(.Side, 20 + n.to_u32()), chord: '0' + n.to_u32(), shortcut: "⌘$n" })
+        }
+        entries.push(CommandEntry { id: "thread.next", title: "Next thread", command: .Area(.Side, 9), chord: ']', shift: true, shortcut: "⇧⌘]" })
+        entries.push(CommandEntry { id: "thread.previous", title: "Previous thread", command: .Area(.Side, 10), chord: '[', shift: true, shortcut: "⇧⌘[" })
+        if !app.side.undo.is_empty() || !app.side.placing.is_empty() {
+            entries.push(CommandEntry { id: "sidebar.undo", title: "Undo sidebar action", command: .Area(.Side, 11), chord: 'z', shortcut: "⌘Z" })
+        }
+    }
     if app.nav.page.is_none() && app.side.menu == .None && app.side.list.index.contains(app.thread) {
+        entries.push(CommandEntry { id: "thread.copyLink", title: "Copy thread link", command: .Area(.Side, 12), chord: 'c', opt: true, shortcut: "⌥⌘C" })
+        entries.push(CommandEntry { id: "thread.copyId", title: "Copy thread ID", command: .Area(.Side, 13), chord: 'c', shift: true, shortcut: "⇧⌘C" })
+        entries.push(CommandEntry { id: "thread.copyBranch", title: "Copy branch name", command: .Area(.Side, 14) })
+        entries.push(CommandEntry { id: "thread.snoozeUntil", title: "Snooze thread until…", command: .Area(.Side, 15) })
         entries.push(CommandEntry { id: "side.pin", title: "Pin or unpin thread", command: .Area(.Side, 5), chord: 'p', shift: true, shortcut: "⇧⌘P" })
         entries.push(CommandEntry { id: "side.settle", title: "Settle or reopen thread", command: .Area(.Side, 6), chord: 's', shift: true, shortcut: "⇧⌘S" })
         entries.push(CommandEntry { id: "side.shelve", title: "Archive thread", command: .Area(.Side, 7), chord: 'e', shortcut: "⌘E" })
@@ -165,7 +180,16 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 
 priv fn side_area_receive(mut app: App, input: AreaInput) {
     match input {
+        .Feed(handle, .Plain(.Thread { value })) if app.side.copying.feed == .Some(handle) => {
+            area_unfollow(mut app, handle)
+            app.side.copying.feed = .None
+            if app.side.copying.target == .Some(value.thread.id.clone()) {
+                app.side.copying.response = last_response(value.items)
+            }
+        }
+        .FeedStopped(handle, _) if app.side.copying.feed == .Some(handle) => app.side.copying.feed = .None
         .Shell(shell) => {
+            end_copy(mut app)
             app.side.hover = .None
             app.side.preview = .None
             app.side.civil = false
@@ -207,6 +231,15 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
+            if app.side.copying.worktrees == .Some(serial) {
+                app.side.copying.worktrees = .None
+                if reply is .Core(.Worktrees { worktrees }) {
+                    for tree in worktrees {
+                        if app.side.copying.folder == .Some(tree.path.clone()) { app.side.copying.branch = tree.branch.clone(); break }
+                    }
+                }
+                return
+            }
             if app.side.projects.pending.contains(serial) {
                 if reply is .Core(.Worktrees { worktrees }) { side_index_reply(mut app, serial, worktrees) }
                 else { side_index_reply(mut app, serial, []) }
@@ -256,6 +289,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             side_setup_reply(mut app, serial, reply)
         }
         .Failed(serial, reason) => {
+            if app.side.copying.worktrees == .Some(serial) { app.side.copying.worktrees = .None; return }
             side_move_finish(mut app, serial, .None)
             if app.side.projects.pending.contains(serial) { side_index_reply(mut app, serial, []); return }
             if app.side.session.reading == .Some(serial) || app.side.session.sending == .Some(serial) { app.side.session = SideImport {} }
@@ -335,7 +369,6 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous thread", .Side(.History(false)))
             icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, "Next thread", .Side(.History(true)))
             if app.side.menu == .None { v.key(.F { n: 2 }, ui.Mods {}, .Side(.RenameCurrent)) }
-            for n in 1..=9 { v.key(.Char { ch: '0' + n.to_u32() }, ui.Mods { cmd: true }, .Side(.Jump(n))) }
             v.spacer("flex", .Fill, .Hug)
             icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, "New thread", .Side(.Show(.New)))
         }
