@@ -14,7 +14,7 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     let p = app.preferences
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
     if !p.open {
-        if p.connection.visible { connection_view(app, mut v); return true }
+        if p.connection.visible && p.connection.phase is .Upgrade { host: true, version, .. } { upgrade_host(app, version, mut v); return true }
         return false
     }
     let t = app.theme

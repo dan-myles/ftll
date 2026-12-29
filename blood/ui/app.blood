@@ -383,7 +383,8 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             side_overlay(app, mut v)
             area_overlay(app, mut v)
             let amount = ftll.design.float_progress(mut v, app.theme, "palette-open", app.palette.open)
-            if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
+            if app.preferences.connection.card { connection_card(app, mut v) }
+            else if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
             else if app.palette.open { palette_view(app, mut v, root, amount) }
             else if app.models.picker != .Closed { model_picker(app, mut v, picker_progress) }
         }

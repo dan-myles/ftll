@@ -125,11 +125,18 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
 
 priv fn link_msg(move action: ConnectionAction) -> Msg { .Preferences(.Connection(move action)) }
 
-priv fn connection_view(app: App, mut v: ui.View<Msg>) {
+// Keep the same page, input scopes and overlays across connection changes.
+priv fn banner_height(app: App) -> f32 {
+    let c = app.preferences.connection
+    if !c.visible || c.phase is .Connected { return 0.0 }
+    ftll.design.SIZE_INBOX_ROW
+}
+
+priv fn connection_banner(app: App, mut v: ui.View<Msg>) {
+    if banner_height(app) == 0.0 { return }
     let t = app.theme
     let p = app.preferences
     let c = p.connection
-    if c.phase is .Upgrade { host: true, version, .. } { upgrade_host(app, version, mut v); return }
     let title = match c.phase {
         .Connecting => "Connecting to ${p.construct}"
         .Connected => "Connected"
@@ -139,6 +146,37 @@ priv fn connection_view(app: App, mut v: ui.View<Msg>) {
         .Offline => "Offline"
         .Upgrade { version, host, installing } => if host { "Update the construct on ${p.construct}" } else if installing { "Installing FTLL $version" } else { "Update FTLL to $version" }
     }
+    v.row("banner", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        let detail = if c.details { c.reason.clone() } else if c.phase is .Offline { "Lost contact with ${p.construct}. You can still read open threads." } else { "" }
+        ftll.design.row(mut v, t, "state", title, ftll.design.Row { detail })
+        if !c.reason.is_empty() { ftll.design.button(mut v, t, "details", if c.details { "Hide details" } else { "Show details" }, link_msg(.Details)) }
+        match c.phase {
+            .Connecting => ftll.design.button(mut v, t, "pause", "Cancel", link_msg(.Pause))
+            .Upgrade { host: false, installing: false, .. } => ftll.design.button(mut v, t, "upgrade", "Update FTLL", link_msg(.Upgrade))
+            .Paused | .Offline | .Reconnecting => ftll.design.button(mut v, t, "retry", "Try again", link_msg(.Retry))
+            _ => ()
+        }
+    }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "connection-error", p.error, t.failure) }
+}
+
+priv fn offline_message(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let c = app.preferences.connection
+    if c.unsent is .Some(unsent) {
+        v.row("offline", ui.Box { align: .Center }) { mut v =>
+            ftll.design.row(mut v, t, "why", "${unsent.machine} is offline", ftll.design.Row { status: .Some(.Offline) })
+            ftll.design.button(mut v, t, "wait", "Send when back", link_msg(.SendLater))
+        }
+    }
+    if !c.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", c.receipt, t.ink2) }
+}
+
+priv fn connection_card(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let p = app.preferences
+    let c = p.connection
+    if !c.card { return }
     let route = match c.route {
         .Local => "This Mac"
         .Lan => "LAN"
@@ -146,55 +184,12 @@ priv fn connection_view(app: App, mut v: ui.View<Msg>) {
         .Ssh => "SSH"
         .Relayed | .RelayedCommander | .RelayedN0 => "Relay"
     }
-    let live = c.phase is .Connected || c.phase is .Back
     let rtt = if c.round_trip is .Some(ms) { "$ms ms" } else { "" }
-    v.stack("link", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
-        v.row("shell", ui.Box { h: .Fill }) { mut v =>
-            if ftll.design.room(v.width()).sidebar && app.sidebar {
-                v.col("side", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR), h: .Fill }) { mut v =>
-                    navigation(app, mut v)
-                    ftll.design.row(mut v, t, "lamp", title, ftll.design.Row { status: .Some(if live { .Online } else { .Offline }), meta: rtt.clone() })
-                    v.on_click(link_msg(.Card))
-                    v.describe_click_label("Connection to ${p.construct}")
-                }
-            }
-            v.col("thread", ui.Box { h: .Fill }) { mut v =>
-                bar(app, mut v)
-                if !live || c.phase is .Back {
-                    v.row("banner", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
-                        let detail = if c.details { c.reason.clone() } else if c.phase is .Offline { "Lost contact with ${p.construct}. You can still read open threads." } else { "" }
-                        ftll.design.row(mut v, t, "state", title, ftll.design.Row { detail })
-                        if !c.reason.is_empty() { ftll.design.button(mut v, t, "details", if c.details { "Hide details" } else { "Show details" }, link_msg(.Details)) }
-                        match c.phase {
-                            .Connecting => ftll.design.button(mut v, t, "pause", "Cancel", link_msg(.Pause))
-                            .Upgrade { host: false, installing: false, .. } => ftll.design.button(mut v, t, "upgrade", "Update FTLL", link_msg(.Upgrade))
-                            .Paused | .Offline | .Reconnecting => ftll.design.button(mut v, t, "retry", "Try again", link_msg(.Retry))
-                            _ => ()
-                        }
-                    }
-                }
-                if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
-                v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
-                    transcript_view(app, mut v)
-                    if c.unsent is .Some(unsent) {
-                        v.row("offline", ui.Box { align: .Center }) { mut v =>
-                            ftll.design.row(mut v, t, "why", "${unsent.machine} is offline", ftll.design.Row { status: .Some(.Offline) })
-                            ftll.design.button(mut v, t, "wait", "Send when back", link_msg(.SendLater))
-                        }
-                    }
-                    if !c.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", c.receipt, t.ink2) }
-                    composer(app, mut v)
-                }
-            }
-        }
-        if c.card {
-            v.key(.Escape, ui.Mods {}, link_msg(.Card))
-            ftll.design.dialog(mut v, t, "facts", "Connected to your construct on ${p.construct}", "$route · $rtt", link_msg(.Card)) { mut v =>
-                ftll.design.button(mut v, t, "machines", "Machines", link_msg(.Settings(.Machines)))
-                ftll.design.button(mut v, t, "updates", "Updates", link_msg(.Settings(.Updates)))
-                ftll.design.button(mut v, t, "close", "Close", link_msg(.Card))
-            }
-        }
+    v.key(.Escape, ui.Mods {}, link_msg(.Card))
+    ftll.design.dialog(mut v, t, "facts", "Connected to your construct on ${p.construct}", "$route · $rtt", link_msg(.Card)) { mut v =>
+        ftll.design.button(mut v, t, "machines", "Machines", link_msg(.Settings(.Machines)))
+        ftll.design.button(mut v, t, "updates", "Updates", link_msg(.Settings(.Updates)))
+        ftll.design.button(mut v, t, "close", "Close", link_msg(.Card))
     }
 }
 

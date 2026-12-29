@@ -40,6 +40,12 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         if name == "palette-action" && app.palette.commands.len() > 1 { app.palette.selected = 1 }
         return .Some(move app)
     }
+    if name == "connected-home" {
+        let .Some(app) = scene("home", dark) else { return .None }
+        let cmds = ui.Cmds.new<Msg>()
+        connection_ready(mut app.preferences, "Iris", .Local, .Some(1), mut cmds)
+        return .Some(move app)
+    }
     if name == "transcript" { return .Some(transcript_scene(dark)) }
     if name == "conversation-attachment" {
         let .Some(app) = scene("composer-idle", dark) else { return .None }

@@ -154,7 +154,10 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
         if side_motion_width(app, mut v) > 0.0 || (app.sidebar && ftll.design.room(v.width()).sidebar) { navigation(app, mut v) }
         if app.nav.page is .Some(page) {
-            v.col("area-page", ui.Box { h: .Fill }) { mut v => area_draw(app, mut v, page) }
+            v.col("area-page", ui.Box { h: .Fill }) { mut v =>
+                connection_banner(app, mut v)
+                area_draw(app, mut v, page)
+            }
         } else {
             thread_view(app, mut v, screen)
         }
@@ -168,6 +171,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
     let t = app.theme
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
         bar(app, mut v)
+        connection_banner(app, mut v)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
             let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
             if app.find.open || search > 0.0 { find_bar(app, mut v, search) }
@@ -181,6 +185,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
             if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
             queue_view(app, mut v)
             transport(app, mut v)
+            offline_message(app, mut v)
             allowance_view(app, mut v)
             composer(app, mut v)
         }
