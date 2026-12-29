@@ -153,7 +153,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
     v.row("legend", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.label(mut v, t, "tokens", "Tokens by day", ftll.design.FONT_BODY_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
-        ftll.design.label(mut v, t, "input", "Input", ftll.design.TEXT_UI, t.live)
+        ftll.design.label(mut v, t, "input", "Input", ftll.design.TEXT_UI, t.palette.live)
         ftll.design.label(mut v, t, "output", "Output", ftll.design.TEXT_UI, t.palette.chart_3)
     }
     let gap = if s.daily.len() > 30 { 2.0 } else if s.daily.len() > 15 { 6.0 } else { 10.0 }
@@ -163,7 +163,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
             v.col(day.date, ui.Box { h: .Fill, max_w: if s.daily.len() == 1 { 72.0 } else { v.width() }, justify: .End, gap: 3.0 }) { mut v =>
                 let scale = chart_height / peak
                 if day.output > 0 { v.rect("out", ui.Box { w: .Fill, h: .Fixed(day.output.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.palette.chart_3) }) }) }
-                if day.input > 0 { v.rect("in", ui.Box { w: .Fill, h: .Fixed(day.input.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.live) }) }) }
+                if day.input > 0 { v.rect("in", ui.Box { w: .Fill, h: .Fixed(day.input.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.palette.live) }) }) }
             }
             v.describe_label("${day.date} · ${day.input} input, ${day.output} output")
         }

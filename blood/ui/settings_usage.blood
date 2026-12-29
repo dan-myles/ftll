@@ -80,13 +80,12 @@ priv fn edit_price(mut p: Preferences, name: str) {
     if p.remote.saving || !price_models(p).contains(name) { return }
     let data = p.synced.get("usage.prices", .Global) ?? .Null
     let row: Vec<str> = [name.clone(), "0.00", "0.00", "0.00", "0.00"]
-    let custom = false
-    for i in 0..data.len() {
+    let custom = for i in 0..data.len() {
         if data.at_view(i) is .Some(entry) {
             let fields = catalog_fields("usage.prices", entry)
-            if fields[0] == name { row = move fields; custom = true; break }
+            if fields[0] == name { row = move fields; break true }
         }
-    }
+    } else { false }
     p.menu = ""
     p.catalog = CatalogEdit { key: "usage.prices", rows: [move row], revision: p.synced.rev, custom }
 }
