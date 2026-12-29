@@ -3,7 +3,7 @@ namespace ftll.satellite
 // Called with all command workers stopped. An old Apply must not race the
 // cleanup and recreate credentials after the construct revoked this link.
 priv fn forget_revoked(equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, agents: bool) -> bool
-    needs { ftll.backend.Backend, ftll.keychain.Security, std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc } {
+    needs { std.sys.Clock, ftll.backend.Backend, ftll.keychain.Security, std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc } {
     std.sync.Shared.with_mutex(equipment) { mut state =>
         state.loadout.wanted = Map.new()
         state.loadout.running = Map.new()

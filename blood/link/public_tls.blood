@@ -1,0 +1,34 @@
+namespace ftll.link
+
+/// HTTPS uses the system roots and the URL hostname on every connection.
+pub fn Stream.public_tls(fd: view std.os.Fd, host: str, until: u64) -> Stream from { fd }
+    needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError, std.os.Errno } {
+    relay_tls(fd,host,false,until)?
+}
+
+/// Return as soon as a fragment arrives. A timeout consumes no plaintext.
+pub fn Stream.read_some(s: Stream, maximum: u64, until: u64) -> Vec<u8>
+    needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    let n = std.num.min(maximum,65536)
+    if n == 0 { return [] }
+    let bytes = Vec.filled<u8>(n,0)
+    loop {
+        if std.sys.Clock.now() >= until { fail .Timeout }
+        if s.ssl is .Some(p) {
+            let rc = OpenSsl.read(p,mut bytes.items.slice_mut(0,n))
+            if rc > 0 { bytes.truncate(rc.to_u64()); return move bytes }
+            retry_io(s,rc,until)?
+            continue
+        }
+        wait_ready(s.input,std.os.POLLIN,until)?
+        let got = std.os.Libc.read(s.input,mut bytes.items.slice_mut(0,n)) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN || code == std.os.EINTR { continue }
+                fail .Io(code)
+            }
+        }
+        if got == 0 { fail .Closed }
+        bytes.truncate(got.to_u64())
+        return move bytes
+    }
+}
