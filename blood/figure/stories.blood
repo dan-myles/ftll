@@ -1,0 +1,157 @@
+namespace ftll.figure
+
+// Keep indentation from the original lines. A node's parent is the nearest
+// earlier line with less indentation. Compute leaf positions before parents.
+priv fn mindmap(source: str) -> Picture fails { Unsupported } {
+    let g = Graph {}
+    let indents: Vec<u64> = []
+    let colors: Vec<u64> = []
+    let branch: u64 = 0
+    let step: f32 = 110.0
+    let row: f32 = 54.0
+    let header = true
+    for raw in source.lines() {
+        let s = raw.trim()
+        if s.is_empty() || s.starts_with("%%") { continue }
+        if header { header = false; continue }
+        if s.starts_with("::icon(") || s.starts_with(":::") { continue }
+        let indent: u64 = 0
+        blanks(raw,mut indent)
+        let i = g.nodes.len()
+        let parent = i
+        while parent > 0 && indents[parent-1] >= indent { parent -= 1 }
+        if i > 0 && parent == 0 { fail Unsupported {} }
+        let title = if (try s.split_once(":::")) is .Ok(pair) { pair.before.trim().clone() } else { s.clone() }
+        let shape = Shape.Rounded
+        for (a,b,k) in [("((","))",Shape.Circle),("{{","}}",Shape.Hex),("))","((",Shape.Double),(")","(",Shape.Pill),("[","]",Shape.Rect),("(",")",Shape.Rounded)] {
+            if !title.ends_with(b) { continue }
+            let .Ok(pair) = try title.split_once(a) else { continue }
+            if pair.after.len() <= b.len() { fail Unsupported {} }
+            title = pair.after[0..pair.after.len()-b.len()].clone()
+            shape = k
+            break
+        }
+        let _ = node(mut g,"n$i",shape,title)?
+        indents.push(indent)
+        if parent > 0 {
+            edge(mut g,parent-1,i,"","")?
+            let depth = g.nodes[parent-1].rank+1
+            if depth > 8 { fail Unsupported {} }
+            g.nodes[i].rank = depth
+            if parent == 1 { branch += 1 }
+        }
+        colors.push(if parent <= 1 { branch } else { colors[parent-1] })
+        let name = wrap_label(g.nodes[i].name)
+        let w = (width(name)+32.0).max(60.0)
+        let h = 22.0+name.lines().len().to_f32()*19.0
+        if shape == .Circle { h = h.max(w); w = h }
+        g.nodes[i].name = move name
+        g.nodes[i].w = w
+        g.nodes[i].h = h
+        step = step.max(w+44.0)
+        row = row.max(h+14.0)
+    }
+    if g.nodes.is_empty() { fail Unsupported {} }
+    let p = Picture {}
+    for j in 0..g.nodes.len() {
+        let i = g.nodes.len()-1-j
+        let low: f32 = 0.0
+        let high: f32 = 0.0
+        for e in g.edges {
+            if e.a != i { continue }
+            if low == 0.0 { low = g.nodes[e.b].y }
+            high = g.nodes[e.b].y
+        }
+        if low == 0.0 { low = p.h+row*0.5; high = low; p.h += row }
+        let x = (g.nodes[i].rank.to_f32()+0.5)*step
+        g.nodes[i].x = x
+        g.nodes[i].y = (low+high)*0.5
+        p.w = p.w.max(x+step*0.5)
+    }
+    for e in g.edges {
+        let a = g.nodes[e.a]
+        let b = g.nodes[e.b]
+        p.paths.push(Path { x: a.x+a.w*0.5,y: p.h-a.y,u: b.x-b.w*0.5,v: p.h-b.y,curve: true,weight: 2.0,tint: .Some(series(colors[e.b])) })
+    }
+    for i in 0..g.nodes.len() {
+        let first = p.marks.len()
+        g.nodes[i].y = p.h-g.nodes[i].y
+        draw_node(mut p,g.nodes[i])
+        if first < p.marks.len() && p.marks[first].frame { p.marks[first].tint = .Some(series(colors[i])) }
+    }
+    move p
+}
+
+priv struct Moment { title: str,section: u64,items: Vec<str> = [],score: u64 = 0 }
+
+priv fn story(lines: [str],journey: bool) -> Picture fails { Unsupported } {
+    let title = ""
+    let sections: Vec<str> = [""]
+    let rows: Vec<Moment> = []
+    let left: f32 = 114.0
+    let right: f32 = if journey { 280.0 } else { 180.0 }
+    for s in body(lines)? {
+        if (try s.strip_prefix("title ")) is .Ok(name) { title = clean(name)?; continue }
+        if (try s.strip_prefix("section ")) is .Ok(name) { sections.push(clean(name)?); continue }
+        if s.starts_with("accTitle:") || s.starts_with("accDescr:") { continue }
+        let fields = parts(s,58)?
+        if !fields[0].is_empty() {
+            if rows.len() >= 40 { fail Unsupported {} }
+            let name = clean(fields[0])?
+            left = left.max(width(name)+28.0)
+            rows.push(Moment { title: name,section: sections.len()-1 })
+        }
+        if rows.is_empty() { fail Unsupported {} }
+        let i = rows.len()-1
+        if journey {
+            if fields[0].is_empty() || fields.len() < 2 || fields.len() > 3 { fail Unsupported {} }
+            let score = std.num.parse_u64(fields[1]) ?? 0
+            if score < 1 || score > 5 { fail Unsupported {} }
+            rows[i].score = score
+        }
+        for j in (if journey { 2u64 } else { 1u64 })..fields.len() {
+            if rows[i].items.len() >= 12 { fail Unsupported {} }
+            let item = clean(fields[j])?
+            right = right.max(width(item)+if journey { 196.0 } else { 28.0 })
+            rows[i].items.push(item)
+        }
+    }
+    if rows.is_empty() { fail Unsupported {} }
+    let p = Picture { w: (left+right+32.0).max(width(title)+44.0),h: if title.is_empty() { 12.0 } else { 46.0 } }
+    heading(mut p,title)
+    let prev: f32 = 0.0
+    let last: f32 = 0.0
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let c = r.section
+        if c != 0 && (i == 0 || rows[i-1].section != c) {
+            tile(mut p,8.0,p.h,p.w-16.0,28.0,5.0,c)
+            label(mut p,8.0,p.h+5.0,p.w-16.0,13.0,sections[c])
+            p.h += 38.0
+            prev = 0.0
+        }
+        let height = (r.items.len().to_f32()*30.0+10.0).max(40.0)
+        let y = p.h+height*0.5
+        label(mut p,4.0,y-9.0,left,14.0,r.title)
+        let x = left+16.0
+        if journey {
+            for j in 0..5 { tile(mut p,x+j.to_f32()*34.0-2.0,y-2.0,4.0,4.0,2.0,c,true) }
+            x += (r.score-1).to_f32()*34.0
+        }
+        if prev > 0.0 { stroke(mut p,prev,last,x,y,c) }
+        prev = x
+        last = y
+        if journey {
+            frame(mut p,x-12.0,y-12.0,24.0,24.0,12.0,true)
+            label(mut p,x-12.0,y-9.0,24.0,14.0,"${r.score}")
+        } else { tile(mut p,x-5.0,y-5.0,10.0,10.0,5.0,c,true) }
+        let start = left+if journey { 176.0 } else { 32.0 }
+        for j in 0..r.items.len() {
+            let top = p.h+5.0+j.to_f32()*30.0
+            tile(mut p,start,top,p.w-start-10.0,26.0,5.0,c)
+            label(mut p,start,top+4.0,p.w-start-10.0,13.0,r.items[j])
+        }
+        p.h += height
+    }
+    move p
+}

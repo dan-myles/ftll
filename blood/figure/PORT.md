@@ -10,6 +10,11 @@ the Rune Mermaid and math renderers for the transcript.
 | Mermaid sequence diagrams | diagram.blood and graph.blood handle participants, aliases, messages, self calls, numbering, notes over participants and a single level of alternatives, loops or options. |
 | Mermaid Git graph | git.blood lays out branch lanes, commits, merges, checkout, tags and cherry-picks. |
 | Mermaid Gantt | gantt.blood resolves dates, dependencies, durations, milestones, sections and exclusions in local civil minutes. |
+| Mermaid mind maps, journeys and timelines | stories.blood preserves the indented tree, section changes, actor lists and continuation events. |
+| Mermaid XY and quadrant charts | plots.blood reads axes, ranges, categories, grouped bars, lines and points. |
+| Mermaid Sankey | sankey.blood parses quoted CSV and draws proportional bands between ranked columns. |
+| Mermaid blocks | blocks.blood measures nested grids, wraps cells, spans columns, leaves spaces and connects shapes. |
+| Mermaid requirements and C4 | cards.blood reads requirement fields and relationships, C4 cards, nested boundaries and numbered dynamic links. |
 | Mermaid pie | pie.blood lays out up to eight positive slices with a legend. |
 | Inline and display math | source.blood recognizes dollar pairs. math.blood composes fractions, roots, Greek symbols, scripts, limits, paired delimiters, matrices, cases and aligned rows. |
 | Themed drawing | scene.blood paints native text, boxes, curves and meshes. |
@@ -35,8 +40,15 @@ class, inline class suffixes and linkStyle. It ignores other declarations.
 Nested subgraphs share the outer direction. Links to a group use its first
 or last declared member.
 
-This is a subset. Other Mermaid families,
-nested sequence fragments, composite states, full class
+All Rune Mermaid families have a renderer. Syntax and layout are a subset.
+Mind maps grow to the right and omit icons. Journeys show numeric scores
+and actor names on each row. Timelines run vertically. XY series need
+matching lengths and explicit ranges clip outliers. Ticks use five stops.
+Quadrants use simplified point styles. Sankey rejects cycles and bands
+under 0.2 layout units. Block arrows use glyphs. Requirement containment
+uses a labelled arrow. C4 uses ranked cards and ignores layout and style
+updates. Unknown C4 endpoints and malformed diagrams fall back to source.
+Nested sequence fragments, composite states, full class
 generics, arbitrary LaTeX environments and macro definitions are missing.
 Gantt accepts ISO dates with optional hours and minutes and slash dates
 with an explicit day or month first. Its ticks are automatic. Arbitrary

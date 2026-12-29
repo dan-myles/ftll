@@ -45,3 +45,25 @@ test "cyclic schedules, extreme dates and unknown Git references stay in source"
     assert (try layout(.Diagram,"gitGraph\ncommit\nmerge nowhere")).is_err()
     assert (try layout(.Diagram,"gitGraph\ncommit\ncherry-pick id: missing")).is_err()
 }
+
+test "untrusted chart dimensions, cyclic flows and recursive groups stay bounded" {
+    assert (try layout(.Diagram,"xychart-beta\nbar [1,NaN,3]")).is_err()
+    assert (try layout(.Diagram,"xychart-beta\nx-axis [A,B]\nline [1]")).is_err()
+    assert (try layout(.Diagram,"quadrantChart\nBad: [1e100, 0]")).is_err()
+    assert (try layout(.Diagram,"sankey-beta\na,b,2\nb,c,1\nc,a,1")).is_err()
+    assert (try layout(.Diagram,"block-beta\ncolumns 18446744073709551615\nx")).is_err()
+    assert (try layout(.Diagram,"block-beta\nspace:99999999999999 x")).is_err()
+    assert (try layout(.Diagram,"C4Context\nPerson(a,\"User\")\nRel(a, missing, \"Uses\")")).is_err()
+    let tree = "mindmap\n"
+    let block = "block-beta\n"
+    let indent = ""
+    for _ in 0..10 {
+        tree.push("${indent}branch\n")
+        indent.push("  ")
+        block.push("block\n")
+    }
+    block.push("Item\n")
+    for _ in 0..10 { block.push("end\n") }
+    assert (try layout(.Diagram,tree)).is_err()
+    assert (try layout(.Diagram,block)).is_err()
+}

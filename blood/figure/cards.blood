@@ -1,0 +1,147 @@
+namespace ftll.figure
+
+priv fn card_field(mut n: Node,value: str) fails { Unsupported } {
+    if value.is_empty() { return }
+    for line in wrap_label(clean(value)?).lines() {
+        if n.fields.len() >= 16 { fail Unsupported {} }
+        n.fields.push(line.clone())
+    }
+}
+
+priv fn requirement(lines: [str]) -> Picture fails { Unsupported } {
+    let g = Graph {}
+    let current: Option<u64> = .None
+    for s in body(lines)? {
+        let rest = s.clone()
+        if current.is_none() {
+            if styling(mut g.styles,s,false) { continue }
+            if (try s.strip_prefix("direction ")) is .Ok(dir) { direction(mut g,dir.trim())?; continue }
+            if (try s.split_once("{")) is .Ok(head) {
+                let .Ok(block) = try head.before.split_once(" ") else { fail Unsupported {} }
+                let kind = match std.text.lower(block.before) {
+                    "requirement" => "Requirement",
+                    "functionalrequirement" => "Functional Requirement",
+                    "interfacerequirement" => "Interface Requirement",
+                    "performancerequirement" => "Performance Requirement",
+                    "physicalrequirement" => "Physical Requirement",
+                    "designconstraint" => "Design Constraint",
+                    "element" => "Element",
+                    _ => fail Unsupported {},
+                }
+                let key = block.after.trim().split_once(":::") ?? std.text.Pair { before: block.after.trim().clone(),after: "" }
+                let index = named(mut g,key.before)?
+                g.nodes[index].class_name = key.after.clone()
+                card_field(mut g.nodes[index],"«$kind»")?
+                current = .Some(index)
+                rest = head.after.trim().clone()
+                if rest.is_empty() { continue }
+            } else {
+                let words = parts(s,32)?
+                if words.len() != 5 { fail Unsupported {} }
+                let back = words[1] == "<-" && words[3] == "-"
+                if !back && !(words[1] == "-" && words[3] == "->") { fail Unsupported {} }
+                let kind = std.text.lower(words[2])
+                match kind {
+                    "contains" | "copies" | "derives" | "satisfies" | "verifies" | "refines" | "traces" => (),
+                    _ => fail Unsupported {},
+                }
+                let a = named(mut g,words[0])?
+                let b = named(mut g,words[4])?
+                edge(mut g,if back { b } else { a },if back { a } else { b },if kind == "contains" { "-->" } else { "..>" },"«$kind»")?
+                continue
+            }
+        }
+        let .Some(i) = current else { fail Unsupported {} }
+        if rest.ends_with("}") {
+            current = .None
+            rest = rest[0..rest.len()-1].trim().clone()
+            if rest.is_empty() { continue }
+        }
+        let .Ok(field) = try rest.split_once(":") else { fail Unsupported {} }
+        let key = match std.text.lower(field.before.trim()) {
+            "id" => "ID", "text" => "Text", "risk" => "Risk", "verifymethod" => "Verification",
+            "type" => "Type", "docref" => "Doc ref", _ => fail Unsupported {},
+        }
+        card_field(mut g.nodes[i],"$key: ${clean(field.after)?}")?
+    }
+    if current.is_some() || g.nodes.is_empty() { fail Unsupported {} }
+    for i in 0..g.nodes.len() { g.nodes[i].id = g.nodes[i].name.clone() }
+    ranked(mut g)?
+}
+
+priv fn c4_link(mut g: Graph,kind: str,args: [str],dynamic: bool) fails { Unsupported } {
+    let start: u64 = if kind == "RelIndex" { 1 } else { 0 }
+    if args.len() < start+3 { fail Unsupported {} }
+    let a: Option<u64> = .None
+    let b: Option<u64> = .None
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].id == args[start] { a = .Some(i) }
+        if g.nodes[i].id == args[start+1] { b = .Some(i) }
+    }
+    let .Some(from) = a else { fail Unsupported {} }
+    let .Some(to) = b else { fail Unsupported {} }
+    let text = args[start+2].clone()
+    if dynamic {
+        let index = if start == 1 { args[0].clone() } else { "${g.edges.len()+1}" }
+        text = "$index: $text"
+    }
+    if args.len() > start+3 && !args[start+3].starts_with("$") && !args[start+3].is_empty() {
+        text.push("\n[${args[start+3]}]")
+    }
+    let reverse = kind.ends_with("_U") || kind.ends_with("_L")
+    let arrow = if kind.starts_with("BiRel") { "<-->" } else if reverse || kind == "Rel_Back" { "<--" } else { "-->" }
+    edge(mut g,if reverse { to } else { from },if reverse { from } else { to },arrow,text)?
+}
+
+priv fn c4(lines: [str],dynamic: bool) -> Picture fails { Unsupported } {
+    let g = Graph {}
+    let title = ""
+    let rows = body(lines)?
+    // Resolve links after collecting declarations, including forward references.
+    for links in [false,true] {
+        for s in rows {
+            if (try s.strip_prefix("title ")) is .Ok(name) { title = clean(name)?; continue }
+            if s == "}" {
+                if links { continue }
+                if g.group == 0 { fail Unsupported {} }
+                g.group = g.groups[g.group-1].parent
+                continue
+            }
+            let .Ok(call) = try s.split_once("(") else { fail Unsupported {} }
+            let k = call.before.trim()
+            if k.starts_with("Update") { continue }
+            if links != (k.starts_with("Rel") || k.starts_with("BiRel")) { continue }
+            let group = call.after.ends_with("{")
+            let rest = if group { call.after[0..call.after.len()-1].trim().clone() } else { call.after.clone() }
+            if !rest.ends_with(")") { fail Unsupported {} }
+            let args = parts(rest[0..rest.len()-1],44)?
+            if args.len() < 2 { fail Unsupported {} }
+            if links { c4_link(mut g,k,args,dynamic)?; continue }
+            if group {
+                if !k.ends_with("Boundary") && !k.ends_with("Node") { fail Unsupported {} }
+                begin_group(mut g,"${args[0]}[${args[1]}]")?
+                continue
+            }
+            if !(k.starts_with("Person") || k.starts_with("System") || k.starts_with("Container") || k.starts_with("Component") || k.ends_with("Node")) { fail Unsupported {} }
+            let i = node(mut g,args[0],.Rounded,args[1])?
+            let color: u64 = if k.ends_with("_Ext") { 6 } else if k.starts_with("Person") { 2 } else { 0 }
+            g.styles.nodes.insert(args[0].clone(),series(color))
+            card_field(mut g.nodes[i],"«$k»")?
+            for j in 2..args.len() {
+                if args[j].starts_with("$") || args[j].is_empty() { continue }
+                if j == 2 && (k.starts_with("Container") || k.starts_with("Component")) { card_field(mut g.nodes[i],"[${args[j]}]")? }
+                else { card_field(mut g.nodes[i],args[j])? }
+            }
+        }
+    }
+    if g.nodes.is_empty() || g.group != 0 { fail Unsupported {} }
+    let p = ranked(mut g)?
+    if !title.is_empty() {
+        for i in 0..p.marks.len() { p.marks[i].y += 36.0 }
+        for i in 0..p.paths.len() { p.paths[i].y += 36.0; p.paths[i].v += 36.0 }
+        p.h += 36.0
+        p.w = p.w.max(width(title)+50.0)
+        heading(mut p,title)
+    }
+    move p
+}

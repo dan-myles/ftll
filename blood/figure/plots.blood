@@ -1,0 +1,199 @@
+namespace ftll.figure
+
+priv struct Axis { name: str = "",lo: f32 = 0.0,hi: f32 = 0.0,explicit: bool = false }
+priv struct Plot { name: str,values: Vec<f32> = [],bars: bool }
+
+priv fn axis(s: str) -> Axis fails { Unsupported } {
+    let .Ok(range) = try s.split_once("-->") else { return Axis { name: clean(s)? } }
+    let fields = parts(range.before,32)?
+    if fields.is_empty() { fail Unsupported {} }
+    let lo = number(fields[fields.len()-1])?
+    let hi = number(range.after)?
+    if hi-lo < 0.000001 { fail Unsupported {} }
+    let name = ""
+    for i in 0..(fields.len()-1) {
+        if i > 0 { name.push(" ") }
+        name.push(fields[i])
+    }
+    Axis { name,lo,hi,explicit: true }
+}
+
+priv fn tick(raw: f32,span: f32) -> str {
+    let scale: f32 = 1.0
+    while scale < 1e9 && span*scale < 1000.0 { scale *= 10.0 }
+    let value = (raw*scale).round()/scale
+    if value.round() == value { return "${value.to_i64()}" }
+    "$value"
+}
+
+priv fn xy(lines: [str],horizontal: bool) -> Picture fails { Unsupported } {
+    let title = ""
+    let xaxis = Axis {}
+    let yaxis = Axis {}
+    let categories: Vec<str> = []
+    let plots: Vec<Plot> = []
+    let count: u64 = 0
+    let groups: u64 = 0
+    let longest: f32 = 40.0
+    for s in body(lines)? {
+        let .Ok(pair) = try s.split_once(" ") else { fail Unsupported {} }
+        let key = pair.before
+        let rest = pair.after.trim()
+        if key == "title" { title = clean(rest)?; continue }
+        if key == "y-axis" { yaxis = axis(rest)?; continue }
+        if key == "x-axis" && !rest.contains("[") { xaxis = axis(rest)?; continue }
+        let .Ok(array) = try rest.split_once("[") else { fail Unsupported {} }
+        if !array.after.ends_with("]") { fail Unsupported {} }
+        let name = if array.before.trim().is_empty() { "" } else { clean(array.before)? }
+        let values = parts(array.after[0..array.after.len()-1],44)?
+        if values.is_empty() || values.len() > 40 || (count != 0 && count != values.len()) { fail Unsupported {} }
+        count = values.len()
+        if key == "x-axis" {
+            xaxis = Axis { name }
+            categories = move values
+            continue
+        }
+        if plots.len() >= 6 || (key != "bar" && key != "line") { fail Unsupported {} }
+        let set = Plot { name,bars: key == "bar" }
+        if set.bars { groups += 1 }
+        for v in values { set.values.push(number(v)?) }
+        plots.push(move set)
+    }
+    if plots.is_empty() { fail Unsupported {} }
+    if !yaxis.explicit {
+        for set in plots {
+            for v in set.values { yaxis.lo = yaxis.lo.min(v); yaxis.hi = yaxis.hi.max(v) }
+        }
+        if yaxis.hi == yaxis.lo { yaxis.hi = 1.0 }
+    }
+    let range = yaxis.hi-yaxis.lo
+    if range < 0.000001 { fail Unsupported {} }
+    if categories.is_empty() {
+        for i in 0..count {
+            categories.push(if xaxis.explicit { tick(xaxis.lo+(xaxis.hi-xaxis.lo)*i.to_f32()/std.num.max(count-1,1).to_f32(),xaxis.hi-xaxis.lo) } else { "${i+1}" })
+        }
+    }
+    for item in categories { longest = longest.max(width(item)+12.0) }
+    let length = (count.to_f32()*if horizontal { 36.0 } else { longest }).max(if horizontal { 210.0 } else { 440.0 })
+    let span: f32 = if horizontal { 400.0 } else { 240.0 }
+    let left: f32 = if horizontal { longest.max(64.0) } else { 86.0 }
+    let top: f32 = if title.is_empty() { 36.0 } else { 64.0 }
+    let w = if horizontal { span } else { length }
+    let h = if horizontal { length } else { span }
+    let p = Picture { w: left+w+48.0,h: top+h+64.0 }
+    heading(mut p,title)
+    label(mut p,0.0,top-27.0,p.w,13.0,if horizontal { xaxis.name } else { yaxis.name })
+    label(mut p,0.0,top+h+34.0,p.w,13.0,if horizontal { yaxis.name } else { xaxis.name })
+    for j in 0..5 {
+        let f = j.to_f32()*0.25
+        let text = tick(yaxis.lo+range*f,range)
+        if horizontal {
+            let x = left+span*f
+            segment(mut p,x,top,x,top+h)
+            label(mut p,x-46.0,top+h+7.0,92.0,12.0,text)
+        } else {
+            let y = top+span*(1.0-f)
+            segment(mut p,left,y,left+w,y)
+            label(mut p,0.0,y-8.0,left,12.0,text)
+        }
+    }
+    let step = length/count.to_f32()
+    for j in 0..count {
+        let pos = step*j.to_f32()
+        if horizontal { label(mut p,0.0,top+pos+step*0.5-8.0,left,12.0,categories[j]) }
+        else { label(mut p,left+pos,top+h+7.0,step,12.0,categories[j]) }
+    }
+    let base = (-yaxis.lo/range).clamp(0.0,1.0)*span
+    let bar = step*0.68/std.num.max(groups,1).to_f32()
+    let offset = -step*0.34
+    for i in 0..plots.len() {
+        let set = plots[i]
+        if !set.name.is_empty() {
+            tile(mut p,20.0,p.h,12.0,12.0,3.0,i,true)
+            label(mut p,38.0,p.h-2.0,width(set.name)+12.0,12.0,set.name)
+            p.h += 22.0
+        }
+        let prev: f32 = 0.0
+        for j in 0..count {
+            let pos = step*(j.to_f32()+0.5)
+            let amount = ((set.values[j]-yaxis.lo)/range).clamp(0.0,1.0)*span
+            let x = left+if horizontal { amount } else { pos }
+            let y = top+if horizontal { pos } else { span-amount }
+            if set.bars {
+                let extent = (amount-base).abs()
+                if extent == 0.0 { continue }
+                if horizontal { tile(mut p,left+base.min(amount),y+offset,extent,bar,2.0,i) }
+                else { tile(mut p,x+offset,top+span-base.max(amount),bar,extent,2.0,i) }
+            } else {
+                if j != 0 {
+                    if horizontal { stroke(mut p,left+prev,y-step,x,y,i,2.5) }
+                    else { stroke(mut p,x-step,top+span-prev,x,y,i,2.5) }
+                }
+                tile(mut p,x-3.5,y-3.5,7.0,7.0,3.5,i,true)
+            }
+            prev = amount
+        }
+        if set.bars { offset += bar }
+    }
+    move p
+}
+
+priv fn quadrant(lines: [str]) -> Picture fails { Unsupported } {
+    let p = Picture { w: 630.0,h: 464.0 }
+    let styles = Styles {}
+    let rows = body(lines)?
+    for s in rows {
+        if s.starts_with("classDef ") { let _ = styling(mut styles,s.replace("color:","fill:"),false) }
+    }
+    for i in 0..4 {
+        let left: f32 = if i == 0 || i == 3 { 356.0 } else { 114.0 }
+        let top: f32 = if i < 2 { 48.0 } else { 234.0 }
+        tile(mut p,left,top,240.0,184.0,4.0,i)
+    }
+    let count: u64 = 0
+    for s in rows {
+        if s.starts_with("classDef ") { continue }
+        if (try s.strip_prefix("title ")) is .Ok(title) { heading(mut p,clean(title)?); continue }
+        if s.starts_with("x-axis ") || s.starts_with("y-axis ") {
+            let pair = s[7..s.len()].split_once("-->") ?? std.text.Pair { before: s[7..s.len()].clone(),after: "" }
+            let lo = clean(pair.before)?
+            let hi = if pair.after.is_empty() { "" } else { clean(pair.after)? }
+            if s.starts_with("x") {
+                label(mut p,114.0,428.0,240.0,13.0,lo)
+                label(mut p,356.0,428.0,240.0,13.0,hi)
+            } else {
+                label(mut p,0.0,314.0,110.0,13.0,lo)
+                label(mut p,0.0,128.0,110.0,13.0,hi)
+            }
+            continue
+        }
+        if (try s.strip_prefix("quadrant-")) is .Ok(q) {
+            let .Ok(pair) = try q.split_once(" ") else { fail Unsupported {} }
+            let id = std.num.parse_u64(pair.before) ?? 0
+            if id < 1 || id > 4 { fail Unsupported {} }
+            label(mut p,if id == 1 || id == 4 { 356.0 } else { 114.0 },if id <= 2 { 54.0 } else { 394.0 },240.0,13.0,clean(pair.after)?)
+            continue
+        }
+        let .Ok(point) = try s.split_once("[") else { fail Unsupported {} }
+        let .Ok(data) = try point.after.split_once("]") else { fail Unsupported {} }
+        let fields = parts(data.before,44)?
+        let key = point.before.trim()
+        if fields.len() != 2 || count >= 40 || !key.ends_with(":") { fail Unsupported {} }
+        let name = key[0..key.len()-1]
+        let pair = name.split_once(":::") ?? std.text.Pair { before: name.clone(),after: "" }
+        let text = clean(pair.before)?
+        let x = 114.0+482.0*number(fields[0])?.clamp(0.0,1.0)
+        let y = 418.0-370.0*number(fields[1])?.clamp(0.0,1.0)
+        let r: f32 = 5.0
+        for prop in data.after.split(",") {
+            if (try prop.trim().strip_prefix("radius:")) is .Ok(v) { r = number(v)?.clamp(2.0,18.0) }
+        }
+        let ink = tint(data.after.replace("color:","fill:")) ?? styles.definitions.lookup(pair.after) ?? series(count)
+        p.marks.push(Mark { x: x-r,y: y-r,w: r*2.0,h: r*2.0,radius: r,tint: .Some(ink),solid: true })
+        let w = width(text)+12.0
+        label(mut p,(x-w*0.5).clamp(0.0,(p.w-w).max(0.0)),y+r+2.0,w,12.0,text)
+        count += 1
+    }
+    if count == 0 { fail Unsupported {} }
+    move p
+}

@@ -25,6 +25,7 @@ pub struct Picture {
     pub w: f32 = 0.0, pub h: f32 = 0.0
     priv marks: Vec<Mark> = []
     priv slices: Vec<Slice> = []
+    priv bands: Vec<Path> = []
     priv paths: Vec<Path> = []
 }
 
@@ -70,6 +71,9 @@ pub fn Picture.paint<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,x: f32
 pub fn Picture.view<M>(p: Picture,mut v: ui.View<M>,t: ftll.design.Theme,scale: f32) {
     let size = ui.Size.new(p.w*scale,p.h*scale)
     v.stack("figure",ui.Box.fixed(size.w,size.h)) { mut v =>
+        if !p.bands.is_empty() {
+            v.col("ribbons",ui.Box.fixed(size.w,size.h)) { mut v => ribbons(p,mut v,scale) }
+        }
         if !p.slices.is_empty() {
             v.col("slices",ui.Box.fixed(size.w,size.h)) { mut v => wedges(p,mut v,t,scale) }
         }

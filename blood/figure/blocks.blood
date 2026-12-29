@@ -1,0 +1,159 @@
+namespace ftll.figure
+
+@derive(Copy)
+priv struct Cell {
+    parent: u64,span: u64 = 1,columns: u64 = 0,box: Option<u64> = .None
+    x: f32 = 0.0,y: f32 = 0.0,w: f32 = 0.0,h: f32 = 0.0,group: bool = false
+}
+
+priv fn span_count(token: str) -> u64 fails { Unsupported } {
+    let count = std.num.parse_u64(token.trim()) ?? 0
+    if count == 0 || count > 40 { fail Unsupported {} }
+    count
+}
+
+priv fn cells(mut g: Graph,lines: [str]) -> Vec<Cell> fails { Unsupported } {
+    let grid: Vec<Cell> = [Cell { parent: 0,group: true }]
+    let parent: u64 = 0
+    let depth: u64 = 0
+    for s in body(lines)? {
+        if styling(mut g.styles,s,false) { continue }
+        if (try s.strip_prefix("columns ")) is .Ok(cols) {
+            grid[parent].columns = span_count(cols)?
+            continue
+        }
+        if s == "end" {
+            if parent == 0 { fail Unsupported {} }
+            parent = grid[parent].parent
+            depth -= 1
+            continue
+        }
+        if s == "block" || s.starts_with("block:") {
+            if depth >= 8 || grid.len() > 40 { fail Unsupported {} }
+            let fields = parts(s,58)?
+            if fields.len() > 3 { fail Unsupported {} }
+            let cell = Cell { parent,group: true }
+            if fields.len() == 3 { cell.span = span_count(fields[2])? }
+            if fields.len() >= 2 && !fields[1].is_empty() { cell.box = .Some(node(mut g,fields[1])?) }
+            parent = grid.len()
+            grid.push(cell)
+            depth += 1
+            continue
+        }
+        if s.contains("--") || s.contains("-.") || s.contains("==") { flow(mut g,s)?; continue }
+        let i: u64 = 0
+        while i < s.len() {
+            if grid.len() > 40 { fail Unsupported {} }
+            let cell = Cell { parent }
+            let rest = s[i..s.len()]
+            if rest == "space" || rest.starts_with("space:") || rest.starts_with("space ") { i += 5 }
+            else {
+                let index = flow_node(mut g,s,mut i)?
+                cell.box = .Some(index)
+                if s[i..s.len()].starts_with("<[") {
+                    let close = boundary(s,i+2,"]>(")?
+                    let end = boundary(s,close+3,")")?
+                    let sign = match s[close+3..end] {
+                        "right" => "→","left" => "←","up" => "↑","down" => "↓","x" => "↔","y" => "↕",
+                        _ => fail Unsupported {},
+                    }
+                    let text = s[i+2..close].trim()
+                    g.nodes[index].name = if text.is_empty() || text == "\"\"" { sign.clone() } else { "${clean(text)?} $sign" }
+                    g.nodes[index].shape = .Hex
+                    i = end+1
+                }
+            }
+            if byte(s,i) == ':' {
+                i += 1
+                let start = i
+                while std.text.is_ascii_digit(byte(s,i)) { i += 1 }
+                cell.span = span_count(s[start..i])?
+            }
+            blanks(s,mut i)
+            grid.push(cell)
+        }
+    }
+    if parent != 0 || g.nodes.is_empty() { fail Unsupported {} }
+    move grid
+}
+
+// Measure children first, wrap within the declared column count, then
+// convert relative origins to picture coordinates in declaration order.
+priv fn blocks(lines: [str]) -> Picture fails { Unsupported } {
+    let g = Graph {}
+    let grid = cells(mut g,lines)?
+    for j in 0..grid.len() {
+        let i = grid.len()-j-1
+        if !grid[i].group {
+            if grid[i].box is .Some(id) {
+                let n = g.nodes[id]
+                grid[i].w = width(n.name)+42.0
+                grid[i].h = 26.0+n.name.lines().len().to_f32()*20.0
+                if n.shape == .Circle { grid[i].h = grid[i].h.max(grid[i].w) }
+                if n.shape == .Diamond { grid[i].w *= 1.6; grid[i].h *= 1.5 }
+            }
+            continue
+        }
+        let step: f32 = 104.0
+        let height: f32 = 64.0
+        let total: u64 = 0
+        for k in (i+1)..grid.len() {
+            let c = grid[k]
+            if c.parent != i { continue }
+            total += c.span
+            step = step.max((c.w+32.0)/c.span.to_f32())
+            height = height.max(c.h+26.0)
+        }
+        if total == 0 { fail Unsupported {} }
+        let cols = if grid[i].columns > 0 { grid[i].columns } else { total }
+        let x: u64 = 0
+        let y: u64 = 0
+        for k in (i+1)..grid.len() {
+            if grid[k].parent != i { continue }
+            let span = grid[k].span
+            if span > cols { fail Unsupported {} }
+            if x+span > cols { x = 0; y += 1 }
+            let w = span.to_f32()*step
+            if !grid[k].group {
+                let circle = if grid[k].box is .Some(id) { g.nodes[id].shape == .Circle } else { false }
+                grid[k].w = if circle { grid[k].h } else { w-32.0 }
+            }
+            grid[k].x = x.to_f32()*step+(w-grid[k].w)*0.5
+            grid[k].y = y.to_f32()*height+(height-grid[k].h)*0.5
+            x += span
+        }
+        grid[i].w = cols.to_f32()*step
+        grid[i].h = (y+1).to_f32()*height
+        if grid[i].w > 3200.0 || grid[i].h > 4000.0 { fail Unsupported {} }
+    }
+    let p = Picture { w: grid[0].w,h: grid[0].h }
+    for i in 1..grid.len() {
+        let parent = grid[i].parent
+        let x = grid[parent].x+grid[i].x
+        let y = grid[parent].y+grid[i].y
+        grid[i].x = x
+        grid[i].y = y
+        let c = grid[i]
+        if c.group { frame(mut p,x,y,c.w,c.h,8.0) }
+        let .Some(index) = c.box else { continue }
+        if g.nodes[index].w != 0.0 { fail Unsupported {} }
+        g.nodes[index].x = x+c.w*0.5
+        g.nodes[index].y = y+c.h*0.5
+        g.nodes[index].w = c.w
+        g.nodes[index].h = c.h
+        if !c.group {
+            let first = p.marks.len()
+            draw_node(mut p,g.nodes[index])
+            if first < p.marks.len() && p.marks[first].frame { p.marks[first].tint = node_color(g.styles,g.nodes[index]) }
+        }
+    }
+    for n in g.nodes { if n.w == 0.0 { fail Unsupported {} } }
+    for i in 0..g.edges.len() {
+        let e = g.edges[i]
+        let a = g.nodes[e.a]
+        let b = g.nodes[e.b]
+        g.horizontal = (a.y-b.y).abs() < (a.h+b.h)*0.5
+        connect(mut p,g,i)
+    }
+    move p
+}

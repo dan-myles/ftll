@@ -102,11 +102,12 @@ priv fn draw_node(mut p: Picture,n: Node) {
         if n.shape == .Double { frame(mut p,x+4.0,y+3.0,n.w-8.0,n.h-6.0,2.0) }
         if n.shape == .Cylinder { frame(mut p,x,y,n.w,12.0,6.0) }
     }
-    let center = if n.shape == .Cylinder { n.y+5.0 } else if n.fields.is_empty() { n.y } else { y+17.0 }
+    let extra = (n.name.lines().len().to_f32().max(1.0)-1.0)*19.0
+    let center = if !n.fields.is_empty() { y+17.0+extra*0.5 } else if n.shape == .Cylinder { n.y+5.0 } else { n.y }
     label(mut p,x,center-9.0,n.w,13.5,n.name)
     if !n.fields.is_empty() {
-        segment(mut p,x,y+33.0,x+n.w,y+33.0)
-        for i in 0..n.fields.len() { label(mut p,x,y+38.0+i.to_f32()*20.0,n.w,13.0,n.fields[i]) }
+        segment(mut p,x,y+33.0+extra,x+n.w,y+33.0+extra)
+        for i in 0..n.fields.len() { label(mut p,x,y+38.0+extra+i.to_f32()*20.0,n.w,13.0,n.fields[i]) }
     }
 }
 
@@ -259,6 +260,10 @@ priv fn connect(mut p: Picture,g: Graph,index: u64) {
             else if u < x { (x+u)*0.5-w-10.0 }
             else { x+8.0 }
         let top = (y+v)*0.5-if across { if y > v { 24.0 } else { -7.0 } } else { 9.0 }
+        if !across && !g.reverse && b.group != 0 && a.group != b.group {
+            let lines = e.text.lines().len().to_f32().max(1.0)
+            top = y+8.0+(lines-1.0)*8.25
+        }
         label(mut p,left.clamp(0.0,(p.w-w).max(0.0)),top,w,12.5,e.text)
     }
 }
@@ -290,6 +295,9 @@ priv fn ranked(mut g: Graph) -> Picture fails { Unsupported } {
     let spacing: f32 = if g.groups.is_empty() { 32.0 } else { 18.0+depth*50.0 }
     let side: f32 = 0.0
     for e in g.edges {
+        if !g.horizontal && g.nodes[e.b].group != 0 && g.nodes[e.a].group != g.nodes[e.b].group {
+            gap = gap.max(34.0*depth+e.text.lines().len().to_f32()*18.0+32.0)
+        }
         if g.horizontal { gap = gap.max(width(e.text)+28.0) }
         else { side = side.max(width(e.text)); gap = gap.max(e.text.lines().len().to_f32()*18.0+26.0) }
     }
@@ -343,7 +351,10 @@ priv fn ranked(mut g: Graph) -> Picture fails { Unsupported } {
         }
         if u <= x || v <= y { fail Unsupported {} }
         frame(mut p,x,y,u-x,v-y,8.0)
-        label(mut p,x,y+6.0,u-x,13.0,g.groups[j].name)
+        let name = g.groups[j].name
+        let w = (width(name)+12.0).min(u-x)
+        label(mut p,x+(u-x-w)*0.5,y+6.0,w,13.0,name)
+        p.marks[p.marks.len()-1].caption = true
     }
     let lane = short+8.0
     for i in 0..g.edges.len() {

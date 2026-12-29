@@ -145,6 +145,14 @@ priv fn diagram(source: str) -> Picture fails { Unsupported } {
             if s == "pie" || s.starts_with("pie ") { return pie(source)? }
             match s {
                 "gantt" => return gantt(lines)?,
+                "block-beta" | "block" => return blocks(lines)?,
+                "requirementDiagram" => return requirement(lines)?,
+                "C4Context" | "C4Dynamic" | "C4Deployment" | "C4Component" | "C4Container" => return c4(lines,s == "C4Dynamic")?,
+                "sankey-beta" | "sankey" => return sankey(lines)?,
+                "quadrantChart" => return quadrant(lines)?,
+                "xychart-beta" | "xychart" | "xychart-beta horizontal" | "xychart horizontal" => return xy(lines,s.ends_with("horizontal"))?,
+                "mindmap" => return mindmap(source)?,
+                "journey" | "timeline" => return story(lines,s == "journey")?,
                 "sequenceDiagram" => g.sequence = true,
                 "stateDiagram" | "stateDiagram-v2" => g.state = true,
                 "classDiagram" => g.classes = true,

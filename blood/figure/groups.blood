@@ -77,6 +77,15 @@ priv fn lanes(g: Graph,count: u64,spacing: f32) -> (Vec<f32>,f32) {
         lengths[key] += (if g.horizontal { n.h } else { n.w })+spacing
         breadth[id] = breadth[id].max(lengths[key]-spacing)
     }
+    // A nested frame also occupies its ancestors' lanes. Reserve those
+    // ranks before placing unrelated nodes, even across empty rows.
+    for j in 0..g.groups.len() {
+        let id = g.groups.len()-j
+        let parent = g.groups[id-1].parent
+        if parent == 0 || first[id] == count { continue }
+        first[parent] = std.num.min(first[parent],first[id])
+        last[parent] = std.num.max(last[parent],last[id])
+    }
     let total: f32 = 0.0
     for i in 0..groups {
         if first[i] == count { continue }

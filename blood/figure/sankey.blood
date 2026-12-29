@@ -1,0 +1,94 @@
+namespace ftll.figure
+
+// Use a single scale across columns. Each node has independent cursors
+// along its left and right edges, including nodes that lose flow.
+priv fn named(mut g: Graph,name: str) -> u64 fails { Unsupported } {
+    let title = clean(name)?
+    for i in 0..g.nodes.len() { if g.nodes[i].name == title { return i } }
+    node(mut g,"n${g.nodes.len()}",.Rounded,title)?
+}
+
+priv fn sankey(lines: [str]) -> Picture fails { Unsupported } {
+    let g = Graph {}
+    let weights: Vec<f32> = []
+    let incoming = Vec.filled<f32>(40,0.0)
+    let outgoing = Vec.filled<f32>(40,0.0)
+    for s in body(lines)? {
+        let row = parts(s,44)?
+        if row.len() != 3 { fail Unsupported {} }
+        let a = named(mut g,row[0])?
+        let b = named(mut g,row[1])?
+        let value = number(row[2])?
+        if value <= 0.0 { fail Unsupported {} }
+        edge(mut g,a,b,"","")?
+        incoming[b] += value
+        outgoing[a] += value
+        weights.push(value)
+    }
+    if weights.is_empty() { fail Unsupported {} }
+    let count = ranks(mut g)
+    for e in g.edges { if g.nodes[e.b].rank <= g.nodes[e.a].rank { fail Unsupported {} } }
+    let totals = Vec.filled<f32>(count,0.0)
+    let sizes = Vec.filled<f32>(count,0.0)
+    let max_total: f32 = 0.0
+    let max_size: f32 = 0.0
+    let step: f32 = 212.0
+    for i in 0..g.nodes.len() {
+        if outgoing[i] == 0.0 { g.nodes[i].rank = count-1 }
+        let col = g.nodes[i].rank
+        totals[col] += incoming[i].max(outgoing[i])
+        sizes[col] += 36.0
+        step = step.max(width(g.nodes[i].name)+44.0)
+        max_total = max_total.max(totals[col])
+        max_size = max_size.max(sizes[col])
+    }
+    if max_total < 1e-8 { fail Unsupported {} }
+    let scale = 220.0/max_total
+    let p = Picture { w: (count-1).to_f32()*step+step,h: 236.0+max_size }
+    let cursor = Vec.filled<f32>(count,0.0)
+    for j in 0..count { cursor[j] = (p.h-sizes[j]-totals[j]*scale)*0.5+28.0 }
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        let x = (n.rank.to_f32()+0.5)*step
+        let y = cursor[n.rank]
+        let height = incoming[i].max(outgoing[i])*scale
+        let w = width(n.name)+22.0
+        tile(mut p,x-7.0,y,14.0,height,2.0,i,true)
+        label(mut p,x-w*0.5,y-23.0,w,13.0,n.name)
+        cursor[n.rank] += height+36.0
+        incoming[i] = y
+        outgoing[i] = y
+        g.nodes[i].x = x
+    }
+    for i in 0..weights.len() {
+        let e = g.edges[i]
+        let h = weights[i]*scale
+        if h < 0.2 { fail Unsupported {} }
+        p.bands.push(Path { x: g.nodes[e.a].x+7.0,y: outgoing[e.a],u: g.nodes[e.b].x-7.0,v: incoming[e.b],weight: h,curve: true,tint: .Some(series(e.a)) })
+        outgoing[e.a] += h
+        incoming[e.b] += h
+    }
+    move p
+}
+
+// Offset both sides vertically so the thickness at a cut through a column
+// is the flow, independent of slope. At most 56 links of 24 quads each.
+priv fn ribbons<M>(p: Picture,mut v: ui.View<M>,scale: f32) {
+    let batch: Vec<ui.engine.TriInst> = []
+    for b in p.bands {
+        let h = b.weight*scale
+        let ink = (b.tint ?? series(0)).scale_alpha(0.48)
+        let x = b.x*scale
+        let y = b.y*scale
+        for j in 1..25 {
+            let (a,c) = sample(b,j.to_f32()/24.0)
+            let u = a*scale
+            let z = c*scale
+            batch.push(ui.engine.tri_solid(x,y,u,z,x,y+h,ink,1.0,ui.engine.NO_CLIP,ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
+            batch.push(ui.engine.tri_solid(u,z,u,z+h,x,y+h,ink,1.0,ui.engine.NO_CLIP,ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+            x = u
+            y = z
+        }
+    }
+    v.tris(batch)
+}
