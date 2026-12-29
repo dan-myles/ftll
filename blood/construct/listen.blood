@@ -29,17 +29,8 @@ pub fn Listener.open(dir: str, endpoint: ftll.link.Endpoint, name: str) -> Liste
     Listener { subjects: Subjects.new(), dir: dir.clone(), identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
 }
 
-priv fn inspect_socket(fd: view std.os.Fd) -> Peer needs { Socket, std.os.Libc } fails { ftll.link.LinkError, std.os.Errno } {
-    let raw = fd.borrow().raw_fd()
-    std.os.set_nonblocking(fd)?
-    let result = std.os.term_poll(raw, std.os.POLLIN, 10000)
-    if result == 0 { fail ftll.link.LinkError.Timeout }
-    if result < 0 { fail ftll.link.LinkError.Io(-result) }
+priv fn peek_byte(raw: i32) -> i32 needs { Socket } {
     let first: [u8; 1] = [0]
-    let peek: i32 = 2
-    if Socket.receive(raw, mut first, peek)? != 1 { fail ftll.link.LinkError.Closed }
-    let secure = first[0] == 22
-    let remote = (std.os.peer_addr(fd) ?? 0) >> 24 != 127
-    if remote && !secure { fail ftll.link.LinkError.InvalidHandshake }
-    Peer { remote, secure }
+    if (Socket.receive(raw, mut first, 2) ?? 0) != 1 { return -1 }
+    first[0].to_i32()
 }

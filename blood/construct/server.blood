@@ -29,6 +29,17 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
         let snapshot = shell_snapshot(db, server.dir)?
         return std.json.encode(ftll.protocol.CoreReply.Projects { projects: snapshot.projects.clone() })
     }
+    if tag == "machine.rename" {
+        let command = std.json.decode<ftll.protocol.machine.Command>(request.encode()) catch { _ => fail bad_request() }
+        let .Rename { machine, name } = command else { fail bad_request() }
+        let label = ftll.protocol.machine.label_of(name) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+        for current in machines(db)? {
+            if current.id != machine { continue }
+            if current.label != label { record_machine(db, .Renamed { machine: machine.clone(), label }, now)? }
+            return std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+        fail Rejected { code: "not_found", message: "No such machine" }
+    }
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }

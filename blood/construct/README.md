@@ -37,9 +37,18 @@ event cursors and task lifetime.
 
 ## Handler concurrency contract
 
-The connection host is moving to readiness-driven I/O. The current listener
-still runs handlers inline until that migration lands. Write handlers against
-the following contract now.
+The listener accepts up to 4,096 active connections and 64 simultaneous
+handshakes. A handshake has five seconds. An eight-worker pool runs registered
+commands. Each result wakes the listener through `std.sys.Waker`. Built-in
+SQLite reads and backup work still run on the registry owner.
+
+For another role, create an `ftll.link.Host` with `Host.open(socket, limits)`.
+Call `host.wait(socket, identity, welcome, deadline)` with a first-byte peek
+callback. The deadline uses monotonic nanoseconds. Authenticate each Hello
+and call `host.admit` with a refusal or None. Dispatch Message by peer and
+wire ID. Send frames with `host.send`. Pause producers when `host.pause(id)`
+is true and resume on Drained. On Left, retire every pending operation for
+that peer. Release the waker and close the host on shutdown.
 
 - The CLI provides a shareable `Handlers` layer. Each invocation owns its
   work. Never retain borrowed data or a registry connection. Two commands

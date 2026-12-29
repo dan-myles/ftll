@@ -1,8 +1,5 @@
 namespace ftll.construct
 
-// Each socket owns its TLS state. Only the listener task touches the registry.
-// A worker waits for its own answer before reading another frame, so a slow
-// peer cannot fill the mailbox or receive a previous connection's replies.
 priv enum Input {
     Hello(ftll.protocol.Hello, Peer)
     Frame(ftll.link.Frame)
@@ -16,101 +13,165 @@ priv enum Output {
     Stop
 }
 
-priv linear struct Turn {
+priv struct Task {
     slot: u64
-    input: Input
-    reply: std.sync.Sink<Output>
+    id: u64
+    stamp: u64
+    subject: str
+    work: Work
 }
 
-priv fn discard_turn(move turn: Turn) {
-    let Turn { slot: _, input: _, reply } = turn
-    std.sync.Sink.release(move reply)
+priv struct Done {
+    slot: u64
+    id: u64
+    stamp: u64
+    frame: ftll.link.Frame
 }
 
-priv fn exchange(mail: std.sync.Channel<Turn>, slot: u64, move input: Input) -> Output {
-    let out = std.sync.Channel.new<Output>(1)
-    defer std.sync.Channel.release(move out)
-    let turn = Turn { slot, input: move input, reply: out.sink() }
-    match move mail.try_send(move turn) {
-        .Ok(_) => ()
-        .Err(.Full { item } | .Closed { item }) => { discard_turn(move item); return .Stop }
-    }
-    out.recv() catch { std.sync.ChannelClosed {} => .Stop }
-}
-
-// Only the first byte can time out for a tick. Once a prefix has started,
-// finish that frame within the idle deadline or tear down the connection.
-priv fn incoming(stream: ftll.link.Stream, limit: u32, deadline: u64) -> Input needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
-    let first = stream.read_exact(1, std.num.min(deadline, std.sys.Clock.now() + 25000000)) catch {
-        ftll.link.LinkError.Timeout => return .Tick
-        _ => ?
-    }
-    let rest = stream.read_exact(3, deadline)?
-    let prefix: [u8; 4] = [first[0], rest[0], rest[1], rest[2]]
-    let length = ftll.link.frame_length(prefix, limit) catch { e => fail .InvalidFrame(e) }
-    let bytes = stream.read_exact(length.to_u64(), deadline)?
-    .Frame(ftll.link.decode_frame(bytes, limit) catch { e => fail .InvalidFrame(e) })
-}
-
-priv fn connection(mail: std.sync.Channel<Turn>, slot: u64, fd: view std.os.Fd, identity: ftll.link.ServerIdentity, welcome: ftll.protocol.Welcome) needs { Socket, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.link.LinkError, std.os.Errno } {
-    let peer = inspect_socket(fd)?
-    let stream = if peer.secure { ftll.link.Stream.server_tls(fd, identity)? } else { ftll.link.Stream.socket(fd)? }
-    defer ftll.link.Stream.close(move stream)
-    let hello = stream.accept(welcome) { h =>
-        match exchange(mail, slot, .Hello(h.clone(), peer.clone())) {
-            .Admit(reason) => move reason
-            _ => .Some(ftll.protocol.Refusal { code: .Auth, reason: "Authentication unavailable" })
-        }
-    }?
-    let idle = std.sys.Clock.now() + ftll.link.IDLE_NS
-    let ping = std.sys.Clock.now() + ftll.link.KEEPALIVE_NS
+priv fn handler(jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
     loop {
-        let now = std.sys.Clock.now()
-        if now >= idle { fail .Timeout }
-        if now >= ping {
-            stream.send(.Ping(now), hello.max_frame, now + ftll.link.WRITE_NS)?
-            ping = now + ftll.link.KEEPALIVE_NS
+        let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let frame = try {
+            let text = Handlers.handle(task.subject, task.work)?
+            ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
+        } catch { Rejected { code, message } => error_frame(task.id, code, message) }
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, frame }
+        if results.send(move done) is .Err(_) { return }
+        wake.wake()
+    }
+}
+
+priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, bytes: Vec<u8>) -> Option<Task> fails { Rejected } {
+    let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
+    let envelope = std.json.Value.parse(text) catch { _ => fail bad_request() }
+    let .Some(request) = envelope.get_view("request") else { fail bad_request() }
+    if field(request, "kind")? != "command" { return .None }
+    let .Some(subject) = listener.subjects.owner(field(request, "command")?) else { return .None }
+    session.caller.allow(request)?
+    let device: Option<str> = match session.caller { .Owner => .None, .Device { id: name, .. } => .Some(name.clone()) }
+    let work = Work.Command { request: field(envelope, "id")?, device, json: request.encode() }
+    .Some(Task { slot: session.slot, id, stamp, subject, work })
+}
+
+priv fn deliver(mut host: ftll.link.Host, slot: u64, output: Output, welcome: ftll.protocol.Welcome) needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, ftll.link.LinkError } {
+    match output {
+        .Stop => host.disconnect(slot)
+        .Admit(reason) => host.admit(slot, welcome, reason) catch {
+            ftll.link.LinkError.InvalidFrame(_) => host.disconnect(slot)
+            _ => ?
         }
-        let input = incoming(stream, welcome.max_frame, idle)?
-        if input is .Frame(frame) {
-            idle = std.sys.Clock.now() + ftll.link.IDLE_NS
-            match frame {
-                .Goodbye(_) => return
-                .Handshake(_) => fail .InvalidHandshake
-                .Ping(nonce) => stream.send(.Pong(nonce), hello.max_frame, std.sys.Clock.now() + ftll.link.WRITE_NS)?
-                .Pong(_) | .Unknown(_) => continue
-                _ => ()
+        .Frames(frames) => {
+            for frame in frames {
+                host.send(slot, frame) catch {
+                    ftll.link.LinkError.InvalidFrame(_) => host.disconnect(slot)
+                    _ => ?
+                }
             }
         }
-        let .Frames(frames) = exchange(mail, slot, move input) else { return }
-        for frame in frames { stream.send(frame, hello.max_frame, std.sys.Clock.now() + ftll.link.WRITE_NS)? }
     }
 }
 
-priv fn worker(mail: std.sync.Channel<Turn>, slot: u64, socket: std.os.Fd, identity: ftll.link.ServerIdentity, welcome: ftll.protocol.Welcome) needs { Socket, std.sys.Net, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } {
+priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protocol.Welcome, listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+    let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
+    let sweep = std.sys.Clock.now() + 30000000000
+    let refresh = std.sys.Clock.now() + 1000000000
+    let stamp: u64 = 0
+    let pending: Map<(u64, u64), (u64, u64)> = Map.new()
     loop {
-        let fd = std.sys.Net.accept(socket) catch { std.sys.IoError { .. } => return }
-        defer std.sys.Net.close_quiet(move fd)
-        defer { let _ = exchange(mail, slot, .Left) }
-        connection(mail, slot, fd, identity, welcome) catch {
-            ftll.link.LinkError.Closed | ftll.link.LinkError.Tls | ftll.link.LinkError.Refused(_)
-            | ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout | ftll.link.LinkError.InvalidHandshake
-            | ftll.link.LinkError.InvalidFrame(_) | ftll.link.LinkError.PinMismatch | ftll.link.LinkError.Io(_)
-            | ftll.link.LinkError.LaneReset(_) | std.os.Errno { .. } => continue
+        let events = host.wait(socket, listener.identity, welcome, refresh) { raw => peek_byte(raw) }?
+        let previous = state.revision
+        for event in events {
+            let slot = match event {
+                .Hello(id, _, _, _) | .Message(id, _) | .Left(id) | .Drained(id) => id
+            }
+            let input: Input = match event {
+                .Hello(_, h, remote, secure) => .Hello(h.clone(), Peer { remote, secure })
+                .Message(_, frame) => .Frame(frame.clone())
+                .Left(_) => .Left
+                .Drained(_) => .Tick
+            }
+            if input is .Frame(.Cancel(id)) { let _ = pending.remove((slot, id)) }
+            if input is .Frame(.Request(id, timeout, bytes)) {
+                if pending.contains((slot, id)) { host.disconnect(slot); continue }
+                if state.sessions.get_view(slot) is .Some(session) && !session.satellite {
+                    if session.caller is .Device { id: device, .. } && db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(device.clone())])? == 0 {
+                        host.disconnect(slot)
+                        continue
+                    }
+                    stamp += 1
+                    let task = task_for(listener, session, id, stamp, bytes) catch {
+                        Rejected { code, message } => { host.send(slot, error_frame(id, code, message))?; continue }
+                    }
+                    if task is .Some(job) {
+                        if pending.len() >= 1024 {
+                            host.send(slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))?
+                            continue
+                        }
+                        pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
+                        if jobs.try_send(job.clone()) is .Err(_) {
+                            let _ = pending.remove((slot, id))
+                            host.send(slot, error_frame(id, "internal", "Request queue full. Try again later."))?
+                        }
+                        continue
+                    }
+                }
+            }
+            let result = turn(mut state, slot, input, listener, db)?
+            deliver(mut host, slot, result, welcome)?
+        }
+        loop {
+            let .Ok(done) = results.try_recv() else { break }
+            let key = (done.slot, done.id)
+            let .Some((serial, expires)) = pending.lookup(key) else { continue }
+            if serial != done.stamp { continue }
+            let _ = pending.remove(key)
+            if std.sys.Clock.now() < expires && state.sessions.contains(done.slot) {
+                deliver(mut host, done.slot, .Frames([done.frame.clone()]), welcome)?
+            }
+            state.fleet = .None
+            state.revision += 1
+        }
+        let now = std.sys.Clock.now()
+        if now >= sweep {
+            let _ = outbox_expire(db, now_ms())?
+            sweep = now + 30000000000
+        }
+        if now >= refresh {
+            let expired: Vec<(u64, u64)> = []
+            for key in pending.keys_view() {
+                if pending.lookup(key) is .Some((_, end)) && (now >= end || !state.sessions.contains(key.0)) { expired.push(key) }
+            }
+            for key in expired { let _ = pending.remove(key) }
+        }
+        if previous != state.revision || now >= refresh {
+            let ids: Vec<u64> = []
+            for slot in state.sessions.keys_view() { ids.push(slot) }
+            for slot in ids {
+                if host.pause(slot) { continue }
+                let result = turn(mut state, slot, .Tick, listener, db)?
+                deliver(mut host, slot, result, welcome)?
+            }
+            if now >= refresh { refresh = now + 1000000000 }
         }
     }
 }
 
-pub fn Listener.listen(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { std.tasks.Tasks, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
+pub fn Listener.listen(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
     let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
-    let mail = std.sync.Channel.new<Turn>(8)
-    defer { std.sync.Channel.close_drain(move mail) { move turn => discard_turn(move turn) } }
-    let identity = listener.identity
+    let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?
+    defer ftll.link.Host.close(move host)
+    let wake = host.waker()?
+    defer std.sys.Waker.release(move wake)
+    let jobs = std.sync.Channel.new<Task>(1024)
+    defer std.sync.Channel.release(move jobs)
+    let results = std.sync.Channel.new<Done>(1024)
+    defer std.sync.Channel.release(move results)
     scope {
         let task = fork {
-            std.tasks.for_n_bounded(8, 8) { slot => worker(mail, slot, socket, identity, welcome) }
+            std.tasks.for_n_bounded(8, 8) { _ => handler(jobs, results, wake) }
         }
         defer std.tasks.Task.cancel(move task)
-        broker(mail, listener, db)
+        defer { jobs.close(); results.close() }
+        drive(mut host, socket, welcome, listener, db, jobs, results)?
     }
 }
