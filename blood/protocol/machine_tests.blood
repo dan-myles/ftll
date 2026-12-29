@@ -1,0 +1,25 @@
+namespace ftll.protocol.machine
+
+test "credentials round trip and hide their secrets" {
+    for auth in ["local:abc", "token:def", "code:ghi:jkl", "ask:mno"] {
+        let credential = Credential.parse(auth)?
+        assert(credential.to_auth() == auth)
+        let shown = std.text.show(credential)
+        for part in ["abc", "def", "ghi", "jkl", "mno"] {
+            assert(!shown.contains(part))
+        }
+    }
+    for bad in ["", "token", "token:", "code:abc", "code::abc", "secret:abc", "token:a b", "token:a:b", "ask:é"] {
+        assert((try Credential.parse(bad)).is_err())
+    }
+    let long = "token:"
+    for i in 0..=MAX_SECRET { long.push("a") }
+    assert((try Credential.parse(long)).is_err())
+    assert(Scope.parse("operate") == .Some(.Operate))
+    assert(Scope.parse("root").is_none())
+}
+
+test "machine event omits absent labels" {
+    let line = r#"{"event":"machine.renamed","machine":"m"}"#
+    assert(std.json.encode(std.json.decode<Event>(line)?) == line)
+}

@@ -1,0 +1,272 @@
+namespace ftll.protocol.machine
+
+@derive(std.Json)
+pub struct Machine {
+    pub id: ftll.protocol.MachineId,
+    pub name: str,
+    pub os: str,
+    pub arch: str,
+    pub software: str,
+    pub log: ftll.protocol.LogId,
+    pub status: MachineStatus,
+    pub last_seen: i64,
+    @std.Json(omit_empty) pub last_mirrored: Option<i64>,
+    @std.Json(omit_empty) pub load: Option<Load>,
+    @std.Json(omit_empty) pub route: Option<Route>,
+    @std.Json(omit_empty) pub label: Option<str>,
+    @std.Json(omit_empty) pub diverged: Option<Diverged>,
+}
+
+@derive(std.Json)
+pub struct Diverged {
+    pub mirrored: ftll.protocol.Seq,
+    pub reason: str,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Route {
+    Local,
+    Lan,
+    Direct,
+    Relayed,
+    RelayedCommander,
+    RelayedN0,
+    Ssh,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum MachineStatus {
+    Online,
+    Offline,
+}
+
+@derive(std.Json, Copy)
+pub struct Load {
+    pub running_runs: u32,
+    pub running_threads: u32 = 0,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum SshStep {
+    Reach,
+    Verified,
+    Copy,
+    Link,
+    Install,
+    Online,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum StepState {
+    Running,
+    Done,
+    Failed,
+}
+
+@derive(std.Json)
+pub struct SshLine {
+    pub step: SshStep,
+    pub state: StepState,
+    pub text: str,
+    @std.Json(omit_empty) pub transfer: Option<Transfer>,
+}
+
+@derive(std.Json, Copy)
+pub struct Transfer {
+    pub sent: u64,
+    pub total: u64,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum SshProblem {
+    Unreachable,
+    AuthRefused,
+    HostKey,
+    UnsupportedPlatform,
+    NoBinary,
+    RemoteNewer,
+    NameTaken,
+    NeverOnline,
+    Other,
+}
+
+@derive(std.Json)
+pub struct SshFailure {
+    pub problem: SshProblem,
+    pub message: str,
+    pub fix: str,
+    @std.Json(omit_empty) pub run: Vec<str> = [],
+    @std.Json(omit_empty) pub said: Option<str>,
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "machine.registered")
+    Registered {
+        machine: Machine,
+    },
+    @std.Json(rename: "machine.online")
+    Online {
+        machine: ftll.protocol.MachineId,
+        load: Load,
+    },
+    @std.Json(rename: "machine.offline")
+    Offline {
+        machine: ftll.protocol.MachineId,
+        last_seen: i64,
+    },
+    @std.Json(rename: "machine.renamed")
+    Renamed {
+        machine: ftll.protocol.MachineId,
+        @std.Json(omit_empty) label: Option<str>,
+    },
+    @std.Json(rename: "machine.diverged")
+    Diverged {
+        machine: ftll.protocol.MachineId,
+        diverged: Diverged,
+    },
+    @std.Json(rename: "machine.remirrored")
+    Remirrored {
+        machine: ftll.protocol.MachineId,
+    },
+}
+
+@derive(std.Json, Eq, Hash, Ord)
+@std.Json(transparent)
+pub struct DeviceId {
+    pub value: str,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Scope {
+    Read,
+    Operate,
+    Admin,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum DeviceStatus {
+    Pending,
+    Active,
+}
+
+@derive(std.Json)
+pub struct Device {
+    pub id: DeviceId,
+    pub name: str,
+    pub role: ftll.protocol.Role,
+    @std.Json(omit_empty) pub scopes: Vec<Scope> = [],
+    pub status: DeviceStatus,
+    pub created: i64,
+    @std.Json(omit_empty) pub last_seen: Option<i64>,
+    @std.Json(omit_empty) pub phrase: Option<str>,
+    pub links: u32 = 0,
+    @std.Json(omit_empty) pub endpoint: Option<str>,
+}
+
+@derive(std.Json)
+pub struct Pairing {
+    pub link: str,
+    pub role: ftll.protocol.Role,
+    @std.Json(omit_empty) pub scopes: Vec<Scope> = [],
+    pub expires: i64,
+    pub fingerprint: str,
+    @std.Json(omit_empty) pub warning: Option<str>,
+}
+
+@derive(std.Json)
+pub struct BackendHealth {
+    pub id: str,
+    @std.Json(omit_empty) pub version: Option<str>,
+    pub healthy: bool,
+    @std.Json(omit_empty) pub error: Option<str>,
+    @std.Json(omit_empty) pub supported: Vec<str> = [],
+}
+
+pub const MAX_SECRET: u64 = 128
+pub const MAX_SSH_TARGET: u64 = 255
+pub const MAX_SSH_DIR: u64 = 1024
+pub const MAX_SSH_JOBS: u64 = 8
+pub const HISTORY_LEN: u64 = 24
+pub const HISTORY_STEP_SECS: u64 = 150
+
+pub fn Machine.display_name(machine: Machine) -> str {
+    machine.label.clone() ?? machine.name.clone()
+}
+
+pub fn Scope.name(scope: Scope) -> str {
+    match scope { .Read => "read", .Operate => "operate", .Admin => "admin" }
+}
+
+pub fn Scope.parse(text: str) -> Option<Scope> {
+    match text {
+        "read" => .Some(.Read),
+        "operate" => .Some(.Operate),
+        "admin" => .Some(.Admin),
+        _ => .None,
+    }
+}
+
+@derive(Eq)
+pub enum Credential {
+    Local(str),
+    Token(str),
+    Code(str, str),
+    Ask(str),
+}
+
+impl Show for Credential {
+    fn show(x: Self, mut s: str) {
+        s.push(match x {
+            .Local(_) => "Credential::Local(..)",
+            .Token(_) => "Credential::Token(..)",
+            .Code(_, _) => "Credential::Code(..)",
+            .Ask(_) => "Credential::Ask(..)",
+        })
+    }
+}
+
+pub struct InvalidCredential { pub message: str }
+
+pub fn Credential.parse(auth: str) -> Credential fails { InvalidCredential } {
+    let parts = auth.split(":")
+    if parts.len() < 2 {
+        fail InvalidCredential { message: "the credential has no kind; expected local:, token:, code: or ask:" }
+    }
+    let count: u64 = if parts[0] == "code" { 3 } else { 2 }
+    if parts.len() != count { fail InvalidCredential { message: "the credential is malformed" } }
+    for i in 1..count {
+        if parts[i].is_empty() || parts[i].len() > MAX_SECRET {
+            fail InvalidCredential { message: "the credential is malformed" }
+        }
+        for j in 0..parts[i].len() {
+            if !std.text.is_ascii_alnum(parts[i].byte(j)) {
+                fail InvalidCredential { message: "the credential is malformed" }
+            }
+        }
+    }
+    match parts[0] {
+        "local" => .Local(parts[1].clone()),
+        "token" => .Token(parts[1].clone()),
+        "ask" => .Ask(parts[1].clone()),
+        "code" => .Code(parts[1].clone(), parts[2].clone()),
+        _ => fail InvalidCredential { message: "unknown credential kind; expected local:, token:, code: or ask:" },
+    }
+}
+
+pub fn Credential.to_auth(x: Credential) -> str {
+    match x {
+        .Local(token) => "local:$token",
+        .Token(token) => "token:$token",
+        .Code(code, token) => "code:$code:$token",
+        .Ask(token) => "ask:$token",
+    }
+}
