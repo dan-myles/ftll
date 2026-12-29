@@ -18,9 +18,9 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
 | git/retire.rs | Missing atomic retirement and administrative cleanup. |
 | git/watch.rs | watch.blood monitors Git directories with a periodic fallback and offers status_worker for dedicated threads. Satellite core: subscription fanout and lifecycle. |
-| git/create.rs | Missing first-publication preflight. |
+| git/create.rs | publish.blood checks origin, branch, HEAD and hook approvals before first publication. Satellite core: create the repository and register the checkout. |
 | git/preview.rs | preview.blood computes outgoing range digests, stats and summaries. |
-| git/publish.rs | Missing push bundle preparation and tracking ref updates. Satellite core: Construct transfer. |
+| git/publish.rs | publish.blood runs approved hooks against a private receiver and checks tracking updates. send.blood stages bundles. Satellite core: Construct transfer. |
 | git/pull.rs | repos.blood initializes and fast-forwards. Satellite core: fetch through Construct and schedule auto-pull. |
 | git/upstream.rs | repos.blood checks expanded and saved GitHub URLs. Satellite core: Construct routing. |
 | git/forge.rs | forge.blood bounds gh and glab calls. pr.blood parses GitHub check and summary fields. Missing complete forge operations. |
@@ -34,4 +34,4 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. Missing candidate preparation. |
 | git/autopilot/checks.rs | Missing trusted isolated checks. |
 | git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. |
-| repos.rs | repos.blood lists heads and applies bundles. Missing send and atomic staging. Satellite core: blob ownership, locks, registration and migration. |
+| repos.rs | repos.blood lists heads and applies bundles. send.blood excludes known commits in one batch. Missing atomic checkout staging. Satellite core: blob ownership, locks, registration and migration. |

@@ -1,0 +1,50 @@
+namespace ftll.worktree
+
+// Feed a bounded revision list without an argv limit or two competing pipe buffers.
+// Only the fixed redirection is shell syntax. Git receives every argument verbatim.
+priv fn git_input(dir: str, args: [str], input: str) -> str
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ftll-revisions")?
+    defer temp.close_quiet()
+    let file = "${temp.path()}/input"
+    std.sys.write_text(file, input)?
+    let cmd = command(dir, args, 600, [])?
+    cmd.program = "/bin/sh"
+    let wrapped: Vec<str> = ["-c", r#"exec git "$@" < "$0""#, file]
+    for arg in cmd.args { wrapped.push(arg.clone()) }
+    cmd.args = wrapped
+    run_git(cmd, 1048576, false)?
+}
+
+// The caller owns the repository lock and supplies an unused name in private staging.
+pub fn send_bundle(dir: str, branch: str, exclude: [str], staged: str) -> (str, bool)
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !ftll.protocol.branch_ok(branch) || !staged.starts_with("/") || std.sys.Fs.exists(staged)? { fail .Invalid }
+    let local = "refs/heads/$branch"
+    let commit = revision(dir, local)?
+    let wanted = std.bytes.Bytes.new()
+    let count: u64 = 0
+    for id in exclude {
+        if id.len() < 7 || (try check_oid(id)).is_err() { continue }
+        wanted.push_str("$id^{commit}\n")
+        count += 1
+        if count == ftll.protocol.MAX_HEADS { break }
+    }
+    let revs = std.bytes.Bytes.new()
+    revs.push_str("$local\n")
+    if count != 0 {
+        let known = git_input(dir, ["cat-file", "--batch-check=%(objectname)"], wanted.into_str_lossy())?
+        for line in known.lines() {
+            if (line.len() == 40 || line.len() == 64) && (try check_oid(line)).is_ok() { revs.push_str("^$line\n") }
+        }
+    }
+    let _ = git_input(dir, ["bundle", "create", "--quiet", staged.clone(), "--stdin"], revs.into_str_lossy()) catch {
+        Error.Failed(why) => {
+            if why.contains("empty bundle") { return (commit, false) }
+            fail .Failed(why.clone())
+        },
+        _ => ?
+    }
+    if revision(dir, local)? != commit { fail .Invalid }
+    (commit, true)
+}

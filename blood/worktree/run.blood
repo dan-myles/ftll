@@ -14,6 +14,11 @@ priv fn git(dir: str, args: [str], seconds: u64, extra: [str]) -> str
 
 priv fn execute(dir: str, args: [str], seconds: u64, extra: [str], cap: u64, allow_missing: bool) -> str
     needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    run_git(command(dir, args, seconds, extra)?, cap, allow_missing)?
+}
+
+priv fn command(dir: str, args: [str], seconds: u64, extra: [str]) -> std.sys.Command
+    needs { std.sys.Env } fails { Error } {
     let cmd = std.sys.command("git")
     cmd.cwd = dir.clone()
     cmd.timeout_ns = seconds * 1000000000
@@ -32,6 +37,11 @@ priv fn execute(dir: str, args: [str], seconds: u64, extra: [str], cap: u64, all
     }
     for e in extra { env.push(e.clone()) }
     cmd.env = .Some(env)
+    cmd
+}
+
+priv fn run_git(cmd: std.sys.Command, cap: u64, allow_missing: bool) -> str
+    needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let out = std.sys.run_bytes(cmd, cap)?
     if out.timed_out { fail .Timeout }
     if out.truncated { fail .TooLarge }

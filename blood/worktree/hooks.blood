@@ -160,6 +160,11 @@ pub fn push(dir: str, project: ftll.protocol.ProjectId, remote_name: str, branch
     let plan = inspect(dir, project, .None, "$remote_name/$branch")?
     if !authorize(plan, approval, remembered)? { fail .Invalid }
     let skip = if approval is .Some(a) { a.choice == .Skip } else { false }
+    reviewed_git(dir, plan, skip, ["push", "--porcelain", "--", remote_name.clone(), "HEAD:refs/heads/$branch"])?
+}
+
+priv fn reviewed_git(dir: str, plan: Plan, skip: bool, action: [str])
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
     let tmp = std.r#test.TempDir.with_prefix("ftll-hooks")?
     defer tmp.close_quiet()
     let base = tmp.path()
@@ -175,11 +180,8 @@ pub fn push(dir: str, project: ftll.protocol.ProjectId, remote_name: str, branch
             std.os.write_all(fd, data.view_of())?
         }
     }
-    args.push("push")
-    if skip { args.push("--no-verify") }
-    args.push("--porcelain")
-    args.push("--")
-    args.push(remote_name.clone())
-    args.push("HEAD:refs/heads/$branch")
+    args.push(action[0].clone())
+    if skip && action[0] == "push" { args.push("--no-verify") }
+    for i in 1..action.len() { args.push(action[i].clone()) }
     let _ = git(dir, args, 300, [])?
 }

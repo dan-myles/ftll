@@ -1,0 +1,92 @@
+namespace ftll.worktree
+
+pub struct Publication {
+    pub source: str,
+    pub branch: str,
+    pub head: Option<str>,
+    pub origin: Option<ftll.protocol.RepoKey>,
+    priv old: str,
+    priv plan: Plan,
+    priv skip: bool,
+    priv track: bool,
+}
+
+priv fn dry_run(dir: str, plan: Plan, skip: bool, branch: str, previous: str, candidate: bool)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    if plan.hooks.names.is_empty() { return }
+    let temp = std.r#test.TempDir.with_prefix("ftll-receiver")?
+    defer temp.close_quiet()
+    let path = temp.path()
+    let _ = read(dir, ["init", "--quiet", "--bare", "--", path.clone()])?
+    if !previous.is_empty() {
+        check_oid(previous)?
+        let common = read(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
+        if common.contains(":") { fail .Invalid }
+        let _ = git(path, ["-c", "core.hooksPath=/dev/null", "update-ref", "refs/heads/$branch", previous.clone()],
+            20, ["GIT_ALTERNATE_OBJECT_DIRECTORIES=$common/objects"])?
+    }
+    let spec = if candidate { "+HEAD:refs/heads/$branch" } else { "HEAD:refs/heads/$branch" }
+    reviewed_git(dir, plan, skip, ["push", "--dry-run", "--porcelain", "--", path, spec])?
+}
+
+priv fn origin_key(dir: str) -> Option<ftll.protocol.RepoKey>
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    let saved = execute(dir, ["config", "--get", "remote.origin.url"], 20, [], 1048576, true)?.trim()
+    if saved.is_empty() { return .None }
+    let .Some(key) = ftll.protocol.RepoKey.remote(saved) else { fail .Invalid }
+    if key.parts()[0] != "github.com" || !upstream(dir, false)? { fail .Invalid }
+    .Some(key)
+}
+
+pub fn prepare_publication(dir: str, project: ftll.protocol.ProjectId, thread: Option<ftll.protocol.ThreadId>,
+    approved: Option<ftll.protocol.HookApproval>, remembered: Set<str>, pinned: Option<str>)
+    -> Publication needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let state = status(dir, false, 0)
+    let .Some(source) = state.branch else { fail .Invalid }
+    if !ftll.protocol.branch_ok(source) { fail .Invalid }
+    let branch = source.clone()
+    if state.upstream is .Some(name) {
+        let .Ok(remote_branch) = try std.text.strip_prefix(name, "origin/") else { fail .Invalid }
+        if !ftll.protocol.branch_ok(remote_branch) { fail .Invalid }
+        branch = remote_branch
+    }
+    let origin = origin_key(dir)?
+    if thread.is_some() && (origin.is_none() || state.remote != .Some("origin")) { fail .Invalid }
+    let id = execute(dir, ["rev-parse", "--verify", "--quiet", "HEAD"], 20, [], 1024, true)?.trim()
+    let head: Option<str> = if id.is_empty() { .None } else { .Some(id) }
+    if (pinned.is_some() && head != pinned) || (head.is_none() && thread.is_some()) { fail .Invalid }
+    let old = execute(dir, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/$branch"], 20, [], 1024, true)?.trim()
+    let plan = inspect(dir, project, thread, "origin/$branch")?
+    let skip = if approved is .Some(a) { a.choice == .Skip } else { false }
+    if head.is_some() {
+        if !authorize(plan, approved, remembered)? { fail .Invalid }
+        dry_run(dir, plan, skip, branch, old, false)?
+        if origin_key(dir)? != origin || head != .Some(revision(dir, "HEAD")?) { fail .Invalid }
+    }
+    Publication { source: source.clone(), branch, head, origin, old, plan, skip, track: state.upstream.is_none() }
+}
+
+// Call under the repository lock, before handing the checkout to the bundle sender.
+pub fn register_origin(dir: str, publication: Publication, repo: ftll.protocol.RepoKey)
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    if repo.parts()[0] != "github.com" || publication.origin != origin_key(dir)? { fail .Invalid }
+    if publication.origin.is_none() {
+        let _ = read(dir, ["remote", "add", "origin", "https://${repo.as_str()}.git"])?
+    }
+    if origin_key(dir)? != .Some(repo.clone()) { fail .Invalid }
+}
+
+// Only after Construct confirms the same commit. Compare and swap the tracking ref.
+pub fn confirm_publication(dir: str, publication: Publication, repo: ftll.protocol.RepoKey, confirmed: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let .Some(head) = publication.head else { fail .Invalid }
+    let hooks = publication.plan.hooks
+    let current = inspect(dir, hooks.project, hooks.thread, hooks.destination)?
+    if confirmed != head || current.hooks != hooks || origin_key(dir)? != .Some(repo.clone()) ||
+        revision(dir, "refs/heads/${publication.source}")? != head { fail .Invalid }
+    let remote = "origin/${publication.branch}"
+    reviewed_git(dir, publication.plan, publication.skip, ["update-ref", "refs/remotes/$remote", head.clone(), publication.old.clone()])?
+    if publication.track {
+        let _ = read(dir, ["branch", "--set-upstream-to", remote, "--", publication.source.clone()])?
+    }
+}
