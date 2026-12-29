@@ -103,7 +103,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     0
 }
 
-priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
+priv fn serve(gate: view std.sync.Shared<std.sync.Mutex<ftll.satellite.HomeUpdate>>,config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
     needs { std.sys.Process, std.sys.TlsRoots, pty.PtySys, ftll.terminals.JobControl, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
         ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
         Workers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
@@ -127,7 +127,7 @@ priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Co
             if local.opencode is .Some(path) && path != "opencode" { flags.push("--opencode-bin"); flags.push(path.clone()) }
             local.doctor = .Some(ftll.satellite.DiagnosisCommand { program: program.clone(),args: move flags,port })
         }
-        std.sys.Process.exit(ftll.satellite.run_config(move local))
+        std.sys.Process.exit(ftll.satellite.run_with_home(move local,.Some(gate.share())))
     }
     1
 }

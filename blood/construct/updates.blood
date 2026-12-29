@@ -1,11 +1,15 @@
 namespace ftll.construct
 
-pub service UpdateHost default UpdateHost.Disabled {
+pub shareable service UpdateHost default UpdateHost.Disabled {
+    fn admit() -> (u32,u32)
+    fn resume()
     fn target() -> ftll.release.Target fails { Rejected }
     fn install(staged: ftll.release.Staged,version: str) fails { Rejected }
 }
 
 pub layer UpdateHost.Disabled: UpdateHost {
+    fn admit() -> (u32,u32) { (1,0) }
+    fn resume() {}
     fn target() -> ftll.release.Target fails { Rejected } {
         fail Rejected { code: "unsupported", message: "This Construct can't verify ownership of its service." }
     }
@@ -91,6 +95,16 @@ priv fn load_updates(mut data: ReleaseState,dir: str,now: i64) needs { std.sys.F
     let saved: Option<str> = try std.sys.Fs.read_text("$dir/updates/state.json")
     if saved is .Some(raw) {
         if (try std.json.decode<ftll.protocol.Checked>(raw)) is .Ok(checked) { data.checked = .Some(checked.clone()) }
+    }
+    // A rollback restarts the old executable. Do not offer it the same
+    // broken release on every automatic check. An explicit retry clears it.
+    let pending = "$dir/updates/pending"
+    let remembered: Option<str> = try std.sys.Fs.read_text(pending)
+    if remembered is .Some(version) {
+        if newer(version,ftll.link.VERSION) {
+            data.failed = .Some(version.clone())
+            data.phase = .Failed { error: "The Construct returned to its previous build." }
+        } else { std.sys.Fs.remove(pending) ?? () }
     }
     data.loaded = true
     data.next_check = now+30000

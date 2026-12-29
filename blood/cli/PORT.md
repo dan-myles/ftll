@@ -25,8 +25,8 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   help.blood lists the full reference interface, including pending commands.
 - accounts.rs and providers.rs, accounts.blood, account_ops.blood and
   providers.blood implement credential and provider commands. Sign-in and
-  import still need live verification. Boat commands are missing. Fleet and Routes share SSH state, route
-  provision and updates, and keep host installation disabled.
+  import still need live verification. Boat commands are missing. Fleet and Routes share SSH state and route
+  provisioning and updates.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
   startup. Verified launchd on a disposable label. Linux systemd is pending
@@ -36,7 +36,12 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   updates, channel checks and signed installs. Local binary rollback and fresh
   readiness were verified with launchd. R1 verified signed installs, invalid signatures
   and rollback on failed readiness with a disposable launchd service.
-  Background host updates and apply-staged are missing.
+  handover.blood checks the running file and service owner, reserves both
+  update locks in a separate watchdog, then installs the verified release.
+  The helper accepts no staged path. App and foreground launches reuse the
+  original arguments. Managed jobs restart through launchd or systemd.
+  Disposable macOS up and launchd runs took a signed update and recovered
+  from a broken build. Linux service recovery still needs a live check.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status
   and uninstall with a login shell PATH check, marked profile entries and

@@ -42,6 +42,13 @@ pub fn standalone(args: [str]) -> u8
 pub fn run_config(move config: Config) -> u8
     needs { ftll.release.Verify, InstallMode, pty.PtySys, ftll.terminals.JobControl, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
         std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    run_with_home(move config,.None)
+}
+
+pub fn run_with_home(move config: Config,move home: Option<std.sync.Shared<std.sync.Mutex<HomeUpdate>>>) -> u8
+    needs { ftll.release.Verify, InstallMode, pty.PtySys, ftll.terminals.JobControl, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+        std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    defer { if move home is .Some(gate) { close_home(move gate) } }
     let guard = lock(config.data_dir) catch { _ => { std.sys.Stdio.eprintln("Cannot lock satellite data directory"); return 1 } }
     defer std.sys.Fs.close_quiet(move guard)
     config.settle_machine() catch { _ => { std.sys.Stdio.eprintln("Cannot determine satellite identity"); return 1 } }
@@ -51,6 +58,10 @@ pub fn run_config(move config: Config) -> u8
     let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
     let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }
+    if home is .Some(gate) {
+        let old = std.mem.replace(mut listener.home,.Some(gate.share()))
+        if move old is .Some(previous) { close_home(move previous) }
+    }
     if config.opencode.is_some() {
         let initial = ftll.opencode.State.new()
         let equipment = Equipment.open(config)

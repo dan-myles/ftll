@@ -1,7 +1,7 @@
 namespace ftll.construct
 
 priv fn busy_counts(db: ftll.store.Db,dir: str,only: Option<ftll.protocol.MachineId>) -> (u32,u32)
-    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,Rejected } {
+    needs { ftll.store.Sqlite,std.sys.Random,std.sys.Clock } fails { ftll.store.Error,Rejected } {
     let threads: u32 = 0
     let found = only.is_none()
     for machine in machines(db)? {
@@ -11,7 +11,7 @@ priv fn busy_counts(db: ftll.store.Db,dir: str,only: Option<ftll.protocol.Machin
         if db.optional("SELECT machine FROM mirrors WHERE log=?1",[.Text(log.clone())])? != .Some(machine.id.value.clone()) { fail offline() }
         let mirror = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
         defer ftll.store.close(move mirror)
-        let n = mirror.integer("SELECT count(*) FROM threads WHERE json_extract(json,'$.status')='running' OR id IN (SELECT thread FROM runs WHERE status='running')",[])?
+        let n = mirror.integer("WITH waiting AS (SELECT thread,max(coalesce(json->>'$.started_at',9223372036854775807)) AS newest FROM items WHERE status='running' AND json->>'$.body.type' IN ('approval_request','user_input_request') GROUP BY thread) SELECT count(*) FROM threads t LEFT JOIN waiting w ON w.thread=t.id WHERE (json_extract(t.json,'$.status')='running' OR t.id IN (SELECT thread FROM runs WHERE status='running')) AND (w.newest IS NULL OR w.newest>?1)",[.Integer(now_ms()-3600000)])?
         threads += n.to_u32()
     }
     if !found { fail offline() }
@@ -58,12 +58,19 @@ priv fn apply_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut d
         }
     }
     let _ = UpdateHost.target()?
+    let (running,builds) = UpdateHost.admit()
+    if running > 0 || builds > 0 {
+        construct_phase(mut data,dir,.Waiting { version,running,builds },.Waiting { threads: running,builds })?
+        return
+    }
+    errdefer UpdateHost.resume()
     construct_phase(mut data,dir,.Applying { version: version.clone() },.Restarting)?
     data.handover = now_ms()+180000
     let .Some(staged) = data.staged.take() else { fail unsupported() }
     std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
     UpdateHost.install(staged,version) catch {
         Rejected { message,.. } => {
+            UpdateHost.resume()
             data.failed = .Some(version.clone())
             construct_phase(mut data,dir,.Failed { error: message.clone() },.Failed { reason: board_cut(message,1024) })?
             data.forced = false
@@ -209,6 +216,7 @@ priv fn update_tick(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut dat
     let now = now_ms()
     if data.phase is .Applying { .. } {
         if data.handover > 0 && now >= data.handover {
+            UpdateHost.resume()
             let reason = "The service did not restart the Construct."
             if data.phase is .Applying { version } { data.failed = .Some(version.clone()) }
             construct_phase(mut data,config.data_dir,.Failed { error: reason.clone() },.Failed { reason })?

@@ -176,6 +176,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             }
         }
         if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) { fail ftll.link.LinkError.Closed }
+        if listener.home is .Some(gate) { check_home(gate,run,db) }
         if job is .Upgrade(tag) {
             start_upgrade(mut run,queue,data,tag)
             continue

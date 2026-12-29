@@ -132,11 +132,11 @@ priv fn installed_service(m: Manager) -> Option<Installation> needs { std.sys.Fs
     let .Some(root) = s.data_dir else { return .None }
     if s.argv.len() < 2 || s.log != .Some("$root/logs/${m.label}.log") || !s.argv[0].starts_with("/") { return .None }
     let role = s.argv[1]
-    if role != "up" && role != "commander" && role != "satellite" { return .None }
+    if role != "up" && role != "commander" && role != "construct" && role != "satellite" { return .None }
     .Some(Installation { binary: s.argv[0].clone(),job: .Some(m.clone()),root: root.clone(),role: role.clone() })
 }
 
-priv fn service_labels() -> Vec<str> needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+priv fn service_labels() -> Vec<str> needs { std.sys.Env,std.sys.Process,std.sys.Fs } fails { ServiceError,std.sys.IoError } {
     let m = manager("dev.ftll.up")?
     let dir = std.path.parent(m.file) ?? "."
     let labels: Vec<str> = []

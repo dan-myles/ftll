@@ -1,0 +1,193 @@
+namespace ftll.cli
+
+// Capture argv before entering worker threads. Their fixed environment has
+// the startup variables but no arguments. Keep the executable identity too:
+// a manual install during a download invalidates this process's offer.
+priv struct Launch {
+    args: Vec<str>
+    exe: str
+    file: Option<std.sys.FileId>
+}
+
+priv fn launch_identity() -> Launch needs { std.sys.Process,std.sys.Fs,std.sys.Env } {
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path() ?? "") ?? ""
+    let file: Option<std.sys.FileId> = if (try std.sys.Fs.stat(exe)) is .Ok(info) { info.file_id() } else { .None }
+    Launch { args: std.os.args(),exe,file }
+}
+
+priv fn refused_update(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "unsupported",message: message.clone() }
+}
+
+priv fn running_target(start: Launch,dir: str) -> ftll.release.Target
+    needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    if start.exe.contains("/target/") { fail refused_update("This Construct runs a checkout build. Update it from the checkout.") }
+    let changed = refused_update("The running executable changed. Restart the Construct before updating.")
+    let .Ok(info) = try std.sys.Fs.lstat(start.exe) else { fail changed }
+    if info.kind != .File || start.file.is_none() || start.file != info.file_id() { fail changed }
+    if std.sys.Fs.exists("$dir/update-broken") ?? true { fail refused_update("Check the failed update and its backup before clearing update-broken.") }
+    let _ = ftll.release.target() catch { _ => fail refused_update("No release is available for this machine.") }
+    ftll.release.Target.of(start.exe)
+}
+
+// A matching path alone is insufficient. A foreground process can run the
+// same binary as a service. Never restart someone else's job.
+priv fn owned_job(dir: str,exe: str,pid: u32) -> Option<Installation>
+    needs { std.sys.Process,std.sys.Env,std.sys.Fs } fails { ServiceError,std.sys.IoError } {
+    let error = ServiceError { message: "The service does not own this Construct's executable, data folder and PID." }
+    let root = std.path.parent(dir) ?? "."
+    let label = ftll.release.owner(root)?
+    // A foreground instance may share its executable with another data
+    // directory. Its watchdog cannot safely restart that installation.
+    for other in service_labels()? {
+        if label == .Some(other.clone()) { continue }
+        if installed_service(manager(other)?) is .Some(s) && (std.sys.Fs.resolve(s.binary) ?? "") == exe { fail error }
+    }
+    let marker = std.sys.Env.var_non_empty("FTLL_SERVICE_LOG")
+    let .Some(name) = label else {
+        if marker.is_some() { fail error }
+        return .None
+    }
+    if !valid_label(name) { fail error }
+    let m = manager(name)?
+    let .Some(dest) = installed_service(m) else { fail error }
+    if dest.role == "satellite" || std.sys.Fs.resolve(dest.binary)? != exe ||
+        std.sys.Fs.resolve("${dest.root}/commander")? != dir { fail error }
+    if marker is .Some(log) && log != "${dest.root}/logs/$name.log" { fail error }
+    let job = query_job(m)?
+    if !job.loaded || job.pid != pid || job.source.is_empty() || std.sys.Fs.resolve(job.source)? != std.sys.Fs.resolve(m.file)? { fail error }
+    .Some(dest.clone())
+}
+
+priv bundle SwapHost = { std.sys.Process,std.sys.Fs,std.sys.Random,std.sys.Clock,ftll.release.Verify }
+
+priv fn start_helper(start: Launch,dir: str,folder: str,managed: bool)
+    needs { SwapHost,std.sys.Env } fails { ServiceError,std.sys.IoError } {
+    let pid = std.sys.Process.pid()
+    let cmd = std.sys.command(start.exe)
+    if managed && std.os.linux() {
+        // A unit restart kills the whole cgroup, including a detached child.
+        cmd.program = "systemd-run"
+        cmd.args = ["--user","--quiet","--collect","--unit","ftll-update-$pid"]
+        for key in ["HOME","XDG_CONFIG_HOME","FTLL_SERVICE_LOG","FTLL_DATA_DIR","FTLL_KEYCHAIN"] {
+            if std.sys.Env.var_non_empty(key).is_some() { cmd.args.push("--setenv=$key") }
+        }
+        cmd.args.push(start.exe.clone())
+    }
+    cmd.args.push("update-handover")
+    cmd.args.push(folder.clone())
+    cmd.args.push("$pid")
+    cmd.args.push(if managed { "service" } else { "foreground" })
+    if !managed { for arg in start.args { cmd.args.push(arg.clone()) } }
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {
+        stdin: .Null,stdout: .File { path: "$dir/update.log",append: true },stderr: .MergeStdout,own_group: true,reset_sigpipe: true
+    })?
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => ()
+        .Err(problem) => {
+            let std.sys.IoDetachError { child: owned,error } = move problem
+            std.sys.IoChild.abort(move owned)
+            fail error
+        }
+    }
+    let deadline = std.sys.Clock.now()+15000000000
+    while !std.sys.Fs.exists("$folder/armed")? {
+        if std.sys.Clock.now() >= deadline || std.sys.Fs.exists("$folder/refused")? {
+            fail ServiceError { message: "The update watchdog could not reserve this installation." }
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}
+
+priv fn install_running(start: Launch,data: str,staged: ftll.release.Staged,version: str)
+    needs { SwapHost,std.sys.Env } fails { ServiceError,std.sys.IoError } {
+    let dir = std.sys.Fs.resolve(data)?
+    let dest = owned_job(dir,start.exe,std.sys.Process.pid())?
+    let folder = scratch("$dir/updates/ftll")?
+    errdefer { std.sys.Fs.remove_tree(folder) ?? () }
+    start_helper(start,dir,folder,dest.is_some())?
+    let target = running_target(start,dir) catch { _ => fail ServiceError { message: "The installation changed while staging the update." } }
+    std.sys.Fs.write_durable("$dir/updates/pending",version,.Stable)?
+    ftll.release.install(staged.clone(),target.path) catch { _ => fail ServiceError { message: "Could not install the verified release." } }
+    errdefer {
+        let restored: Option<()> = try ftll.release.undo(target.path,target.bundle)
+        if restored.is_none() { std.sys.Fs.write_durable("$dir/update-broken","Could not restore the previous build.",.Stable) ?? () }
+    }
+    std.sys.Fs.write_durable("$folder/installed",version,.Stable)?
+    if dest.is_none() { std.sys.Process.exit(0) }
+}
+
+// The old image starts this helper before replacement. It owns both locks
+// until the new PID binds or the backup is running again.
+priv fn watch_construct(args: [str]) -> u8 needs { ServiceHost } {
+    if args.len < 3 { return 2 }
+    if args[2] == "foreground" && (args.len < 4 || (args[3] != "up" && args[3] != "construct" && args[3] != "commander")) { return 2 }
+    let folder = args[0]
+    let parsed: Option<u32> = try std.num.parse_u32(args[1])
+    let .Some(pid) = parsed else { return 2 }
+    if pid < 2 || (args[2] != "service" && args[2] != "foreground") { return 2 }
+    let restart: Vec<str> = []
+    for i in 3..args.len { restart.push(args[i].clone()) }
+    run_handover(folder,pid,args[2]=="service",restart) catch {
+        ServiceError { message } => { std.sys.Stdio.eprintln("FTLL update watchdog: $message"); return 1 }
+        _ => { std.sys.Stdio.eprintln("FTLL update watchdog could not complete the restart."); return 1 }
+    }
+    0
+}
+
+priv fn run_handover(folder: str,pid: u32,managed: bool,restart: Vec<str>)
+    needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    let invalid = ServiceError { message: "Invalid update handover." }
+    let updates = std.path.parent(folder) ?? fail invalid
+    let dir = std.path.parent(updates) ?? fail invalid
+    if !folder.starts_with("$dir/updates/.ftll-update-") || std.sys.Fs.resolve(folder)? != folder { fail invalid }
+    errdefer { std.sys.Fs.write_durable("$folder/refused","1",.Stable) ?? () }
+    if (std.sys.Fs.read_text("$dir/update-ready") ?? "").trim() != "$pid" { fail invalid }
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let dest = owned_job(dir,exe,pid)?
+    if managed != dest.is_some() { fail invalid }
+    let target = ftll.release.Target.of(exe)
+    let guard = update_guard(target.path)?
+    defer std.sys.Fs.close_quiet(move guard)
+    let handover = std.sys.Fs.open("$dir/${ftll.release.HANDOVER}",.ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move handover)
+    std.sys.Fs.lock(handover,.ExclusiveNonBlocking)?
+    std.sys.Fs.write_durable("$folder/armed","1",.Stable)?
+    defer { std.sys.Fs.remove_tree(folder) ?? () }
+    let deadline = std.sys.Clock.now()+150000000000
+    while !std.sys.Fs.exists("$folder/installed")? {
+        if std.sys.Clock.now() >= deadline || !std.sys.Fs.exists(folder)? { fail invalid }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    if dest is .Some(service) && service.job is .Some(m) {
+        let .Some(current) = owned_job(dir,exe,pid)? else { fail invalid }
+        if current.job is .Some(job) && job.file == m.file {
+            restart_or_restore(service,m,target)?
+        } else { fail invalid }
+        return
+    }
+    let watch = ftll.satellite.UpdateWatch { exe,ready: "$dir/update-ready",lock_path: "$dir/${ftll.construct.LOCK}",pid,args: restart.clone() }
+    watch.run() catch { _ => fail invalid }
+}
+
+priv layer SelfUpdate(start: Launch,config: ftll.construct.Config,environment: std.sys.EnvMap,
+    move admission: std.sync.Shared<std.sync.Mutex<ftll.satellite.HomeUpdate>>): ftll.construct.UpdateHost needs { SwapHost } {
+    let gate: std.sync.Shared<std.sync.Mutex<ftll.satellite.HomeUpdate>> = move admission
+    defer ftll.satellite.close_home(move gate)
+    fn admit() -> (u32,u32) {
+        if config.home.is_none() { return (0,0) }
+        ftll.satellite.hold_home(gate)
+    }
+    fn resume() { ftll.satellite.resume_home(gate) }
+    fn target() -> ftll.release.Target fails { ftll.construct.Rejected } {
+        running_target(start,config.data_dir)?
+    }
+    fn install(staged: ftll.release.Staged,version: str) fails { ftll.construct.Rejected } {
+        provide { std.sys.Env.Fixed(environment.clone()) } {
+            install_running(start,config.data_dir,staged,version) catch {
+                ServiceError { message } => fail refused_update(message)
+                _ => fail refused_update("Could not hand the release to the update watchdog.")
+            }
+        }
+    }
+}

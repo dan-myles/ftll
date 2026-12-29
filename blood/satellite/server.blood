@@ -20,6 +20,7 @@ priv linear struct Loopback {
 }
 
 pub linear struct Listener {
+    priv home: Option<std.sync.Shared<std.sync.Mutex<HomeUpdate>>> = .None
     priv local: Vec<Loopback> = Vec.new_linear<Loopback>()
     priv calls: std.sync.Shared<std.sync.Mutex<Calls>>
     priv worker: std.sys.Thread<bool>
@@ -148,7 +149,8 @@ priv fn loopback_host(jobs: std.sync.Channel<ReadJob>, move socket: std.os.Fd, m
 }
 
 pub fn Listener.close(move listener: Listener) -> bool {
-    let Listener { calls, worker, jobs, results, wake, local } = move listener
+    let Listener { calls, worker, jobs, results, wake, local, home } = move listener
+    if move home is .Some(gate) { close_home(move gate) }
     release_calls(move calls)
     results.close()
     jobs.close()

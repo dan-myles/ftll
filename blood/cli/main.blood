@@ -73,6 +73,7 @@ pub fn main() -> u8 {
                 0
             }
             "update" => update_command(rest)
+            "update-handover" => watch_construct(rest)
             "update-watch" => ftll.satellite.update_watch(rest)
             "satellite" | "construct" | "commander" | "up" => {
                 let stop = std.sync.Channel.new<bool>(1)
@@ -85,12 +86,20 @@ pub fn main() -> u8 {
                     defer std.tasks.Task.cancel(move rotation)
                     defer stop.close()
                     if args[0] == "satellite" { return ftll.satellite.standalone(rest) }
+                    let gate = ftll.satellite.home_update()
+                    defer ftll.satellite.close_home(move gate)
+                    let start = launch_identity()
+                    let env = std.sys.Env.snapshot()
                     if args[0] == "up" {
                         let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
-                        return serve(up.construct,.Some(up.satellite.clone()))
+                        provide { SelfUpdate(start,up.construct,env,gate.share()) } {
+                            return serve(gate,up.construct,.Some(up.satellite.clone()))
+                        }
                     }
                     let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
-                    return serve(config,.None)
+                    provide { SelfUpdate(start,config,env,gate.share()) } {
+                        return serve(gate,config,.None)
+                    }
                 }
             }
             _ => { std.sys.Stdio.eprintln("ftll: unknown command ${args[0]}\n$USAGE"); 2 }

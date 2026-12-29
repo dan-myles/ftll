@@ -57,3 +57,22 @@ test "only the client handshake can establish eligibility for an app archive" {
         assert task_for(listener,session,1,1,ask)?.is_some()
     }
 }
+
+test "an unattended rollback blocks the same version until retry and a successful handover clears the mark" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let dir = root.path()
+        std.sys.Fs.make_dir_all("$dir/updates")?
+        let mark = "$dir/updates/pending"
+        std.sys.Fs.write_durable(mark,"999999.0.0",.Stable)?
+        let old = ReleaseState {}
+        load_updates(mut old,dir,1)?
+        assert old.failed == .Some("999999.0.0") && old.phase is .Failed { .. }
+        assert std.sys.Fs.exists(mark)?
+        std.sys.Fs.write_durable(mark,ftll.link.VERSION,.Stable)?
+        let current = ReleaseState {}
+        load_updates(mut current,dir,2)?
+        assert current.failed.is_none() && !std.sys.Fs.exists(mark)?
+    }
+}

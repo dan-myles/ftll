@@ -1,0 +1,49 @@
+namespace ftll.satellite
+
+// In ftll up the Construct replaces the executable for both roles. Only the
+// satellite writer can promise that no new turn will start during the swap.
+@derive(Copy)
+pub struct HomeUpdate {
+    priv requested: bool = false
+    priv answer: Option<(u32,u32)> = .None
+}
+
+pub fn home_update() -> std.sync.Shared<std.sync.Mutex<HomeUpdate>> {
+    std.sync.Shared.new_mutex(HomeUpdate {})
+}
+
+pub fn close_home(move gate: std.sync.Shared<std.sync.Mutex<HomeUpdate>>) {
+    std.sync.Shared.release_mutex(move gate)
+}
+
+pub fn resume_home(gate: view std.sync.Shared<std.sync.Mutex<HomeUpdate>>) {
+    std.sync.Shared.with_mutex(gate) { mut state => state = HomeUpdate {} }
+}
+
+pub fn hold_home(gate: view std.sync.Shared<std.sync.Mutex<HomeUpdate>>) -> (u32,u32) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(gate) { mut state => state.requested = true }
+    let end = std.sys.Clock.now()+2*HEARTBEAT_NS
+    while std.sys.Clock.now() < end {
+        let answer = std.sync.Shared.with_mutex(gate) { mut state => state.answer }
+        if answer is .Some(counts) {
+            if counts != (0,0) { resume_home(gate) }
+            return counts
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    resume_home(gate)
+    (1,0)
+}
+
+priv fn check_home(gate: view std.sync.Shared<std.sync.Mutex<HomeUpdate>>,run: Scheduler,db: ftll.store.Db)
+    needs { std.sys.Clock,ftll.store.Sqlite } {
+    if !(std.sync.Shared.with_mutex(gate) { mut state => state.requested && state.answer.is_none() }) { return }
+    let busy = run.staging || run.restarting || run.draining.is_some() || run.active != 0 || !run.delivering.is_empty()
+    let threads = if busy { 1 } else { holding_update(db,std.sys.Clock.wall().ns/1000000) ?? 1 }
+    let counts = (std.num.min(threads,std.u32.MAX.to_u64()).to_u32(),run.builds.to_u32())
+    std.sync.Shared.with_mutex(gate) { mut state => if state.requested { state.answer = .Some(counts) } }
+    if counts != (0,0) { return }
+    while (std.sync.Shared.with_mutex(gate) { mut state => state.requested && state.answer == .Some((0,0)) }) {
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}

@@ -1,6 +1,6 @@
 namespace ftll.cli
 
-priv bundle Workers = { std.sys.Threads, ftll.release.Verify, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
+priv bundle Workers = { ftll.construct.UpdateHost, std.sys.Threads, ftll.release.Verify, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
     ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
@@ -26,7 +26,7 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
     defer ftll.gateway.close(move gateway)
     defer ftll.accounts.close(move accounts)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
-        provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief, ftll.construct.UpdateHost.Disabled } {
+        provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief } {
             if subject == "provision" { return ftll.provision.serve_connected(rentals,config.data_dir,work,live)? }
             if subject == "ssh" { return ftll.ssh.serve(ssh,config,work,live)? }
             if subject == "config" && work is .Job { .. } { return ftll.loadouts.retry(delivery,config.data_dir,live)? }
@@ -61,7 +61,7 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
     defer ftll.tools.close(move tools)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
         let dir = config.data_dir
-        provide { std.sys.Env.Fixed(environment.clone()), ftll.construct.UpdateHost.Disabled } {
+        provide { std.sys.Env.Fixed(environment.clone()) } {
             match subject {
                 "updates" => ftll.construct.serve_updates(updates,config,work,live)?
                 "slack" => ftll.slack.serve_work(dir,work,live)?
