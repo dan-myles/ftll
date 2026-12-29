@@ -34,7 +34,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
     if area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if name == "palette" || name == "palette-action" || name == "palette-no-command" {
-        let .Some(app) = scene("markdown", dark) else { return .None }
+        let .Some(app) = scene("home", dark) else { return .None }
         let query = if name == "palette" { "" } else if name == "palette-action" { ">hide" } else { ">hide all panes" }
         palette_search(mut app, query)
         if name == "palette-action" && app.palette.commands.len() > 1 { app.palette.selected = 1 }
@@ -49,7 +49,6 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "read-aloud" {
         let .Some(app) = scene("composer-idle", dark) else { return .None }
-        reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
         return .Some(move app)
     }
     if name == "markdown-cases" {
@@ -185,7 +184,9 @@ priv fn composer_scene(mut app: App, name: str) {
         }))
         return
     }
+    app.transcript.push(single(Line { text: "OpenCode   18:00", kind: .Heading }))
     item(mut app, .AssistantMessage { text: "`Store::append` writes each batch in one SQLite transaction.", streaming: running }, running)
+    if !running { reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" }) }
     if name.starts_with("composer-queue") {
         let first = ftll.protocol.QueuedMessage { id: ftll.protocol.QueuedId { value: "q1" }, text: "Then add a test for a failed batch." }
         let second = ftll.protocol.QueuedMessage {

@@ -311,6 +311,15 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
             let id = desk.pages[i].id
             let .Some(info) = r.window(id) else { continue }
             if info.focused { focused = id; front = true }
+            let state = desk.pages[i].state
+            let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && state.nav.page.is_none()
+            if !draft { desk.pages[i].draft_mounted = false }
+            else if !desk.pages[i].draft_mounted && !snap && info.focused {
+                desk.pages[i].draft_mounted = true
+                if state.nav.sheet.is_none() && !state.palette.open && !state.find.open && state.models.picker == .Closed && state.terminal.is_none() && state.review.is_none() {
+                    let _ = r.send(mut desk, id, .FocusDraft, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+                }
+            }
             if (desk.pages[i].state.demo || desk.pages[i].state.sample_header) && !desk.pages[i].mounted {
                 let uploaded = false
                 let _ = r.with_window(id) { mut w => uploaded = ftll.ui.mount_sample_image(mut desk.pages[i].state, mut w) }

@@ -4,6 +4,7 @@ priv struct Page {
     id: u64
     state: ftll.ui.App
     linked: bool = false
+    draft_mounted: bool = false
     reconnect: Option<u64> = .None
     synth: Object = Object { raw: 0 }
     art: SetupArt = SetupArt {}
@@ -26,6 +27,7 @@ priv struct Desktop {
 priv enum Action {
     Link(ftll.client.LinkInfo)
     Lost
+    FocusDraft
     Open(u64)
     OpenThread(u64, ftll.protocol.ThreadId)
     Close(u64)
@@ -62,6 +64,7 @@ priv fn draw_page(id: u64, desk: Desktop, mut v: ui.View<Action>) {
 priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost, Cocoa } {
     let target: Option<ftll.protocol.ThreadId> = match action { .OpenThread(_, thread) => .Some(thread.clone()), _ => .None }
     match move action {
+        .FocusDraft => cmds.focus(ui.key("page").child("layers").child("shell").child("thread").child("body").child("composer").child("draft"))
         .Lost => {
             for i in 0..desk.pages.len() {
                 desk.pages[i].linked = false

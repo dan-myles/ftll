@@ -40,6 +40,10 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
 }
 
 priv fn input(t: Transcript, e: ui.InputEvent) -> ui.Reply<Msg> {
+    if t.decision_height > 0 && !t.dragging && t.scroll + ui.engine.units(e.y) >= t.heights.total() {
+        if e.kind is .Wheel { dy, .. } { return .Send(.Scroll { dy, height: e.rect.h }) }
+        return .Pass
+    }
     match e.kind {
         .Down { button: .Middle, .. } => .Send(.Middle)
         .Down { button: .Right, .. } => .Send(.Context)
@@ -167,11 +171,20 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
 pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
     let t = app.transcript
     v.col("viewport", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        if !t.messages.is_empty() && t.height > 0.0 {
+        if t.height <= 0.0 { return }
+        let end = t.heights.total()
+        let limit = t.scroll + ui.engine.height_units(t.height)
+        let card = t.decision_height > 0 && limit > end
+        if t.messages.is_empty() || t.scroll >= end {
+            if card {
+                let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: ui.engine.points(end - t.scroll), sticky: .None }
+                v.list("decision", ui.Box { h: .Fill }, at) { mut v => files_inline(app, mut v) }
+            }
+        } else {
             let (first, start, top) = t.locate(t.scroll)
-            let limit = t.scroll + ui.engine.height_units(t.height)
             let (last, finish, _) = t.locate(limit)
-            let at = ui.ListAt { first, end: last + 1, count: t.messages.len(), anchor: first, top: ui.engine.points(top - t.scroll), sticky: .None }
+            let count = t.messages.len() + (if t.decision_height > 0 { 1 } else { 0 })
+            let at = ui.ListAt { first, end: if card { count } else { last + 1 }, count, anchor: first, top: ui.engine.points(top - t.scroll), sticky: .None }
             v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
                 for i in first..=last {
                     let m = t.messages[i]
@@ -187,6 +200,7 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+                if card { files_inline(app, mut v) }
             }
         }
     }

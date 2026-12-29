@@ -192,6 +192,12 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
 }
 
 priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
+    // The active request has a single interactive representation. Once
+    // answered, the final upsert leaves a normal transcript entry.
+    if waiting(item) {
+        if item.run is .Some(id) { app.run = .Some(id.clone()) }
+        return
+    }
     let message = match item.body {
         .UserMessage { text, attachments } => user_message(text, attachments)
         .AssistantMessage { text, streaming } => markdown(text, streaming)

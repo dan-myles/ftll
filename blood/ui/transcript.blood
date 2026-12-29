@@ -38,6 +38,7 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    decision_height: i64 = 0
     revision: u64 = 0
     messages: Vec<Message> = []
     heights: Heights = Heights {}

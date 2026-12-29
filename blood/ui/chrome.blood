@@ -93,26 +93,23 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
     v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
         composer_context(app, mut v)
-        let input = v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
+        let input = v.style(ui.Style { bg: .Some(t.raised), ..ftll.design.editor_style(t, app.draft, ftll.design.TEXT_REPLY) })
         let hint = if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
         v.field("draft", hint, app.draft, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_CONTROL_LG) }, |move text| .Edit(move text))
         v.on_key(.Enter, ui.Mods {}, if has_conversation(app) { .Submit } else { files_composer_enter(app) })
         v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         let field = v.scope_id().child("draft")
-        v.row("controls", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        let width = app.transcript.width
+        let compact = width > 0.0 && width < ftll.design.CODE_INSPECTOR
+        v.row("controls", ui.Box { h: .Fixed(ftll.design.SIZE_SEND), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 } }) { mut v =>
             icon_button(mut v, t, "attach", ftll.design.GLYPH_PLUS, "Attach files", .Attach)
-            v.row("model", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-                ftll.design.label(mut v, t, "name", if app.model.is_empty() { "Model" } else { app.model.clone() }, ftll.design.TEXT_CAPTION, t.ink)
-                ftll.design.icon(mut v, "model-list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
-            }
+            let name = if app.model.is_empty() || (compact && app.model.len() > 12) { "Model" } else { app.model.clone() }
+            ftll.design.composer_choice(mut v, t, "model", name, "", app.models.picker == .Model)
             v.on_click(.Picker(.Model))
             v.describe_label("Choose a model")
             if !app.models.variant.is_empty() || (active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty()) {
-                v.row("effort", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-                    ftll.design.label(mut v, t, "variant", if app.models.variant.is_empty() { "Default" } else { app.models.variant.clone() }, ftll.design.TEXT_CAPTION, t.ink2)
-                    ftll.design.icon(mut v, "list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
-                }
+                ftll.design.composer_choice(mut v, t, "effort", if app.models.variant.is_empty() { "Default" } else { app.models.variant.clone() }, "", app.models.picker == .Effort)
                 v.on_click(.Picker(.Effort))
                 v.describe_label("Choose an effort")
             }
@@ -123,15 +120,11 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
                 .Auto => "Automatic"
                 .FullAccess => "Full access"
             }
-            v.row("permissions", ui.Box { w: .Hug, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
-                ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
-                ftll.design.label(mut v, t, "mode", t.word(mode), ftll.design.TEXT_UI, t.ink)
-            }
+            ftll.design.composer_choice(mut v, t, "permissions", if compact { "" } else { t.word(mode) }, ftll.design.GLYPH_SHIELD)
             v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
             v.describe_click_label("Change permissions")
             v.spacer("fill", .Fill, .Hug)
-            let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 })
-            if width >= ftll.design.SIZE_PROSE { context_usage(app, mut v) }
+            if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
             icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
             let filled = has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
             if filled || app.run.is_none() { delivery_button(mut v, t, false, filled && app.pending_submit.is_none() && app.creating.is_none()) }
@@ -172,7 +165,6 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
                 }
             }
             if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
-            files_inline(app, mut v)
             queue_view(app, mut v)
             transport(app, mut v)
             composer(app, mut v)
