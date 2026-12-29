@@ -1,5 +1,11 @@
 name: Blood release rehearsal
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      systemd_only:
+        description: Only rehearse Linux service updates
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -36,12 +42,14 @@ jobs:
       FTLL_KEYCHAIN: file
     steps:
       - name: Fetch the dispatched public commit without credentials
+        if: runner.os == 'Linux' || !inputs.systemd_only
         run: |
           git init -q
           git fetch --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Blood 0.0.26
+        if: runner.os == 'Linux' || !inputs.systemd_only
         run: |
           archive=blood-0.0.26-${{ matrix.platform }}.tar.gz
           cd "$RUNNER_TEMP"
@@ -53,12 +61,24 @@ jobs:
           echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           echo "FTLL_DATA_DIR=$RUNNER_TEMP/home/data" >> "$GITHUB_ENV"
           toolchain/blood --version
+      - name: Exercise signed upgrades and failed restart under systemd
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends minisign dbus-user-session
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)" XDG_CONFIG_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)/.config"
+          systemctl --user set-environment XDG_CONFIG_HOME="$XDG_CONFIG_HOME"
+          python3 -Bu scripts/blood-release/automatic.py
       - name: Package and clean install in a disposable home
+        if: ${{ !inputs.systemd_only }}
         run: |
           scripts/blood-release/build.sh "$TAG" dist
           scripts/blood-release/install-test.sh dist "$TAG"
           if [[ "$RUNNER_OS" == Linux ]]; then rm dist/install.sh; fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - if: ${{ !inputs.systemd_only }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-${{ matrix.platform }}
           path: dist/*
@@ -66,6 +86,7 @@ jobs:
           if-no-files-found: error
 
   verify:
+    if: ${{ !inputs.systemd_only }}
     needs: [version, build]
     runs-on: ubuntu-24.04
     env:

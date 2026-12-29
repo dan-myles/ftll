@@ -31,6 +31,7 @@ python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --expect rollbac
 python3 scripts/blood-release/rehearse.py "$rust" --fleet
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --service
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --service --expect rollback
+python3 -Bu scripts/blood-release/automatic.py
 ```
 
 To check the catalog across a rollback without installing an update, run
@@ -84,10 +85,23 @@ external work. The test checks the account ID and sealed bytes. It never uses a 
 Keep a consistent pre-upgrade backup of each stopped machine before a cutover.
 Restoring it would discard subsequent local changes.
 
-The launchd rehearsal invokes ftll update explicitly. The Construct still
-uses UpdateHost.Disabled in the CLI at the time of this rehearsal. Verify
-an unattended Blood-to-Blood update before switching publishing workflows.
-The Linux jobs test clean installs without a systemd user service.
+The live catalog can return directly to Rust. Before exporting a Rust-only
+catalog offline, open it once in Blood to seal the gateway tokens. A restored
+Blood snapshot needs one Blood startup with the matching vault before Rust
+can use those URLs. Allow RAM for a copy of the commander database while
+backing up legacy registrations. Protect Rust backups as credentials because
+they can contain plaintext gateway tokens.
+
+## Automatic service updates
+
+The --service rehearsal invokes ftll update explicitly. In contrast,
+automatic.py only requests release checks. The service decides when to
+install. It should move from 98 to 99 to 100, then return to 100 when 101
+fails after database recovery. On macOS, OpenCode sends a turn to a local
+endpoint during the second upgrade. The endpoint holds its response until
+the updater reports a running turn. Linux runs both upgrades idle on the
+disposable GitHub runners under the real systemd user manager. Select
+systemd_only in the manual workflow to skip packaging.
 
 ## Dependency audit
 

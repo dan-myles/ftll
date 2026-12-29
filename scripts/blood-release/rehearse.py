@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import runpy
@@ -21,7 +22,8 @@ import time
 
 wire = runpy.run_path(str(Path(__file__).resolve().parents[1] / "blood-linux-smoke.py"))
 request = wire["request"]
-ASSET = "ftll-aarch64-apple-darwin.tar.gz"
+LINUX = platform.system() == "Linux"
+ASSET = f"ftll-{platform.machine()}-unknown-linux-gnu.tar.gz" if LINUX else "ftll-aarch64-apple-darwin.tar.gz"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -47,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def test_build(home, tag, public):
+def test_build(home, tag, public, broken=False):
     repo = Path(__file__).resolve().parents[2]
     src = home / "src"
     shutil.copytree(repo / "blood", src / "blood")
@@ -60,7 +62,18 @@ def test_build(home, tag, public):
         index, = [i for i, line in enumerate(lines) if line.startswith(f"pub const {name}: str = ")]
         lines[index] = f'pub const {name}: str = "{value}"'
         path.write_text("\n".join(lines) + "\n")
-    subprocess.run(["blood", "build", "ftll.cli.main", "--dev", "-o", "ftll"], cwd=src,
+    if broken:
+        config = src / "blood/construct/config.blood"
+        lines = config.read_text().splitlines()
+        index, = [i for i, line in enumerate(lines) if "write_durable" in line and "update-ready" in line]
+        lines.insert(index, '    if port > 0 { fail Rejected { code: "internal", message: "Rehearsal stopped before readiness" } }')
+        config.write_text("\n".join(lines) + "\n")
+    builder = ["blood"]
+    if LINUX:
+        (src / "scripts").mkdir()
+        shutil.copy2(repo / "scripts/blood-linux.sh", src / "scripts")
+        builder = ["bash", "scripts/blood-linux.sh"]
+    subprocess.run([*builder, "build", "ftll.cli.main", "--dev", "-o", str(src / "ftll")], cwd=src,
                    env=dict(os.environ, BLOOD_JOBS="3"), check=True)
     subprocess.run(["tar", "-czf", ASSET, "ftll"], cwd=src, check=True,
                    env=dict(os.environ, COPYFILE_DISABLE="1"))
@@ -76,6 +89,14 @@ def publish(stack, home, dist, tag):
     public = (home / "key.pub").read_text().splitlines()[-1]
     if dist is None:
         dist = test_build(home, tag, public)
+    offer(server, api, home, dist, tag)
+    (home / "key.sec").unlink()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.shutdown)
+    return server, api, public
+
+
+def offer(server, api, home, dist, tag):
     files = {ASSET: dist / ASSET}
     for name in ("FTLL-macos-arm64.zip", "install.sh", "ftll-x86_64-unknown-linux-gnu.tar.gz",
                  "ftll-aarch64-unknown-linux-gnu.tar.gz"):
@@ -87,7 +108,6 @@ def publish(stack, home, dist, tag):
     sums.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {n}\n" for n, p in files.items()))
     subprocess.run(["minisign", "-S", "-s", "key.sec", "-m", "SHA256SUMS", "-t", "ftll " + tag],
                    cwd=home, check=True, stdout=subprocess.DEVNULL)
-    (home / "key.sec").unlink()
     for name in ("SHA256SUMS", "SHA256SUMS.minisig"):
         files[name] = home / name
     server.files = {"/" + n: p for n, p in files.items()}
@@ -95,9 +115,6 @@ def publish(stack, home, dist, tag):
                           published_at=(datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                           assets=[dict(name=n, size=p.stat().st_size, browser_download_url=api + "/" + n)
                                   for n, p in files.items()])
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    stack.callback(server.shutdown)
-    return server, api, public
 
 
 def wait_for(label, check):
