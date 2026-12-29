@@ -1,0 +1,47 @@
+namespace ftll.swarm
+
+test "a restart cannot overfill a batch, duplicate settlement or lose a late create" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let path = "$dir/commander.sqlite"
+        std.sys.Fs.create_dir_mode("$dir/mirrors", 448)?
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.captain.subject())?
+        subjects.register(ftll.chief.subject())?
+        let batch = ftll.protocol.swarm.BatchId { value: "b" }
+        let launch_work = ftll.construct.Work.Command { request: "start", device: .None, json: r#"{"kind":"command","command":"swarm.launch","batch":"b","project":"p","owner":{"swarm":"project"},"title":"checks","brief":"check {key}","items":[{"key":"a"},{"key":"b"},{"key":"c"}],"max_parallel":2}"# }
+        {
+            let db = ftll.construct.open(path, subjects)?
+            defer ftll.store.close(move db)
+            let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, "log_a")?, "log_a", true)?
+            defer ftll.store.close(move mirror)
+            mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{"id":"p","name":"P","path":"/work","created_at":0}')"#)?
+            let feeds = ftll.construct.Feeds.new()
+            let machine = std.json.decode<ftll.protocol.machine.Machine>(r#"{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":1,"load":{"running_runs":0}}"#)?
+            let _ = feeds.register(db, mirror, machine, 1)?
+            db.batch("INSERT INTO hubs(project,enabled,updated) VALUES('p',1,1)")?
+            let _ = run(db, dir, launch_work, 2)?
+            tick(db, dir, 3)?
+            assert ftll.construct.outbox_waiting(db, "m")? == 2
+        }
+        let db = ftll.construct.open(path, subjects)?
+        defer ftll.store.close(move db)
+        let _ = run(db, dir, launch_work, 4)?
+        tick(db, dir, 5)?
+        assert ftll.construct.outbox_waiting(db, "m")? == 2
+        assert db.integer("SELECT count(*) FROM swarm_sent", [])? == 2
+        let _ = command(db, dir, "cancel", .Cancel { batch: batch.clone() }, 6)?
+        let _ = command(db, dir, "cancel", .Cancel { batch: batch.clone() }, 7)?
+        let reply = std.json.Value.parse(r#"{"reply":"thread","thread":{"id":"late","project":"p","title":"a","backend":"opencode","status":"idle","created_at":4,"updated_at":4}}"#)?
+        assert ftll.construct.delivered(db, "swarm/b/0/1/create", .Ok { reply }, 8)?
+        tick(db, dir, 9)?
+        assert db.integer("SELECT count(*) FROM swarm_threads WHERE retired IS NOT NULL AND thread='late'", [])? == 1
+        assert db.integer("SELECT count(*) FROM hub_inbox WHERE origin='batch:b'", [])? == 1
+        assert db.integer("SELECT count(*) FROM events WHERE json_extract(json,'$.event')='swarm.settled'", [])? == 1
+        assert snapshot(db, 9)?[0].rollup().canceled == 3
+        assert report(db, "b")?.contains("3 canceled")
+    }
+}

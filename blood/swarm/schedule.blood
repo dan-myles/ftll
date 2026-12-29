@@ -1,0 +1,121 @@
+namespace ftll.swarm
+
+priv fn enabled(db: ftll.store.Db, spec: ftll.protocol.swarm.Launch) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if spec.owner is .Project && db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND paused=1", [.Text(spec.project.value.clone())])? != 0 { return false }
+    let args: Vec<ftll.store.Value> = [.Text(spec.batch.value.clone())]
+    if db.integer("SELECT count(*) FROM swarm_batches b JOIN captain_sessions s ON s.thread=b.by WHERE b.id=?1 AND s.captain='chief'", args)? != 0 && ftll.chief.paused(db)?.is_some() { return false }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issues'", [])? != 0 {
+        for row in db.query("SELECT coalesce(coalesce(s.enabled,1) AND h.enabled AND i.route IN ('queued','active') AND i.status!='closed' AND t.status!='cancelled',0)
+            FROM issues i LEFT JOIN cleanup_settings s ON s.repo=i.repo LEFT JOIN hubs h ON h.project=i.owner LEFT JOIN board_tasks t ON t.project=i.owner AND t.seq=i.task_seq WHERE i.batch=?1", args)? {
+            return row[0].integer()? != 0 && db.integer("SELECT count(*) FROM chief JOIN captains c ON c.id='chief' WHERE chief.project IS NOT NULL AND chief.paused=0 AND c.archived=0", [])? != 0
+        }
+    }
+    true
+}
+
+priv fn pick(db: ftll.store.Db, dir: str, project: str, scope: Option<Vec<ftll.protocol.MachineId>>) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let settings = ftll.construct.settings(db)?
+    let best: Option<str> = .None
+    let cost = std.u32.MAX
+    let assigned = std.u32.MAX
+    for m in ftll.construct.machines(db)? {
+        if m.status != .Online { continue }
+        if scope is .Some(list) && !list.contains(m.id) { continue }
+        let id = m.id.value
+        let roles = ftll.protocol.fleet.roles(settings, m.id)
+        if !roles.threads || roles.cordon == .Some(true) { continue }
+        let ours = db.integer("SELECT count(*) FROM swarm_items WHERE machine=?1 AND state IN ('starting','running','waiting')", [.Text(id.clone())])?.to_u32()
+        let load = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        if roles.full(std.num.max(load.running_threads, ours)) { continue }
+        let n = std.num.max(load.running_runs, ours)
+        if n > cost || (n == cost && ours >= assigned) { continue }
+        let log = m.log.value
+        if db.optional("SELECT machine FROM mirrors WHERE log=?1", [.Text(log.clone())])? != .Some(id.clone()) { continue }
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(project)?.is_none() { continue }
+        cost = n
+        assigned = ours
+        best = .Some(id.clone())
+    }
+    best
+}
+
+priv fn step(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(id.clone())]
+    let batches = db.query("SELECT spec,worktree FROM swarm_batches WHERE id=?1 AND state='running'", args)?
+    if batches.is_empty() { return }
+    let spec = std.json.decode<ftll.protocol.swarm.Launch>(batches[0][0].text()?) catch { _ => fail .Invalid }
+    let worktree = batches[0][1].integer()? != 0
+    let dispatch = enabled(db, spec)?
+    for row in db.query("SELECT idx,attempt,project,key,model,brief,machine,thread,briefed FROM swarm_items WHERE batch=?1 AND state IN ('starting','running','waiting') ORDER BY idx", args)? {
+        let item = Attempt { batch: id.clone(), idx: row[0].integer()?, number: row[1].integer()?, project: row[2].text()?, key: row[3].text()?, model: ftll.captain.optional(row[4]), brief: row[5].text()?, machine: row[6].text()?, thread: ftll.captain.optional(row[7]), briefed: row[8].integer()? != 0 }
+        progress(db, dir, item, spec, dispatch, worktree, now)?
+    }
+    if dispatch {
+        let scope = allowed(db, spec)?
+        let working = db.integer("SELECT count(*) FROM swarm_items WHERE batch=?1 AND state IN ('starting','running','waiting')", args)?
+        for row in db.query("SELECT idx,attempt,project,key,model,brief FROM swarm_items WHERE batch=?1 AND state='queued' ORDER BY idx", args)? {
+            if working >= spec.max_parallel.to_i64() { break }
+            let project = row[2].text()?
+            let .Some(machine) = pick(db, dir, project, scope)? else { continue }
+            let item = Attempt { batch: id.clone(), idx: row[0].integer()?, number: row[1].integer()?, project, key: row[3].text()?, model: ftll.captain.optional(row[4]), brief: row[5].text()?, machine: machine.clone(), thread: .None, briefed: false }
+            let params: Vec<ftll.store.Value> = [.Text(id.clone()), .Integer(item.idx), .Integer(item.number)]
+            params.push(.Text(machine.clone()))
+            params.push(.Integer(now))
+            if db.execute("UPDATE swarm_items SET state='starting',machine=?4,started=coalesce(started,?5) WHERE batch=?1 AND idx=?2 AND attempt=?3 AND state='queued'", params)? == 1 {
+                working += 1
+                create(db, item, spec, worktree, now)?
+            }
+        }
+    }
+    settle(db, spec.batch, now)?
+}
+
+priv fn retire(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for row in db.query("SELECT s.request,s.batch,s.idx,s.attempt,s.machine,b.worktree,b.models,i.project,i.key,i.model,i.brief FROM swarm_sent s JOIN swarm_batches b ON b.id=s.batch JOIN swarm_items i ON i.batch=s.batch AND i.idx=s.idx WHERE i.attempt!=s.attempt OR i.state!='starting' OR b.state!='running'", [])? {
+        let request = row[0].text()?
+        let machine = row[4].text()?
+        let state = ftll.construct.outbox_state(db, request)?
+        if state.is_none() {
+            let models = std.json.decode<Vec<str>>(row[6].text()?) catch { _ => fail .Invalid }
+            let title = row[8].text()?
+            if row[9] is .Text(m) && models.len() > 1 {
+                let parts = m.split("/")
+                title.push(" · ${parts[parts.len()-1]}")
+            }
+            let cmd = ftll.protocol.CoreCommand.ThreadCreate { project: ftll.protocol.ProjectId { value: row[7].text()? }, title: db.optional("SELECT substr(?1,1,120)", [.Text(title)])?, model: ftll.captain.optional(row[9]), workspace: if row[5].integer()? != 0 { .NewWorktree { base: .None } } else { .Local } }
+            let _ = ftll.captain.dispatch(db, request, machine, cmd, now)?
+            continue
+        }
+        if state is .Some(.Queued { .. }) { continue }
+        if state is .Some(.Delivered(.Ok { reply })) {
+            let response = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
+            let .Thread { thread } = response else { fail .Invalid }
+            let _ = db.execute("INSERT OR IGNORE INTO swarm_threads(thread,batch,idx,attempt,retired,at) VALUES(?1,?2,?3,?4,?5,?5)", [.Text(thread.id.value.clone()), row[1].clone(), row[2].clone(), row[3].clone(), .Integer(now)])?
+        }
+        let _ = db.execute("DELETE FROM swarm_sent WHERE request=?1", [.Text(request.clone())])?
+    }
+    for t in db.strings("SELECT thread FROM swarm_threads WHERE retired>=?1", [.Integer(now - 600000)])? {
+        let .Some(found) = ftll.captain.locate(db, dir, t)? else { continue }
+        if !found.running { continue }
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, found.log)?, found.log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.optional("SELECT id FROM runs WHERE thread=?1 AND status='running'", [.Text(t.clone())])? is .Some(run) {
+            let _ = ftll.captain.dispatch(db, "swarm/stop/$t/$run", found.machine, .RunInterrupt { thread: ftll.protocol.ThreadId { value: t.clone() }, run: ftll.protocol.RunId { value: run.clone() } }, now)?
+        }
+    }
+}
+
+pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for id in db.strings("SELECT id FROM swarm_batches WHERE state='running' ORDER BY created,id", [])? {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        step(db, dir, id, now)?
+        db.commit()?
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    retire(db, dir, now)?
+    db.commit()?
+}

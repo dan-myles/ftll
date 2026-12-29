@@ -1,0 +1,97 @@
+namespace ftll.swarm
+
+priv fn allowed(db: ftll.store.Db, spec: ftll.protocol.swarm.Launch) -> Option<Vec<ftll.protocol.MachineId>> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let machines: Option<Vec<ftll.protocol.MachineId>> = .None
+    if spec.placement is .Machines { machines: requested } { machines = .Some(requested.clone()) }
+    if spec.owner is .Named { captain } {
+        let .Some(raw) = db.optional("SELECT runs_on FROM captains WHERE id=?1 AND archived=0", [.Text(captain.value.clone())])? else { return .Some([]) }
+        let scope = std.json.decode<ftll.protocol.captain.RunsOn>(raw) catch { _ => fail .Invalid }
+        if scope is .Machines { machines: permitted } {
+            let list = permitted.clone()
+            if machines is .Some(requested) { list.retain { m => requested.contains(m) } }
+            return .Some(move list)
+        }
+    }
+    machines
+}
+
+priv fn validate(db: ftll.store.Db, dir: str, spec: ftll.protocol.swarm.Launch, items: Vec<ftll.protocol.swarm.Planned>) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let home = spec.project.value
+    let _ = ftll.captain.project(db, dir, home)?
+    let attached: Vec<ftll.protocol.ProjectId> = []
+    if spec.owner is .Named { captain } {
+        let .Some(raw) = db.optional("SELECT repositories FROM captains WHERE id=?1 AND project=?2 AND archived=0", [.Text(captain.value.clone()), .Text(home.clone())])? else { fail ftll.captain.reject("conflict", "No active swarm for that project") }
+        attached = std.json.decode<Vec<ftll.protocol.ProjectId>>(raw) catch { _ => fail .Invalid }
+    } else if db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND enabled=1", [.Text(home.clone())])? == 0 {
+        fail ftll.captain.reject("conflict", "Start the project swarm first")
+    }
+    let scope = allowed(db, spec)?
+    let checked: Set<str> = Set.new()
+    let worktree = spec.worktree ?? false
+    for item in items {
+        if !checked.insert(item.project.value.clone()) { continue }
+        if item.project != spec.project {
+            if !attached.contains(item.project) { fail ftll.captain.reject("bad_request", "Repository not attached to this swarm") }
+            let target = ftll.captain.project(db, dir, item.project.value)?
+            if target.sidebar.scratch || target.sidebar.archived || target.git == .Some(false) { fail ftll.captain.reject("bad_request", "Repository unavailable") }
+            worktree = true
+        }
+        if scope is .Some(list) {
+            let held = for m in list {
+                let .Some(log) = db.optional("SELECT log FROM mirrors WHERE machine=?1", [.Text(m.value.clone())])? else { continue }
+                let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+                defer ftll.store.close(move mirror)
+                if mirror.project(item.project.value)?.is_some() { break true }
+            } else { false }
+            if !held { fail ftll.captain.reject("bad_request", "No permitted machine holds that checkout") }
+        }
+    }
+    worktree
+}
+
+pub fn launch(db: ftll.store.Db, dir: str, spec: ftll.protocol.swarm.Launch, by: str, request: str, now: i64) -> u32 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let id = spec.batch.value
+    let raw = std.json.encode(spec)
+    let items = spec.planned() catch { e => fail ftll.captain.reject("bad_request", e.message) }
+    let count = items.len().to_u32()
+    if db.optional("SELECT spec FROM swarm_batches WHERE id=?1", [.Text(id.clone())])? is .Some(saved) {
+        let old = std.json.decode<ftll.protocol.swarm.Launch>(saved) catch { _ => fail .Invalid }
+        if std.json.encode(old) != raw { fail ftll.captain.reject("conflict", "That batch id is in use") }
+        return count
+    }
+    let worktree = validate(db, dir, spec, items)?
+    if ftll.chief.is_chief(db, by)? { ftll.chief.reserve(db, "$request/batch", .Batch(count), 0, now)? }
+    let owner: ftll.store.Value = if spec.owner is .Named { captain } { .Text(captain.value.clone()) } else { .Null }
+    let _ = db.execute("INSERT INTO swarm_batches(id,project,owner,captain,title,by,spec,placement,max_parallel,attempts,retry_failed,collect,models,worktree,state,created,lost_after)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'running',?15,?16)",
+        [.Text(id.clone()), .Text(spec.project.value.clone()), .Text(std.json.encode(spec.owner)), owner, .Text(spec.title.trim()), .Text(by.clone()), .Text(raw), .Text(std.json.encode(spec.placement)), .Integer(spec.max_parallel.to_i64()), .Integer(spec.retry.attempts.to_i64()), .Integer(if spec.retry.failed { 1 } else { 0 }), .Text(std.json.encode(spec.collect)), .Text(std.json.encode(spec.models)), .Integer(if worktree { 1 } else { 0 }), .Integer(now), .Integer(spec.retry.lost_after_s.to_i64())])?
+    for i in 0..items.len() {
+        let item = items[i]
+        let _ = db.execute("INSERT INTO swarm_items(batch,idx,key,model,brief,state,project) VALUES(?1,?2,?3,?4,?5,'queued',?6)", [.Text(id.clone()), .Integer(i.to_i64()), .Text(item.key.clone()), ftll.captain.nullable(item.model), .Text(item.brief.clone()), .Text(item.project.value.clone())])?
+    }
+    ftll.captain.emit(db, now, std.json.encode(ftll.protocol.swarm.Event.Launched { batch: spec.batch.clone(), project: spec.project.clone(), owner: spec.owner.clone(), title: spec.title.trim(), items: count }))?
+    count
+}
+
+priv fn stamp(value: ftll.store.Value) -> Option<i64> {
+    if value is .Integer(n) { return .Some(n) }
+    .None
+}
+
+pub fn snapshot(db: ftll.store.Db, now: i64) -> Vec<ftll.protocol.swarm.Batch> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let list: Vec<ftll.protocol.swarm.Batch> = []
+    for row in db.query("SELECT spec,by,state,created,ended,report IS NOT NULL FROM (SELECT *,row_number() OVER (PARTITION BY project,owner,state='running' ORDER BY created DESC,id DESC) AS rank FROM swarm_batches WHERE state='running' OR ended>=?1) WHERE state='running' OR rank<=3 ORDER BY created DESC,id DESC", [.Integer(now - 604800000)])? {
+        let spec = std.json.decode<ftll.protocol.swarm.Launch>(row[0].text()?) catch { _ => fail .Invalid }
+        let .Some(state) = ftll.protocol.swarm.BatchState.parse(row[2].text()?) else { fail .Invalid }
+        let items: Vec<ftll.protocol.swarm.Item> = []
+        for r in db.query("SELECT project,key,model,state,attempt,machine,thread,started,ended,note,substr(replace(trim(answer),char(10),' '),1,?2) || CASE WHEN length(trim(answer))>?2 THEN '…' ELSE '' END FROM swarm_items WHERE batch=?1 ORDER BY idx", [.Text(spec.batch.value.clone()), .Integer(ftll.protocol.swarm.ANSWER_PREVIEW.to_i64())])? {
+            let .Some(status) = ftll.protocol.swarm.ItemState.parse(r[3].text()?) else { fail .Invalid }
+            let item = ftll.protocol.swarm.Item { project: ftll.protocol.ProjectId { value: r[0].text()? }, key: r[1].text()?, model: ftll.captain.optional(r[2]), state: status, attempt: r[4].integer()?.to_u32(), started_at: stamp(r[7]), ended_at: stamp(r[8]), note: ftll.captain.optional(r[9]), answer: ftll.captain.optional(r[10]) }
+            if r[5] is .Text(m) { item.machine = .Some(ftll.protocol.MachineId { value: m.clone() }) }
+            if r[6] is .Text(t) { item.thread = .Some(ftll.protocol.ThreadId { value: t.clone() }) }
+            items.push(move item)
+        }
+        list.push(ftll.protocol.swarm.Batch { id: spec.batch.clone(), project: spec.project.clone(), owner: spec.owner.clone(), title: spec.title.trim(), by: row[1].text()?, state, max_parallel: spec.max_parallel, retry: spec.retry, collect: spec.collect, models: spec.models.clone(), items, created_at: row[3].integer()?, ended_at: stamp(row[4]), report: if row[5].integer()? == 1 { .Some(true) } else { .None } })
+    }
+    list
+}

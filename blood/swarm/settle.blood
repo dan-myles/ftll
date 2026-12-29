@@ -1,0 +1,101 @@
+namespace ftll.swarm
+
+priv fn cut(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let end = text.floor_char_boundary(max - 4)
+    "${text[0..end].clone()} …"
+}
+
+priv fn elapsed(ms: i64) -> str {
+    let s = (std.num.max(0, ms) + 500) / 1000
+    if s < 60 { return "${s}s" }
+    if s < 3600 { return "${s / 60}m ${s % 60}s" }
+    "${s / 3600}h ${s % 3600 / 60}m"
+}
+
+pub fn settle(db: ftll.store.Db, batch: ftll.protocol.swarm.BatchId, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(batch.value.clone())]
+    let rows = db.query("SELECT project,captain,title,created,collect FROM swarm_batches WHERE id=?1 AND state='running' AND NOT EXISTS(SELECT 1 FROM swarm_items WHERE batch=?1 AND state IN ('queued','starting','running','waiting'))", args)?
+    if rows.is_empty() { return }
+    let row = rows[0]
+    let items = db.query("SELECT key,state,model,project,machine,thread,attempt,answer,note FROM swarm_items WHERE batch=?1 ORDER BY idx%100,idx", args)?
+    let states: Vec<ftll.protocol.swarm.ItemState> = []
+    for item in items {
+        let .Some(state) = ftll.protocol.swarm.ItemState.parse(item[1].text()?) else { fail .Invalid }
+        states.push(state)
+    }
+    let rollup = ftll.protocol.swarm.Rollup.of(states)
+    let state: ftll.protocol.swarm.BatchState = if rollup.canceled > 0 { .Canceled } else { .Done }
+    let title = row[2].text()?
+    let stats = "${rollup.words()} · ${elapsed(now - row[3].integer()?)}"
+    let report = "# $title\n\n$stats\n"
+    let allowance = (262144 - report.len()) / std.num.max(1, items.len())
+    let detail = ""
+    for item in items {
+        let key = item[0].text()?
+        let status = item[1].text()?
+        let section = "\n## $key"
+        if item[2] is .Text(model) { section.push(" · $model") }
+        section.push(" · $status\n\n")
+        let meta: Vec<str> = []
+        if item[3].text()? != row[0].text()? { meta.push("project ${item[3].text()?}") }
+        if item[4] is .Text(m) { meta.push("on $m") }
+        if item[5] is .Text(t) { meta.push("thread $t") }
+        if item[6].integer()? > 1 { meta.push("try ${item[6].integer()?}") }
+        if !meta.is_empty() { section.push("${std.text.join(meta, " · ")}\n\n") }
+        let text = ftll.captain.optional(item[7]) ?? ftll.captain.optional(item[8]) ?? "No answer."
+        section.push("${text.trim()}\n")
+        if item[5] is .Text(t) {
+            let artifacts = db.strings("SELECT slug||' (version '||max(version)||')' FROM artifact_versions WHERE project=?1 AND thread=?2 GROUP BY slug ORDER BY slug LIMIT 20", [.Text(item[3].text()?), .Text(t.clone())])?
+            if !artifacts.is_empty() { section.push("\nArtifacts: ${std.text.join(artifacts, ", ")}\n") }
+        }
+        report.push(cut(section, allowance))
+        if detail.len() < 3000 { detail.push("- $key: $status, ${cut(std.text.replace(text, "\n", " "), 160)}\n") }
+    }
+    detail = cut(detail, 3000)
+    let collect = row[4].text()? != "\"none\""
+    if collect { detail.push("\nThe whole report: ftll_swarm action report, batch ${batch.value}.") }
+    let saved: ftll.store.Value = if collect { .Text(report) } else { .Null }
+    if db.execute("UPDATE swarm_batches SET state=?2,ended=?3,report=?4 WHERE id=?1 AND state='running'", [.Text(batch.value.clone()), .Text(state.name()), .Integer(now), saved])? != 1 { return }
+    ftll.captain.emit(db, now, std.json.encode(ftll.protocol.swarm.Event.Settled { batch: batch.clone(), state, rollup }))?
+    let verb = if state == .Canceled { "was canceled" } else { "settled" }
+    let values: Vec<ftll.store.Value> = [.Text(ftll.captain.optional(row[1]) ?? row[0].text()?), .Text("Batch \"$title\" $verb: $stats"), .Text(detail), .Text("batch:${batch.value}"), .Integer(now)]
+    if row[1] is .Text(_) {
+        let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,summary,detail,origin,at) SELECT id,'batch_settled',?2,?3,?4,?5 FROM captains WHERE id=?1", values)?
+    } else {
+        let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,summary,detail,origin,at) SELECT project,'batch_settled',?2,?3,?4,?5 FROM hubs WHERE project=?1", values)?
+    }
+}
+
+priv fn cancel(db: ftll.store.Db, batch: ftll.protocol.swarm.BatchId, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(state) = db.optional("SELECT state FROM swarm_batches WHERE id=?1", [.Text(batch.value.clone())])? else { fail ftll.captain.reject("not_found", "Unknown batch") }
+    if state != "running" { return }
+    let args: Vec<ftll.store.Value> = [.Text(batch.value.clone()), .Integer(now)]
+    let _ = db.execute("UPDATE swarm_threads SET retired=?2 WHERE retired IS NULL AND thread IN (SELECT thread FROM swarm_items WHERE batch=?1 AND state IN ('starting','running','waiting'))", args)?
+    let _ = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE sent=0 AND state='queued' AND request IN (SELECT 'swarm/'||batch||'/'||idx||'/'||attempt||'/brief' FROM swarm_items WHERE batch=?1 AND state='starting')", args)?
+    let _ = db.execute("UPDATE swarm_items SET state='canceled',ended=?2,note=coalesce(note,'canceled') WHERE batch=?1 AND state IN ('queued','starting','running','waiting')", args)?
+    ftll.captain.emit(db, now, std.json.encode(ftll.protocol.swarm.Event.Canceled { batch: batch.clone() }))?
+    settle(db, batch, now)?
+}
+
+priv fn report(db: ftll.store.Db, batch: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for row in db.query("SELECT state,report FROM swarm_batches WHERE id=?1", [.Text(batch.clone())])? {
+        if row[1] is .Text(text) { return text.clone() }
+        if row[0].text()? == "running" { fail ftll.captain.reject("conflict", "The batch is still running") }
+        fail ftll.captain.reject("bad_request", "This batch has no report")
+    }
+    fail ftll.captain.reject("not_found", "Unknown batch")
+}
+
+pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.swarm.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if cmd is .Report { batch } { return std.json.encode(ftll.protocol.swarm.Reply.Report { batch: batch.clone(), text: report(db, batch.value)? }) }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    match cmd {
+        .Launch { value } => { let _ = launch(db, dir, value, "user", request, now)? }
+        .Cancel { batch } => cancel(db, batch, now)?
+        _ => fail .Invalid
+    }
+    db.commit()?
+    std.json.encode(ftll.protocol.CoreReply.Accepted)
+}
