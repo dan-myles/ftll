@@ -197,6 +197,11 @@ priv fn work_loop(worker: Worker)
             if worker.sender.send(.Done(.AccountsReported)).is_err() { return }
             continue
         }
+        if job is .Prepare(request,.WriteGit(plan)) {
+            let result = try prepare_git_write(worker,plan)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Prepare(request,.Machine(call)) && call.command is .Provider(_) {
             let result = try provider_request(worker,call)
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }

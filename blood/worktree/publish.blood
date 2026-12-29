@@ -90,3 +90,13 @@ pub fn confirm_publication(dir: str, publication: Publication, repo: ftll.protoc
         let _ = read(dir, ["branch", "--set-upstream-to", remote, "--", publication.source.clone()])?
     }
 }
+
+// Compare the saved URL as well as the URL Git will actually push to.
+pub fn check_origin(dir: str, expected: str) -> ftll.protocol.RepoKey
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    let saved = read(dir, ["config","--get-all","remote.origin.url"])?.trim()
+    let pushes = read(dir, ["remote","get-url","--push","--all","origin"])?.trim()
+    let .Some(key) = ftll.protocol.RepoKey.remote(expected) else { fail .Invalid }
+    if saved != expected || pushes.contains("\n") || ftll.protocol.RepoKey.remote(pushes) != .Some(key.clone()) { fail .Invalid }
+    move key
+}

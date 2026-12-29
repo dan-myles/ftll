@@ -42,6 +42,12 @@ priv fn pull_text(state: ftll.protocol.GitStatus, remote_name: str, branch: str,
 // consent, then retry with the approval. Keep done even when a later step fails.
 pub fn run_steps(dir: str, steps: Steps, mut done: ftll.protocol.GitActionDone) -> Next
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let hashes: Vec<str> = []
+    run_approved(dir, steps, mut done, mut hashes)?
+}
+
+pub fn run_approved(dir: str, steps: Steps, mut done: ftll.protocol.GitActionDone, mut hashes: Vec<str>) -> Next
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
     let action = steps.action
     if action.commits() != steps.message.commit.is_some() || action.opens_pr() != steps.message.pr.is_some() ||
         (steps.selection.is_some() && !action.commits()) || (steps.reviewed.is_some() && action != .Push) { fail .Invalid }
@@ -70,6 +76,7 @@ pub fn run_steps(dir: str, steps: Steps, mut done: ftll.protocol.GitActionDone) 
                 if action == .Push { plan.hooks.preview = .Some(preview(dir)?) }
                 return .Review(plan.hooks)
             }
+            if steps.approval is .Some(a) && a.choice == .Always { hashes = plan.fingerprints.clone() }
         }
     }
     if steps.message.commit is .Some(message) {

@@ -6,6 +6,7 @@ pub enum GitRead {
     Worktrees
     Diff(ftll.protocol.DiffKind)
     Preview
+    Hook(ftll.protocol.PushHooks,u32)
 }
 
 pub struct GitQuery {
@@ -56,6 +57,10 @@ priv fn git_read(data: str, query: GitQuery) -> ftll.protocol.Reply
     }
     let failed = ftll.protocol.RpcError.internal("Could not read Git history")
     match query.read {
+        .Hook(hooks,index) => {
+            let text = ftll.worktree.hook_preview(dir,hooks,index) catch { _ => fail move_conflict("Check the push hooks again") }
+            .Repo(.GitHookPreview { text: move text })
+        }
         .Preview => {
             let preview = ftll.worktree.preview(dir) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot determine which commits would be pushed") }
             .Core(.GitPushPreview { preview: move preview })

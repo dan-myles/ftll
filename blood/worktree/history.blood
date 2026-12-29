@@ -58,7 +58,7 @@ pub fn switch_branch(dir: str, name: str) needs { std.sys.Process, std.sys.Env, 
         if !fields[2].is_empty() { fail .Invalid }
         exists = true
     }
-    if !read(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=no"])?.is_empty() { fail .Invalid }
+    if !read(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=no"])?.is_empty() { fail .Failed(ftll.protocol.DIRTY_SWITCH) }
     let args: Vec<str> = if exists { ["switch", "--no-guess", local.clone()] }
         else { ["switch", "--no-guess", "--track", "-c", local.clone(), name.clone()] }
     let _ = git(dir, args, 60, [])?

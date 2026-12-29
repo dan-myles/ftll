@@ -85,6 +85,15 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         }
         .Core(.GitAction { thread, .. } | .GitSwitch { thread, .. } | .GitBranchCreate { thread, .. }) |
         .Repo(.GitPull { thread }) => plan_git_write(db,call,thread)?
+        .Repo(.GitHookPreview { hooks,index }) => {
+            let read = GitRead.Hook(hooks.clone(),index)
+            if hooks.thread is .Some(id) {
+                if thread_record(db,id)?.project != hooks.project { fail ftll.protocol.RpcError.bad_request("Hook project changed") }
+                thread_git(db,id,move read)?
+            } else {
+                .Git(GitQuery { project: project_record(db,hooks.project)?.path.clone(), read: move read })
+            }
+        }
         .Core(.GitPushPreview { thread }) => thread_git(db,thread,.Preview)?
         .Core(.GitDiff { thread, diff }) => thread_git(db,thread,.Diff(diff.clone()))?
         .Core(.GitRefs { thread, query, limit }) => thread_git(db,thread,.Refs(query.clone() ?? "",limit))?
@@ -311,7 +320,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             call.authorize()?
             "{\"Ok\":${std.json.encode(reply)}}"
         }
-        .WroteGit(result) => save_git_result(db,call,result)?
+        .WroteGit(result) => save_git_result(db,call,result,now)?
         .Catalog(reply) | .Diagnosis(reply) | .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
         .Files(reply) => {
             if call.command is .Files(.Write { .. }) || call.command is .Files(.Open { .. }) {

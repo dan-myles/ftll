@@ -77,6 +77,13 @@ test "push approvals bind the destination, current hook bytes and configured com
         assert run_steps(dir, steps, mut done)? is .Complete
         assert done.pushed == .Some("origin/main") && done.commit.is_some()
         assert revision(dir, "@{u}")? == revision(dir, "HEAD")?
+        std.sys.write_text(path, "#!/bin/sh\nexit 0\n")?
+        std.sys.write_text("$dir/file", "approved")?
+        let plan = inspect(dir,id,.Some(steps.thread.clone()),"origin/main")?
+        steps.approval = .Some(ftll.protocol.HookApproval { digest: plan.hooks.digest.clone(), choice: .Always })
+        let hashes: Vec<str> = []
+        assert run_approved(dir,steps,mut done,mut hashes)? is .Complete
+        assert hashes == plan.fingerprints && !hashes.is_empty()
         std.sys.Fs.rename("$dir/.checks", "$base/outside")?
         std.os.symlink("$base/outside", "$dir/.checks")?
         let unsafe_plan: Option<Plan> = try inspect(dir, id, .None, "origin/main")

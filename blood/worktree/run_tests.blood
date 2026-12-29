@@ -55,7 +55,13 @@ test "a push URL cannot redirect a GitHub origin" {
         let _ = read(dir, ["init", "-b", "main"])?
         let _ = read(dir, ["remote", "add", "origin", "https://github.com/example/project.git"])?
         assert upstream(dir, false)?
+        let expected = "https://github.com/example/project.git"
+        let _ = check_origin(dir,expected)?
+        let wrong: Option<ftll.protocol.RepoKey> = try check_origin(dir,"https://github.com/example/moved.git")
+        assert wrong.is_none()
         let _ = read(dir, ["remote", "set-url", "--push", "origin", "https://github.com/example/other"])?
+        let redirected: Option<ftll.protocol.RepoKey> = try check_origin(dir,expected)
+        assert redirected.is_none()
         let result: Option<bool> = try upstream(dir, false)
         assert result.is_none()
     }

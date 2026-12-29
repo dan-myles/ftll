@@ -39,26 +39,68 @@ priv fn plan_git_write(db: ftll.store.Db, call: MachineCall, id: ftll.protocol.T
     .WriteGit(move job)
 }
 
-priv fn execute_git_job(dir: str, job: GitJob, mut done: ftll.protocol.GitActionDone) -> GitResult
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc }
+priv fn prepare_git_write(worker: Worker, job: GitJob) -> Prepared
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    .WroteGit(write_connected(worker.data,job,worker.rpc)?)
+}
+
+priv fn publish_step(rpc: ConstructRpc, job: GitJob, source: str, branch: str, commit: str, base: Option<str>) -> ftll.protocol.GitActionDone
+    needs { std.sys.Clock } fails { ftll.protocol.RpcError } {
+    let step = ftll.protocol.Publish { request: job.request.clone(), thread: job.thread.id.clone(),
+        source: source.clone(), branch: branch.clone(), commit: commit.clone(), base: base.clone() }
+    let reply = rpc.call(.Request(.Publish { value: move step }),600000)?
+    let .Core(.GitActionDone { done }) = reply else { fail move_conflict("The Construct did not confirm the Git action") }
+    done.clone()
+}
+
+priv fn execute_git_job(dir: str, job: GitJob, managed: bool, link: view Option<ConstructRpc>, tip: Option<str>, mut done: ftll.protocol.GitActionDone) -> GitResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.os.Libc }
     fails { ftll.worktree.Error, std.sys.IoError, std.os.Errno, ftll.protocol.RpcError } {
+    let hashes: Vec<str> = []
     let reply: ftll.protocol.Reply = match job.command {
         .Core(.GitAction { action, commit, pr, paths, reviewed, approved_hooks, .. }) => {
             let steps = ftll.worktree.Steps {
                 action, project: job.project.id.clone(), thread: job.thread.id.clone(),
                 message: ftll.protocol.GitMessage { commit: commit.clone(), pr: pr.clone() },
                 selection: paths.clone(), reviewed: reviewed.clone(), approval: approved_hooks.clone(),
-                managed: job.project.repo.is_some(), remembered: job.remembered.clone()
+                managed, remembered: job.remembered.clone()
             }
-            if action.opens_pr() { fail unsupported_feature("This checkout needs a pull request provider") }
-            if action.pushes() && ftll.worktree.upstream(dir,steps.managed)? {
-                fail unsupported_feature("This checkout needs the Construct to publish its branch")
+            let linked = action.pushes() && ftll.worktree.upstream(dir,managed)?
+            if linked {
+                let .Some(rpc) = link else { fail move_conflict("Connect to the Construct to publish") }
+                let .Some(url) = job.project.remote else { fail move_conflict("This checkout has no recorded origin") }
+                let _ = ftll.worktree.check_origin(dir,url)?
+                if action.opens_pr() {
+                    let .Core(.Forge { forge }) = rpc.call(.Request(.RepoForge),30000)? else { fail move_conflict("Missing GitHub status") }
+                    if forge.why() is .Some(reason) { fail unsupported_feature(reason.clone()) }
+                }
+            } else if action.opens_pr() { fail unsupported_feature("This checkout needs a pull request provider") }
+            let opening: Option<ftll.worktree.NewPull> = match ftll.worktree.run_approved(dir,steps,mut done,mut hashes)? {
+                .Review(hooks) => return GitResult { reply: .Core(.PushHooks { hooks: move hooks }) }
+                .Publish(plan,request) => {
+                    let .Some(rpc) = link else { fail ftll.worktree.Error.Invalid }
+                    let .Some(url) = job.project.remote else { fail ftll.worktree.Error.Invalid }
+                    let key = ftll.worktree.check_origin(dir,url)?
+                    let .Some(head) = plan.head else { fail ftll.worktree.Error.Invalid }
+                    let sent = publish_step(rpc,job,plan.source,plan.branch,head,.None)?
+                    if sent.pushed.is_none() { fail move_conflict("The Construct did not confirm the push") }
+                    done.pushed = sent.pushed.clone()
+                    ftll.worktree.confirm_publication(dir,plan,key,head)?
+                    request.clone()
+                }
+                .Open(request) => .Some(request.clone())
+                .Complete => .None
             }
-            match ftll.worktree.run_steps(dir,steps,mut done)? {
-                .Review(hooks) => .Core(.PushHooks { hooks: move hooks })
-                .Complete => .Core(.GitActionDone { done: done.clone() })
-                _ => fail ftll.worktree.Error.Invalid
+            if opening is .Some(request) {
+                let .Some(rpc) = link else { fail ftll.worktree.Error.Invalid }
+                let .Some(url) = job.project.remote else { fail ftll.worktree.Error.Invalid }
+                let _ = ftll.worktree.check_origin(dir,url)?
+                let head = ftll.worktree.revision(dir,"HEAD")?
+                let opened = publish_step(rpc,job,request.head,request.head,head,.Some(request.base.clone()))?
+                let .Some(pr) = opened.pr else { fail move_conflict("The Construct did not return a pull request") }
+                done.pr = .Some(pr.clone())
             }
+            .Core(.GitActionDone { done: done.clone() })
         }
         .Core(.GitBranchCreate { name, from_, stay, .. }) => {
             ftll.worktree.branch_from(dir,name,from_,stay ?? false)?
@@ -68,18 +110,42 @@ priv fn execute_git_job(dir: str, job: GitJob, mut done: ftll.protocol.GitAction
             ftll.worktree.switch_branch(dir,branch)?
             .Core(.Accepted)
         }
-        .Repo(.GitPull { .. }) => .Repo(.Pulled { pulled: ftll.worktree.pull(dir,job.project.repo.is_some(),.None)? })
+        .Repo(.GitPull { .. }) => .Repo(.Pulled { pulled: ftll.worktree.pull(dir,managed,tip)? })
         _ => fail ftll.worktree.Error.Invalid
     }
-    GitResult { reply: move reply }
+    GitResult { reply: move reply, remember: move hashes }
 }
 
 priv fn write_git(data: str, job: GitJob) -> GitResult
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let disconnected: Option<ConstructRpc> = .None
+    defer { if move disconnected is .Some(rpc) { rpc.release() } }
+    write_connected(data,job,disconnected)?
+}
+
+priv fn write_connected(data: str, job: GitJob, link: view Option<ConstructRpc>) -> GitResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
     let project = resolve_project(job.project.path)?
     if project != job.project.path { fail move_conflict("The project directory moved") }
     let dir = if job.thread.workspace is .Some(w) { w.path.clone() } else { project.clone() }
     let common = ftll.worktree.repository_lock_key(project) catch { _ => fail unsupported_feature("This project is not a Git repository") }
+    let managed = common.starts_with("$data/repos/")
+    let tip: Option<str> = .None
+    // Fetch can synchronously call back into Receive. Only lock for the
+    // fast-forward, which checks the tracking ref against this exact tip.
+    if job.command is .Repo(.GitPull { .. }) {
+        ftll.worktree.validate_workspace(project,dir) catch { _ => fail move_conflict("Invalid checkout") }
+        let linked = ftll.worktree.upstream(dir,managed) catch { _ => fail move_conflict("Check the project remotes") }
+        if linked {
+            let .Some(rpc) = link else { fail move_conflict("Connect to the Construct to pull") }
+            let .Some(url) = job.project.remote else { fail move_conflict("No recorded origin") }
+            let _ = ftll.worktree.check_origin(dir,url) catch { _ => fail move_conflict("Check the project origin") }
+            let state = ftll.worktree.status(dir,false,0)
+            let branch = std.text.strip_prefix(state.upstream ?? "","origin/") ?? ""
+            if !ftll.protocol.branch_ok(branch) { fail move_conflict("Set an upstream branch before pulling") }
+            tip = .Some(rpc.request<str>(.Request(.RepoFetch { project: job.project.id.clone(), reference: .Branch(branch), refresh: true }),600000)?)
+        }
+    }
     let stripes: Map<str,str> = Map.new()
     for path in [common.clone(),project.clone(),dir.clone()] {
         let hash = ftll.files.hash_hex(std.bytes.of_str(path))
@@ -106,8 +172,9 @@ priv fn write_git(data: str, job: GitJob) -> GitResult
     let saved = begin_git(home,key,input) catch { _ => fail blocked }
     if saved is .Some(value) { return value.clone() }
     let done = ftll.protocol.GitActionDone {}
-    let result = execute_git_job(dir,job,mut done) catch {
+    let result = execute_git_job(dir,job,managed,link,tip,mut done) catch {
         ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        ftll.worktree.Error.Failed(reason) if job.command is .Core(.GitSwitch { .. }) && (reason == ftll.protocol.DIRTY_SWITCH || reason.contains("would be overwritten")) => fail move_conflict(ftll.protocol.DIRTY_SWITCH.clone())
         _ => {
             if done.commit is .Some(oid) { fail move_conflict("Committed $oid, but the subsequent Git operation failed. Check the branch before retrying.") }
             fail move_conflict("Git could not complete the request. Check the selected changes, branch and Git configuration.")
@@ -147,7 +214,19 @@ priv fn begin_git(home: std.os.DirFd, key: str, input: str) -> Option<GitResult>
     .None
 }
 
-priv fn save_git_result(db: ftll.store.Db, call: MachineCall, result: GitResult) -> str
+priv fn save_git_result(db: ftll.store.Db, call: MachineCall, result: GitResult, now: i64) -> str
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    transact(db,call.request,{ => .Ok(result.reply.clone()) })?
+    transact(db,call.request,{ =>
+        if call.command is .Core(.GitAction { thread, .. }) {
+            let current = thread_record(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
+            for hash in result.remember {
+                let _ = db.execute("INSERT OR IGNORE INTO push_hook_approvals(project,hash) VALUES(?1,?2)",
+                    [.Text(current.project.value.clone()),.Text(hash.clone())]) catch { e => return .Err(.Store(e)) }
+            }
+            if result.reply is .Core(.GitActionDone { done }) && done.pr is .Some(pr) {
+                let _ = append_event(db,.ThreadPrLinked { thread: thread.clone(), pr: pr.clone() },now) catch { e => return .Err(.Store(e)) }
+            }
+        }
+        .Ok(result.reply.clone())
+    })?
 }
