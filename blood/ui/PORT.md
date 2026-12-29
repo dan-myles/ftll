@@ -11,7 +11,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | appearance/print.rs |  | Missing |
 | chrome.rs | chrome.blood | Partial |
 | composer/attachments.rs | attachments.blood, images.blood, sent_previews.blood, ../desktop/attachments.blood, ../desktop/mac.blood, ../client/pastes.blood | PNG, copied files, picker, folders, drop, long text, private recovery, visible previews, remove and copy. Live system clipboard unverified. |
-| composer/context.rs | composer.blood, ../desktop/prompt_store.blood | Partial. Restored prompts include quote, file paths and conversation. Switch draft cycles through conflicting copies. |
+| composer/context.rs | composer.blood, ../desktop/prompt_store.blood | Partial. terminal_excerpt.blood adds removable selections to the next message. Up to eight excerpts stay with the thread in memory. Restored prompts include quote, file paths and conversation. Switch draft cycles through conflicting copies. |
 | composer/input.rs | prompt_editor.blood, prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial. Shared multiline editor, IME preedit, selection, undo and clipboard. Spellcheck, native candidate placement and height animation remain. |
 | composer/keys.rs | prompt_editor.blood, prompt_prefs.blood | Partial |
 | composer/limits.rs | allowance.blood, ../desktop/assets.blood | Partial. Fullest meter and scheduled retry. Missing account tooltip and error card integration. |

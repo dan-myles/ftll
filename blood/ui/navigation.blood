@@ -112,6 +112,7 @@ pub fn new_window(from: App) -> App {
 }
 
 pub struct ThreadDraft {
+    excerpts: Vec<TerminalExcerpt> = []
     draft: str
     quote: str
     mentioned: Vec<str> = []
@@ -122,6 +123,7 @@ pub fn switch_thread(mut app: App, move thread: ftll.protocol.ThreadId) {
     if !app.thread.value.is_empty() {
         let text = if app.editing.is_some() { std.mem.replace(mut app.saved_draft, "") } else { std.mem.replace(mut app.draft, "") }
         app.drafts.insert(app.thread.clone(), ThreadDraft {
+            excerpts: std.mem.replace(mut app.excerpts, []),
             mentioned: std.mem.replace(mut app.mentioned, []),
             draft: move text, quote: std.mem.replace(mut app.quote, ""), files: std.mem.replace(mut app.attachments, [])
         })
@@ -132,6 +134,7 @@ pub fn switch_thread(mut app: App, move thread: ftll.protocol.ThreadId) {
     if app.drafts.remove(app.thread) is .Some(old) {
         app.draft = move old.draft
         app.mentioned = move old.mentioned
+        app.excerpts = move old.excerpts
         app.attachments = move old.files
         app.quote = move old.quote
     }

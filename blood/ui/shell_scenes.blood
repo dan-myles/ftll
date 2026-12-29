@@ -37,7 +37,7 @@ priv fn sample_shell(mut app: App, name: str) -> bool {
         "composer-context" => {
             composer_scene(mut app, "composer-idle")
             app.draft = "Why does the release build fail to link?"
-            app.quote = "   Compiling ftll-desktop v0.0.1\nerror: linking with `cc` failed: exit status: 1\n  = note: ld: library 'iconv' not found\nerror: could not compile `ftll-desktop`"
+            add_excerpt(mut app, "   Compiling ftll-desktop v0.0.1\nerror: linking with `cc` failed: exit status: 1\n  = note: ld: library 'iconv' not found\nerror: could not compile `ftll-desktop`")
         }
         "state-palette-empty" | "palette-query" => {
             let .Some(background) = side_list_scene("sidebar", app.theme.dark) else { return false }

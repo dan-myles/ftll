@@ -26,7 +26,7 @@ priv fn send_destination(app: App, fresh: bool) -> AfterSend {
 
 priv fn can_move_after_send(app: App) -> bool {
     app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && app.editing.is_none() &&
-        !has_conversation(app) && app.nav.page.is_none() && app.nav.sheet.is_none() && app.watch.is_none() &&
+        !has_excerpts(app) && !has_conversation(app) && app.nav.page.is_none() && app.nav.sheet.is_none() && app.watch.is_none() &&
         !app.preferences.open && app.creating.is_none() && app.pending_submit.is_none()
 }
 

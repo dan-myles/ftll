@@ -55,7 +55,9 @@ priv fn files_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "thread.permissions", title: "Thread permissions", command: .Area(.Files, 9), chord: 'a', shift: true, shortcut: "⇧⌘A" })
     entries.push(CommandEntry { id: "search.threads", title: "Search threads and messages", command: .Area(.Files, 5) })
     entries.push(CommandEntry { id: "feedback.open", title: "Feedback", command: .Area(.Files, 8) })
-    entries.push(CommandEntry { id: "repo.scripts", title: "Project scripts", command: .Area(.Files, 6) })
+    if !app.thread.value.is_empty() && app.connection == "Connected" {
+        entries.push(CommandEntry { id: "scripts.show", title: "Project scripts", command: .Area(.Files, 12) })
+    }
     entries.push(CommandEntry { id: "repo.clone", title: "Clone repository", command: .Area(.Files, 7) })
     if app.nav.panel is .Some(panel) && panel.area == .Files && app.nav.sheet.is_none()
         && app.files.browser.mode == .Document && app.files.browser.doc is .Some(doc) && doc.draft.is_none() {
@@ -138,6 +140,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
             app.files.script_anchor = .Some(ScriptAnchor { x, y, project })
             cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "script-menu" }))
         }
+        .Command(12) => cmds.send(.Files(.MenuScripts(app.thread.value.clone(), ftll.design.SIZE_SIDEBAR, ftll.design.SIZE_THREAD_TWO, false)))
         .Command(6) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "scripts" }))
         .Command(7) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "clone" }))
         .Script(rev, action) => script_action(mut app, rev, action, mut cmds)

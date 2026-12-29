@@ -35,6 +35,7 @@ pub struct App {
     ordinals: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     terminal_hidden: bool = false
+    excerpts: Vec<TerminalExcerpt> = []
     terminal: Option<TerminalDock> = .None
     closing_terminals: Vec<(ftll.protocol.ThreadId, ftll.protocol.TerminalId)> = []
     sidebar: bool = true
@@ -131,6 +132,7 @@ pub enum Msg {
     Queue(ftll.protocol.QueuedId, QueueAction)
     Quote
     ClearQuote
+    RemoveExcerpt(u64)
     CancelEdit
     AskClear
     CancelClear
@@ -324,6 +326,14 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Dismiss => app.problem = ""
         .Quote => quote_selection(mut app)
         .ClearQuote => app.quote = ""
+        .RemoveExcerpt(id) => {
+            for i in 0..app.excerpts.len() {
+                if app.excerpts[i].id != id { continue }
+                let _ = app.excerpts.remove(i) catch { std.NotFound {} => return }
+                app.machines.after_move = .None
+                break
+            }
+        }
         .CancelEdit => cancel_edit(mut app)
         .AskClear => app.clearing = [row.id.clone() for row in app.composer.queue]
         .CancelClear => app.clearing.clear()

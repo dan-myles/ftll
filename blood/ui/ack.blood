@@ -129,6 +129,9 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
             app.pending_submit = .None
             return false
         }
+        if sent.editing.is_none() && reply is .Core(.MessageSent | .MessageQueued | .Queued) {
+            consume_excerpts(mut app, serial)
+        }
         if sent.editing.is_none() && app.conversations.get_view(app.thread) is .Some(local) && sent.conversation == .Some(local.revision) {
             let _ = app.conversations.remove(app.thread)
         }

@@ -63,6 +63,9 @@ priv fn terminal_view(app: App, mut v: ui.View<Msg>) {
                     v.describe_click_label(pane.title)
                 }
             }
+            if app.editing.is_none() && !dock.panes[index].state.is_password_input() && dock.panes[index].state.term.selection().is_some() {
+                ftll.design.button(mut v, t, "excerpt", if t.language == .Spanish { "Añadir al chat" } else { "Add to chat" }, .Pane(.Excerpt(dock.selected)))
+            }
             if dock.panes.len() < ftll.protocol.MAX_TERMINALS_PER_THREAD {
                 icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, "New terminal", .Pane(.Add))
                 icon_button(mut v, t, "right", ftll.design.GLYPH_COLUMNS_2, "Split right", .Pane(.Split(false)))

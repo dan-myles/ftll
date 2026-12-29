@@ -76,15 +76,14 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
     }
     text.push(app.draft)
     let prompt_end = text.len()
+    if has_excerpts(app) { append_excerpts(mut text, app.excerpts) }
     let review = git_review_text(app)
     if !review.is_empty() {
         if !text.is_empty() { text.push("\n\n") }
         text.push(review)
     }
     if text.trim().is_empty() && app.attachments.is_empty() && !has_conversation(app) { return }
-    let size: u64 = 0
-    for _ in text.chars() { size += 1 }
-    if size > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
+    if std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
     if app.editing is .Some(id) {
         let command: ftll.protocol.CoreCommand = .QueueUpdate { thread, id: id.clone(), text: move text }
         if request(mut app, move command) && app.pending_submit.is_none() { cancel_edit(mut app) }
@@ -123,6 +122,7 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         }
         return
     }
+    app.excerpts.clear()
     app.draft = ""
     app.quote = ""
     let _ = app.conversations.remove(app.thread)
@@ -153,8 +153,16 @@ priv fn queue_height(app: App) -> f32 {
     std.num.min(3, app.composer.queue.len()).to_f32() * ftll.design.SIZE_THREAD_LOCATION + ftll.design.SIZE_BAR * 2.0
 }
 
+priv fn prompt_counter(draft: str) -> u64 {
+    let threshold = ftll.protocol.MAX_PROMPT_CHARS * 9 / 10
+    if draft.len() <= threshold { return 0 }
+    let size = std.text.char_count(draft)
+    if size > threshold { size } else { 0 }
+}
+
 priv fn context_height(app: App) -> f32 {
     let n: u64 = 0
+    if has_excerpts(app) { n += std.num.min(2, app.excerpts.len()) }
     if git_review_count(app) > 0 { n += 1 }
     if app.recovered > 0 { n += 1 }
     if has_conversation(app) { n += 1 }
@@ -183,6 +191,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
+    if has_excerpts(app) { excerpt_view(app, mut v) }
     let count = git_review_count(app)
     if count > 0 {
         v.row("review", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>

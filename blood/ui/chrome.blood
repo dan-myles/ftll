@@ -125,6 +125,8 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         composer_context(app, mut v)
         let hint = if app.run.is_some() && app.prompts.steer { "Steer the agent…" } else if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
         draft_view(app, mut v, hint)
+        let length = prompt_counter(app.draft)
+        let too_long = length > ftll.protocol.MAX_PROMPT_CHARS
         let field = v.scope_id().child("editor").child("draft")
         let width = app.transcript.width
         let compact = width > 0.0 && width < ftll.design.CODE_INSPECTOR
@@ -158,10 +160,12 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
             v.describe_click_label("Change permissions")
             v.spacer("fill", .Fill, .Hug)
-            if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
+            if length > 0 {
+                ftll.design.label(mut v, t, "length", "$length / ${ftll.protocol.MAX_PROMPT_CHARS}", ftll.design.TEXT_CAPTION, if too_long { t.failure } else { t.ink2 })
+            } else if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
             icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
-            let filled = git_review_count(app) > 0 || has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
-            if filled || app.run.is_none() { delivery_button(app, mut v, t, false, filled && app.pending_submit.is_none() && app.creating.is_none()) }
+            let filled = has_excerpts(app) || git_review_count(app) > 0 || has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
+            if filled || app.run.is_none() { delivery_button(app, mut v, t, false, filled && !too_long && app.pending_submit.is_none() && app.creating.is_none()) }
             if app.run.is_some() { delivery_button(app, mut v, t, true, true) }
         }
     }

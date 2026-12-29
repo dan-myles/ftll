@@ -62,6 +62,7 @@ pub enum TerminalAction {
     Close(u64)
     Input(u64, ui.terminal.PaneInput)
     Paste(u64)
+    Excerpt(u64)
 }
 
 priv fn slot_index(dock: TerminalDock, slot: u64) -> Option<u64> {
@@ -142,6 +143,13 @@ priv fn pane_input(mut app: App, mut pane: ShellPane, move input: ui.terminal.Pa
 priv fn terminal_action(mut app: App, move action: TerminalAction) needs { ui.WindowHost } {
     let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return }
     match move action {
+        .Excerpt(slot) => if slot_index(dock, slot) is .Some(i) && app.editing.is_none() {
+            let pane = dock.panes[i].state
+            if !pane.is_password_input() && pane.term.selection().is_some() {
+                add_excerpt(mut app, pane.term.selected_text())
+                dock.panes[i].state.term.clear_selection()
+            }
+        }
         .Zoom(slot) => if slot_index(dock, slot).is_some() {
             dock.selected = slot
             dock.zoomed = !dock.zoomed

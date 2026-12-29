@@ -1,0 +1,64 @@
+namespace ftll.ui
+
+pub struct TerminalExcerpt {
+    id: u64
+    text: str
+    lines: u64
+    preview: str
+}
+
+priv fn has_excerpts(app: App) -> bool { app.editing.is_none() && !app.excerpts.is_empty() }
+
+priv fn add_excerpt(mut app: App, selection: str) {
+    let text = ""
+    let size: u64 = 0
+    for c in selection.chars() {
+        if size == 8192 { break }
+        std.text.push_char(mut text, c)
+        size += 1
+    }
+    let body = text.trim_end()
+    if body.is_empty() { return }
+    let lines = body.split("\n")
+    app.serial += 1
+    app.machines.after_move = .None
+    if app.excerpts.len() == 8 { let _ = app.excerpts.remove(0) catch { std.NotFound {} => return } }
+    app.excerpts.push(TerminalExcerpt { id: app.serial, text: body.clone(), lines: lines.len(), preview: lines[lines.len()-1].clone() })
+}
+
+// A receipt owns only the excerpts that existed at submission time.
+priv fn consume_excerpts(mut app: App, serial: u64) {
+    if app.excerpts.is_empty() { return }
+    let old = std.mem.replace(mut app.excerpts, [])
+    for item in move old {
+        if item.id > serial { app.excerpts.push(move item) }
+    }
+}
+
+priv fn append_excerpts(mut text: str, excerpts: [TerminalExcerpt]) {
+    for item in excerpts {
+        let longest: u64 = 2
+        let run: u64 = 0
+        for ch in item.text.chars() {
+            if ch == 96 { run += 1; longest = std.num.max(run, longest) }
+            else { run = 0 }
+        }
+        let fence = "`".repeat(longest + 1)
+        if !text.is_empty() { text.push("\n\n") }
+        text.push("Terminal output:\n$fence\n${item.text}\n$fence")
+    }
+}
+
+priv fn excerpt_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let height = ftll.design.SIZE_ROW * std.num.min(2, app.excerpts.len()).to_f32()
+    v.scroll("terminal-excerpts", ui.Box { h: .Fixed(height) }) { mut v =>
+        for i in 0..app.excerpts.len() {
+            let item = app.excerpts[app.excerpts.len() - 1 - i]
+            let label = if t.language == .Spanish {
+                if item.lines == 1 { "1 línea" } else { "${item.lines} líneas" }
+            } else if item.lines == 1 { "1 line" } else { "${item.lines} lines" }
+            context_row(mut v, t, "excerpt-${item.id}", "Terminal · $label   ${item.preview}", .RemoveExcerpt(item.id))
+        }
+    }
+}
