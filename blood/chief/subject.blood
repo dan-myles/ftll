@@ -145,6 +145,7 @@ pub fn subject() -> ftll.construct.Subject {
         name: "chief"
         steps
         commands: ["chief.snapshot", "chief.activity", "chief.review", "chief.undo_idea", "chief.open", "chief.errand", "chief.pause", "chief.pause_until", "chief.resume"]
+        uplinks: ["hub.context"]
         events: []
         jobs: ["chief"]
     }

@@ -44,7 +44,7 @@ priv fn finish_worker(db: ftll.store.Db, mirror: ftll.store.Db, project: str, th
 }
 
 priv fn start_feeds(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    for log in db.strings("SELECT log FROM mirrors", [])? {
+    for log in db.strings("SELECT log FROM $CURRENT_LOGS", [])? {
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
         let _ = db.execute("INSERT INTO captain_feeds(log,fed) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed", [.Text(log.clone()), .Integer(mirror.last_seq()?)])?

@@ -150,7 +150,7 @@ priv fn progress(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol
         let args = item.params()
         args.push(.Text(if waiting { "waiting" } else { "running" }))
         let _ = db.execute("UPDATE swarm_items SET state=?4 WHERE batch=?1 AND idx=?2 AND attempt=?3 AND state!=?4", args)?
-    } else if db.optional("SELECT log FROM mirrors WHERE machine=?1", [.Text(item.machine.clone())])? is .Some(log) {
+    } else if db.optional("SELECT log FROM ${ftll.captain.CURRENT_LOGS} WHERE machine=?1", [.Text(item.machine.clone())])? is .Some(log) {
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
         if mirror.integer("SELECT EXISTS(SELECT 1 FROM events WHERE thread=?1 AND json_extract(json,'$.event')='thread.deleted')", [.Text(t.clone())])? != 0 {

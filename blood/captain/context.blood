@@ -18,23 +18,39 @@ pub fn context(db: ftll.store.Db, dir: str, thread: str) -> Option<ftll.protocol
     let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", [.Text(thread.clone())])?
     let id = if leader is .Some(c) { c.clone() } else { crew_of(db, thread)? ?? "" }
     if id.is_empty() { return .None }
-    let rows = db.query("SELECT name,json_extract(settings,'$.goal'),project FROM captains WHERE id=?1 AND archived=0", [.Text(id.clone())])?
+    let rows = db.query("SELECT name,json_extract(settings,'$.goal'),project,thread,runs_on FROM captains WHERE id=?1 AND archived=0", [.Text(id.clone())])?
     if rows.is_empty() { return .None }
-    let name = rows[0][0].text()?
-    let goal = optional(rows[0][1]) ?? "Ask the user what this swarm is for."
+    let row = rows[0]
+    let name = row[0].text()?
+    let home = project(db, dir, row[2].text()?)?
+    let text = "FTLL named swarm \"${name}\" in project \"${home.name}\""
     if leader.is_none() {
-        let rules = read(db, id, ftll.protocol.captain.CREW, .None)?
-        let excerpt = db.optional("SELECT substr(?1,1,2000)", [.Text(rules.text.clone())])? ?? ""
-        return .Some(ftll.protocol.hub.project.Context { role: .Crew, text: "You work for $name. Goal: $goal\nCREW.md:\n$excerpt\nUse captain_drive for CREW.md and skills/." })
+        let lead = optional(row[3]) ?? "not started yet"
+        text.push(": you are one of its threads. Its orchestrator is thread $lead. Do the task in your brief. Your last message is your report.\n")
+        text.push(quote(db, id, ftll.protocol.captain.CREW, ftll.protocol.captain.CREW_QUOTE.to_i64())?)
+        for file in files(db, id)? {
+            if file.path.starts_with("skills/") { text.push("Skill: captain_drive read ${file.path}\n") }
+        }
+        return .Some(ftll.protocol.hub.project.Context { role: .Crew, text })
     }
-    let text = "You lead $name. Plan and delegate with ftll_thread. Do not edit files or run a shell. Track tasks with label swarm:$id. Goal: $goal\nRead the current plan with captain_drive read NOTES.md. CREW.md applies to your crew.\n"
-    for path in [ftll.protocol.captain.AGENTS, ftll.protocol.chief.PROFILE] {
-        if path == ftll.protocol.chief.PROFILE && id != "chief" { continue }
-        let file = read(db, id, path, .None)?
-        let excerpt = db.optional("SELECT substr(?1,1,?2)", [.Text(file.text.clone()), .Integer(if path == ftll.protocol.captain.AGENTS { 4000 } else { 1500 })])? ?? ""
-        if !excerpt.is_empty() { text.push("$path:\n$excerpt\n") }
+    let goal = optional(row[1]) ?? "Ask the user what this swarm is for."
+    let location = "wherever there is room"
+    let scope = std.json.decode<ftll.protocol.captain.RunsOn>(row[4].text()?) catch { _ => fail .Invalid }
+    if scope is .Machines { machines } {
+        location = "only on these machines:"
+        for machine in machines { location.push(" ${machine.value}") }
     }
-    for worker in crew(db, dir, id)? { text.push("- ${worker.thread.value} ${worker.title}: ${ftll.construct.status_word(worker.status)}\n") }
+    text.push(", current as of this turn.\n${ftll.protocol.hub.project.PLANNER_LINE}\nGoal: $goal\n")
+    text.push("Launch threads with ftll_thread (launch). Each joins this swarm and runs $location. You wake when they finish, fail or need the user. Track tasks in project_board with label swarm:$id. Read your plan in NOTES.md with captain_drive. Every crew member receives CREW.md each turn. Use skills/, reports/ and handoffs/ to share work. For other swarms, use ftll_swarm (peers) then ftll_thread (read or send).\n")
+    text.push(quote(db, id, ftll.protocol.captain.AGENTS, 1200)?)
+    let workers = crew(db, dir, id)?
+    text.push("Your threads (${workers.len()}):\n")
+    for i in 0..std.num.min(workers.len(), 15) {
+        let w = workers[i]
+        let host = if w.machine is .Some(m) { " on ${m.value}" } else { "" }
+        text.push("- ${w.thread.value} \"${w.title}\"$host: ${ftll.construct.status_word(w.status)}\n")
+    }
+    if workers.len() > 15 { text.push("- and ${workers.len()-15} more: call ftll_thread (list).\n") }
     .Some(ftll.protocol.hub.project.Context { role: .Captain, text })
 }
 
@@ -76,4 +92,12 @@ pub fn snapshot(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protocol.capt
         list.push(ftll.protocol.captain.Captain { id: ftll.protocol.captain.CaptainId { value: id.clone() }, project: ftll.protocol.ProjectId { value: row[1].text()? }, name: row[2].text()?, archived: if state == .Off { .Some(true) } else { .None }, state, settings, runs_on, thread: hub_thread(row[6]), machine: hub_machine(row[7]), model: optional(row[8]), turns, session_started_at: row[9].integer()?, created_at: row[10].integer()?, alert, repositories, repository_revision: row[13].integer()?.to_u64(), crew: workers, wakes: recent, sessions, drive: summary(db, id)?, pending: pending(db, id, 50)?, issues: issues.to_u32() })
     }
     list
+}
+
+priv fn quote(db: ftll.store.Db, id: str, path: str, cap: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rules = read(db, id, path, .None)?.text.trim()
+    if rules.is_empty() { return "$path: none yet.\n" }
+    let first = db.optional("SELECT substr(?1,1,?2)", [.Text(rules.clone()), .Integer(cap)])? ?? ""
+    let more = if first != rules { " …\n(the rest: captain_drive read $path)" } else { "" }
+    "$path:\n$first$more\n"
 }

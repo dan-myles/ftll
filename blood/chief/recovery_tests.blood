@@ -104,3 +104,34 @@ test "only the active dream can propose instructions and missed slots are claime
         assert db.integer("SELECT count(*) FROM captain_inbox WHERE kind='brief_due'", [])? == 1
     }
 }
+
+test "only the holding satellite gets fresh captain instructions" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.create_dir_mode("$dir/mirrors", 448)?
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.captain.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, "log_a")?, "log_a", true)?
+        defer ftll.store.close(move mirror)
+        mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{"id":"p","name":"P","path":"/work","created_at":0}');
+            INSERT INTO threads VALUES('leader','p',0,'{"id":"leader","project":"p","title":"lead","backend":"opencode","status":"idle","created_at":1,"updated_at":1}')"#)?
+        let feeds = ftll.construct.Feeds.new()
+        let machine = std.json.decode<ftll.protocol.machine.Machine>(r#"{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":1,"load":{"running_runs":0}}"#)?
+        let _ = feeds.register(db, mirror, machine, 1)?
+        db.batch(r#"
+            INSERT INTO captains(id,project,name,runs_on,spec,created,updated,thread) VALUES('c','p','lead','{"on":"any"}','{}',1,1,'leader');
+            INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('leader','c','start',1)"#)?
+        let json = std.json.encode(ftll.protocol.machine.Request.HubContext { thread: ftll.protocol.ThreadId { value: "leader" } })
+        let request = ftll.construct.Work.Uplink { tag: "hub.context", machine: "m", generation: 1, caller: .Owner, json: json.clone() }
+        assert run(db, dir, request, 2)?.contains(ftll.protocol.hub.project.PLANNER_LINE)
+        let _ = ftll.captain.write(db, "r", ftll.captain.Change { id: "c", path: "AGENTS.md", text: "private note", actor: .User }, 3)?
+        assert run(db, dir, request, 4)?.contains("private note")
+        let other = ftll.construct.Work.Uplink { tag: "hub.context", machine: "other", generation: 1, caller: .Owner, json }
+        assert !run(db, dir, other, 5)?.contains("private note")
+    }
+}

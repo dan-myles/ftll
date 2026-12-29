@@ -1,0 +1,29 @@
+namespace ftll.captain
+
+// Match repository and current log as well as number. A moved thread may
+// still be present on its old satellite until both mirrors catch up.
+pub fn linked_pulls(db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId, captain: ftll.protocol.captain.CaptainId) -> Set<u64> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(captain.value.clone())]
+    if db.optional("SELECT project FROM captains WHERE id=?1", args)? != .Some(project.value.clone()) {
+        fail reject("bad_request", "Choose a swarm in this project.")
+    }
+    let sql = "SELECT thread FROM captain_sessions WHERE captain=?1 UNION SELECT thread FROM captain_crew WHERE captain=?1 AND member=1"
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='tool_children'", [])? != 0 {
+        sql.push(" UNION SELECT c.thread FROM tool_children c JOIN captain_sessions s ON s.thread=c.parent WHERE s.captain=?1 AND NOT EXISTS(SELECT 1 FROM captain_crew k WHERE k.thread=c.thread)")
+    }
+    sql.push(" LIMIT 4097")
+    let ids = db.strings(sql, args)?
+    if ids.len() > 4096 { fail reject("bad_request", "This swarm has too many threads to filter its pull requests.") }
+    let result: Set<u64> = Set.new()
+    if ids.is_empty() { return result }
+    let query: Vec<ftll.store.Value> = [.Text(project.value.clone()), .Text(std.json.encode(ids))]
+    for log in db.strings("SELECT log FROM $CURRENT_LOGS", [])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        for row in mirror.query("SELECT id,json_extract(json,'$.pr.number') FROM threads WHERE project=?1 AND id IN (SELECT value FROM json_each(?2)) AND json_extract(json,'$.pr.number') IS NOT NULL", query)? {
+            if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [row[0].clone()])? is .Some(pin) && pin != log { continue }
+            let _ = result.insert(row[1].integer()?.to_u64())
+        }
+    }
+    result
+}

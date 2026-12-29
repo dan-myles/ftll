@@ -1,5 +1,7 @@
 namespace ftll.captain
 
+pub const CURRENT_LOGS: str = "mirrors JOIN machines ON machines.id=mirrors.machine AND mirrors.log=json_extract(machines.json,'$.log')"
+
 pub fn optional(value: ftll.store.Value) -> Option<str> {
     if value is .Text(s) { return .Some(s.clone()) }
     .None
@@ -11,7 +13,7 @@ pub fn nullable(value: Option<str>) -> ftll.store.Value {
 }
 
 pub fn project(db: ftll.store.Db, dir: str, id: str) -> ftll.protocol.Project needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    for log in db.strings("SELECT log FROM mirrors", [])? {
+    for log in db.strings("SELECT log FROM $CURRENT_LOGS", [])? {
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
         if mirror.project(id)? is .Some(json) {
@@ -30,8 +32,9 @@ pub struct Located {
 }
 
 pub fn locate(db: ftll.store.Db, dir: str, id: str) -> Option<Located> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let match_: Option<Located> = .None
     let pin = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(id.clone())])?
-    for row in db.query("SELECT log,machine FROM mirrors WHERE ?1 IS NULL OR log=?1", [nullable(pin)])? {
+    for row in db.query("SELECT log,machine FROM $CURRENT_LOGS WHERE ?1 IS NULL OR log=?1", [nullable(pin)])? {
         let log = row[0].text()?
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
@@ -40,9 +43,10 @@ pub fn locate(db: ftll.store.Db, dir: str, id: str) -> Option<Located> needs { f
         let args: Vec<ftll.store.Value> = [.Text(id.clone())]
         let turns = mirror.integer("SELECT count(*) FROM runs WHERE thread=?1", args)?.to_u32()
         let running = thread.status.is_running() || mirror.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')", args)? != 0
-        return .Some(Located { machine: row[1].text()?, thread, turns, running, log })
+        if match_.is_some() { fail reject("conflict", "More than one machine holds thread $id") }
+        match_ = .Some(Located { machine: row[1].text()?, thread, turns, running, log })
     }
-    .None
+    match_
 }
 
 pub fn place(db: ftll.store.Db, dir: str, id: str, allowed: Vec<ftll.protocol.MachineId>) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {

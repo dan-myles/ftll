@@ -6,6 +6,13 @@ pub fn run(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> 
             let cmd = std.json.decode<ftll.protocol.chief.Command>(json) catch { _ => fail ftll.captain.reject("bad_request", "Invalid chief command") }
             command(db, dir, request, cmd, now)?
         }
+        .Uplink { machine, json, tag: "hub.context", .. } => {
+            let request = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail ftll.captain.reject("bad_request", "Invalid context request") }
+            let .HubContext { thread } = request else { fail .Invalid }
+            let hub = ftll.construct.hub_context(db, dir, machine, thread.value, now)?
+            let merged = merge(db, dir, machine, thread.value, hub, now)?
+            std.json.encode(ftll.protocol.CoreReply.HubContext { context: merged })
+        }
         .Job { name: "chief" } => { tick(db, dir, now)?; "" }
         _ => fail ftll.captain.reject("bad_request", "Unknown chief work")
     }

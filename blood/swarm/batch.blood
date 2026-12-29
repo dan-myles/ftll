@@ -38,7 +38,7 @@ priv fn validate(db: ftll.store.Db, dir: str, spec: ftll.protocol.swarm.Launch, 
         }
         if scope is .Some(list) {
             let held = for m in list {
-                let .Some(log) = db.optional("SELECT log FROM mirrors WHERE machine=?1", [.Text(m.value.clone())])? else { continue }
+                let .Some(log) = db.optional("SELECT log FROM ${ftll.captain.CURRENT_LOGS} WHERE machine=?1", [.Text(m.value.clone())])? else { continue }
                 let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
                 defer ftll.store.close(move mirror)
                 if mirror.project(item.project.value)?.is_some() { break true }

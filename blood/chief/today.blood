@@ -22,7 +22,7 @@ pub fn today(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.chief.Today
     let t = ftll.protocol.chief.Today { running: [], batches: 0, waiting_on_you: 0, issues: [], online: 0, offline: 0, budget: BUDGET.to_u64(), tokens: usage.spent.to_u64(), reserved: usage.held.to_u64(), paused: paused(db)? }
     for m in fleet { if m.status == .Online { t.online += 1 } else { t.offline += 1 } }
     let home = db.optional("SELECT project FROM chief WHERE project IS NOT NULL", [])? ?? ""
-    for log in db.strings("SELECT log FROM mirrors", [])? {
+    for log in db.strings("SELECT log FROM ${ftll.captain.CURRENT_LOGS}", [])? {
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
         for row in mirror.query("SELECT coalesce(json_extract(p.json,'$.name'),t.project),count(*) FROM threads t LEFT JOIN projects p ON p.id=t.project WHERE json_extract(t.json,'$.status')='running' AND t.project!=?1 GROUP BY 1", [.Text(home.clone())])? {

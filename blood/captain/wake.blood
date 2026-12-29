@@ -150,7 +150,7 @@ priv fn plan(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.
 }
 
 pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    for row in db.query("SELECT log,machine FROM mirrors", [])? {
+    for row in db.query("SELECT log,machine FROM $CURRENT_LOGS", [])? {
         let log = row[0].text()?
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)

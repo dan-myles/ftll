@@ -79,7 +79,7 @@ priv fn control(db: ftll.store.Db, dir: str, request: str, pause: bool, until: O
         }
     }
     if !stop { return }
-    for row in db.query("SELECT log,machine FROM mirrors", [])? {
+    for row in db.query("SELECT log,machine FROM ${ftll.captain.CURRENT_LOGS}", [])? {
         let log = row[0].text()?
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
