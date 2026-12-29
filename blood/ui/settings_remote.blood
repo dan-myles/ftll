@@ -18,7 +18,7 @@ pub enum SettingsAwait {
     Diagnose(ftll.protocol.MachineId)
     Accounts
     ChangeAccount
-    RemoveSecret
+    ChangeSecret
     Policy(str, Option<u64>)
     Local(ftll.protocol.MachineId)
     Allowance
@@ -136,6 +136,8 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let id = match input { .Reply(serial, _) | .Failed(serial, _) => serial, _ => return }
     let .Some(asked) = app.preferences.remote.pending.remove(id) else { return }
+    let sensitive = id == app.preferences.host.sensitive_id
+    if sensitive { app.preferences.host.sensitive_id = 0 }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
     if asked is .Write || asked is .FirstWrite { app.preferences.remote.saving = false }
@@ -145,7 +147,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         if asked is .Setup(.Resume) || asked is .FirstCatalog || asked is .FirstRead { return }
         if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
         if asked is .Setup { app.preferences.setup.busy = "" }
-        app.preferences.error = reason.clone()
+        app.preferences.error = if sensitive { "Could not confirm the change. Check the connection and try again." } else { reason.clone() }
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
     } else if input is .Reply(_, reply) {
         settings_result(mut app.preferences, asked, reply)
@@ -216,7 +218,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             else { p.error = "No account list for this machine." }
         }
         .Account(_) | .Core(.Accepted) if asked is .ChangeAccount => p.remote.queue(.Account(.List), .Accounts)
-        .Core(.Accepted) | .Secret(.Overview { .. }) | .Config(.Changed { .. }) if asked is .RemoveSecret => p.remote.queue(.Secret(.Overview), .Secrets)
+        .Core(.Accepted) | .Secret(.Overview { .. }) | .Config(.Changed { .. }) if asked is .ChangeSecret => p.remote.queue(.Secret(.Overview), .Secrets)
         .Secret(.Policy { name, revision: .Some(rev), scope: .Some(scope), recent }) => {
             if asked is .Policy(id, previous) && id == name && p.page == .Secrets && p.open {
                 if previous.is_some() && (p.vault.name != id || p.vault.access.revision != previous) { return }

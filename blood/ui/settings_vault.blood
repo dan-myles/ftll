@@ -69,9 +69,17 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
             return
         }
         if request is .Policy(.Remove { name, expect: .Some(version) }) {
-            p.remote.queue(.Secret(.Remove { name: name.clone(), expect: .Some(version) }), .RemoveSecret)
+            p.remote.queue(.Secret(.Remove { name: name.clone(), expect: .Some(version) }), .ChangeSecret)
             clear_vault(mut p.vault)
             p.error = ""
+            return
+        }
+        if request is .Account(.AddKey) || request is .Account(.AddEndpoint) {
+            if move request is .Account(command) { submit_sensitive(mut p, .Account(move command), .ChangeAccount) }
+            return
+        }
+        if request is .Policy(.Create) || request is .Policy(.Set) {
+            if move request is .Policy(command) { submit_sensitive(mut p, .Secret(move command), .ChangeSecret) }
             return
         }
     }

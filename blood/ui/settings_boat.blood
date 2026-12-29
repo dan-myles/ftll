@@ -8,6 +8,10 @@ priv fn boat_request(mut p: Preferences, move command: ftll.protocol.provision.C
         p.remote.queue(.Provision(move command), .Boat)
         return
     }
+    if p.remote.live && command is .Connect {
+        submit_sensitive(mut p, .Provision(move command), .Boat)
+        return
+    }
     let request: PreferenceRequest = .Provision(move command)
     let reply = try Client.preferences(request, p)
     match move request { .Provision(.Connect { key, .. }) => key.zeroize(), _ => () }

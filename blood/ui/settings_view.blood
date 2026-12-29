@@ -51,7 +51,7 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
             }
             ftll.design.rule(mut v, t, "tabs-rule")
             let sheet = p.catalog.key == "usage.prices" || (p.page == .Accounts && (p.vault.open || p.login.listing)) || (p.page == .Tools && p.services.form.open)
-            if p.remote.saving || p.host.saving { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
+            if p.remote.saving || p.host.saving || p.host.sensitive_id != 0 || p.host.submission.is_some() { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
             if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                 v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>

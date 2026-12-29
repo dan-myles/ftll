@@ -33,6 +33,8 @@ pub struct HostCall {
 }
 
 pub struct PreferenceHost {
+    submission: Option<SettingsCall> = .None
+    sensitive_id: u64 = 0
     active: bool = false
     loaded: bool = false
     saving: bool = false
@@ -162,5 +164,6 @@ pub fn close_preferences(mut app: App) {
     for call in move calls {
         if move call.request is .PairLink(secret) { secret.zeroize() }
     }
+    if std.mem.replace(mut app.preferences.host.submission, .None) is .Some(call) { wipe_submission(move call.command) }
     app.preferences.host = PreferenceHost {}
 }

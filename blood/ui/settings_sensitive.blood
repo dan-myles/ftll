@@ -1,0 +1,43 @@
+namespace ftll.ui
+
+// Credential commands never enter area_ops or the reconnect outbox. The
+// desktop drains this slot by move and discards rejected operations securely.
+pub struct SensitiveEffect {
+    pub serial: u64
+    pub command: ftll.protocol.Command
+}
+
+impl Show for SensitiveEffect {
+    fn show(_x: Self, mut s: str) { s.push("Credential submission (redacted)") }
+}
+
+priv fn wipe_submission(move command: ftll.protocol.Command) {
+    match move command {
+        .Account(.AddKey { key, .. }) | .Account(.AddEndpoint { key, .. }) | .Provision(.Connect { key, .. }) => key.zeroize()
+        .Secret(.Create { value, .. }) | .Secret(.Set { value, .. }) => value.zeroize()
+        .Provider(.SignInCode { code, .. }) => code.zeroize()
+        _ => ()
+    }
+}
+
+priv fn submit_sensitive(mut p: Preferences, move command: ftll.protocol.Command, move expect: SettingsAwait) {
+    clear_vault(mut p.vault)
+    if !p.host.active || p.host.submission.is_some() || p.host.sensitive_id != 0 || (expect is .ChangeAccount && p.remote.changing_account) {
+        wipe_submission(move command)
+        p.error = "Could not submit. Check the connection and try again."
+        return
+    }
+    if expect is .ChangeAccount { p.remote.changing_account = true }
+    p.error = ""
+    p.host.submission = .Some(SettingsCall { command, expect })
+}
+
+pub fn take_sensitive(mut app: App) -> Vec<SensitiveEffect> {
+    let .Some(call) = std.mem.replace(mut app.preferences.host.submission, .None) else { return [] }
+    let serial = next_area(mut app, .Settings)
+    app.preferences.host.sensitive_id = serial
+    let key = stream_key(call.expect)
+    if !key.is_empty() { app.preferences.remote.latest.insert(move key, serial) }
+    app.preferences.remote.pending.insert(serial, move call.expect)
+    [SensitiveEffect { serial, command: move call.command }]
+}

@@ -86,3 +86,34 @@ test "custom endpoints never retain a rejected key and first login respects exis
         assert p.synced.get("models.default", .Global) == .Some(.Str { value: "custom/picked" })
     }
 }
+
+test "live credential submission is consumed once and never enters the replay queue" {
+    provide { Scripted } {
+        let app = App { theme: ftll.design.theme(true) }
+        app.preferences.page = .Secrets
+        app.preferences.remote.live = true
+        start_preferences(mut app)
+        vault_update(mut app.preferences, .Add)
+        vault_update(mut app.preferences, .Name("EXAMPLE"))
+        vault_update(mut app.preferences, .Input("unused"))
+        vault_update(mut app.preferences, .Save)
+        send_settings(mut app)
+        assert app.preferences.vault.bytes.is_empty() && app.area_ops.is_empty()
+        let effects = take_sensitive(mut app)
+        assert effects.len() == 1 && take_sensitive(mut app).is_empty()
+        for effect in move effects {
+            assert effect.command is .Secret(.Create)
+            assert !"$effect".contains("unused")
+            wipe_submission(move effect.command)
+            settings_receive(mut app, .Failed(effect.serial, "unused"))
+        }
+        assert !app.preferences.error.contains("unused") && !app.preferences.error.is_empty()
+        assert app.area_ops.is_empty() && take_sensitive(mut app).is_empty()
+        vault_update(mut app.preferences, .Add)
+        vault_update(mut app.preferences, .Name("EXAMPLE"))
+        vault_update(mut app.preferences, .Input("unused"))
+        vault_update(mut app.preferences, .Save)
+        close_preferences(mut app)
+        assert take_sensitive(mut app).is_empty()
+    }
+}
