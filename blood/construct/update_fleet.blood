@@ -121,21 +121,27 @@ priv fn observe_update(mut row: UpdateRow,version: str,current: Option<str>,onli
 priv fn next_offer(fleet: Rollout) -> Option<u64> {
     if fleet.version != ftll.link.VERSION || !(fleet.rows[0].participant.progress is .Current) { return .None }
     let next: Option<u64> = .None
-    let waiting = false
+    let waiting: Option<u64> = .None
     for i in 1..fleet.rows.len() {
         let p = fleet.rows[i].participant
         if !(p.target is .Satellite { .. }) { continue }
         match p.progress {
             .Failed { .. } | .Restarting | .Downloading { .. } => return .None
             .Queued => if next.is_none() { next = .Some(i) }
-            .Waiting { .. } => waiting = true
+            .Waiting { .. } => if waiting.is_none() { waiting = .Some(i) }
             _ => ()
         }
     }
-    if next.is_some() || waiting { return next }
+    if next.is_some() { return next }
+    if waiting.is_some() { return waiting }
     for i in 1..fleet.rows.len() {
         let p = fleet.rows[i].participant
-        if p.target is .Client { .. } && p.progress is .Queued { return .Some(i) }
+        if !(p.target is .Client { .. }) { continue }
+        match p.progress {
+            .Failed { .. } | .Restarting | .Downloading { .. } => return .None
+            .Queued | .AwaitingConsent => if next.is_none() { next = .Some(i) }
+            _ => ()
+        }
     }
-    .None
+    next
 }

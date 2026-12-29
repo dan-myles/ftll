@@ -136,6 +136,11 @@ priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) ->
             }
             detect_host(mut host, report.labels, report.tools)
         }
+        if listener.loadouts.get_view(machine.id.value) is .Some(config) {
+            let current = config.to_owned()
+            current.online = machine.status == .Online
+            item.config = .Some(move current)
+        }
         item.host = .Some(move host)
         list.push(move item)
     }
@@ -210,4 +215,34 @@ priv fn capabilities(roles: ftll.protocol.fleet.Roles, found: Map<str, str>, too
         if android { switched("android", roles.devices) } else { unavailable("android", "Android emulators need the Android SDK") },
         move scene, move baku, move simlock
     ]
+}
+
+// Computing desired loadouts opens mirrors and resolves configuration. Keep
+// that work off the broker and allow only one lookup for all fleet viewers.
+priv struct FleetDrift { pending: Option<u64> = .None, due: u64 = 0 }
+
+priv fn check_loadouts(mut drift: FleetDrift,subjects: Subjects,state: Broker,jobs: std.sync.Channel<Task>,mut charges: Map<u64,str>,mut stamp: u64,now: u64) {
+    if drift.pending.is_some() || drift.due > now { return }
+    let .Some(subject) = subjects.owner("config.status") else { return }
+    for slot in state.sessions.keys_view() {
+        let .Some(session) = state.sessions.get_view(slot) else { continue }
+        for sub in session.subscriptions {
+            if !(sub.request is .SubscribeFleet) { continue }
+            stamp += 1
+            let work = Work.Command { request: "fleet-config-$stamp",device: .None,json: std.json.encode(ftll.protocol.config.Command.Status) }
+            let task = Task { slot: 0,id: 0,stamp,subject,work,notice: true }
+            if submit(jobs,mut charges,"background",move task) {
+                drift.pending = .Some(stamp)
+                drift.due = now+3000000000
+            }
+            return
+        }
+    }
+}
+
+priv fn update_loadouts(mut listener: Listener,frame: ftll.link.Frame) {
+    listener.loadouts = Map.new()
+    let .Reply(_,bytes) = frame else { return }
+    let .Ok(.Status { machines,.. }) = try std.json.decode_bytes<ftll.protocol.config.Reply>(bytes) else { return }
+    for m in machines { listener.loadouts.insert(m.machine.value.clone(),m.clone()) }
 }

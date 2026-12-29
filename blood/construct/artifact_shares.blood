@@ -56,7 +56,7 @@ priv fn share_random() -> str needs { std.sys.Random } fails { Rejected } {
 }
 
 priv fn artifact_snapshot(db: ftll.store.Db,dir: str,rev: Revision,share: ftll.protocol.hub.artifact.Share) -> Snapshot
-    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,RenderArtifact } fails { Rejected } {
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,ftll.link.OpenSsl,RenderArtifact } fails { Rejected } {
     let (version,body) = document(db,dir,rev)?
     if sensitive_artifact(body) || sensitive_artifact(version.title) { fail board_invalid("This version may contain a secret. Remove it and publish a new version.") }
     let review = ""
@@ -133,7 +133,7 @@ priv fn change_share(mut slots: Vec<ShareSlot>,change: ShareChange) -> ftll.prot
 }
 
 priv fn share_artifact(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>,db: ftll.store.Db,dir: str,rev: Revision,base: str,request: str,share: ftll.protocol.hub.artifact.Share) -> str
-    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock,RenderArtifact } fails { Rejected } {
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl,RenderArtifact } fails { Rejected } {
     let generation: Option<str> = match share {
         .Check => .None
         .Create { generation } | .CreateWithComments { generation,.. } | .Revoke { generation } => .Some(generation.clone())

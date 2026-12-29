@@ -117,9 +117,6 @@ priv fn refresh_participants(mut fleet: Rollout,status: ftll.protocol.UpdateStat
             }
         }
         observe_update(mut fleet.rows[i],fleet.version,current,online,now)
-        if online && fleet.rows[i].participant.progress is .Waiting { .. } {
-            transition_update(mut fleet.rows[i],.Queued,now)
-        }
     }
 }
 
@@ -172,20 +169,24 @@ priv fn follow_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
         let counts: Option<(u32,u32)> = try busy_counts(db,dir,.Some(machine.clone()))
         let .Some((threads,builds)) = counts else { fail board_conflict("Could not verify that the machine is idle.") }
         if threads > 0 || builds > 0 {
+            if part.progress == (.Waiting { threads,builds }) { return }
             transition_update(mut fleet.rows[i],.Waiting { threads,builds },now)
             checkpoint(dir,fleet)?
             data.rollout = .Some(move fleet)
             return
         }
     }
-    transition_update(mut fleet.rows[i],.Downloading { percent: .None },now)
-    checkpoint(dir,fleet)?
-    data.rollout = .Some(fleet.clone())
-    std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
+    if !(part.progress is .AwaitingConsent) {
+        transition_update(mut fleet.rows[i],.Downloading { percent: .None },now)
+        checkpoint(dir,fleet)?
+        data.rollout = .Some(fleet.clone())
+        std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
+    }
     let outcome = offer_version(db,live,dir,part,apps) catch {
         Rejected { code: "expired",.. } => ftll.protocol.UpdateProgress.Queued
         Rejected { message,.. } => ftll.protocol.UpdateProgress.Failed { reason: board_cut(message,1024) }
     }
+    if fleet.rows[i].participant.progress == outcome { return }
     transition_update(mut fleet.rows[i],outcome,now_ms())
     checkpoint(dir,fleet)?
     data.rollout = .Some(move fleet)

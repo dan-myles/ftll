@@ -128,6 +128,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
     let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: listener.home.clone().map { move id => id.value } }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
+    let drift = FleetDrift {}
     let stamp: u64 = 0
     // Charge a job until the worker returns. A timeout, cancellation or new
     // connection must not let one device occupy all available handlers.
@@ -265,6 +266,13 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
             let .Ok(done) = results.try_recv() else { break }
             defer erase_input(.Frame(move done.frame))
             let _ = charges.remove(done.stamp)
+            if drift.pending == .Some(done.stamp) {
+                drift.pending = .None
+                update_loadouts(mut listener,done.frame)
+                state.fleet = .None
+                state.revision += 1
+                continue
+            }
             if done.notice {
                 let finished: Option<(str,str)> = .None
                 for job in running.keys_view() {
@@ -304,6 +312,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
         }
         if now >= refresh {
             state.fleet = .None
+            check_loadouts(mut drift,listener.subjects,state,jobs,mut charges,mut stamp,now)
             schedule_transfers(db,jobs,mut running,mut charges,mut stamp)?
             schedule_events(db,listener.subjects,jobs,mut running,mut charges,mut stamp)?
             schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)

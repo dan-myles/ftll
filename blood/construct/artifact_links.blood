@@ -26,7 +26,7 @@ priv fn artifact_error() -> Rejected {
 }
 
 priv fn document(db: ftll.store.Db, dir: str, rev: Revision) -> (ftll.protocol.hub.artifact.Version,str)
-    needs { ftll.store.Sqlite,std.sys.Fs } fails { Rejected } {
+    needs { ftll.store.Sqlite,std.sys.Fs,ftll.link.OpenSsl } fails { Rejected } {
     let items = artifact_versions(db,rev.project,rev.slug,.Some(rev.version)) catch { Rejected { code,message } => fail Rejected { code,message }, _ => fail artifact_error() }
     let version = items[0]
     if version.kind != .Html && version.kind != .Markdown && version.kind != .Json {
@@ -36,6 +36,7 @@ priv fn document(db: ftll.store.Db, dir: str, rev: Revision) -> (ftll.protocol.h
     let info = std.sys.Fs.lstat(path) catch { _ => fail artifact_error() }
     if info.kind != .File || info.len != version.size || version.size > version.kind.max_size() { fail artifact_error() }
     let text = std.sys.Fs.read_text(path) catch { _ => fail artifact_error() }
+    if ftll.blobs.hex(page_hash(std.bytes.of_str(text))?) != version.blob.as_str() { fail artifact_error() }
     (version.clone(),move text)
 }
 

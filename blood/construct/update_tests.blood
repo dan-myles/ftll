@@ -22,6 +22,21 @@ test "an unconfirmed satellite stops a rollout across restart until the right at
         assert resumed.rows[1].participant.attempt == 2 && next_offer(resumed) == .Some(1)
         observe_update(mut resumed.rows[1],ftll.link.VERSION,.Some(ftll.link.VERSION.clone()),true,60006)
         assert next_offer(resumed) == .Some(2)
+        transition_update(mut resumed.rows[2],.Waiting { threads: 1,builds: 0 },60007)
+        observe_update(mut resumed.rows[2],ftll.link.VERSION,.Some("0.0.1"),true,60008)
+        assert next_offer(resumed) == .Some(2) && resumed.rows[2].history.len() == 2
+        observe_update(mut resumed.rows[2],ftll.link.VERSION,.Some(ftll.link.VERSION.clone()),true,60009)
+        for name in ["app1","app2"] {
+            add_target(mut resumed,.Client { device: ftll.protocol.machine.DeviceId { value: name.clone() } },name,.Some("0.0.1"),60010)
+        }
+        transition_update(mut resumed.rows[3],.AwaitingConsent,60011)
+        assert next_offer(resumed) == .Some(3)
+        transition_update(mut resumed.rows[3],.Restarting,60012)
+        assert next_offer(resumed).is_none()
+        observe_update(mut resumed.rows[3],ftll.link.VERSION,.Some("0.0.1"),false,120013)
+        assert next_offer(resumed).is_none()
+        observe_update(mut resumed.rows[3],ftll.link.VERSION,.Some(ftll.link.VERSION.clone()),true,120014)
+        assert next_offer(resumed) == .Some(4)
         assert !newer("0.2.0+build2","0.2.0+build1") && !newer("0.1.0","0.2.0") && !newer("0.2.0","unknown")
     }
 }
