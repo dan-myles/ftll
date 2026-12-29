@@ -3,6 +3,7 @@ namespace ftll.satellite
 // The state owner takes a short snapshot, hands it to a blocking worker
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
+    Build(Option<FileRoot>,ftll.protocol.BuildCommand)
     Git(GitQuery)
     Add(str)
     Files(FileRoot,ftll.protocol.FilesCommand)
@@ -14,6 +15,7 @@ pub enum Preparation {
 }
 
 pub enum Prepared {
+    Build(ftll.protocol.BuildReply)
     Git(ftll.protocol.Reply)
     Project(ftll.protocol.Project)
     Files(ftll.protocol.Reply)
@@ -102,6 +104,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let pending = prepare_answer(db,thread,request,.Answers(answers.clone()))?
             .Question(move pending,questions.clone(),files.clone())
         }
+        .Build(command) => plan_build(db,command)?
         .Transfer(_) => .Machine(plan_move(db,call)?)
         _ => .Machine(call.clone())
     }
@@ -126,6 +129,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
     fails { ftll.protocol.RpcError } {
     match work {
+        .Build(root,command) => .Build(build_request(data,root,command)?)
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
         .Question(pending,questions,files) => {
@@ -177,13 +181,17 @@ pub fn refuse_call(db: ftll.store.Db, request: ftll.protocol.RequestId, error: f
 
 priv fn refusal(db: ftll.store.Db, call: MachineCall, error: ftll.protocol.RpcError)
     -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    if call.command is .Credentials(_) { return "{\"Err\":${std.json.encode(error)}}" }
+    if live_reply(call.command) { return "{\"Err\":${std.json.encode(error)}}" }
     refuse_call(db,call.request,error)?
 }
 
 pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now: i64, limit: Option<u64>)
     -> str needs { ftll.store.Sqlite, MachineServices } fails { ftll.store.Error, ftll.protocol.RpcError } {
     match prepared {
+        .Build(reply) => {
+            call.authorize()?
+            "{\"Ok\":${std.json.encode(reply)}}"
+        }
         .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
         .Files(reply) => {
             if call.command is .Files(.Write { .. }) || call.command is .Files(.Open { .. }) {
@@ -197,7 +205,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         .Answered(reply) => commit_answer(db,call.request,reply,now)?
         .Machine(result) => {
             call.authorize()?
-            if call.command is .Credentials(_) { return "{\"Ok\":${std.json.encode(result.reply)}}" }
+            if live_reply(call.command) { return "{\"Ok\":${std.json.encode(result.reply)}}" }
             if call.command is .Transfer(_) { return commit_transfer(db,call,result,now)? }
             commit_machine(db,call,result,now)?
         }

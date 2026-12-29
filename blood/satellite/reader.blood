@@ -43,7 +43,7 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
             let call = MachineCall { peer: conn.peer, request: envelope.id.clone(), command: command.clone() }
             call.authorize()?
             if is_read(db,id,command)? is .Some(frame) { return .Frames(slot,[move frame],false) }
-            if !(command is .Credentials(_)) && db.receipt(envelope.id.value)? is .Some(previous) { return .Frames(slot,[replay(id,previous)?],false) }
+            if !live_reply(command) && db.receipt(envelope.id.value)? is .Some(previous) { return .Frames(slot,[replay(id,previous)?],false) }
             .Command(slot,id,move call)
         }
     }

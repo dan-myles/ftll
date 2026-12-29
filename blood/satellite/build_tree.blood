@@ -1,0 +1,80 @@
+namespace ftll.satellite
+
+priv fn build_target(command: ftll.protocol.BuildCommand) -> Option<ftll.protocol.ThreadId> {
+    match command {
+        .SecretRun { thread, .. } | .Snapshot { thread, .. } | .Bundle { thread, .. } | .Place { thread, .. } => .Some(thread.clone())
+        _ => .None
+    }
+}
+
+priv fn plan_build(db: ftll.store.Db, command: ftll.protocol.BuildCommand) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let root: Option<FileRoot> = .None
+    if build_target(command) is .Some(thread) {
+        refuse_moving(db,thread)?
+        root = .Some(file_root(db,.Thread(thread.clone()))?)
+    }
+    .Build(move root,command.clone())
+}
+
+priv fn build_blob(blobs: ftll.blobs.Blobs, bytes: [u8]) -> Option<ftll.protocol.BlobRef>
+    needs { std.sys.Fs, std.sys.Random } fails { ftll.protocol.RpcError } {
+    if bytes.is_empty() { return .None }
+    if bytes.len() > ftll.protocol.MAX_DIRTY { fail ftll.protocol.RpcError.bad_request("Too many local changes to build") }
+    let blob = blobs.store(bytes) catch { _ => fail ftll.protocol.RpcError.internal("Cannot store build input") }
+    .Some(ftll.protocol.BlobRef { blob, size: bytes.len() })
+}
+
+priv fn place_build(dir: str, blobs: ftll.blobs.Blobs, into: str, files: Vec<ftll.protocol.fleet.Artifact>)
+    -> ftll.protocol.BuildReply needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let invalid = ftll.protocol.RpcError.bad_request("Invalid build artifact")
+    ftll.protocol.relative(into) catch { _ => fail invalid.clone() }
+    let total: u64 = 0
+    for file in files {
+        ftll.protocol.relative(file.path) catch { _ => fail invalid.clone() }
+        if file.size > ftll.protocol.MAX_ARTIFACT || !blobs.has(file.blob) { fail invalid.clone() }
+        total += file.size
+        if total > ftll.protocol.MAX_ARTIFACTS_TOTAL { fail invalid.clone() }
+    }
+    let root = std.os.DirFd.open_dir_nofollow(dir) catch { _ => fail invalid.clone() }
+    defer root.close_quiet()
+    let placed: Vec<ftll.protocol.Pair<str,u64>> = []
+    for file in files {
+        let fd = std.sys.Fs.open(blobs.path(file.blob),.ReadNonBlockNoFollow) catch { _ => fail invalid.clone() }
+        defer std.sys.Fs.close_quiet(move fd)
+        let data = std.sys.Fs.read_regular_bounded_fd(fd,file.size) catch { _ => fail invalid.clone() }
+        let (path,count) = ftll.devices.place(root,into,file,data) catch { _ => fail invalid.clone() }
+        placed.push(ftll.protocol.Pair { first: move path, second: count })
+    }
+    .Placed { files: move placed }
+}
+
+priv fn build_request(data: str, root: Option<FileRoot>, command: ftll.protocol.BuildCommand) -> ftll.protocol.BuildReply
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
+    if command is .Have { project, commit } {
+        let mirror = "$data/builds/projects/${ftll.devices.project_folder(project)}/repo.git"
+        return ftll.devices.have(mirror,commit) catch { _ => fail ftll.protocol.RpcError.internal("Cannot inspect build mirror") }
+    }
+    let .Some(scope) = root else { fail unsupported_feature("Build host operation unavailable") }
+    let dir = scope.canonical()?
+    let blobs = ftll.blobs.Blobs { dir: "$data/$BLOBS" }
+    match command {
+        .Snapshot { .. } => {
+            let tree = ftll.devices.snapshot(dir) catch { _ => fail ftll.protocol.RpcError.internal("Cannot capture build inputs") }
+            .Snapshot { commit: tree.commit.clone(), diff: build_blob(blobs,tree.diff)?, untracked: build_blob(blobs,tree.untracked)? }
+        }
+        .Bundle { build, commit, excluded, .. } => {
+            let path = blobs.staged_file("build") catch { _ => fail ftll.protocol.RpcError.internal("Cannot stage build bundle") }
+            defer { std.sys.Fs.remove(path) ?? () }
+            ftll.devices.bundle(dir,build,commit,excluded,path) catch { _ => fail ftll.protocol.RpcError.internal("Cannot prepare build bundle") }
+            let (blob,size) = blobs.store_file(path) catch { _ => fail ftll.protocol.RpcError.internal("Cannot store build bundle") }
+            .Bundle { bundle: ftll.protocol.BlobRef { blob, size } }
+        }
+        .Place { into, files, .. } => place_build(dir,blobs,into,files)?
+        .SecretRun { line, env, timeout_secs, .. } => {
+            let secrets = ftll.protocol.secret.Environment { values: env.clone() }
+            ftll.devices.secret_command(dir,line,secrets,timeout_secs) catch { _ => fail ftll.protocol.RpcError.internal("Private build command failed") }
+        }
+        _ => fail unsupported_feature("Expected a checkout operation")
+    }
+}

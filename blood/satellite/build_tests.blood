@@ -1,0 +1,29 @@
+namespace ftll.satellite
+
+test "private build output stays on the authenticated link and out of receipts" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite, Unavailable } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let env = Map.new<str,ftll.protocol.credential.Secret>()
+        let marker = std.enc.hex_str(std.sys.Random.bytes(24)?)
+        env.insert("PRIVATE_INPUT",ftll.protocol.credential.Secret.new(marker.clone()))
+        let command = ftll.protocol.BuildCommand.SecretRun { thread: ftll.protocol.ThreadId { value: "t1" },
+            line: "printf visible; printenv PRIVATE_INPUT >&2", env, timeout_secs: 60 }
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "private" }, command: .Build(command.clone()) }
+        let denied: Option<Preparation> = try plan_call(db,call)
+        assert denied.is_none()
+        call.peer = .Commander
+        assert live_reply(call.command)
+        let .Build(_,_) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+        let root = FileRoot { path: tmp.path().clone(), worktree: false }
+        let reply = build_request(tmp.path(),.Some(move root),command)?
+        let raw = commit_call(db,call,.Build(move reply),1,.None)?
+        assert raw.contains("visible") && !raw.contains(marker)
+        assert db.receipt(call.request.value)?.is_none()
+        let _ = refusal(db,call,ftll.protocol.RpcError.internal("failed"))?
+        assert db.receipt(call.request.value)?.is_none()
+    }
+}

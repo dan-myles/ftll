@@ -35,3 +35,8 @@ pub fn prepare_machine(call: MachineCall) -> MachineResult needs { MachineServic
     call.authorize()?
     MachineServices.prepare(call)?
 }
+
+// These commands carry private values or report changing host state.
+priv fn live_reply(command: ftll.protocol.Command) -> bool {
+    command is .Credentials(_) || command is .Build(_)
+}

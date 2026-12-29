@@ -18,6 +18,14 @@ priv struct Scheduler {
 }
 
 priv fn gate(command: ftll.protocol.Command, request: ftll.protocol.RequestId) -> ftll.protocol.ThreadId {
+    if command is .Build(build) && build_target(build) is .Some(thread) { return thread.clone() }
+    if command is .Transfer(action) {
+        match action {
+            .Freeze { thread, .. } | .Thaw { thread, .. } | .Release { thread, .. } |
+            .Abandon { thread, .. } | .Export { thread, .. } => return thread.clone()
+            _ => ()
+        }
+    }
     match command.target() {
         .Thread(thread) => thread.clone()
         .Project(project) => ftll.protocol.ThreadId { value: "project/${project.value}" }
@@ -27,7 +35,7 @@ priv fn gate(command: ftll.protocol.Command, request: ftll.protocol.RequestId) -
 
 priv fn submit(mut run: Scheduler, slot: u64, rpc: u64, call: MachineCall) -> Option<ReadResult> {
     if run.pending.remove(call.request) is .Some(current) {
-        if current.call.peer != call.peer || call.command is .Credentials(_) || current.call.command is .Credentials(_) {
+        if current.call.peer != call.peer || live_reply(call.command) || live_reply(current.call.command) {
             run.pending.insert(call.request.clone(),move current)
             let error = ftll.protocol.RpcError { code: .Conflict, message: "Request ID already in use" }
             return .Some(.Frames(slot,[failure(rpc,error)],false))
@@ -77,7 +85,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             run.waiting.push_back(move request)
             continue
         }
-        if !(pending.call.command is .Credentials(_)) && db.receipt(request.value)? is .Some(previous) {
+        if !live_reply(pending.call.command) && db.receipt(request.value)? is .Some(previous) {
             complete(mut run,listener,request,previous)?
             continue
         }
