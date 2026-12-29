@@ -1,0 +1,87 @@
+namespace ftll.desktop
+
+// Retain the original private footprint on the worker. The UI receives a
+// count, never the names of accounts in the credential store.
+priv struct ReviewedMac {
+    serial: u64
+    footprint: ftll.client.Footprint
+}
+
+priv fn mac_summary(found: ftll.client.Footprint) -> ftll.ui.MacSurvey {
+    ftll.ui.MacSurvey {
+        device: found.device.clone(), local: if found.choice is .Some(saved) { .Some(saved.role == .Commander) } else { .None },
+        folders: found.folders.clone(), accounts: found.accounts.len(), services: found.services.clone(),
+        shim: found.shim.clone(), port: found.port
+    }
+}
+
+priv fn same_survey(a: ftll.client.Footprint, b: ftll.client.Footprint) -> bool {
+    if a.device != b.device || a.shim != b.shim || a.services != b.services || a.port != b.port ||
+        a.folders.len() != b.folders.len() || a.accounts.len() != b.accounts.len() || std.json.encode(a.choice) != std.json.encode(b.choice) { return false }
+    for path in a.folders.keys_view() {
+        if a.folders.lookup(path) != b.folders.lookup(path) { return false }
+    }
+    let left = a.accounts.clone()
+    let right = b.accounts.clone()
+    left.sort()
+    right.sort()
+    left == right
+}
+
+priv fn mac_work(dir: str, mut reviews: Map<u64, ReviewedMac>, move origin: ftll.client.Origin, window: u64,
+    task: ftll.ui.MacTask, serial: u64, stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) -> RoleReply needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, ftll.keychain.Security
+} {
+    if task == .Reveal {
+        if (try ftll.client.show_in_finder()).is_ok() { return .Complete(move origin) }
+        return .Failed(move origin, "Could not reveal the FTLL data folder.")
+    }
+    let previous = reviews.remove(window)
+    let .Ok(found) = try ftll.client.survey() else { return .Failed(move origin, "Could not check this Mac.") }
+    if task == .Survey {
+        let summary = mac_summary(found)
+        reviews.insert(window, ReviewedMac { serial: origin.serial, footprint: move found })
+        return .Survey(move origin, move summary)
+    }
+    let .Some(review) = previous else { return .Failed(move origin, "Check this Mac again before continuing.") }
+    if serial == 0 || review.serial != serial || !same_survey(review.footprint, found) {
+        return .Failed(move origin, "This Mac changed. Review it again before continuing.")
+    }
+    let local = found.choice is .Some(saved) && saved.role == .Commander
+    if task == .Role(local) { return .Failed(move origin, "This Mac already has that role.") }
+    // A reconnect can start ftll up. Retire the session and device writers
+    // before stopping the service or changing any files.
+    reviews.clear()
+    if stop.try_send(true).is_err() || !((try stopped.recv()) is .Ok(true)) {
+        return .Failed(move origin, "Could not close the current session. Restart FTLL.")
+    }
+    let ok = match task {
+        .Role(true) => (try ftll.client.choose(dir, ftll.client.Choice { role: .Commander })).is_ok()
+        .Role(false) => { let result: Option<()> = try ftll.client.stop_commander(review.footprint); result.is_some() }
+        .Remove => { let result: Option<()> = try ftll.client.remove_local(review.footprint); result.is_some() }
+        _ => false
+    }
+    if !ok { return .Failed(move origin, "The change did not finish. Restart FTLL and check this Mac again.") }
+    .Changed(move origin, task)
+}
+
+priv fn mac_busy(desk: Desktop) -> bool {
+    for page in desk.pages {
+        if page.state.preferences.mac.busy is .Some(.Remove) || page.state.preferences.mac.busy is .Some(.Role(_)) { return true }
+    }
+    false
+}
+
+priv fn mac_blocked(desk: Desktop) -> bool {
+    if desk.pages.len() != 1 || desk.remembered.writing.is_some() { return true }
+    for page in desk.pages {
+        let app = page.state
+        if ftll.ui.files_dirty(app) || !app.draft.is_empty() || !app.attachments.is_empty() || !app.quote.is_empty() ||
+            app.pending_submit.is_some() || app.creating.is_some() || app.editing.is_some() || app.prompts.pending.is_some() ||
+            !app.conversations.is_empty() || app.preferences.remember.pending.is_some() || app.preferences.host.saving { return true }
+        for key in app.drafts.keys() {
+            if app.drafts.get_view(key) is .Some(draft) && (!draft.draft.is_empty() || !draft.quote.is_empty() || !draft.files.is_empty()) { return true }
+        }
+    }
+    false
+}

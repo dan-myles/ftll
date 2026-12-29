@@ -22,13 +22,27 @@ priv fn local_failed(mut desk: Desktop, origin: ftll.client.Origin, move reason:
     false
 }
 
-priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>, choices: std.sync.Channel<RoleJob>) -> bool {
+priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>, choices: std.sync.Channel<RoleJob>) -> bool {
     let redraw = false
     let effects = ftll.ui.take_preferences(mut page.state)
     for effect in move effects {
         let serial = effect.serial
         let origin = area_origin(page.state, serial)
         let accepted = match move effect.request {
+            .Survey => submit_role(choices, .Mac(move origin, page.id, .Survey, 0))
+            .RevealData => submit_role(choices, .Mac(move origin, page.id, .Reveal, 0))
+            change if change is .ChangeRole || change is .RemoveMac => {
+                if blocked {
+                    ftll.ui.preference_failed(mut page.state, serial, "Close other windows and finish pending edits before changing this Mac.")
+                    redraw = true
+                    continue
+                }
+                match change {
+                    .ChangeRole(review, local) => submit_role(choices, .Mac(move origin, page.id, .Role(local), review))
+                    .RemoveMac(review) => submit_role(choices, .Mac(move origin, page.id, .Remove, review))
+                    _ => false
+                }
+            }
             .LoadDevice => requests.try_send(.LoadSettings(move origin)).is_ok()
             .Device { key, value } => requests.try_send(.SetDevice(move origin, effect.revision, move key, move value)).is_ok()
             .InstallCli => requests.try_send(.InstallCli(move origin)).is_ok()

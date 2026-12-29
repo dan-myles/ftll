@@ -20,50 +20,57 @@ pub fn main() -> u8 {
             }
             i += 1
         }
-        let ops = std.sync.Channel.new<ftll.client.Op>(64)
-        defer { ops.close_drain { move op => ftll.client.discard(move op) } }
-        let updates = std.sync.Channel.new<ftll.client.Update>(256)
-        defer updates.release()
-        let installs = std.sync.Channel.new<ftll.client.Installation>(12)
-        defer installs.release()
-        let requests = std.sync.Channel.new<ftll.client.DeviceRequest>(8)
-        defer requests.release()
-        let events = std.sync.Channel.new<ftll.client.DeviceEvent>(8)
-        defer events.release()
-        let choices = std.sync.Channel.new<RoleJob>(4)
-        defer choices.release()
-        let replies = std.sync.Channel.new<RoleReply>(8)
-        defer { replies.close_drain { move reply => discard_reply(move reply) } }
-        let dark = !args.contains("--light")
-        if !name.is_empty() {
-            let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
-            if name.starts_with("thread-3d") && !lighthouse(mut scene) { return 2 }
-            if name == "fleet-devices-live" {
-                let .Ok(clip) = try std.sys.Fs.read("blood/video/examples/screen.h264") else { return 2 }
-                let .Ok(stream) = try ftll.video.simlock_frames_from_annexb(clip,360,780,20) else { return 2 }
-                let .Ok(first) = try sample_phone(stream,4) else { return 2 }
-                scene.machines.phones[0].video = move first
-                let .Ok(second) = try sample_phone(stream,21) else { return 2 }
-                scene.machines.phones[1].video = move second
+        let restarting = false
+        loop {
+            let ops = std.sync.Channel.new<ftll.client.Op>(64)
+            defer { ops.close_drain { move op => ftll.client.discard(move op) } }
+            let updates = std.sync.Channel.new<ftll.client.Update>(256)
+            defer updates.release()
+            let installs = std.sync.Channel.new<ftll.client.Installation>(12)
+            defer installs.release()
+            let requests = std.sync.Channel.new<ftll.client.DeviceRequest>(8)
+            defer requests.release()
+            let events = std.sync.Channel.new<ftll.client.DeviceEvent>(8)
+            defer events.release()
+            let choices = std.sync.Channel.new<RoleJob>(4)
+            defer choices.release()
+            let replies = std.sync.Channel.new<RoleReply>(8)
+            defer { replies.close_drain { move reply => discard_reply(move reply) } }
+            let dark = !args.contains("--light")
+            if !name.is_empty() {
+                let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
+                if name.starts_with("thread-3d") && !lighthouse(mut scene) { return 2 }
+                if name == "fleet-devices-live" {
+                    let .Ok(clip) = try std.sys.Fs.read("blood/video/examples/screen.h264") else { return 2 }
+                    let .Ok(stream) = try ftll.video.simlock_frames_from_annexb(clip,360,780,20) else { return 2 }
+                    let .Ok(first) = try sample_phone(stream,4) else { return 2 }
+                    scene.machines.phones[0].video = move first
+                    let .Ok(second) = try sample_phone(stream,21) else { return 2 }
+                    scene.machines.phones[1].video = move second
+                }
+                provide { ftll.ui.Scripted } { return window(move scene, args, path, false, ops, updates, installs, requests, events, choices, replies) }
             }
-            provide { ftll.ui.Scripted } { return window(move scene, args, path, false, ops, updates, installs, requests, events, choices, replies) }
-        }
-        if args.contains("--pair-stdin") && args.contains("--run-here") { return 2 }
-        if args.contains("--pair-stdin") {
-            provide { ftll.keychain.Security } {
-                ftll.client.pair_stdin() catch {
-                    ftll.link.LinkError.PinMismatch => { std.sys.Stdio.eprintln("Construct certificate changed. Connection refused"); return 2 }
-                    ftll.link.LinkError.Protocol(message) => { std.sys.Stdio.eprintln(message); return 2 }
-                    _ => { std.sys.Stdio.eprintln("Could not pair with Construct"); return 2 }
+            if !restarting {
+                if args.contains("--pair-stdin") && args.contains("--run-here") { return 2 }
+                if args.contains("--pair-stdin") {
+                    provide { ftll.keychain.Security } {
+                        ftll.client.pair_stdin() catch {
+                            ftll.link.LinkError.PinMismatch => { std.sys.Stdio.eprintln("Construct certificate changed. Connection refused"); return 2 }
+                            ftll.link.LinkError.Protocol(message) => { std.sys.Stdio.eprintln(message); return 2 }
+                            _ => { std.sys.Stdio.eprintln("Could not pair with Construct"); return 2 }
+                        }
+                    }
+                }
+                if args.contains("--run-here") {
+                    let .Some(dir) = ftll.client.root() else { return 2 }
+                    ftll.client.choose(dir, ftll.client.Choice { role: .Commander }) catch { _ => { std.sys.Stdio.eprintln("Cannot save role"); return 2 } }
                 }
             }
+            let config = provide { ftll.keychain.Security } { try ftll.client.launch() }
+            let status = provide { ftll.keychain.Security } { live_window(config, ops, updates, installs, requests, events, choices, replies, dark, args, path) }
+            if status != 3 { return status }
+            restarting = true
         }
-        if args.contains("--run-here") {
-            let .Some(dir) = ftll.client.root() else { return 2 }
-            ftll.client.choose(dir, ftll.client.Choice { role: .Commander }) catch { _ => { std.sys.Stdio.eprintln("Cannot save role"); return 2 } }
-        }
-        let config = provide { ftll.keychain.Security } { try ftll.client.launch() }
-        provide { ftll.keychain.Security } { live_window(config, ops, updates, installs, requests, events, choices, replies, dark, args, path) }
     }
 }
 
@@ -74,20 +81,51 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     let .Ok(local) = try ftll.client.device_launch() else { return 2 }
     let .Some(dir) = ftll.client.root() else { return 2 }
     let saved = try ftll.client.choice(dir)
-    let first = saved is .Ok(.None) && config is .Err(_)
+    let unpaired = saved is .Ok(.Some(ftll.client.Choice { role: .Client, .. })) && config is .Err(.Protocol("Pair with a Construct to connect"))
+    let first = unpaired || (saved is .Ok(.None) && config is .Err(_))
     let .Ok(env) = try role_env() else { return 2 }
     let selected = std.sync.Channel.new<ftll.client.Launch>(1)
     defer selected.release()
     let app = ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting", connection: "Connecting" }
     if saved is .Ok(.Some(choice)) { app.preferences.local = choice.role == .Commander }
     if first { app.preferences.setup = ftll.ui.Onboarding { open: true, launch: true } }
+    let stop = std.sync.Channel.new<bool>(1)
+    defer stop.release()
+    let stopped = std.sync.Channel.new<bool>(1)
+    defer stopped.release()
     let result: u8 = 2
     scope {
         let setup = fork {
             provide { std.sys.Env.Fixed(env.clone()) } {
-                roles(first, choices, selected, replies)
+                roles(first, stop, stopped, choices, selected, replies)
             }
         }
+        // Task cancellation is scope-wide. Keep the role worker and UI
+        // outside this scope so that a reviewed change can await teardown.
+        let session = fork {
+            run_session(config, local, first, selected, ops, updates, installs, requests, events, stop)
+            let _ = stopped.try_send(true)
+        }
+        result = provide { Live(ops.sink(), installs.sink()) } {
+            window(move app, args, path, true, ops, updates, installs, requests, events, choices, replies)
+        }
+        choices.close()
+        replies.close()
+        stop.close()
+        std.tasks.Task.join_ok(move session)
+        std.tasks.Task.cancel(move setup)
+        while choices.try_recv() is .Ok(job) { discard_role(move job) }
+    }
+    result
+}
+
+priv fn run_session(config: Result<ftll.client.Launch, ftll.link.LinkError>, local: ftll.client.Launch, first: bool,
+    selected: std.sync.Channel<ftll.client.Launch>, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>,
+    installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>,
+    events: std.sync.Channel<ftll.client.DeviceEvent>, stop: std.sync.Channel<bool>) needs {
+    std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
+} {
+    scope {
         let worker = fork {
             if first {
                 if (try selected.recv()) is .Ok(target) { ftll.client.run(target, ops, updates) }
@@ -106,24 +144,18 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
         let updater = fork {
             ftll.client.installer(installs, ops, updates)
         }
-        result = provide { Live(ops.sink(), installs.sink()) } {
-            window(move app, args, path, true, ops, updates, installs, requests, events, choices, replies)
-        }
-        choices.close()
-        replies.close()
+        let _ = stop.recv() catch { std.sync.ChannelClosed {} => false }
+        stop.close()
         selected.close()
         events.close()
-        std.tasks.Task.cancel(move setup)
-        while choices.try_recv() is .Ok(job) { discard_role(move job) }
         requests.close()
-        std.tasks.Task.cancel(move device)
         updates.close()
         installs.close()
         ops.close()
+        std.tasks.Task.cancel(move device)
         std.tasks.Task.cancel(move updater)
         std.tasks.Task.cancel(move worker)
     }
-    result
 }
 
 priv fn design_assets() -> str needs { std.sys.Env, std.sys.Process } {
@@ -265,6 +297,7 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             for _ in 0..8 {
                 let .Ok(reply) = replies.try_recv() else { break }
                 if receive_role(mut desk, move reply) { changed = true }
+                if desk.restart { return 3 }
             }
             for _ in 0..8 {
                 let .Ok(event) = events.try_recv() else { break }
@@ -390,7 +423,8 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             if live {
                 ftll.ui.start_preferences(mut desk.pages[i].state)
                 if sensitive_turn(mut desk.pages[i], ops) { redraw = true }
-                if preferences_turn(mut desk.pages[i], requests, ops, choices) { redraw = true }
+                let blocked = mac_busy(desk) && mac_blocked(desk)
+                if preferences_turn(mut desk.pages[i], blocked, requests, ops, choices) { redraw = true }
             }
             if area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw {
                 r.invalidate(id)
