@@ -401,6 +401,10 @@ priv fn restore_sheet(app: App, mut v: ui.View<Msg>, plan: ftll.protocol.Restore
         ftll.design.rule(mut v, t, "actions-rule")
         v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
             ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+            if !state.note.is_empty() {
+                ftll.design.button(mut v, t, "retry-review", t.word("Review again"), .Files(.Script(rev, .Review)))
+                return
+            }
             let label = if state.rewind.is_some() { t.word("Restore selected files and rewind") }
                 else if selected == 1 { t.word("Restore 1 file") }
                 else if t.language == .Spanish { "Restaurar $selected archivos" } else { "Restore $selected files" }
