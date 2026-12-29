@@ -76,3 +76,27 @@ test "wake retries share a durable inbox entry and disable invalidates old pause
         assert db.last_seq()? == 3
     }
 }
+
+test "replaying a committed PM failure trips the breaker once and closes the named wake" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(":memory:", "log_a", true)?
+        defer ftll.store.close(move mirror)
+        db.batch("INSERT INTO mirrors(log,machine) VALUES('log_a','m');
+            INSERT INTO hub_feeds VALUES('log_a',0);
+            INSERT INTO hubs(project,pm,failures,updated) VALUES('p','pm',4,0);
+            INSERT INTO hub_sessions(thread,project,machine,reason,at) VALUES('pm','p','m','start',0);
+            INSERT INTO hub_wakes(project,pm,at,sources,events,churn,text,state,run) VALUES('p','pm',1,'[]',1,0,'queued','sent',NULL),('p','pm',2,'[]',1,0,'named','sent','r')")?
+        let json = r#"{"event":"run.finished","thread":"pm","run":"r","outcome":{"status":"failed","message":"stopped"}}"#
+        let _ = mirror.execute("INSERT INTO events(at,thread,shell,json) VALUES(1,'pm',0,?1)", [.Text(json)])?
+        let _ = relay_batch(db, mirror, 10)?
+        let _ = relay_batch(db, mirror, 11)?
+        assert db.integer("SELECT fed FROM hub_feeds", [])? == 1
+        assert db.integer("SELECT count(*) FROM hub_wakes WHERE run IS NULL AND state='sent'", [])? == 1
+        assert db.integer("SELECT count(*) FROM hub_wakes WHERE run='r' AND state='failed'", [])? == 1
+        assert db.integer("SELECT failures FROM hubs WHERE alert IS NOT NULL AND pm_failures=1", [])? == 5
+        assert db.last_seq()? == 1
+    }
+}
+

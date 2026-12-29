@@ -2,6 +2,11 @@
 
 Paths are relative to `native/crates/ftll-commander/src`. This is a work in progress. A row with a target describes only the behavior present there. Missing work blocks cutover.
 
+Worker dependency on ftll.store: declare the stateless Sqlite extern service
+shareable. SQLite is already compiled with SQLITE_THREADSAFE=1. Blood rejects
+opening even a new connection on a worker while that service is unshareable.
+The registry connection must remain on its owner.
+
 | Reference | Blood files | Coverage |
 | --- | --- | --- |
 | `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. Accurate revoke counts and iroh remain. |
@@ -36,7 +41,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `hub/dream/tool.rs` |  | Missing |
 | `hub/federation.rs` |  | Missing |
 | `hub/grooming.rs` |  | Missing |
-| `hub/inbox.rs` | [notices.blood](notices.blood) | Notice replies. Worker and PM completion feeds remain. |
+| `hub/inbox.rs` | [notices.blood](notices.blood) | Notice replies and [mirrored completions](hub_feed.blood) for workers and PMs, including replay and breaker trips. |
 | `hub/memory.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | File, request and probation counts. File operations remain. |
 | `hub/memory/diff.rs` |  | Missing |
 | `hub/memory/disk.rs` |  | Missing |
@@ -44,7 +49,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. [Hub subscriptions](hub_read.blood) include sessions, activity, workers, inbox and wakes. [Hub commands](hub_write.blood) update state and events atomically. Runtime and external subject contributions remain. |
 | `hub/outbox.rs` | [notices.blood](notices.blood) | Lead notices, deduplication and atomic answers. Chief integration and tool registration remain. |
 | `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |
-| `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads. Ingestion remains. |
+| `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads and [per-run role accounting](hub_feed.blood). |
 | `hub/wake.rs` | [schema.blood](schema.blood) | Tables only. |
 | `lib.rs` | [config.blood](config.blood), [subjects.blood](subjects.blood) | Startup, lock and subject interface. Full task lifecycle remains. |
 | `listen.rs` | [listen.blood](listen.blood), [config.blood](config.blood) | Loopback and LAN TCP. Additional specific addresses and inherited listeners remain. |

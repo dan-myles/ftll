@@ -1,0 +1,111 @@
+namespace ftll.construct
+
+priv fn spend(db: ftll.store.Db, mirror: ftll.store.Db, project: str, role: ftll.protocol.hub.project.UsageRole, thread: str, run: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for json in mirror.strings("SELECT json FROM items WHERE thread=?1 AND run=?2 ORDER BY ordinal DESC LIMIT 64", [.Text(thread.clone()), .Text(run.clone())])? {
+        let .Ok(item) = try std.json.decode<ftll.protocol.TurnItem>(json) else { continue }
+        let .Usage { usage } = item.body else { continue }
+        let input = usage.input + usage.cache_read + usage.cache_write
+        let output = usage.output + usage.reasoning
+        let _ = db.execute("INSERT OR IGNORE INTO hub_usage(run,project,role,input,output,cost,at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            [.Text(run.clone()), .Text(project.clone()), .Text(role.name()), .Integer(std.num.min(input, 9223372036854775807).to_i64()), .Integer(std.num.min(output, 9223372036854775807).to_i64()), .Real(usage.cost), .Integer(now)])?
+        return
+    }
+}
+
+priv fn finish_pm(db: ftll.store.Db, project: str, run: str, result: ftll.protocol.RunOutcome, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    match result {
+        .Completed => { let _ = db.execute("UPDATE hubs SET pm_failures=0 WHERE project=?1", args)? }
+        .Failed { .. } => { let _ = db.execute("UPDATE hubs SET pm_failures=pm_failures+1 WHERE project=?1", args)? }
+        .Interrupted { .. } => {}
+    }
+    let rows = db.query("SELECT id FROM hub_wakes WHERE project=?1 AND state='sent' AND (run=?2 OR run IS NULL) ORDER BY run IS NULL,id LIMIT 1", [.Text(project.clone()), .Text(run.clone())])?
+    if rows.is_empty() { return }
+    let failures = db.integer("SELECT failures FROM hubs WHERE project=?1", args)?
+    let done = result is .Completed
+    if done { failures = 0 }
+    if result is .Failed { .. } { failures += 1 }
+    let _ = db.execute("UPDATE hub_wakes SET state=?2 WHERE id=?1", [.Integer(rows[0][0].integer()?), .Text(if done { "done" } else { "failed" })])?
+    let _ = db.execute("UPDATE hubs SET failures=?2 WHERE project=?1", [.Text(project.clone()), .Integer(failures)])?
+    if failure_alert(failures.to_u32(), now) is .Some(alert) {
+        let _ = db.execute("UPDATE hubs SET alert=?2 WHERE project=?1", [.Text(project.clone()), .Text(std.json.encode(alert))])?
+        append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Tripped { project: ftll.protocol.ProjectId { value: project.clone() }, alert: alert.clone() }))?
+    }
+}
+
+priv fn inbox_quote(db: ftll.store.Db, text: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT substr(s,1,300) || CASE WHEN length(s)>300 THEN ' …' ELSE '' END FROM (SELECT replace(?1,char(10),' ') AS s)", [.Text(text.trim())])? ?? ""
+}
+
+priv fn finish_worker(db: ftll.store.Db, mirror: ftll.store.Db, project: str, thread: str, result: ftll.protocol.RunOutcome, machine: str, title: str, origin: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let detail = "thread $thread"
+    let how = match result {
+        .Completed => "finished"
+        .Failed { message } => { let quote = inbox_quote(db, message)?; detail.push("; failed: $quote"); "failed" }
+        .Interrupted { reason } => { let quote = inbox_quote(db, reason)?; detail.push("; stopped: $quote"); "was stopped" }
+    }
+    let kind = if result is .Completed { "thread_completed" } else { "thread_failed" }
+    let label = if title.trim().is_empty() { "A thread" } else { title.clone() }
+    let summary = "$label $how on $machine"
+    if mirror.optional("SELECT id FROM items WHERE thread=?1 AND json_extract(json,'$.body.type')='assistant_message' ORDER BY ordinal DESC LIMIT 1", [.Text(thread.clone())])? is .Some(id) {
+        if mirror.item(id)? is .Some(json) {
+            let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+            if item.body is .AssistantMessage { text, .. } && !text.trim().is_empty() {
+                let quote = inbox_quote(db, text)?
+                detail.push("; its last message: \"$quote\"")
+            }
+        }
+    }
+    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,thread,machine,summary,detail,origin,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        [.Text(project.clone()), .Text(kind), .Text(thread.clone()), .Text(machine.clone()), .Text(summary), .Text(detail), .Text(origin.clone()), .Integer(now)])?
+}
+
+priv fn feed_completion(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, thread: str, run: str, result: ftll.protocol.RunOutcome, origin: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(thread.clone())]
+    if db.optional("SELECT project FROM hub_sessions WHERE thread=?1", args)? is .Some(project) {
+        spend(db, mirror, project, .Orchestrator, thread, run, now)?
+        finish_pm(db, project, run, result, now)?
+        return
+    }
+    let title = ""
+    let dreaming = false
+    if mirror.thread(thread)? is .Some(json) {
+        let t = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+        title = t.title.clone()
+        if db.integer("SELECT count(*) FROM dream_runs WHERE thread=?1 AND project=?2", [.Text(thread.clone()), .Text(t.project.value.clone())])? != 0 {
+            spend(db, mirror, t.project.value, .Dream, thread, run, now)?
+            dreaming = true
+        }
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_children'", [])? == 0 { return }
+    if db.optional("SELECT s.project FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent JOIN hubs h ON h.project=s.project AND h.enabled=1 WHERE c.thread=?1", args)? is .Some(project) {
+        if !dreaming { spend(db, mirror, project, .Worker, thread, run, now)? }
+        finish_worker(db, mirror, project, thread, result, machine, title, origin, now)?
+    } else if !dreaming {
+        if db.optional("SELECT s.project FROM tool_children c JOIN tool_children w ON w.thread=c.parent JOIN hub_sessions s ON s.thread=w.parent JOIN hubs h ON h.project=s.project AND h.enabled=1 WHERE c.thread=?1", args)? is .Some(project) {
+            spend(db, mirror, project, .Delegate, thread, run, now)?
+        }
+    }
+}
+
+// The mirror commits first. Advancing fed with every derived row makes a crash
+// between those commits replayable even when shell relay has already caught up.
+priv fn feed_hubs(db: ftll.store.Db, mirror: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let log = mirror.log()?
+    let last = mirror.last_seq()?
+    let args: Vec<ftll.store.Value> = [.Text(log.clone())]
+    let rows = db.query("SELECT fed FROM hub_feeds WHERE log=?1", args)?
+    if !rows.is_empty() {
+        let fed = rows[0][0].integer()?
+        if fed >= last || db.integer("SELECT EXISTS(SELECT 1 FROM hubs WHERE enabled=1)", [])? == 0 { return }
+        let machine = db.optional("SELECT machine FROM mirrors WHERE log=?1", args)? ?? ""
+        for row in mirror.query("SELECT seq,json FROM events WHERE seq>?1 AND seq<=?2 AND json_extract(json,'$.event')='run.finished' ORDER BY seq", [.Integer(fed), .Integer(last)])? {
+            let seq = row[0].integer()?
+            let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
+            let .RunFinished { thread, run, outcome_ } = event else { fail .Invalid }
+            feed_completion(db, mirror, machine, thread.value, run.value, outcome_, "$log:$seq", now)?
+        }
+    }
+    let _ = db.execute("INSERT INTO hub_feeds(log,fed) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET fed=max(fed,excluded.fed)", [.Text(log.clone()), .Integer(last)])?
+}
+

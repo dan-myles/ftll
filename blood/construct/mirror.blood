@@ -92,7 +92,7 @@ priv fn append_batch(mirror: ftll.store.Db, records: Vec<ftll.protocol.EventReco
     mirror.commit()?
 }
 
-pub fn relay_shell(db: ftll.store.Db, mirror: ftll.store.Db) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn relay_batch(db: ftll.store.Db, mirror: ftll.store.Db, now: i64) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let log = mirror.log()?
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
@@ -110,6 +110,7 @@ pub fn relay_shell(db: ftll.store.Db, mirror: ftll.store.Db) -> i64 needs { ftll
         let _ = db.relay(row)?
         count += 1
     }
+    feed_hubs(db, mirror, now)?
     let _ = db.execute("UPDATE mirrors SET relayed=?2 WHERE log=?1", [.Text(log), .Integer(through)])?
     db.commit()?
     count
@@ -120,7 +121,7 @@ pub fn Feeds.ingest(mut feeds: Feeds, db: ftll.store.Db, mirror: ftll.store.Db, 
         fail Rejected { code: "conflict", message: "Mirror feed superseded" }
     }
     append_batch(mirror, records, now)?
-    relay_shell(db, mirror)?
+    relay_batch(db, mirror, now)?
 }
 
 pub fn recover(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Fs } fails { ftll.store.Error, Rejected, std.sys.IoError } {
@@ -130,8 +131,13 @@ pub fn recover(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite,
         let path = mirror_path(dir, log)?
         let mirror = ftll.store.open_mirror(path, log, row[1].integer()? == 0)?
         defer ftll.store.close(move mirror)
-        let _ = relay_shell(db, mirror)?
+        let _ = relay_batch(db, mirror, now)?
     }
     recover_registry(db, now)?
     resume_answers(db, dir, now)?
+}
+
+
+pub fn relay_shell(db: ftll.store.Db, mirror: ftll.store.Db) -> i64 needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    relay_batch(db, mirror, now_ms())?
 }
