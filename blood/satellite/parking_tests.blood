@@ -33,9 +33,23 @@ test "Archived worktrees keep shared and dirty files and recover both sides of a
         assert !eligible(db,id,setting,86400002)?
         let _ = append_event(db,.ThreadDeleted { thread: other.id.clone() },4)?
         let .Some(job) = park_job(db,id,.None)? else { fail ftll.store.Error.Invalid }
+        std.sys.write_text("$dir/.git/info/exclude","node_modules/\ntarget/\n.env*\n")?
+        for output in ["node_modules","target"] {
+            std.sys.Fs.make_dir_all("$path/$output")?
+            std.sys.write_text("$path/$output/cache","generated")?
+        }
+        std.sys.write_text("$path/.env","local")?
+        assert park_locked(data,job)? is .Unchanged
+        assert std.sys.Fs.read_text("$path/.env")? == "local"
+        std.sys.Fs.remove("$path/.env")?
         let .Mark(branch) = park_locked(data,job)? else { fail ftll.store.Error.Invalid }
         mark_parked(db,id,.Some(branch.clone()),5)?
         let .Some(armed) = park_job(db,id,.None)? else { fail ftll.store.Error.Invalid }
+        std.sys.Fs.make_dir_all("$path/app")?
+        std.sys.write_text("$path/app/.env.local","local")?
+        assert park_locked(data,armed)? is .Clear
+        assert std.sys.Fs.read_text("$path/app/.env.local")? == "local"
+        std.sys.Fs.remove("$path/app/.env.local")?
         std.sys.write_text("$path/later","local")?
         assert park_locked(data,armed)? is .Clear
         assert std.sys.Fs.read_text("$path/later")? == "local"

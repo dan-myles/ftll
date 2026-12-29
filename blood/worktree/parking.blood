@@ -10,7 +10,11 @@ pub fn parking_marker(ws: ftll.protocol.Workspace, projects: [str]) -> str
     let item = listed(projects[0],ws.path)?
     let .Some(branch) = removable(ws.path)? else { fail .Invalid }
     if item.branch != .Some(branch.clone()) { fail .Invalid }
-    if !read(ws.path,["status","--porcelain","-z","--ignored","--untracked-files=normal"])?.is_empty() { fail .Invalid }
+    // Git removes ignored build products with a clean worktree. Check only
+    // ignored, untracked environment files, including ones in subprojects.
+    let local = read(ws.path,["ls-files","--others","--ignored","--exclude-standard","-z","--",
+        ":(glob,icase)**/.env",":(glob,icase)**/.env.*",":(glob,icase)**/.envrc",":(glob,icase)**/.envrc.*"])?
+    if !local.is_empty() { fail .IgnoredEnvironment }
     branch.clone()
 }
 

@@ -126,7 +126,7 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
 // Run from the process entry thread. It is the sole database writer. The
 // socket poller and blocking command workers wake it by sending channel jobs.
 pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, listener: Listener, db: ftll.store.Db, move state: Orchestrator)
-    needs { pty.PtySys, ftll.terminals.JobControl, ftll.backend.Backend, ftll.keychain.Security, ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
+    needs { std.sys.Stdio, pty.PtySys, ftll.terminals.JobControl, ftll.backend.Backend, ftll.keychain.Security, ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
         ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl, MachineServices }
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError } {
     // A previous process may have stopped after the refusal but before

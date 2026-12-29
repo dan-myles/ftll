@@ -1,6 +1,7 @@
 namespace ftll.worktree
 
 pub enum Error {
+    IgnoredEnvironment,
     Invalid,
     Timeout,
     TooLarge,

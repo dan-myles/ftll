@@ -67,10 +67,14 @@ priv fn eligible(db: ftll.store.Db, id: ftll.protocol.ThreadId, settings: ftll.p
         OR EXISTS(SELECT 1 FROM queue WHERE thread=?1)",[.Text(id.value.clone()),.Text(ws.path.clone())])? == 0
 }
 
+priv fn log_environment(thread: ftll.protocol.ThreadId) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Kept the archived worktree for thread ${std.json.encode(thread)} because it contains an ignored .env or .envrc file.")
+}
+
 // The writer owns the thread gate. Workers acquire all repository and file
 // stripes in the same order as Git writes and reread the persisted decision.
 priv fn park_locked(data: str, job: ParkJob)
-    -> Parked needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ftll.store.Sqlite }
+    -> Parked needs { std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ftll.store.Sqlite }
     fails { ftll.protocol.RpcError, ftll.store.Error, ftll.worktree.Error, std.os.Errno, std.sys.IoError } {
     let ws = job.workspace
     let projects: Vec<str> = []
@@ -106,10 +110,17 @@ priv fn park_locked(data: str, job: ParkJob)
     if !eligible(db,job.thread,checkout_settings(data)?,std.sys.Clock.wall().ns/1000000)? {
         return if exists && ws.parked.is_some() { .Clear } else { .Unchanged }
     }
-    if ws.parked.is_none() { return .Mark(ftll.worktree.parking_marker(ws,projects)?) }
+    if ws.parked.is_none() {
+        let marker = ftll.worktree.parking_marker(ws,projects) catch {
+            ftll.worktree.Error.IgnoredEnvironment => { log_environment(job.thread); return .Unchanged }
+            e => fail e
+        }
+        return .Mark(move marker)
+    }
     // A failed rename leaves the original tree. Once it has moved, keep
     // the marker so the next pass can finish removing the private copy.
     ftll.worktree.park_checkout(home,ws,projects) catch {
+        ftll.worktree.Error.IgnoredEnvironment => { log_environment(job.thread); return .Clear }
         _ => { if std.sys.Fs.exists(ws.path)? { return .Clear }; return .Unchanged }
     }
     .Unchanged

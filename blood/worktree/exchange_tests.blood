@@ -45,6 +45,11 @@ test "group exchange rejects stale data and replays without swapping twice" {
         assert unsafe_result.is_none()
         std.sys.Fs.remove("$root/unowned")?
         for member in members { std.sys.write_text("$root/${member.folder}/file", "clean")? }
+        std.sys.write_text("$base/q/.git/info/exclude","build-cache\n")?
+        std.sys.write_text("$root/q/build-cache","generated")?
+        let ignored: Option<str> = try parking_marker(ws,request.projects)
+        assert ignored.is_none()
+        std.sys.Fs.remove("$root/q/build-cache")?
         ws.parked = .Some(parking_marker(ws,request.projects)?)
         park_checkout(base,ws,request.projects)?
         assert !std.sys.Fs.exists(root)?
