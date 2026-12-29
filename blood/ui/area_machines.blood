@@ -210,6 +210,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             app.machines.thread_builds = app.machines.thread_panel && app.machines.page == .Builds
         }
         .MoveMenu => {
+            if !move_source_online(app) { return }
             if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
             app.machines.selected = ""
             app.machines.error = ""
@@ -218,7 +219,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .RetryMove(id) => {
             let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
             let .Some(x) = app.side.list.rows[i].moving else { return }
-            if x.id != id || x.step != .Failed || app.connection != "Connected" || app.machines.fleet.is_none() { return }
+            if x.id != id || x.step != .Failed || app.connection != "Connected" || !move_source_online(app) { return }
             if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
             app.machines.selected = x.to.value.clone()
             app.machines.error = ""

@@ -19,6 +19,14 @@ priv fn watch_thread_machines(mut app: App) {
     }
 }
 
+priv fn move_source_online(app: App) -> bool {
+    let .Some(f) = app.machines.fleet else { return false }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
+    let .Some(host) = app.side.list.rows[i].data.machine else { return false }
+    for e in f.machines { if e.machine.id == host { return f.admin && e.machine.status == .Online } }
+    false
+}
+
 priv fn machine_strip_height(app: App) -> f32 {
     let .Some(i) = app.side.list.index.lookup(app.thread) else { return 0.0 }
     let row = app.side.list.rows[i]
@@ -51,7 +59,7 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
             let retained = x.step == .Failed && app.connection == "Connected" && row.data.machine == .Some(x.from_.clone())
             let title = if retained { "Your thread and changes stayed on $source" } else { "${side_transfer_text(x)} · $source → $target" }
             ftll.design.row(mut v,t,"progress",title,ftll.design.Row { detail, indent: 0.0 })
-            if retained && app.machines.fleet is .Some(f) && f.admin {
+            if retained && move_source_online(app) {
                 ftll.design.button(mut v,t,"retry","Try again",.Machines(.RetryMove(x.id.clone())))
             } else if x.step == .Failed {
                 ftll.design.button(mut v,t,"review","Machines",.Machines(.Command(0)))

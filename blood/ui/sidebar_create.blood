@@ -38,6 +38,14 @@ priv fn thread_host_issue(app: App, id: ftll.protocol.MachineId) -> str {
     "Unavailable"
 }
 
+priv fn side_saved_machine(app: App, owner: u64) -> Option<ftll.protocol.MachineId> {
+    let .Some(project) = app.side.list.projects.get_view(owner) else { return .None }
+    let .Some(id) = app.side.places.lookup(project.id.value) else { return .None }
+    if app.machines.fleet.is_some() && !thread_host_issue(app,id).is_empty() { return .None }
+    for c in project.checkouts { if c.machine == id { return .Some(id.clone()) } }
+    .None
+}
+
 priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
     let seen: Set<str> = Set.new()
     let selected = app.side.setup.machine
@@ -96,6 +104,11 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
     ftll.design.paragraph(mut v,t,"help","A new thread in ${projects[owner].name}. Its agent, files and git live on that machine.",t.ink2)
     side_machines(app, mut v, .Some(owner))
     let use_tree = side_default_workspace(app, projects[owner].id) is .NewWorktree
+    if app.side.setup.machine is .Some(id) && !thread_host_issue(app,id).is_empty() {
+        ftll.design.paragraph(mut v,t,"unavailable","Choose an available machine or Automatic to start.",t.ink2)
+        side_option(mut v,t,"Cancel",.Cancel)
+        return
+    }
     if app.side.setup.pick_host {
         ftll.design.rule(mut v,t,"line")
         v.row("actions",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -149,6 +162,7 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
     }
     let on_: ftll.protocol.placement.Place = if app.side.setup.machine is .Some(id) { .Machine { machine: id.clone() } } else { .Auto }
     let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: project.clone(), workspace: move workspace, on_: move on_ }))
+    app.side.place_request = .Some((serial, project.clone(), app.side.setup.machine.clone()))
     if !app.side.setup.pick_host && app.side.setup.members.is_empty() {
         app.side.workspace_request = .Some((serial, move project, worktree))
     }

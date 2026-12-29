@@ -337,6 +337,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 app.side.menu_y = ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X4
             }
             if menu == .Add || menu is .Workspace || menu is .Attach || menu == .Create { app.side.setup = SideSetup {} }
+            if menu is .Workspace(p) { app.side.setup.machine = side_saved_machine(app,p) }
             app.side.menu = menu
             app.side.edit = ""
             if menu == .GitHub {
@@ -412,7 +413,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .New(p, worktree) => {
             if app.side.opening.is_some() || p >= app.side.list.projects.len() { return }
             if app.side.list.projects[p].checkouts.len() > 1 {
-                app.side.setup = SideSetup { pick_host: !worktree }
+                app.side.setup = SideSetup { pick_host: !worktree, machine: side_saved_machine(app,p) }
                 app.side.edit = ""
                 app.side.menu = .Workspace(p)
                 return
