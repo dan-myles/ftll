@@ -2,6 +2,7 @@ namespace ftll.design
 
 priv fn artwork_names(page: str) -> Vec<str> {
     match page {
+        "gallery/cover" => ["station/phase"]
         "brand/identity" => ["brand/lorenz-112", "brand/wordmark"]
         "brand/construct" => ["brand/construct-16", "brand/construct-22", "brand/construct-24", "brand/construct-32", "brand/construct-48", "brand/construct-64", "brand/construct-small", "brand/construct", "brand/maya-small"]
         "brand/network-devices" => ["onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-mac", "onboarding/particle-vm", "onboarding/particle-terminal"]
@@ -19,6 +20,20 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         g.art.push(art)
     }
     let names = artwork_names(g.page)
+    if g.page == "gallery/network" || g.page == "gallery/connect" {
+        let link = if g.page == "gallery/network" { "radial" } else { "fleet" }
+        let .Ok(bytes) = try std.sys.Fs.read("$root/links/$link.webp") else { return false }
+        let .Some(animation) = flow(move bytes) else { return false }
+        if !animation.advance() { return false }
+        let .Some(frame) = upload(mut sh, animation.frame) else { return false }
+        g.art.push(frame)
+        names = ["brand/construct", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm", "onboarding/particle-terminal", "onboarding/particle-mac"]
+    }
+    if g.page == "gallery/glass" {
+        let .Some(pixels) = wallpaper(g.t.dark, 720, 450) else { return false }
+        let .Some(art) = upload(mut sh, pixels) else { return false }
+        g.art.push(art)
+    }
     if g.page.starts_with("brand/") && names.is_empty() && g.page != "brand/type" {
         let seconds: f32 = match g.page { "brand/wind" => 0.1, "brand/storm" => 0.4, "brand/swirl" => 0.65, "brand/coalesce" => 0.95, _ => BRAND_LAUNCH_SECONDS }
         let .Ok(bytes) = try std.sys.Fs.read("$root/brand/sand.bin") else { return false }
@@ -28,13 +43,14 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
     }
     if is_screen(g.page) || onboarding_page(g.page) { names.push("brand/wordmark-small") }
     if g.page == "pixel/brand/mark" || g.page == "dither/mark/rest" || g.page == "dither/specimen" { names.push("brand/wordmark-small") }
-    if g.page == "backdrop/photo" || g.page == "gallery/busy" {
+    if g.page == "backdrop/photo" || g.page == "gallery/busy" || g.page == "gallery/chrome" {
         names.push(if g.t.dark { "backdrop/pillars" } else { "backdrop/sounion-sunset" })
         names.push("brand/wordmark-small")
     }
     for name in names {
         let .Ok(bytes) = try std.sys.Fs.read("$root/$name.png") else { return false }
         let .Ok(pixels) = try image.decode(bytes, image.Caps {}) else { return false }
+        if name == "station/phase" { phase_plate(mut pixels, g.t) }
         if name == "brand/wordmark-small" { chrome_horizon(mut pixels, g.t, 0) }
         if name.starts_with("backdrop/") {
             let .Some(print) = photo_print(pixels, g.t.dark, SIZE_SIDEBAR.to_u32()) else { return false }
@@ -125,7 +141,7 @@ priv fn busy_gallery(mut v: ui.View<Event>, g: Gallery) {
         v.stack("sidebar", ui.Box { w: ui.Sizing.fixed(SIZE_SIDEBAR), h: .Fill, style: panel }) { mut v =>
             backdrop(mut v, g.sidebar, "photo", g.art[0].id, ui.Size.new(SIZE_SIDEBAR, SIZE_SIDEBAR * g.art[0].aspect))
             v.col("threads", ui.Box { gap: SPACE_X1, pad: ui.Insets.all(SPACE_X2) }) { mut v =>
-                traffic_lights(mut v, "lights")
+                if g.headless { traffic_lights(mut v, "lights") }
                 v.spacer("inset", .Hug, ui.Sizing.fixed(SPACE_X6))
                 artwork(mut v, "word", g.art[1], 60.0)
                 v.spacer("gap", .Hug, ui.Sizing.fixed(SPACE_X6))

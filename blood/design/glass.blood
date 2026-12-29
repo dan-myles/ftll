@@ -1,0 +1,58 @@
+namespace ftll.design
+
+@derive(Copy, Eq) pub enum Glass { Solid, Frosted, Smoked, Clear }
+
+pub fn glass_panel(t: Theme, glass: Glass, emulated: bool, radius: f32 = RADIUS_FLOAT) -> ui.Style {
+    let solid = t.solid || glass == .Solid || !t.blur
+    let tint = match glass {
+        .Solid => t.panel
+        .Frosted => if t.dark { ui.Color { r: 0.01297788, g: 0.01297788, b: 0.01297787, a: 0.95 } } else { ui.Color { r: 0.93508173, g: 0.92628878, b: 0.90845335, a: 0.9 } }
+        .Smoked => if t.dark { ui.Color { r: 0.00409600, g: 0.00409600, b: 0.00409600, a: 0.84 } } else { ui.Color { r: 0.81433942, g: 0.80365674, b: 0.78206489, a: 0.88 } }
+        .Clear => if t.dark { ui.Color { r: 0.00583200, g: 0.00583200, b: 0.00583200, a: 0.84 } } else { ui.Color { r: 0.97594666, g: 0.96991076, b: 0.95763014, a: 0.82 } }
+    }
+    ui.Style { bg: .Some(if solid { t.panel } else { tint }), vibrancy: !solid && !emulated,
+        frost: if solid || !emulated { 0.0 } else if glass == .Clear { 1.0 } else { 0.625 },
+        ..surface(t, .Pane, radius) }
+}
+
+pub fn wallpaper(dark: bool, width: u32, height: u32) -> Option<image.Image> {
+    if width == 0 || height == 0 || width > 4096 || height > 4096 { return .None }
+    let c: [ui.Color; 5] = if dark {
+        [ui.Color { r: 0.05665972, g: 0.05946927, b: 0.22331896, a: 1.0 },
+        ui.Color { r: -0.00370226, g: 0.03126279, b: 0.08292989, a: 1.0 },
+        ui.Color { r: 0.01383211, g: 0.00636131, b: 0.03173965, a: 1.0 },
+        ui.Color { r: 0.00139821, g: 0.00335538, b: 0.00895604, a: 1.0 },
+        ui.Color { r: -0.01972899, g: 0.06353185, b: 0.07391872, a: 1.0 }]
+    } else {
+        [ui.Color { r: 0.94953398, g: 0.77971814, b: 0.30717980, a: 1.0 },
+        ui.Color { r: 0.97685502, g: 0.26101604, b: 0.06009309, a: 1.0 },
+        ui.Color { r: 0.66795561, g: 0.04679562, b: 0.42683146, a: 1.0 },
+        ui.Color { r: 0.02259069, g: 0.14874918, b: 0.68862844, a: 1.0 },
+        ui.Color { r: -0.02932936, g: 0.46642829, b: 0.51557318, a: 1.0 }]
+    }
+    let xs: [f32; 4] = [0.18,0.78,0.35,0.88]
+    let ys: [f32; 4] = [0.22,0.30,0.85,0.88]
+    let radius: [f32; 4] = [0.42,0.36,0.40,0.30]
+    let keys: [u64; 4] = [0,4,1,0]
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let pixels = Vec.filled<u8>(width.to_u64() * height.to_u64() * 4, 0)
+    for y in 0..height.to_u64() {
+        for x in 0..width.to_u64() {
+            let u = (x.to_f32()*w + y.to_f32()*h) / (w*w + h*h)
+            let col = if u < 0.55 { c[3].mix_srgb(c[2], u/0.55) } else { c[2].mix_srgb(c[1], (u-0.55)/0.45) }
+            for i in 0..4 {
+                let dx = x.to_f32() - xs[i]*w
+                let dy = y.to_f32() - ys[i]*h
+                let dist = std.f32.sqrt(dx*dx+dy*dy) / (radius[i]*std.num.max(w,h))
+                if dist < 1.0 { col = col.mix_srgb(c[keys[i]], 1.0-dist) }
+            }
+            let j = (y * width.to_u64() + x)*4
+            pixels[j] = ui.linear_to_srgb_u8(col.r)
+            pixels[j+1] = ui.linear_to_srgb_u8(col.g)
+            pixels[j+2] = ui.linear_to_srgb_u8(col.b)
+            pixels[j+3] = 255
+        }
+    }
+    .Some(image.Image { w: width, h: height, pixels: move pixels })
+}

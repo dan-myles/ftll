@@ -1,0 +1,90 @@
+namespace ftll.design
+
+pub fn setup_theme(t: Theme) -> Theme {
+    let p = t.palette
+    Theme { base: p.background, ink: p.foreground, ink2: p.muted_foreground, ink3: p.muted_foreground,
+        live: p.live, well: p.well, line: p.border, line_strong: p.input, action: p.primary,
+        on_action: p.primary_foreground, hover: p.foreground.with_alpha(0.05), select: p.foreground.with_alpha(0.08), ..t.clone() }
+}
+
+pub fn choice<M>(mut v: ui.View<M>, t: Theme, key: str, option: Choice, tag: str, selected: bool, move msg: M) {
+    let style = v.style(ui.Style { radius: RADIUS_CHOICE, border_w: 1.0, border: .Some(if selected { t.ink } else { t.line }),
+        ..t.interactive(if selected { t.select } else { t.raised }, .Rest) })
+    v.row(key, ui.Box { pad: ui.Insets.all(SPACE_X4), gap: SPACE_X3, style }) { mut v =>
+        let outer = v.style(ui.Style { border_w: 1.5, radius: SIZE_TICK, border: .Some(if selected { t.ink } else { t.ink2 }) })
+        v.row("radio", ui.Box { w: ui.Sizing.fixed(18.0), h: ui.Sizing.fixed(18.0), align: .Center, justify: .Center, style: outer }) { mut v =>
+            let inner = v.style(ui.Style { radius: SPACE_X1, bg: .Some(t.ink), opacity: if selected { 1.0 } else { 0.0 }, animate: !t.reduced_motion, transition: t.transition(HAND) })
+            v.rect("dot", ui.Box { w: ui.Sizing.fixed(SPACE_X2), h: ui.Sizing.fixed(SPACE_X2), style: inner })
+        }
+        v.col("copy", ui.Box { gap: SPACE_X1 }) { mut v =>
+            v.row("name", ui.Box { gap: SPACE_X3, align: .Center }) { mut v =>
+                label(mut v, t, "title", option.title, CONNECTION_DIAGRAM_NAME, t.ink)
+                if !tag.is_empty() { label(mut v, t, "tag", tag, TEXT_UI, t.live) }
+            }
+            paragraph(mut v, t, "detail", option.detail, t.ink2, BRAND_BODY)
+        }
+    }
+    v.on_click(move msg)
+    v.describe_radio(selected)
+}
+
+pub const DIAGRAM_WIDTH: f32 = 910.0
+pub const DIAGRAM_HEIGHT: f32 = 900.0
+
+pub struct Node {
+    pub x: f32
+    pub y: f32
+    pub size: f32
+    pub image: Art
+    pub title: str = ""
+    pub detail: str = ""
+    pub signal: bool = false
+}
+
+pub fn topology<M>(mut v: ui.View<M>, t: Theme, key: str, size: ui.Size, strand: Option<Art>, nodes: [Node], strength: f32 = 1.0) {
+    let scale = std.num.min(size.w / DIAGRAM_WIDTH, size.h / DIAGRAM_HEIGHT)
+    let w = DIAGRAM_WIDTH * scale
+    let h = DIAGRAM_HEIGHT * scale
+    let name = ui.Font { size_pt: CONNECTION_DIAGRAM_NAME.size_pt * scale, line_height: CONNECTION_DIAGRAM_NAME.line_height * scale, ..CONNECTION_DIAGRAM_NAME }
+    let detail = ui.Font { size_pt: CONNECTION_DIAGRAM_DETAIL.size_pt * scale, line_height: CONNECTION_DIAGRAM_DETAIL.line_height * scale, ..CONNECTION_DIAGRAM_DETAIL }
+    v.stack(key, ui.Box { w: ui.Sizing.fixed(w), h: ui.Sizing.fixed(h) }) { mut v =>
+        if strand is .Some(link) {
+            v.image_styled("strand", ui.Size.new(w, h), link.id, v.style(ui.Style { opacity: strength, animate: !t.reduced_motion, transition: t.transition(GLIDE) }))
+        }
+        for i in 0..nodes.len() {
+            let node = nodes[i]
+            let width = std.num.max(240.0, node.size)
+            let pad = ui.Insets { left: std.num.max(0.0, (node.x - width * 0.5) * scale), top: std.num.max(0.0, (node.y - node.size * node.image.aspect * 0.5) * scale) }
+            v.col_ix(i, ui.Box { pad, style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(GLIDE) }) }) { mut v =>
+                v.col("node", ui.Box { w: ui.Sizing.fixed(width * scale), gap: CONNECTION_CAPTION_GAP, align: .Center }) { mut v =>
+                    artwork(mut v, "icon", node.image, node.size * scale)
+                    if !node.title.is_empty() { label(mut v, t, "title", node.title, name, t.ink) }
+                    if !node.detail.is_empty() { label(mut v, t, "detail", node.detail, detail, if node.signal { t.live } else { t.ink2 }) }
+                }
+            }
+        }
+    }
+}
+
+pub fn terminal_cell(t: Theme) -> ui.Size {
+    let font = t.font(TERMINAL_TEXT)
+    ui.Size.new(font.size_pt * TERMINAL_ADVANCE, font.line_height)
+}
+
+pub fn code_frost(t: Theme, lights: bool) -> ui.Style {
+    let fill = if t.dark { ui.Color.from_rgb(if lights { 0x171b21 } else { 0x1c2026 }, 1.0) } else { t.raised }
+    let edge = if t.dark { ui.Color.from_rgb(if lights { 0x3b4149 } else { 0x3c424b }, 1.0) } else { t.line_strong }
+    let opacity: f32 = if t.solid { 1.0 } else if lights { 0.76 } else { 0.65 }
+    ui.Style { bg: .Some(fill.with_alpha(opacity)), border: .Some(edge), border_w: 1.0, radius: if lights { 20.0 } else { 12.0 },
+        shadow_dy: if lights { 12.0 } else { 10.0 }, shadow_blur: if lights { 34.0 } else { 28.0 },
+        shadow_alpha: if t.dark { 0.25 } else { 0.11 }, frost: if t.solid || !t.blur { 0.0 } else { 1.0 } }
+}
+
+pub fn activity<M>(mut v: ui.View<M>, t: Theme, key: str) {
+    let heights: [f32; 4] = [5.0,10.0,7.0,14.0]
+    v.row(key, ui.Box { w: ui.Sizing.fixed(ICON_SIZE), h: ui.Sizing.fixed(ICON_SIZE), gap: SIZE_PIXEL, align: .End }) { mut v =>
+        for i in 0..4 {
+            v.rect("bar-$i", ui.Box { w: ui.Sizing.fixed(SIZE_PIXEL), h: ui.Sizing.fixed(heights[i]), style: v.style(ui.Style { bg: .Some(t.palette.sage) }) })
+        }
+    }
+}

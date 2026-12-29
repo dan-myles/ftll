@@ -8,6 +8,7 @@ priv struct Gallery {
     code: Option<Qr> = .None
     page: str
     checked: bool = true
+    headless: bool = false
     pending: bool = true
     tick: u64 = 12
     selected: u64 = 0
@@ -123,6 +124,8 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
         else if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
         else if g.page == "gallery/busy" || g.page == "backdrop/photo" { busy_gallery(mut v, g) }
         else if g.page.starts_with("transcript/markdown/") || g.page.starts_with("transcript/running/") || g.page == "kit/text-input/states" || g.page == "kit/button/variants" || g.page == "kit/diff/unified" || g.page == "kit/markdown/document" || g.page == "kit/code/rust" { document_gallery(mut v, g) }
+        else if g.page == "gallery/network" || g.page == "gallery/connect" { diagram_gallery(mut v, g) }
+        else if g.page == "gallery/chrome" || g.page == "gallery/glass" || g.page == "gallery/cover" { materials_gallery(mut v, g) }
         else if g.page.starts_with("gallery/") { additional_gallery(mut v, g) }
         else if onboarding_page(g.page) { onboarding_gallery(mut v, g) }
         else if is_screen(g.page) { screen_sample(mut v, g) }
@@ -180,7 +183,7 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     }
     if page.starts_with("dock/composer/") { value = if page.ends_with("typing") { "Wire the answer through to the captain and add a test that" } else { "" } }
     let checked = !page.ends_with("collapsed")
-    let g = Gallery { checked, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
+    let g = Gallery { checked, headless: !path.is_empty() || bench, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
     if g.page == "gallery/pairing" { g.code = pairing_code(PAIRING_EXAMPLE); if g.code is .None { return 6 } }
     let w = width.to_f32()
     let h = height.to_f32()

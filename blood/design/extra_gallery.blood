@@ -31,3 +31,69 @@ priv fn additional_gallery(mut v: ui.View<Event>, g: Gallery) {
         }
     }
 }
+priv fn diagram_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let size = ui.Size.new(v.width(), v.height())
+    let t = setup_theme(g.t)
+    let nodes: Vec<Node> = []
+    if g.page == "gallery/network" {
+        nodes.push(Node { x: 455.0, y: 450.0, size: 215.0, image: g.art[1], title: "Iris", detail: "Construct", signal: true })
+        let xs: [f32; 6] = [180.0,707.0,798.0,678.0,188.0,101.0]
+        let ys: [f32; 6] = [197.0,195.0,468.0,720.0,680.0,413.0]
+        let indices: [u64; 6] = [2,3,5,4,3,2]
+        let titles: [str; 6] = ["forge","studio","atlas","boat-1","cedar","swift"]
+        for i in 0..6 {
+            nodes.push(Node { x: xs[i], y: ys[i], size: 54.0, image: g.art[indices[i]], title: titles[i].clone() })
+        }
+    } else {
+        nodes.push(Node { x: 362.0, y: 293.0, size: 254.0, image: g.art[1], title: "Iris", detail: "Construct", signal: true })
+        nodes.push(Node { x: 752.0, y: 293.0, size: 64.0, image: g.art[6], title: "MacBook Pro", detail: "Viewer" })
+        let titles: [str; 4] = ["Build host", "Mac Studio", "VM", "Satellite"]
+        for i in 0..4 {
+            nodes.push(Node { x: 116.0 + i.to_f32()*164.0, y: 650.0, size: 46.0, image: g.art[i+2], title: titles[i].clone() })
+        }
+    }
+    topology(mut v, t, "network", size, .Some(g.art[0]), nodes)
+}
+
+priv fn materials_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    if g.page == "gallery/cover" {
+        cover(mut v, t, "cover", g.art[0], std.num.max(1.0, std.num.min(v.width(), v.height()) - 160.0), !g.checked)
+        v.on_click(.Toggle)
+    } else if g.page == "gallery/chrome" {
+        window_frame(mut v, t, "window", WindowLook { picture: .Some(g.art[0]), headless: g.headless }, true,
+            { mut v => label(mut v, t, "title", "Threads", TEXT_BAR_TITLE, t.ink) },
+            { mut v => rail(mut v, t, "rail", g.selected) { i => Event.Select(i) } },
+            { mut v =>
+                    v.col("sidebar", ui.Box { pad: ui.Insets.all(SPACE_X3), gap: SPACE_X2 }) { mut v =>
+                        artwork(mut v, "word", g.art[1], CHROME_WIDTH)
+                        row(mut v, g.sidebar, "inbox", "Inbox", Row { selected: true, status: .Some(.Waiting), meta: "3" })
+                        row(mut v, g.sidebar, "threads", "Threads", Row { meta: "14" })
+                    }
+            },
+            { mut v =>
+                    v.col("main", ui.Box { pad: ui.Insets.all(SPACE_X8), gap: SPACE_X4 }) { mut v =>
+                        number(mut v, t, "count", 14, INSTRUMENT_DISPLAY, t.ink)
+                        activity(mut v, t, "activity")
+                        machine_sample(mut v, t, 1)
+                        choice(mut v, t, "local", Choice { title: "Run on Iris", detail: "Use the local machine" }, "Online", g.checked, .Toggle)
+                        choice(mut v, t, "remote", Choice { title: "Run on forge", detail: "Use the remote machine" }, "Online", !g.checked, .Toggle)
+                    }
+            })
+    } else {
+        v.stack("desktop", ui.Box.fill()) { mut v =>
+            v.image("wall", ui.Size.new(v.width(), v.height()), g.art[0].id)
+            v.row("glass", ui.Box { h: .Fill, pad: ui.Insets.all(SPACE_X8), gap: SPACE_X4, align: .Center }) { mut v =>
+                let names: [str; 4] = ["Solid", "Frosted", "Smoked", "Clear"]
+                let materials: [Glass; 4] = [.Solid, .Frosted, .Smoked, .Clear]
+                for i in 0..4 {
+                    v.col_ix(i, ui.Box { style: v.style(glass_panel(t, materials[i], true, RADIUS_COMPOSER)), pad: ui.Insets.all(SPACE_X4) }) { mut v =>
+                        heading(mut v, t, "title", names[i])
+                        row(mut v, t, "a", "Inbox", Row { meta: "3", selected: true })
+                        row(mut v, t, "b", "Projects", Row { meta: "12" })
+                    }
+                }
+            }
+        }
+    }
+}

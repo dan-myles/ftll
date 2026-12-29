@@ -180,3 +180,23 @@ ftll.design.dream(mut v, t, "memory", dream, band, width)
 `batch_settled(batch)` counts done, failed and cancelled agents as settled.
 Pass the latest three files in order in `Dream.steps` and all planned states in `Dream.plan`.
 Prepare a field at `DREAM_BAND` height and keep its last frame when the dream ends.
+
+## Window and setup
+
+`window_frame` takes the title, rail, sidebar and main pane as four view closures.
+Set `WindowLook.headless` for pictures so the frame draws the three window buttons.
+The host owns the native title bar. Use `glass_panel(t, .Frosted, false)` for
+native vibrancy or pass true for in-window frost over a prepared wallpaper.
+
+```blood
+ftll.design.window_frame(mut v, t, "window", ftll.design.WindowLook {}, open,
+    title, icons, list, main)
+ftll.design.number(mut v, t, "count", total, ftll.design.INSTRUMENT_DISPLAY, t.ink)
+ftll.design.topology(mut v, ftll.design.setup_theme(t), "network", size, link, nodes)
+```
+
+Supply nodes in the artwork's 910 by 900 coordinate space. For bundled lossless link
+animations, call `flow(move bytes)` on a worker and advance with `animation.advance()`.
+Upload `animation.frame` once, then replace that image at each `animation.delay_ms`.
+Stop advancing when hidden or when the user requests reduced motion. See
+`gallery/network`, `gallery/connect`, `gallery/glass`, `gallery/chrome` and `gallery/cover`.

@@ -1,0 +1,105 @@
+namespace ftll.design
+
+// The bundled lossless WebP animations consist of replacement rectangles. Keep
+// just one decoded canvas and advance it on a worker at the encoded cadence.
+pub struct Flow {
+    data: Vec<u8>
+    next: u64
+    clear: [u64; 4] = [0,0,0,0]
+    pub frame: image.Image
+    pub delay_ms: u64 = 0
+}
+
+priv fn little(data: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out |= data[at + i].to_u64() << (i * 8) }
+    out
+}
+
+pub fn flow(move bytes: Vec<u8>) -> Option<Flow> {
+    if bytes.len() < 44 || little(bytes, 0, 4) != 0x46464952 || little(bytes, 8, 4) != 0x50424557 ||
+        little(bytes, 12, 4) != 0x58385056 || little(bytes, 30, 4) != 0x4d494e41 { return .None }
+    let w = little(bytes, 24, 3) + 1
+    let h = little(bytes, 27, 3) + 1
+    if w > 4096 || h > 4096 { return .None }
+    let canvas = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled<u8>(w * h * 4, 0) }
+    .Some(Flow { data: move bytes, next: 44, frame: move canvas })
+}
+
+pub fn Flow.advance(mut f: Flow) -> bool {
+    let at = if f.next == f.data.len() { 44u64 } else { f.next }
+    if at + 32 > f.data.len() || little(f.data, at, 4) != 0x464d4e41 || little(f.data, at + 24, 4) != 0x4c385056 { return false }
+    let n = little(f.data, at + 4, 4)
+    if n < 24 || n > 16000000 || at + 8 + n > f.data.len() { return false }
+    let x = little(f.data, at + 8, 3) * 2
+    let y = little(f.data, at + 11, 3) * 2
+    let w = little(f.data, at + 14, 3) + 1
+    let h = little(f.data, at + 17, 3) + 1
+    let stride = f.frame.w.to_u64()
+    if x + w > stride || y + h > f.frame.h.to_u64() || (f.data[at+23] & 2) == 0 { return false }
+    let riff: Vec<u8> = [82, 73, 70, 70]
+    for i in 0..4 { riff.push((((n - 12) >> (8*i)) & 255).to_u8()) }
+    riff.push(87)
+    riff.push(69)
+    riff.push(66)
+    riff.push(80)
+    for i in (at+24)..(at+8+n) { riff.push(f.data[i]) }
+    let .Ok(img) = try image.decode(riff, image.Caps {}) else { return false }
+    if img.w.to_u64() != w || img.h.to_u64() != h { return false }
+    if at == 44 {
+        for i in 0..f.frame.pixels.len() { f.frame.pixels[i] = 0 }
+    } else {
+        for row in 0..f.clear[3] {
+            let offset = ((row + f.clear[1]) * stride + f.clear[0]) * 4
+            for i in 0..(f.clear[2] * 4) { f.frame.pixels[offset+i] = 0 }
+        }
+    }
+    for row in 0..h {
+        let offset = ((row + y) * stride + x) * 4
+        for i in 0..(w * 4) { f.frame.pixels[offset+i] = img.pixels[row*w*4+i] }
+    }
+    f.delay_ms = std.num.max(1, little(f.data, at + 20, 3))
+    f.next = at + 8 + n + n % 2
+    f.clear = if (f.data[at+23] & 1) == 1 { [x,y,w,h] } else { [0,0,0,0] }
+    true
+}
+
+pub struct Arm {
+    from: ui.canvas.Pt
+    to: ui.canvas.Pt
+    normal: ui.canvas.Pt
+    offsets: [f32; 11]
+}
+
+pub fn fit_arm(from: ui.canvas.Pt, to: ui.canvas.Pt, relay: bool) -> Arm {
+    let u = to.x - from.x
+    let v = to.y - from.y
+    let offsets: [f32; 11] = if relay {
+        [0.0,0.012,0.006,-0.002,-0.035,-0.086,-0.118,-0.128,-0.119,-0.076,0.0]
+    } else if u < 0.0 && v <= 0.0 {
+        [0.0,0.015,0.037,0.055,0.078,0.101,0.108,0.110,0.102,0.065,0.0]
+    } else if u < 0.0 {
+        [0.0,0.028,0.053,0.070,0.085,0.104,0.105,0.083,0.054,0.030,0.0]
+    } else {
+        [0.0,-0.015,-0.042,-0.065,-0.079,-0.089,-0.090,-0.074,-0.055,-0.039,0.0]
+    }
+    let normal = ui.canvas.Pt.new(-v, u)
+    if relay && (u != 0.0 || v != 0.0) {
+        let length = std.f32.sqrt(u*u + v*v)
+        let x = std.num.max(std.f32.abs(u), length * 0.42)
+        let y = -std.num.max(std.f32.abs(v), length * 0.42)
+        let scale = length / std.f32.sqrt(x*x + y*y)
+        let angle = std.f32.atan2(v,u) - std.f32.atan2(y,x)
+        let a = 132.0 * scale * x / 151.0
+        let b = -151.0 * scale * y / 132.0
+        normal = ui.canvas.Pt.new(a*std.f32.cos(angle) - b*std.f32.sin(angle), b*std.f32.cos(angle) + a*std.f32.sin(angle))
+    }
+    Arm { from, to, normal, offsets }
+}
+
+pub fn Arm.point(arm: Arm, t: f32) -> ui.canvas.Pt {
+    let pos = std.num.clamp(t, 0.0, 1.0) * 10.0
+    let i = std.num.min(pos.to_u64(), 9)
+    let offset = arm.offsets[i] + (arm.offsets[i+1] - arm.offsets[i]) * (pos - i.to_f32())
+    ui.canvas.Pt.new(arm.from.x + (arm.to.x - arm.from.x)*t + arm.normal.x*offset, arm.from.y + (arm.to.y - arm.from.y)*t + arm.normal.y*offset)
+}
