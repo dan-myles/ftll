@@ -39,19 +39,18 @@ priv fn visual_input(work: ftll.construct.Work) -> ftll.protocol.VisualCommand f
     fail invalid("Expected a visual.")
 }
 
-pub fn visual_command(db: ftll.store.Db, blobs: ftll.blobs.Blobs, pool: std.sync.Channel<ftll.visual.Job>, work: ftll.construct.Work, now: i64) -> str
-    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
-    let .Render { source,dark,width,.. } = visual_input(work)? else { fail invalid("Visual browser links are unavailable.") }
-    if width<240 || width>1600 { fail invalid("Width must be 240 to 1600 points.") }
-    let theme: ftll.visual.Theme = if dark { .Dark } else { .Light }
-    let clean = match source {
+priv fn clean_source(source: ftll.protocol.VisualSource,theme: ftll.visual.Theme,width: u32) -> ftll.visual.Clean fails { ftll.construct.Rejected } {
+    match source {
         .Html { html,.. } => ftll.visual.sanitize(html) catch { _ => fail invalid("Invalid or unsafe HTML") }
         .Chart { spec,.. } => {
             let chart = ftll.chart.checked(spec) catch { _ => fail invalid("Invalid chart specification") }
             ftll.visual.chart_html(chart,width.to_u64(),theme) catch { _ => fail invalid("The chart can't be drawn") }
         }
     }
-    let png = ftll.visual.render(pool,clean,theme,width.to_u64()) catch { _ => fail invalid("Could not render the visual") }
+}
+
+priv fn save_render(db: ftll.store.Db,blobs: ftll.blobs.Blobs,png: ftll.visual.Png,now: i64) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     let blob = blobs.store(png.bytes) catch { _ => fail invalid("Could not store the visual") }
     let _ = db.execute("INSERT OR REPLACE INTO visual_renders(blob,used_at) VALUES(?1,?2)",[.Text("${blob.as_str()}"),.Integer(now)])?
     std.json.encode(ftll.protocol.VisualReply.Rendered { blob,width: png.width,height: png.height,scale: 2.0,cut: if png.cut { .Some(true) } else { .None } })
@@ -59,4 +58,77 @@ pub fn visual_command(db: ftll.store.Db, blobs: ftll.blobs.Blobs, pool: std.sync
 
 priv layer CheckedHtml: ftll.construct.ArtifactHtml {
     fn allowed(html: str) -> bool { (try ftll.visual.sanitize(html)) is .Ok(_) }
+}
+
+priv struct Page { token: str, html: str, expires: i64 }
+
+pub fn set_base(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,base: str) {
+    std.sync.Shared.with_mutex(state) { mut s => s.base = base.clone() }
+}
+
+pub fn set_renderer(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,pool: std.sync.Channel<ftll.visual.Job>) {
+    std.sync.Shared.with_mutex(state) { mut s =>
+        let previous = std.mem.replace(mut s.renderer,.Some(pool.sink()))
+        if move previous is .Some(old) { std.sync.Sink.release(move old) }
+    }
+}
+
+pub fn page(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,token: str,now: i64) -> Option<str> {
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.pages.retain { p => p.expires>now }
+        for p in s.pages {
+            if p.token==token { break Option.Some(p.html.clone()) }
+        } else { .None }
+    }
+}
+
+pub fn browser_page(title: str,html: str,dark: bool) -> str fails { ftll.construct.Rejected } {
+    let clean = ftll.visual.sanitize(html) catch { _ => fail invalid("Invalid or unsafe HTML") }
+    ftll.visual.browser_page(title,clean,if dark { .Dark } else { .Light })
+}
+
+priv fn render_source(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,source: ftll.protocol.VisualSource,width: u32,dark: bool) -> ftll.visual.Png fails { ftll.construct.Rejected } {
+    if width<240 || width>1600 { fail invalid("Width must be 240 to 1600 points.") }
+    let theme: ftll.visual.Theme = if dark { .Dark } else { .Light }
+    let clean = clean_source(source,theme,width)?
+    let sender: Option<std.sync.Sink<ftll.visual.Job>> = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.renderer is .Some(sink) { Option.Some(sink.share()) } else { Option.None }
+    }
+    let .Some(pool) = move sender else { fail invalid("No visual renderer is running.") }
+    defer std.sync.Sink.release(move pool)
+    ftll.visual.render_on(pool,clean,theme,width.to_u64()) catch { _ => fail invalid("Could not render the visual") }
+}
+
+pub fn preview(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,title: str,html: str,width: u32,dark: bool) -> ftll.visual.Png fails { ftll.construct.Rejected } {
+    render_source(state,.Html { title: title.clone(),html: html.clone() },width,dark)?
+}
+
+priv fn open_visual(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,source: ftll.protocol.VisualSource,dark: bool,now: i64) -> str
+    needs { std.sys.Random } fails { ftll.construct.Rejected } {
+    let base = std.sync.Shared.with_mutex(state) { mut s => s.base.clone() }
+    if base.is_empty() { fail invalid("This construct is not listening on a port.") }
+    let theme: ftll.visual.Theme = if dark { .Dark } else { .Light }
+    let html = ftll.visual.browser_page(source.title(),clean_source(source,theme,960)?,theme)
+    let token = std.enc.hex_str(std.sys.Random.bytes(24) catch { _ => fail invalid("Could not create a visual link.") })
+    let expires = now+600000
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.pages.retain { p => p.expires>now }
+        if s.pages.len()>=64 { let _ = s.pages.try_remove(0) }
+        s.pages.push(Page { token: token.clone(),html: html.clone(),expires })
+    }
+    std.json.encode(ftll.protocol.VisualReply.Link { url: "$base/visual/$token",expires })
+}
+
+pub fn serve_visual(dir: str,work: ftll.construct.Work,state: view std.sync.Shared<std.sync.Mutex<Runtime>>) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock } fails { ftll.construct.Rejected } {
+    let now = std.time.wall_ns()/1000000
+    match visual_input(work)? {
+        .Open { source,dark } => open_visual(state,source,dark,now)?
+        .Render { source,dark,width,.. } => {
+            let png = render_source(state,source,width,dark)?
+            let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
+            defer ftll.store.close(move db)
+            save_render(db,ftll.construct.blobs(dir),png,now) catch { _ => fail invalid("Could not store the visual.") }
+        }
+    }
 }

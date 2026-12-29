@@ -269,3 +269,20 @@ priv layer SharedCalls(move handle: std.sync.Shared<std.sync.Mutex<Runtime>>): f
         "ok"
     }
 }
+
+test "visual links serve only sanitized documents and expire after ten minutes" {
+    provide { std.sys.Host } {
+        let state = runtime()
+        defer close(move state)
+        set_base(state,"http://localhost")
+        let source = ftll.protocol.VisualSource.Html { title: "Report",html: "<p>Valid</p>" }
+        let json = open_visual(state,source,true,7)?
+        let .Link { url,expires } = std.json.decode<ftll.protocol.VisualReply>(json)? else { fail ftll.store.Error.Invalid }
+        let token = std.text.strip_prefix(url,"http://localhost/visual/")?
+        assert token.len()==48 && expires==600007
+        assert page(state,"unknown",7).is_none()
+        let .Some(html) = page(state,token,expires-1) else { fail ftll.store.Error.Invalid }
+        assert html.contains("Content-Security-Policy") && html.contains("Valid")
+        assert page(state,token,expires).is_none()
+    }
+}

@@ -24,24 +24,38 @@ pub struct HttpRequest {
 
 pub fn outside_http(db: ftll.store.Db,dir: str,peer: ftll.construct.Peer,local: str,input: HttpRequest,now: i64) -> HttpReply
     needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.store.Error } {
+    match http_identity(db,peer,local,input,now)? {
+        .Err(reply) => reply.clone()
+        .Ok(device) => authenticated_http(db,dir,device,input,now)?
+    }
+}
+
+priv fn http_identity(db: ftll.store.Db,peer: ftll.construct.Peer,local: str,input: HttpRequest,now: i64) -> Result<Option<str>,HttpReply>
+    needs { ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Random } fails { ftll.store.Error } {
     let denied = HttpReply { status: 401,body: "Invalid MCP credential" }
-    let .Ok(raw) = try std.text.strip_prefix(input.authorization,"Bearer ") else { return denied }
+    let .Ok(raw) = try std.text.strip_prefix(input.authorization,"Bearer ") else { return .Err(denied) }
     let token = raw.trim()
     defer std.text.zeroize(mut token)
-    if token.is_empty() || token.len()>1024 { return denied }
+    if token.is_empty() || token.len()>1024 { return .Err(denied) }
     let auth = if token.starts_with("local:") {
-        if local.is_empty() || token.len()==6 || peer.remote { return denied }
+        if local.is_empty() || token.len()==6 || peer.remote { return .Err(denied) }
         token.clone()
     } else { "token:$token" }
     let hello = ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION,role: .Client,name: "mcp",auth: .Some(auth) }
     let caller = ftll.construct.admit(db,hello,peer,local,now) catch {
-        ftll.construct.Rejected { code: "role",.. } => return HttpReply { status: 403,body: "that token is a satellite's, not an agent's" }
-        ftll.construct.Rejected { .. } => return denied
+        ftll.construct.Rejected { code: "role",.. } => return .Err(HttpReply { status: 403,body: "that token is a satellite's, not an agent's" })
+        ftll.construct.Rejected { .. } => return .Err(denied)
         _ => ?
     }
-    if input.method!="POST" { return HttpReply { status: 405,body: "post JSON-RPC messages" } }
-    if input.body.len()>1048576 { return HttpReply { status: 413,body: "message is too large" } }
+    if input.method!="POST" { return .Err(HttpReply { status: 405,body: "post JSON-RPC messages" }) }
+    if input.body.len()>1048576 { return .Err(HttpReply { status: 413,body: "message is too large" }) }
     let device: Option<str> = match caller { .Owner => .None,.Device { id,.. } => .Some(id.clone()) }
+    .Ok(device)
+}
+
+priv fn authenticated_http(db: ftll.store.Db,dir: str,device: Option<str>,input: HttpRequest,now: i64) -> HttpReply
+    needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let denied = HttpReply { status: 401,body: "Invalid MCP credential" }
     let agent = outside(db,device) catch { ftll.construct.Rejected { .. } => return denied, _ => ? }
     match ftll.mcp.receive(.Outside,input.body) {
         .Notification => HttpReply { status: 202,body: "" }
@@ -52,6 +66,23 @@ pub fn outside_http(db: ftll.store.Db,dir: str,peer: ftll.construct.Peer,local: 
             let args = arguments(call.arguments) catch { e => return HttpReply { status: 200,body: ftll.mcp.rendered(id,ftll.protocol.ToolResult.error(e.message)),json: true } }
             let result = run(db,dir,Call { agent,request,tool: call.tool.clone(),args,now })?
             HttpReply { status: 200,body: ftll.mcp.rendered(id,result),json: true }
+        }
+    }
+}
+
+pub fn serve_http(dir: str,subjects: ftll.construct.Subjects,live: ftll.construct.Live,peer: ftll.construct.Peer,local: str,input: HttpRequest) -> HttpReply
+    needs { ftll.feedback.Secrets,ftll.link.OpenSsl,ftll.construct.Handlers } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
+    defer ftll.store.close(move db)
+    let now = std.time.wall_ns()/1000000
+    let result = http_identity(db,peer,local,input,now) catch { _ => fail invalid("Could not authenticate the request.") }
+    match result {
+        .Err(reply) => reply.clone()
+        .Ok(device) => {
+            let origin = ftll.construct.Work.Command { device: device.clone(),request: "",json: "" }
+            provide { Routed(db,dir,live,subjects,origin) } {
+                authenticated_http(db,dir,device,input,now) catch { _ => fail invalid("Could not complete this request.") }
+            }
         }
     }
 }
