@@ -10,7 +10,7 @@ pub struct StoredLoadout {
 }
 
 @derive(Copy)
-pub enum LoadoutError { Invalid, MissingBlob, Corrupt, Unsafe, Keychain, Restart }
+pub enum LoadoutError { Invalid, MissingBlob, Corrupt, Unsafe, Keychain, Locked, Denied, Restart }
 
 pub fn load_loadout(dir: str) -> StoredLoadout needs { std.sys.Fs } fails { std.sys.IoError, LoadoutError } {
     let fd = std.sys.Fs.open("$dir/loadout.json",.ReadNonBlockNoFollow) catch {

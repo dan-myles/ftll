@@ -29,10 +29,14 @@ priv fn Equipment.prepare(mut state: Equipment, call: MachineCall) -> MachineRes
         .Transfer(_) => provide { std.sys.Env.Fixed(state.environment.clone()) } { prepare_move(state,call)? }
         .Credentials(_) => MachineResult { reply: state.credentials.handle(call,state.loadout)? }
         .Config(.Apply { bundle }) => {
-            let restart = state.loadout.apply(bundle,state.keys) catch { _ => fail ftll.protocol.RpcError.internal("Cannot apply the OpenCode loadout") }
+            let restart = state.loadout.apply(bundle,state.keys) catch {
+                LoadoutError.Locked => fail ftll.protocol.RpcError { code: .Backend, message: "Unlock Deadbolt on this machine and retry" }
+                LoadoutError.Denied => fail ftll.protocol.RpcError { code: .Backend, message: "Deadbolt refused access to the loadout" }
+                _ => fail ftll.protocol.RpcError.internal("Cannot apply the OpenCode loadout")
+            }
             let took: ftll.protocol.config.Took = if !state.managed { .NoBackend }
                 else if restart { .RestartWaiting { runs: 0 } } else { .Live }
-            MachineResult { reply: .Config(.Applied { rev: bundle.rev, hash: bundle.hash.clone(), took, deadbolt: .None }) }
+            MachineResult { reply: .Config(.Applied { rev: bundle.rev, hash: bundle.hash.clone(), took, deadbolt: state.loadout.note.clone() }) }
         }
         _ => fail unsupported_feature("This machine cannot handle the requested operation")
     }

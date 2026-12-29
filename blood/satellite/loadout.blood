@@ -5,6 +5,7 @@ pub struct Loadout {
     pub blobs: ftll.blobs.Blobs
     pub base: std.json.Value = .Null
     pub deadbolt: str = "deadbolt"
+    priv note: Option<str> = .None
     priv wanted: Map<str,str> = Map.new()
     priv running: Map<str,str> = Map.new()
 }
@@ -29,17 +30,26 @@ pub fn external_server(dir: str, keys: ftll.keychain.Keychain) -> Option<(str,ft
 }
 
 priv fn deadbolt_run(program: str, move args: Vec<str>, capture: bool) -> str needs { std.sys.Process } fails { LoadoutError } {
-    let cmd = std.sys.command(program)
-    cmd.args = move args
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = ["DEADBOLT_NO_UI=1","DEADBOLT_NO_UPDATE_CHECK=1",program.clone()]
+    for argument in args { cmd.args.push(argument.clone()) }
     cmd.timeout_ns = 15000000000
     cmd.stderr = .Null
     if !capture { cmd.stdout = .Null }
-    let output = std.sys.Process.run(cmd) catch { _ => fail .Keychain }
-    if output.stdout.len() > ftll.protocol.config.MAX_SECRET + 2 { fail .Invalid }
+    let output = std.sys.run_bytes(cmd,ftll.protocol.config.MAX_SECRET+2) catch { _ => fail .Keychain }
+    defer output.stdout.zeroize()
+    if output.timed_out || output.truncated { fail .Keychain }
+    match output.status {
+        .Code { code: 0 } => ()
+        .Code { code: 3 } => fail .Locked
+        .Code { code: 4 } => fail .Denied
+        _ => fail .Keychain
+    }
     let end = output.stdout.len()
-    if end > 0 && output.stdout.byte(end-1) == 10 { end -= 1 }
-    if end > 0 && output.stdout.byte(end-1) == 13 { end -= 1 }
-    output.stdout[0..end].clone()
+    if end > 0 && output.stdout[end-1] == 10 { end -= 1 }
+    if end > 0 && output.stdout[end-1] == 13 { end -= 1 }
+    if end > ftll.protocol.config.MAX_SECRET { fail .Invalid }
+    std.bytes.to_str(output.stdout[0..end]) catch { _ => fail .Invalid }
 }
 
 @overflow(wrap)
@@ -54,7 +64,7 @@ priv fn secret_variable(reference: str) -> str {
     "FTLL_SECRET_DEADBOLT_${encoded.to_str() ?? ""}"
 }
 
-priv fn resolve_loadout(bundle: ftll.protocol.config.Bundle, refs: ftll.opencode.References, program: str) -> Map<str,str>
+priv fn resolve_loadout(bundle: ftll.protocol.config.Bundle, refs: ftll.opencode.References, program: str) -> (Map<str,str>,Option<str>)
     needs { std.sys.Process } fails { LoadoutError } {
     let values: Map<str,str> = Map.new()
     for key in bundle.secrets.value.keys_view() {
@@ -81,7 +91,12 @@ priv fn resolve_loadout(bundle: ftll.protocol.config.Bundle, refs: ftll.opencode
             values.insert(secret_variable(reference),deadbolt_run(program,["read",reference.clone()],true)?)
         }
     }
-    move values
+    let note: Option<str> = match all.len() {
+        0 => Option.None
+        1 => .Some("deadbolt unlocked, 1 reference resolves")
+        count => .Some("deadbolt unlocked, $count references resolve")
+    }
+    (move values,move note)
 }
 
 priv fn config_text(state: Loadout, stored: StoredLoadout, endpoints: Vec<ftll.protocol.credential.Endpoint>,
@@ -139,29 +154,25 @@ pub fn Loadout.apply(mut state: Loadout, bundle: ftll.protocol.config.Bundle, ke
     fails { LoadoutError, std.os.Errno, std.sys.IoError } {
     let before = load_loadout(state.dir)?.settings ?? ftll.protocol.settings.MachineSettings {}
     let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    for item in bundle.items { item.validate() catch { _ => fail .Invalid } }
+    let (_,refs) = ftll.opencode.render(bundle.items,state.dir,state.base,Set.new(),state.deadbolt) catch { _ => fail .Invalid }
+    let (wanted,note) = resolve_loadout(bundle,refs,state.deadbolt)?
+    let stored = StoredLoadout { rev: bundle.rev, hash: bundle.hash.clone(), items: bundle.items.clone(), settings: bundle.settings.clone() }
+    let config = config_text(state,stored,state.endpoints()?,wanted,state.running)?
     // A crash after publishing a different URL must never let it inherit
     // the previous server's password. A retry can supply the new password.
     let switching = before.text("opencode.url",.None) != settings.text("opencode.url",.None) ||
         external_password(before) != external_password(settings)
-    if switching || external_password(settings).is_some() {
+    let password = external_password(settings)
+    let removing = password is .Some(key) && bundle.secrets.value.get_view(key).is_none()
+    if switching || removing {
         keys.delete(PASSWORD_ACCOUNT) catch { _ => fail .Keychain }
     }
-    let restart = state.install_files(bundle)?
+    write_loadout(state.dir,state.blobs,move stored,config,bundle.force == .Some(true))?
     if external_password(settings) is .Some(name) && bundle.secrets.value.get_view(name) is .Some(secret) {
         let _ = keys.set(PASSWORD_ACCOUNT,secret.value) catch { _ => fail .Keychain }
     }
-    restart
-}
-
-pub fn Loadout.install_files(mut state: Loadout, bundle: ftll.protocol.config.Bundle) -> bool
-    needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
-    fails { LoadoutError, std.os.Errno, std.sys.IoError } {
-    for item in bundle.items { item.validate() catch { _ => fail .Invalid } }
-    let (_,refs) = ftll.opencode.render(bundle.items,state.dir,state.base,Set.new(),state.deadbolt) catch { _ => fail .Invalid }
-    let wanted = resolve_loadout(bundle,refs,state.deadbolt)?
-    let stored = StoredLoadout { rev: bundle.rev, hash: bundle.hash.clone(), items: bundle.items.clone(), settings: bundle.settings.clone() }
-    let config = config_text(state,stored,state.endpoints()?,wanted,state.running)?
-    write_loadout(state.dir,state.blobs,move stored,config,bundle.force == .Some(true))?
+    state.note = move note
     state.wanted = move wanted
     state.running != state.wanted
 }

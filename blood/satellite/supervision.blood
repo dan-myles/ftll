@@ -80,7 +80,12 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError, ftll.backend.BackendError, ftll.opencode.Error } {
     let .Some(program) = config.opencode else { fail ftll.opencode.Error.Invalid }
     std.sys.Fs.make_dir_all(equipment.loadout.dir)?
-    if !std.sys.Fs.exists("${equipment.loadout.dir}/opencode.json")? {
+    if std.sys.Fs.exists("${config.data_dir}/accounts-revoked")? {
+        // OpenCode reads provider URLs at launch. Remove them before either
+        // server starts, even if the previous process died during revocation.
+        equipment.loadout.providers([]) catch { _ => fail ftll.opencode.Error.Invalid }
+        equipment.keys.delete(PASSWORD_ACCOUNT) catch { _ => fail ftll.opencode.Error.Invalid }
+    } else if !std.sys.Fs.exists("${equipment.loadout.dir}/opencode.json")? {
         equipment.loadout.restarted() catch { _ => fail ftll.opencode.Error.Invalid }
     }
     let previous = take_endpoints(config.data_dir)

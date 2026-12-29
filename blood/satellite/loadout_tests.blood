@@ -57,6 +57,16 @@ test "switching external servers cannot reuse another server's saved password" {
         bundle.secrets.value = Map.new()
         settings.values.insert("opencode.url",.Str { value: "http://127.0.0.1:4097" })
         bundle.settings = .Some(move settings)
+        let rejected = bundle.clone()
+        let headers: Map<str,str> = Map.new()
+        headers.insert("Authorization","Bearer {deadbolt://example/token}")
+        rejected.items = [.Mcp(ftll.protocol.config.McpServer { name: "private",
+            transport: .Remote { url: "https://example.org", headers }, disabled: false, broker: [] })]
+        state.deadbolt = "/usr/bin/false"
+        let result: Option<bool> = try state.apply(rejected,keys)
+        assert result.is_none()
+        let .Some((old,password)) = external_server(state.dir,keys) else { fail LoadoutError.Keychain }
+        assert old == url && password.expose() == secret
         let _ = state.apply(bundle,keys)?
         assert external_server(state.dir,keys).is_none()
     }
