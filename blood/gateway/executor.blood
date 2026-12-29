@@ -1,0 +1,114 @@
+namespace ftll.gateway
+
+priv fn executor_error() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "backend",message: "Executor is unavailable. Check its status on the construct." }
+}
+
+priv fn configured(db: ftll.store.Db) -> ftll.protocol.executor.Mode needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
+    let stored = db.optional("SELECT mode FROM executor_settings WHERE id=1",[]) catch { _ => fail failed() }
+    let .Some(raw) = stored else { return .Managed }
+    let mode = std.json.decode<ftll.protocol.executor.Mode>(raw) catch { _ => fail failed() }
+    mode.validate() catch { _ => fail failed() }
+    move mode
+}
+
+priv fn persist(db: ftll.store.Db, mode: ftll.protocol.executor.Mode)
+    needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.store.Error } {
+    let now = std.sys.Clock.wall().ns/1000000
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let changed = db.execute("INSERT INTO executor_settings(id,mode,at) VALUES(1,?1,?2)
+        ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,at=excluded.at WHERE mode IS NOT excluded.mode",
+        [.Text(std.json.encode(mode)),.Integer(now)])?
+    if changed > 0 {
+        let event = ftll.protocol.executor.Event.Configured { mode: mode.clone() }
+        let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(event))])?
+    }
+    db.commit()?
+}
+
+priv fn destination(db: ftll.store.Db, mode: ftll.protocol.executor.Mode) -> str
+    needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
+    let url = match mode {
+        .Off => fail executor_error()
+        .Managed => {
+            let port = db.integer("SELECT port FROM executor_settings WHERE id=1",[]) catch { _ => fail executor_error() }
+            if port < 1 || port > 65535 { fail executor_error() }
+            "http://127.0.0.1:$port/mcp"
+        }
+        .Attach { url, .. } => url.clone()
+        .Cloud { .. } => ftll.protocol.executor.CLOUD_URL
+    }
+    let _ = check_url(url)?
+    // This URL appears in status, settings and events. Only a named key may
+    // carry authentication, never userinfo or a capability query.
+    if url.contains("@") || url.contains("?") || url.contains("#") { fail invalid("Use a secret name for Executor authentication") }
+    move url
+}
+
+@derive(std.Json)
+priv struct ManagedKeys { @std.Json(rename: "apiKey") key: str }
+
+priv fn credential(db: ftll.store.Db, dir: str, mode: ftll.protocol.executor.Mode)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let name = match mode {
+        .Off | .Attach { key: .None, .. } => return ""
+        .Cloud { key } | .Attach { key: .Some(key), .. } => key.clone()
+        .Managed => {
+            let path = "$dir/executor/data/keys.json"
+            let meta = std.sys.Fs.stat(path) catch { _ => fail executor_error() }
+            if meta.kind != .File || meta.len > 65536 { fail executor_error() }
+            let raw = std.sys.Fs.read(path) catch { _ => fail executor_error() }
+            defer raw.zeroize()
+            let keys = std.json.decode_bytes<ManagedKeys>(raw) catch { _ => fail executor_error() }
+            if keys.key.is_empty() { fail executor_error() }
+            return move keys.key
+        }
+    }
+    let vault = ftll.secrets.open(dir) catch { _ => fail executor_error() }
+    defer ftll.secrets.close(move vault)
+    let value = ftll.vaults.service_value(db,vault,name,"commander","catalog") catch { _ => fail invalid("Executor secret unavailable") }
+    defer ftll.secrets.wipe(move value)
+    std.text.from_utf8_slice(value.expose()) catch { _ => fail failed() }
+}
+
+priv fn whoami(url: str, key: str) -> str needs { Network } fails { ftll.construct.Rejected } {
+    let local = check_url(url)?
+    let end = url.len()
+    while end > 0 && url.byte(end-1) == 47 { end -= 1 }
+    let req = http.ClientRequest.new(.Get,"${url[0..end]}/whoami").with_timeout(http.ClientTimeout { total_ms: 5000 })
+    if !key.is_empty() { req = req.with_bearer(key) catch { _ => fail executor_error() } }
+    defer http.internal.zeroize_client_request(mut req)
+    provide { Verified,http.DnsLookup } {
+        let stream = http.HttpStream.open(req,http.StreamConfig { allow_http: local,allow_private_ips: local,max_body_bytes: .Some(65536) }) catch { _ => fail executor_error() }
+        defer http.HttpStream.close(move stream)
+        if stream.status() != 200 { fail executor_error() }
+        let version = stream.header("executor-build") ?? "unknown"
+        defer version.zeroize()
+        if key.is_empty() { version.clone() } else { ftll.protocol.secret.scrub(version,[key.clone()]) }
+    }
+}
+
+priv fn describe(db: ftll.store.Db, dir: str, mode: ftll.protocol.executor.Mode)
+    -> ftll.protocol.executor.Status needs { Network,Host } {
+    let result = ftll.protocol.executor.Status { mode: mode.clone(),state: .Off,pinned: ftll.protocol.executor.PINNED }
+    if mode is .Off { result.next = .Some("ftll mcp executor use managed"); return move result }
+    if mode is .Managed && binary(dir).is_none() {
+        result.state = .NotInstalled
+        result.next = .Some("ftll mcp executor install")
+        result.detail = .Some("Executor ${result.pinned} isn't installed on this construct")
+        return move result
+    }
+    result.state = .Unreachable
+    result.detail = .Some("Executor did not answer or refused authentication")
+    let .Ok(url) = try destination(db,mode) else { return move result }
+    result.url = .Some(url.clone())
+    let .Ok(key) = try credential(db,dir,mode) else { return move result }
+    defer key.zeroize()
+    if (try whoami(url,key)) is .Ok(version) {
+        result.state = .Running
+        result.version = .Some(move version)
+        result.detail = .None
+    }
+    move result
+}

@@ -1,0 +1,108 @@
+namespace ftll.gateway
+
+priv fn requires_thread(msg: std.json.Value) -> bool {
+    if msg is .List { items } {
+        for i in 0..items.len() { if requires_thread(items[i]) { return true } }
+        return false
+    }
+    let .Some(method) = msg.get_view("method") else { return false }
+    method.as_str_view() is .Some("tools/call")
+}
+
+priv fn checked_caller(db: ftll.store.Db, dir: str, machine: str, request: ftll.protocol.executor.McpRequest)
+    -> bool needs { ftll.store.Sqlite,std.sys.Random,std.sys.Clock } {
+    if request.body.is_empty() { return true }
+    let .Ok(msg) = try std.json.Value.parse(request.body) else { return false }
+    defer wipe_json(move msg)
+    if !requires_thread(msg) { return true }
+    let .Some(thread) = request.caller else { return false }
+    let who: Option<ftll.protocol.secret.Use> = try ftll.vaults.agent(db,dir,machine,thread,machine,"executor")
+    who.is_some()
+}
+
+priv fn forward(url: str, key: str, request: ftll.protocol.executor.McpRequest)
+    -> ftll.protocol.executor.McpResponse needs { Network } fails { ftll.construct.Rejected } {
+    let local = check_url(url)?
+    let method: http.Method = match request.method { "GET" => .Get,"DELETE" => .Delete,"POST" => .Post,_ => fail invalid("Invalid MCP method") }
+    let req = http.ClientRequest.new(method,url).with_timeout(http.ClientTimeout { total_ms: 1200000 })
+    if !request.body.is_empty() { req = req.with_bytes_body(std.bytes.of_str(request.body)) }
+    for h in request.headers {
+        req = req.with_header(h.first,h.second) catch { _ => fail invalid("Invalid MCP header") }
+    }
+    if !key.is_empty() { req = req.with_bearer(key) catch { _ => fail executor_error() } }
+    defer http.internal.zeroize_client_request(mut req)
+    provide { Verified,http.DnsLookup } {
+        let stream = http.HttpStream.open(req,http.StreamConfig { allow_http: local,allow_private_ips: local,max_body_bytes: .Some(ftll.protocol.executor.MAX_RESPONSE) }) catch { _ => fail executor_error() }
+        defer http.HttpStream.close(move stream)
+        let status = stream.status()
+        if status == 401 || status == 403 { return ftll.protocol.executor.McpResponse.error(502,.Null,"Executor refused the construct credential") }
+        let reply = ftll.protocol.executor.McpResponse { status }
+        let mask: Vec<str> = []
+        defer wipe_strings(move mask)
+        if !key.is_empty() { mask.push(key.clone()) }
+        for name in ftll.protocol.executor.RESPONSE_HEADERS {
+            if stream.header(name) is .Some(value) {
+                defer value.zeroize()
+                reply.headers.push(ftll.protocol.Pair { first: name.clone(),second: ftll.protocol.secret.scrub(value,mask) })
+            }
+        }
+        let bytes = stream.read_all_bytes() catch { _ => fail executor_error() }
+        defer bytes.zeroize()
+        if bytes.len() > ftll.protocol.executor.MAX_INLINE { fail invalid("Executor response requires a streaming lane") }
+        let text = std.text.from_utf8_slice(bytes) catch { _ => fail executor_error() }
+        defer text.zeroize()
+        reply.body = ftll.protocol.secret.scrub(text,mask)
+        move reply
+    }
+}
+
+priv fn proxy(state: view Runtime, db: ftll.store.Db, dir: str, machine: str, move request: ftll.protocol.executor.McpRequest)
+    -> ftll.protocol.executor.McpResponse needs { Network,Host } fails { ftll.construct.Rejected } {
+    defer request.body.zeroize()
+    defer { for i in 0..request.headers.len() { request.headers[i].second.zeroize() } }
+    if (try request.validate()).is_err() { return ftll.protocol.executor.McpResponse.error(400,.Null,"Invalid MCP request") }
+    if !checked_caller(db,dir,machine,request) {
+        return ftll.protocol.executor.McpResponse.error(403,.Null,"Executor calls require a thread on this machine")
+    }
+    let mode = configured(db)?
+    if mode is .Managed { start(state,dir)? }
+    let url = destination(db,mode)?
+    let key = credential(db,dir,mode)?
+    defer key.zeroize()
+    forward(url,key,request)?
+}
+
+pub fn serve_executor(state: view Runtime, dir: str, move work: ftll.construct.Work)
+    -> str needs { Host,Network } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    match move work {
+        .Uplink { machine,json,tag: "executor.mcp", .. } => {
+            defer json.zeroize()
+            let request = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail invalid("Invalid MCP request") }
+            let .ExecutorMcp { value } = move request else { fail invalid("Expected executor.mcp") }
+            let response = proxy(state,db,dir,machine,move value) ?? ftll.protocol.executor.McpResponse.error(503,.Null,"Executor unavailable")
+            std.json.encode(ftll.protocol.CoreReply.ExecutorMcp { response: move response })
+        }
+        .Command { json, .. } => {
+            defer json.zeroize()
+            let cmd = std.json.decode<ftll.protocol.executor.Command>(json) catch { _ => fail invalid("Invalid Executor command") }
+            control(state,db,dir,cmd)?
+        }
+        _ => fail invalid("Expected an Executor request")
+    }
+}
+priv fn wipe_json(move json: std.json.Value) {
+    match move json {
+        .Str { value } => std.text.zeroize(mut value)
+        .List { items } => while items.len() > 0 { wipe_json(items.pop()) }
+        .Object { keys, values } => {
+            while keys.len() > 0 {
+                let key = keys.pop()
+                std.text.zeroize(mut key)
+            }
+            while values.len() > 0 { wipe_json(values.pop()) }
+        }
+        _ => ()
+    }
+}

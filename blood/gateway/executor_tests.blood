@@ -1,0 +1,52 @@
+namespace ftll.gateway
+
+test "Executor keeps only the key reference, masks echoed credentials and rejects unowned batch calls" {
+    provide { std.sys.Host,std.os.Libc,ftll.link.OpenSsl,Https,std.tasks.PoolTasks,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.loadouts.subject())?
+        subjects.register(ftll.loadouts.executor_subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let vault = ftll.secrets.open(dir.path())?
+        defer ftll.secrets.close(move vault)
+        let state = runtime()
+        defer close(move state)
+        let _ = ftll.vaults.change(db,vault,"set","API",.None,.Set { value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let url = "http://127.0.0.1:$port/mcp"
+        let mode = ftll.protocol.executor.Mode.Attach { url,key: .Some("API") }
+        scope {
+            let server = fork {
+                let until = std.sys.Clock.now()+60000000000
+                assert wait_for_io(listener.borrow().raw_fd(),-2,until) catch { _ => fail ftll.link.LinkError.Timeout }
+                let fd = std.sys.Net.accept(listener) catch { _ => fail ftll.link.LinkError.Closed }
+                defer std.sys.Net.close_quiet(move fd)
+                let channel = ftll.link.Stream.socket(fd) catch { _ => fail ftll.link.LinkError.Closed }
+                defer ftll.link.Stream.close(move channel)
+                let header = ""
+                while !header.ends_with("\r\n\r\n") {
+                    let byte = channel.read_exact(1,until)?
+                    header.push_scalar(byte[0].to_u32())
+                    assert header.len() < 4096
+                }
+                assert header.contains("GET /mcp/whoami ") && header.contains("Bearer synthetic-test")
+                channel.write("HTTP/1.1 200 OK\r\nExecutor-Build: synthetic-test\r\nContent-Length: 0\r\n\r\n",until)?
+            }
+            let result = try control(state,db,dir.path(),.Configure { mode: mode.clone() })
+            std.tasks.Task.join(move server)?
+            let status = result?
+            assert status.contains("running") && !status.contains("synthetic-test")
+        }
+        assert db.integer("SELECT count(*) FROM events WHERE json LIKE '%synthetic-test%'",[])? == 0
+        assert db.integer("SELECT count(*) FROM executor_settings WHERE instr(mode,'synthetic-test')>0",[])? == 0
+        let request = ftll.protocol.executor.McpRequest { method: "POST",body: r#"[{"method":"initialize"},{"method":"tools/call"}]"# }
+        assert proxy(state,db,dir.path(),"one",move request)?.status == 403
+        let _ = control(state,db,dir.path(),.Configure { mode: .Off })?
+        assert configured(db)? is .Off
+    }
+}

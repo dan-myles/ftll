@@ -12,6 +12,7 @@ pub fn executor_subject() -> ftll.construct.Subject {
     );
     "#],
         commands: ["executor.status", "executor.configure", "executor.install"],
+        uplinks: ["executor.mcp"],
         events: [], jobs: []
     }
 }

@@ -1,0 +1,123 @@
+namespace ftll.gateway
+
+pub linear struct Runtime {
+    priv process: std.sync.Mutex<Option<std.sys.IoChild>>
+}
+
+pub fn runtime() -> Runtime {
+    Runtime { process: std.sync.Mutex.new<Option<std.sys.IoChild>>(.None) }
+}
+
+pub fn close(move runtime: Runtime) needs { std.sys.Process } {
+    let Runtime { process } = move runtime
+    if std.sync.Mutex.into_inner(move process) is .Some(child) { std.sys.IoChild.abort(move child) }
+}
+
+priv fn binary(dir: str) -> Option<str> needs { std.sys.Fs,std.sys.Env } {
+    let path = std.sys.Env.var("FTLL_EXECUTOR_BIN") ?? "$dir/executor/home/.executor/v2/launcher/${ftll.protocol.executor.PINNED}/executor"
+    let .Ok(meta) = try std.sys.Fs.stat(path) else { return .None }
+    if meta.kind == .File { .Some(move path) } else { .None }
+}
+
+priv fn prepare(dir: str) -> Vec<str> needs { std.sys.Env,std.sys.Fs } fails { ftll.construct.Rejected } {
+    for name in ["","home","data","npm"] {
+        let path = "$dir/executor/$name"
+        if !(std.sys.Fs.exists(path) catch { _ => fail failed() }) {
+            std.sys.Fs.create_dir_mode(path,448) catch { _ => fail failed() }
+        }
+    }
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    ["PATH=$path","HOME=$dir/executor/home","EXECUTOR_NO_UPDATE_CHECK=1","DO_NOT_TRACK=1","EXECUTOR_DISABLE_ANALYTICS=1"]
+}
+
+priv fn run_program(dir: str, program: str, move args: Vec<str>)
+    needs { std.sys.Env,std.sys.Process,std.sys.Fs } fails { ftll.construct.Rejected } {
+    let cmd = std.sys.command(program)
+    cmd.env = .Some(prepare(dir)?)
+    cmd.args = move args
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions { stdin: .Null,stdout: .Null,stderr: .Null,own_group: true,reset_sigpipe: true }) catch { _ => fail executor_error() }
+    let status = child.wait_within(900000000000) catch { _ => { std.sys.IoChild.abort(move child); fail executor_error() } }
+    if status.is_none() { std.sys.IoChild.abort(move child); fail executor_error() }
+    let exit = std.sys.IoChild.close_exit(move child) catch { _ => fail executor_error() }
+    if !(exit is .Code { code: 0 }) { fail executor_error() }
+}
+
+priv fn install(db: ftll.store.Db, dir: str) needs { Host } fails { ftll.construct.Rejected } {
+    let version = ftll.protocol.executor.PINNED
+    run_program(dir,"npm",["install","--no-fund","--no-audit","--prefix","$dir/executor/npm","executor@$version"])?
+    run_program(dir,"$dir/executor/npm/node_modules/.bin/executor",["--version"])?
+    if binary(dir).is_none() { fail executor_error() }
+    let event = ftll.protocol.executor.Event.Installed { version }
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(std.sys.Clock.wall().ns/1000000),.Text(std.json.encode(event))]) catch { _ => fail failed() }
+}
+
+priv fn managed_port(db: ftll.store.Db) -> u16 needs { ftll.store.Sqlite,std.sys.Net,std.sys.Clock } fails { ftll.construct.Rejected } {
+    let stored = db.integer("SELECT coalesce(max(port),0) FROM executor_settings",[]) catch { _ => fail failed() }
+    if stored > 0 && stored <= 65535 { return stored.to_u16() }
+    let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{}) catch { _ => fail executor_error() }
+    defer std.sys.Net.close_quiet(move socket)
+    let port = std.sys.Net.local_port(socket) catch { _ => fail executor_error() }
+    let _ = db.execute("INSERT INTO executor_settings(id,port,at) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET port=excluded.port",
+        [.Integer(port.to_i64()),.Integer(std.sys.Clock.wall().ns/1000000)]) catch { _ => fail failed() }
+    port
+}
+
+priv fn stop(state: view Runtime) needs { std.sys.Process } {
+    let previous = std.sync.Mutex.with(state.process) { mut slot => slot.take() }
+    if move previous is .Some(child) { std.sys.IoChild.abort(move child) }
+}
+
+priv fn ensure(state: view Runtime, db: ftll.store.Db, dir: str)
+    needs { Host,Network } fails { ftll.construct.Rejected } {
+    let .Some(program) = binary(dir) else { return }
+    let child = std.sync.Mutex.with(state.process) { mut slot => slot.take() }
+    if move child is .Some(existing) {
+        if (try existing.try_wait()) is .Ok(.None) {
+            std.sync.Mutex.with(state.process) { mut slot => let old = std.mem.replace(mut slot,.Some(move existing)); if move old is .Some(prior) { std.sys.IoChild.abort(move prior) } }
+            return
+        }
+        std.sys.IoChild.abort(move existing)
+    }
+    let port = managed_port(db)?
+    let env = prepare(dir)?
+    env.push("EXECUTOR_PORT=$port")
+    env.push("EXECUTOR_DATA_DIR=$dir/executor/data")
+    env.push("EXECUTOR_KEY_STORAGE=file")
+    let cmd = std.sys.command(program)
+    cmd.args = ["serve"]
+    cmd.env = .Some(move env)
+    let started = std.sys.spawn_io(cmd,std.sys.SpawnOptions { stdin: .Null,stdout: .Null,stderr: .Null,own_group: true,reset_sigpipe: true }) catch { _ => fail executor_error() }
+    std.sync.Mutex.with(state.process) { mut slot => let old = std.mem.replace(mut slot,.Some(move started)); if move old is .Some(prior) { std.sys.IoChild.abort(move prior) } }
+}
+
+pub fn start(state: view Runtime, dir: str) needs { Host,Network } fails { ftll.construct.Rejected } {
+    let guard = std.sys.Fs.lock_path("$dir/executor") catch { _ => fail failed() }
+    defer std.sys.Fs.Lock.release(move guard)
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    if configured(db)? is .Managed { ensure(state,db,dir)? }
+}
+
+priv fn control(state: view Runtime, db: ftll.store.Db, dir: str, cmd: ftll.protocol.executor.Command)
+    -> str needs { Host,Network } fails { ftll.construct.Rejected } {
+    let guard = std.sys.Fs.lock_path("$dir/executor") catch { _ => fail failed() }
+    defer std.sys.Fs.Lock.release(move guard)
+    match cmd {
+        .Status => ()
+        .Configure { mode } => {
+            mode.validate() catch { _ => fail invalid("Invalid Executor configuration") }
+            if mode is .Attach { .. } || mode is .Cloud { .. } {
+                let _ = destination(db,mode)?
+                let key = credential(db,dir,mode)?
+                key.zeroize()
+            }
+            persist(db,mode) catch { _ => fail failed() }
+            if !(mode is .Managed) { stop(state) }
+        }
+        .Install => { install(db,dir)?; stop(state) }
+    }
+    let mode = configured(db)?
+    if mode is .Managed { ensure(state,db,dir)? }
+    let status = describe(db,dir,mode)
+    std.json.encode(ftll.protocol.executor.Reply.Status { status: move status })
+}
