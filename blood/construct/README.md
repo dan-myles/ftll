@@ -1,11 +1,8 @@
 # Construct subjects
 
-Add `Dep { name: "ftll.construct", allow_ffi: true }`. Export a pure `subject() -> ftll.construct.Subject`
-and a `handle(work: ftll.construct.Work) -> str fails { ftll.construct.Rejected }`
-with the services your package needs. The CLI composition layer registers each
-descriptor once with `subjects.register(your_package.subject())?` on a
-`ftll.construct.Subjects.new()`. Its layer for `ftll.construct.Handlers` switches
-on the subject name and calls that package's handle function. Its signature is
+Declare a dependency on `ftll.construct` and register a `Subject` in
+[the CLI](../cli/subjects.blood). Route its work in the [host layer](../cli/handlers.blood).
+Pass the configured data directory to the package. The host implements
 `fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>, registry: Option<view ftll.store.Db>) -> str fails { ftll.construct.Rejected }`. Reject unknown
 names. The optional registry belongs to the calling worker. It is read-only
 for context requests and writable within an event delivery. Never retain it.
@@ -46,9 +43,7 @@ The listener delivers committed construct events and mirrored events in
 sequence for each subject and source. The first installation starts at the
 current registry and mirror cursors. A handler failure leaves that event
 pending for the next tick. A crash after the handler commits and before
-the cursor advances can repeat an event. Use `subjects.publish(log, record)`
-and `subjects.run_job(subject, name)` only for standalone invocation without
-the listener.
+the cursor advances can repeat an event.
 
 ## Handler concurrency contract
 

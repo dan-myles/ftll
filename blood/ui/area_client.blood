@@ -46,12 +46,6 @@ pub fn area_blob(mut app: App, area: Area, id: ftll.protocol.BlobId) -> u64 {
     serial
 }
 
-pub fn area_upload(mut app: App, area: Area, move bytes: Vec<u8>) -> u64 {
-    let serial = next_area(mut app, area)
-    app.area_ops.push(.Put(serial, move bytes))
-    serial
-}
-
 pub fn area_follow(mut app: App, area: Area, move request: ftll.protocol.PlainRequest) -> u64 {
     app.serial += 1
     let id = (app.window_id << 32) | app.serial

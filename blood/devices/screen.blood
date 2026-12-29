@@ -45,13 +45,6 @@ pub fn Simlock.input(client: Simlock, id: str) -> http.WsConn
     }) catch { _ => fail .Transport }
 }
 
-pub fn send_input(mut socket: http.WsConn, input: ftll.protocol.fleet.Input)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { DeviceError } {
-    let bytes = input.simlock()
-    if bytes.len() > ftll.protocol.fleet.MAX_INPUT { fail .Invalid }
-    socket.send_binary(bytes, std.perf.now_ns() + 30000000000) catch { _ => fail .Transport }
-}
-
 pub fn Inputs.forward(mut inputs: Inputs, mut socket: http.WsConn, bytes: [u8])
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { DeviceError } {
     let at: u64 = 0

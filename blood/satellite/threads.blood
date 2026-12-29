@@ -32,8 +32,6 @@ pub fn new_queue_id() -> ftll.protocol.QueuedId needs { std.sys.Random } fails {
 
 pub const STOOD_IN: str = "OpenCode was busy with work of its own; the message waits in the queue"
 
-pub fn drains_after(outcome: ftll.protocol.RunOutcome) -> bool { outcome is .Completed }
-
 pub fn close_item(mut item: ftll.protocol.TurnItem, outcome: ftll.protocol.RunOutcome, now: i64) {
     if item.body.request().is_some() { return }
     if item.ended_at.is_none() { item.ended_at = .Some(now) }

@@ -72,10 +72,6 @@ pub fn image_mime(path: str) -> Option<str> {
     }
 }
 
-pub fn artifact(root: std.os.DirFd, path: str) -> Vec<u8> needs { std.os.Libc } fails { Error, std.os.Errno } {
-    read_capped(root, path, 33554432)?
-}
-
 pub linear struct MessageBudget {
     priv remaining: u64 = ftll.protocol.MAX_MESSAGE_BYTES,
     priv count: u64 = 0,

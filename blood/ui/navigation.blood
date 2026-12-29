@@ -109,10 +109,6 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn unavailable_area(app: App, mut v: ui.View<Msg>, name: str) {
-    ftll.design.label(mut v, app.theme, "unavailable", if app.theme.language == .Spanish { "$name no está disponible en esta versión" } else { "$name is unavailable in this build" }, ftll.design.TEXT_UI, app.theme.ink2)
-}
-
 pub fn new_window(from: App) -> App {
     App {
         version: from.version.clone(), theme: from.theme.clone(), keymap: from.keymap.clone(), status: "New thread", connection: from.connection.clone(),

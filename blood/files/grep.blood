@@ -25,8 +25,8 @@ pub fn compile(pattern: str, kind: Pattern, sensitive: bool) -> regex.Matcher fa
     regex.Matcher.compile("$flags$source", regex.CompileOptions {})?
 }
 
-pub struct Search {
-    pub files: Vec<ftll.protocol.GrepFile> = [],
+@derive(Copy)
+priv struct Search {
     pub searched: u64 = 0,
     pub skipped: u64 = 0,
     pub count: u64 = 0,
@@ -86,18 +86,6 @@ pub fn Cursor.poll(mut cursor: Cursor, root: std.os.DirFd, index: Index, matcher
     .Some(move batch)
 }
 
-pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Search needs { std.os.Libc } {
-    let cursor = Cursor.new()
-    let files: Vec<ftll.protocol.GrepFile> = []
-    while !cursor.closed {
-        let .Some(batch) = cursor.poll(root, index, matcher) else { break }
-        for file in batch.files { files.push(file.clone()) }
-    }
-    let result = move cursor.totals
-    result.files = move files
-    result
-}
-
 priv fn lines(bytes: [u8], spans: [regex.Span]) -> Vec<ftll.protocol.GrepLine> {
     let rows: Vec<ftll.protocol.GrepLine> = []
     let start: u64 = 0
@@ -130,24 +118,6 @@ priv fn lines(bytes: [u8], spans: [regex.Span]) -> Vec<ftll.protocol.GrepLine> {
         number += 1
     }
     rows
-}
-
-pub fn batches(result: Search, complete: bool) -> Vec<ftll.protocol.GrepBatch> {
-    let out: Vec<ftll.protocol.GrepBatch> = []
-    let batch = ftll.protocol.GrepBatch { files: [] }
-    let held: u64 = 0
-    for file in result.files {
-        held += file.matches.len()
-        batch.files.push(file.clone())
-        if held >= 200 {
-            out.push(move batch)
-            batch = ftll.protocol.GrepBatch { files: [] }
-            held = 0
-        }
-    }
-    batch.done = .Some(summary(result, complete))
-    out.push(move batch)
-    out
 }
 
 priv fn summary(result: Search, complete: bool) -> ftll.protocol.GrepDone {

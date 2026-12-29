@@ -107,24 +107,6 @@ pub fn Subjects.dispatch(subjects: Subjects, caller: Caller, id: str, request: s
     Handlers.handle(subject, .Command { request: id.clone(), device, json: request.encode() }, .None, .None)?
 }
 
-pub fn Subjects.publish(subjects: Subjects, log: str, record: ftll.protocol.EventRecord) needs { Handlers } fails { Rejected } {
-    let json = std.json.encode(record.event)
-    let event = std.json.Value.parse(json) catch { _ => fail bad_request() }
-    for subject in subjects.listeners(field(event, "event")?) {
-        let _ = Handlers.handle(subject, .Event { log: log.clone(), seq: record.seq.value, json: json.clone() }, .None, .None)?
-    }
-}
-
-pub fn Subjects.run_job(subjects: Subjects, subject: str, job: str) needs { Handlers } fails { Rejected } {
-    for entry in subjects.entries {
-        if entry.name == subject && entry.jobs.contains(job) {
-            let _ = Handlers.handle(subject, .Job { name: job.clone() }, .None, .None)?
-            return
-        }
-    }
-    fail unsupported()
-}
-
 // Conditions are SQL constants supplied by the host at registration. Read
 // them together once per tick, before opening any worker connections.
 pub fn Subjects.job_when(mut subjects: Subjects, subject: str, job: str, condition: str) fails { Rejected } {

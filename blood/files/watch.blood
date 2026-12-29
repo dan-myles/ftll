@@ -86,16 +86,3 @@ priv fn rescan(previous: Index, root: std.os.DirFd, touched: Set<str>) -> Index
     next.paths.sort()
     next
 }
-
-pub fn index_worker(dir: str) -> std.sys.Thread<Result<Index, std.os.Errno>> needs { std.sys.Threads, std.os.Libc } fails { std.sys.IoError } {
-    match std.sys.Thread.spawn(dir.clone(), { move path =>
-        try {
-            let root = std.os.DirFd.open_dir_nofollow(path)?
-            defer root.close_quiet()
-            index(root)?
-        }
-    }) {
-        .Ok(handle) => move handle,
-        .Err(error) => fail error.error,
-    }
-}
