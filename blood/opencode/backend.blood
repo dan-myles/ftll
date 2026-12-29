@@ -266,7 +266,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
                     if s.tracked.remove(session.value) is .Some(t) {
                         if t.run == .Some(run.clone()) {
                             t.mark = .Some(std.json.encode(Mark { cursor: message.value.clone(), markers: 0 }))
-                            reconcile(mut t,batch)
+                            map_history(mut s, mut t, batch)
                         }
                         s.tracked.insert(session.value.clone(),move t)
                     }

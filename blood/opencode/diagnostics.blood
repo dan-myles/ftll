@@ -50,3 +50,9 @@ priv fn map_live(mut s: State, mut t: Tracker, event: std.json.Value, now: u64) 
     apply_at(mut t, event, now)
     s.secrets = std.mem.take(mut t.secrets)
 }
+
+priv fn map_history(mut s: State, mut t: Tracker, batch: Vec<Snapshot>) needs { ftll.backend.EventSink } {
+    t.secrets = std.mem.take(mut s.secrets)
+    reconcile(mut t, batch)
+    s.secrets = std.mem.take(mut t.secrets)
+}

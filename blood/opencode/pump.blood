@@ -312,9 +312,7 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                         return true
                     }
                     t.unconfirmed = .None
-                    t.secrets = std.mem.take(mut s.secrets)
-                    reconcile(mut t, batch)
-                    s.secrets = std.mem.take(mut t.secrets)
+                    map_history(mut s, mut t, batch)
                     if t.restart_pending && !t.stopping && !t.uncertain_stop {
                         for entry in batch[0].inbox {
                             let id = string(entry, "id")

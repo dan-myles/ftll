@@ -101,3 +101,27 @@ test "OpenCode failures preserve the complete diagnostic and hide credentials" {
     }
     assert i == want.len()
 }
+
+test "manual retry and reconnect redact errors in stored tool results" {
+    let state = State.new()
+    remember(mut state.secrets, ftll.protocol.credential.Value {
+        value: ftll.protocol.credential.Secret.new(r#"{"key":"fixture-private-value"}"#) })
+    let t = Tracker { root: "root", restricted: false, mark: .Some(""),
+        run: .Some(ftll.protocol.RunId { value: "user" }), prompt: .Some("mine") }
+    let snap = Snapshot { id: "root", title: "Review", seq: .Some(4), parent: .None,
+        active: false, inbox: [], forms: [], permissions: [], history: [
+            raw(r#"{"type":"idle","id":"end","outcome":"failed"}"#)?,
+            raw(r#"{"type":"assistant","id":"reply","content":[{"type":"tool","name":"shell","id":"t","state":{"input":{"command":"make"},"status":"error","error":{"message":"Rejected fixture-private-value"}}}]}"#)?,
+            raw(r#"{"type":"user","id":"mine"}"#)?,
+        ] }
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } { map_history(mut state, mut t, [snap]) }
+    let actual: Vec<str> = []
+    while events.try_recv() is .Ok(event) {
+        if displayed(event) is .Some(text) { actual.push(move text) }
+    }
+    assert actual == ["command make/Rejected [redacted]", "title Review", "failed The run failed."]
+    assert t.secrets.is_empty() && state.secrets.len() == 1
+}
