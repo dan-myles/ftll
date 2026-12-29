@@ -6,6 +6,7 @@ pub struct DeliveryState {
     serial: u64 = 0
     policy: ftll.protocol.placement.Delivery = .Now
     checking: bool = false
+    outstanding: u64 = 0
     lost: u64 = 0
     recover: bool = false
 }
@@ -16,7 +17,8 @@ priv fn delivery_row(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.row("delivery", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
         if d.checking {
-            ftll.design.label(mut v, t, "status", "Checking message delivery…", ftll.design.TEXT_UI, t.ink2)
+            let status = if d.outstanding > 1 { "Checking delivery of ${d.outstanding} messages…" } else { "Checking message delivery…" }
+            ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.ink2)
         } else {
             let title = if d.lost == 1 { "Draft from a moved or deleted thread" } else { "${d.lost} drafts from moved or deleted threads" }
             ftll.design.label(mut v, t, "status", title, ftll.design.TEXT_UI, t.ink2)

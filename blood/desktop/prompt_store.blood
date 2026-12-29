@@ -9,13 +9,13 @@ priv struct PromptOwner {
 }
 
 priv struct PromptSlot {
-    submit: Option<PlannedSend> = .None
-    staged_edit: bool = false
+    submit: Vec<PlannedSend> = []
     version: str = ""
     value: ftll.client.Prompt = ftll.client.Prompt {}
     pending: bool = false
     dirty: bool = false
     saving: bool = false
+    reload: bool = false
     retried: bool = false
     due: u64 = 0
     alternatives: Vec<ftll.client.PromptCopy> = []
@@ -81,17 +81,23 @@ priv fn prompt_restore(mut app: ftll.ui.App, value: ftll.client.Prompt) {
 
 priv fn prompt_write(mut store: PromptStore, owner: PromptOwner, mut slot: PromptSlot) {
     if slot.pending { return }
-    if std.mem.replace(mut slot.submit, .None) is .Some(plan) {
+    if (try slot.submit.remove(0)) is .Ok(plan) {
         store.next += 1
         slot.pending = true
         store.waiting.insert(store.next, owner.clone())
         store.delivery.preparing.insert(store.next, move plan.origin)
-        slot.staged_edit = slot.dirty
-        if slot.value == plan.send.draft { slot.dirty = false }
         store.queue.push(.Stage(store.next, owner.key.clone(), slot.version.clone(), move plan.send))
         return
     }
-    if !slot.dirty { return }
+    if !slot.dirty {
+        if std.mem.replace(mut slot.reload, false) {
+            store.next += 1
+            slot.pending = true
+            store.waiting.insert(store.next, owner.clone())
+            store.queue.push(.Load(store.next, owner.key.clone()))
+        }
+        return
+    }
     store.next += 1
     slot.pending = true
     slot.saving = true
@@ -161,7 +167,7 @@ priv fn prompt_observe(mut store: PromptStore, mut page: Page, scope: str, now: 
         }
     }
     page.state.recovered = slot.alternatives.len()
-    if slot.submit.is_some() || now >= slot.due { prompt_write(mut store, owner, mut slot) }
+    if !slot.submit.is_empty() || now >= slot.due { prompt_write(mut store, owner, mut slot) }
     store.slots.insert(move owner, move slot)
 }
 
@@ -192,6 +198,18 @@ priv fn prompt_done(mut desk: Desktop, move result: ftll.client.PromptResult) ne
             if active {
                 for i in 0..desk.pages.len() {
                     if desk.pages[i].id != owner.window { continue }
+                    // A submit can beat the initial load. Claim the
+                    // matching checkpoint without repopulating the field.
+                    if !slot.submit.is_empty() {
+                        for j in 0..copies.len() {
+                            if slot.submit[0].send.draft != copies[j].value { continue }
+                            if (try copies.remove(j)) is .Ok(copy) { slot.version = move copy.version }
+                            break
+                        }
+                        slot.alternatives = move copies
+                        desk.pages[i].state.recovered = slot.alternatives.len()
+                        break
+                    }
                     // A returning window may already hold an older copy. Reuse
                     // its version so a newer edit in another window survives.
                     let empty = !slot.dirty && slot.value == (ftll.client.Prompt {}) && desk.pages[i].state.pending_submit.is_none()
@@ -229,7 +247,7 @@ priv fn prompt_done(mut desk: Desktop, move result: ftll.client.PromptResult) ne
             }
         }
     }
-    if !active || slot.submit.is_some() { prompt_write(mut desk.prompts, owner, mut slot) }
+    if !active || slot.reload || !slot.submit.is_empty() { prompt_write(mut desk.prompts, owner, mut slot) }
     if !active && !slot.pending && !owner.key.thread.is_empty() && !desk.store.threads.any(|t| t.id.value == owner.key.thread) {
         desk.prompts.queue.push(.Scan(owner.key.scope.clone()))
     }
@@ -262,7 +280,12 @@ priv fn prompt_turn(mut desk: Desktop, jobs: std.sync.Channel<ftll.client.Prompt
             desk.pages[i].state.delivery.lost = count
             changed = true
         }
-        if desk.prompts.delivery.checking.contains(thread.value) && !desk.pages[i].state.delivery.checking {
+        let outstanding = desk.prompts.delivery.checking.lookup(thread.value) ?? 0
+        if desk.pages[i].state.delivery.outstanding != outstanding {
+            desk.pages[i].state.delivery.outstanding = outstanding
+            changed = true
+        }
+        if outstanding > 0 && !desk.pages[i].state.delivery.checking {
             desk.pages[i].state.delivery.checking = true
             changed = true
         }

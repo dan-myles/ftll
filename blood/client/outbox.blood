@@ -32,6 +32,15 @@ priv fn body_path(dir: str, id: str) -> str fails { ftll.link.LinkError } {
     "$dir/$id.send"
 }
 
+priv fn prepare_body(id: ftll.protocol.RequestId, send: PromptSend) -> Vec<u8>
+    needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let command = prepare(send.command.clone(), send.local_files)?
+    let request = ftll.protocol.ClientRequest { id: id.clone(), request: .Command(.Core(move command)), delivery: .Some(send.policy) }
+    let body = std.bytes.of_str(std.json.encode(request))
+    if body.len() + 13 > ftll.protocol.MAX_FRAME_BYTES { fail .Protocol("Message exceeds the frame limit") }
+    move body
+}
+
 priv fn stage_prompt(dir: str, path: str, key: PromptKey, expected: str, send: PromptSend, now: i64) -> Outgoing
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, ftll.link.LinkError } {
     if !(send.command is .MessageSend { thread, .. } && !key.thread.is_empty() && key.thread == thread.value) {
@@ -42,15 +51,23 @@ priv fn stage_prompt(dir: str, path: str, key: PromptKey, expected: str, send: P
     let found = expected.is_empty()
     for copy in move copies {
         if copy.version == expected && !copy.pending { found = true; continue }
-        if copy.pending { fail .Protocol("Checking a previous message") }
+        if copy.pending && send.retry is .Some(existing) && existing.value == copy.version {
+            fail .Protocol("Already checking this message")
+        }
         keep.push(move copy)
     }
     if !found { fail .Protocol("Draft changed in another window. Reopen this thread before sending") }
     let id = if send.retry is .Some(existing) { existing.clone() } else { request_id()? }
-    let command = prepare(send.command.clone(), send.local_files)?
-    let request = ftll.protocol.ClientRequest { id: id.clone(), request: .Command(.Core(move command)), delivery: .Some(send.policy) }
-    let body = std.bytes.of_str(std.json.encode(request))
-    if body.len() + 13 > ftll.protocol.MAX_FRAME_BYTES { fail .Protocol("Message exceeds the frame limit") }
+    let body = prepare_body(id, send) catch {
+        ftll.link.LinkError.Protocol(reason) => {
+            // The editor may already contain the next message. Preserve
+            // this one as a separate editable version under the same lock.
+            keep.push(PromptCopy { owner: .Some(key.clone()), version: id.value.clone(), value: send.draft.clone(), written_ms: now })
+            write_prompts(dir, path, keep)?
+            fail .Protocol(reason.clone())
+        }
+        _ => ?
+    }
     let file = body_path(dir, id.value)?
     ftll.link.write_private(file, body)?
     keep.push(PromptCopy { version: id.value.clone(), value: send.draft.clone(), owner: .Some(key.clone()), pending: true, written_ms: now })
@@ -187,5 +204,43 @@ test "a killed send keeps its exact request and attachments until confirmed or r
         assert crossed.is_none()
         assert recover_prompt(dir, target, moved, available[0], now)?[0].value.draft == "new edit"
         assert !std.sys.Fs.exists(path)?
+    }
+}
+
+test "a burst of composer sends reopens in order with separate receipts and a newer draft" {
+    provide { std.sys.Host, ftll.link.OpenSsl } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let root = temp.path()
+        prompt_folder(root)?
+        let dir = "$root/client/prompts"
+        let key = PromptKey { scope: "peer", thread: "thread" }
+        let path = prompt_path(dir, key)?
+        let now = std.time.wall_ns() / 1000000
+        let ids: Vec<str> = []
+        let texts = ["x", "y", "z"]
+        for text in texts {
+            let command = ftll.protocol.CoreCommand.MessageSend {
+                thread: ftll.protocol.ThreadId { value: key.thread.clone() }, text: text.clone()
+            }
+            let send = PromptSend { command, draft: Prompt { draft: text.clone() }, local_files: 0 }
+            let outgoing = stage_prompt(dir, path, key, "", send, now)?
+            assert !ids.contains(outgoing.id.value)
+            ids.push(move outgoing.id.value)
+        }
+        let _ = prompt_job(dir, path, .Save(1, key.clone(), "", Prompt { draft: "later" }), now)?
+        let entries = prompt_entries(dir, key.scope, now)
+        entries.retain(|entry| entry.pending)
+        assert entries.len() == 3
+        for i in 0..entries.len() {
+            let resumed = resume_prompt(dir, path, key, entries[i].version)?
+            assert resumed.id.value == ids[i]
+            let request = std.json.decode<ftll.protocol.ClientRequest>(std.text.from_utf8(resumed.body)?)?
+            assert request.request is .Command(.Core(.MessageSend { text, .. })) && text == texts[i]
+            let _ = settle_prompt(dir, path, entries[i].version, i != 1, now)?
+        }
+        let copies = read_prompts(path)?
+        assert copies.len() == 2 && !copies.any(|copy| copy.pending)
+        assert copies[0].value.draft == "later" && copies[1].value.draft == "y"
     }
 }

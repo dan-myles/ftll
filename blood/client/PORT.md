@@ -276,3 +276,17 @@ text, excluded another Construct’s copy, and retired the same checkpoint
 in a second window on submit. The client test covers replay after the
 attachment source disappears, offline policy, refusal and later edits.
 These probes drove UI messages directly. They did not install an update.
+
+Successive Returns start fresh drafts immediately. Each submission
+has a separate request ID and pending checkpoint. The desktop waits
+for the preceding reply in that thread before sending the next one.
+Other threads proceed independently. Reopening reads pending versions
+in insertion order, including when their timestamps match.
+
+A temporary desktop probe submitted x, y and z before any worker
+receipt. It exercised the window event handler, prompt worker and Live
+dispatch, withholding network receipts. A second process reopened all
+three pending requests and emitted x, y and z in order. A live-window
+pass with simulated replies, a missing attachment and a refusal of y
+retained the failed drafts alongside a later edit w. The client recovery
+test checks the same order and independent settlement on disk.
