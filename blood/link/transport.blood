@@ -1,0 +1,83 @@
+namespace ftll.link
+
+pub enum LinkError {
+    Closed, Timeout, InvalidFrame(FrameError), InvalidHandshake, Refused(ftll.protocol.Refusal),
+    Protocol(str), Io(i32), LaneReset(str),
+}
+
+@derive(Copy)
+pub struct Stream {
+    priv input: i32,
+    priv output: i32,
+}
+
+pub fn Stream.socket(fd: view std.os.Fd) -> Stream from { fd } needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.set_nonblocking(fd)?
+    let raw = fd.borrow().raw_fd()
+    Stream { input: raw, output: raw }
+}
+
+pub fn Stream.stdio() -> Stream needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.fcntl_nonblocking(0, true)?
+    std.os.fcntl_nonblocking(1, true)?
+    Stream { input: 0, output: 1 }
+}
+
+pub fn connect(addr: std.sys.SocketAddr) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 10, nsec: 0 }))?
+}
+
+priv fn wait_ready(fd: i32, interest: i16, until: u64) needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { fail .Timeout }
+        let ms = std.num.min((until - now - 1) / 1000000 + 1, 2147483647)
+        let n = std.os.term_poll(fd, interest, ms.to_i32())
+        if n > 0 { return }
+        if n < 0 && n != -std.os.EINTR { fail .Io(-n) }
+    }
+}
+
+pub fn Stream.read_exact(s: Stream, n: u64, until: u64) -> Vec<u8> needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let bytes = Vec.filled<u8>(n, 0)
+    let at: u64 = 0
+    while at < n {
+        wait_ready(s.input, std.os.POLLIN, until)?
+        let got = std.os.Libc.read(s.input, mut bytes.items.slice_mut(at, n)) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN || code == std.os.EINTR { continue }
+                fail .Io(code)
+            },
+        }
+        if got == 0 { fail .Closed }
+        at += got.to_u64()
+    }
+    bytes
+}
+
+pub fn Stream.write(s: Stream, bytes: [u8], until: u64) needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let at: u64 = 0
+    while at < bytes.len {
+        wait_ready(s.output, std.os.POLLOUT, until)?
+        let sent = std.os.Libc.write(s.output, bytes[at..bytes.len]) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN || code == std.os.EINTR { continue }
+                fail .Io(code)
+            },
+        }
+        if sent == 0 { fail .Closed }
+        at += sent.to_u64()
+    }
+}
+
+pub fn Stream.read_frame(s: Stream, limit: u32, until: u64) -> Frame needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let prefix = s.read_exact(4, until)?
+    let len = frame_length(prefix, limit) catch { e => fail .InvalidFrame(e) }
+    let data = s.read_exact(len.to_u64(), until)?
+    decode_frame(data, limit) catch { e => fail .InvalidFrame(e) }
+}
+
+pub fn Stream.send(s: Stream, frame: Frame, limit: u32, until: u64) needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let bytes = frame.encode(limit) catch { e => fail .InvalidFrame(e) }
+    s.write(bytes, until)?
+}

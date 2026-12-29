@@ -1,0 +1,26 @@
+namespace ftll.link
+
+test "an untrusted role is refused and protocol mismatch is reported before admission" {
+    provide { std.sys.Host, std.os.Libc } {
+        for version in [156u32, 999u32] {
+            let (a, b) = std.os.unix_pair_nonblocking()?
+            defer std.sys.Net.close_quiet(move a)
+            defer std.sys.Net.close_quiet(move b)
+            let client = Stream.socket(a)?
+            let server = Stream.socket(b)?
+            let until = std.sys.Clock.now() + HANDSHAKE_NS
+            let hello = ftll.protocol.Hello { protocol: version, role: .Client, name: "phone" }
+            client.send_handshake(.Hello(move hello), until)?
+            let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: "home" }
+            let result = try server.accept(welcome, { h => trusted_role(h, [.Satellite]) })
+            assert(result.is_err())
+            let .Refused(r) = client.read_handshake(until)? else { assert(false); return }
+            if version == 999 {
+                assert(r.code == .Version)
+                assert(r.mismatch == .Some(ftll.protocol.VersionMismatch { dialer: 999, acceptor: 156, release: "0.2.0" }))
+            } else {
+                assert(r.code == .Role)
+            }
+        }
+    }
+}

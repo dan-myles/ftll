@@ -1,0 +1,67 @@
+namespace ftll.link
+
+pub const MIN_FRAME: u32 = ftll.protocol.DATA_CHUNK.to_u32() + 64
+pub const HANDSHAKE_NS: u64 = 10000000000
+
+pub fn Stream.send_handshake(s: Stream, message: ftll.protocol.Handshake, until: u64) needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+    let frame = Frame.Handshake(std.bytes.of_str(std.json.encode(message)))
+    let bytes = frame.encode(MAX_HANDSHAKE) catch { e => fail .InvalidFrame(e) }
+    s.write(std.bytes.of_str(ftll.protocol.PREAMBLE), until)?
+    s.write(bytes, until)?
+}
+
+pub fn Stream.read_handshake(s: Stream, until: u64) -> ftll.protocol.Handshake needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+    let preamble = s.read_exact(ftll.protocol.PREAMBLE.len(), until)?
+    if preamble != std.bytes.of_str(ftll.protocol.PREAMBLE) { fail .InvalidHandshake }
+    let .Handshake(body) = s.read_frame(MAX_HANDSHAKE, until)? else { fail .InvalidHandshake }
+    let text = std.text.from_utf8(body) catch { std.Malformed { .. } => fail .InvalidHandshake }
+    std.json.decode<ftll.protocol.Handshake>(text) catch { std.json.Bad { .. } => fail .InvalidHandshake }
+}
+
+pub fn Stream.dial(s: Stream, hello: ftll.protocol.Hello) -> ftll.protocol.Welcome needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+    if hello.protocol != ftll.protocol.PROTOCOL_VERSION || hello.max_frame < MIN_FRAME { fail .InvalidHandshake }
+    let until = std.sys.Clock.now() + HANDSHAKE_NS
+    s.send_handshake(.Hello(hello.clone()), until)?
+    match s.read_handshake(until)? {
+        .Refused(r) => fail .Refused(move r),
+        .Hello(_) => fail .InvalidHandshake,
+        .Welcome(w) => {
+            if w.protocol != ftll.protocol.PROTOCOL_VERSION || w.max_frame < MIN_FRAME { fail .InvalidHandshake }
+            move w
+        },
+    }
+}
+
+priv fn check_version(hello: ftll.protocol.Hello, welcome: ftll.protocol.Welcome) -> Option<ftll.protocol.Refusal> {
+    let version = ftll.protocol.PROTOCOL_VERSION
+    if hello.protocol != version {
+        return .Some(ftll.protocol.Refusal {
+            code: .Version, reason: "this side speaks protocol $version, the dialer ${hello.protocol}",
+            software: welcome.software.clone(),
+            mismatch: .Some(ftll.protocol.VersionMismatch { dialer: hello.protocol, acceptor: version, release: "0.2.0" }),
+        })
+    }
+    if hello.max_frame < MIN_FRAME {
+        return .Some(ftll.protocol.Refusal { code: .Version, reason: "frame limit ${hello.max_frame} is below the minimum $MIN_FRAME" })
+    }
+    .None
+}
+
+pub fn trusted_role(hello: ftll.protocol.Hello, roles: Vec<ftll.protocol.Role>) -> Option<ftll.protocol.Refusal> {
+    if roles.contains(hello.role) { return .None }
+    .Some(ftll.protocol.Refusal { code: .Role, reason: "this end does not take that role" })
+}
+
+pub fn Stream.accept(s: Stream, welcome: ftll.protocol.Welcome, admit: ftll.protocol.Hello -> Option<ftll.protocol.Refusal>) -> ftll.protocol.Hello needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+    if welcome.protocol != ftll.protocol.PROTOCOL_VERSION || welcome.max_frame < MIN_FRAME { fail .InvalidHandshake }
+    let until = std.sys.Clock.now() + HANDSHAKE_NS
+    let .Hello(hello) = s.read_handshake(until)? else { fail .InvalidHandshake }
+    let refusal = check_version(hello, welcome)
+    if refusal.is_none() { refusal = admit(hello) }
+    if refusal is .Some(r) {
+        s.send_handshake(.Refused(r.clone()), until) ?? ()
+        fail .Refused(move r)
+    }
+    s.send_handshake(.Welcome(welcome.clone()), until)?
+    move hello
+}
