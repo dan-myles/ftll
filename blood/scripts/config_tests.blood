@@ -27,3 +27,40 @@ test "worktree setup is withheld until the project is trusted" {
     assert (try launch_command(false, setup.command, .WorktreeCreated)).is_err()
     assert launch_command(true, setup.command, .WorktreeCreated)? == "echo ready > .setup-done"
 }
+
+test "setup and settle respect grouped workspace boundaries and terminal ownership" {
+    let cfg = parse("ftll.json", r#"{"scripts":[{"name":"Setup","command":"echo ready","runOnWorktreeCreate":true,"stopOnSettle":true,"runOnSettle":true}]}"#)?
+    assert (try setup(cfg, false, .NewWorktree {})).is_err()
+    assert setup(cfg, false, .Local)?.start.is_empty()
+    assert setup(cfg, true, .Repositories { members: [] })?.start.is_empty()
+    let triggers = setup(cfg, true, .NewWorktree {})?
+    let plan = launch(triggers.start[0], true, .WorktreeCreated, 1)?
+    let runs = Runs.new()
+    runs.started(plan.run)?
+    assert (try runs.started(plan.run)).is_err()
+    let ws = ftll.protocol.Workspace { path: "work", worktree: true }
+    let stopped = settle(cfg, false, .Some(ws.clone()))
+    assert stopped.start.is_empty() && stopped.stop[0] == plan.run.terminal
+    let next = settle(cfg, true, .Some(ws.clone()))
+    assert runs.stop(plan.run.script) == plan.run.terminal
+    let again = launch(next.start[0], true, .Settled, 2)?
+    assert again.open.command == .Some("echo ready && exit")
+    runs.started(again.run)?
+    runs.update(plan.run.script, 1, .Exited { code: .Some(0) }, [])
+    assert runs.list()[0].status == .Running
+    ws.repositories.push(ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "test" }, folder: "code" })
+    assert settle(cfg, true, .Some(ws)).stop.is_empty()
+}
+
+test "project creation refuses a symlink at the reserved name" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("project")?
+        defer temp.close_quiet()
+        let base = temp.path()
+        let root = std.os.DirFd.open_dir_nofollow(base)?
+        defer root.close_quiet()
+        std.os.symlink("..", "$base/project")?
+        let name: Option<str> = try reserve(root, "project", true)
+        assert name.is_none()
+    }
+}

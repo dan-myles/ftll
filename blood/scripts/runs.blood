@@ -1,0 +1,82 @@
+namespace ftll.scripts
+
+pub struct Launch {
+    pub run: ftll.protocol.ScriptRun,
+    pub open: ftll.protocol.TerminalOpen,
+    pub size: ftll.protocol.TerminalSize,
+}
+
+pub fn launch(script: ftll.protocol.RepoScript, trusted: bool, why: ftll.protocol.Why, at: i64) -> Launch
+    fails { std.Malformed } {
+    let command = launch_command(trusted, script.command, why)?
+    let run = ftll.protocol.ScriptRun { script: script.id.clone(), name: script.name.clone(), terminal: script.terminal(),
+        status: .Running, preview_url: script.preview_url.clone(), why, started_at: at }
+    Launch { run, open: ftll.protocol.TerminalOpen { command: .Some(command) },
+        size: ftll.protocol.TerminalSize { cols: 120, rows: 32 } }
+}
+
+pub struct Triggers {
+    pub stop: Vec<ftll.protocol.TerminalId> = [],
+    pub start: Vec<ftll.protocol.RepoScript> = [],
+}
+
+// Call before creating a worktree. A grouped workspace never inherits the owner's trust.
+pub fn setup(cfg: ftll.protocol.RepoConfig, trusted: bool, choice: ftll.protocol.WorkspaceChoice) -> Triggers fails { std.Malformed } {
+    let actions = Triggers {}
+    if !(choice is .NewWorktree { .. } || choice is .PullRequest { .. }) { return actions }
+    for script in cfg.scripts {
+        if !script.run_on_worktree_create { continue }
+        let _ = launch_command(trusted, script.command, .WorktreeCreated)?
+        actions.start.push(script.clone())
+    }
+    actions
+}
+
+pub fn settle(cfg: ftll.protocol.RepoConfig, trusted: bool, workspace: Option<ftll.protocol.Workspace>) -> Triggers {
+    let actions = Triggers {}
+    if workspace is .Some(ws) && !ws.repositories.is_empty() { return actions }
+    for script in cfg.scripts {
+        if script.stop_on_settle { actions.stop.push(script.terminal()) }
+        if trusted && workspace.is_some() && script.run_on_settle { actions.start.push(script.clone()) }
+    }
+    actions
+}
+
+pub struct Runs { priv entries: Map<str, ftll.protocol.ScriptRun> = Map.new() }
+
+pub fn Runs.new() -> Runs { Runs {} }
+
+pub fn Runs.running(runs: Runs, script: str) -> Option<ftll.protocol.ScriptRun> {
+    let .Some(run) = runs.entries.lookup(script) else { return .None }
+    if run.status is .Running { .Some(run.clone()) } else { .None }
+}
+
+pub fn Runs.started(mut runs: Runs, run: ftll.protocol.ScriptRun) fails { std.Malformed } {
+    if runs.running(run.script).is_some() || run.terminal != ftll.protocol.terminal_of(run.script) { fail std.Malformed { at: 0 } }
+    runs.entries.insert(run.script.clone(), run.clone())
+}
+
+pub fn Runs.update(mut runs: Runs, script: str, started: i64, status: ftll.protocol.TerminalStatus, ports: Vec<u16>) {
+    let .Some(run) = runs.entries.remove(script) else { return }
+    if run.started_at == started {
+        run.status = status
+        run.ports = if status is .Running { ports.slice(0, std.num.min(ports.len(), ftll.protocol.MAX_PORTS)) } else { [] }
+    }
+    runs.entries.insert(script.clone(), move run)
+}
+
+pub fn Runs.stop(mut runs: Runs, script: str) -> ftll.protocol.TerminalId {
+    if runs.entries.remove(script) is .Some(run) { return run.terminal.clone() }
+    ftll.protocol.terminal_of(script)
+}
+
+pub fn Runs.list(runs: Runs) -> Vec<ftll.protocol.ScriptRun> {
+    let rows: Vec<ftll.protocol.ScriptRun> = []
+    for key in runs.entries.keys_view() {
+        if runs.entries.lookup(key) is .Some(run) { rows.push(run.clone()) }
+    }
+    rows.sort_by(|a: ftll.protocol.ScriptRun, b: ftll.protocol.ScriptRun| -> std.Ordering {
+        a.started_at.cmp(b.started_at).then(a.script.cmp(b.script))
+    })
+    rows
+}

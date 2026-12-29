@@ -36,68 +36,13 @@ pub fn launch_command(trusted: bool, command: str, trigger: ftll.protocol.Why) -
     input
 }
 
-priv fn field(row: std.json.Cursor, key: str) -> str {
-    let value: Option<std.json.Cursor> = try row.field(key)
-    let .Some(item) = value else { return "" }
-    (item.as_str() ?? "").trim()
-}
-
-priv fn flag(row: std.json.Cursor, key: str) -> bool {
-    let value: Option<std.json.Cursor> = try row.field(key)
-    let .Some(item) = value else { return false }
-    item.as_bool() ?? false
-}
-
-pub fn parse(file: str, text: str) -> ftll.protocol.RepoConfig fails { std.json.Bad, std.Malformed } {
-    if text.len() > ftll.protocol.MAX_CONFIG_BYTES { fail std.Malformed { at: 0 } }
-    let doc = std.json.Cursor.new(text)
-    doc.skip_value()?
-    if !doc.at_end() { fail std.Malformed { at: 0 } }
-    let config = ftll.protocol.RepoConfig { file: file.clone(), scripts: [] }
-    let .Some(entries) = std.json.Cursor.new(text).get_field("scripts")? else { return config }
-    let cursor = entries
-    let at: u64 = 0
-    let seen = Set.new<str>()
-    loop {
-        let .Some(row) = cursor.next_elem()? else { break }
-        if config.scripts.len() >= ftll.protocol.MAX_SCRIPTS {
-            config.skipped.push("$file names more than 50 scripts; the rest are left out")
-            break
-        }
-        at += 1
-        let name = field(row, "name")
-        let command = field(row, "command")
-        if name.is_empty() || command.is_empty() {
-            config.skipped.push("script $at needs a name and a command")
-            continue
-        }
-        if std.text.char_count(name) > ftll.protocol.MAX_SCRIPT_NAME || command.len() > ftll.protocol.MAX_SCRIPT_COMMAND || command.contains("\0") {
-            config.skipped.push("“$name” is too long")
-            continue
-        }
-        let base = ftll.protocol.script_id(name)
-        let id = base.clone()
-        let n: u64 = 2
-        while !seen.insert(id.clone()) {
-            id = "$base-$n"
-            n += 1
-        }
-        let url = field(row, "previewUrl")
-        let valid = url.len() <= ftll.protocol.MAX_URL && (url.starts_with("https://") || url.starts_with("http://"))
-        let icon: ftll.protocol.RepoIcon = match field(row, "icon") {
-            "test" => ftll.protocol.RepoIcon.Test, "lint" => .Lint, "configure" => .Configure, "build" => .Build, "debug" => .Debug, _ => .Play,
-        }
-        config.scripts.push(ftll.protocol.RepoScript {
-            id, name, command, icon, run_on_worktree_create: flag(row, "runOnWorktreeCreate"),
-            run_on_settle: flag(row, "runOnSettle"), stop_on_settle: flag(row, "stopOnSettle"),
-            preview_url: if valid { .Some(url) } else { .None },
-        })
-    }
-    config
+pub fn parse(file: str, text: str) -> ftll.protocol.RepoConfig fails { ftll.protocol.InvalidRepoConfig } {
+    if text.len() > ftll.protocol.MAX_CONFIG_BYTES { fail ftll.protocol.InvalidRepoConfig { message: "$file is too large" } }
+    ftll.protocol.parse_config(file, text)?
 }
 
 pub fn load(root: std.os.DirFd) -> Option<ftll.protocol.RepoConfig>
-    needs { std.os.Libc } fails { std.os.Errno, std.json.Bad, std.Malformed } {
+    needs { std.os.Libc } fails { std.os.Errno, ftll.protocol.InvalidRepoConfig, std.Malformed } {
     let .Some((file, text)) = config(root)? else { return .None }
     .Some(parse(file, text)?)
 }

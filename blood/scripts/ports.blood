@@ -39,8 +39,9 @@ priv fn descendants(root: u32, table: str) -> Vec<str> {
     pids
 }
 
-pub fn listening(root: u32) -> Vec<u16> needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn listening(root: u32) -> Vec<u16> needs { std.sys.Process, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     if root == 0 { return [] }
+    if std.os.target() == .Linux { return linux_ports(root) }
     let table = inspect("ps", ["-axo", "pid=,ppid="])?
     if table.is_empty() { return [] }
     let list = std.text.join(descendants(root, table), ",")
@@ -56,6 +57,62 @@ pub fn listening(root: u32) -> Vec<u16> needs { std.sys.Process } fails { std.sy
             ports.push(port)
             ports.sort()
             if ports.len() > ftll.protocol.MAX_PORTS { let _ = ports.pop() ?? 0 }
+        }
+    }
+    ports
+}
+
+priv fn proc_text(path: str, cap: u64) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    let file = std.os.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow(), 0)?
+    defer std.os.close_quiet(move file)
+    let data = std.bytes.Bytes.new()
+    let buf = Vec.filled<u8>(4096, 0)
+    while data.len() < cap {
+        let n = file.read(mut buf.items.slice_mut(0, std.num.min(4096, cap - data.len())))?
+        if n == 0 { break }
+        data.push_bytes(buf[0..n])
+    }
+    std.text.from_utf8_lossy(data.view_of())
+}
+
+priv fn linux_ports(root: u32) -> Vec<u16> needs { std.os.Libc, std.sys.Fs } {
+    let table = ""
+    for entry in std.os.list_dir("/proc") ?? [] {
+        let pid = std.num.parse_u64(entry.name) ?? 0
+        if pid == 0 { continue }
+        let stat = proc_text("/proc/$pid/stat", 4096) ?? ""
+        let parts = stat.split(")")
+        if parts.len() < 2 { continue }
+        let fields = std.text.split_whitespace(parts[parts.len() - 1])
+        if fields.len() < 2 { continue }
+        table.push("$pid ${fields[1]}\n")
+    }
+    let sockets = Set.new<str>()
+    for pid in descendants(root, table) {
+        for entry in std.os.list_dir("/proc/$pid/fd") ?? [] {
+            let link = std.sys.Fs.read_link("/proc/$pid/fd/${entry.name}") ?? ""
+            if link.starts_with("socket:[") && link.ends_with("]") {
+                let _ = sockets.insert(link[8..link.len() - 1].clone())
+            }
+        }
+    }
+    let ports: Vec<u16> = []
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        for line in (proc_text(path, 16777216) ?? "").lines() {
+            let fields = std.text.split_whitespace(line)
+            if fields.len() < 10 || fields[3] != "0A" || !sockets.contains(fields[9]) { continue }
+            let pair = fields[1].split(":")
+            if pair.len() != 2 || pair[1].len() != 4 { continue }
+            let port: u16 = 0
+            for i in 0..4 {
+                let .Some(digit) = std.enc.hex_nibble(pair[1].byte(i)) else { port = 0; break }
+                port = (port << 4) | digit.to_u16()
+            }
+            if port > 0 && !ports.contains(port) {
+                ports.push(port)
+                ports.sort()
+                if ports.len() > ftll.protocol.MAX_PORTS { let _ = ports.pop() ?? 0 }
+            }
         }
     }
     ports

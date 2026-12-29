@@ -34,7 +34,7 @@ priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
 
 pub fn clone_bundle(dir: str, bundle: Option<str>, origin: str, branch: Option<str>)
     needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
-    if origin.is_empty() || origin.starts_with("-") || origin.len() > ftll.protocol.MAX_URL || origin.contains("\0") { fail .Invalid }
+    if !ftll.protocol.clone_url_ok(origin) || origin.trim() != origin { fail .Invalid }
     let name = branch ?? ""
     if bundle is .Some(file) {
         if !file.starts_with("/") || file.contains("\0") { fail .Invalid }
@@ -108,4 +108,30 @@ pub fn progress(line: str) -> Option<(ftll.protocol.CloneStage, Option<u8>)> {
     if parts.len() < 2 { return .Some((stage, .None)) }
     let n = std.num.parse_u64(parts[1].split("%")[0].trim()) ?? 256
     .Some((stage, if n > 255 { .None } else { .Some(std.num.min(n, 100).to_u8()) }))
+}
+
+pub fn job_id(request: ftll.protocol.RequestId) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(request.value)
+    bytes.push_byte(255)
+    let hash = std.crypto.siphash13(0, 0, bytes.view_of())
+    "clone-${std.text.fmt_hex_u64(hash, 16)}"
+}
+
+pub fn reserve(parent: std.os.DirFd, title: str, resume: bool) -> str needs { std.os.Libc }
+    fails { std.os.Errno, ProjectError } {
+    let .Some(leaf) = ftll.protocol.project_slug(title.trim()) else { fail .Invalid }
+    if leaf == "." || leaf == ".." || leaf.contains("/") { fail .Invalid }
+    parent.mkdir_at_bytes(leaf, 493) catch {
+        std.os.Errno { code } => { if !resume || code != std.os.EEXIST { fail std.os.Errno { code } } }
+    }
+    let dir = parent.open_dir_at_nofollow(leaf)?
+    defer dir.close_quiet()
+    for entry in dir.list_dir()? {
+        if !resume { fail .Invalid }
+        if entry.name == "README.md" && entry.kind == .File { continue }
+        if entry.name == ".git" && entry.kind == .Dir { continue }
+        fail .Invalid
+    }
+    leaf
 }
