@@ -130,8 +130,11 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, rpc: view Option<Constr
             .Some(.Delivered(job.clone(),move result))
         }
         .Automatic(reply) => {
-            if (try reply.send()).is_err() { return .Some(.Unanswered(reply.clone())) }
-            .None
+            match try reply.send() {
+                .Ok(_) => .None
+                .Err(.RequestGone(id)) if id == reply.id => .None
+                .Err(_) => .Some(.Unanswered(reply.clone()))
+            }
         }
         .TakeBack(thread,job) => {
             job.send() catch {

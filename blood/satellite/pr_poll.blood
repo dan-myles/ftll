@@ -160,6 +160,6 @@ priv fn finish_pull(mut run: Scheduler, db: ftll.store.Db, job: PullJob, result:
     match apply_forge(db,.Core(.GitPrRefresh { thread: id.clone() }),saved,wall,run.settle_on_merge) {
         .Ok(_) => db.commit()?
         .Err(.Store(e)) => fail e
-        .Err(.Refused(_)) => db.rollback()
+        .Err(.Refused(_)) | .Err(.ExpiredRequest) => db.rollback()
     }
 }

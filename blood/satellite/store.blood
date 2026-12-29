@@ -1,6 +1,6 @@
 namespace ftll.satellite
 
-pub enum ApplyError { Store(ftll.store.Error), Refused(ftll.protocol.RpcError) }
+pub enum ApplyError { Store(ftll.store.Error), Refused(ftll.protocol.RpcError), ExpiredRequest }
 
 pub fn transact(db: ftll.store.Db, request: ftll.protocol.RequestId,
     apply: () -> Result<ftll.protocol.Reply,ApplyError>)
@@ -18,6 +18,16 @@ pub fn transact(db: ftll.store.Db, request: ftll.protocol.RequestId,
             db.batch("ROLLBACK TO command; RELEASE command")?
             let error = std.json.encode(reason)
             let outcome = "{\"Err\":$error}"
+            db.save_receipt(request.value,outcome)?
+            db.commit()?
+            return move outcome
+        }
+        // Closing a vanished approval is a durable change even though the
+        // caller receives an error. Store both in this transaction.
+        .Err(.ExpiredRequest) => {
+            let error = ftll.protocol.RpcError { code: .Expired, message: "The request expired" }
+            let outcome = "{\"Err\":${std.json.encode(error)}}"
+            db.batch("RELEASE command")?
             db.save_receipt(request.value,outcome)?
             db.commit()?
             return move outcome

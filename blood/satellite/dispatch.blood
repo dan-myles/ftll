@@ -289,8 +289,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
                 _ => fail ftll.protocol.RpcError.internal("Could not save the answer files")
             }
             reply.answer = .Answers(.Some(normalize_answers(words)?))
-            reply.send() catch { e => fail backend_error(e) }
-            .Answered(move reply)
+            answer_request(move reply)?
         }
         .Delete(session) => {
             if session is .Some(id) {
@@ -378,10 +377,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             message.source = source.clone()
             bind_message(.Message(move message,delivery))?
         }
-        .Respond(answer) => {
-            answer.send() catch { e => fail backend_error(e) }
-            .Answered(answer.clone())
-        }
+        .Respond(answer) => answer_request(answer.clone())?
         .Repository(path,cmd) => .Machine(repository(data,path,cmd)?)
         .Machine(call) => .Machine(prepare_machine(call)?)
     }

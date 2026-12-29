@@ -79,3 +79,35 @@ test "a candidate guard survives reopening and never borrows a thread grant" {
         assert verdict(thread_record(reopened,thread)?,card,!pr_marks(reopened,thread,"candidate/")?.is_empty(),.None) == .Allow
     }
 }
+
+test "A vanished approval expires once without granting permission or blocking the checkout" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        upsert_item(db,thread,.None,"one",.Running,edit_card("one","src/main.rs"),.None,2)?
+        upsert_item(db,thread,.None,"two",.Running,edit_card("two","src/lib.rs"),.None,3)?
+        refresh_status(db,thread,3,false)?
+        let id = ftll.protocol.ApprovalId { value: "one" }
+        let first = prepare_answer(db,thread,id,.Decision(.Always))?
+        let .Answered(gone) = answer_result(move first,.Err(.RequestGone(id.clone())))? else { fail ftll.store.Error.Invalid }
+        let request = ftll.protocol.RequestId { value: "gone" }
+        let receipt = commit_answer(db,request,gone,4)?
+        assert receipt.contains("expired")
+        assert thread_record(db,thread)?.grants.is_empty()
+        assert db.pending_requests("t1")?.len() == 1
+        assert thread_record(db,thread)?.status == .NeedsApproval
+        let seq = db.last_seq()?
+        assert commit_answer(db,request,gone,5)? == receipt
+        assert db.last_seq()? == seq
+        let second = prepare_answer(db,thread,ftll.protocol.ApprovalId { value: "two" },.Decision(.Once))?
+        let ack = second.clone()
+        let _ = commit_answer(db,ftll.protocol.RequestId { value: "ack" },ack,6)?
+        let .Answered(late) = answer_result(move second,.Err(.RequestGone(ftll.protocol.ApprovalId { value: "two" })))? else { fail ftll.store.Error.Invalid }
+        assert commit_answer(db,ftll.protocol.RequestId { value: "late" },late,7)?.contains("accepted")
+        assert db.pending_requests("t1")?.is_empty()
+        checkout_free(db,thread_record(db,thread)?)?
+    }
+}

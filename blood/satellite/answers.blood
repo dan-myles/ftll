@@ -12,6 +12,7 @@ pub struct PendingAnswer {
     priv answer: Answer
     priv grants: Vec<ftll.protocol.PermissionGrant> = []
     priv settled: bool = false
+    priv gone: bool = false
 }
 
 priv fn apply_answer(mut item: ftll.protocol.TurnItem, answer: Answer) fails { ftll.protocol.RpcError } {
@@ -71,6 +72,23 @@ pub fn PendingAnswer.send(pending: PendingAnswer) needs { ftll.backend.Backend }
     }
 }
 
+priv fn answer_request(move pending: PendingAnswer) -> Prepared needs { ftll.backend.Backend } fails { ftll.protocol.RpcError } {
+    let result = try pending.send()
+    answer_result(move pending,result)?
+}
+
+priv fn answer_result(move pending: PendingAnswer, result: Result<(),ftll.backend.BackendError>) -> Prepared fails { ftll.protocol.RpcError } {
+    match result {
+        .Ok(_) => ()
+        .Err(.RequestGone(id)) if id == pending.id => {
+            pending.gone = true
+            pending.grants.clear()
+        }
+        .Err(e) => fail backend_error(e)
+    }
+    .Answered(move pending)
+}
+
 pub fn commit_answer(db: ftll.store.Db, request: ftll.protocol.RequestId, pending: PendingAnswer, now: i64) -> str
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,request,{ =>
@@ -80,6 +98,22 @@ pub fn commit_answer(db: ftll.store.Db, request: ftll.protocol.RequestId, pendin
         let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => return .Err(.Store(.Invalid)) }
         let current = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(pending.thread.value.clone())]) catch { e => return .Err(.Store(e)) }
         if current != .Some(pending.session.value.clone()) { return .Err(conflict("The session changed")) }
+        if pending.gone {
+            // An acknowledgement may have won the race with the reply.
+            // Never overwrite that answer or infer a new grant from it.
+            if item.status == .Completed {
+                let same = same_answer(item,pending.answer) catch { e => return .Err(.Refused(e)) }
+                if same { return .Ok(.Core(.Accepted)) }
+                return .Err(conflict("This request was already answered"))
+            }
+            if item.status == .Running {
+                item.status = .Failed
+                item.ended_at = .Some(now)
+                let _ = append_event(db,.ItemUpserted(move item),now) catch { e => return .Err(.Store(e)) }
+                refresh_status(db,pending.thread,now,false) catch { e => return .Err(.Store(e)) }
+            }
+            return .Err(.ExpiredRequest)
+        }
         // OpenCode implements Always as Once. Its acknowledgement can
         // arrive first, while FTLL owns the persistent grant and decision.
         let acknowledged = item.status == .Completed && pending.answer is .Decision(.Always) &&
