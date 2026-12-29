@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       live_cli:
-        description: Run a model turn through the installed CLI (requires satellite OpenCode startup)
+        description: Run a model turn through the installed CLI
         type: boolean
-        default: false
+        default: true
 
 permissions: {}
 

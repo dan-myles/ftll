@@ -80,9 +80,9 @@ request to verify receipt replay. It repeats these checks with `ftll up`.
 A separate step runs a live `opencode/big-pickle` session through
 the OpenCode driver in a fresh home, without repository credentials.
 
-The optional `live_cli` check also sends a prompt through the installed
-Construct and satellite. It requires a satellite with OpenCode startup
-enabled. To check interoperability locally, use `--satellite` to select
+The `live_cli` check runs by default and sends a prompt through the installed
+Construct and satellite. It verifies the assistant response and the completed
+run. To check interoperability locally, use `--satellite` to select
 a second binary. Both roles use a temporary home and a file keychain.
 
 ```sh

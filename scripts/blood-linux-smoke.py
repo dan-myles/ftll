@@ -152,7 +152,7 @@ def run(binary, opencode, satellite_binary, up):
         backend = ["--opencode-bin", opencode] if opencode else ["--no-opencode"]
         role = ["up", *backend, "--name", "worker"] if up else ["construct"]
         construct = launch(*role, "--listen", "loopback", "--transport", "tcp",
-                           "--relay", "off", "--port", "0", stdin=listener,
+                           "--relay", "off", "--port", str(port), stdin=listener,
                            FTLL_LISTEN_ON_STDIN="1")
         listener.close()
         client = stack.enter_context(socket.create_connection((host, port), timeout=60))
