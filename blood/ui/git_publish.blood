@@ -95,17 +95,27 @@ priv fn hook_contents(app: App, mut v: ui.View<Msg>) {
     sheet_switch(mut v, t, "always", "Always allow these hooks in this project", f.always, .Git(.Edit(.Always)))
 }
 
+priv fn pr_target(app: App, mut v: ui.View<Msg>) {
+    let f = app.git.form
+    v.row("base-field", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+        git_input(mut v, app.theme, "base", "Default branch", f.base, .Base)
+        if app.git.workspace.status is .Some(status) && status.remote.is_some() {
+            icon_button(mut v, app.theme, "choose", ftll.design.GLYPH_CHEVRON_DOWN, "Choose a base branch", .Git(.Edit(.Bases)))
+        }
+    }
+}
+
 priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let f = app.git.form
     if f.action.commits() {
         v.row("selection", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
-            ftll.design.label(mut v, t, "source", app.git.workspace.current, ftll.design.TEXT_CODE, t.ink2)
-            v.spacer("gap", .Fill, .Hug)
+            v.text_box("source", app.git.workspace.current, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height),
+                v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink2) }))
             let total = app.git.reader.files.len()
             let selected = total - std.num.min(total, f.excluded.len())
-            let count = if selected == total { if total == 1 { "1 file" } else { "$total files" } } else { "$selected of $total files" }
+            let count = if selected == total { if total == 1 { "1 file selected" } else { "$total files selected" } } else { "$selected of $total files selected" }
             git_button(mut v, t, "paths", if f.details { "$count  ⌃" } else { "$count  ⌄" }, .Edit(.Details))
         }
         if f.details { commit_paths(app, mut v) }
@@ -116,18 +126,31 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
                 ftll.design.label(mut v, t, "title", "Pull request", ftll.design.TEXT_READ_STRONG, t.ink)
                 git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
             }
-            v.col("target", ui.Box { w: .Fixed(142.0), gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.col("target", ui.Box { w: .Fixed(174.0), gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
-                git_input(mut v, t, "base", "Default branch", f.base, .Base)
+                pr_target(app, mut v)
             }
         }
     } else {
         ftll.design.label(mut v, t, "title", "Title", ftll.design.TEXT_READ_STRONG, t.ink)
         git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
         ftll.design.label(mut v, t, "base-label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
-        git_input(mut v, t, "base", "Default branch", f.base, .Base)
-        ftll.design.label(mut v, t, "body-label", "Description", ftll.design.TEXT_READ_STRONG, t.ink)
+        pr_target(app, mut v)
     }
+    if f.bases is .Some(names) {
+        if names.is_empty() { git_copy(mut v, t, "empty", "No other branches found. Enter a base branch above.") }
+        else {
+            let height = std.num.min(names.len(), 4).to_f32() * ftll.design.SIZE_ROW
+            v.scroll("bases", ui.Box { h: .Fixed(height) }) { mut v =>
+                for i in 0..names.len() {
+                    ftll.design.row(mut v, t, "base-$i", names[i], ftll.design.Row { height: ftll.design.SIZE_ROW, selected: names[i] == f.base })
+                    v.on_click(.Git(.Edit(.Text(.Base, names[i].clone()))))
+                }
+            }
+        }
+        if f.bases_truncated { git_copy(mut v, t, "more", "Showing the first matches. You can also type a branch name.") }
+    }
+    if !f.action.commits() { ftll.design.label(mut v, t, "body-label", "Description", ftll.design.TEXT_READ_STRONG, t.ink) }
     git_editor(mut v, t, f, .Pull)
     sheet_switch(mut v, t, "draft", "Create as draft", f.draft, .Git(.Edit(.Draft)))
 }

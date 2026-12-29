@@ -137,7 +137,12 @@ priv fn git_action_scene(mut app: App, name: str) {
             app.git.form.action = if name == "git-pr-create" { .CreatePr } else { .CommitPushPr }
             app.git.form.title = if name == "git-pr-create" { "Keep the active diff line in view" } else { "Deliver answers through the outbox" }
             app.git.form.description = git_document(if name == "git-pr-create" { "Share a scroll anchor between the two panes." } else { "## Summary\nAnswers reach the captain that asked, also after a restart.\n\n## Testing\n- cargo test -p ftll-commander" })
-            app.git.form.base = "main"
+            if std.mem.replace(mut app.git.workspace.status, .None) is .Some(status) {
+                status.remote = .Some("origin")
+                status.base = .Some("origin/main")
+                app.git.workspace.status = .Some(move status)
+            }
+            app.git.form.base = pr_default_base(app.git.workspace)
             git_present(mut app, "pr")
         }
         "git-worktree-bar" | "git-worktree-dirty" => {

@@ -8,6 +8,8 @@ pub struct GitForm {
     title: str = ""
     description: PromptEditor = PromptEditor {}
     base: str = ""
+    bases: Option<Vec<str>> = .None
+    bases_truncated: bool = false
     draft: bool = false
     preview: Option<ftll.protocol.PushPreview> = .None
     hooks: Option<ftll.protocol.PushHooks> = .None
@@ -51,6 +53,7 @@ pub enum GitEdit {
     Text(GitField, str)
     Begin(ftll.protocol.GitAction)
     Details
+    Bases
     PushAfter(bool)
     PushReviewed(str)
     Generate
@@ -149,10 +152,32 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     }))
 }
 
+fn pr_default_base(w: GitWorkspace) -> str {
+    let .Some(status) = w.status else { return "" }
+    let .Some(base) = status.base else { return "" }
+    if status.remote is .Some(remote) { return std.text.strip_prefix(base, "$remote/") ?? base.clone() }
+    base.clone()
+}
+
+priv fn pr_bases(w: GitWorkspace, refs: Vec<ftll.protocol.GitRef>) -> Vec<str> {
+    let names: Vec<str> = []
+    let base = pr_default_base(w)
+    if !base.is_empty() && base != w.current { names.push(base.clone()) }
+    let .Some(status) = w.status else { return names }
+    let .Some(remote) = status.remote else { return names }
+    for ref in refs {
+        if ref.current { continue }
+        let target = ref.upstream.clone() ?? ref.name.clone()
+        let name = std.text.strip_prefix(target, "$remote/") ?? ""
+        if name != w.current && ftll.protocol.branch_ok(name) && !names.contains(name) { names.push(move name) }
+    }
+    names
+}
+
 priv fn git_field(mut g: GitArea, field: GitField, move text: str) {
     match field {
         .Title => g.form.title = move text
-        .Base => g.form.base = move text
+        .Base => { g.form.base = move text; g.form.bases = .None }
         .Branch => { g.workspace.branch = move text; g.workspace.cursor = 0 }
         .From => g.workspace.base = move text
         .Link => g.workspace.link = move text
@@ -166,7 +191,10 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Text(field, text) => git_field(mut app.git, field, move text)
         .Begin(kind) => {
             app.git.form = GitForm { action: kind }
-            if kind.opens_pr() { git_present(mut app, "pr") }
+            if kind.opens_pr() {
+                app.git.form.base = pr_default_base(app.git.workspace)
+                git_present(mut app, "pr")
+            }
             if kind == .Push {
                 git_present(mut app, "push")
                 git_send(mut app, .Core(.GitPushPreview { thread }))
@@ -184,6 +212,11 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             let .Some(p) = app.git.form.preview else { return }
             if p.count == 0 || digest.is_empty() || p.digest != digest { return }
             review_confirm(mut app, .Core(.GitAction { thread, action, reviewed: .Some(move digest) }))
+        }
+        .Bases => {
+            if !action.opens_pr() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "pr") { return }
+            if app.git.form.bases.is_some() { app.git.form.bases = .None; return }
+            git_send(mut app, .Core(.GitRefs { thread, limit: 200 }))
         }
         .Details => app.git.form.details = !app.git.form.details
         .PushAfter(push) => app.git.form.action = if push { .CommitPush } else { .Commit }
@@ -297,6 +330,10 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.summary = ""
             git_dismiss(mut app)
             app.git.result = if reply is .Core(.MessageSent) { "Review sent to thread" } else { "Review queued" }
+        }
+        .Core(.GitRefs { refs, truncated }) if app.nav.sheet is .Some(s) && s.area == .Git && s.path == "pr" => {
+            app.git.form.bases = .Some(pr_bases(app.git.workspace, refs))
+            app.git.form.bases_truncated = truncated
         }
         .Core(.GitRefs { refs, truncated }) => {
             app.git.workspace.truncated = truncated
