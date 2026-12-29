@@ -1,0 +1,208 @@
+namespace ftll.worktree
+
+priv const GH_LIST: str = "number,title,author,state,isDraft,headRefName,baseRefName,updatedAt,statusCheckRollup,reviewDecision,labels,additions,deletions"
+priv const ISSUE_LIST: str = "number,title,author,state,stateReason,updatedAt,labels,assignees"
+
+priv fn gh(dir: str, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    cli(std.sys.Env.var("FTLL_GH") ?? "gh", dir, args)?
+}
+
+pub fn gh_pulls(dir: str, filter: ftll.protocol.PullsFilter, query: str, limit: u32)
+    -> Vec<ftll.protocol.PullsRow> needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if query.len() > ftll.protocol.MAX_PULL_QUERY { fail .Invalid }
+    let state = if filter == .Closed { "--state=closed" } else { "--state=open" }
+    let n = std.num.clamp(limit, 1, ftll.protocol.MAX_PULLS)
+    let args: Vec<str> = ["pr", "list", state, "--limit=$n", "--json=$GH_LIST"]
+    if filter == .Mine { args.push("--author=@me") }
+    let search = if filter == .ReviewRequested { "review-requested:@me $query".trim() } else { query.trim() }
+    if !search.is_empty() { args.push("--search=$search") }
+    let rows = review_rows(gh(dir, args)?)?
+    rows.slice(0, std.num.min(rows.len(), n.to_u64()))
+}
+
+@derive(std.Json, Copy)
+priv struct Membership { number: u64 }
+
+priv fn gh_stack(dir: str, number: u64) -> Option<ftll.protocol.Stack>
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    let raw = gh(dir, ["api", "repos/{owner}/{repo}/stacks?pull_request=$number"])?
+    let list = std.json.decode<Vec<Membership>>(raw) catch { _ => fail .Invalid }
+    if list.is_empty() { return .None }
+    let id = list[0].number
+    let stack = read_stack(gh(dir, ["api", "repos/{owner}/{repo}/stacks/$id"])?, number)?
+    if stack.number != id { fail .Invalid }
+    .Some(stack)
+}
+
+pub fn gh_page(dir: str, number: u64) -> (ftll.protocol.PullsView, bool)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    let fields = "$GH_LIST,url,body,headRefOid,isCrossRepository,mergeable,mergeStateStatus,reviewRequests,reviews,comments,files"
+    let (page, same) = review_page(gh(dir, ["pr", "view", "$number", "--json=$fields"])?)?
+    if page.row.number != number { fail .Invalid }
+    match try gh_stack(dir, number) {
+        .Ok(stack) => page.stack = stack.clone(),
+        .Err(_) => page.notes.push("Couldn’t load the stack."),
+    }
+    let path = "repos/{owner}/{repo}/pulls/$number/comments?sort=created&direction=desc&per_page=100"
+    let comments: Result<Vec<ftll.protocol.LineComment>, ForgeError> = try { read_comments(gh(dir, ["api", path])?)? }
+    match comments {
+        .Ok(items) => {
+            if items.len() == 100 { page.notes.push("Showing the latest 100 line comments.") }
+            page.inline = items.clone()
+        },
+        .Err(_) => page.notes.push("Couldn’t load line comments."),
+    }
+    (page, same)
+}
+
+pub fn gh_diff(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    gh(dir, ["pr", "diff", "$number", "--color=never"])?
+}
+
+pub fn gh_create(dir: str, request: NewPull) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if !ftll.protocol.branch_ok(request.head) || !ftll.protocol.branch_ok(request.base) || request.title.trim().is_empty() ||
+        request.title.len() > ftll.protocol.MAX_SUBJECT || request.body.len() > ftll.protocol.MAX_BODY { fail .Invalid }
+    let args: Vec<str> = ["pr", "create", "--head=${request.head}", "--base=${request.base}",
+        "--title=${request.title}", "--body=${request.body}"]
+    if request.draft { args.push("--draft") }
+    let lines = gh(dir, args)?.lines()
+    let at = lines.len()
+    while at > 0 {
+        at -= 1
+        let line = lines[at].trim()
+        if line.starts_with("https://") || line.starts_with("http://") { return line }
+    }
+    fail .Failed
+}
+
+priv fn edits(subject: str, number: u64, kind: str, add: [str], remove: [str]) -> Vec<str> {
+    let args: Vec<str> = [subject.clone(), "edit", "$number"]
+    for name in add { args.push("--add-$kind=${name.trim()}") }
+    for name in remove { args.push("--remove-$kind=${name.trim()}") }
+    args
+}
+
+priv fn gh_action_args(number: u64, act: ftll.protocol.PullsAct) -> Vec<str> fails { ForgeError } {
+    if number == 0 || act.invalid().is_some() { fail .Invalid }
+    let path = "repos/{owner}/{repo}/pulls/$number/comments"
+    match act {
+        .LineReply { parent, body } => ["api", "--method=POST", "$path/$parent/replies", "--raw-field=body=$body"],
+        .LineComment { head, path: file, side, line, start, body } => {
+            let which = if side == .Left { "LEFT" } else { "RIGHT" }
+            let args: Vec<str> = ["api", "--method=POST", path, "--raw-field=commit_id=$head", "--raw-field=path=$file",
+                "--raw-field=side=$which", "--field=line=$line", "--raw-field=body=$body"]
+            if start is .Some(first) { args.push("--field=start_line=$first"); args.push("--raw-field=start_side=$which") }
+            args
+        },
+        .Comment { body } => ["pr", "comment", "$number", "--body=$body"],
+        .Review { verdict, body } => {
+            let flag = match verdict { .Approve => "--approve", .RequestChanges => "--request-changes", .Comment => "--comment" }
+            let args: Vec<str> = ["pr", "review", "$number", flag]
+            if !body.trim().is_empty() { args.push("--body=$body") }
+            args
+        },
+        .Merge { method, head, .. } => {
+            let flag = match method { .Squash => "--squash", .Merge => "--merge", .Rebase => "--rebase" }
+            ["pr", "merge", "$number", flag, "--match-head-commit=$head"]
+        },
+        .Labels { add, remove } => edits("pr", number, "label", add, remove),
+        .Reviewers { add, remove } => edits("pr", number, "reviewer", add, remove),
+        .Close => ["pr", "close", "$number"],
+        .Reopen => ["pr", "reopen", "$number"],
+        .Ready => ["pr", "ready", "$number"],
+    }
+}
+
+// Only pass a branch verified to belong to this repository and the reviewed head.
+pub fn gh_act(dir: str, number: u64, act: ftll.protocol.PullsAct, same_repo_branch: Option<str>) -> Option<ForgeError>
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if same_repo_branch is .Some(branch) && !ftll.protocol.branch_ok(branch) { fail .Invalid }
+    let _ = gh(dir, gh_action_args(number, act)?)?
+    if act is .Merge { delete_branch: true, .. } && same_repo_branch is .Some(branch) {
+        let escaped = encode_query(branch).replace("%2F", "/")
+        if (try gh(dir, ["api", "--method=DELETE", "repos/{owner}/{repo}/git/refs/heads/$escaped"])) is .Err(error) {
+            return .Some(error)
+        }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct GitHubIssue {
+    number: u64, title: str, state: str,
+    @std.Json(rename: "stateReason") reason: Option<str> = .None,
+    @std.Json(rename: "updatedAt") updated: Option<str> = .None,
+    author: Option<Reviewer> = .None,
+    labels: Option<Vec<ftll.protocol.PullsLabel>> = .None,
+    assignees: Option<Vec<Reviewer>> = .None,
+    comments: Option<Vec<ReviewNote>> = .None,
+    url: str = "", body: Option<str> = .None,
+}
+
+priv fn login(person: Option<Reviewer>) -> Option<str> {
+    if person is .Some(user) && user.login is .Some(name) && !name.is_empty() { return .Some(name.clone()) }
+    .None
+}
+
+priv fn github_row(item: GitHubIssue) -> ftll.protocol.IssuesRow {
+    let row = ftll.protocol.IssuesRow { number: item.number, title: item.title.clone(),
+        author: login(item.author), state: .Open, updated: date(item.updated) }
+    if std.text.ascii_lower_str(item.state) == "closed" {
+        row.state = if std.text.ascii_lower_str(item.reason ?? "") == "not_planned" { .NotPlanned } else { .Completed }
+    }
+    for label in item.labels ?? [] { if !label.name.is_empty() { row.labels.push(label.clone()) } }
+    for user in item.assignees ?? [] {
+        if user.login is .Some(name) && !name.is_empty() { row.assignees.push(name.clone()) }
+    }
+    row
+}
+
+pub fn gh_issues(dir: str, filter: ftll.protocol.IssuesFilter, query: str, limit: u32)
+    -> Vec<ftll.protocol.IssuesRow> needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if query.len() > ftll.protocol.MAX_PULL_QUERY { fail .Invalid }
+    let state = if filter == .Closed { "--state=closed" } else { "--state=open" }
+    let n = std.num.clamp(limit, 1, ftll.protocol.MAX_ISSUES)
+    let args: Vec<str> = ["issue", "list", state, "--limit=$n", "--json=$ISSUE_LIST"]
+    if filter == .Created { args.push("--author=@me") }
+    if filter == .Assigned { args.push("--assignee=@me") }
+    if !query.trim().is_empty() { args.push("--search=${query.trim()}") }
+    let items = std.json.decode<Vec<GitHubIssue>>(gh(dir, args)?) catch { _ => fail .Invalid }
+    let rows: Vec<ftll.protocol.IssuesRow> = []
+    for item in items {
+        if rows.len() >= n.to_u64() { break }
+        rows.push(github_row(item))
+    }
+    rows
+}
+
+pub fn gh_issue(dir: str, number: u64) -> ftll.protocol.IssuesView
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    let raw = gh(dir, ["issue", "view", "$number", "--json=$ISSUE_LIST,url,body,comments"])?
+    let item = std.json.decode<GitHubIssue>(raw) catch { _ => fail .Invalid }
+    if item.number != number || item.url.is_empty() { fail .Invalid }
+    let page = ftll.protocol.IssuesView { row: github_row(item), url: item.url.clone(), body: (item.body ?? "").clone() }
+    let comments = item.comments ?? []
+    let first = comments.len() - std.num.min(comments.len(), ftll.protocol.MAX_COMMENTS)
+    for i in first..comments.len() {
+        let note = comments[i]
+        page.comments.push(ftll.protocol.IssuesComment { id: note.id.clone(), author: login(note.author),
+            body: note.body.clone(), at: date(note.created) })
+    }
+    page
+}
+
+pub fn gh_issue_act(dir: str, number: u64, act: ftll.protocol.IssuesAct)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if number == 0 || act.invalid().is_some() { fail .Invalid }
+    let args: Vec<str> = match act {
+        .Comment { body } => ["issue", "comment", "$number", "--body=$body"],
+        .Close { reason } => ["issue", "close", "$number", if reason == .Completed { "--reason=completed" } else { "--reason=not planned" }],
+        .Reopen => ["issue", "reopen", "$number"],
+        .Labels { add, remove } => edits("issue", number, "label", add, remove),
+        .Assignees { add, remove } => edits("issue", number, "assignee", add, remove),
+    }
+    let _ = gh(dir, args)?
+}

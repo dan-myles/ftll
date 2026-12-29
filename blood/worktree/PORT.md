@@ -23,10 +23,10 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/publish.rs | publish.blood runs approved hooks against a private receiver and checks tracking updates. send.blood stages bundles. Satellite core: Construct transfer. |
 | git/pull.rs | repos.blood initializes and fast-forwards. Satellite core: fetch through Construct and schedule auto-pull. |
 | git/upstream.rs | repos.blood checks expanded and saved GitHub URLs. Satellite core: Construct routing. |
-| git/forge.rs | forge.blood bounds gh and glab calls. pr.blood parses GitHub check and summary fields. Missing complete forge operations. |
+| git/forge.rs | forge.blood bounds gh and glab calls. pr.blood parses GitHub check and summary fields. github.blood lists and updates reviews and issues, loads stack and comments, and creates pull requests. Satellite core: cache sign-in and route managed calls through Construct. |
 | git/gitlab.rs | forge.blood pins the host and project. gitlab.blood selects, lists, reads, creates and updates merge requests. Unsupported GitLab actions return Unsupported. |
 | git/issues.rs | issues.blood lists, reads and updates GitLab issues. Satellite core: thread links. |
-| git/pr.rs | pr.blood converts GitHub summaries. Missing remarks and watch updates. Satellite core: linking, watch and state. |
+| git/pr.rs | pr.blood converts GitHub summaries. page.blood reads remarks. Missing automatic refresh. Satellite core: linking, watch and state. |
 | git/review.rs | review.blood bounds patch previews. page.blood reads review rows, comments, checks and file details. Satellite core: guide orchestration. |
 | git/review/details.rs | review.blood reads stacks and line comments. |
 | git/review/source.rs | page.blood combines Construct review records. Satellite core: fetch and verify the head. |
