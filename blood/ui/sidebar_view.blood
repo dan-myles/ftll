@@ -36,6 +36,7 @@ priv fn side_rail(app: App, mut v: ui.View<Msg>) {
                         _ => .Preferences(.Open)
                     })
                     v.describe_click_label(labels[i])
+                    v.describe_label(labels[i])
                 }
             }
         }
@@ -60,7 +61,9 @@ priv fn side_link(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: st
         if !meta.is_empty() { ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_LIST_META, if key == "inbox" { t.palette.copper } else { t.ink3 }) }
     }
     v.on_click(.Side(move action))
-    v.describe_click_label(if key == "inbox" && !meta.is_empty() { "$title, $meta" } else { title.clone() })
+    let caption = if meta.is_empty() { title.clone() } else { "$title, $meta" }
+    v.describe_click_label(caption)
+    v.describe_label(caption)
 }
 
 priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Option<str>, state: ftll.protocol.hub.project.HubState,

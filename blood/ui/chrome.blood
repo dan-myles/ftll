@@ -208,6 +208,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             ftll.design.composer_choice(mut v, t, "permissions", if short { "" } else { label.clone() }, ftll.design.GLYPH_SHIELD, open)
             v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
             v.describe_click_label("${t.word("Change permissions")} · $label")
+            v.describe_label("${t.word("Change permissions")} · $label")
             v.spacer("fill", .Fill, .Hug)
             if length > 0 {
                 ftll.design.label(mut v, t, "length", "$length / ${ftll.protocol.MAX_PROMPT_CHARS}", ftll.design.TEXT_CAPTION, if too_long { t.failure } else { t.ink2 })
@@ -331,7 +332,9 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
         }
         if s.checkouts.is_empty() { v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "worktrees" })) }
         else { v.on_click(.Git(.Command(7))) }
-        v.describe_click_label(if s.worktree { "$name · ${s.workspace}" } else { name.clone() })
+        let checkout = if s.worktree { "$name · ${s.workspace}" } else { name.clone() }
+        v.describe_click_label(checkout)
+        v.describe_label(checkout)
         v.row("changes", ui.Box { w: .Hug, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_CAPTION, t.ink2)
             if n > 0 && app.git.scope == .Uncommitted && app.git.pending.is_none() && app.git.reader.files.len() == n &&
@@ -343,6 +346,7 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
         }
         v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "changes" }))
         v.describe_click_label(summary)
+        v.describe_label(summary)
     }
 }
 

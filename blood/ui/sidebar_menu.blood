@@ -365,7 +365,7 @@ priv fn side_preview(app: App, mut v: ui.View<Msg>, slot: u64, y: f32) {
             ftll.design.label(mut v, t, "status", "$status · ${thread.backend} · ${t.word(side_age(app.now_ms, thread.updated_at))}", ftll.design.TEXT_UI, if row.waiting { t.signal } else { t.ink2 })
             if thread.activity is .Some(text) { ftll.design.paragraph(mut v, t, "activity", text, t.ink2) }
             if row.moving is .Some(m) {
-                ftll.design.paragraph(mut v, t, "progress", "${side_transfer_text(m)} · ${m.from_.value} → ${m.to.value}", t.ink2)
+                ftll.design.paragraph(mut v, t, "progress", "${side_transfer_text(t, m)} · ${m.from_.value} → ${m.to.value}", t.ink2)
                 if m.error is .Some(problem) { ftll.design.paragraph(mut v, t, "problem", problem, t.failure) }
             }
             if thread.pr is .Some(pr) { ftll.design.paragraph(mut v, t, "pr", "#${pr.number} ${pr.title}", t.ink) }

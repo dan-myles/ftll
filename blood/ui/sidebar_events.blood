@@ -145,10 +145,10 @@ pub fn SideList.transfer(mut s: SideList, transfer: ftll.protocol.TransferMove) 
     s.relocate(i)
 }
 
-priv fn side_transfer_text(transfer: ftll.protocol.TransferMove) -> str {
+priv fn side_transfer_text(t: ftll.design.Theme, transfer: ftll.protocol.TransferMove) -> str {
     let stage = match transfer.step {
         .Freezing => "Pausing", .Exporting => "Exporting", .Carrying => "Copying", .Importing => "Importing",
         .Switching => "Switching", .CleaningUp => "Cleaning up", .Done => "Moved", .Failed => "Move failed"
     }
-    if transfer.step.is_over() { stage.clone() } else { "$stage · ${transfer.step.number()}/6" }
+    if transfer.step.is_over() { t.word(stage) } else { "${t.word(stage)} · ${transfer.step.number()}/6" }
 }

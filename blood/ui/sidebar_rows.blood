@@ -106,7 +106,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                 else { ftll.design.lamp(mut v, t, "status", if thread.status is .Running { .Live } else { .Offline }, 7.0) }
                 v.col("body", ui.Box { gap: ftll.design.SPACE_X1, justify: .Center }) { mut v =>
                     side_title(mut v, t, thread.title, true, 157.0)
-                    let detail = if row.moving is .Some(progress) && !progress.step.is_over() { side_transfer_text(progress) } else { "$project · $machine" }
+                    let detail = if row.moving is .Some(progress) && !progress.step.is_over() { side_transfer_text(t, progress) } else { "$project · $machine" }
                     v.text_box("location", detail, .Fill, .Fixed(17.0),
                         v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink3) }))
                 }
@@ -125,7 +125,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                     if e.tall {
                         let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
                         if row.moving is .Some(progress) && progress.step != .Done {
-                            ftll.design.label(mut v, t, "transfer", side_transfer_text(progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink3 })
+                            ftll.design.label(mut v, t, "transfer", side_transfer_text(t, progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink3 })
                         } else if !branch.is_empty() && thread.pr.is_none() && thread.resume_at.is_none() && thread.status != .Failed {
                             v.row("branch", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
                                 ftll.design.icon(mut v, "mark", ftll.design.GLYPH_GIT_BRANCH, t.palette.copper, ftll.design.ICON_SMALL)
@@ -137,7 +137,13 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                 }
             }
         }
-        v.describe_label(thread.title)
+        let label = thread.title.clone()
+        if thread.sidebar.unread { label.push(" · ${t.word("Unread")}") }
+        if row.waiting { label.push(" · ${t.word("Waiting on you")}") }
+        else if row.limited || thread.resume_at.is_some() { label.push(" · ${t.word("Paused")}") }
+        else if thread.status == .Failed { label.push(" · ${t.word("Failed")}") }
+        else if thread.status == .Running { label.push(" · ${t.word("Running")}") }
+        v.describe_label(label)
         v.end_memo(move memo)
     }
     v.on_input { move ev =>
@@ -200,6 +206,10 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
         "archive" | "working" | "snoozed" | "settled" | "results" | "Recent" | "Today" | "Yesterday" | "Earlier" => t.word(g.name)
         _ => g.name.clone()
     }
+    let label = if closed { "${t.word("Expand")} $heading" } else { "${t.word("Collapse")} $heading" }
+    if g.waiting > 0 {
+        label.push(if t.language == .Spanish { " · Pendientes: ${g.waiting}" } else { " · ${g.waiting} waiting on you" })
+    }
     if g.location_rows() {
         v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center,
             gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
@@ -209,6 +219,7 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
             ftll.design.label(mut v, t, "count", "${g.rows.len()}", ftll.design.TEXT_LIST_META, if closed && g.waiting > 0 { t.signal } else { t.ink3 })
         }
         v.on_click(.Side(.Fold(g.key.clone())))
+        v.describe_label("$label · ${t.count(g.rows.len(), "thread", "threads")}")
         return
     }
     if g.fold {
@@ -227,6 +238,7 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
         if g.project is .Some(p) { icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, t.word("New thread"), .Side(.New(p, false))) }
     }
     v.on_click(.Side(.Fold(g.key.clone())))
+    v.describe_label(label)
     if g.project is .Some(p) { v.on_right_click(.Side(.Show(.Project(p)))) }
 }
 

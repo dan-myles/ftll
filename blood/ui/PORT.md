@@ -28,9 +28,9 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/suggestion.rs | suggestion.blood, chrome.blood, ../desktop/suggestion.blood | One immediate request per completed run across watching windows. Tab or Right accepts the hint. Verified on scripted events only, without spending model quota. |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | copy.rs | sidebar_view.blood, swarms.blood | Partial. Both use Swarms. The label is still repeated. |
-| i18n/es.rs | ../design/theme.blood, settings_general.blood | Partial. Spanish lookup covers shared labels and settings. Many views still have English strings. |
-| i18n/mod.rs | ../design/theme.blood, ../desktop/remembered.blood | Partial. Device language and fallback to English. |
-| i18n/native.rs | ../desktop/mac.blood | Partial. AppKit and Dock menu captions follow the selected language. Native spelling and accessibility labels still need verification. |
+| i18n/es.rs | ../design/spanish.blood, ../design/theme.blood, ../../scripts/blood-i18n.py | Spanish catalog includes the Rust entries and Blood interface copy. The warning-only audit covers literal lookups, counts, settings, native commands and common controls. Computed strings still need review. |
+| i18n/mod.rs | settings_appearance.blood, ../desktop/remembered.blood, layout.blood, problem.blood | Verified English → Spanish → English on one cached transcript. Activity captions changed while project and thread names, messages, commands and raw errors stayed intact. Some composed confirmation text is captured when a sheet opens. |
+| i18n/native.rs | ../desktop/mac.blood, ../desktop/mac_menu.blood, ../desktop/main.blood | Read back all six AppKit menu groups after switching twice. Checked accessibility titles and labels for the sidebar, settings, composer and Git panel in native windows. VoiceOver audio and system spelling were not exercised. |
 | keys/actions.rs | palette.blood | Partial |
 | keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. The native menu uses the active window’s bindings. |
 | keys/menu.rs | menu.blood, ../desktop/mac_menu.blood | Six native menus use the active window’s command registry. Live checks pending. |

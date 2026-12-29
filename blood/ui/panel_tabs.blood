@@ -94,6 +94,7 @@ priv fn panel_strip(app: App, mut v: ui.View<Msg>, route: Route) {
             else if tab == "diff" && !changes { v.on_click(.Git(.Scope(app.git.scope.clone()))) }
             v.describe_click_label(name)
             v.describe_radio(selected)
+            v.describe_label(name)
             ftll.design.tooltip(mut v, t, "hint-$tab", name, v.hovered() == v.scope_id().child(tab))
         }
         v.spacer("space", .Fill, .Hug)

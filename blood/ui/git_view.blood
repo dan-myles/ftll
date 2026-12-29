@@ -333,6 +333,8 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
                 let f = r.files[i]
                 ftll.design.row(mut v, t, "file-$i", f.path, ftll.design.Row { selected: i == r.file, meta: "+${f.additions} −${f.deletions}" })
                 v.on_click(.Git(.Read(.File(i))))
+                let change = match f.change { .Added => "Added", .Deleted => "Deleted", .Renamed => "Renamed", .Copied => "Copied", _ => "Modified" }
+                v.describe_label("${f.path} · ${t.word(change)} · +${f.additions} −${f.deletions}")
             }
         }
         return
@@ -361,6 +363,8 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
                     ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.palette.copper)
                 }
                 v.on_click(.Git(.Read(.File(i))))
+                let change = match f.change { .Added => "Added", .Deleted => "Deleted", .Renamed => "Renamed", .Copied => "Copied", _ => "Modified" }
+                v.describe_label("${f.path} · ${t.word(change)} · +${f.additions} −${f.deletions}")
             }
         }
         if count > 4 {
