@@ -1,0 +1,571 @@
+namespace ftll.construct
+
+pub fn core_subjects() -> Vec<Subject> {
+    [
+        commander_schema()
+        trust_schema()
+        hub_schema()
+        settings_schema()
+        memory_schema()
+        artifact_schema()
+        queue_schema()
+        board_schema()
+        dream_schema()
+        transfer_schema()
+        devices_schema()
+    ]
+}
+
+priv fn commander_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE machines (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+    CREATE TABLE mirrors (
+        log TEXT PRIMARY KEY,
+        machine TEXT NOT NULL,
+        relayed INTEGER NOT NULL DEFAULT 0
+    );
+    "
+        "
+    CREATE TABLE outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request TEXT NOT NULL UNIQUE,
+        machine TEXT NOT NULL,
+        command TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        sent INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'queued',
+        outcome TEXT,
+        finished_at INTEGER
+    );
+    CREATE INDEX outbox_waiting ON outbox (machine, state, id);
+    "
+        "
+    ALTER TABLE mirrors ADD COLUMN floor INTEGER NOT NULL DEFAULT 0;
+    "
+        "
+    ALTER TABLE mirrors ADD COLUMN resume TEXT;
+    "
+    ]
+    Subject { name: "commander", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn trust_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        status TEXT NOT NULL,
+        token_hash BLOB NOT NULL UNIQUE,
+        created INTEGER NOT NULL,
+        last_seen INTEGER
+    );
+    CREATE TABLE pairing_codes (
+        hash BLOB PRIMARY KEY,
+        role TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        expires INTEGER NOT NULL,
+        used_at INTEGER,
+        device TEXT
+    );
+    "
+        "
+    ALTER TABLE devices ADD COLUMN endpoint BLOB;
+    CREATE UNIQUE INDEX devices_endpoint ON devices (endpoint) WHERE endpoint IS NOT NULL;
+    CREATE TABLE revoked_keys (
+        endpoint BLOB PRIMARY KEY,
+        device TEXT NOT NULL,
+        revoked INTEGER NOT NULL
+    );
+    "
+        "ALTER TABLE devices ADD COLUMN approved_by TEXT;"
+        "
+    ALTER TABLE pairing_codes ADD COLUMN fleet TEXT;
+    ALTER TABLE devices ADD COLUMN fleet TEXT;
+    "
+    ]
+    Subject { name: "trust", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn hub_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE hubs (
+        project TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        settings TEXT NOT NULL DEFAULT '{}',
+        pm TEXT,
+        machine TEXT,
+        model TEXT,
+        session_started INTEGER NOT NULL DEFAULT 0,
+        sessions INTEGER NOT NULL DEFAULT 0,
+        placing TEXT,
+        failures INTEGER NOT NULL DEFAULT 0,
+        pm_failures INTEGER NOT NULL DEFAULT 0,
+        alert TEXT,
+        updated INTEGER NOT NULL
+    );
+    CREATE TABLE hub_sessions (
+        thread TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        machine TEXT NOT NULL,
+        model TEXT,
+        reason TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX hub_sessions_by_project ON hub_sessions (project, at);
+    CREATE TABLE hub_inbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        thread TEXT,
+        machine TEXT,
+        summary TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        origin TEXT UNIQUE,
+        at INTEGER NOT NULL,
+        wake INTEGER
+    );
+    CREATE INDEX hub_inbox_pending ON hub_inbox (project, wake, id);
+    CREATE TABLE hub_wakes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        pm TEXT,
+        at INTEGER NOT NULL,
+        sources TEXT NOT NULL,
+        events INTEGER NOT NULL,
+        churn INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        rotation INTEGER NOT NULL DEFAULT 0,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        run TEXT
+    );
+    CREATE INDEX hub_wakes_by_project ON hub_wakes (project, id);
+    CREATE INDEX hub_wakes_open ON hub_wakes (state, project);
+    CREATE TABLE hub_feeds (log TEXT PRIMARY KEY, fed INTEGER NOT NULL);
+    "
+        "
+    ALTER TABLE hubs ADD COLUMN rank INTEGER;
+    CREATE TABLE hub_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender TEXT NOT NULL,
+        target TEXT NOT NULL,
+        key TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        inbox INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        UNIQUE (sender, target, key)
+    );
+    CREATE INDEX hub_messages_by_inbox ON hub_messages (inbox);
+    CREATE TABLE hub_bootstraps (
+        project TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        caller TEXT NOT NULL,
+        result TEXT,
+        at INTEGER NOT NULL
+    );
+    CREATE TABLE hub_usage (
+        run TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        role TEXT NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        cost REAL NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX hub_usage_by_project ON hub_usage (project, role);
+    CREATE INDEX hub_inbox_by_time ON hub_inbox (project, at);
+    "
+        "
+    CREATE TABLE hub_usage_totals (
+        project TEXT NOT NULL,
+        role TEXT NOT NULL,
+        runs INTEGER NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        cost REAL NOT NULL,
+        PRIMARY KEY (project, role)
+    );
+    INSERT INTO hub_usage_totals (project, role, runs, input, output, cost)
+        SELECT project, role, count(*), sum(input), sum(output), sum(cost) FROM hub_usage GROUP BY project, role;
+    CREATE TRIGGER hub_usage_totals_add AFTER INSERT ON hub_usage BEGIN
+        INSERT INTO hub_usage_totals (project, role, runs, input, output, cost)
+            VALUES (NEW.project, NEW.role, 1, NEW.input, NEW.output, NEW.cost)
+        ON CONFLICT (project, role) DO UPDATE SET
+            runs = runs + 1, input = input + NEW.input, output = output + NEW.output, cost = cost + NEW.cost;
+    END;
+    CREATE INDEX hub_wakes_by_time ON hub_wakes (project, at);
+    DROP INDEX hub_inbox_by_time;
+    CREATE INDEX hub_inbox_by_time ON hub_inbox (project, at, kind);
+    CREATE INDEX hub_inbox_by_project ON hub_inbox (project, id, kind, at);
+    "
+        "ALTER TABLE hubs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE hubs ADD COLUMN pause_revision INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE hub_pause_receipts(request TEXT PRIMARY KEY, at INTEGER NOT NULL);
+         CREATE INDEX hub_pause_receipts_by_age ON hub_pause_receipts(at);"
+    ]
+    Subject { name: "hub", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn settings_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE settings_values (
+        key TEXT NOT NULL,
+        level TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (key, level)
+    );
+    CREATE TABLE settings_rev (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL);
+    CREATE TABLE settings_receipts (request TEXT PRIMARY KEY, reply TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX settings_receipts_by_age ON settings_receipts (at);
+    "
+        "DELETE FROM settings_values WHERE key = 'machines.tailscale_approve';"
+    ]
+    Subject { name: "settings", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn memory_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE memory_revisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        path TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        thread TEXT,
+        note TEXT NOT NULL,
+        text TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        UNIQUE (project, path, revision)
+    );
+    CREATE TABLE memory_receipts (
+        request TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX memory_receipts_by_age ON memory_receipts (at);
+    CREATE TABLE memory_requests (
+        project TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        open INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, id)
+    );
+    CREATE TABLE memory_habits (
+        project TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        thread TEXT,
+        at INTEGER NOT NULL,
+        updated INTEGER NOT NULL,
+        PRIMARY KEY (project, id)
+    );
+    CREATE TABLE memory_changes (project TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    "
+    ]
+    Subject { name: "memory", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn artifact_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE artifacts (
+        project TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        tags TEXT NOT NULL DEFAULT '[]',
+        pinned INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        latest INTEGER NOT NULL,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL,
+        PRIMARY KEY (project, slug)
+    );
+    CREATE TABLE artifact_versions (
+        project TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        blob TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mime TEXT NOT NULL,
+        note TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        thread TEXT,
+        machine TEXT,
+        reference TEXT,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, slug, version)
+    );
+    CREATE TABLE artifact_comments (
+        project TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        slug TEXT NOT NULL,
+        parent INTEGER,
+        version INTEGER NOT NULL,
+        anchor TEXT NOT NULL,
+        text TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        thread TEXT,
+        for_user INTEGER NOT NULL DEFAULT 0,
+        resolved INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, id)
+    );
+    CREATE INDEX artifact_comments_by_slug ON artifact_comments (project, slug, id);
+    CREATE INDEX artifact_comments_for_user ON artifact_comments (for_user, resolved) WHERE for_user = 1;
+    CREATE TABLE artifact_receipts (
+        request TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX artifact_receipts_by_age ON artifact_receipts (at);
+    CREATE TABLE artifact_changes (project TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    "
+        "
+    CREATE TABLE artifact_kv (
+        project TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, slug, key)
+    );
+    CREATE TABLE artifact_kv_changes (
+        project TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        PRIMARY KEY (project, slug)
+    );
+    "
+    ]
+    Subject { name: "artifact", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn queue_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE queue_notices (
+        id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        thread TEXT NOT NULL,
+        level TEXT NOT NULL,
+        dedupe TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        answered INTEGER NOT NULL DEFAULT 0,
+        json TEXT NOT NULL
+    );
+    CREATE INDEX queue_notices_open ON queue_notices (answered, level, at);
+    CREATE INDEX queue_notices_dedupe ON queue_notices (project, dedupe, at);
+    CREATE INDEX queue_notices_by_time ON queue_notices (at);
+    CREATE TABLE queue_answers (
+        entry TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        route TEXT,
+        error TEXT,
+        at INTEGER NOT NULL,
+        done_at INTEGER
+    );
+    CREATE INDEX queue_answers_open ON queue_answers (state);
+    CREATE INDEX queue_answers_by_time ON queue_answers (at);
+    CREATE TABLE queue_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    "
+    ]
+    Subject { name: "queue", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn board_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE board_tasks (
+        project TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        priority INTEGER NOT NULL DEFAULT 2,
+        creator TEXT NOT NULL,
+        result TEXT,
+        lease_thread TEXT,
+        lease_machine TEXT,
+        lease_title TEXT,
+        lease_until INTEGER,
+        branch TEXT,
+        head TEXT,
+        pr TEXT,
+        round INTEGER NOT NULL DEFAULT 0,
+        cap INTEGER NOT NULL DEFAULT 2,
+        review_waiting INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL,
+        PRIMARY KEY (project, seq)
+    );
+    CREATE INDEX board_tasks_by_status ON board_tasks (project, status, priority, seq);
+    CREATE INDEX board_tasks_by_updated ON board_tasks (project, updated);
+    CREATE INDEX board_tasks_leases ON board_tasks (lease_until) WHERE lease_until IS NOT NULL;
+    CREATE INDEX board_tasks_by_holder ON board_tasks (lease_thread) WHERE lease_thread IS NOT NULL;
+    CREATE TABLE board_labels (
+        project TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        PRIMARY KEY (project, seq, label)
+    );
+    CREATE INDEX board_labels_by_label ON board_labels (project, label, seq);
+    CREATE TABLE board_deps (
+        project TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        on_seq INTEGER NOT NULL,
+        PRIMARY KEY (project, seq, on_seq)
+    );
+    CREATE INDEX board_deps_by_target ON board_deps (project, on_seq);
+    CREATE TABLE board_next (project TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+    CREATE TABLE board_posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        thread TEXT,
+        author TEXT NOT NULL,
+        body TEXT NOT NULL,
+        task INTEGER,
+        mentions TEXT NOT NULL DEFAULT '[]',
+        waiting INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX board_posts_by_channel ON board_posts (project, channel, id);
+    CREATE INDEX board_posts_waiting ON board_posts (project, waiting) WHERE waiting = 1;
+    CREATE TABLE board_receipts (request TEXT PRIMARY KEY, outcome TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX board_receipts_by_age ON board_receipts (at);
+    CREATE TABLE board_notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        thread TEXT NOT NULL,
+        sender TEXT,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX board_notices_pending ON board_notices (state, id);
+    CREATE INDEX board_notices_by_sender ON board_notices (sender, at);
+    "
+        "
+    CREATE INDEX board_tasks_review_waiting ON board_tasks (project) WHERE review_waiting = 1;
+    "
+        "
+    CREATE TABLE board_task_artifacts (
+        project TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        slug TEXT NOT NULL,
+        PRIMARY KEY (project, seq, slug)
+    );
+    CREATE INDEX board_task_artifacts_by_slug ON board_task_artifacts (project, slug, seq);
+    "
+        "ALTER TABLE board_tasks ADD COLUMN review_ask INTEGER NOT NULL DEFAULT 0;"
+    ]
+    Subject { name: "board", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn dream_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE dream_config (project TEXT PRIMARY KEY, json TEXT NOT NULL, updated INTEGER NOT NULL);
+    CREATE TABLE dream_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        state TEXT NOT NULL,
+        request TEXT NOT NULL UNIQUE,
+        machine TEXT,
+        model TEXT,
+        thread TEXT,
+        sent INTEGER NOT NULL DEFAULT 0,
+        started INTEGER NOT NULL,
+        cap_at INTEGER NOT NULL,
+        touched INTEGER NOT NULL,
+        ended INTEGER,
+        summary TEXT,
+        message TEXT,
+        journal_upto INTEGER NOT NULL,
+        activity_upto INTEGER NOT NULL,
+        inputs INTEGER NOT NULL DEFAULT 0,
+        reading TEXT,
+        tasks TEXT NOT NULL DEFAULT '[]',
+        habits TEXT NOT NULL DEFAULT '[]',
+        decided INTEGER NOT NULL DEFAULT 0,
+        reverted INTEGER
+    );
+    CREATE UNIQUE INDEX dream_runs_live ON dream_runs (project) WHERE state IN ('starting', 'running');
+    CREATE INDEX dream_runs_by_project ON dream_runs (project, id);
+    CREATE INDEX dream_runs_by_thread ON dream_runs (thread) WHERE thread IS NOT NULL;
+    CREATE TABLE dream_steps (
+        run INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        before INTEGER NOT NULL,
+        after INTEGER NOT NULL,
+        writes INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (run, path)
+    );
+    CREATE TABLE dream_coverage (
+        project TEXT PRIMARY KEY,
+        journal INTEGER NOT NULL,
+        activity INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+    "
+        "ALTER TABLE dream_runs ADD COLUMN drift_checked INTEGER NOT NULL DEFAULT 0;"
+        "CREATE TABLE dream_stops (run INTEGER PRIMARY KEY, thread TEXT NOT NULL, at INTEGER NOT NULL);"
+    ]
+    Subject { name: "dream", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn transfer_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE transfer_moves (
+        thread TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        request TEXT NOT NULL,
+        holder TEXT NOT NULL,
+        interrupt INTEGER NOT NULL,
+        exported TEXT,
+        json TEXT NOT NULL
+    );
+    "
+    ]
+    Subject { name: "transfer", steps, commands: [], events: [], jobs: [] }
+}
+
+priv fn devices_schema() -> Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE device_leases (
+        id TEXT PRIMARY KEY,
+        thread TEXT NOT NULL UNIQUE,
+        host TEXT NOT NULL,
+        ask TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        lease TEXT,
+        asked_at INTEGER NOT NULL
+    );
+    CREATE TABLE device_counters (thread TEXT PRIMARY KEY, next INTEGER NOT NULL);
+    "
+    ]
+    Subject { name: "devices", steps, commands: [], events: [], jobs: [] }
+}
