@@ -114,7 +114,7 @@ priv fn publish_version(db: ftll.store.Db, change: ArtifactChange, args: Publish
     if change.actor == "worker" {
         let verb = if next == 1 { "published" } else { "updated" }
         let detail = if note.is_empty() { "Read it with project_artifact read." } else { "What changed: ${board_cut(note,200)}" }
-        artifact_notice(db, change, "artifact_published", "$verb artifact `$slug` (version $next): ${board_cut(title,200)}", detail, "artifact:$slug:$next")?
+        artifact_notice(db, change, .ArtifactPublished, "$verb artifact `$slug` (version $next): ${board_cut(title,200)}", detail, "artifact:$slug:$next")?
     }
     .Published { slug, version: next, unchanged: false }
 }

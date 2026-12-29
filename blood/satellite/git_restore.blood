@@ -91,10 +91,10 @@ priv fn prepare_restore(data: str, job: RestoreJob) -> Prepared
         if !job.resume {
             if job.undoes is .Some(kept) {
                 if ftll.worktree.revision(path,kept)? != target { fail move_conflict("The saved versions have changed") }
-                target = ftll.worktree.undo_tree(path,now,last[i],target)?
+                target = ftll.worktree.undo_tree(targets[i],now,last[i],target)?
             } else {
                 let local: Vec<str> = []
-                for row in ftll.worktree.restore_files(path,now,target,last[i])? {
+                for row in ftll.worktree.restore_files(targets[i],now,target,last[i])? {
                     let entry = row.clone()
                     if !members[i].folder.is_empty() { entry.path = "${members[i].folder}/${row.path}" }
                     if job.paths is .Some(paths) && paths.contains(entry.path) { local.push(row.path.clone()); selected += 1 }
@@ -130,7 +130,7 @@ priv fn prepare_restore(data: str, job: RestoreJob) -> Prepared
         fail ftll.protocol.RpcError.bad_request("Choose files from this restore plan")
     }
     let target = ftll.worktree.encode_trees(members,desired)?
-    for i in 0..targets.len() { ftll.worktree.pin_restore(targets[i].dir,job.kept,current[i],desired[i])? }
+    for i in 0..targets.len() { ftll.worktree.pin_restore(targets[i],job.kept,current[i],desired[i])? }
     .Pinned(RestoreWrite { job: job.clone(), current: move now, target, files: count })
 }
 

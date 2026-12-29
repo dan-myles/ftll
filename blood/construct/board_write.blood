@@ -44,9 +44,9 @@ priv fn board_notice(db: ftll.store.Db, change: BoardChange, thread: str, text: 
         [.Text(change.project.value.clone()), .Text(thread.clone()), .Text("<ftll-board>\n$text\n</ftll-board>"), .Integer(change.now)])?
 }
 
-priv fn board_inbox(db: ftll.store.Db, change: BoardChange, kind: str, summary: str, detail: str, origin: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn board_inbox(db: ftll.store.Db, change: BoardChange, kind: ftll.protocol.hub.inbox.InboxKind, summary: str, detail: str, origin: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,summary,detail,origin,at) SELECT project,?2,?3,?4,?5,?6 FROM hubs WHERE project=?1 AND enabled=1",
-        [.Text(change.project.value.clone()), .Text(kind.clone()), .Text(summary.clone()), .Text(detail.clone()), .Text(origin.clone()), .Integer(change.now)])?
+        [.Text(change.project.value.clone()), .Text(kind.name()), .Text(summary.clone()), .Text(detail.clone()), .Text(origin.clone()), .Integer(change.now)])?
 }
 
 priv fn board_channel(input: Option<str>) -> str fails { Rejected } {
@@ -84,7 +84,7 @@ priv fn user_post(db: ftll.store.Db, change: BoardChange, channel: Option<str>, 
             let question = board_short(rows[0][1].text()?)
             board_notice(db, change, asker, "You answered your Board post \"$question\":\n\n$body")?
         }
-        board_inbox(db, change, "board_answer", "You answered on the Board: ${board_first(body)}", "post $post answers post $id", "board:post:$post:answer")?
+        board_inbox(db, change, .BoardAnswer, "You answered on the Board: ${board_first(body)}", "post $post answers post $id", "board:post:$post:answer")?
         let _ = db.execute("UPDATE board_posts SET waiting=0 WHERE project=?1 AND id=?2", args)?
     }
     let _ = db.execute("INSERT INTO board_posts(id,project,channel,kind,author,body,task,at) VALUES(?1,?2,?3,?4,'You',?5,?6,?7)",
@@ -112,7 +112,7 @@ priv fn review_decision(db: ftll.store.Db, change: BoardChange, seq: u64, ask: u
         append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.ReviewGranted { project: change.project.clone(), seq, cap }))?
     }
     if task.lease is .Some(lease) { board_notice(db, change, lease.thread.value, notice)? }
-    board_inbox(db, change, "board_answer", summary, detail, "board:${change.request}:0")?
+    board_inbox(db, change, .BoardAnswer, summary, detail, "board:${change.request}:0")?
     let _ = db.execute("UPDATE board_tasks SET cap=?3,review_waiting=0,updated=?4 WHERE project=?1 AND seq=?2",
         [.Text(project.clone()), .Integer(seq.to_i64()), .Integer(cap.to_i64()), .Integer(change.now)])?
     if !grant { return BoardOutcome {} }

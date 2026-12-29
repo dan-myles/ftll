@@ -144,7 +144,7 @@ pub fn bootstrap_project(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, i
         if outcome.task is .Some(task) { result.tasks.push(task.seq) }
     }
     let summary = if cross { "$from set this swarm up" } else { "This swarm was set up from a thread" }
-    board_inbox(db, change, "project_message", "$summary: ${result.tasks.len()} tasks on its Board", "read your memory, artifacts and Board, then begin: claim or delegate the most urgent ready task", change.request)?
+    board_inbox(db, change, .ProjectMessage, "$summary: ${result.tasks.len()} tasks on its Board", "read your memory, artifacts and Board, then begin: claim or delegate the most urgent ready task", change.request)?
     let kept = std.json.encode(result)
     let _ = db.execute("UPDATE hub_bootstraps SET result=?2 WHERE project=?1 AND key=?3", [.Text(target.value.clone()), .Text(kept.clone()), .Text(key)])?
     let component = memory_component(target.value)?

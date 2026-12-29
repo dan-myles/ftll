@@ -51,8 +51,7 @@ priv fn path_command(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Process, 
     }
     let .Some(home) = std.sys.Env.var("HOME") else { return path_error(json,"HOME is not set") }
     let dir = folder ?? "$home/.local/bin"
-    let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
-    let report = edit_path(action,home,dir,shell,profile) catch {
+    let report = edit_path(action,home,dir,profile) catch {
         Usage { message } => return path_error(json,message)
         std.sys.IoError { .. } | std.Malformed { .. } => return path_error(json,"could not access $dir/ftll or the shell profile")
     }
@@ -117,8 +116,9 @@ priv fn publish(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { st
     std.sys.AtomicFile.commit_durable(move file,.Stable)?
 }
 
-priv fn edit_path(action: str, home: str, dir: str, shell: str, profile: bool) -> PathReport
-    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Usage } {
+priv fn edit_path(action: str, home: str, dir: str, profile: bool) -> PathReport
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.Malformed, Usage } {
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
     let shim = std.path.join(dir,"ftll")
     let itself = (std.sys.Fs.resolve(shim) ?? "") == exe

@@ -65,11 +65,11 @@ priv fn key_failure() -> Rejected {
     Rejected { code: "internal", message: "Could not access the Construct keychain" }
 }
 
-priv fn seal_identity(dir: str, stage: str, log: str, passphrase: str, kdf: BundleKdf) needs { BundleHost } fails { std.sys.IoError, ftll.store.Error, Rejected } {
+priv fn seal_identity(dir: str, stage: str, info: BackupInfo, passphrase: str, kdf: BundleKdf) needs { BundleHost } fails { std.sys.IoError, ftll.store.Error, Rejected } {
     let identity = Identity {}
     defer erase_identity(move identity)
     let chain = ftll.keychain.open(dir)
-    let stored = chain.get("config-secrets:$log") catch { _ => fail key_failure() }
+    let stored = chain.get("config-secrets:${info.log}") catch { _ => fail key_failure() }
     if stored is .Some(bytes) {
         defer bytes.zeroize()
         let text = std.text.from_utf8_slice(bytes) catch { _ => fail damaged() }
@@ -97,7 +97,7 @@ priv fn seal_identity(dir: str, stage: str, log: str, passphrase: str, kdf: Bund
     defer key.zeroize()
     let nonce = std.sys.Random.bytes(12) catch { _ => fail key_failure() }
     let tag = Vec.zeroed_u8(16)
-    let body = bundle_cipher(key,log,plain,nonce,mut tag,true)?
+    let body = bundle_cipher(key,info.log,plain,nonce,mut tag,true)?
     nonce.push_bytes(body)
     nonce.push_bytes(tag)
     write_synced("$stage/$SEALED",nonce)?
@@ -140,7 +140,7 @@ priv fn write_bundle(dir: str, out: str, passphrase: str, moved: bool) -> Bundle
     let info = snapshot(dir,stage,"export",now_ms())?
     let salt = std.sys.Random.bytes(16) catch { _ => fail key_failure() }
     let kdf = BundleKdf { kind: "pbkdf2-sha256", iterations: 600000, salt: std.enc.hex_str(salt) }
-    seal_identity(dir,stage,info.log,passphrase,kdf)?
+    seal_identity(dir,stage,info,passphrase,kdf)?
     let entries = bundle_entries(dir,stage)?
     let manifest = BundleManifest { format: 1, ftll: ftll.link.VERSION, created_at: now_ms(), log: info.log.clone(), moved, kdf, entries }
     let header = std.json.encode(manifest)

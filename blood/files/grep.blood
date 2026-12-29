@@ -33,6 +33,7 @@ priv struct Search {
     pub timed_out: bool = false,
 }
 
+@derive(Copy)
 pub struct Cursor {
     priv next: u64 = 0,
     priv until: u64,

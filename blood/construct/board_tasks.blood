@@ -77,7 +77,7 @@ priv fn move_task(db: ftll.store.Db, change: BoardChange, seq: u64, status: ftll
     let n: u64 = 0
     if status == .Done {
         let detail = if change.summary is .Some(text) { "task #$seq; ${board_short(text)}" } else { "task #$seq" }
-        board_inbox(db, change, "task_completed", "#$seq ${task.title} is done", detail, "board:${change.request}:0")?
+        board_inbox(db, change, .TaskCompleted, "#$seq ${task.title} is done", detail, "board:${change.request}:0")?
         n += 1
     }
     let outcome = BoardOutcome { task: board_task(db, project, seq)? }
@@ -88,7 +88,7 @@ priv fn move_task(db: ftll.store.Db, change: BoardChange, seq: u64, status: ftll
             outcome.unblocked.push(dependent.to_u64())
             board_fire(db,change,outcome.unblocked.len(),dependent.to_u64(),"unblocked","#$dependent ${row[1].text()?} is ready")?
             append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskUnblocked { project: change.project.clone(), seq: dependent.to_u64() }))?
-            board_inbox(db, change, "task_ready", "#$dependent ${row[1].text()?} is ready", "task #$dependent; its dependencies are done", "board:${change.request}:$n")?
+            board_inbox(db, change, .TaskReady, "#$dependent ${row[1].text()?} is ready", "task #$dependent; its dependencies are done", "board:${change.request}:$n")?
             n += 1
         }
     }
@@ -104,7 +104,7 @@ priv fn review_changes(db: ftll.store.Db, change: BoardChange, command: ftll.pro
     let updated = change.clone()
     updated.now = std.num.max(change.now, std.i64.saturating_add(task.updated_at, 1))
     let outcome = user_post(db, updated, .Some("review"), .Review, body, .Some(seq), .None)?
-    board_inbox(db, change, "board_answer", "Changes requested on #$seq ${task.title}", body, "board:${change.request}:0")?
+    board_inbox(db, change, .BoardAnswer, "Changes requested on #$seq ${task.title}", body, "board:${change.request}:0")?
     if task.lease is .Some(lease) { board_notice(db, change, lease.thread.value, "Changes requested on task #$seq. The review cap is unchanged.\n\n$body")? }
     if task.status == .InReview {
         board_fire(db,change,0,seq,"todo","#$seq ${task.title} is to do")?

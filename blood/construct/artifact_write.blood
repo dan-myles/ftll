@@ -31,9 +31,9 @@ priv fn save_artifact(db: ftll.store.Db, change: ArtifactChange, result: Artifac
     let _ = db.execute("INSERT INTO artifact_changes(project,revision) VALUES(?1,1) ON CONFLICT(project) DO UPDATE SET revision=revision+1", [.Text(change.project.clone())])?
 }
 
-priv fn artifact_notice(db: ftll.store.Db, change: ArtifactChange, kind: str, summary: str, detail: str, origin: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn artifact_notice(db: ftll.store.Db, change: ArtifactChange, kind: ftll.protocol.hub.inbox.InboxKind, summary: str, detail: str, origin: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,thread,machine,summary,detail,origin,at) SELECT project,?2,?3,?4,?5,?6,?7,?8 FROM hubs WHERE project=?1 AND enabled=1",
-        [.Text(change.project.clone()), .Text(kind.clone()), change.thread.clone(), change.machine.clone(), .Text(summary.clone()), .Text(detail.clone()), .Text(origin.clone()), .Integer(change.now)])?
+        [.Text(change.project.clone()), .Text(kind.name()), change.thread.clone(), change.machine.clone(), .Text(summary.clone()), .Text(detail.clone()), .Text(origin.clone()), .Integer(change.now)])?
 }
 
 priv fn root_comment(db: ftll.store.Db, change: ArtifactChange, id: u64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
@@ -75,7 +75,7 @@ priv fn artifact_comment(db: ftll.store.Db, dir: str, change: ArtifactChange, cm
     }
     if change.actor == "user" {
         let summary = "the user commented on artifact `$slug` version $version$about: ${board_cut(body,200)}"
-        artifact_notice(db, change, "artifact_comment", summary, "Answer with project_artifact comment, reply_to ${parent ?? id.to_u64()}.", "artifact-comment:$id")?
+        artifact_notice(db, change, .ArtifactComment, summary, "Answer with project_artifact comment, reply_to ${parent ?? id.to_u64()}.", "artifact-comment:$id")?
     }
     .Commented { slug: slug.clone(), comment: id.to_u64() }
 }
