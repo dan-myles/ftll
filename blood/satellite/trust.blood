@@ -1,0 +1,71 @@
+namespace ftll.satellite
+
+pub enum ConstructRoute {
+    Local(std.sys.SocketAddr)
+    Pinned(ftll.link.Endpoint, Vec<u8>)
+    Iroh(ftll.link.IrohTarget, Vec<u8>)
+}
+
+pub struct ConstructTarget {
+    pub route: ConstructRoute
+    priv credential: ftll.protocol.machine.Credential
+}
+
+pub fn ConstructTarget.hello(target: ConstructTarget, info: ftll.protocol.machine.Registration) -> ftll.protocol.Hello {
+    satellite_hello(info,.Some(target.credential.to_auth()))
+}
+
+priv fn loopback(endpoint: ftll.link.Endpoint) -> std.sys.SocketAddr fails { ftll.link.LinkError } {
+    if endpoint.host == "localhost" { return std.sys.SocketAddr.localhost(endpoint.port) }
+    if (try std.sys.SocketAddr.parse(endpoint.addr())) is .Ok(addr) {
+        match addr.ip() {
+            .V4(ip) => if ip.octets()[0] == 127 { return addr }
+            .V6(ip) => if ip == std.sys.Ipv6Addr.LOCALHOST { return addr }
+        }
+    }
+    fail .Protocol("Pair this satellite with the construct before connecting remotely")
+}
+
+priv fn pairing_secret(keys: ftll.keychain.Keychain, account: str) -> str
+    needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+    let .Some(bytes) = keys.get(account) catch { _ => fail .Protocol("Cannot open the satellite keychain") }
+        else { fail .Protocol("Missing pairing credential. Join again") }
+    defer bytes.zeroize()
+    let text = std.text.from_utf8(bytes) catch { _ => fail .Protocol("Invalid pairing credential. Join again") }
+    if !ftll.link.is_token(text.trim()) { fail .Protocol("Invalid pairing credential. Join again") }
+    text.trim()
+}
+
+pub fn construct_target(config: Config, keys: ftll.keychain.Keychain, root: Option<str>) -> Option<ConstructTarget>
+    needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+    let joined = ftll.link.Joined.load(config.data_dir) catch { _ => fail .Protocol("Cannot read the satellite pairing. Join again") }
+    if joined is .Some(record) {
+        if record.role != .Satellite { fail .Protocol("This pairing belongs to a client. Join as a satellite") }
+        if record.name != config.machine { fail .Protocol("The machine name differs from the satellite pairing") }
+        let remote = record.iroh() catch { _ => fail .Protocol("Invalid construct endpoint. Join again") }
+        let route: ConstructRoute = if remote is .Some(target) {
+            let .Some(seed) = ftll.link.decode_base32(pairing_secret(keys,record.key_account())?) else { fail .InvalidHandshake }
+            if seed.len() != 32 { fail .InvalidHandshake }
+            .Iroh(move target,move seed)
+        } else {
+            let .Some(pin) = record.pin() else { fail .Protocol("Invalid construct fingerprint. Join again") }
+            let addr = config.commander.clone() ?? record.commander.clone()
+            let endpoint = ftll.link.Endpoint.parse(addr) catch { _ => fail .Protocol("Invalid construct address") }
+            .Pinned(move endpoint,move pin)
+        }
+        return .Some(ConstructTarget { route: move route, credential: .Token(pairing_secret(keys,record.account())?) })
+    }
+    let .Some(addr) = config.commander else { return .None }
+    let endpoint = ftll.link.Endpoint.parse(addr) catch { _ => fail .Protocol("Invalid construct address") }
+    let local = loopback(endpoint)?
+    let paths = ftll.link.local_token_near(config.data_dir)
+    if root is .Some(dir) {
+        let path = std.path.join(dir,"commander/local.token")
+        if !paths.contains(path) { paths.push(move path) }
+    }
+    for path in paths {
+        let found = ftll.link.read_local_token(path) catch { _ => fail .Protocol("Cannot read the local construct token") }
+        if found is .Some(token) { return .Some(ConstructTarget { route: .Local(local), credential: .Local(move token) }) }
+    }
+    fail .Protocol("Start the local construct first or pair this satellite")
+}

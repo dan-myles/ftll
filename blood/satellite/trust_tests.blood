@@ -1,0 +1,28 @@
+namespace ftll.satellite
+
+test "an address override keeps the satellite identity and pin and never sends a local token remotely" {
+    provide { std.sys.Host, ftll.keychain.Security } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let dir = temp.path()
+        let keys = ftll.keychain.file(dir)
+        let config = Config { data_dir: dir.clone(), machine: "studio", commander: .Some("localhost.example:7420") }
+        let token = ftll.link.new_token()?
+        std.sys.Fs.make_dir_all("$dir/commander")?
+        std.sys.write_text("$dir/commander/local.token",token)?
+        assert (try construct_target(config,keys,.None)).is_err()
+        config.commander = .Some("[::1]:7420")
+        let .Some(local) = construct_target(config,keys,.None)? else { fail ftll.link.LinkError.Closed }
+        assert local.route is .Local(_)
+        let pin = std.sys.Random.bytes(32)?
+        let record = ftll.link.Joined { commander: "10.0.0.1:7420", fingerprint: ftll.link.base32(pin), name: "studio", role: .Satellite, joined: 1 }
+        record.save(dir)?
+        assert (try construct_target(config,keys,.None)).is_err()
+        let _ = keys.set(record.account(),token)?
+        let .Some(found) = construct_target(config,keys,.None)? else { fail ftll.link.LinkError.Closed }
+        let .Pinned(endpoint,digest) = found.route else { fail ftll.link.LinkError.Closed }
+        assert digest == pin && endpoint.addr() == "[::1]:7420"
+        config.machine = "other"
+        assert (try construct_target(config,keys,.None)).is_err()
+    }
+}
