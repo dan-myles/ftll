@@ -1,0 +1,53 @@
+namespace ftll.scripts
+
+@derive(std.Json)
+pub struct Reservation {
+    pub parent: str
+    pub leaf: str
+    pub identity: str
+    pub project: Option<ftll.protocol.ProjectId> = .None
+}
+
+priv fn identity(dir: std.os.DirFd) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    let stat = dir.fstatat(".",0)?
+    "${std.sys.stat_dev(stat)}/${std.sys.stat_ino(stat)}"
+}
+
+pub fn reserve_clone(parent: str, leaf: str, project: Option<ftll.protocol.ProjectId>) -> Reservation
+    needs { std.os.Libc } fails { std.os.Errno, ProjectError } {
+    if leaf.trim().is_empty() || leaf == "." || leaf == ".." || leaf.contains("/") ||
+        std.text.ascii_lower_str(leaf) == ".git" || leaf.len() > 255 { fail .Invalid }
+    for c in leaf.chars() { if c < 32 || c == 127 { fail .Invalid } }
+    let dir = pin_cwd(parent)?
+    defer dir.close_quiet()
+    dir.mkdir_at_bytes(leaf,493)?
+    let child = dir.open_dir_at_nofollow(leaf)?
+    defer child.close_quiet()
+    Reservation { parent: parent.clone(), leaf: leaf.clone(), identity: identity(child)?, project: project.clone() }
+}
+
+priv fn empty_folder(reservation: Reservation, parent: std.os.DirFd)
+    needs { std.os.Libc } fails { std.os.Errno, ProjectError } {
+    let child = parent.open_dir_at_nofollow(reservation.leaf)?
+    defer child.close_quiet()
+    if identity(child)? != reservation.identity || !child.list_dir()?.is_empty() { fail .Invalid }
+}
+
+pub fn Reservation.cancel(reservation: Reservation) needs { std.os.Libc } fails { std.os.Errno, ProjectError } {
+    let parent = pin_cwd(reservation.parent)?
+    defer parent.close_quiet()
+    empty_folder(reservation,parent)?
+    parent.unlink_at(reservation.leaf,std.os.AT_REMOVEDIR)?
+}
+
+// Git works in private staging. Publish only into the still-empty reservation,
+// using directory descriptors for both sides of the rename.
+pub fn Reservation.install(reservation: Reservation, staging: str) needs { std.os.Libc } fails { std.os.Errno, ProjectError } {
+    let parent = pin_cwd(reservation.parent)?
+    defer parent.close_quiet()
+    let source = pin_cwd(staging)?
+    defer source.close_quiet()
+    empty_folder(reservation,parent)?
+    source.rename_at_bytes("checkout",parent,reservation.leaf)?
+    parent.sync()?
+}

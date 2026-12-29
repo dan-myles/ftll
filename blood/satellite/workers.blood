@@ -24,6 +24,7 @@ priv enum Work {
     Upkeep(Upkeep)
     Ports(u32,i64)
     GitCapture(GitCapture,GitQuery)
+    Abandoned(ftll.protocol.CloneJob)
     GitSample(ftll.protocol.ThreadId,GitQuery)
     Reload
     Stage(UpdateRequest)
@@ -51,6 +52,8 @@ priv enum Completion {
     Upkeep(Upkeep,Result<UpkeepActions,ftll.protocol.RpcError>)
     Ports(u32,i64,Option<Vec<u16>>)
     Captured(GitCapture,Option<str>)
+    EndClone(CloneReport)
+    CloneProgress(ftll.protocol.CloneJob)
     Sampled(ftll.protocol.ThreadId,Option<ftll.protocol.GitStatus>)
     Reloaded(bool)
     Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
@@ -76,6 +79,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             let ports: Option<Vec<u16>> = try ftll.scripts.listening(pid)
             .Some(.Ports(pid,created,move ports))
         }
+        .Abandoned(prior) => .Some(.EndClone(abandoned_clone(data,prior,std.sys.Clock.wall().ns/1000000)))
         .GitSample(thread,query) => {
             let status: Option<ftll.protocol.GitStatus> = try git_sample(query)
             .Some(.Sampled(thread.clone(),move status))
@@ -248,6 +252,11 @@ priv fn work_loop(worker: Worker)
         if job is .ReportAccounts {
             report_accounts(worker)
             if worker.sender.send(.Done(.AccountsReported)).is_err() { return }
+            continue
+        }
+        if job is .Prepare(request,.Cloning(plan)) {
+            let result = try clone_worker(worker,plan)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
             continue
         }
         if job is .Prepare(request,.Forge(plan)) {

@@ -162,6 +162,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     configure_idle(mut run.idle,persisted.settings)
     set_shelf_delay(mut run,persisted.settings)
     want_pull(mut run,persisted.settings,queue)
+    if expire_clones(run,db,queue,true,std.sys.Clock.wall().ns/1000000)? != std.u64.MAX { run.clone_scan = std.sys.Clock.now()+60000000000 }
     let before = db.last_seq()?
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
     observe_commits(mut run,db,before,std.sys.Clock.now())?
@@ -184,6 +185,10 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             observe_commits(mut run,db,seq,now)?
             for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
         }
+        if now >= run.clone_scan {
+            let delay = expire_clones(run,db,queue,false,std.sys.Clock.wall().ns/1000000)?
+            run.clone_scan = if delay == std.u64.MAX { delay } else { now+delay }
+        }
         sample_git(mut run.watches,db,queue,now)?
         advance_scripts(mut shells,listener,db,now)?
         let ports = std.num.min(shells.scripts.deadline,poll_scripts(mut shells,queue,now)?)
@@ -194,6 +199,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         let wake = std.num.min(std.num.min(ports,run.idle.wake),std.num.min(run.activity.wake,run.busy.wake))
         wake = std.num.min(wake,run.watches.wake)
         wake = std.num.min(wake,run.shelf_wake)
+        wake = std.num.min(wake,run.clone_scan)
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
         }

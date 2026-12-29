@@ -20,6 +20,7 @@ pub enum Preparation {
     Git(GitQuery)
     WriteGit(GitJob)
     Forge(ForgeJob)
+    Cloning(ClonePlan)
     Folder(FolderJob)
     PublishFolder(RegisteredFolder)
     Restore(RestoreJob)
@@ -51,6 +52,7 @@ pub enum Prepared {
     Git(ftll.protocol.Reply)
     WroteGit(GitResult)
     Forged(ForgeResult)
+    Cloned(CloneReport)
     Initialized(ftll.protocol.Project)
     Registered(RegisteredFolder)
     Pinned(RestoreWrite)
@@ -194,6 +196,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let pending = prepare_answer(db,thread,request,.Answers(answers.clone()))?
             .Question(move pending,questions.clone(),files.clone())
         }
+        .Repos(.PrepareClone { .. } | .FinishClone { .. }) | .Repo(.CloneCancel { .. }) => clone_plan(db,call.command)?
         .Build(command) => plan_build(db,command)?
         .Repos(.Heads { repo }) | .Repos(.Send { repo, .. }) | .Repos(.Receive { repo, .. }) => {
             let .Repos(cmd) = call.command else { fail ftll.store.Error.Invalid }
@@ -251,7 +254,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
             _ => fail move_conflict("Check the restored files. The saved versions remain at ${write.job.kept}")
         }
-        .Forge(_) | .Folder(_) | .PublishFolder(_) => fail unsupported_feature("Connect to the satellite to manage Git repositories")
+        .Cloning(_) | .Forge(_) | .Folder(_) | .PublishFolder(_) => fail unsupported_feature("Connect to the satellite to manage Git repositories")
         .WriteGit(job) => .WroteGit(write_git(data,job)?)
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
@@ -380,6 +383,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         }
         .Pinned(_) => fail ftll.store.Error.Invalid
         .Restored(write,notice) => finish_restore(db,call.request,write,notice,now)?
+        .Cloned(report) => save_clone(db,call.command,report,now)?
         .Forged(result) => save_forge(db,call,result,now)?
         .Registered(_) => fail ftll.store.Error.Invalid
         .Initialized(project) => {

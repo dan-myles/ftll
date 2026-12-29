@@ -1,0 +1,276 @@
+namespace ftll.satellite
+
+pub struct ClonePlan {
+    command: ftll.protocol.Command
+    prior: Option<ftll.protocol.CloneJob> = .None
+}
+
+@derive(std.Json)
+pub struct CloneReport {
+    job: ftll.protocol.CloneJob
+    project: Option<ftll.protocol.Project> = .None
+}
+
+priv fn clone_record(raw: str) -> ftll.protocol.CloneJob fails { ftll.store.Error } {
+    std.json.decode<ftll.protocol.CloneJob>(raw) catch { _ => fail .Invalid }
+}
+
+priv fn clone_list(db: ftll.store.Db) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let jobs: Vec<ftll.protocol.CloneJob> = []
+    for raw in db.strings("SELECT json FROM clone_jobs WHERE ended=0 ORDER BY json_extract(json,'$.started_at')",[])? {
+        jobs.push(clone_record(raw)?)
+    }
+    for raw in db.strings("SELECT json FROM clone_jobs WHERE ended=1 ORDER BY rowid DESC LIMIT 20",[])? {
+        jobs.push(clone_record(raw)?)
+    }
+    let reply = ftll.protocol.Reply.Repo(.Clones { jobs: move jobs })
+    "{\"Ok\":${std.json.encode(reply)}}"
+}
+
+priv fn clone_plan(db: ftll.store.Db, command: ftll.protocol.Command) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let id = match command {
+        .Repos(.PrepareClone { request,url,project,.. }) => {
+            if project is .Some(value) { check_project_id(value)? }
+            if ftll.protocol.RepoKey.remote(url.trim()).is_none() { fail ftll.protocol.RpcError.bad_request("Choose a repository URL") }
+            ftll.scripts.job_id(request)
+        }
+        .Repos(.FinishClone { job,.. }) | .Repo(.CloneCancel { job,.. }) => job.clone()
+        _ => fail ftll.store.Error.Invalid
+    }
+    let plan = ClonePlan { command: command.clone() }
+    if db.optional("SELECT json FROM clone_jobs WHERE id=?1",[.Text(id.clone())])? is .Some(raw) {
+        let prior = clone_record(raw)?
+        if prior.id != id || !id.starts_with("clone-") || id.len() != 22 || id.contains("/") || id.contains("\0") { fail ftll.store.Error.Invalid }
+        if command is .Repos(.PrepareClone { url,.. }) && prior.url != url.trim() { fail move_conflict("This clone request names another repository") }
+        plan.prior = .Some(move prior)
+    } else {
+        if !(command is .Repos(.PrepareClone { .. })) { fail ftll.protocol.RpcError { code: .NotFound, message: "No such clone job" } }
+        if db.strings("SELECT id FROM clone_jobs WHERE ended=0 LIMIT 4",[])?.len() >= ftll.protocol.MAX_CLONES {
+            fail move_conflict("This machine runs at most four clones at once")
+        }
+    }
+    .Cloning(move plan)
+}
+
+priv fn start_clone(root: std.os.DirFd, command: ftll.protocol.ReposCommand, now: i64) -> CloneReport
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Env }
+    fails { ftll.protocol.RpcError, std.sys.IoError, std.os.Errno } {
+    let .PrepareClone { url,request,destination,project } = command else { fail move_conflict("Expected a clone request") }
+    let name = destination.folder.clone() ?? ftll.protocol.repo_name(url.trim()) ?? ""
+    let parent = (destination.parent.clone() ?? "").trim()
+    if parent.is_empty() { parent = "~/Developer" }
+    if parent.starts_with("~/") {
+        let .Some(home) = std.sys.Env.var("HOME") else { fail ftll.protocol.RpcError.bad_request("Choose a clone folder") }
+        parent = "$home/${parent[2..parent.len()]}"
+    }
+    if !parent.starts_with("/") || parent.contains("\0") { fail ftll.protocol.RpcError.bad_request("The folder must be an absolute path") }
+    std.sys.Fs.make_dir_all(parent)?
+    let base = resolve_project(parent)?
+    let id = ftll.scripts.job_id(request)
+    let reservation = ftll.scripts.reserve_clone(base,name,project) catch { _ => fail move_conflict("Choose an unused checkout folder") }
+    errdefer { reservation.cancel() ?? () }
+    atomic_config(root,id,std.bytes.of_str(std.json.encode(reservation)),false)?
+    root.sync()?
+    CloneReport { job: ftll.protocol.CloneJob { id, url: url.trim(), path: std.path.join(base,name), state: .Running, stage: .Connecting,
+        detail: .Some("Waiting for the Construct’s mirror"), started_at: now } }
+}
+
+priv fn clone_read<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let invalid = move_conflict("Cannot read the saved clone reservation")
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow) catch { _ => fail invalid.clone() }
+    defer std.sys.Fs.close_quiet(move fd)
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd,65536) catch { _ => fail invalid.clone() }
+    let raw = bytes.to_str() catch { _ => fail invalid.clone() }
+    std.json.decode<T>(raw) catch { _ => fail invalid.clone() }
+}
+
+priv fn checkout_clone(worker: Worker, data: str, reservation: ftll.scripts.Reservation, job: ftll.protocol.CloneJob, source: ftll.protocol.CloneSource, now: i64)
+    -> ftll.protocol.Project needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Env }
+    fails { std.sys.IoError, std.os.Errno, ftll.scripts.ProjectError, ftll.protocol.RpcError } {
+    let cancel = "$data/clone-state/${job.id}.cancel"
+    let stage = std.r#test.TempDir.new_in(reservation.parent,".clone-")?
+    defer stage.close_quiet()
+    let path = stage.join("checkout")?
+    std.sys.Fs.make_dir_all(path)?
+    if source.bundle is .Some(b) {
+        let store = ftll.blobs.Blobs { dir: "$data/$BLOBS" }
+        let file = store.path(b.blob)
+        let info = std.sys.Fs.lstat(file)?
+        if info.kind != .File || info.len != b.size { fail move_conflict("Incomplete clone bundle") }
+        let child = ftll.scripts.checkout(path,file,job.url,source.default_branch)?
+        defer child.abort()
+        let next: u64 = 0
+        while !child.poll()? {
+            if std.perf.now_ns() >= next && child.stage is .Some((stage,percent)) {
+                let update = job.clone()
+                update.stage = stage
+                update.percent = percent
+                update.detail = .Some(child.detail.clone())
+                let _ = worker.sender.send(.Done(.CloneProgress(move update)))
+                next = std.perf.now_ns()+250000000
+            }
+            if std.sys.Fs.exists(cancel)? { fail move_conflict("Cancelled") }
+        }
+    } else { ftll.scripts.clone_bundle(path,.None,job.url,source.default_branch)? }
+    let project = if reservation.project is .Some(id) { project_with_id(id,path,now) } else { new_project(path,now)? }
+    inspect_project(mut project,true)?
+    if project.remote != .Some(job.url.clone()) { fail move_conflict("The clone origin changed") }
+    project.path = job.path.clone()
+    project.name = reservation.leaf.clone()
+    if std.sys.Fs.exists(cancel)? { fail move_conflict("Cancelled") }
+    reservation.install(stage.path())?
+    move project
+}
+
+priv fn clone_worker(worker: Worker, plan: ClonePlan) -> Prepared
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Env, std.sys.Clock }
+    fails { ftll.protocol.RpcError } {
+    let report = run_clone(worker,worker.data,plan,std.sys.Clock.wall().ns/1000000) catch {
+        ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        _ => fail move_conflict("Cannot open the clone destination")
+    }
+    if report.job.state != .Running { report.job.ended_at = .Some(std.sys.Clock.wall().ns/1000000) }
+    .Cloned(move report)
+}
+
+priv fn run_clone(worker: Worker, data: str, plan: ClonePlan, now: i64) -> CloneReport
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Env }
+    fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError } {
+    let path = "$data/clone-state"
+    std.sys.Fs.make_dir_all(path)?
+    let root = std.os.DirFd.open_dir_nofollow(path)?
+    defer root.close_quiet()
+    let .Some(prior) = plan.prior else {
+        let .Repos(command) = plan.command else { fail move_conflict("No clone to finish") }
+        return start_clone(root,command,now)?
+    }
+    if prior.state != .Running || plan.command is .Repos(.PrepareClone { .. }) { return CloneReport { job: prior.clone() } }
+    let id = prior.id
+    // A cancel must remain visible even while the checkout holds the lock.
+    if plan.command is .Repo(.CloneCancel { .. }) { atomic_config(root,"$id.cancel",[],false)? }
+    let lock = writer_lock(path,id)?
+    defer std.os.close_quiet(move lock)
+    if std.sys.Fs.exists("$path/$id.end")? { return clone_read<CloneReport>("$path/$id.end")? }
+    let reservation = clone_read<ftll.scripts.Reservation>("$path/$id")?
+    if std.path.join(reservation.parent,reservation.leaf) != prior.path { fail move_conflict("Clone reservation changed") }
+    let report = CloneReport { job: prior.clone() }
+    report.job.state = .Failed
+    report.job.error = .Some("The Construct could not deliver the repository")
+    report.job.ended_at = .Some(now)
+    if plan.command is .Repos(.FinishClone { source: .Ok(source),.. }) && !std.sys.Fs.exists("$path/$id.cancel")? {
+        let checked: Option<ftll.protocol.Project> = try checkout_clone(worker,data,reservation,prior,source,now)
+        match checked {
+            .Some(project) => {
+                report.job.state = .Done
+                report.job.stage = .Checkout
+                report.job.percent = .Some(100)
+                report.job.detail = .Some("Checked out files")
+                report.job.error = .None
+                report.job.project = .Some(project.id.clone())
+                report.project = .Some(project.clone())
+            }
+            .None => report.job.error = .Some("Could not check out the repository. Check the bundle and destination.")
+        }
+    }
+    if report.job.state != .Done {
+        if std.sys.Fs.exists("$path/$id.cancel")? {
+            report.job.state = .Cancelled
+            report.job.error = .None
+        }
+        reservation.cancel() ?? ()
+    }
+    atomic_config(root,"$id.end",std.bytes.of_str(std.json.encode(report)),false)?
+    root.sync()?
+    move report
+}
+
+priv fn save_clone(db: ftll.store.Db, command: ftll.protocol.Command, report: CloneReport, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let job = report.job.clone()
+    let id = job.id.clone()
+    if db.optional("SELECT json FROM clone_jobs WHERE id=?1 AND ended=1",[.Text(id.clone())])? is .Some(raw) {
+        job = clone_record(raw)?
+    } else if job.state == .Running {
+        let _ = db.execute("INSERT OR IGNORE INTO clone_jobs(id,json) VALUES(?1,?2)",[.Text(id.clone()),.Text(std.json.encode(job))])?
+    } else {
+        if report.project is .Some(project) {
+            if db.project(project.id.value)?.is_some() || db.project_by_path(project.path)?.is_some() {
+                job.state = .Failed
+                job.project = .None
+                job.error = .Some("This project already exists on this machine")
+            } else { let _ = append_event(db,.ProjectAdded(project.clone()),now)? }
+        }
+        let _ = db.execute("UPDATE clone_jobs SET json=?2,ended=1,pid=NULL WHERE id=?1 AND ended=0",[.Text(id.clone()),.Text(std.json.encode(job))])?
+    }
+    db.commit()?
+    let reply: ftll.protocol.Reply = if command is .Repo(_) { .Repo(.Clone { job: move job }) } else { .Repos(.Clone { job: move job }) }
+    "{\"Ok\":${std.json.encode(reply)}}"
+}
+
+// A durable result wins if the worker installed the checkout just before a
+// restart. Otherwise end the reservation without trusting a saved process ID.
+priv fn abandoned_clone(data: str, prior: ftll.protocol.CloneJob, now: i64) -> CloneReport
+    needs { std.sys.Fs, std.os.Libc } {
+    let report = CloneReport { job: prior.clone() }
+    report.job.state = .Failed
+    report.job.error = .Some("The clone was interrupted")
+    report.job.ended_at = .Some(now)
+    let id = prior.id
+    if !id.starts_with("clone-") || id.len() != 22 || id.contains("/") || id.contains("\0") { return move report }
+    let path = "$data/clone-state/$id"
+    let saved: Option<CloneReport> = try clone_read<CloneReport>("$path.end")
+    if saved is .Some(result) && result.job.id == id && result.job.path == prior.path && result.job.url == prior.url {
+        return result.clone()
+    }
+    let reservation: Option<ftll.scripts.Reservation> = try clone_read<ftll.scripts.Reservation>(path)
+    if reservation is .Some(item) && std.path.join(item.parent,item.leaf) == prior.path { item.cancel() ?? () }
+    move report
+}
+
+priv fn expire_clones(run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, startup: bool, now: i64)
+    -> u64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let wake = std.u64.MAX
+    for raw in db.strings("SELECT json FROM clone_jobs WHERE ended=0 LIMIT 4",[])? {
+        let job = clone_record(raw)?
+        wake = 60000000000
+        if !startup && job.started_at > now-1800000 { continue }
+        let active = false
+        for key in run.pending.keys_view() {
+            if run.pending.get_view(key) is .Some(pending) && pending.call.command is .Repos(.FinishClone { job: id,.. }) && id == job.id { active = true }
+        }
+        if !active { let _ = queue.try_send(.Abandoned(move job)) }
+    }
+    wake
+}
+
+test "An interrupted clone never removes another directory or registers a second project" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let base = resolve_project(temp.path())?
+        std.sys.Fs.make_dir_all("$base/clone-state")?
+        let root = std.os.DirFd.open_dir_nofollow("$base/clone-state")?
+        defer root.close_quiet()
+        let cmd = ftll.protocol.ReposCommand.PrepareClone { request: ftll.protocol.RequestId { value: "prepare" },
+            url: "https://example.invalid/owner/demo.git", destination: ftll.protocol.placement.CloneDestination { parent: .Some(base.clone()) } }
+        let plan = start_clone(root,cmd,1)?
+        let _ = save_clone(db,.Repos(cmd.clone()),plan,1)?
+        let .Cloning(replay) = clone_plan(db,.Repos(cmd.clone()))? else { fail ftll.store.Error.Invalid }
+        assert replay.prior == .Some(plan.job.clone())
+        let parent = std.os.DirFd.open_dir_nofollow(base)?
+        defer parent.close_quiet()
+        parent.rename_at_bytes("demo",parent,"previous")?
+        parent.mkdir_at_bytes("demo",448)?
+        let ended = abandoned_clone(base,plan.job,2)
+        let _ = save_clone(db,.Repos(cmd.clone()),ended,2)?
+        let _ = save_clone(db,.Repos(cmd.clone()),plan,3)?
+        assert std.sys.Fs.exists("$base/demo")?
+        assert db.integer("SELECT count(*) FROM clone_jobs WHERE ended=1",[])? == 1
+        assert db.integer("SELECT count(*) FROM projects",[])? == 0
+    }
+}

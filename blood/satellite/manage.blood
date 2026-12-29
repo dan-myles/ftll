@@ -101,6 +101,7 @@ pub fn commit_management(db: ftll.store.Db, call: MachineCall, limit: Option<ftl
 
 pub fn machine_immediate(db: ftll.store.Db, call: MachineCall, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
     -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if call.command is .Repo(.CloneList { .. }) { return .Some(clone_list(db)?) }
     let transfer = match call.command {
         .Core(.ProjectTrustSet { .. }) | .Core(.DefaultRuntimeModeSet { .. }) | .Core(.ThreadRuntimeModeSet { .. }) |
         .Core(.ThreadGrantRevoke { .. }) | .Core(.ThreadRename { .. }) | .Core(.ThreadGroupSet { .. }) |
