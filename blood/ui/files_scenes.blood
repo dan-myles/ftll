@@ -248,6 +248,10 @@ priv fn operations_scene(name: str, dark: bool) -> App {
     }
     let clone = name == "clone-dialog"
     app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: if clone { "clone" } else { "scripts" } })
+    if name == "scripts-menu" {
+        app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "script-menu" })
+        app.files.script_anchor = .Some(ScriptAnchor { x: 275.0, y: 277.0, project: true })
+    }
     let suite = ftll.protocol.RepoScript { id: "desktop", name: "Run desktop", command: "cargo desktop" }
     let runs: Vec<ftll.protocol.ScriptRun> = []
     if name == "script-running" {

@@ -66,7 +66,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
     if action is .Filter(query) { app.files.scripts.filter = query.clone(); return }
     if action is .Poll {
         app.files.scripts.polling = false
-        if script_terminal(app).is_none() && !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && (sheet.path == "scripts" || sheet.path == "clone")) { return }
+        if script_terminal(app).is_none() && !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && (sheet.path == "script-menu" || sheet.path == "scripts" || sheet.path == "clone")) { return }
         if app.files.scripts.choosing || app.files.scripts.init || app.files.scripts.plan.is_some() || !app.files.scripts.note.is_empty() { return }
         let running = if app.files.scripts.cloning {
             for job in app.files.scripts.clones { if job.state == .Running { break true } } else { false }

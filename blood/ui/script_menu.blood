@@ -1,0 +1,72 @@
+namespace ftll.ui
+
+@derive(Copy)
+priv struct ScriptAnchor {
+    x: f32
+    y: f32
+    project: bool
+}
+
+priv const SCRIPT_MENU_WIDTH: f32 = 256.0
+
+priv fn script_button(app: App, mut v: ui.View<Msg>, project: bool) {
+    if app.thread.value.is_empty() || app.connection != "Connected" || app.transcript.manager { return }
+    let t = app.theme
+    let thread = app.thread.value.clone()
+    v.row("scripts", ui.Box { w: .Hug, h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: ftll.design.SPACE_X2,
+        pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
+        ftll.design.icon(mut v, "terminal", ftll.design.GLYPH_TERMINAL, t.ink2)
+        if !project { ftll.design.label(mut v, t, "label", "Scripts", ftll.design.TEXT_UI, t.ink2) }
+    }
+    v.on_input { move e =>
+        if e.kind is .Down { button: .Left, .. } {
+            let x = if project { e.rect.x } else { e.rect.x + e.rect.w - SCRIPT_MENU_WIDTH }
+            return .Send(.Files(.MenuScripts(thread.clone(), x, e.rect.y + e.rect.h + ftll.design.SPACE_X1, project)))
+        }
+        .Pass
+    }
+    v.describe_click_label("Project scripts")
+}
+
+priv fn script_menu(app: App, mut v: ui.View<Msg>, anchor: ScriptAnchor) {
+    let t = app.theme
+    let state = app.files.scripts
+    let rev = state.revision
+    let width = std.num.min(SCRIPT_MENU_WIDTH, v.width())
+    let left = anchor.x.clamp(0.0, v.width() - width)
+    let count = if state.scripts is .Some(data) && data.config is .Some(config) { config.scripts.len() } else { 1 }
+    let extra = if anchor.project { 1 } else { 2 }
+    let height = (count + extra).to_f32() * ftll.design.SIZE_THREAD + ftll.design.SPACE_X5
+    let top = anchor.y.clamp(0.0, (v.height() - height).max(0.0))
+    let style = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("script-menu", ui.Box { h: .Fill, style }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseArea(.Sheet))
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.CloseArea(.Sheet))
+        v.col("position", ui.Box { h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
+            let card = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+            v.scroll("items", ui.Box { w: .Fixed(width), max_h: v.height() - top, style: card, pad: ui.Insets.all(6.0) }) { mut v =>
+                if state.thread != app.thread.value { ftll.design.paragraph(mut v, t, "changed", "Thread changed. Reopen this menu.", t.ink2); return }
+                if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
+                if state.pending.is_some() { ftll.design.paragraph(mut v, t, "busy", "Loading scripts…", t.ink2); return }
+                if state.scripts is .Some(data) && data.trusted && data.error.is_none() && data.config is .Some(config) {
+                    for i in 0..config.scripts.len() {
+                        let script = config.scripts[i]
+                        let live = for run in data.runs { if run.script == script.id && run.status is .Running { break true } } else { false }
+                        let hint = if live { "Stop" } else if i == 0 { "⌘ R" } else { "" }
+                        ftll.design.row(mut v, t, "script-$i", script.name, ftll.design.Row { height: ftll.design.SIZE_THREAD, meta: hint })
+                        v.on_click(.Files(.Script(rev, if live { .Stop(script.id.clone()) } else { .Run(script.id.clone()) })))
+                        v.describe_label(script.command)
+                        if i == 0 && !live { v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Files(.Script(rev, .Run(script.id.clone())))) }
+                    }
+                    ftll.design.rule(mut v, t, "line")
+                    ftll.design.row(mut v, t, "edit", "Edit scripts…", ftll.design.Row { height: ftll.design.SIZE_THREAD })
+                    v.on_click(.Files(.Script(rev, .Config)))
+                    if anchor.project { return }
+                }
+                ftll.design.row(mut v, t, "more", "Manage scripts…", ftll.design.Row { height: ftll.design.SIZE_THREAD })
+                v.on_click(.Files(.Command(6)))
+            }
+        }
+    }
+}

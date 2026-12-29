@@ -179,7 +179,7 @@ priv fn side_extent(s: SideList) -> f32 {
     h
 }
 
-priv fn side_header(mut v: ui.View<Msg>, t: ftll.design.Theme, s: SideList, g: SideSection, closed: bool) {
+priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: SideList, g: SideSection, closed: bool) {
     if g.location_rows() {
         v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center,
             gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
@@ -203,6 +203,7 @@ priv fn side_header(mut v: ui.View<Msg>, t: ftll.design.Theme, s: SideList, g: S
         }
         v.text_box("name", g.name, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_LIST_STRONG), color: .Some(t.ink) }))
         if closed && g.waiting > 0 { ftll.design.label(mut v, t, "wait", "${g.waiting}", ftll.design.TEXT_LIST_META, t.signal) }
+        if g.project is .Some(p) && s.projects[p].id == app.project_id { script_button(app, mut v, true) }
         if g.project is .Some(p) { icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, "New thread", .Side(.New(p, false))) }
     }
     v.on_click(.Side(.Fold(g.key.clone())))
@@ -242,7 +243,7 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                             v.spacer("fold-gap", .Hug, .Fixed(ftll.design.SPACE_X5 - 1.0))
                             ftll.design.rule(mut v, app.theme, "shelves")
                         }
-                        side_header(mut v, app.theme, s, g, side_closed(g, s))
+                        side_header(app, mut v, app.theme, s, g, side_closed(g, s))
                     }
                     if side_closed(g, s) { continue }
                     let begin = g.first(scroll - y)

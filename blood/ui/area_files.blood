@@ -9,6 +9,7 @@ pub struct FilesArea {
     permissions: ThreadPermissions = ThreadPermissions {}
     feedback: FeedbackPanel = FeedbackPanel {}
     output: ScriptOutput = ScriptOutput {}
+    script_anchor: Option<ScriptAnchor> = .None
     scripts: ScriptPanel = ScriptPanel {}
     lookup: ThreadLookup = ThreadLookup {}
     image_width: u32 = 0
@@ -37,6 +38,7 @@ pub enum FilesMsg {
     Trust(u64, ftll.protocol.ProjectTrust)
     Permission(str, PermissionAction)
     Feedback(FeedbackAction)
+    MenuScripts(str, f32, f32, bool)
     Script(u64, ScriptAction)
     Locate(u64, LocateAction)
     Browse(FileAction)
@@ -115,6 +117,11 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Command(8) => cmds.send(.Navigate(Route { area: .Files, path: "feedback" }))
         .Feedback(.Board(issue, task)) => feedback_board(mut app, issue, task, mut cmds)
         .Feedback(action) => feedback_update(mut app, action)
+        .MenuScripts(thread, x, y, project) => {
+            if thread != app.thread.value || app.connection != "Connected" { return }
+            app.files.script_anchor = .Some(ScriptAnchor { x, y, project })
+            cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "script-menu" }))
+        }
         .Command(6) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "scripts" }))
         .Command(7) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "clone" }))
         .Script(rev, action) => script_action(mut app, rev, action, mut cmds)
@@ -139,7 +146,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 return
             }
             let review = route.place == .Sheet && route.path.starts_with("restore/") && route.path.len() > 8
-            if review || route.path == "scripts" || route.path == "clone" {
+            if review || route.path == "script-menu" || route.path == "scripts" || route.path == "clone" {
                 let rev = app.files.scripts.revision + 1
                 let run: Option<ftll.protocol.RunId> = if app.files.thread == app.thread.value { app.files.scripts.run.clone() } else { .None }
                 let kept = if app.files.scripts.thread == app.thread.value { app.files.scripts.kept.clone() } else { "" }

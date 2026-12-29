@@ -69,6 +69,10 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
     let target = if panel { app.nav.panel.clone() } else { app.nav.sheet.clone() }
     let .Some(route) = target else { return }
     let t = app.theme
+    if route.area == .Files && route.path == "script-menu" && app.files.script_anchor is .Some(anchor) {
+        script_menu(app, mut v, anchor)
+        return
+    }
     let popover = route.area == .Machines && route.path == "move" && v.width() >= 680.0 && v.height() >= 440.0
     let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: if popover { .None } else { .Some(t.scrim) } })
     v.stack("area-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
