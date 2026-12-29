@@ -84,6 +84,8 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                     desk.pages[i].linked = true
                     let effects = ui.Cmds.new<ftll.ui.Msg>()
                     ftll.ui.connection_ready(mut desk.pages[i].state.preferences, info.name.clone(), route, rtt, mut effects)
+                    desk.pages[i].state.preferences.local = desk.local
+                    if i == 0 && desk.local { ftll.ui.setup_resume(mut desk.pages[i].state) }
                     effects.drain { move effect => cmds.push(effect.map(|move child| -> Action { .Page { id, msg: move child } })) }
                 } else {
                     desk.pages[i].state.preferences.connection.route = route
@@ -103,6 +105,11 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 if page.state.preferences.setup.open && !page.state.side.loaded { return }
                 let state = ftll.ui.new_window(page.state)
                 state.window_id = id
+                state.preferences.local = desk.local
+                state.preferences.construct = page.state.preferences.construct.clone()
+                state.preferences.connection.phase = page.state.preferences.connection.phase.clone()
+                state.preferences.connection.route = page.state.preferences.connection.route
+                state.preferences.connection.visible = page.state.preferences.connection.visible
                 if !page.state.thread.value.is_empty() && desk.store.seq.is_some() { state.watch = .Some(page.state.thread.clone()) }
                 if desk.store.seq is .Some(seq) {
                     ftll.ui.area_receive(mut state, .Shell(ftll.protocol.ShellSnapshot {
@@ -116,7 +123,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 }
                 if state.nav.page is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
                 if state.nav.panel is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
-                desk.pages.push(Page { id, state: move state })
+                desk.pages.push(Page { id, linked: page.linked, state: move state })
                 break
             }
         }

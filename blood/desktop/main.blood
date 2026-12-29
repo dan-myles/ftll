@@ -21,7 +21,7 @@ pub fn main() -> u8 {
             i += 1
         }
         let ops = std.sync.Channel.new<ftll.client.Op>(64)
-        defer ops.release()
+        defer { ops.close_drain { move op => ftll.client.discard(move op) } }
         let updates = std.sync.Channel.new<ftll.client.Update>(256)
         defer updates.release()
         let installs = std.sync.Channel.new<ftll.client.Installation>(12)
@@ -350,6 +350,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
             if !snap && studio_window(mut studios, mut r, mut desk.pages[i], info.h, root) { redraw = true }
             if live {
                 ftll.ui.start_preferences(mut desk.pages[i].state)
+                if sensitive_turn(mut desk.pages[i], ops) { redraw = true }
                 if preferences_turn(mut desk.pages[i], requests, ops, choices) { redraw = true }
             }
             if area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw {

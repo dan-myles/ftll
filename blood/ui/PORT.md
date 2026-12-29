@@ -6,7 +6,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 |---|---|---|
 | a11y.rs | chrome.blood, viewport.blood | Partial |
 | app/mod.rs | app.blood | Partial |
-| app/state.rs | app.blood, client.blood | Partial |
+| app/state.rs | app.blood, client.blood, settings_sensitive.blood, ../desktop/preferences.blood | Partial. Credentials use a separate live-only request path. |
 | appearance.rs | ../design/theme.blood, settings_host.blood, ../desktop/preferences.blood | Partial. Device settings load and confirmed changes apply appearance. System changes still need host observation. |
 | appearance/print.rs |  | Missing |
 | chrome.rs | chrome.blood | Partial |

@@ -64,3 +64,25 @@ priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.
     }
     redraw
 }
+
+// Secrets never enter the ordinary retry queue. A rejected send returns
+// ownership of the operation, including its buffers, to this caller.
+priv fn sensitive_turn(mut page: Page, ops: std.sync.Channel<ftll.client.Op>) -> bool {
+    let changed = false
+    let calls = ftll.ui.take_sensitive(mut page.state)
+    for call in move calls {
+        let serial = call.serial
+        let op = ftll.client.Op.Sensitive(area_origin(page.state, serial), move call.command)
+        if page.linked {
+            match ops.try_send(move op) {
+                .Ok(_) => continue
+                .Err(.Full { item }) | .Err(.Closed { item }) => ftll.client.discard(move item)
+            }
+        } else { ftll.client.discard(move op) }
+        if page.state.area_pending.remove(serial) is .Some(area) {
+            ftll.ui.area_receive(mut page.state, .Failed(serial, "Could not send securely. Reconnect and try again."), .Some(area))
+            changed = true
+        }
+    }
+    changed
+}

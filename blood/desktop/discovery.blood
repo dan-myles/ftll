@@ -22,8 +22,9 @@ priv fn discover() -> Map<str, ftll.link.Nearby> needs { std.tasks.Tasks, std.sy
     let peers = Map.new<str, ftll.link.Nearby>()
     scope {
         let browser = fork {
-            let _: Option<()> = try ftll.client.watch_nearby(seen)
+            let result: Option<()> = try ftll.client.watch_nearby(seen)
             seen.close()
+            result.is_some()
         }
         let until = std.sys.Clock.now() + 1500000000
         loop {
@@ -41,7 +42,7 @@ priv fn discover() -> Map<str, ftll.link.Nearby> needs { std.tasks.Tasks, std.sy
             }
         }
         seen.close()
-        std.tasks.Task.join_ok(move browser)
+        if !std.tasks.Task.join_ok(move browser) { peers.clear() }
     }
     let unique = Map.new<str, ftll.link.Nearby>()
     let duplicates = Map.new<str, bool>()
