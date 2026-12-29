@@ -54,12 +54,16 @@ priv fn restore_job(db: ftll.store.Db, call: MachineCall, thread: ftll.protocol.
         _ => fail ftll.store.Error.Invalid
     }
     let args: Vec<ftll.store.Value> = [.Text(id.clone()),.Text(run.value.clone())]
-    let .Some(before) = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND seq<(SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2) ORDER BY seq DESC LIMIT 1",args)? else {
+    let rows = db.query("$CHECKPOINTS
+        SELECT (SELECT tree FROM history WHERE turn_boundary AND seq<at_seq ORDER BY seq DESC LIMIT 1),
+               (SELECT tree FROM history WHERE restore_baseline ORDER BY seq DESC LIMIT 1),
+               (SELECT count(run) FROM history WHERE turn_boundary AND seq>at_seq)
+        FROM target",args)?
+    if rows[0][0] is .Null || rows[0][1] is .Null {
         fail ftll.protocol.RpcError { code: .NotFound, message: "No checkpoint from before this turn" }
     }
-    let .Some(last) = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 ORDER BY seq DESC LIMIT 1",[.Text(id.clone())])? else { fail ftll.store.Error.Invalid }
-    let later = db.integer("SELECT count(run) FROM git_checkpoints WHERE thread=?1 AND seq>(SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2)",args)?
-    let job = RestoreJob { query: move query, thread: thread.clone(), run, kept, before, last, later: later.to_u32() }
+    let job = RestoreJob { query: move query, thread: thread.clone(), run, kept,
+        before: rows[0][0].text()?, last: rows[0][1].text()?, later: rows[0][2].integer()?.to_u32() }
     if call.command is .Repo(.GitRestore { expect,paths,.. }) {
         job.expect = .Some(expect.clone())
         job.paths = paths.clone()

@@ -115,7 +115,9 @@ pub fn exported_manifest(db: ftll.store.Db, id: ftll.protocol.ThreadId, transfer
         ftll.protocol.check_layout(project.id,ws.repositories) catch { _ => fail move_conflict("Invalid repository layout") }
         for member in ws.repositories { members.push(project_record(db,member.project)?) }
         let group = MovedGroup { history: [], parts: [] }
-        let latest = db.last_run(id.value)?
+        let latest = db.optional("SELECT id FROM runs WHERE thread=?1 AND id NOT IN (
+            SELECT run FROM items WHERE thread=?1 AND run IS NOT NULL GROUP BY run HAVING $SUMMARY_ONLY
+        ) ORDER BY rowid DESC LIMIT 1",[.Text(id.value.clone())])?
         let ready = latest.is_none()
         for row in db.query("SELECT run,tree FROM git_checkpoints WHERE thread=?1 ORDER BY seq LIMIT 2049",[.Text(id.value.clone())])? {
             if group.history.len() == 2048 { fail move_conflict("Too many checkpoints to move together") }

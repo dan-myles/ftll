@@ -1,0 +1,126 @@
+namespace ftll.satellite
+
+priv fn restore_preview(data: str, db: ftll.store.Db, run: ftll.protocol.Run) -> ftll.protocol.RestorePlan
+    needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc }
+    fails { ftll.store.Error, ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "preview" },
+        command: .Repo(.GitRestorePlan { thread: run.thread.clone(), run: run.id.clone() }) }
+    let .Restore(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+    let .Git(.Repo(.RestorePlan { plan })) = prepare_restore(data,job)? else { fail ftll.store.Error.Invalid }
+    move plan
+}
+
+test "Restore keeps hand edits after idle and manual summaries and read-only turns across restart" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+        std.sys.Fs.make_dir_all(dir)?
+        ftll.worktree.initialize(dir,.None)?
+        std.sys.write_text("$dir/.git/config","[user]\n name = Test\n email = test@example.invalid\n[commit]\n gpgSign = false\n")?
+        std.sys.write_text("$dir/README","base\n")?
+        let _ = ftll.worktree.commit_all(dir,"Seed","")?
+        let path = std.path.join(tmp.path(),"state.db")
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let run = new_run(thread,2)?
+        {
+            let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+            let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+            let .Git(query) = thread_git(db,thread,.Diff(.Uncommitted))? else { fail ftll.store.Error.Invalid }
+            let scheduler = Scheduler { state: Orchestrator {}, agents: true }
+            scheduler.idle.delay = 10
+            observe_commits(mut scheduler,db,0,0)?
+            let .Some(first) = scheduler.captures.pop_front() else { fail ftll.store.Error.Invalid }
+            save_capture(db,first,capture_workspace(tmp.path(),first,query)?)?
+            let seq = db.last_seq()?
+            let edit = prepared(db)?
+            edit.run = run.clone()
+            let _ = commit_message(db,ftll.protocol.RequestId { value: "edit" },edit,.Queue,2,.None)?
+            let owner: Option<ftll.protocol.RunId> = .Some(edit.run.id.clone())
+            upsert_item(db,thread,owner,"approval",.Completed,.ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "a" }, action: "edit", resources: ["README"], decision: .Some(.Once) },.None,3)?
+            std.sys.write_text("$dir/README","base\nagent\n")?
+            upsert_item(db,thread,owner,"edit",.Completed,.FileChange { path: "README" },.None,4)?
+            upsert_item(db,thread,owner,"usage",.Completed,.Usage { usage: ftll.protocol.TokenUsage { input: 1, output: 2, reasoning: 0, cache_read: 3, cache_write: 0, cost: 0.0 } },.None,5)?
+            finish_run(db,thread,edit.run.id,.Completed,6)?
+            observe_commits(mut scheduler,db,seq,100)?
+            while scheduler.captures.pop_front() is .Some(job) {
+                if !job.initial { save_capture(db,job,capture_workspace(tmp.path(),job,query)?)? }
+            }
+            let agent = restore_preview(tmp.path(),db,edit.run)?
+            assert agent.files.len() == 1 && !agent.files[0].yours
+            std.sys.write_text("$dir/README","base\nagent\nmine\n")?
+            let hand = restore_preview(tmp.path(),db,edit.run)?
+            assert hand.files[0].yours && hand.yours == 1
+            claim_idle(mut scheduler,110)
+            assert scheduler.pending.len() == 1
+            for kind in ["idle","manual","read"] {
+                let start = db.last_seq()?
+                let next = prepared(db)?
+                next.message = kind.clone()
+                if kind != "read" { next.operation = .Some(.Compact) }
+                if kind == "idle" { next.idle = .Some(edit.run.id.clone()) }
+                let _ = commit_message(db,ftll.protocol.RequestId { value: kind.clone() },next,.Steer,7,.None)?
+                let body: ftll.protocol.TurnItemBody = if kind == "read" { .Tool { name: "read", input: "{}", output: .Some("contents") } }
+                    else { .Compaction { reason: kind.clone(), summary: .Some("short") } }
+                upsert_item(db,thread,.Some(next.run.id.clone()),kind,.Completed,body,.None,8)?
+                finish_run(db,thread,next.run.id,.Completed,9)?
+                observe_commits(mut scheduler,db,start,120)?
+                let queue = std.sync.Channel.new<Work>(2)
+                defer std.sync.Channel.release(move queue)
+                schedule_captures(mut scheduler,db,queue)?
+                if kind == "read" {
+                    let .Ok(.GitCapture(job,workspace)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
+                    save_capture(db,job,capture_workspace(tmp.path(),job,workspace)?)?
+                    let _ = scheduler.capturing.remove(thread)
+                } else { assert queue.try_recv().is_err() }
+                let preview = restore_preview(tmp.path(),db,edit.run)?
+                assert preview.files[0].yours && preview.yours == 1 && preview.later_turns == 0
+                if kind != "read" {
+                    let legacy = GitCapture { thread: thread.clone(), seq: db.last_seq()?, run: .Some(next.run.id.clone()) }
+                    save_capture(db,legacy,capture_workspace(tmp.path(),legacy,query)?)?
+                }
+                let old = restore_preview(tmp.path(),db,edit.run)?
+                assert old.files[0].yours && old.yours == 1 && old.later_turns == 0
+                let read = turn_range(db,thread,next.run.id)?
+                assert read.before == agent.now && read.after == .Some(agent.now.clone())
+            }
+        }
+        let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        let reopened = restore_preview(tmp.path(),db,run)?
+        assert reopened.files[0].yours && reopened.yours == 1 && reopened.later_turns == 0
+        let scheduler = Scheduler { state: Orchestrator {} }
+        let .Git(query) = thread_git(db,thread,.Diff(.Uncommitted))? else { fail ftll.store.Error.Invalid }
+        let last = prepared(db)?
+        last.message = "another"
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "another" },last,.Queue,10,.None)?
+        upsert_item(db,thread,.Some(last.run.id.clone()),"auto",.Completed,.Compaction { reason: "auto" },.None,11)?
+        upsert_item(db,thread,.Some(last.run.id.clone()),"write",.Completed,.FileChange { path: "README" },.None,12)?
+        std.sys.write_text("$dir/README","new\n")?
+        let start = db.last_seq()?
+        finish_run(db,thread,last.run.id,.Completed,13)?
+        observe_commits(mut scheduler,db,start,130)?
+        let .Some(job) = scheduler.captures.pop_front() else { fail ftll.store.Error.Invalid }
+        save_capture(db,job,capture_workspace(tmp.path(),job,query)?)?
+        let range = turn_range(db,thread,last.run.id)?
+        let prior = turn_range(db,thread,run.id)?
+        assert prior.after == .Some(range.before.clone()) && range.after.is_some()
+        let .Restore(target) = plan_call(db,MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "later" },
+            command: .Repo(.GitRestorePlan { thread: thread.clone(), run: last.run.id.clone() }) })? else { fail ftll.store.Error.Invalid }
+        assert target.before == range.before
+        assert restore_preview(tmp.path(),db,run)?.later_turns == 1
+        assert !restore_preview(tmp.path(),db,last.run)?.files[0].yours
+        std.sys.write_text("$dir/README","new\nmine\n")?
+        let shell = prepared(db)?
+        shell.message = "inspect"
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "inspect" },shell,.Queue,14,.None)?
+        upsert_item(db,thread,.Some(shell.run.id.clone()),"inspect",.Completed,.CommandExecution { command: "cat README" },.None,15)?
+        finish_run(db,thread,shell.run.id,.Completed,16)?
+        let command = GitCapture { thread: thread.clone(), seq: db.last_seq()?, run: .Some(shell.run.id.clone()) }
+        save_capture(db,command,capture_workspace(tmp.path(),command,query)?)?
+        assert restore_preview(tmp.path(),db,last.run)?.files[0].yours
+    }
+}

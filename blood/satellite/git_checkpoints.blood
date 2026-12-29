@@ -1,5 +1,18 @@
 namespace ftll.satellite
 
+priv const SUMMARY_ONLY: str = "max(json->>'$.body.type'='compaction')=1
+    AND max(json->>'$.body.type' IN ('user_message','file_change','command_execution'))=0"
+
+priv const CHECKPOINTS: str = "WITH activity AS (
+    SELECT run, max(json->>'$.body.type'='file_change' AND status='completed') AS edited,
+        max(json->>'$.body.type'='command_execution') AS command
+    FROM items WHERE thread=?1 AND run IS NOT NULL GROUP BY run
+), history AS (
+    SELECT c.seq,c.run,c.tree,(c.run IS NULL OR a.edited) AS restore_baseline,
+        (a.run IS NULL OR a.edited OR a.command) AS turn_boundary
+    FROM git_checkpoints c LEFT JOIN activity a ON a.run=c.run WHERE c.thread=?1
+), target AS (SELECT min(seq) AS at_seq FROM history WHERE run=?2)"
+
 priv struct GitCapture {
     thread: ftll.protocol.ThreadId
     seq: i64
@@ -58,7 +71,11 @@ priv fn observe_commits(mut run: Scheduler, db: ftll.store.Db, before: i64, now:
             .RunFinished { thread, run: id, .. } if !id.value.starts_with("run_autopilot_") => GitCapture { thread: thread.clone(), seq, run: .Some(id.clone()) }
             _ => continue
         }
-        if job.run.is_some() { run.upkeep.push((job.thread.clone(),false)) }
+        if job.run is .Some(id) {
+            run.upkeep.push((job.thread.clone(),false))
+            if db.integer("SELECT coalesce($SUMMARY_ONLY,0) FROM items WHERE thread=?1 AND run=?2",
+                [.Text(job.thread.value.clone()),.Text(id.value.clone())])? != 0 { continue }
+        }
         run.captures.push_back(move job)
     }
 }
