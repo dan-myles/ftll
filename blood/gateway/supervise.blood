@@ -1,16 +1,16 @@
 namespace ftll.gateway
 
 pub linear struct Runtime {
-    priv process: std.sync.Mutex<Option<std.sys.IoChild>>
+    priv process: Option<std.sys.IoChild>
 }
 
-pub fn runtime() -> Runtime {
-    Runtime { process: std.sync.Mutex.new<Option<std.sys.IoChild>>(.None) }
-}
+pub fn runtime() -> std.sync.Shared<std.sync.Mutex<Runtime>> { std.sync.Shared.new_mutex(Runtime { process: .None }) }
 
-pub fn close(move runtime: Runtime) needs { std.sys.Process } {
-    let Runtime { process } = move runtime
-    if std.sync.Mutex.into_inner(move process) is .Some(child) { std.sys.IoChild.abort(move child) }
+pub fn close(move runtime: std.sync.Shared<std.sync.Mutex<Runtime>>) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with(move runtime) { move state =>
+        let Runtime { process } = move state
+        if move process is .Some(child) { std.sys.IoChild.abort(move child) }
+    }
 }
 
 priv fn binary(dir: str) -> Option<str> needs { std.sys.Fs,std.sys.Env } {
@@ -62,18 +62,18 @@ priv fn managed_port(db: ftll.store.Db) -> u16 needs { ftll.store.Sqlite,std.sys
     port
 }
 
-priv fn stop(state: view Runtime) needs { std.sys.Process } {
-    let previous = std.sync.Mutex.with(state.process) { mut slot => slot.take() }
+priv fn stop(state: view std.sync.Shared<std.sync.Mutex<Runtime>>) needs { std.sys.Process } {
+    let previous = std.sync.Shared.with_mutex(state) { mut runtime => runtime.process.take() }
     if move previous is .Some(child) { std.sys.IoChild.abort(move child) }
 }
 
-priv fn ensure(state: view Runtime, db: ftll.store.Db, dir: str)
+priv fn ensure(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.store.Db, dir: str)
     needs { Host,Network } fails { ftll.construct.Rejected } {
     let .Some(program) = binary(dir) else { return }
-    let child = std.sync.Mutex.with(state.process) { mut slot => slot.take() }
+    let child = std.sync.Shared.with_mutex(state) { mut runtime => runtime.process.take() }
     if move child is .Some(existing) {
         if (try existing.try_wait()) is .Ok(.None) {
-            std.sync.Mutex.with(state.process) { mut slot => let old = std.mem.replace(mut slot,.Some(move existing)); if move old is .Some(prior) { std.sys.IoChild.abort(move prior) } }
+            std.sync.Shared.with_mutex(state) { mut runtime => let old = std.mem.replace(mut runtime.process,.Some(move existing)); if move old is .Some(prior) { std.sys.IoChild.abort(move prior) } }
             return
         }
         std.sys.IoChild.abort(move existing)
@@ -87,10 +87,10 @@ priv fn ensure(state: view Runtime, db: ftll.store.Db, dir: str)
     cmd.args = ["serve"]
     cmd.env = .Some(move env)
     let started = std.sys.spawn_io(cmd,std.sys.SpawnOptions { stdin: .Null,stdout: .Null,stderr: .Null,own_group: true,reset_sigpipe: true }) catch { _ => fail executor_error() }
-    std.sync.Mutex.with(state.process) { mut slot => let old = std.mem.replace(mut slot,.Some(move started)); if move old is .Some(prior) { std.sys.IoChild.abort(move prior) } }
+    std.sync.Shared.with_mutex(state) { mut runtime => let old = std.mem.replace(mut runtime.process,.Some(move started)); if move old is .Some(prior) { std.sys.IoChild.abort(move prior) } }
 }
 
-pub fn start(state: view Runtime, dir: str) needs { Host,Network } fails { ftll.construct.Rejected } {
+pub fn start(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, dir: str) needs { Host,Network } fails { ftll.construct.Rejected } {
     let guard = std.sys.Fs.lock_path("$dir/executor") catch { _ => fail failed() }
     defer std.sys.Fs.Lock.release(move guard)
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
@@ -98,7 +98,7 @@ pub fn start(state: view Runtime, dir: str) needs { Host,Network } fails { ftll.
     if configured(db)? is .Managed { ensure(state,db,dir)? }
 }
 
-priv fn control(state: view Runtime, db: ftll.store.Db, dir: str, cmd: ftll.protocol.executor.Command)
+priv fn control(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.store.Db, dir: str, cmd: ftll.protocol.executor.Command)
     -> str needs { Host,Network } fails { ftll.construct.Rejected } {
     let guard = std.sys.Fs.lock_path("$dir/executor") catch { _ => fail failed() }
     defer std.sys.Fs.Lock.release(move guard)

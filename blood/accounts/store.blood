@@ -97,3 +97,33 @@ priv fn insert(db: ftll.store.Db, seal: ftll.vaults.Sealer, integration: str, la
         [.Text(id.clone()),.Text(integration.clone()),nullable(info.method),.Text(label.trim().clone()),.Text(kind.clone()),.Text(std.json.encode(scope)),.Blob(move cipher),.Text(r#"{"state":"ok"}"#),expiry(info.expires),move data,nullable(origin),.Integer(now)])?
     move id
 }
+
+priv fn display(db: ftll.store.Db, online: Vec<str>, now: i64)
+    -> Vec<ftll.protocol.credential.Account> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let all = list(db)?
+    for i in 0..all.len() {
+        if all[i].kind != .Oauth || !(all[i].state is .Ok) { continue }
+        let .Some(expiry) = all[i].expires_at else { continue }
+        if expiry >= now-3600000 { continue }
+        let connected = false
+        for item in all[i].machines { if online.contains(item.machine.value) { connected = true } }
+        if !connected { all[i].state = .Expiring }
+    }
+    move all
+}
+
+pub fn alerts(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let entries: Vec<ftll.protocol.QueueEntry> = []
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='credentials'",[])? == 0 { return move entries }
+    for row in rows(db)? {
+        let name = ftll.protocol.credential.provider_name(row.integration)
+        let title = match row.state {
+            .NeedsSignIn { .. } => "Sign in to $name again"
+            .Rejected { .. } => "$name refused a key"
+            _ => continue
+        }
+        entries.push(ftll.protocol.QueueEntry { key: "alert:account:${row.id.value}:${row.version}",kind: .Alert,at: row.updated_at,
+            title: move title,detail: "${row.label}. Sign in again in Settings, Accounts." })
+    }
+    move entries
+}

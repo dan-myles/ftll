@@ -10,37 +10,34 @@ priv struct Attempt {
     account: Option<ftll.protocol.credential.AccountId>
 }
 
-pub linear struct Session {
-    priv pending: std.sync.Mutex<Vec<Attempt>>
+pub struct Session {
+    priv pending: Vec<Attempt>
 }
 
-pub fn session() -> Session { Session { pending: std.sync.Mutex.new<Vec<Attempt>>([]) } }
+pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> { std.sync.Shared.new_mutex(Session { pending: [] }) }
 
-pub fn close(move session: Session) {
-    let Session { pending } = move session
-    let _ = std.sync.Mutex.into_inner(move pending)
-}
+pub fn close(move session: std.sync.Shared<std.sync.Mutex<Session>>) { std.sync.Shared.release_mutex(move session) }
 
-priv fn remember(state: view Session, entry: Attempt, now: i64) fails { ftll.construct.Rejected } {
-    let added = std.sync.Mutex.with(state.pending) { mut attempts =>
-        let i = attempts.len()
+priv fn remember(state: view std.sync.Shared<std.sync.Mutex<Session>>, entry: Attempt, now: i64) fails { ftll.construct.Rejected } {
+    let added = std.sync.Shared.with_mutex(state) { mut session =>
+        let i = session.pending.len()
         while i > 0 {
             i -= 1
-            if attempts[i].expires <= now { let _ = attempts.try_remove(i) }
+            if session.pending[i].expires <= now { let _ = session.pending.try_remove(i) }
         }
         let unique = true
-        for old in attempts { if old.machine == entry.machine && old.attempt == entry.attempt { unique = false } }
-        if unique && attempts.len() < 64 { attempts.push(entry.clone()); true } else { false }
+        for old in session.pending { if old.machine == entry.machine && old.attempt == entry.attempt { unique = false } }
+        if unique && session.pending.len() < 64 { session.pending.push(entry.clone()); true } else { false }
     }
     if !added { fail refused() }
 }
 
-priv fn take(state: view Session, machine: str, attempt: str, now: i64) -> Attempt fails { ftll.construct.Rejected } {
-    let result = std.sync.Mutex.with(state.pending) { mut attempts =>
+priv fn take(state: view std.sync.Shared<std.sync.Mutex<Session>>, machine: str, attempt: str, now: i64) -> Attempt fails { ftll.construct.Rejected } {
+    let result = std.sync.Shared.with_mutex(state) { mut session =>
         let found: Option<Attempt> = .None
-        for i in 0..attempts.len() {
-            if attempts[i].machine == machine && attempts[i].attempt == attempt {
-                found = attempts.try_remove(i)
+        for i in 0..session.pending.len() {
+            if session.pending[i].machine == machine && session.pending[i].attempt == attempt {
+                found = session.pending.try_remove(i)
                 break
             }
         }
@@ -51,7 +48,7 @@ priv fn take(state: view Session, machine: str, attempt: str, now: i64) -> Attem
     move entry
 }
 
-priv fn sign_in(state: view Session, live: ftll.construct.Live, machine: str, move push: ftll.protocol.credential.Push,
+priv fn sign_in(state: view std.sync.Shared<std.sync.Mutex<Session>>, live: ftll.construct.Live, machine: str, move push: ftll.protocol.credential.Push,
     scope: ftll.protocol.credential.Scope, account: Option<ftll.protocol.credential.AccountId>) -> str
     needs { std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
     defer clear_push(move push)

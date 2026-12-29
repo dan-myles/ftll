@@ -19,7 +19,7 @@ priv fn report(db: ftll.store.Db, machine: ftll.protocol.MachineId, message: ftl
                 }
                 if !healthy {
                     let state: ftll.protocol.credential.State = if row.kind == .Oauth { .NeedsSignIn { reason: reason.clone() } } else { .Rejected { reason: reason.clone() } }
-                    let _ = db.execute("UPDATE credentials SET state=?1 WHERE id=?2",[.Text(std.json.encode(state)),.Text(id.value.clone())])?
+                    let _ = db.execute("UPDATE credentials SET state=?1,updated_at=?3 WHERE id=?2",[.Text(std.json.encode(state)),.Text(id.value.clone()),.Integer(now)])?
                 }
             }
         }
@@ -40,7 +40,7 @@ priv fn report(db: ftll.store.Db, machine: ftll.protocol.MachineId, message: ftl
     db.commit()?
 }
 
-priv fn incoming(state: view Session, db: ftll.store.Db, dir: str, caller: ftll.construct.Caller, machine: str, json: str)
+priv fn incoming(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str, caller: ftll.construct.Caller, machine: str, json: str)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     let source = peer(db,caller,machine) catch { _ => fail refused() }
     if source.value != machine { fail refused() }

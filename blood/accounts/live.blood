@@ -118,12 +118,18 @@ priv fn check_key(live: ftll.construct.Live, integration: str, key: ftll.protoco
     []
 }
 
-priv fn client(state: view Session, db: ftll.store.Db, dir: str, live: ftll.construct.Live, request: str, move cmd: ftll.protocol.credential.Command)
+priv fn client(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str, live: ftll.construct.Live, request: str, move cmd: ftll.protocol.credential.Command)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     cmd.validate() catch { _ => { clear_command(move cmd); fail ftll.construct.Rejected { code: "bad_request",message: "Invalid account request" } } }
     let now = std.sys.Clock.wall().ns/1000000
+    check_public(cmd) catch { _ => { clear_command(move cmd); fail ftll.construct.Rejected { code: "bad_request",message: "Use HTTPS or loopback and keep the key out of account details" } } }
     let chain = ftll.keychain.open(dir)
     match move cmd {
+        .List => {
+            let online = live.online()?
+            let accounts = display(db,online,now) catch { _ => fail refused() }
+            std.json.encode(ftll.protocol.credential.Reply.Accounts { accounts: move accounts })
+        }
         .Usage => usage(db,live)?
         .Local { machine } => {
             let bytes = ask(live,machine.value,.Local,60000)?
@@ -161,7 +167,7 @@ priv fn client(state: view Session, db: ftll.store.Db, dir: str, live: ftll.cons
     }
 }
 
-pub fn serve(state: view Session, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     let .Some(live) = link else { return handle_at(dir,move work)? }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail refused() }

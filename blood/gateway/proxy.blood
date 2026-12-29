@@ -100,7 +100,7 @@ priv fn forward(url: str, key: str, request: ftll.protocol.executor.McpRequest, 
     }
 }
 
-priv fn proxy(state: view Runtime, db: ftll.store.Db, dir: str, machine: str, move request: ftll.protocol.executor.McpRequest, link: Option<view ftll.construct.Live>)
+priv fn proxy(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.store.Db, dir: str, machine: str, move request: ftll.protocol.executor.McpRequest, link: Option<view ftll.construct.Live>)
     -> Option<ftll.protocol.executor.McpResponse> needs { Network,Host } fails { ftll.construct.Rejected } {
     defer request.body.zeroize()
     defer { for i in 0..request.headers.len() { request.headers[i].second.zeroize() } }
@@ -116,7 +116,7 @@ priv fn proxy(state: view Runtime, db: ftll.store.Db, dir: str, machine: str, mo
     forward(url,key,request,link)?
 }
 
-pub fn serve_executor(state: view Runtime, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+pub fn serve_executor(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
     -> str needs { Host,Network } fails { ftll.construct.Rejected } {
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
     defer ftll.store.close(move db)

@@ -56,11 +56,37 @@ priv fn may_create(db: ftll.store.Db) -> bool needs { ftll.store.Sqlite } fails 
     db.integer("SELECT count(*) FROM config_secrets WHERE length(sealed)>0",[])? == 0
 }
 
+// The endpoint, models and label are public metadata in receipts and backups.
+priv fn check_public(cmd: ftll.protocol.credential.Command) fails { ftll.secrets.Error } {
+    let public = match cmd {
+        .AddKey { integration,label, .. } => "$integration $label"
+        .AddEndpoint { endpoint, .. } => {
+            let url = endpoint.base_url.trim()
+            if url.contains("@") || url.contains("?") || url.contains("#") || url.contains("\\") { fail .InvalidValue }
+            if url.starts_with("http://") {
+                let host = url[7..url.len()].clone()
+                let local = false
+                for name in ["localhost","127.0.0.1","[::1]"] {
+                    if host == name || host.starts_with("$name/") || host.starts_with("$name:") { local = true }
+                }
+                if !local { fail .InvalidValue }
+            }
+            std.json.encode(endpoint)
+        }
+        _ => return
+    }
+    defer public.zeroize()
+    let .AddKey { key, .. } | .AddEndpoint { key, .. } = cmd else { fail .InvalidValue }
+    let secret = key.expose().trim()
+    if public.contains(secret) { fail .InvalidValue }
+}
+
 pub fn command(db: ftll.store.Db, chain: ftll.keychain.Keychain, request: str, move cmd: ftll.protocol.credential.Command, now: i64)
     -> str needs { ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
     fails { ftll.store.Error, ftll.secrets.Error, ftll.keychain.Error, std.sys.IoError } {
     defer clear_command(move cmd)
     cmd.validate() catch { _ => fail ftll.secrets.Error.InvalidValue }
+    check_public(cmd)?
     if cmd is .List { return std.json.encode(ftll.protocol.credential.Reply.Accounts { accounts: list(db)? }) }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()

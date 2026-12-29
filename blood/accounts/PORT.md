@@ -9,7 +9,7 @@ Consume each snapshot with clear_push. Never save a snapshot or capture to retry
 | Rust credentials | Blood | Remaining |
 | --- | --- | --- |
 | store.rs | credentials.blood, store.blood, live.blood | |
-| mod.rs | commands.blood, store.blood, live.blood, attempts.blood | inbox notifications, expiring display |
+| mod.rs | commands.blood, store.blood, live.blood, attempts.blood | host registration for alerts(db) |
 | vault.rs | commands.blood, sync.blood, uplink.blood | |
 | push.rs | sync.blood, live.blood | background retry, verify remote forgetting |
 | usage.rs | uplink.blood | requests are sequential within the time limit |
