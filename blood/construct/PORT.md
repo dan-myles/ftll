@@ -102,3 +102,63 @@ seconds. A UDP proxy changed its source port and the reconnecting relay
 client got a new forwarded TCP connection. Both resumed their saved cursors
 and received fresh `machine.network` replies. This exercised local forwarding
 and process suspension. Physical sleep and a WAN switch remain untested.
+
+## Project and named swarm recovery
+
+A local Blood `ftll up` with the decision card change from 21fa945ef ran with two disposable Git repositories,
+the file keychain and OpenCode. A loopback proxy counted every request to
+the Haiku gateway, including titles and tool continuations. This was one
+machine, with no desktop window. The client used placement and trust requests
+for setup and approved individual tool calls. It read the databases to check
+results, without writing to them.
+
+1. `ftll call swarm` enabled and configured the project lead. A `thread send`
+   asked it to create two Board tasks, make the second depend on the first,
+   ask which fruit to use and send a worker for each in turn.
+   `queue list` showed the question. `queue answer` chose Plum. The lead
+   received one answer and launched one worker with Plum.
+2. After the first worker claimed and finished #1, we killed the service
+   before the next wake. On restart the lead received completion, readiness
+   of #2 and the worker report together in one wake. A second worker claimed
+   and finished #2. The lead reported Plum and both tasks were Done. The
+   three threads were idle. A separate loopback run killed the service
+   during the first lease while OpenCode was still generating. The worker
+   continued after restart and neither task retained a lease.
+3. `swarm create_named` pinned a captain to the second repository's host.
+   `drive_write` set a code in CREW.md. After `wake_named`, the captain
+   launched a worker without putting the code in the brief. The worker
+   returned the code. The captain reported it during the first turn and
+   repeated the report on the completion wake, without dispatching again.
+4. With the client closed, a one-minute interval started a template thread.
+   It returned the requested inventory marker. The client reconnected and
+   paused the interval. One fire was done with zero retries.
+5. `memory dream` started a dedicated worker. It revised two files, including
+   `facts/fruit-choice.md`, and the lead received one completion wake.
+   After another 29 seconds the counts were unchanged at 12 completed runs,
+   four settled project wakes, two settled captain wakes and 36 gateway
+   requests. Nothing was running.
+
+For comparison, a scripted model that ended its turn without calling
+`dream_finish` left the dream running and a second start was refused.
+The driver allows two quiet minutes before it marks an unfinished turn
+partial, as in Rust. A question without a decision card used to return
+only “Invalid client request”. A live tool retry on loopback received the
+required fields, supplied the card and reached the Inbox.
+
+Two separate Haiku checks covered the other automation actions.
+
+- We stopped the service across a one-minute deadline. On startup one
+  missed fire woke the named captain. We paused the timer, approved the
+  launch and got the crew code back. A second restart left one fire, one
+  worker, two settled wakes and three completed turns. Nine gateway
+  requests included titles and tool calls.
+- A webhook for a named swarm read three items at `/fruit`. Missing items
+  returned HTTP 422. Valid input returned 202 and a repeat returned 200.
+  We killed the service with all three items queued. The same delivery
+  returned 200 after restart.
+  One batch ran with two workers at a time, one attempt per item and a
+  single completion wake for the captain. All three requests included
+  their item key and the CREW.md code. The workers returned the code but
+  took “key” to mean a key in the instructions and added an explanation.
+  The batch counted successful turns, without checking the reply format.
+  This used eight gateway requests.
