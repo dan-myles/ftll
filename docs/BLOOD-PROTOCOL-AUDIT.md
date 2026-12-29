@@ -15,21 +15,34 @@ The report compares reply variants and error codes only. Subscriptions check adm
 A synthetic key and label are distinct. The blob transfer completes on its own lane.
 Some probes share state, so a difference in one command can affect later ones.
 
-## Results at 354532e2c
+## Results at 99cf86b9c
 
-Both runs completed every request and replay. With OpenCode, 105 replies differed.
-Rust accepted 13 requests that Blood refused. Blood accepted five that Rust refused.
-Without OpenCode the counts were 112, eight and five. A prior crash when reordering
-threads was fixed in 3e73372d3. This snapshot predates several fixes on main.
+All four runs completed every request and receipt check. Thread reorder, which
+had stopped an earlier build, passed in both modes after 3e73372d3.
 
-The app could not start a clone, link an issue, release a fleet lease, create,
-archive, pin or change the identity of a project or resume at a message. With
-OpenCode it also could not draft Git text or suggest a reply. Three sign-in
-requests used synthetic flow IDs and returned expired. This does not establish
-that a real sign-in fails. Rust had already lost the test thread when it rejected
-message delivery and shelving. The differing error codes for client requests
-to internal build, device, credential and transfer operations mostly indicate
-different ways of refusing the same unauthorized operation.
+| OpenCode | Requests per server | Different replies | Only Rust accepted | Only Blood accepted | Both refused differently |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Enabled | 367 | 95 | 8 | 5 | 82 |
+| Disabled | 367 | 104 | 4 | 5 | 95 |
+
+At this revision, a user could not archive a project, pin it, change its identity,
+or schedule a thread to resume at a given time. With OpenCode, a user also could
+not get a thread suggestion. The other three Rust successes used synthetic sign-in
+flow IDs. Blood reported expiry instead of returning a sign-in state or accepting
+cancellation. This probe cannot establish whether a real login would fail.
+
+Both servers rejected setup repair, manual resume and OpenCode update in the
+fixture. Blood had no handler for those requests. Git publication without an
+account returned unreachable instead of unsupported. The other Git commands,
+issue linking, clone, script and project creation probes matched.
+
+Blood returned a Drive list for an unknown captain and login choices when Rust
+refused. With OpenCode, Blood accepted a slash command Rust rejected. Later in
+the sequence Blood accepted a queued message and shelved a thread Rust could no
+longer find. Without OpenCode, Blood also returned a Chief thread, commands and
+usage limits when Rust reported a backend error. These response types may change
+the controls or errors shown to the user. Many other differences are internal
+operations that both servers refused when submitted as a client.
 
 ## Differences
 
@@ -57,8 +70,6 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `captain.drive_read` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `chief.open` |  | err.backend → ok.chief.chief |
 | `chief.undo_idea` | err.conflict → err.not_found | err.conflict → err.not_found |
-| `clone.cancel` | err.not_found → err.unsupported:unrouted | err.not_found → err.unsupported:unrouted |
-| `clone.start` | ok.repo.clone → err.unsupported:unrouted | ok.repo.clone → err.unsupported:unrouted |
 | `command.list` |  | err.backend → ok.slash_commands |
 | `command.run` | err.conflict → ok.message_sent | err.backend → err.unsupported |
 | `config.apply` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
@@ -81,13 +92,8 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `feedback.merge` | err.bad_request → err.conflict | err.bad_request → err.conflict |
 | `feedback.task` | err.not_found → err.conflict | err.not_found → err.conflict |
 | `files.open` | err.bad_request → err.internal | err.bad_request → err.internal |
-| `fleet.release` | ok.accepted → err.unsupported | ok.accepted → err.unsupported |
-| `fleet.setup` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
-| `git.message` | ok.git_message → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
 | `git.publish` | err.unsupported → err.unreachable | err.unsupported → err.unreachable |
-| `git.push_preview` | err.conflict → err.bad_request | err.conflict → err.bad_request |
 | `issue.act` | err.unsupported → err.conflict | err.unsupported → err.conflict |
-| `issue.link` | ok.accepted → err.unsupported | ok.accepted → err.unsupported |
 | `issue.list` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `issue.view` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `message.send` | err.not_found → ok.message_queued | err.backend → err.unsupported |
@@ -97,7 +103,6 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `pr.list` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `pr.view` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `project.archive` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
-| `project.create` | ok.repo.created → err.unsupported:unrouted | ok.repo.created → err.unsupported:unrouted |
 | `project.identity` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
 | `project.pin` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
 | `provider.account` |  | err.backend → err.unsupported |
@@ -127,17 +132,17 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `thread.compact` | err.not_found → err.conflict | err.backend → err.unsupported |
 | `thread.configure` |  | err.backend → err.unsupported |
 | `thread.delete` | err.not_found → err.conflict |  |
-| `thread.fork` | err.conflict → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
+| `thread.fork` |  | err.backend → err.unsupported |
 | `thread.login_set` | err.unsupported → err.conflict | err.backend → err.conflict |
 | `thread.logins` | err.unsupported → ok.thread_logins | err.backend → ok.thread_logins |
 | `thread.move` |  | err.bad_request → err.not_found |
 | `thread.move_project` | err.not_found → err.conflict |  |
-| `thread.regenerate_title` | err.backend → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
+| `thread.regenerate_title` | err.backend → err.conflict | err.backend → err.conflict |
 | `thread.resume` | err.conflict → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
 | `thread.resume_at` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
 | `thread.rewind` | err.not_found → err.conflict | err.backend → err.not_found |
 | `thread.shelve` | err.not_found → ok.placed |  |
-| `thread.side_chat` | err.conflict → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
+| `thread.side_chat` |  | err.backend → err.unsupported |
 | `thread.suggest` | ok.suggestion → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
 | `tool.answer` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `tool.secret_answer` | err.conflict → err.bad_request | err.conflict → err.bad_request |
