@@ -7,6 +7,8 @@ pub struct PromptEditor {
     marked: str = ""
     cursor: u64 = 0
     focused: bool = false
+    ime: ui.ImeCursor = ui.ImeCursor.inactive()
+    ime_selection: ui.doc.Selection = ui.doc.Selection {}
     dragging: bool = false
     line: Line = Line { text: "", kind: .Raw }
     height: f32 = ftll.design.SIZE_CONTROL_LG
@@ -78,7 +80,31 @@ priv fn draft_layout(mut e: PromptEditor, t: ftll.design.Theme, host: u64, width
     e.height = base + (count - 1).to_f32() * f.line_height
     e.line.layout.left = ftll.design.SPACE_X2
     e.line.layout.inset = (e.height - count.to_f32() * f.line_height) / 2.0 - e.first.to_f32() * f.line_height
+    // Selection offsets in NSTextInputClient are UTF-16, unlike the byte
+    // offsets in the document. Don't rescan a long prompt on idle frames.
+    if changed || e.ime.active == 0 || e.ime_selection != e.selection {
+        let text = e.doc.text()
+        let lo = ui.edit_utf16(text, 0, text.len(), e.selection.start())
+        let hi = if e.selection.is_empty() { lo } else { ui.edit_utf16(text, 0, text.len(), e.selection.end()) }
+        e.ime = ui.ImeCursor.at(ui.Rect.zero(), lo, hi)
+        e.ime_selection = e.selection
+    }
+    let w = e.line.layout
+    e.ime.x = w.left + advance(w,draft_caret(e)) - w.advances[w.starts[row]]
+    e.ime.y = w.inset + row.to_f32() * f.line_height
+    e.ime.w = 1.5
+    e.ime.h = f.line_height
     changed || old != e.first
+}
+
+pub fn editor_cursor(app: App, rect: ui.Rect) -> ui.ImeCursor {
+    let caret = if app.git.form.message.focused { app.git.form.message.ime }
+        else if app.git.form.description.focused { app.git.form.description.ime }
+        else if app.construct.swarm.goal.focused { app.construct.swarm.goal.ime }
+        else { app.prompt_editor.ime }
+    let at = ui.Rect { x: rect.x + caret.x.clamp(0.0,rect.w), y: rect.y + caret.y.clamp(0.0,std.num.max(0.0,rect.h - caret.h)),
+        w: 1.5, h: std.num.max(1.0,caret.h) }
+    ui.ImeCursor.at(at,caret.sel_start,caret.sel_end)
 }
 
 priv fn draft_paint(e: PromptEditor, mut v: ui.View<Msg>, t: ftll.design.Theme, hint: str) {
@@ -121,7 +147,7 @@ priv fn draft_view(app: App, mut v: ui.View<Msg>, hint: str) {
             color: .Some(clear), font: t.font(ftll.design.TEXT_REPLY)
         })
         v.platform_field("draft", hint, app.draft, e.selection, app.prompts.revision, true, ui.FieldSpec { style: input, h: .Fill })
-        prompt_keys(app, mut v)
+        if e.marked.is_empty() { prompt_keys(app, mut v) }
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         let field = v.scope_id().child("draft")
         v.on_input { move event => draft_reply(e, field, move event) }
@@ -237,6 +263,7 @@ priv fn editor_input(mut e: PromptEditor, mut clipboard: Option<str>, host: u64,
     let mods = event.mods
     let x = event.x
     let y = event.y
+    if !e.marked.is_empty() && event.kind is .Key { return }
     e.marked = ""
     if !(event.kind is .Key { key: .Up, .. } || event.kind is .Key { key: .Down, .. }) { e.target = .None }
     match move event.kind {

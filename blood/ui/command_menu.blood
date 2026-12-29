@@ -37,7 +37,7 @@ priv fn command_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     let count = std.num.min(6, (std.num.max(0.0, room) / ftll.design.SIZE_THREAD_LOCATION).to_u64())
     if count == 0 { return }
     let first = if m.selected < count { 0 } else { m.selected + 1 - count }
-    v.col("completions", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+    v.col("completions", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.col("list", ui.Box { w: .Fixed(std.num.min(440.0, app.transcript.width)), pad: ui.Insets.all(ftll.design.SPACE_X3),
             style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
             for i in first..std.num.min(m.local.len(), first + count) {

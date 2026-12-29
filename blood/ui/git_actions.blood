@@ -92,6 +92,7 @@ fn git_propose(mut g: GitArea, label: str, detail: str, move command: ftll.proto
 
 priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     let form = app.git.form
+    if !form.message.marked.is_empty() || !form.description.marked.is_empty() { return }
     let action = form.action
     let commit: Option<ftll.protocol.CommitMessage> = .None
     let pr: Option<ftll.protocol.PrText> = .None

@@ -359,6 +359,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             final_drafts(desk, checkpoints)
         }
     }
+    if !snap { prefer_key_repeat() }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
     if !snap && wake is .Some(fd) { desk.wake = .Some(fd.borrow().raw_fd()) }
@@ -610,7 +611,8 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             else if !desk.pages[i].draft_mounted && !snap && info.focused {
                 desk.pages[i].draft_mounted = true
                 if state.nav.sheet.is_none() && !state.palette.open && !state.find.open && state.models.picker == .Closed && state.terminal.is_none() && state.review.is_none() {
-                    let _ = r.send(mut desk, id, .FocusDraft, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+                    let field = ftll.ui.composer_field(state)
+                    let _ = r.send(mut desk, id, .FocusDraft(field), |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
                 }
             }
             if (desk.pages[i].state.demo || desk.pages[i].state.sample_header) && !desk.pages[i].mounted {
@@ -625,6 +627,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 else if machine_art.try_recv() is .Ok(batch) { images = move batch; loaded = true }
             }
             let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
+            if !snap { input_method(mut desk.pages[i], mut r) }
             if live && start_side(mut desk, i) {
                 for page in desk.pages { r.invalidate(page.id) }
                 changed = true

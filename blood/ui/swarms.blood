@@ -172,6 +172,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             app.construct.swarm.picking = !app.construct.swarm.picking
         }
         .Save => {
+            if !app.construct.swarm.goal.marked.is_empty() { return }
             let .Ok(name) = try ftll.protocol.captain.check_name(app.construct.swarm.name) else {
                 app.construct.error = "Give this swarm a name."
                 return

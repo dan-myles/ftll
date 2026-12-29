@@ -8,6 +8,7 @@ priv struct Page {
     linked: bool = false
     peer: str = ""
     backup: Option<(u64, str)> = .None
+    multiline: bool = false
     draft_mounted: bool = false
     reconnect: Option<u64> = .None
     synth: Object = Object { raw: 0 }
@@ -48,7 +49,7 @@ priv enum Action {
     Wake
     Link(ftll.client.LinkInfo)
     Lost
-    FocusDraft
+    FocusDraft(ui.Id)
     Open(u64)
     OpenThread(u64, ftll.protocol.ThreadId)
     Close(u64)
@@ -107,7 +108,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
     let target: Option<ftll.protocol.ThreadId> = match action { .OpenThread(_, thread) => .Some(thread.clone()), _ => .None }
     match move action {
         .Wake => ()
-        .FocusDraft => cmds.focus(ftll.ui.draft_field())
+        .FocusDraft(field) => cmds.focus(field)
         .Lost => {
             for i in 0..desk.pages.len() {
                 desk.pages[i].linked = false

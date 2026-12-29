@@ -74,6 +74,12 @@ pub extern service Cocoa {
     @objc("registerForDraggedTypes:") fn register(obj: Object, types: Object)
     @objc("draggingDestinationWindow") fn drop_window(info: Object) -> Object
     fn drop_point(info: Object, sel: Selector) -> Point = "objc_msgSend"
+    @objc_class("NSUserDefaults") fn defaults() -> Class
+    @objc("standardUserDefaults") fn standard_defaults(cls: Class) -> Object
+    @objc("registerDefaults:") fn register_defaults(obj: Object, defaults: Object)
+    @objc_class("NSDictionary") fn dictionary() -> Class
+    @objc("dictionaryWithObject:forKey:") fn entry(cls: Class, value: Object, key: Object) -> Object
+    @objc("numberWithBool:") fn boolean(cls: Class, value: u8) -> Object
     @objc_class("NSNumber") fn number() -> Class
     @objc("numberWithDouble:") fn decimal(cls: Class, value: f64) -> Object
     @objc("doubleValue") fn double_value(obj: Object) -> f64

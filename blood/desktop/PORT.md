@@ -11,19 +11,23 @@ Paths are relative to native/apps/desktop. Partial and missing entries block cut
 | bundle/Info.plist | ../../scripts/blood-release/Info.plist | Packaged with the release version |
 | assets/AppIcon.icns, assets/BetaIcon.icns, assets/README.md | ../../scripts/blood-release/AppIcon.icns | Release icon packaged. Beta icon and regeneration instructions pending. |
 
-## Background text insertion
+## Multiline text input
 
-With the thread or Construct prompt focused, background automation typing
-`Please reply with Orchard.` produced `Ph`. Foreground delivery at zero delay
-kept the whole sentence. A temporary desktop probe fed `Please reply wit` and
-`h Orchard.` to each prompt as two Text events through ftll.ui.update. Both
-retained the full sentence.
+Background typing of `Please reply with Orchard.` produced `Ph`. In Blood
+0.0.26, pkg/ui/slab/field.blood activates the native IME for single-line
+fields only. Without it, pkg/ui/mac/shell_mac.m takes first_scalar from
+each printable keydown. Two chunks split at 16 characters explain the
+reported result, though the original event boundaries were not traced.
 
-Blood 0.0.26 pkg/ui/mac/shell_mac.m uses first_scalar(e.characters) for a
-printable keydown that bypasses or falls through interpretKeyEvents. A single
-raw keydown containing `ab` therefore emits only `a`. Two chunks split at 16
-characters would explain the observed result. The insertText commit queue and
-pkg/ui/step.blood CommitText route preserve the whole string. Rune's pinned
-winit macOS event.rs also retains the printable string. Confirm the actual
-event split and IME route on a logged-in Mac before attributing this to the
-host. No live Rune comparison was possible at the login screen.
+input_method.blood publishes the focused multiline field's caret and UTF-16
+selection through Window.set_ime_cursor. AppKit handles printable keys and
+composition before Blood's raw fallback. Named keys retain their shortcuts
+outside composition. A temporary headless Runner probe covered focus, blur,
+a single ab🙂cd commit, UTF-16 position 6, Japanese preedit excluded from
+the saved prompt, Return while composing, commit, newline, undo, arrows,
+Return, Command-Return, Escape on @ and /, and Tab completion.
+
+Live dictation, dead keys, emoji and candidate windows still need a logged-in
+Mac. The pinned host ignores replacementRange on both setMarkedText and
+insertText. Corrections targeting earlier text can append instead. FTLL
+registers a process-only key repeat preference to avoid duplicate accents.

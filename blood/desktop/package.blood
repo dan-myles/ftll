@@ -74,6 +74,8 @@ Package {
             "registerForDraggedTypes:",
             "draggingPasteboard",
             "draggingDestinationWindow",
+            "NSUserDefaults", "standardUserDefaults", "registerDefaults:", "NSDictionary",
+            "dictionaryWithObject:forKey:", "numberWithBool:",
             "NSNumber",
             "numberWithDouble:",
             "doubleValue",

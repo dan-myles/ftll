@@ -1,0 +1,29 @@
+namespace ftll.desktop
+
+// The host discards replacementRange, so selecting an accent can append it
+// after the original letter. Registration is process-local and never saved.
+priv fn prefer_key_repeat() needs { Cocoa } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    let settings = Cocoa.entry(Cocoa.dictionary(),Cocoa.boolean(Cocoa.number(),0),ns(c"ApplePressAndHoldEnabled"))
+    Cocoa.register_defaults(Cocoa.standard_defaults(Cocoa.defaults()),settings)
+}
+
+// Blood installs the native IME cursor for single-line fields. Our multiline
+// editors paint their own caret, so publish it after layout, before polling
+// AppKit again. Trust the displayed focus route, even on programmatic focus.
+priv fn input_method(mut page: Page, mut runner: ui.app.Runner<u64, Action>) needs { ui.WindowHost } {
+    let .Some(index) = runner.find_slot(page.id) else { return }
+    let .Some(slot) = runner.take_slot(index) else { return }
+    defer runner.restore_slot(index, move slot)
+    let id = slot.session.scene.focused()
+    let route = slot.session.scene.field_route(id)
+    if route is .Some(field) && field.kind == .MultiLine && slot.session.scene.rect_of(id) is .Some(rect) {
+        let caret = ftll.ui.editor_cursor(page.state, rect)
+        if slot.sh.set_ime_cursor(caret) { page.multiline = true }
+    } else if page.multiline {
+        page.multiline = false
+        // A single-line field already supplied its own cursor this frame.
+        if route.is_none() { let _ = slot.sh.set_ime_cursor(ui.ImeCursor.inactive()) }
+    }
+}

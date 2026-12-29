@@ -63,7 +63,7 @@ priv fn has_conversation(app: App) -> bool {
 }
 
 priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Option<AfterSend> = .None) needs { Client, ui.WindowHost } {
-    if rewinding(app) { return }
+    if rewinding(app) || !app.prompt_editor.marked.is_empty() { return }
     if comparing(app) || app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
     let thread = app.thread.clone()
     let text = ""
