@@ -424,3 +424,21 @@ ftll.design.rolling_count(mut v, t, "count", count)
 See `motion/count/roll`, `motion/palette/open`, and `motion/palette/close`.
 For the launch artwork, `sand_print(grains, seconds)` prepares a Retina image
 off the UI thread. Keep `sand` for the unscaled 720 by 450 source grid.
+
+## Desktop controls
+
+Use the raw font role in `editor_style`. It scales the font, dims the empty hint
+and keeps the caret at full contrast. Focus the mounted field to show its caret.
+
+```blood
+let input = v.style(ftll.design.editor_style(t, value, ftll.design.TEXT_REPLY))
+v.field("draft", hint, value, ui.FieldSpec { style: input }, send)
+ftll.design.composer_choice(mut v, t, "model", model)
+v.on_click(Msg.PickModel)
+ftll.design.composer_choice(mut v, t, "permission", mode, ftll.design.GLYPH_SHIELD, open)
+v.on_click(Msg.PickPermission)
+```
+
+For a diff, paint `t.add_bg` or `t.del_bg` first. Paint the changed span with
+`ftll.design.changed_word(t, added)` before drawing the glyphs on top.
+The bundled `fleet/ios.png` and `fleet/android.png` are the fixture screens.

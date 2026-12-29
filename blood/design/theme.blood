@@ -180,6 +180,19 @@ pub fn surface_tint(wash: ui.Color, ground: ui.Color) -> ui.Color {
     }
 }
 
+// Apply over the line tint. The line has already been corrected for Metal,
+// so rebuild its actual linear ground before compensating the second wash.
+pub fn changed_word(t: Theme, added: bool) -> ui.Color {
+    let line = if added { t.add_bg } else { t.del_bg }
+    let ground = ui.Color {
+        r: t.base.r + (line.r - t.base.r)*line.a,
+        g: t.base.g + (line.g - t.base.g)*line.a,
+        b: t.base.b + (line.b - t.base.b)*line.a, a: 1.0
+    }
+    let ink = if added { t.ok } else { t.failure }
+    surface_tint(ink.with_alpha(TINT_CHANGED_WORDS), ground)
+}
+
 pub fn theme(dark: bool) -> Theme {
     let t = raw_theme(dark)
     t.scrim = surface_tint(t.scrim, t.base)
