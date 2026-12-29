@@ -24,6 +24,7 @@ priv struct Desktop {
     suggestion_serial: u64 = 0
     window: WindowStore = WindowStore {}
     updater: AppUpdater = AppUpdater {}
+    notifications: Notifications = Notifications {}
     badge: Option<u64> = .None
     last_seen: i64 = 0
     prompts: PromptStore = PromptStore {}

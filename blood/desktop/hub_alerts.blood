@@ -1,5 +1,41 @@
 namespace ftll.desktop
 
+// The first read installs the macOS delegate. A notification click brings
+// the app forward. Drain the queue on activation and again on the next host
+// wake, since the response callback can follow the focus event.
+@derive(Copy)
+priv struct Notifications {
+    available: bool = true
+    front: bool = false
+    reads: u64 = 2
+}
+
+priv fn notification_failed(mut state: Notifications) needs { std.sys.Stdio } {
+    if !state.available { return }
+    state.available = false
+    std.sys.Stdio.eprintln("Desktop notifications unavailable. Open FTLL in its app bundle and check notification settings.")
+}
+
+priv fn post_notification(mut state: Notifications, note: ui.desktop.Notification) needs { ui.desktop.Host, std.sys.Stdio } {
+    if !state.available { return }
+    if (try ui.desktop.notify(note)) is .Err(error) && !(error is .InvalidInput) { notification_failed(mut state) }
+}
+
+priv fn dismiss_alert(mut state: Notifications, id: str) needs { ui.desktop.Host, std.sys.Stdio } {
+    if !state.available { return }
+    if (try ui.desktop.dismiss_notification(id)) is .Err(error) && !(error is .InvalidInput) { notification_failed(mut state) }
+}
+
+priv fn notification_click(mut state: Notifications, front: bool) -> Option<str> needs { ui.desktop.Host, std.sys.Stdio } {
+    if !state.available { return .None }
+    if front && !state.front { state.reads = 2 }
+    state.front = front
+    if state.reads == 0 { return .None }
+    let .Ok(id) = try ui.desktop.poll_notification_click() else { notification_failed(mut state); return .None }
+    if id.is_none() { state.reads -= 1 }
+    move id
+}
+
 // All live windows receive the feed. Deliver each transition once.
 priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused: u64, front: bool)
     needs { ui.desktop.Host, ui.WindowHost, ftll.ui.Client, Cocoa, std.sys.Stdio } {
@@ -25,7 +61,7 @@ priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused
     if desk.viewing != viewing {
         desk.viewing = move viewing
         if !desk.viewing.is_empty() {
-            ui.desktop.dismiss_notification(desk.viewing) catch { _ => std.sys.Stdio.eprintln("Could not dismiss opened notification") }
+            dismiss_alert(mut desk.notifications, desk.viewing)
         }
     }
     for i in 0..desk.pages.len() {
@@ -38,14 +74,14 @@ priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused
                 spoken += 1
             }
             if change.withdraw {
-                ui.desktop.dismiss_notification(change.id) catch { _ => std.sys.Stdio.eprintln("Could not dismiss notification") }
+                dismiss_alert(mut desk.notifications, change.id)
             } else if looking != change.id && entry != change.id && (thread.is_empty() || change.thread != thread) {
                 let note = ui.desktop.Notification { title: change.title.clone(), body: change.body.clone(), identifier: .Some(change.id.clone()) }
-                ui.desktop.notify(note) catch { _ => std.sys.Stdio.eprintln("Could not deliver notification") }
+                post_notification(mut desk.notifications, note)
             }
         }
     }
-    let .Some(id) = ui.desktop.poll_notification_click() catch { _ => { std.sys.Stdio.eprintln("Could not read notification clicks"); return } } else { return }
+    let .Some(id) = notification_click(mut desk.notifications, front) else { return }
     let .Some(msg) = ftll.ui.hub_clicked(desk.pages[active].state, id) else { return }
     let window = desk.pages[active].id
     if native_window(r.window_handle(window)) is .Some(target) {
