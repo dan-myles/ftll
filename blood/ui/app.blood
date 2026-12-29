@@ -154,7 +154,6 @@ pub enum Msg {
     CompareSend
     AcceptSuggestion(u64)
     DismissSuggestion
-    SuggestionStep(u64)
     Stash
     Recall(bool)
     RemoveConversation
@@ -200,7 +199,6 @@ pub enum Msg {
     ModelQuery(str)
     PickModel(u64)
     SceneStep(u64)
-    GoalStep(u64)
     EditGoal
     NextCopy
     RecoverPrompt
@@ -484,7 +482,6 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Suggestions => toggle_suggestions(mut app)
         .DismissSuggestion => app.suggestion = .None
         .AcceptSuggestion(serial) => accept_suggestion(mut app, serial)
-        .SuggestionStep(step) => suggestion_step(mut app, step, mut cmds)
         .Stash => stash_prompt(mut app)
         .Recall(older) => recall_prompt(mut app, older)
         .Minimize => app.minimize = true
@@ -548,7 +545,6 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .ModelQuery(text) => { app.models.query = move text; filter_models(mut app.models) }
         .SceneStep(index) => feed_step(mut app, index, mut cmds)
-        .GoalStep(step) => goal_step(mut app, step, mut cmds)
         .EditGoal => if can_edit_goal(app) {
             app.draft = "/goal ${app.goal.title}"
             app.prompts.revision += 1

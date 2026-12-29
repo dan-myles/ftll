@@ -326,6 +326,9 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         composer_scene(mut app, "composer-idle")
         app.draft = ""
         app.prompts.suggestions = true
+        if name == "motion-suggestion" {
+            app.feed = SceneFeed { name: name.clone(), times: [300, 1100], thread: app.thread.value.clone() }
+        }
         if expect_suggestion(mut app, 1) && name == "composer-suggestion" {
             suggestion_received(mut app, 1, .Some("Show me how the store recovers from a failed write."))
         }
@@ -349,6 +352,9 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "composer-goal" || name == "motion-goal" {
+        if name == "motion-goal" {
+            app.feed = SceneFeed { name: name.clone(), times: [400, 1100, 1800, 2500, 3200, 3900], thread: app.thread.value.clone() }
+        }
         app.status = "Keep the cursor in view"
         app.model = "Big Pickle"
         app.recent = ["Event log in SQLite", "Split the protocol into modules"]
@@ -627,10 +633,9 @@ priv fn goal_plan(checked: bool) -> ftll.protocol.TurnItemBody {
     ] }
 }
 
-priv fn goal_step(mut app: App, step: u64, mut cmds: ui.Cmds<Msg>) {
-    if app.headless || app.thread.value != "t-stream" || app.status != "Keep the cursor in view" { return }
+priv fn goal_step(mut app: App, step: u64) {
+    if app.status != "Keep the cursor in view" { return }
     match step {
-        0 => { cmds.after(std.time.millis(400), .GoalStep(1)); return }
         1 => apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem {
             thread: app.thread.clone(), id: ftll.protocol.TurnItemId { value: "i1" }, ordinal: 1, status: .Completed,
             started_at: .Some(85560000), run: .Some(ftll.protocol.RunId { value: "r1" }), body: goal_plan(true)
@@ -642,5 +647,4 @@ priv fn goal_step(mut app: App, step: u64, mut cmds: ui.Cmds<Msg>) {
         6 => item(mut app, .UserMessage { text: "/goal Keep the cursor visible at every width" })
         _ => return
     }
-    if step < 6 { cmds.after(std.time.millis(700), .GoalStep(step + 1)) }
 }
