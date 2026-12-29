@@ -52,6 +52,11 @@ pub fn diff(dir: str, before: str, after: str) -> str needs { std.sys.Env, std.s
 }
 
 pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    commit(dir, subject, body, .None)?
+}
+
+pub fn commit(dir: str, subject: str, body: str, selection: Option<Vec<str>>) -> str
+    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
     if subject.trim().is_empty() || subject.len() > ftll.protocol.MAX_SUBJECT || body.len() > ftll.protocol.MAX_BODY ||
         subject.contains("\0") || body.contains("\0") || subject.contains("\n") { fail .Invalid }
     let args: Vec<str> = ["commit", "--quiet", "-m", subject.trim()]
@@ -59,7 +64,14 @@ pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env,
         args.push("-m")
         args.push(body.trim())
     }
-    let _ = git(dir, ["add", "-A", "--", "."], 300, [])?
+    if selection is .Some(paths) {
+        prepare(dir, paths)?
+        args.push("--only")
+        args.push("--")
+        for path in paths { args.push(path.clone()) }
+    } else {
+        let _ = git(dir, ["add", "-A", "--", "."], 300, [])?
+    }
     let _ = git(dir, args, 300, ["GIT_LITERAL_PATHSPECS=1"])?
     read(dir, ["rev-parse", "--short", "HEAD"])?.trim()
 }

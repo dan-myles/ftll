@@ -1,0 +1,65 @@
+namespace ftll.worktree
+
+pub fn commits(dir: str, limit: u32) -> Vec<ftll.protocol.Commit>
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    let resolved: Option<str> = try revision(dir, "HEAD^{commit}")
+    let .Some(head) = resolved else { return [] }
+    let range = head.clone()
+    if base_branch(dir) is .Some(base) {
+        let fork = (read(dir, ["merge-base", "--end-of-options", base.clone(), head.clone()]) ?? "").trim()
+        if !fork.is_empty() && fork != head { range = "$fork..$head" }
+    }
+    let n = std.num.clamp(limit, 1, ftll.protocol.MAX_COMMITS)
+    let raw = execute(dir, ["log", "--no-notes", "--no-show-signature", "--max-count=$n",
+        "--format=%H%x00%h%x00%s%x00%an%x00%ct%x1e", range, "--"], 20, [], 4194304, false)?
+    let out: Vec<ftll.protocol.Commit> = []
+    for record in raw.split("\x1e") {
+        let fields = record.trim().split("\0")
+        if fields.len() != 5 || fields[0].is_empty() { continue }
+        out.push(ftll.protocol.Commit { sha: fields[0].clone(), short: fields[1].clone(),
+            subject: fields[2].clone(), author: fields[3].clone(), at: millis(fields[4]) })
+    }
+    out
+}
+
+pub fn checkpoint(dir: str, thread: ftll.protocol.ThreadId, seq: u64, tree: str)
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    check_oid(tree)?
+    let name = std.bytes.Bytes.new()
+    for c in thread.value.chars() {
+        if c <= 127 && (std.text.is_ascii_alnum(c.to_u8()) || c == 45) { name.push_byte(c.to_u8()) }
+        else { name.push_byte(95) }
+    }
+    let id = std.text.from_utf8_lossy(name.view_of())
+    let _ = git(dir, ["update-ref", "refs/ftll/checkpoints/$id/$seq", tree.clone()], 60, [])?
+}
+
+pub fn switch_branch(dir: str, name: str) needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    check_branch(dir, name)?
+    let rows = branch_records(dir)?.lines()
+    let local = name.clone()
+    let found = false
+    for row in rows {
+        if row.starts_with("refs/heads/$name\0") { local = name.clone(); found = true; break }
+        if row.starts_with("refs/remotes/$name\0") && !name.ends_with("/HEAD") {
+            let .Ok(i) = try name.find("/") else { fail .Invalid }
+            local = name[i + 1..name.len()].clone()
+            found = true
+        }
+    }
+    if !found { fail .Invalid }
+    check_branch(dir, local)?
+    let exists = false
+    for row in rows {
+        if !row.starts_with("refs/heads/$local\0") { continue }
+        let fields = row.split("\0")
+        if fields.len() < 3 { fail .Invalid }
+        if fields[1] == "*" { return }
+        if !fields[2].is_empty() { fail .Invalid }
+        exists = true
+    }
+    if !read(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=no"])?.is_empty() { fail .Invalid }
+    let args: Vec<str> = if exists { ["switch", "--no-guess", local.clone()] }
+        else { ["switch", "--no-guess", "--track", "-c", local.clone(), name.clone()] }
+    let _ = git(dir, args, 60, [])?
+}

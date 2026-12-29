@@ -1,0 +1,51 @@
+namespace ftll.worktree
+
+priv fn prepare(dir: str, paths: [str]) needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    validate_paths(paths)?
+    let head: Option<str> = try revision(dir, "HEAD")
+    let base = if head is .Some(id) { id.clone() } else { read(dir, ["hash-object", "-t", "tree", "--stdin"])?.trim() }
+    let tracked = read(dir, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--"])?
+    let others = read(dir, ["ls-files", "--others", "--exclude-standard", "-z"])?
+    let selected = Set.new<str>()
+    for path in paths { let _ = selected.insert(path.clone()) }
+    let changed = Set.new<str>()
+    let args: Vec<str> = ["add", "--intent-to-add", "--"]
+    for (list, untracked) in [(tracked, false), (others, true)] {
+        for name in list.split("\0") {
+            if name.is_empty() { continue }
+            for i in 0..name.len() {
+                if name.byte(i) == 47 && selected.contains(name[0..i]) { fail .Invalid }
+            }
+            if selected.contains(name) {
+                let _ = changed.insert(name.clone())
+                if untracked { args.push(name.clone()) }
+            }
+        }
+    }
+    if changed.len() != selected.len() { fail .Invalid }
+    if args.len() > 3 { let _ = git(dir, args, 60, ["GIT_LITERAL_PATHSPECS=1"])? }
+}
+
+pub fn selected_tree(dir: str, now: str, before: str, paths: [str]) -> str
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random } fails { Error, std.sys.IoError } {
+    validate_paths(paths)?
+    check_oid(now)?
+    check_oid(before)?
+    let tmp = std.r#test.TempDir.with_prefix("ftll-selection")?
+    defer tmp.close_quiet()
+    let index = tmp.join("index")?
+    let env = ["GIT_INDEX_FILE=$index", "GIT_LITERAL_PATHSPECS=1"]
+    let _ = git(dir, ["read-tree", now.clone()], 60, env)?
+    let args: Vec<str> = ["restore", "--staged", "--source", before.clone(), "--"]
+    for path in paths { args.push(path.clone()) }
+    let _ = git(dir, args, 60, env)?
+    let tree = git(dir, ["write-tree"], 60, env)?.trim()
+    let changed = read(dir, ["diff", "--name-only", "--no-renames", "-z", now.clone(), tree.clone(), "--"])?
+    let names = Set.new<str>()
+    for name in changed.split("\0") {
+        if !name.is_empty() { let _ = names.insert(name.clone()) }
+    }
+    if names.len() != paths.len() { fail .Invalid }
+    for path in paths { if !names.contains(path) { fail .Invalid } }
+    tree
+}

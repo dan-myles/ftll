@@ -26,3 +26,23 @@ test "restore uses distinct project paths and an object id" {
     validate_paths(["-name", ":(glob)*"])?
 }
 
+
+test "literal selection leaves unrelated staged changes alone" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("selection")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let _ = read(dir, ["init", "-b", "main"])?
+        let _ = read(dir, ["config", "user.name", "Fixture"])?
+        let _ = read(dir, ["config", "user.email", "fixture@example.com"])?
+        std.sys.write_text("$dir/a", "before")?
+        let _ = commit_all(dir, "Initial", "")?
+        std.sys.write_text("$dir/a", "after")?
+        let _ = git(dir, ["add", "a"], 60, [])?
+        std.sys.write_text("$dir/:(glob)*", "only")?
+        let _ = commit(dir, "Selected", "", .Some([":(glob)*"]))?
+        assert read(dir, ["diff", "--cached", "--name-only"])?.trim() == "a"
+        assert read(dir, ["show", "HEAD:a"])? == "before"
+        assert read(dir, ["show", "HEAD::(glob)*"])? == "only"
+    }
+}
