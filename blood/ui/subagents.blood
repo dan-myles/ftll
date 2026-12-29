@@ -1,0 +1,161 @@
+namespace ftll.ui
+
+// Each card keeps the header and prompt first, then one block per child
+// item, then the result. A child update replaces its block in place.
+priv struct Delegation {
+    title: str
+    count: u64 = 0
+}
+
+priv struct StepLocation {
+    owner: ftll.protocol.TurnItemId
+    block: u64
+    ordinal: u64
+    reply: bool
+}
+
+priv fn agent_card(item: ftll.protocol.TurnItem) -> Message {
+    let .Subagent { agent, description, prompt, result, .. } = item.body else { return Message {} }
+    let name = if agent.is_empty() { "Subagent" } else { agent.clone() }
+    let state = match item.status { .Running => "Working", .Failed => "Failed", .Completed => "Done" }
+    if item.status == .Completed && item.started_at is .Some(start) && item.ended_at is .Some(end) && end > start {
+        state.push(" in ${elapsed_work(end-start)}")
+    }
+    let title = "$description\n$name · $state"
+    let m = single(Line { text: title.clone(), kind: .Disclosure, until: 2, failed: item.status == .Failed })
+    m.delegation = .Some(Delegation { title })
+    m.push(Line { text: prompt.clone(), kind: .Quote, hidden: true })
+    m.heights.set(1,0)
+    m.push(Line { text: result.clone() ?? "", kind: .Body })
+    card_visibility(mut m,2,result.is_some())
+    move m
+}
+
+priv fn card_visibility(mut m: Message, block: u64, show: bool) {
+    let line = m.blocks[block]
+    let hide = !show || line.text.is_empty()
+    let h = if hide { 0 } else { ui.engine.height_units(std.num.max(estimate(line),line.layout.height)) }
+    m.blocks[block].hidden = hide
+    m.heights.set(block,h)
+}
+
+priv fn card_title(mut m: Message, count: u64) {
+    let .Some(card) = std.mem.replace(mut m.delegation, .None) else { return }
+    card.count = count
+    let text = card.title.clone()
+    if count == 1 { text.push(" · 1 step") }
+    else if count > 1 { text.push(" · $count steps") }
+    m.blocks[0].text = move text
+    m.blocks[0].layout = Wrap {}
+    m.blocks[0].until = m.blocks.len() - 1
+    m.delegation = .Some(move card)
+}
+
+priv fn card_result(mut m: Message) {
+    let last = m.blocks.len()-1
+    let result = m.blocks[last].text.trim()
+    let duplicate = false
+    if m.blocks[0].expanded && !result.is_empty() {
+        for i in 2..last {
+            if m.blocks[i].kind == .Body && m.blocks[i].text.contains(result) { duplicate = true; break }
+        }
+    }
+    card_visibility(mut m,last,!duplicate)
+}
+
+priv fn toggle_card(mut m: Message) {
+    let open = !m.blocks[0].expanded
+    m.blocks[0].expanded = open
+    for i in 1..m.blocks.len()-1 { card_visibility(mut m,i,open) }
+    card_result(mut m)
+}
+
+priv fn update_card(mut m: Message, move next: Message) {
+    let open = m.blocks[0].expanded
+    let count = if m.delegation is .Some(old) { old.count } else { 0 }
+    let last = m.blocks.len()-1
+    m.delegation = move next.delegation
+    m.blocks[0] = std.mem.replace(mut next.blocks[0],Line { text: "" })
+    m.blocks[0].expanded = open
+    m.blocks[1] = std.mem.replace(mut next.blocks[1],Line { text: "" })
+    m.blocks[last] = std.mem.replace(mut next.blocks[2],Line { text: "" })
+    card_title(mut m,count)
+    card_visibility(mut m,1,open)
+    card_result(mut m)
+}
+
+priv fn agent_step(mut app: App, parent: ftll.protocol.TurnItemId, item: ftll.protocol.TurnItem, mut source: Message) -> bool {
+    let root = if app.transcript.steps.get_view(parent) is .Some(step) { step.owner.clone() } else { parent.clone() }
+    if !app.items.contains(root) || root == item.id { return false }
+    if app.transcript.steps.get_view(item.id) is .Some(old) && old.owner != root {
+        forget_steps(mut app,.None,.Some(item.id.clone()))
+    }
+    if app.items.contains(item.id) { remove_items(mut app,.None,.Some(item.id.clone())) }
+    let .Some(row) = app.items.lookup(root) else { return false }
+    let .Some(card) = app.transcript.messages[row].delegation else { return false }
+    let count = card.count
+    let open = app.transcript.messages[row].blocks[0].expanded
+    let reply = item.body is .AssistantMessage
+    let line = if item.body is .AssistantMessage { text, .. } { Line { text: text.clone() } }
+        else if item.body is .Reasoning { text, .. } { Line { text: text.clone(), kind: .Quote } }
+        else if item.body is .Subagent { description, prompt, result, .. } {
+            Line { text: "$description\n$prompt\n${result.clone() ?? ""}", kind: .Quote }
+        } else if source.blocks.len() == 1 { std.mem.replace(mut source.blocks[0],Line { text: "" }) }
+        else { Line { text: std.text.join([block.text.clone() for block in source.blocks],"\n"), kind: .Quote } }
+    if line.kind == .Disclosure || line.kind == .Thought { line.kind = .Quote }
+    line.indent = if parent == root { 1 } else { 2 }
+    let index = if app.transcript.steps.get_view(item.id) is .Some(previous) && previous.owner == root {
+        previous.block
+    } else {
+        let last = app.transcript.messages[row].blocks.len()-1
+        let result = std.mem.replace(mut app.transcript.messages[row].blocks[last],Line { text: "" })
+        app.transcript.messages[row].push(move result)
+        app.transcript.steps.insert(item.id.clone(),StepLocation { owner: root, block: last, ordinal: item.ordinal, reply })
+        card_title(mut app.transcript.messages[row],count+1)
+        last
+    }
+    app.transcript.messages[row].blocks[index] = move line
+    card_visibility(mut app.transcript.messages[row],index,open)
+    card_result(mut app.transcript.messages[row])
+    app.transcript.revision += 1
+    sync_height(mut app.transcript,row)
+    true
+}
+
+priv fn step_delta(mut app: App, item: ftll.protocol.TurnItemId, text: str) {
+    let .Some(step) = app.transcript.steps.get_view(item) else { return }
+    let .Some(row) = app.items.lookup(step.owner) else { return }
+    let k = step.block
+    if k >= app.transcript.messages[row].blocks.len() || app.transcript.messages[row].delegation.is_none() { return }
+    if app.transcript.messages[row].blocks[k].call.is_some() {
+        stream_command(mut app.transcript.messages[row].blocks[k],text)
+    } else {
+        app.transcript.messages[row].blocks[k].text.push(text)
+        app.transcript.messages[row].blocks[k].layout = Wrap {}
+    }
+    app.transcript.revision += 1
+    if app.transcript.messages[row].blocks[0].expanded {
+        card_visibility(mut app.transcript.messages[row],k,true)
+        if step.reply { card_result(mut app.transcript.messages[row]) }
+        sync_height(mut app.transcript,row)
+    }
+}
+
+priv fn forget_steps(mut app: App, ordinal: Option<u64>, one: Option<ftll.protocol.TurnItemId>) {
+    for id in app.transcript.steps.keys() {
+        let .Some(step) = app.transcript.steps.get_view(id) else { continue }
+        if one is .Some(item) && item != id && item != step.owner { continue }
+        if ordinal is .Some(at) && step.ordinal < at { continue }
+        let .Some(old) = app.transcript.steps.remove(id) else { continue }
+        let .Some(row) = app.items.lookup(old.owner) else { continue }
+        let .Some(card) = app.transcript.messages[row].delegation else { continue }
+        let n = card.count
+        if n == 0 || old.block >= app.transcript.messages[row].blocks.len() { continue }
+        app.transcript.messages[row].blocks[old.block] = Line { text: "", hidden: true }
+        app.transcript.messages[row].heights.set(old.block,0)
+        card_title(mut app.transcript.messages[row],n-1)
+        card_result(mut app.transcript.messages[row])
+        sync_height(mut app.transcript,row)
+        app.transcript.revision += 1
+    }
+}

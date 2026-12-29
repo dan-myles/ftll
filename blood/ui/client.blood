@@ -184,6 +184,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
         .ItemTextAppended { thread, item, text } => {
             if thread == app.thread {
                 if app.items.lookup(item) is .Some(row) { append_delta(mut app.transcript, row, text) }
+                else { step_delta(mut app, item, text) }
             }
         }
         .RunFinished { thread, run, outcome_ } => {
@@ -260,10 +261,11 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
                 single(Line { text: title, detail: text.clone(), kind: .Thought })
             } else { single(Line { text: title, kind: .Command }) }
         }
-        .Subagent { description, .. } => single(Line { text: description.clone() })
+        .Subagent => agent_card(item)
         .TodoList { todos } => todo_message(todos)
         .Usage => return
     }
+    if item.parent is .Some(parent) && agent_step(mut app, parent, item, mut message) { return }
     if item.body is .Tool { images, .. } && !images.is_empty() {
         tool_images(mut message, item.id, images)
     }
@@ -303,7 +305,9 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
             message.blocks[0].expanded = true
         }
         if message.blocks[0].kind == .Thought && app.transcript.messages[row].blocks[0].expanded { show_thought(mut message,true) }
-        app.transcript.messages[row] = move message
+        if message.delegation.is_some() && app.transcript.messages[row].delegation.is_some() {
+            update_card(mut app.transcript.messages[row], move message)
+        } else { app.transcript.messages[row] = move message }
         sync_height(mut app.transcript, row)
     } else {
         app.items.insert(item.id.clone(), app.transcript.messages.len())
@@ -373,6 +377,8 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     }
     let completed: Map<ftll.protocol.RunId, (i64,ftll.protocol.RunStatus)> = Map.new()
     for run in snapshot.runs { if !(run.status is .Running) { completed.insert(run.id.clone(), ((run.ended_at ?? run.started_at) - run.started_at,run.status)) } }
+    // A late OpenCode claim can give an earlier item a newer parent.
+    let deferred: Vec<u64> = []
     let inherited = app.side_parent.is_some()
     for i in 0..snapshot.items.len() {
         let item = snapshot.items[i]
@@ -380,7 +386,13 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
             inherited = if item.run is .Some(id) { !completed.contains(id) && !eligible.contains(id) }
                 else { item.started_at is .Some(at) && at < snapshot.thread.created_at }
         }
-        upsert(mut app, item, item.run is .Some(key) && eligible.contains(key), inherited)
+        if item.parent is .Some(parent) && !app.items.contains(parent) && !app.transcript.steps.contains(parent) {
+            deferred.push(i)
+        } else { upsert(mut app, item, item.run is .Some(key) && eligible.contains(key), inherited) }
+        if !deferred.is_empty() && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
+            for j in deferred { upsert(mut app,snapshot.items[j],false,inherited) }
+            deferred.clear()
+        }
         if inherited { app.transcript.inherited = app.transcript.messages.len() }
         if item.run is .Some(id) && completed.lookup(id) is .Some((duration,status)) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
             finish_calls(mut app.transcript, id, duration)

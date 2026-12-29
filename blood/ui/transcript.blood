@@ -35,6 +35,7 @@ pub struct Line {
 }
 
 pub struct Message {
+    delegation: Option<Delegation> = .None
     origin: Option<ftll.protocol.ForkOrigin> = .None
     stopped: bool = false
     source_item: Option<ftll.protocol.TurnItemId> = .None
@@ -53,6 +54,7 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    steps: Map<ftll.protocol.TurnItemId, StepLocation> = Map.new()
     inherited: u64 = 0
     split: bool = false
     past_scroll: i64 = 0

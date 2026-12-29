@@ -242,6 +242,8 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
         if name == "quote-chip" { quote_selection(mut app) }
     }
     if name == "subagent-plan" {
+        disclose(mut app.transcript.messages[2],0)
+        sync_height(mut app.transcript,2)
         app.git.screen = .Plan
         app.nav.panel = .Some(Route { area: .Git, place: .Panel })
     }

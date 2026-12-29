@@ -68,6 +68,7 @@ priv fn delivery_view(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, fai
 // Preserve measured heights and repair indexes only for these structural edits.
 priv fn remove_items(mut app: App, ordinal: Option<u64>, one: Option<ftll.protocol.TurnItemId>) {
     forget_goal(mut app, ordinal, one)
+    if !app.transcript.steps.is_empty() { forget_steps(mut app, ordinal, one) }
     let cut = app.transcript.messages.len()
     for id in app.items.keys() {
         if one is .Some(item) && id != item { continue }

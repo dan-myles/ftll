@@ -29,6 +29,7 @@ priv fn disclosures(mut m: Message) {
 }
 
 priv fn disclose(mut m: Message, start: u64) {
+    if start == 0 && m.delegation.is_some() { toggle_card(mut m); return }
     let end = m.blocks[start].until
     let show = !m.blocks[start].expanded
     m.blocks[start].expanded = show
