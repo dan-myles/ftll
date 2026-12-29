@@ -11,7 +11,9 @@ priv fn load_machines(root: str) -> Vec<image.Image> needs { std.sys.Fs } {
 }
 
 priv fn needs_machine_art(app: ftll.ui.App) -> bool {
-    app.machines.active || app.preferences.rent.is_some()
+    let p = app.preferences
+    app.machines.active || p.rent.is_some() ||
+        (p.open && (p.page == .ThisMac || p.page == .Machines || p.page == .WorkerTools))
 }
 
 priv fn machine_images(mut app: ftll.ui.App, mut w: ui.Window, images: Vec<image.Image>) -> bool needs { ui.WindowHost } {
