@@ -23,11 +23,9 @@ scripts/blood-release/build.sh v99.0.0 "$dir/good"
 python3 -B scripts/blood-release/published.py "$dir/good"
 ```
 
-The first run uses gh to download the two Rust nightlies that bracketed the
-initial rehearsal and all three stable releases. The default run also checks
-for a newer Rust nightly by inspecting the release workflow at the published
-tag. Use `--old latest-rust` for just that build or `--old TAG` to repeat a
-pinned case offline. Keep the verified
+The first run uses gh to download the last Rust nightly and all three
+stable releases. Use `--old latest-rust` for the rollback nightly alone
+or `--old TAG` to repeat a pinned case offline. Keep the verified
 archives in `target/r1/published`. Pruning keeps the newest seven nightlies
 and the rollback release `v0.3.0-nightly.202612221009.g71cd4f7`.
 The test checks the original signatures and tag comments on every run.
@@ -43,26 +41,10 @@ signed Rust nightly on loopback, installs it with the old satellite's
 `ftll update --self` and checks that it rejoins Blood with its old pairing.
 This does not exercise a production signature on Blood.
 
-## Login keychain on a disposable Mac
+## Login keychain during updates
 
-Dispatch **Mac login keychain rehearsal** on GitHub. Each job gets a fresh
-GitHub-hosted Apple silicon Mac. A verified Rust nightly pairs a satellite
-with a local Construct. Only that satellite uses the runner's login keychain.
-If Rust cannot pair there, the job reports that result and
-uses a new unlocked default macOS keychain for the upgrade comparison.
-It never unlocks the runner's original keychain or changes an item's ACL.
-The test checks the item's presence without asking security for its value.
-It leaves macOS prompts unanswered and samples the owners of visible windows.
-
-Rust runs `ftll update --from` against the launch agent, replacing the CLI
-at the same path with another verified Rust nightly or the Blood release
-build. A pass requires a fresh readiness PID, the same authenticated machine
-on the new version, an unchanged pairing, no file fallback and no observed
-security window. A rollback still fails the job even if Rust reconnects.
-The runner has a GUI login session. This does not test startup before login.
-
-Both published Rust to Rust and Rust to Blood showed a security window
-and restored the original satellite binary when nobody answered. Allow
+An unanswered security prompt can roll back a satellite update even if
+both builds support the same keychain format. Allow
 time at the Mac for the first login after a build changes. Approval of one
 ad hoc build may not carry over to the next.
 

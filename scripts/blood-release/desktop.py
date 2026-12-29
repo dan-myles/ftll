@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import threading
 
-from published import baseline, published, recent_rust
+from published import CONTROL, baseline, published
 from rehearse import Handler, connect, login_opencode, offer, request, wait_for, wire
 
 APP = "FTLL-macos-arm64.zip"
@@ -231,14 +231,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("builds", type=Path)
     parser.add_argument("--cache", type=Path, default=Path("target/r1/published"))
-    parser.add_argument("--old", default="latest-rust", type=baseline)
+    parser.add_argument("--old", default=CONTROL, type=baseline)
     parser.add_argument("--admin", action="store_true", help="Pair the remote test client with admin scope")
     parser.add_argument("--separate", action="store_true", help="Separate service and desktop bundles")
     args = parser.parse_args()
     if "-" not in args.old:
         parser.error("Use a protocol-156 nightly for the desktop rehearsal")
-    if args.old == "latest-rust":
-        args.old = recent_rust()
     args.builds = args.builds.resolve()
     args.cache = args.cache.resolve()
     signal.signal(signal.SIGALRM, wire["timeout"])

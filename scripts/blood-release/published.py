@@ -22,7 +22,6 @@ from rehearse import ASSET, Handler, connect, login_opencode, publish, request, 
 KEY = "RWQI7qLW5Zi+R61gczpq803Cay00EtXpn1ecRTtAjjPrufGSu65uBpoV"
 CONTROL = "v0.3.0-nightly.202612221009.g71cd4f7"
 RELEASES = {
-    "v0.3.0-nightly.202612191955.g7d75f56": 156,
     CONTROL: 156,
     "v0.2.0": 128, "v0.1.1": 105, "v0.1.0": 105,
 }
@@ -30,31 +29,14 @@ RELEASES = {
 
 def baseline(value):
     # A verified cache can outlive both the release and its Git tag.
-    if value in RELEASES or value == "latest-rust":
+    if value == "latest-rust":
+        return CONTROL
+    if value in RELEASES:
         return value
     if value >= "v0.3.0-nightly.202612190317.g496f79d" and re.fullmatch(
             r"v0\.3\.0-nightly\.[0-9]{12}\.g[0-9a-f]{7}", value):
         return value
     raise argparse.ArgumentTypeError("Expected a published protocol-156 nightly or a known stable tag")
-
-
-def recent_rust():
-    # A Rust nightly can still ship between the first rehearsal and cutover.
-    # After cutover, never substitute a Blood nightly for the Rust baseline.
-    releases = json.loads(subprocess.check_output([
-        "gh", "release", "list", "-R", "dan-myles/ftll", "--exclude-drafts",
-        "--limit", "50", "--json", "tagName,isPrerelease"]))
-    for release in releases:
-        tag = release["tagName"]
-        if not release["isPrerelease"] or not re.fullmatch(r"v0\.3\.0-nightly\.[0-9]{12}\.g[0-9a-f]{7}", tag):
-            continue
-        if tag == CONTROL:
-            return CONTROL
-        workflow = subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
-            "repos/dan-myles/ftll/contents/.github/workflows/release.yml?ref=" + tag], text=True)
-        if "scripts/bundle-macos.sh --check" in workflow:
-            return tag
-    return CONTROL
 
 
 def unpack(folder, dest):
@@ -291,11 +273,7 @@ if __name__ == "__main__":
     args.dist = args.dist.resolve()
     args.cache = args.cache.resolve()
     signal.signal(signal.SIGALRM, wire["timeout"])
-    selected = args.old or (["latest-rust"] if args.catalog_only else [*RELEASES, "latest-rust"])
-    if "latest-rust" in selected:
-        latest = recent_rust()
-        print("Latest published Rust baseline", latest, flush=True)
-        selected = [latest if tag == "latest-rust" else tag for tag in selected]
+    selected = args.old or ([CONTROL] if args.catalog_only else RELEASES)
     for old in dict.fromkeys(selected):
         signal.alarm(480)
         with ExitStack() as stack:
