@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
+    if name.starts_with("thread-3d") { return lighthouse_scene(name, dark) }
     if name.starts_with("visual-") || name == "scene-waiting" { return visual_scene(name, dark) }
     if !name.starts_with("canvas") && !name.starts_with("commander") && name != "construct-live" { return swarm_scene(name, dark) }
     let names: Vec<str> = ["commander", "commander-decision", "commander-pause", "commander-catch-up", "commander-morning", "commander-ideas", "commander-activity", "commander-memory"]
@@ -102,6 +103,12 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             app.construct.swarm.launch = .Some(BatchForm { owner: .Named { captain: ftll.protocol.captain.CaptainId { value: "parity" } },
                 project: app.project_id.clone(), title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
         }
+        if name == "named-swarm-edit" {
+            app.construct.swarm.tab = 2
+            app.construct.drive = CaptainDrive { captain: ftll.protocol.captain.CaptainId { value: "parity" },
+                path: "NOTES.md", revision: 2, text: "# Release checks\n\nRun the parity checker after each change.\n" }
+            drive_edit(mut app.construct.drive)
+        }
         if name == "named-swarm-drive" {
             app.construct.swarm.tab = 2
             app.construct.drive.captain = ftll.protocol.captain.CaptainId { value: "parity" }
@@ -134,4 +141,30 @@ priv fn visual_scene(name: str, dark: bool) -> Option<App> {
     item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(source) })
     if name == "visual-failed-source" { visual_update(mut app, .Source(1)) }
     .Some(move app)
+}
+
+priv fn lighthouse_scene(name: str, dark: bool) -> Option<App> {
+    let count: u64 = match name { "thread-3d" | "thread-3d-earlier" => 6, "thread-3d-building" => 3, "thread-3d-empty" => 0, _ => return .None }
+    let app = App { theme: ftll.design.theme(dark), status: "Model a lighthouse", project: "ftll",
+        thread: ftll.protocol.ThreadId { value: "lighthouse" }, model: "Big Pickle" }
+    app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "scene" })
+    item(mut app, .UserMessage { text: "Build a lighthouse on a rocky island.", attachments: [] })
+    if count == 0 { return .Some(move app) }
+    let building = count == 3
+    let reply = if building { "The tower is in place. I’ll add the lantern and adjust the light." }
+        else { "I saved six takes. Drag the view to inspect the island from the water." }
+    item(mut app, .AssistantMessage { text: reply, streaming: building }, building)
+    let summaries = ["added Rock", "added Tower", "added Band0, Band1", "added Lamp, Gallery", "added Roof", "added Sea"]
+    app.construct.stage.stage = ftll.protocol.SceneStage { name: .Some("lighthouse.blend"), baku: .Some("0.6.1") }
+    for i in 0..count {
+        app.construct.stage.stage.takes.push(ftll.protocol.SceneTake { n: i.to_u32() + 1, tool: if i == 0 { "open" } else { "run" }, summary: summaries[i].clone(), at: 0 })
+    }
+    if building { app.construct.stage.stage.busy = .Some("run") }
+    if name == "thread-3d-earlier" { app.construct.stage.selected = .Some(4) }
+    .Some(move app)
+}
+
+pub fn sample_take(mut app: App, take: u32, move bytes: Vec<u8>) {
+    let head = ftll.protocol.FrameHead { take, width: 480, height: 480, quality: .Final, render_ms: 0, yaw: -0.9, pitch: 0.42 }
+    let _ = schedule_picture(mut app, .Sample(head), .Frame(move bytes))
 }

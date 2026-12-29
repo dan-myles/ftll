@@ -33,6 +33,7 @@ pub fn main() -> u8 {
         let dark = !args.contains("--light")
         if !name.is_empty() {
             let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
+            if name.starts_with("thread-3d") && !lighthouse(mut scene) { return 2 }
             if name == "fleet-device-focus" || name == "fleet-devices-live" {
                 let .Ok(clip) = try std.sys.Fs.read("blood/video/examples/screen.h264") else { return 2 }
                 let .Ok(stream) = try ftll.video.simlock_frames_from_annexb(clip,360,780,20) else { return 2 }

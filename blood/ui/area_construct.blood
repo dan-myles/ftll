@@ -37,6 +37,7 @@ pub struct ConstructArea {
     stop_work: bool = false
     error: str = ""
     drive: CaptainDrive = CaptainDrive {}
+    drafts: Map<str,CaptainDrive> = Map.new()
     swarm: SwarmPage = SwarmPage {}
 }
 

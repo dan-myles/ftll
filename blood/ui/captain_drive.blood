@@ -7,6 +7,9 @@ pub struct CaptainDrive {
     request: u64 = 0
     path: str = ""
     text: str = ""
+    lines: Vec<str> = []
+    first: u64 = 0
+    new_path: str = ""
     saved: str = ""
     revision: u64 = 0
     editing: bool = false
@@ -23,16 +26,37 @@ pub enum DriveMsg {
     Read(str, Option<u64>)
     History
     Edit
-    Change(str)
+    Path(str)
+    Line(u64, str)
+    Insert(u64)
+    Remove(u64)
+    Page(u64)
     Save
     Cancel
 }
 
 priv fn drive_list(mut app: App, captain: ftll.protocol.captain.CaptainId) {
     if app.construct.drive.editing && app.construct.drive.captain == captain { return }
+    if app.construct.drive.editing {
+        let draft = std.mem.replace(mut app.construct.drive, CaptainDrive {})
+        draft.request = 0
+        app.construct.drafts.insert(draft.captain.value.clone(), move draft)
+    }
+    if app.construct.drafts.remove(captain.value) is .Some(draft) {
+        app.construct.drive = move draft
+        return
+    }
     let id = captain.clone()
     let request = area_request(mut app, .Construct, .Captain(.DriveList { captain: id.clone() }))
     app.construct.drive = CaptainDrive { captain: id, request }
+}
+
+priv fn drive_edit(mut d: CaptainDrive) {
+    d.lines.clear()
+    for line in d.text.split("\n") { d.lines.push(line.clone()) }
+    if d.lines.is_empty() { d.lines.push("") }
+    d.first = 0
+    d.editing = true
 }
 
 priv fn drive_update(mut app: App, move action: DriveMsg) {
@@ -42,14 +66,19 @@ priv fn drive_update(mut app: App, move action: DriveMsg) {
     app.construct.error = ""
     match move action {
         .List => drive_list(mut app, captain)
+        .Path(value) => app.construct.drive.new_path = move value
         .New(file) => {
+            if (try ftll.protocol.captain.check_path(file)) is .Err(e) { app.construct.error = e.message.clone(); return }
+            for f in app.construct.drive.files {
+                if f.path == file { app.construct.error = "That file already exists."; return }
+            }
             app.construct.drive.path = move file
-            app.construct.drive.editing = true
+            drive_edit(mut app.construct.drive)
         }
         .Restore => {
             if !app.construct.drive.historical || app.construct.drive.latest == 0 { return }
             app.construct.drive.historical = false
-            app.construct.drive.editing = true
+            drive_edit(mut app.construct.drive)
             app.construct.drive.revision = app.construct.drive.latest
             app.construct.drive.saved = app.construct.drive.current.clone()
         }
@@ -68,15 +97,31 @@ priv fn drive_update(mut app: App, move action: DriveMsg) {
             app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveRead { captain, path: move file, revision }))
         }
         .History => app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveHistory { captain, path }))
-        .Edit => app.construct.drive.editing = !app.construct.drive.historical
-        .Change(text) => app.construct.drive.text = move text
+        .Edit => { if !app.construct.drive.historical { drive_edit(mut app.construct.drive) } }
+        .Page(start) => { if start < app.construct.drive.lines.len() { app.construct.drive.first = start } }
+        .Line(i, text) => { if i < app.construct.drive.lines.len() { app.construct.drive.lines[i] = move text } }
+        .Insert(i) => {
+            app.construct.drive.lines.insert(i, "") ?? ()
+            app.construct.drive.first = (i / 32) * 32
+        }
+        .Remove(i) => {
+            let _ = app.construct.drive.lines.remove(i) ?? ""
+            if app.construct.drive.lines.is_empty() { app.construct.drive.lines.push("") }
+            if app.construct.drive.first >= app.construct.drive.lines.len() { app.construct.drive.first = ((app.construct.drive.lines.len() - 1) / 32) * 32 }
+        }
         .Save => {
             if app.construct.drive.historical || !app.construct.drive.editing { return }
-            let text = app.construct.drive.text.clone()
+            let text = std.text.join(app.construct.drive.lines, "\n")
+            app.construct.drive.text = text.clone()
             let expected_revision = app.construct.drive.revision
             app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveWrite { captain, path, text, expected_revision }))
         }
         .Cancel => {
+            if app.construct.drive.revision == 0 {
+                app.construct.drive.path = ""
+                app.construct.drive.new_path = ""
+            }
+            app.construct.drive.lines.clear()
             app.construct.drive.text = app.construct.drive.saved.clone()
             app.construct.drive.editing = false
         }
@@ -102,6 +147,7 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
         }
         .Written { captain, path, revision } if captain == app.construct.drive.captain && path == app.construct.drive.path => {
             app.construct.drive.revision = revision
+            app.construct.drive.lines.clear()
             app.construct.drive.latest = revision
             app.construct.drive.current = app.construct.drive.text.clone()
             app.construct.drive.saved = app.construct.drive.text.clone()
@@ -126,6 +172,10 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
             let existing = for f in d.files { if f.path == path { break true } } else { false }
             if !existing { ftll.design.button(mut v, t, "create-$path", "Create $path", .Construct(.Drive(.New(path.clone())))) }
         }
+        if d.captain != construct_id() {
+            ftll.design.field(mut v, t, "path", "reports/summary.md", d.new_path, |move value| .Construct(.Drive(.Path(move value))))
+            if !d.new_path.trim().is_empty() { ftll.design.button(mut v, t, "new", "Create file", .Construct(.Drive(.New(d.new_path.trim())))) }
+        }
         for f in d.files {
             ftll.design.row(mut v, t, f.path, f.path, ftll.design.Row { meta: "v${f.revision}" })
             v.on_click(.Construct(.Drive(.Read(f.path.clone(), .None))))
@@ -134,8 +184,16 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
     }
     ftll.design.heading(mut v, t, "file", d.path, "Revision ${d.revision}")
     if d.editing {
-        v.field("contents", "File contents", d.text, ui.FieldSpec { h: .Fixed(180.0), style: v.style(ui.Style {
-            bg: .Some(t.well), color: .Some(t.ink), font: t.font(ftll.design.TEXT_READ) }) }, |move text| .Construct(.Drive(.Change(move text))))
+        if d.first >= 32 { ftll.design.button(mut v, t, "prev", "Previous lines", .Construct(.Drive(.Page(d.first - 32)))) }
+        for i in d.first..std.num.min(d.first + 32, d.lines.len()) {
+            v.row_ix(i, ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                ftll.design.field(mut v, t, "line", "Line ${i + 1}", d.lines[i], |move value| .Construct(.Drive(.Line(i, move value))))
+                v.on_key(.Enter, ui.Mods {}, .Construct(.Drive(.Insert(i + 1))))
+                icon_button(mut v, t, "insert", ftll.design.GLYPH_PLUS, "Insert line below", .Construct(.Drive(.Insert(i + 1))))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove line", .Construct(.Drive(.Remove(i))))
+            }
+        }
+        if d.first + 32 < d.lines.len() { ftll.design.button(mut v, t, "more", "Next lines", .Construct(.Drive(.Page(d.first + 32)))) }
         v.row("save", ui.Box { gap: 8.0 }) { mut v =>
             ftll.design.button(mut v, t, "save", "Save", .Construct(.Drive(.Save)), ftll.design.Button { tone: .Primary })
             ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Drive(.Cancel)))

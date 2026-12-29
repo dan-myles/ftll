@@ -10,6 +10,9 @@ pub struct SceneTab {
     pending: Option<ftll.protocol.FrameHead> = .None
     bytes: Vec<u8> = []
     selected: Option<u32> = .None
+    previous: Option<u32> = .None
+    entered: u64 = 0
+    alpha: f32 = 1.0
     closed: bool = false
     yaw: f32 = -0.9
     pitch: f32 = 0.42
@@ -51,14 +54,18 @@ priv fn stage_open(mut app: App) {
 }
 
 priv fn stage_update(mut app: App, action: SceneAction) {
-    if app.construct.stage.thread != .Some(app.thread.clone()) { return }
+    if app.construct.stage.thread != .Some(app.thread.clone()) && app.construct.stage.frames.is_empty() { return }
     let done = true
     match action {
         .Zoom(dy) => {
             app.construct.stage.zoom = (app.construct.stage.zoom - dy * 0.006).clamp(0.5, 4.0)
             return
         }
-        .Select(take) => { app.construct.stage.selected = take; return }
+        .Select(take) => {
+            app.construct.stage.selected = take
+            app.construct.stage.previous = .None
+            return
+        }
         .Reset => {
             app.construct.stage.zoom = 1.0
             app.construct.stage.yaw = -0.9
@@ -75,7 +82,7 @@ priv fn stage_update(mut app: App, action: SceneAction) {
             done = finished
         }
     }
-    if !app.construct.stage.closed {
+    if !app.construct.stage.closed && app.construct.stage.thread.is_some() {
         app.area_ops.push(.StageInput(app.thread.clone(), .Orbit { yaw: app.construct.stage.yaw, pitch: app.construct.stage.pitch, done }))
     }
 }
@@ -93,18 +100,24 @@ priv fn stage_receive(mut app: App, thread: ftll.protocol.ThreadId, down: ftll.p
 }
 
 priv fn stage_window(mut app: App) -> bool {
-    let .Some(thread) = app.construct.stage.thread else { return false }
+    let fading = app.construct.stage.previous.is_some()
+    if fading {
+        let elapsed = std.perf.now_ns() - app.construct.stage.entered
+        app.construct.stage.alpha = (elapsed.to_f32() / 180000000.0).min(1.0)
+        if app.construct.stage.alpha >= 1.0 { app.construct.stage.previous = .None }
+    }
+    let .Some(thread) = app.construct.stage.thread else { return fading }
     if thread != app.thread { stage_stop(mut app); return true }
     let side = ((app.construct.stage.panel_width - 48.0).max(160.0) * 2.0).min(720.0).to_u32()
     if app.construct.stage.width != side && !app.construct.stage.closed {
         app.construct.stage.width = side
         app.area_ops.push(.StageInput(thread.clone(), .View { width: side, height: side }))
     }
-    if app.construct.stage.serial != 0 { return false }
-    let .Some(head) = std.mem.replace(mut app.construct.stage.pending, .None) else { return false }
+    if app.construct.stage.serial != 0 { return fading }
+    let .Some(head) = std.mem.replace(mut app.construct.stage.pending, .None) else { return fading }
     let bytes = std.mem.replace(mut app.construct.stage.bytes, [])
     app.construct.stage.serial = schedule_picture(mut app, .Frame(head), .Frame(move bytes))
-    false
+    fading
 }
 
 priv fn stage_frame(mut app: App, mut window: ui.Window, head: ftll.protocol.FrameHead, pixels: image.Image) -> bool needs { ui.WindowHost } {
@@ -112,8 +125,18 @@ priv fn stage_frame(mut app: App, mut window: ui.Window, head: ftll.protocol.Fra
     let .Some(art) = ftll.design.upload(mut window, pixels) else { app.construct.stage.error = "Couldn’t display this frame."; return true }
     app.construct.stage.error = ""
     let frames = std.mem.replace(mut app.construct.stage.frames, [])
+    if !app.headless && !app.theme.reduced_motion && app.construct.stage.selected.is_none() && !frames.is_empty() {
+        let last = frames[frames.len() - 1].head.take
+        if last != head.take && !(head.reframed ?? false) {
+            app.construct.stage.previous = .Some(last)
+            app.construct.stage.entered = std.perf.now_ns()
+            app.construct.stage.alpha = 0.0
+        }
+    }
+    let replacing = for f in frames { if f.head.take == head.take { break true } } else { false }
     for f in frames {
-        if f.head.take == head.take || (frames.len() >= 60 && app.construct.stage.frames.is_empty() && f.head.take == frames[0].head.take) {
+        if f.head.take == head.take || (!replacing && frames.len() >= 60 && app.construct.stage.frames.is_empty() && f.head.take == frames[0].head.take) {
+            if app.construct.stage.selected == .Some(f.head.take) && f.head.take != head.take { app.construct.stage.selected = .None }
             window.release_image(f.art.id)
         } else { app.construct.stage.frames.push(f) }
     }
@@ -135,40 +158,73 @@ priv fn stage_input(e: ui.InputEvent, dragging: bool) -> ui.Reply<Msg> {
 priv fn stage_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.construct.stage
-    let side = (app.construct.stage.panel_width - 48.0).max(160.0)
+    let side = (s.panel_width - 48.0).max(160.0)
+    let n = s.frames.len()
+    let at = if n > 0 { n - 1 } else { 0 }
+    for i in 0..n { if s.selected == .Some(s.frames[i].head.take) { at = i } }
     v.scroll("scene", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 16.0 }) { mut v =>
-        v.row("header", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "name", s.stage.name.clone() ?? "3D scene", ftll.design.FONT_SUBHEAD, t.ink)
+        v.row("header", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            ftll.design.icon(mut v, "cube", ftll.design.GLYPH_BOX, t.ink2)
+            ftll.design.label(mut v, t, "name", s.stage.name.clone() ?? "3D scene", ftll.design.TEXT_UI_STRONG, t.ink)
             v.spacer("gap", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close scene", .CloseArea(.Panel))
         }
         if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
+        if n == 0 {
+            let text = if s.closed { "The scene is closed." } else { s.stage.busy.clone() ?? "Ask the agent to build a 3D scene in this thread." }
+            ftll.design.paragraph(mut v, t, "empty", text, t.ink2)
+            return
+        }
+        let current = s.frames[at].head.take
+        v.row("status", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            let status = if s.closed { "Closed" } else if s.stage.busy.is_some() { "Building" } else { "Complete" }
+            ftll.design.label(mut v, t, "state", status, ftll.design.TEXT_UI, t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            ftll.design.label(mut v, t, "number", "Take $current of ${s.stage.takes.len()}", ftll.design.TEXT_CAPTION, t.ink2)
+            ftll.design.button(mut v, t, "reset", "Reset view", .Construct(.Scene(.Reset)))
+        }
         let style = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
         v.col("frame", ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v =>
-            if s.frames.is_empty() {
-                let text = if s.closed { "The scene is closed." } else { s.stage.busy.clone() ?? "Waiting for a scene…" }
-                ftll.design.paragraph(mut v, t, "empty", text, t.ink2)
-            } else {
-                let at = s.frames.len() - 1
-                for i in 0..s.frames.len() { if s.selected == .Some(s.frames[i].head.take) { at = i } }
-                ftll.design.artwork(mut v, "picture", s.frames[at].art, side * s.zoom)
+            let size = side * s.zoom
+            v.stack("layers", ui.Box.fixed(size, size)) { mut v =>
+                if s.previous is .Some(prev) {
+                    for f in s.frames { if f.head.take == prev { ftll.design.artwork(mut v, "previous", f.art, size); break } }
+                }
+                ftll.design.artwork(mut v, "picture", s.frames[at].art, size, if s.previous.is_some() { s.alpha } else { 1.0 })
             }
         }
         v.on_input { move e => stage_input(e, s.drag.is_some()) }
-        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            ftll.design.button(mut v, t, "reset", "Reset view", .Construct(.Scene(.Reset)))
-            ftll.design.button(mut v, t, "live", "Latest", .Construct(.Scene(.Select(.None))))
-        }
-        ftll.design.paragraph(mut v, t, "hint", if s.closed { "Scroll to zoom" } else { "Drag to orbit · Scroll to zoom" }, t.ink2)
-        for take in s.stage.takes {
-            ftll.design.row(mut v, t, "take-${take.n}", take.summary, ftll.design.Row { selected: s.selected == .Some(take.n), meta: "#${take.n}" })
-            for frame in s.frames {
-                if frame.head.take == take.n { v.on_click(.Construct(.Scene(.Select(.Some(take.n))))); break }
+        v.row("hint", ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "controls", if s.closed { "Scroll to zoom" } else { "Drag to orbit · Scroll to zoom" }, ftll.design.TEXT_UI, t.ink2)
+            if s.selected.is_some() {
+                v.spacer("gap", .Fill, .Hug)
+                ftll.design.button(mut v, t, "live", "Latest", .Construct(.Scene(.Select(.None))))
             }
+        }
+        for take in s.stage.takes {
+            if take.n == current { ftll.design.paragraph(mut v, t, "summary", take.summary, t.ink2); break }
+        }
+        let count = std.num.min(6, n)
+        let start = std.num.min(n - count, if at > 2 { at - 2 } else { 0 })
+        let w = ((side - 108.0) / count.to_f32()).clamp(18.0, 48.0)
+        v.row("strip", ui.Box { align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+            if at > 0 { icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous take", .Construct(.Scene(.Select(.Some(s.frames[at - 1].head.take))))) }
+            else { v.spacer("back", .Fixed(28.0), .Hug) }
+            for i in start..(start + count) {
+                let f = s.frames[i]
+                let border = if i == at { t.ink } else { t.line }
+                v.col_ix(f.head.take.to_u64(), ui.Box { w: .Fixed(w), h: .Fixed(84.0), align: .Center, justify: .Center,
+                    gap: 10.0, style: v.style(ui.Style { border: .Some(border), border_w: 1.0, radius: 6.0, clip_children: true }) }) { mut v =>
+                    ftll.design.artwork(mut v, "thumb", f.art, w - 2.0)
+                    ftll.design.label(mut v, t, "index", "${f.head.take}", ftll.design.TEXT_CAPTION, t.ink2)
+                }
+                v.on_click(.Construct(.Scene(.Select(.Some(f.head.take)))))
+            }
+            if at + 1 < n { icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_RIGHT, "Next take", .Construct(.Scene(.Select(.Some(s.frames[at + 1].head.take))))) }
+            else { v.spacer("next", .Fixed(28.0), .Hug) }
         }
     }
 }
-
 
 priv fn construct_panel_prepare(mut app: App, width: f32) -> bool {
     if app.construct.stage.panel_width == width { return false }

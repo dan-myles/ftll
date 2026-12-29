@@ -13,6 +13,7 @@ pub enum PictureTarget {
     Artifact
     Visual(u64)
     Frame(ftll.protocol.FrameHead)
+    Sample(ftll.protocol.FrameHead)
 }
 
 pub struct PictureJob {
@@ -72,7 +73,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             app.construct.session.state.backdrop = .None
             if result.pixels is .Some(pixels) { app.construct.session.state.backdrop = ftll.design.upload(mut window, pixels) }
         }
-        .Frame(head) if app.construct.stage.serial == result.serial => {
+        .Sample(head) | .Frame(head) if result.target is .Sample || app.construct.stage.serial == result.serial => {
             app.construct.stage.serial = 0
             if result.pixels is .Some(pixels) { let _ = stage_frame(mut app, mut window, head, pixels) }
             else { app.construct.stage.error = "The scene frame couldn’t be decoded." }

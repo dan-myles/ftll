@@ -21,3 +21,11 @@ priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.Pic
         }
     }
 }
+
+priv fn lighthouse(mut app: ftll.ui.App) -> bool needs { std.sys.Fs } {
+    for take in app.construct.stage.stage.takes {
+        let .Ok(bytes) = try std.sys.Fs.read("blood/desktop/examples/lighthouse/take-${take.n}.png") else { return false }
+        ftll.ui.sample_take(mut app, take.n, move bytes)
+    }
+    true
+}
