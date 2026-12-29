@@ -42,6 +42,9 @@ pub enum DeviceRequest {
     DropDraft(Origin)
     Session(Origin, str)
     SavePreferences(Origin, str)
+    LoadSettings(Origin)
+    SetDevice(Origin, u64, str, Option<std.json.Value>)
+    InstallBundle(Origin, Vec<u8>, str)
     InstallCli(Origin)
 }
 
@@ -50,6 +53,8 @@ pub enum DeviceEvent {
     File(Origin, ftll.protocol.Attachment)
     Session(Origin, Conversation)
     Saved(Origin)
+    Settings(Origin, ftll.protocol.settings.Values)
+    AppInstalled(Origin)
     Installed(Origin, str)
     Failed(Origin, str)
 }
@@ -61,10 +66,31 @@ pub fn local_zone() -> str needs { std.sys.Fs, std.sys.Env } {
     "UTC"
 }
 
+priv fn device_settings(dir: str) -> ftll.protocol.settings.Values needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let file = AppFile.Settings.read(dir) catch { _ => fail .Protocol("Cannot read device settings") }
+    let .Some(text) = file else { return ftll.protocol.settings.Values { rev: 0 } }
+    std.json.decode<ftll.protocol.settings.Values>(text) catch { _ => fail .Protocol("Invalid device settings") }
+}
+
+priv fn set_device(dir: str, revision: u64, key: str, value: Option<std.json.Value>) -> ftll.protocol.settings.Values needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let .Some(def) = ftll.protocol.settings.def(key) else { fail .Protocol("Unknown device setting") }
+    if def.scope != .Device { fail .Protocol("This setting belongs to the Construct") }
+    if value is .Some(item) {
+        def.check(item) catch { ftll.protocol.settings.Invalid { message } => fail .Protocol(message.clone()) }
+    }
+    let values = device_settings(dir)?
+    if values.rev != revision || revision == std.u64.MAX { fail .Protocol("Device settings changed. Reload and try again") }
+    values.put(key, .Global, value)
+    values.rev += 1
+    AppFile.Settings.save(dir, std.json.encode(values)) catch { _ => fail .Protocol("Cannot save device settings") }
+    move values
+}
+
 pub fn device(config: Launch, work: std.sync.Channel<DeviceRequest>, events: std.sync.Channel<DeviceEvent>) needs {
-    std.sys.Process, std.sys.Fs, ftll.link.OpenSsl
+    std.sys.Process, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl
 } {
     provide { std.sys.Env.Fixed(config.env.clone()) } {
+        let dir = "${config.dir}/client"
         let prefs: Option<str> = .None
         if preferences_dir() is .Some(dir) { prefs = try std.sys.Fs.read_text("$dir/prefs.json") }
         if events.send(.Ready(move prefs, bundled_build(), local_zone())).is_err() { return }
@@ -98,6 +124,20 @@ pub fn device(config: Launch, work: std.sync.Channel<DeviceRequest>, events: std
                 .SavePreferences(origin, json) => {
                     let result: Option<()> = try save_preferences(json)
                     if result.is_some() { .Saved(move origin) } else { .Failed(move origin, "Could not save preferences") }
+                }
+                .LoadSettings(origin) => match try device_settings(dir) {
+                    .Ok(values) => .Settings(move origin, move values)
+                    .Err(_) => .Failed(move origin, "Cannot load device settings")
+                }
+                .SetDevice(origin, revision, key, value) => match try set_device(dir, revision, key, value) {
+                    .Ok(values) => .Settings(move origin, move values)
+                    .Err(.Protocol(reason)) => .Failed(move origin, move reason)
+                    .Err(_) => .Failed(move origin, "Cannot change device settings")
+                }
+                .InstallBundle(origin, zip, build) => {
+                    let result: Option<()> = try install_bundle(zip, build)
+                    if result.is_some() { .AppInstalled(move origin) }
+                    else { .Failed(move origin, "Could not verify and install the Construct’s build") }
                 }
                 .InstallCli(origin) => match try install_cli() {
                     .Ok(message) => .Installed(move origin, move message)

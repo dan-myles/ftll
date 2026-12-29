@@ -19,7 +19,7 @@ rows block cutover.
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and a local Construct relay verified, public n0 unverified |
 | connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. Authenticated relay upgrade and path changes. Public n0 and live path migration unverified |
-| store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
+| store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host now routes Git, area feeds and media, aggregate Views is optional |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
 | terminal.rs | terminal.blood, connection.blood | Attach, output, input, resize and reconnect. List and close requests. Multiple terminals per thread via Pane |
@@ -35,7 +35,7 @@ rows block cutover.
 MachineKey uses an in-memory Fs adapter for base32 keychain values.
 needs ftll.release: signed application fixture for a fake release server. The client tests use a temporary ditto archive to check version, build, tamper refusal, rollback and replacement.
 needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
-needs ftll.ui: asynchronous preference replies, navigation by thread ID. Live preferences other than release consent currently return Unavailable.
+needs ftll.ui: async device replies and setup. The desktop preferences service handles release consent. Separate live area commands handle Construct settings.
 
 ## Reference run
 
@@ -149,3 +149,10 @@ After switching to incremental packet reads, five direct QUIC runs, one
 TLS run and one relay-only run each returned all five automatic feeds,
 two 20-item snapshots and a project list, then matched 1,300,000 bytes
 after upload and download.
+
+The device worker accepts LoadSettings(origin), SetDevice(origin,
+expected_revision, key, value) and InstallBundle(origin, bytes, build).
+Only submit the last after the user accepts a same-protocol build.
+Settings returns the saved values with their new revision. AppInstalled
+signals that the replacement started. A throwaway settings check wrote a
+toggle, rejected a stale revision and an invalid value, then cleared it.
