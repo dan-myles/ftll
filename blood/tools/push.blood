@@ -1,0 +1,53 @@
+namespace ftll.tools
+
+priv fn hook_choice(db: ftll.store.Db,call: Call,t: ftll.protocol.Thread,hooks: ftll.protocol.PushHooks) -> ftll.protocol.HookChoice
+    needs { Router,ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Some(machine) = t.machine else { fail .Invalid }
+    let text = "Run Git hooks for the push to ${hooks.destination}?\n${std.text.join(hooks.names,"\n")}"
+    if text.len()>ftll.protocol.MAX_QUESTION { fail invalid("These hooks need review in FTLL.") }
+    let id = "push:${call.request}:${hooks.digest}"
+    let choices = [ftll.protocol.HookChoice.Once,.Skip,.Always]
+    let options: Vec<str> = ["Decline"]
+    for choice in choices { options.push(choice.label()) }
+    let q = ftll.protocol.ToolQuestion { id: ftll.protocol.QuestionId { value: id.clone() },thread: t.id.clone(),machine: machine.clone(),project: t.project.clone(),text,options,asked_at: call.now,push_hooks: .Some(hooks.clone()) }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.execute("INSERT OR IGNORE INTO questions(id,thread,json,run) VALUES(?1,?2,?3,?4)",[.Text(id.clone()),.Text(t.id.value.clone()),.Text(std.json.encode(q)),ftll.captain.nullable(call.run)])?==1 {
+        ftll.captain.question(db,q)?
+        event(db,call.now,.Asked { question: q.clone() })?
+    }
+    db.commit()?
+    let .Some(label) = Router.wait_answer(q)? else {
+        let _ = answer(db,id,"Expired",call.now+600000)?
+        fail refused("Push approval expired. Nothing was pushed.")
+    }
+    for choice in choices { if choice.label()==label { return choice } }
+    fail refused("The user declined the push.")
+}
+
+priv fn push_again(db: ftll.store.Db,dir: str,call: Call,cmd: ftll.protocol.Command,hooks: ftll.protocol.PushHooks) -> str
+    needs { Router,ftll.store.Sqlite,std.sys.Random,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Thread(t) = call.agent else { fail refused("This push would run Git hooks. Review and push in FTLL.") }
+    if hooks.digest.is_empty() { fail refused("Missing Git hook digest.") }
+    match cmd {
+        .Core(.GitAction { thread,.. }) => {
+            if hooks.thread!=.Some(thread.clone()) || lookup(db,dir,thread.value)?.project!=hooks.project { fail refused("Push target changed.") }
+        }
+        .Repo(.GitPublish { project,.. }) => if hooks.thread.is_some() || hooks.project!=project { fail refused("Push target changed.") }
+        _ => fail refused("Unexpected push approval request.")
+    }
+    let choice = if t.runtime_mode==.FullAccess { ftll.protocol.HookChoice.Once } else { hook_choice(db,call,t,hooks)? }
+    let current = lookup(db,dir,t.id.value)?
+    if current.machine!=t.machine || current.project!=t.project || current.runtime_mode!=t.runtime_mode { fail refused("The calling thread changed.") }
+    let _ = allow(db,dir,call,cmd)?
+    let approval = ftll.protocol.HookApproval { digest: hooks.digest.clone(),choice }
+    let retry: ftll.protocol.Command = match cmd {
+        .Core(.GitAction { thread,action,commit,pr,paths,reviewed,.. }) => {
+            let digest: Option<str> = if hooks.preview is .Some(preview) { .Some(preview.digest.clone()) } else { reviewed.clone() }
+            .Core(.GitAction { thread: thread.clone(),action,commit: commit.clone(),pr: pr.clone(),paths: paths.clone(),reviewed: digest,approved_hooks: .Some(approval.clone()) })
+        }
+        .Repo(.GitPublish { project,name,private,.. }) => .Repo(.GitPublish { project: project.clone(),name: name.clone(),private,approved_hooks: .Some(approval.clone()) })
+        _ => fail .Invalid
+    }
+    Router.command("${call.request}/approved-push",retry)?
+}

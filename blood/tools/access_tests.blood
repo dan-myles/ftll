@@ -3,7 +3,10 @@ namespace ftll.tools
 priv layer Inspect: Router {
     fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { fail refused("unexpected stream") }
     fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { fail refused("unexpected terminal") }
-    fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } { .None }
+    fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } {
+        if question.id.value=="push:prompt:digest" && question.push_hooks.is_some() { return .Some("Allow once") }
+        .None
+    }
     fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { let online: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new(); online.insert("m",[]); move online }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")
@@ -26,6 +29,14 @@ priv layer Inspect: Router {
         fail refused("unexpected satellite request")
     }
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
+        if command is .Core(.GitAction { thread,approved_hooks,.. }) {
+            if approved_hooks is .Some(approval) {
+                if request!="prompt/approved-push" || approval.digest!="digest" || approval.choice!=.Once { fail refused("unexpected approval") }
+                return std.json.encode(ftll.protocol.CoreReply.Accepted)
+            }
+            let hooks = ftll.protocol.PushHooks { destination: "origin",project: ftll.protocol.ProjectId { value: "p" },thread: .Some(thread.clone()),names: ["pre-push"],digest: "digest" }
+            return std.json.encode(ftll.protocol.CoreReply.PushHooks { hooks })
+        }
         if command is .Placement(.ThreadCreate { project,on_: .Machine { machine },.. }) && project.value=="p" && machine.value=="m" {
             let child = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "created" },project: project.clone(),title: "task",backend: "test",status: .Running,created_at: 2,updated_at: 2 }
             return std.json.encode(ftll.protocol.CoreReply.Thread { thread: child })
@@ -188,6 +199,12 @@ test "link ownership precedes replay and command targets come from the typed act
         assert invoke(db,dir,"m","move",r#"{"action":"move","thread":"sibling","machine":"other"}"#)?.text.contains("only change")
         let batch = ftll.construct.Work.Command { request: "batch",device: .Some("d"),json: r#"{"kind":"command","command":"tool.call","tool":"swarm","arguments":{"action":"launch","project":"p"}}"# }
         assert handle(db,dir,batch,10)?.contains("operate")
+        let push = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "forged" },caller: ftll.protocol.ThreadId { value: "t" },tool: "git",arguments: r#"{"action":"act","thread":"t","git_action":"push","approved_hooks":{"digest":"digest","choice":"always"}}"# }
+        assert uplink(db,dir,"m",push,10)?.text.contains("Only the user")
+        push.request.value = "prompt"
+        push.arguments = r#"{"action":"act","thread":"t","git_action":"push"}"#
+        assert uplink(db,dir,"m",push,10)?.text.contains("accepted")
+        assert db.integer("SELECT count(*) FROM questions WHERE id='push:prompt:digest' AND thread='t'",[])?==1
         let sent = invoke(db,dir,"m","send",r#"{"action":"send","thread":"child","text":"hello","machine":"other"}"#)?
         assert sent.error.is_none() && sent.text.contains("send/send/child")
         let offline = Call { agent: .Thread(lookup(db,dir,"t")?),request: "delayed",tool: "thread",args: .Null,now: 10 }

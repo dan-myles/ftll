@@ -34,7 +34,7 @@ priv fn wait_question(db: ftll.store.Db, expected: ftll.protocol.ToolQuestion) -
     loop {
         let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1 AND thread=?2",[.Text(expected.id.value.clone()),.Text(expected.thread.value.clone())])? else { fail refused("This request is gone.") }
         let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
-        if q.thread!=expected.thread || q.machine!=expected.machine || q.project!=expected.project || q.id!=expected.id || q.text!=expected.text || q.options!=expected.options || q.secret_name!=expected.secret_name {
+        if q.thread!=expected.thread || q.machine!=expected.machine || q.project!=expected.project || q.id!=expected.id || q.text!=expected.text || q.options!=expected.options || q.push_hooks!=expected.push_hooks || q.secret_name!=expected.secret_name {
             fail refused("This request changed.")
         }
         if q.answer.is_some() && q.answered_at.is_some() { return q.answer.clone() }

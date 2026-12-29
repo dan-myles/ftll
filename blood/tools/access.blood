@@ -67,7 +67,7 @@ priv fn reach(db: ftll.store.Db, agent: Agent, thread: ftll.protocol.Thread, wri
         }
         return
     }
-    if ftll.chief.is_chief(db,caller.id.value)? { if write { active(db)? }; return }
+    if !write && ftll.chief.is_chief(db,caller.id.value)? { return }
     if thread.id == caller.id || (!write && thread.project == caller.project) { return }
     let parent = db.optional("SELECT parent FROM tool_children WHERE thread=?1 AND project=?2", [.Text(thread.id.value.clone()), .Text(thread.project.value.clone())])?
     if parent == .Some(caller.id.value.clone()) { return }
@@ -119,6 +119,12 @@ priv fn allow(db: ftll.store.Db, dir: str, call: Call, command: ftll.protocol.Co
     let construct = chief(db,agent)?
     if construct && write && ftll.chief.needs_asking(name,scope=="admin") { approval(db,call,command,name)? }
     if scope == "admin" { fail refused("`$name` changes FTLL for the whole fleet, which only the user (or an agent on a device they gave the admin scope) can do. Ask the user with ask_user if it is needed.") }
+    if command.target() is .Thread(id) && id==caller.id {
+        match name {
+            "thread.delete" | "thread.clear" | "thread.rewind" | "thread.compact" | "git.worktree_remove" => fail refused("This action cannot run on the calling thread.")
+            _ => ()
+        }
+    }
     if construct {
         if !write { return false }
         active(db)?
@@ -128,15 +134,10 @@ priv fn allow(db: ftll.store.Db, dir: str, call: Call, command: ftll.protocol.Co
             _ => fail refused("`$name` acts on the whole fleet; Construct asks the user for that instead.")
         }
         ftll.chief.audit(db,ftll.chief.Audit { request: call.request.clone(), action: name.clone(),target: .Some(target),outcome: "allowed" },call.now)?
+        return true
     }
     match command.target() {
         .Thread(id) => {
-            if id == caller.id {
-                match name {
-                    "thread.delete" | "thread.clear" | "thread.rewind" | "thread.compact" | "git.worktree_remove" => fail refused("`$name` can't be done to your own thread while you run in it.")
-                    _ => ()
-                }
-            }
             reach(db, agent, lookup(db, dir, id.value)?, write)?
         }
         .Project(project) => if !construct && project != caller.project { fail refused("This project is outside what this thread may change.") }

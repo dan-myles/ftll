@@ -65,6 +65,9 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
             .Tool(.Answer { question, answer: text }) => answer(db, question.value, text, call.now)?
             _ => Router.command("${call.request}/$action", cmd)?
         }
+        if (cmd is .Core(.GitAction { .. }) || cmd is .Repo(.GitPublish { .. })) && (try std.json.decode<ftll.protocol.CoreReply>(json)) is .Ok(.PushHooks { hooks }) {
+            json = push_again(db,dir,call,cmd,hooks)?
+        }
         let result = rendered(json)?
         if changes { return keep(db, call, result)? }
         return result
@@ -155,7 +158,7 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
             provide { CheckedHtml } { return ftll.construct.project_artifact(db,dir,t,input,now)? }
         }
         if input.tool=="project_memory" {
-            provide { ftll.chief.DreamChief } { return ftll.construct.project_memory_with_chief(db,dir,t,input,now)? }
+            provide { ftll.chief.DreamChief,DreamCheck } { return ftll.construct.project_memory_checked(db,dir,t,input,now)? }
         }
         if input.tool=="project_hub" && field(arguments(input.arguments)?,"action")=="bootstrap_project" {
             provide { CheckedHtml } { return ftll.construct.bootstrap_project(db,dir,t,input,now)? }
@@ -200,5 +203,11 @@ pub fn handle(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) 
     } catch {
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail ftll.construct.Rejected { code: "internal", message: "Database error" }
         _ => ?
+    }
+}
+
+priv layer DreamCheck: ftll.construct.DreamFiles needs { Router } {
+    fn check(machine: str,request: str,action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
+        Router.satellite(machine,request,action)?
     }
 }

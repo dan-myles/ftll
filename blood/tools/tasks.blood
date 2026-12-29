@@ -127,6 +127,14 @@ priv fn change_task(db: ftll.store.Db,t: ftll.protocol.Thread,call: Call,action:
     let p = t.project.value
     let seq = task_number(call.args)? ?? 0
     if action=="create_task" {
+        let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1",[.Text(t.id.value.clone())])?
+        let member = if leader.is_some() { leader.clone() } else { ftll.captain.crew_of(db,t.id.value)? }
+        if member is .Some(id) {
+            let labels = args.labels.clone() ?? []
+            let name = ftll.protocol.captain.label(ftll.protocol.captain.CaptainId { value: id.clone() })
+            if !labels.contains(name) { labels.push(name) }
+            args.labels = .Some(move labels)
+        }
         seq = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?1),1)",[.Text(p.clone())])?.to_u64()
         if seq>100000 { fail invalid("this Board holds its most tasks (100000)") }
     } else if action=="claim_task" && call.args.get_view("task").is_none() {
