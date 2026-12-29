@@ -61,25 +61,35 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
     }
 }
 
-// A closing delimiter can restyle existing text without changing its bytes.
-// Reuse measured lines only when the earlier runs still have their faces.
-priv fn stable_faces(previous: Line, next: Line) -> bool {
-    if previous.marker != next.marker || previous.level != next.level || previous.spans.len() > next.spans.len() { return false }
+// A closing delimiter can restyle the tail or remove literal punctuation.
+// Keep only breaks whose text and span boundaries still match. Shape revisits
+// the preceding lines too, in case the last word or grapheme grew.
+priv fn stable_bytes(previous: Line, next: Line) -> u64 {
+    if previous.marker != next.marker || previous.level != next.level { return 0 }
+    let end = std.num.min(previous.text.len(), next.text.len())
     for i in 0..previous.spans.len() {
         let a = previous.spans[i]
+        if i >= next.spans.len() { end = std.num.min(end, a.start); break }
         let b = next.spans[i]
-        if a.start != b.start || a.tone != b.tone || a.end > b.end { return false }
+        if a.start != b.start || a.tone != b.tone { end = std.num.min(end, std.num.min(a.start, b.start)); break }
+        if a.end != b.end { end = std.num.min(end, std.num.min(a.end, b.end)); break }
     }
-    true
+    if previous.spans.len() < next.spans.len() { end = std.num.min(end, next.spans[previous.spans.len()].start) }
+    if end == previous.text.len() && next.text.starts_with(previous.text) { return end }
+    for i in 0..end { if previous.text.byte(i) != next.text.byte(i) { return i } }
+    end
 }
 
 priv fn place(mut m: Message, mut at: u64, move line: Line) {
     if at >= m.blocks.len() { m.push(move line) }
     else {
         let same = line.kind == m.blocks[at].kind && line.indent == m.blocks[at].indent
-        if same && line.text.starts_with(m.blocks[at].text) && line.kind != .Table && stable_faces(m.blocks[at], line) {
+        let end = if same && line.kind != .Table { stable_bytes(m.blocks[at], line) } else { 0 }
+        if end > 0 {
             line.layout = std.mem.replace(mut m.blocks[at].layout, Wrap {})
-            if line.text.len() != m.blocks[at].text.len() { line.layout.extended = true }
+            if end != m.blocks[at].text.len() || end != line.text.len() {
+                line.layout.stable = std.num.min(line.layout.stable, end)
+            }
         } else { m.heights.set(at, ui.engine.height_units(estimate(line))) }
         m.blocks[at] = move line
     }

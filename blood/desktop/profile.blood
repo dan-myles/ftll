@@ -39,6 +39,31 @@ priv fn references() needs { ProfileClock, std.sys.Stdio } {
     std.sys.Stdio.eprintln("unresolved blocks=${message.blocks.len()}")
 }
 
+priv fn load_sidebar(mut app: ftll.ui.App) {
+    let snapshot = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 0 }, projects: [], threads: [] }
+    for i in 0..50 {
+        let project = ftll.protocol.ProjectId { value: "p$i" }
+        snapshot.projects.push(ftll.protocol.Project { id: project.clone(), name: "Project $i", path: "/example/$i", created_at: 0 })
+        for j in 0..8 {
+            snapshot.threads.push(ftll.protocol.Thread {
+                id: ftll.protocol.ThreadId { value: "t${i * 8 + j}" }, project: project.clone(),
+                title: "Task $j", backend: "opencode", status: .Running, created_at: 0, updated_at: 0
+            })
+        }
+    }
+    ftll.ui.area_receive(mut app, .Shell(move snapshot))
+}
+
+priv fn burst(mut app: ftll.ui.App, turn: u64) {
+    for i in 0..40 {
+        let n = turn * 40 + i + 1
+        ftll.ui.area_receive(mut app, .Sidebar(ftll.protocol.EventRecord {
+            seq: ftll.protocol.Seq { value: n }, at: n.to_i64(),
+            event: .Core(.ThreadTitled { thread: ftll.protocol.ThreadId { value: "t$i" }, title: "Task $i at $turn" })
+        }))
+    }
+}
+
 pub fn main() -> u8 {
     provide { ProfileClock, ftll.ui.Scripted, std.sys.Host, ui.WindowHost } {
         references()
@@ -51,6 +76,8 @@ pub fn main() -> u8 {
         defer r.close()
         r.set_idle_wait_ms(0)
         r.set_fonts(ftll.design.fonts("blood/design/assets"))
+        let allocs = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
         let samples: Vec<u64> = []
         let draws: u64 = 0
         let since = start
@@ -79,7 +106,7 @@ pub fn main() -> u8 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
             } else if frame == 1 {
                 std.sys.Stdio.eprintln("first rendered transcript wall_ns=${now - start} cpu_ns=${now_cpu - started_cpu} messages=${app.transcript.messages.len()}")
-            } else if frame <= 801 {
+            } else if frame <= 1001 {
                 if frame == 101 { scrolled = app.transcript.scroll > 0 }
                 if frame == 601 {
                     moved = app.transcript.dragging && app.transcript.head.row > app.transcript.anchor.row
@@ -94,12 +121,25 @@ pub fn main() -> u8 {
                 if frame == 601 { report("drag wall", mut samples); report("drag cpu", mut cpu) }
                 if frame == 801 {
                     report("resize wall", mut samples); report("resize cpu", mut cpu)
+                }
+                if frame == 901 {
+                    report("type while streaming wall", mut samples); report("type while streaming cpu", mut cpu)
+                    if app.draft.len() != 100 { return 2 }
+                }
+                if frame == 1001 {
+                    report("40 sidebar updates wall", mut samples); report("40 sidebar updates cpu", mut cpu)
+                    if app.side.list.rows.len() != 400 || app.side.list.seq != 4000 || app.side.list.rows[39].data.title != "Task 39 at 99" { return 2 }
                     draws = 0
                 }
-            } else if frame == 802 {
-                std.sys.Stdio.eprintln("draws immediately after resize=$draws")
+                if frame == 201 || frame == 401 || frame == 601 || frame == 801 || frame == 901 || frame == 1001 {
+                    std.sys.Stdio.eprintln("frame=$frame allocations=${std.perf.heap_allocs() - allocs} copies=${std.perf.buffer_copies() - copies}")
+                    allocs = std.perf.heap_allocs()
+                    copies = std.perf.buffer_copies()
+                }
+            } else if frame == 1002 {
+                std.sys.Stdio.eprintln("draws immediately after sidebar=$draws")
                 draws = 0
-            } else if frame == 902 {
+            } else if frame == 1102 {
                 std.sys.Stdio.eprintln("idle draws=$draws over 100 turns")
                 if !scrolled || !moved || !resized {
                     std.sys.Stdio.eprintln("scroll routed=$scrolled drag routed=$moved resize applied=$resized")
@@ -142,8 +182,23 @@ pub fn main() -> u8 {
                     w.set_logical_size(width, 760)
                     let _ = w.post_event(ui.engine.EV_RESIZE, 0, width.to_i32() * 16, 760 * 16)
                 }
+            } else if frame < 901 && frame >= 801 {
+                if frame == 801 {
+                    app.demo = false
+                    app.sidebar = true
+                    app.thread = ftll.protocol.ThreadId { value: "t0" }
+                    app.project_id = ftll.protocol.ProjectId { value: "p0" }
+                    load_sidebar(mut app)
+                }
+                app.transcript.follow = true
+                ftll.ui.append_delta(mut app.transcript, last, "word ")
+                let event = ui.InputEvent { kind: .Text { text: "a" }, x: 0.0, y: 0.0,
+                    rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: since }
+                let _ = r.send(mut app, 1, .DraftInput(ftll.ui.draft_field(), move event), |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds))
+            } else if frame >= 901 && frame < 1001 {
+                burst(mut app, frame - 901)
             }
-            if frame < 801 {
+            if frame < 1001 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
                 r.invalidate(1)
             }

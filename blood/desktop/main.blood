@@ -59,7 +59,7 @@ pub fn main() -> u8 {
                     let .Ok(second) = try sample_phone(stream,21) else { return 2 }
                     scene.machines.phones[1].video = move second
                 }
-                provide { ftll.ui.Scripted } { return window(move scene, args, path, false, ops, updates, installs, requests, events, choices, replies) }
+                provide { ftll.ui.Scripted } { return window(move scene, args, path, .None, false, ops, updates, installs, requests, events, choices, replies) }
             }
             if !restarting {
                 if args.contains("--pair-stdin") && args.contains("--run-here") { return 2 }
@@ -111,8 +111,26 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     defer stop.release()
     let stopped = std.sync.Channel.new<bool>(1)
     defer stopped.release()
+    let writers = ftll.link.memory_listener()
+    defer ftll.link.close_listener(move writers)
+    let address = writers.sink()
+    defer address.release()
+    let input: Option<std.os.Fd> = try ftll.link.memory_dial(address)
+    let .Some(reader) = move input else { return 2 }
+    defer std.sys.Net.close_quiet(move reader)
+    let incoming = std.sync.Channel.new<ftll.client.Update>(16)
+    defer incoming.release()
     let result: u8 = 2
     scope {
+        let relay = fork {
+            if writers.try_recv() is .Ok(output) {
+                defer std.sys.Net.close_quiet(move output)
+                while (try incoming.recv()) is .Ok(update) {
+                    if updates.send(move update).is_err() { break }
+                    let _ = std.os.send(output, [1u8]) ?? 0
+                }
+            }
+        }
         let setup = fork {
             provide { std.sys.Env.Fixed(env.clone()) } {
                 roles(first, pairing, stop, stopped, choices, selected, replies)
@@ -121,12 +139,15 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
         // Task cancellation is scope-wide. Keep the role worker and UI
         // outside this scope so that a reviewed change can await teardown.
         let session = fork {
-            run_session(config, local, first, selected, ops, updates, installs, requests, events, stop)
+            run_session(config, local, first, selected, ops, incoming, installs, requests, events, stop)
             let _ = stopped.try_send(true)
         }
         result = provide { Live(ops.sink(), installs.sink()) } {
-            window(move app, args, path, true, ops, updates, installs, requests, events, choices, replies)
+            window(move app, args, path, .Some(reader), true, ops, updates, installs, requests, events, choices, replies)
         }
+        updates.close()
+        incoming.close()
+        std.tasks.Task.join_ok(move relay)
         choices.close()
         replies.close()
         stop.close()
@@ -182,7 +203,7 @@ priv fn design_assets() -> str needs { std.sys.Env, std.sys.Process } {
     "blood/design/assets"
 }
 
-priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>) -> u8 needs { ftll.link.OpenSsl, std.sys.Process, std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, PngWriter, ui.desktop.Host } {
+priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>) -> u8 needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Process, std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, PngWriter, ui.desktop.Host } {
     let illustrations_in = std.sync.Channel.new<ArtJob>(4)
     defer illustrations_in.release()
     let illustrations_out = std.sync.Channel.new<Artwork>(2)
@@ -219,7 +240,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
         let artist = fork { illustrations(root, illustrations_in, illustrations_out) }
         let painter = fork { pictures(jobs, ready) }
         let checkpoint = fork { draft_worker(draft_dir, checkpoints, restored) }
-        result = run_window(root, checkpoints, restored, move app, args, path, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
+        result = run_window(root, checkpoints, restored, move app, args, path, wake, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
         checkpoints.close()
         restored.close()
         std.tasks.Task.join_ok(move checkpoint)
@@ -244,7 +265,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     result
 }
 
-priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -291,6 +312,7 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
     }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
+    if !snap && wake is .Some(fd) { desk.wake = .Some(fd.borrow().raw_fd()) }
     let studios = Vec.new_linear<Mounted>()
     defer close_studios(move studios)
     if live { r.set_idle_wait_ms(25) } else if snap { r.set_idle_wait_ms(0) }
@@ -303,13 +325,45 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
     let registered: u64 = 0
     let windows: u64 = 0
     let probe = args.contains("--desktop-probe")
-    while r.next(mut desk, shell, draw_page, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds)) {
+    let profiling = live && std.sys.Env.var("FTLL_PROFILE_SHELL") == .Some("1")
+    let target: Option<str> = if profiling { std.sys.Env.var("FTLL_PROFILE_THREAD") } else { .None }
+    let word = target.is_none()
+    let draws: u64 = 0
+    let reported: u64 = 0
+    let wakes: u64 = 0
+    while r.next(mut desk, shell, |id, state, mut v| {
+        draws += 1
+        draw_page(id, state, mut v)
+    }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds)) {
+        if profiling && draws != reported && desk.store.seq is .Some(seq) {
+            reported = draws
+            std.sys.Stdio.eprintln("shell seq=${seq.value} projects=${desk.store.projects.len()} threads=${desk.store.threads.len()} draws=$draws wakes=$wakes")
+        }
         if desk.pages.is_empty() { break }
+        if profiling && !word && target.is_none() && desk.pages[0].state.nav.page.is_none() {
+            for message in desk.pages[0].state.transcript.messages {
+                for block in message.blocks {
+                    if block.text.starts_with("ORCHID") {
+                        std.sys.Stdio.eprintln("profile word drawn")
+                        word = true
+                        break
+                    }
+                }
+                if word { break }
+            }
+        }
+        if desk.woken && wake is .Some(fd) {
+            wakes += 1
+            desk.woken = false
+            let bytes: [u8; 512] = [0; 512]
+            if (try fd.read(mut bytes)) is .Ok(0) { desk.wake = .None }
+        }
         let first = desk.pages[0].id
         let focused = first
         let front = false
         let changed = false
         let loading = false
+        let polling = false
         for _ in 0..2 {
             let .Ok(result) = illustrations_out.try_recv() else { break }
             for i in 0..desk.pages.len() {
@@ -392,6 +446,10 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                 changed = true
             }
             if checkpoint_turn(mut desk, checkpoints, restored) { changed = true }
+            if desk.store.seq.is_some() && std.mem.replace(mut target, .None) is .Some(id) {
+                desk.pages[0].state.nav.page = .None
+                desk.pages[0].state.watch = .Some(ftll.protocol.ThreadId { value: move id })
+            }
             if changed { for page in desk.pages { r.invalidate(page.id) } }
         }
         if !studios.is_empty() { prune_studios(mut studios, desk) }
@@ -438,6 +496,8 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
             }
             if info.focused { focused = id; front = true }
             let state = desk.pages[i].state
+            if state.preferences.open || state.preferences.setup.open || state.machines.active || desk.pages[i].synth.raw != 0 ||
+               !state.construct.pictures.is_empty() || !state.preferences.host.pending.is_empty() { polling = true }
             let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && state.nav.page.is_none()
             if !draft { desk.pages[i].draft_mounted = false }
             else if !desk.pages[i].draft_mounted && !snap && info.focused {
@@ -526,7 +586,7 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
         if live { retire_threads(mut desk, ops) }
         if !desk.watching.is_empty() { stop_unused(mut desk.watching, ops) }
         if !snap {
-            r.set_idle_wait_ms(if loading { 8 } else if live || !studios.is_empty() { 25 } else { ui.app.DEFAULT_IDLE_WAIT_MS })
+            r.set_idle_wait_ms(if loading { 8 } else if polling || !studios.is_empty() { 25 } else if live { 250 } else { ui.app.DEFAULT_IDLE_WAIT_MS })
         }
         if phone_turn(1,mut desk,mut r,second,preview,mut previous_preview,snap && !live) { changed = true }
         if phone_turn(0,mut desk,mut r,queue,output,mut previous,snap && !live) { changed = true }

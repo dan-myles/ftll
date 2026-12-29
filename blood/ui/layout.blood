@@ -2,7 +2,7 @@ namespace ftll.ui
 
 pub struct Wrap {
     hang: f32 = 0.0
-    extended: bool = false
+    stable: u64 = std.u64.MAX
     paragraph_gap: f32 = 0.0
     width: f32 = 0.0
     font: ui.Font = ui.Font {}
@@ -43,22 +43,23 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
 
 priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f: ui.Font, gap: f32) -> bool needs { ui.WindowHost } {
     let same = line.layout.width == width && line.layout.font == f && line.layout.paragraph_gap == gap
-    if same && !line.layout.extended { return false }
+    if same && line.layout.stable == std.u64.MAX { return false }
     let w = std.mem.replace(mut line.layout, Wrap {})
     let text = line.text
     let lo: u64 = 0
-    if same && w.extended && w.starts.len() > 2 {
+    if same && w.stable != std.u64.MAX && w.starts.len() > 2 {
         // Revisit the last break as a combining character or longer word may move it.
         let stable = w.starts.len() - 3
+        while stable > 0 && w.stops[w.starts[stable + 2]] > w.stable { stable -= 1 }
         lo = w.starts[stable]
         w.starts.truncate(stable)
     } else { w.starts.clear() }
-    if w.extended || w.font != f || w.stops.is_empty() || line.kind == .Table {
+    if w.stable != std.u64.MAX || w.font != f || w.stops.is_empty() || line.kind == .Table {
         w.font = f
         measure(mut w, line, theme, host, lo)
     }
     w.width = width
-    w.extended = false
+    w.stable = std.u64.MAX
     let last = w.stops.len() - 1
     if line.kind == .Table && line.columns > 1 {
         let column = width / line.columns.to_f32()

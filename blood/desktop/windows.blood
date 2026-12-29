@@ -19,6 +19,8 @@ priv struct Desktop {
     badge: Option<u64> = .None
     drafts: DraftStore = DraftStore {}
     discard_files: bool = false
+    wake: Option<i32> = .None
+    woken: bool = false
     restart: bool = false
     removed: bool = false
     local: bool = false
@@ -35,6 +37,7 @@ priv struct Desktop {
 }
 
 priv enum Action {
+    Wake
     Link(ftll.client.LinkInfo)
     Lost
     FocusDraft
@@ -48,6 +51,7 @@ priv enum Action {
 
 priv fn shell(desk: Desktop, mut sh: ui.app.Shell<u64, Action>) {
     sh.on_quit(.Quit)
+    if desk.wake is .Some(fd) { sh.fd(fd, .Wake) }
     for page in desk.pages {
         let id = page.id
         sh.window_with(id, "FTLL", ui.app.WindowSpec {
@@ -72,10 +76,12 @@ priv fn draw_page(id: u64, desk: Desktop, mut v: ui.View<Action>) {
 }
 
 priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost, Cocoa } {
+    if action is .Wake { desk.woken = true; return }
     if mac_busy(desk) { return }
     if desk.removed && !(action is .Quit || action is .Close || action is .Page { msg: .Quit, .. }) { return }
     let target: Option<ftll.protocol.ThreadId> = match action { .OpenThread(_, thread) => .Some(thread.clone()), _ => .None }
     match move action {
+        .Wake => ()
         .FocusDraft => cmds.focus(ftll.ui.draft_field())
         .Lost => {
             for i in 0..desk.pages.len() {
