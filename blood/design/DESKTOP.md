@@ -1,6 +1,7 @@
 # Desktop comparison
 
-[Scene coverage](SCENES.md) lists all 660 desktop scenes in both themes.
+[Scene coverage](SCENES.md) scores 633 desktop scenes in both themes.
+It omits 27 experimental Hill layouts and materials from the 660 reference names.
 It includes the area owner, missing names, dimensions that changed and
 per-pixel and block errors. The [gallery comparison](COMPARISON.md)
 covers the separate design library.
@@ -24,65 +25,44 @@ wrongly selected thread even when the score is low.
 
 ## Integrated capture
 
-At `0d81042cc` the audit checked all 1,320 reference files. Blood drew
-584 pairs, including all 560 ordinary screens, the Hill benchmark and
-23 motion samples. Of those pairs, 410 met the threshold and 174 exceeded
-it. No captures timed out, crashed, changed size or yielded unreadable
-pictures. All 76 missing names returned the unknown-scene diagnostic.
-They comprise 49 motion samples and 27 Hill layout or material studies.
-Twenty-two names duplicate an earlier reference pair in both themes.
+At `1030c73dd` Blood produced both pictures for all 560 ordinary screens,
+the Hill benchmark and 72 timed scenes. Of these 633 pairs, 526 had matching
+dimensions and mean block errors at most 10 in both themes. The remaining
+107 exceeded the threshold in at least one theme. There were 18 names
+with byte-identical references to earlier pairs. The scores below give
+dark first and light second.
 
-- Streaming measured 4.65 and 5.63 in dark and light. The command row
-  now separates its verb from the command and ends with a divider. The
-  list spacing, activity dots and sidebar tint are closer. Text baselines,
-  tool disclosure placement and the title bar still differ.
-- Code Changes measured 13.65 and 14.56. It shows the selected branch,
-  elapsed time, one-line commands, paragraph spacing, colored totals and
-  Review action. Its directory grouping, file tree, highlight colors,
-  card corners and transcript spacing still differ.
-- Read Aloud now opens the diagrams reply with elapsed time, estimated
-  duration and playback controls. It measured 6.26 and 7.46. The diagram
-  routing, formula typography, playback icons and message positions differ.
-- Git and Machines have the most pairs over the threshold, 41 and 33
-  respectively. The review and pairing dialogs still differ in their
-  underlying page, panel layout and scrim. The swarm overview measured
-  7.71 and 9.56. The narrow split still puts usage before the crew.
-- The action palette measured 3.60 and 4.90. Search results include thread,
-  branch, pull request and message details. The input field, clipping of
-  long snippets, sidebar ordering and overlay corners still differ.
-- All Secrets views met the threshold. Compare renders in both themes.
-  Nested side chat renders, but the picture cannot establish whether live
-  navigation through multiple ancestors works.
-
-### Artifact follow-up
-
-After the inventory, all 11 artifact scenes rendered in both themes. Studio
-improved from 13.70 and 15.29 to 6.33 and 7.41. The picker improved from
-11.87 and 12.76 to 7.28 and 9.20. Expanded and shared readers, the share
-sheet, image, JSON and default document still exceeded 10 in at least
-one theme. The sidebar, comment editor, selection highlights and sharing
-controls differ. The scripted Studio shows the example chart without a
-live document, so it cannot authorize external scripts. Live documents
-keep the device-level consent prompt and the library host names.
+- Code Idle measured 8.46 and 9.38, Code Approval 7.14 and 8.06 and
+  Code Changes 12.23 and 13.51. The reply now has a framed code block,
+  shortcut keycaps and coloured edit totals. Text baselines, directory
+  grouping, diff highlights and space around the action row still differ.
+- The palette measured 5.70 and 7.37 and Read Aloud 5.76 and 6.90.
+  Search Message measured 9.49 and 12.06. Blood highlights the matched
+  word. Rune shades the paragraph and shows a work summary before it.
+  The transcript scroll position, diagram routing and playback icons differ.
+- The project identity, new project, group, clone destination and custom
+  snooze dialogs all render. Their corner treatment, text alignment, field
+  heights and the project ordering beneath the scrim differ.
+- Studio measured 7.78 and 9.05 and the expanded reader
+  10.59 and 12.13. The reader header sits higher and has more
+  actions. Rune highlights existing comment anchors. Blood shows separate
+  quote and comment inputs. The share sheet uses a switch for comments.
+  The Studio example uses a local chart. Live documents retain the device
+  consent prompt and display the library hosts.
 
 ### Timed scenes
 
-After the inventory, `motion-side` measured 9.17 and 8.46 at its initial
-frame. Eight samples from 0 to 5,000 ms showed the reading controls open,
-pause, change speed, resume and close as the sidebar opened and closed.
-The split width, fork heading, sidebar rows and text baselines still differ.
-This fixture uses a playback clock and produces no audio. Code and Read
-Aloud also expose the speech controls in snapshots, as Rune attaches its
-recorder in those scenes.
+At 2500 ms, 57 of 72 timed pairs met the threshold. The [motion
+inventory](MOTION.md) identifies which of the 49 additions also changed
+the running app. Eight samples from 0 to 5000 ms showed side chat reading
+controls open, pause, change speed, resume and close as the sidebar opened
+and closed. This fixture uses a playback clock and produces no audio.
 
-On the desktop binary, use `--scene motion-mentions --snap out.png
---at-ms 2200 --light` to replay the file picker after model discovery.
-The same option accepts the feeds in `blood/ui/scene_feed.blood`.
-A live scene receives timed messages. A snapshot applies the events
-through the requested time and settles layout and springs. It can verify
-the selected file, draft and open panels, but cannot measure the spring
-position at that instant. The table compares just the default instant.
-The separate frame measurements below use live transitions.
+Use `--scene motion-mentions --snap out.png --at-ms 2200 --light` on the
+desktop binary to replay the file picker after model discovery. A live
+scene receives timed messages. A snapshot applies the events through the
+requested time and settles layout and springs. The frame measurements
+below use live transitions to check the movement between those states.
 
 ## Earlier baseline
 
@@ -108,7 +88,7 @@ update retry and update all, down 11.50 and 11.04. General settings rose
 0.67 and the two update summaries rose 0.24 each. These figures include
 concurrent changes by screen owners and predate subsequent fixes.
 
-## Side-by-side findings
+### Side-by-side findings at the earlier baseline
 
 - Live devices showed different streams and framing. Device focus used the
   wrong source. Both bundled platform fixtures are now in the design assets.
