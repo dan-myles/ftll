@@ -15,20 +15,35 @@ priv fn registered_copy(db: ftll.store.Db, repo: ftll.protocol.RepoKey) -> Optio
 // Blobs arrive over the authenticated lane before Receive. Never select a
 // destination from the command URL or create a missing registered checkout.
 priv fn repository(data: str, registered: Option<str>, command: ftll.protocol.ReposCommand) -> MachineResult
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
     let key = match command {
-        .Heads { repo } | .Receive { repo, .. } => repo.clone()
+        .Heads { repo } | .Send { repo, .. } | .Receive { repo, .. } => repo.clone()
         _ => fail unsupported_feature("Unknown repository request")
     }
     let parts = key.parts()
     let parent = "$data/repos/${parts[0].replace(":","_")}/${parts[1]}"
     let path = registered.clone() ?? "$parent/${parts[2]}"
-    let held = writer_lock(data,path) catch { _ => fail move_conflict("Cannot lock the repository") }
+    // Publish already holds the checkout lock while asking for this bundle.
+    let held = writer_lock(data,"transfer/${key.as_str()}") catch { _ => fail move_conflict("Cannot lock the repository") }
     defer std.os.close_quiet(move held)
     if registered.is_some() && !(std.sys.Fs.exists("$path/.git") ?? false) { fail move_conflict("The registered checkout is missing") }
     if command is .Heads { .. } {
         let heads = ftll.worktree.heads(path) catch { _ => fail move_conflict("Cannot read repository heads") }
         return MachineResult { reply: .Repos(.Heads { heads: move heads }) }
+    }
+    if command is .Send { branch, excluded, .. } {
+        let origin = move_git(path,["config","--get","remote.origin.url"])?
+        if ftll.protocol.RepoKey.remote(origin) != .Some(key.clone()) { fail move_conflict("The repository origin changed") }
+        let blobs = ftll.blobs.Blobs { dir: "$data/$BLOBS" }
+        let file = blobs.staged_file("push") catch { _ => fail move_conflict("Cannot stage a push bundle") }
+        defer { std.sys.Fs.remove(file) ?? () }
+        let (commit,changed) = ftll.worktree.send_bundle(path,branch,excluded,file) catch { _ => fail move_conflict("Cannot prepare a push bundle") }
+        let bundle: Option<ftll.protocol.BlobRef> = .None
+        if changed {
+            let (blob,size) = blobs.store_file(file) catch { _ => fail move_conflict("Cannot save the push bundle") }
+            bundle = .Some(ftll.protocol.BlobRef { blob, size })
+        }
+        return MachineResult { reply: .Repos(.Bundle { commit: move commit, bundle: move bundle }) }
     }
     let .Receive { url, bundle, default_branch, .. } = command else { fail move_conflict("Expected a Git bundle") }
     let file: Option<str> = .None

@@ -159,7 +159,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             .Question(move pending,questions.clone(),files.clone())
         }
         .Build(command) => plan_build(db,command)?
-        .Repos(.Heads { repo }) | .Repos(.Receive { repo, .. }) => {
+        .Repos(.Heads { repo }) | .Repos(.Send { repo, .. }) | .Repos(.Receive { repo, .. }) => {
             let .Repos(cmd) = call.command else { fail ftll.store.Error.Invalid }
             .Repository(registered_copy(db,repo)?,cmd.clone())
         }
