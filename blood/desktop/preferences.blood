@@ -40,6 +40,20 @@ priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.
                 false
             }
             .Resend(request, command, delivery) => ops.try_send(.Request(move origin, move request, .Core(move command), delivery)).is_ok()
+            .Pair(name) => submit_role(choices, .Ask(move origin, move name))
+            .CancelPair(name) => {
+                if page.reconnect is .Some(key) && page.state.preferences.host.pending.get_view(key) is .Some(.Join(_)) {
+                    page.reconnect = .None
+                    ftll.ui.preference_failed(mut page.state, key, "Pairing cancelled")
+                }
+                submit_role(choices, .Cancel(move origin, move name))
+            }
+            .ConfirmPair(name) => {
+                if page.reconnect.is_none() && submit_role(choices, .Confirm(move origin, move name)) {
+                    page.reconnect = .Some(serial)
+                    true
+                } else { false }
+            }
             .Nearby => submit_role(choices, .Nearby(move origin))
             .Login => submit_role(choices, .Login(move origin))
             request if request is .StartLocal || request is .PairLink => {

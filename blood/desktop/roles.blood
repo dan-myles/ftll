@@ -4,9 +4,18 @@ namespace ftll.desktop
 // this loop. A different peer needs a new session with fresh channels.
 priv enum RoleJob {
     Nearby(ftll.client.Origin)
+    Ask(ftll.client.Origin, str)
+    Confirm(ftll.client.Origin, str)
+    Cancel(ftll.client.Origin, str)
     Local(ftll.client.Origin)
     Link(ftll.client.Origin, ftll.protocol.credential.Secret)
     Login(ftll.client.Origin)
+}
+
+priv fn job_origin(job: RoleJob) -> ftll.client.Origin {
+    match job {
+        .Ask(id, _) | .Cancel(id, _) | .Confirm(id, _) | .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone()
+    }
 }
 
 priv fn discard_role(move job: RoleJob) {
@@ -40,7 +49,8 @@ priv fn select_role(dir: str, move job: RoleJob) -> ftll.client.Launch needs {
             let _ = ftll.client.pair(data, ftll.keychain.open(data), secret.expose(), "FTLL desktop")?
             .Client
         }
-        .Nearby(_) | .Login(_) => fail .Protocol("Choose a role first")
+        .Confirm(_, _) => .Client
+        .Nearby(_) | .Ask(_, _) | .Cancel(_, _) | .Login(_) => fail .Protocol("Choose a role first")
     }
     ftll.client.choose(dir, ftll.client.Choice { role }) catch { _ => fail .Protocol("Cannot save this Mac’s role") }
     ftll.client.launch()?
@@ -55,7 +65,7 @@ priv fn roles(first: bool, jobs: std.sync.Channel<RoleJob>, selected: std.sync.C
     let peers = Map.new<str, ftll.link.Nearby>()
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
-        let origin = match job { .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone() }
+        let origin = job_origin(job)
         if job is .Nearby && choosing {
             peers = discover()
             let names = peers.keys()
@@ -77,6 +87,19 @@ priv fn roles(first: bool, jobs: std.sync.Channel<RoleJob>, selected: std.sync.C
             discard_role(move job)
             if events.send(.Failed(move origin, "Restart FTLL to load the saved role")).is_err() { return }
             continue
+        }
+        if job is .Confirm || job is .Cancel {
+            if events.send(.Failed(move origin, "Start a new pairing request")).is_err() { return }
+            continue
+        }
+        if job is .Ask(_, name) {
+            let .Some(peer) = peers.get_view(name) else {
+                if events.send(.Failed(move origin, "Choose a nearby Construct")).is_err() { return }
+                continue
+            }
+            let .Some(confirmed) = approve_peer(dir, peer, origin, jobs, events) else { continue }
+            origin = move confirmed
+            job = .Confirm(origin.clone(), peer.name.clone())
         }
         match try select_role(dir, move job) {
             .Ok(target) => {

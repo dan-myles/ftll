@@ -4,7 +4,7 @@ Paths are relative to native/apps/desktop. Partial and missing entries block cut
 
 | Rust | Blood | Status |
 |---|---|---|
-| src/main.rs | main.blood, windows.blood, mac.blood | Partial. Scripted scenes, snapshots and macOS integration. Live client in live.blood. Device settings and onboarding use preferences.blood, roles.blood and setup_art.blood. The launch background uses design.sand, tour links use still frames. Nearby approval and switching an active session remain incomplete. |
+| src/main.rs | main.blood, windows.blood, mac.blood | Partial. Scripted scenes, snapshots and macOS integration. Live client in live.blood. Device settings and onboarding use preferences.blood, roles.blood and setup_art.blood. The launch background uses design.sand, tour links use still frames. Nearby approval uses client.ask_confirmed. The desktop confirmation path still needs a live paired-device check. Switching an active session remains incomplete. |
 | src/speech.rs | speech.blood, mac.blood, ../ui/voice.blood | Partial. Native read aloud, speed, pause, stop and Start Dictation menu action. Audible playback and microphone input need integration verification. |
 | src/studio.rs | studio.blood, mac.blood, ../webview | Partial. A native WebKit view per window with document-scoped messages, font files and teardown. Verified the scripted board in a signed app. No native content in headless snaps. Live store writes and custom background still need verification. |
 | Cargo.toml | package.blood | Partial |

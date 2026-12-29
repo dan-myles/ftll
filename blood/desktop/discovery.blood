@@ -2,12 +2,22 @@ namespace ftll.desktop
 
 priv enum RoleReply {
     Nearby(ftll.client.Origin, Vec<str>)
+    Phrase(ftll.client.Origin, str)
     Complete(ftll.client.Origin)
     Failed(ftll.client.Origin, str)
 }
 
 priv fn receive_role(mut desk: Desktop, move event: RoleReply) -> bool {
     match move event {
+        .Phrase(origin, words) => {
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].state.transcript.host != origin.window { continue }
+                ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Phrase(move words))
+                return true
+            }
+            words.zeroize()
+            false
+        }
         .Nearby(origin, names) => local_reply(mut desk, origin, .Nearby(move names))
         .Complete(origin) => local_reply(mut desk, origin, .Completed)
         .Failed(origin, reason) => local_failed(mut desk, origin, move reason)

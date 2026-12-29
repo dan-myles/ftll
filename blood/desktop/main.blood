@@ -33,7 +33,7 @@ pub fn main() -> u8 {
         let choices = std.sync.Channel.new<RoleJob>(4)
         defer choices.release()
         let replies = std.sync.Channel.new<RoleReply>(8)
-        defer replies.release()
+        defer { replies.close_drain { move reply => discard_reply(move reply) } }
         let dark = !args.contains("--light")
         if !name.is_empty() {
             let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
@@ -173,6 +173,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
     if live { app.nav.page = ftll.ui.hub_start() }
     let root = std.sys.Env.var("FTLL_DESIGN_ASSETS") ?? "blood/design/assets"
     let mark = brand_art(root, "construct-64")
+    let home = brand_art(root, "construct-small")
     let wordmark = brand_art(root, "wordmark-small")
     let calendar_minute: i64 = -1
     let tomorrow: Option<i64> = .None
@@ -203,6 +204,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
         if desk.pages.is_empty() { break }
         let first = desk.pages[0].id
         let focused = first
+        let front = false
         let changed = false
         let loading = false
         for _ in 0..2 {
@@ -308,7 +310,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
             }
             let id = desk.pages[i].id
             let .Some(info) = r.window(id) else { continue }
-            if info.focused { focused = id }
+            if info.focused { focused = id; front = true }
             if (desk.pages[i].state.demo || desk.pages[i].state.sample_header) && !desk.pages[i].mounted {
                 let uploaded = false
                 let _ = r.with_window(id) { mut w => uploaded = ftll.ui.mount_sample_image(mut desk.pages[i].state, mut w) }
@@ -324,6 +326,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
             let _ = r.with_window(id) { mut w =>
                 if !desk.pages[i].art_loaded {
                     desk.pages[i].art_loaded = true
+                    if home is .Some(pixels) { desk.pages[i].state.home_mark = ftll.design.upload(mut w, pixels) }
                     if mark is .Some(pixels) { desk.pages[i].state.construct_mark = ftll.design.upload(mut w, pixels) }
                     if wordmark is .Some(pixels) { desk.pages[i].state.wordmark = ftll.design.upload(mut w, pixels) }
                     redraw = true
@@ -379,6 +382,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
                 }
             }
         }
+        if live && !snap { hub_alerts(mut desk, mut r, focused, front) }
         if live { retire_threads(mut desk, ops) }
         if !desk.watching.is_empty() { stop_unused(mut desk.watching, ops) }
         if !snap {

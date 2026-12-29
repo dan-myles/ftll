@@ -13,6 +13,7 @@ priv struct Page {
 
 priv struct Desktop {
     local: bool = false
+    established: bool = false
     store: ftll.client.Store = ftll.client.Store {}
     abandoned: Vec<u64> = []
     threads: Map<ftll.protocol.ThreadId, bool> = Map.new()
@@ -64,6 +65,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
         .Lost => {
             for i in 0..desk.pages.len() {
                 desk.pages[i].linked = false
+                ftll.ui.files_disconnected(mut desk.pages[i].state)
                 desk.pages[i].state.connection = "Disconnected"
                 let id = desk.pages[i].id
                 let effects = ui.Cmds.new<ftll.ui.Msg>()

@@ -48,8 +48,16 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         desk.watching.clear()
         desk.threads.clear()
         desk.terminals.clear()
-        for i in 0..desk.pages.len() { stop_synth(mut desk.pages[i]) }
+        for i in 0..desk.pages.len() {
+            stop_synth(mut desk.pages[i])
+            if desk.established {
+                desk.pages[i].reconnect = .None
+                desk.pages[i].linked = false
+                reset_peer(mut desk.pages[i].state)
+            }
+        }
     }
+    if update is .Connected(_) { desk.established = true }
     match move update {
         .Shell(snapshot) => {
             desk.store.reset(snapshot.clone())
@@ -129,10 +137,7 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.problem = "Could not install FTLL $version"
             app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
         }
-        .Connected(reset) => {
-            if reset && app.side.loaded {
-                ftll.ui.close_preferences(mut app)
-                app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+        .Connected(_) => {
             app.connection = "Connected"
             app.problem = ""
         }
@@ -148,3 +153,14 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
 priv fn release_ops(move sender: std.sync.Sink<ftll.client.Op>) { std.sync.Sink.release(move sender) }
 
 priv fn release_installations(move sender: std.sync.Sink<ftll.client.Installation>) { std.sync.Sink.release(move sender) }
+
+priv fn reset_peer(mut app: ftll.ui.App) {
+    let recovery = ftll.ui.files_before_peer_reset(mut app)
+    ftll.ui.close_preferences(mut app)
+    app = ftll.ui.App {
+        nav: ftll.ui.Navigation { page: ftll.ui.hub_start() },
+        home_mark: app.home_mark, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id,
+        serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "New thread"
+    }
+    ftll.ui.files_after_peer_reset(mut app, move recovery)
+}

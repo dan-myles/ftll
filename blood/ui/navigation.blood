@@ -57,9 +57,10 @@ priv fn watch_thread(mut app: App, move thread: ftll.protocol.ThreadId, mut cmds
 priv fn panel_width(app: App, width: f32) -> Option<f32> {
     if app.nav.panel.is_none() { return .None }
     let side = if app.sidebar && ftll.design.room(width).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }
-    let spare = width - side - ftll.design.SIZE_MAIN_MIN
+    let diff = app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Git && app.git.screen == .Changes
+    let spare = width - side - (if diff { 430.0 } else { ftll.design.SIZE_MAIN_MIN })
     if spare < ftll.design.SIZE_PANEL_MIN { return .None }
-    .Some(std.num.min(ftll.design.SIZE_PANEL, spare))
+    .Some(std.num.min(if diff { ftll.design.CODE_INSPECTOR } else { ftll.design.SIZE_PANEL }, spare))
 }
 
 priv fn area_overlay(app: App, mut v: ui.View<Msg>) {

@@ -1,0 +1,71 @@
+namespace ftll.desktop
+
+// The six words are scoped to this request. Confirmation must come from
+// the same window and target before the client can persist the pairing.
+priv fn offer_phrase(events: std.sync.Channel<RoleReply>, origin: ftll.client.Origin, move words: str) -> bool {
+    match events.try_send(.Phrase(origin.clone(), move words)) {
+        .Ok(_) => true
+        .Err(.Full { item }) | .Err(.Closed { item }) => { discard_reply(move item); false }
+    }
+}
+
+priv fn discard_reply(move reply: RoleReply) {
+    if move reply is .Phrase(_, words) { words.zeroize() }
+}
+
+priv fn approve_peer(dir: str, peer: ftll.link.Nearby, origin: ftll.client.Origin, jobs: std.sync.Channel<RoleJob>, events: std.sync.Channel<RoleReply>) -> Option<ftll.client.Origin> needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Dns, std.sys.Random,
+    ftll.keychain.Security, ftll.link.OpenSsl, std.os.Libc, std.tasks.Tasks
+} {
+    let words = std.sync.Channel.new<str>(1)
+    defer { words.close_drain { move text => text.zeroize() } }
+    let confirm = std.sync.Channel.new<bool>(1)
+    defer confirm.release()
+    let done = std.sync.Channel.new<bool>(1)
+    defer done.release()
+    let data = "$dir/client"
+    let keys = ftll.keychain.open(data)
+    let approved: Option<ftll.client.Origin> = .None
+    scope {
+        let join = fork {
+            let answer = try ftll.client.ask_confirmed(data, keys, peer, "FTLL desktop", words, confirm)
+            let _ = done.try_send(answer is .Ok(name) && name == peer.name)
+            words.close()
+        }
+        let waiting = origin.clone()
+        let displayed = false
+        let confirmed = false
+        loop {
+            if !displayed && words.try_recv() is .Ok(phrase) {
+                if !offer_phrase(events, origin, move phrase) { break }
+                displayed = true
+            }
+            if done.try_recv() is .Ok(ok) {
+                if ok && confirmed { approved = .Some(move waiting) }
+                else { let _ = events.try_send(.Failed(move waiting, "Pairing was not approved")) }
+                break
+            }
+            let received = jobs.recv_timeout(50000000)
+            if received is .Err(.Closed) { break }
+            let .Ok(job) = move received else { continue }
+            let id = job_origin(job)
+            if id.window == origin.window && job is .Cancel(_, name) && name == peer.name {
+                words.close()
+                let _ = events.try_send(.Complete(move id))
+                break
+            }
+            if displayed && !confirmed && id.window == origin.window && job is .Confirm(_, name) && name == peer.name {
+                confirmed = true
+                waiting = move id
+                let _ = confirm.try_send(true)
+                continue
+            }
+            discard_role(move job)
+            if events.try_send(.Failed(move id, "Finish the current pairing first")).is_err() { break }
+        }
+        words.close()
+        confirm.close()
+        std.tasks.Task.join_ok(move join)
+    }
+    approved
+}
