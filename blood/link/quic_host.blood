@@ -31,6 +31,7 @@ priv linear struct Remote {
     paused: bool = false,
     ended: bool = false,
     offered: bool = false,
+    again: bool = false,
     name: str = "",
     role: ftll.protocol.Role = .Client,
     relayed: Option<u64> = .None,
@@ -46,8 +47,11 @@ pub linear struct QuicHost {
     priv left: Vec<u64> = [],
     priv forwards: Map<u16,str> = Map.new(),
     priv changed: bool = false,
+    priv again: bool = false,
     priv report_at: u64 = 0,
 }
+
+pub fn QuicHost.next_id(host: QuicHost) -> u64 { host.next }
 
 pub fn QuicHost.open(fd: view std.os.Fd, key: MachineKey, welcome: ftll.protocol.Welcome, first: u64, limits: HostLimits) -> QuicHost from { fd }
     needs { OpenSsl,std.os.Libc } fails { LinkError,std.os.Errno } {
@@ -209,7 +213,7 @@ priv fn read_remote(mut peer: Remote,i: u64,bridge: HostBridge,limit: u32,now: u
         match frame {
             .Handshake(_) => fail .InvalidHandshake,
             .Goodbye(_) => fail .Closed,
-            .Ping(n) => { queue_remote(mut peer,.Pong(n),now)?; return true },
+            .Ping(n) => { peer.again = true; queue_remote(mut peer,.Pong(n),now)?; return true },
             .Pong(_) | .Unknown(_) => return peer.streams[0].input.offer.is_empty(),
             _ => (),
         }
@@ -234,24 +238,29 @@ priv fn read_remote(mut peer: Remote,i: u64,bridge: HostBridge,limit: u32,now: u
 
 priv fn advance_remote(mut peer: Remote,bridge: HostBridge,welcome: ftll.protocol.Welcome,limits: HostLimits,now: u64)
     needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    peer.again = false
     if now >= peer.deadline { fail .Timeout }
     if peer.admission != .Live { remote_handshake(mut peer,bridge,welcome,now)?; return }
     if now >= peer.ping {
         queue_remote(mut peer,.Ping(now),now)?
         peer.ping = now+KEEPALIVE_NS
     }
-    for _ in 0..8 { if !new_wire(mut peer,true,now)? { break } }
+    for n in 0..8 {
+        if !new_wire(mut peer,true,now)? { break }
+        if n == 7 { peer.again = true }
+    }
     let pending: u64 = 0
     let i: u64 = 0
     while i < peer.streams.len() {
         if now >= peer.streams[i].deadline { fail .Timeout }
         let _ = flush_wire(mut peer.streams[i])?
         pending += peer.streams[i].output.size
-        for _ in 0..8 {
+        for n in 0..8 {
             // LaneEnd closes the data direction only. The peer can still
             // grant credit until our own data direction is finished.
             if (peer.streams[i].received_end && peer.streams[i].sent_end) || bridge.ingress.len() >= 1000 { break }
             if !read_remote(mut peer,i,bridge,welcome.max_frame,now)? { break }
+            if n == 7 { peer.again = true }
         }
         if peer.streams[i].received_end && peer.streams[i].sent_end && peer.streams[i].output.size == 0 {
             if peer.streams[i].io.ssl is .Some(stream) { let _ = OpenSsl.conclude(stream,0) }
@@ -271,6 +280,7 @@ priv fn advance_remote(mut peer: Remote,bridge: HostBridge,welcome: ftll.protoco
 pub fn QuicHost.tick(mut host: QuicHost,bridge: HostBridge)
     needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
     let now = std.sys.Clock.now()
+    host.again = false
     if OpenSsl.events(host.listener.handle) < 0 { fail .Tls }
     while !host.left.is_empty() {
         if bridge.ingress.len() >= 1024 { return }
@@ -280,13 +290,15 @@ pub fn QuicHost.tick(mut host: QuicHost,bridge: HostBridge)
     let pending: u64 = 0
     let i: u64 = 0
     while i < host.peers.len() {
-        let live = host.peers[i].admission == .Live
+        let before = host.peers[i].admission
+        let live = before == .Live
         if host.peers[i].ended || (try advance_remote(mut host.peers[i],bridge,host.welcome,host.limits,now)).is_err() {
             if live { host.changed = true }
             if host.peers[i].announced { host.left.push(host.peers[i].slot) }
             let peer = host.peers.swap_remove(i) catch { _ => fail .Closed }
             dispose_remote(move peer)
         } else {
+            if before != host.peers[i].admission || host.peers[i].again { host.again = true }
             if host.peers[i].admission != .Live { pending += 1 }
             else if !live {
                 host.changed = true
@@ -305,6 +317,7 @@ pub fn QuicHost.tick(mut host: QuicHost,bridge: HostBridge)
             OpenSsl.free(handle)
             continue
         }
+        host.again = true
         host.peers.push_linear(Remote { slot: host.next, raw: host.listener.raw, handle,
             streams: Vec.new_linear<Wire>(),handshake: Handshake.listen(),deadline: now+host.limits.handshake_ns })
         host.next += 1
@@ -330,6 +343,7 @@ pub fn QuicHost.upgrade(mut host: QuicHost,paths: Paths,addrs: Vec<std.sys.Socke
         let nonce = std.sys.Random.bytes(32)?
         let offer = parse_offer(host.peers[i].key,nonce,host.peers[i].streams[0].input.offer)
         if !offer.addrs.is_empty() && paths.commands.try_send(move offer).is_ok() {
+            host.again = true
             queue_ws(mut host.peers[i].streams[0].output,0,path_offer(nonce,addrs),std.sys.Clock.now())
         }
     }
@@ -365,4 +379,28 @@ pub fn QuicHost.routes(mut host: QuicHost,paths: Paths,relay: ftll.protocol.mach
         links.push(move item)
     }
     .Some(move links)
+}
+
+// Query the timer without processing more packets after the last read.
+// Processing a fresh datagram here could strand plaintext in OpenSSL.
+priv fn quic_until(handle: std.ffi.MutPtr<u8>, now: u64) -> u64 needs { OpenSsl } fails { LinkError } {
+    let ms = OpenSsl.timeout(handle)
+    if ms < 0 { fail .Tls }
+    now + ms.to_u64()*1000000
+}
+
+pub fn QuicHost.deadline(host: QuicHost,bridge: HostBridge) -> u64 needs { OpenSsl,std.sys.Clock } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    if host.again || (!host.left.is_empty() && bridge.ingress.len() < 1024) { return now }
+    let end = std.num.min(host.report_at,quic_until(host.listener.handle,now)?)
+    for peer in host.peers {
+        end = std.num.min(end,peer.deadline)
+        if peer.admission == .Live { end = std.num.min(end,peer.ping) }
+        for wire in peer.streams {
+            end = std.num.min(end,wire.deadline)
+            if wire.output.size > 0 { end = std.num.min(end,wire.output.until) }
+            if peer.admission == .Live && !(wire.received_end && wire.sent_end) && wire.io.ssl is .Some(p) && bridge.ingress.len() < 1000 && OpenSsl.pending(p) > 0 { return now }
+        }
+    }
+    end
 }

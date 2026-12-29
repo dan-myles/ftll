@@ -10,6 +10,9 @@ priv linear struct Subscriber {
     id: u64,
     io: Stream,
     phase: RelayPhase = .Tls,
+    writable: bool = false,
+    want_write: bool = false,
+    again: bool = false,
     deadline: u64,
     check: u64 = 0,
     ping: u64 = 0,
@@ -26,8 +29,12 @@ pub linear struct RelayHost {
     priv identity: ServerIdentity,
     priv peers: Vec<Subscriber>,
     priv next: u64,
+    priv paused: bool = false,
+    priv retry: u64 = 0,
     pub port: u16,
 }
+
+pub fn RelayHost.next_id(host: RelayHost) -> u64 { host.next }
 
 pub fn RelayHost.open(addr: std.sys.SocketAddr,key: MachineKey,first: u64) -> RelayHost
     needs { std.sys.Net,std.os.Libc,OpenSsl } fails { std.sys.IoError,std.os.Errno,LinkError } {
@@ -166,11 +173,13 @@ priv fn websocket_packet(mut sub: Subscriber,now: u64) -> Option<Vec<u8>> fails 
 
 priv fn advance_subscriber(mut sub: Subscriber,bridge: HostBridge,now: u64,mut scratch: [u8],mut packets: Vec<Vec<u8>>)
     needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    sub.want_write = false
+    sub.again = false
     if sub.phase == .Closed || now >= sub.deadline { fail .Closed }
     if sub.phase == .Tls {
         let .Some(p) = sub.io.ssl else { fail .Tls }
         let rc = OpenSsl.step(p)
-        if rc == -2 || rc == -3 { return }
+        if rc == -2 || rc == -3 { sub.want_write = rc == -3; return }
         if rc != 1 { fail .Tls }
         sub.phase = .Upgrade
     }
@@ -184,7 +193,7 @@ priv fn advance_subscriber(mut sub: Subscriber,bridge: HostBridge,now: u64,mut s
             queue_ws(mut sub.out,9,[],now)
             sub.ping = now+15000000000
         }
-        let _ = flush_outbox(mut sub.out,sub.io)?
+        if flush_outbox(mut sub.out,sub.io)? is .Wait(w) { sub.want_write = w.events == std.os.POLLOUT }
     }
     for _ in 0..32 {
         if sub.phase == .Joined {
@@ -195,7 +204,7 @@ priv fn advance_subscriber(mut sub: Subscriber,bridge: HostBridge,now: u64,mut s
             }
         }
         let n = match sub.io.try_read(mut scratch,sub.deadline)? {
-            .Wait(_) => return,
+            .Wait(w) => { if w.events == std.os.POLLOUT { sub.want_write = true }; return },
             .Ready(count) => count,
         }
         let before = sub.input.len()
@@ -213,25 +222,39 @@ priv fn advance_subscriber(mut sub: Subscriber,bridge: HostBridge,now: u64,mut s
             }
         }
     }
+    sub.again = true
 }
 
-pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) -> bool needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+pub fn RelayHost.watch(host: RelayHost,mut poll: std.sys.Poller) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let read = std.sys.Interest.of(.Readable)
+    if !host.paused { std.sys.Poll.register_fd(mut poll,host.fd.borrow(),std.sys.Token { raw: 1 },read)? }
+    std.sys.Poll.register_fd(mut poll,host.qad.fd.borrow(),std.sys.Token { raw: 2 },read)?
+}
+
+pub fn RelayHost.unwatch(host: RelayHost,mut poll: std.sys.Poller) needs { std.sys.Poll } fails { std.sys.IoError } {
+    if !host.paused { std.sys.Poll.deregister_fd(mut poll,host.fd.borrow())? }
+    std.sys.Poll.deregister_fd(mut poll,host.qad.fd.borrow())?
+}
+
+pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge,mut poll: std.sys.Poller) -> u64
+    needs { OpenSsl,std.os.Libc,std.sys.Clock,std.sys.Poll } fails { LinkError,std.sys.IoError } {
     let now = std.sys.Clock.now()
-    let traffic = false
-    discovery_tick(mut host.qad,now)
+    discovery_tick(mut host.qad,now)?
+    let end = quic_until(host.qad.listener,now)?
+    for peer in host.qad.peers { end = std.num.min(end,peer.deadline) }
     let i: u64 = 0
     let pending: u64 = 0
     let scratch: [u8; 8192] = [0;8192]
     while i < host.peers.len() {
         let packets: Vec<Vec<u8>> = []
         if (try advance_subscriber(mut host.peers[i],bridge,now,mut scratch,mut packets)).is_err() {
+            std.sys.Poll.deregister(mut poll,host.peers[i].io.input)?
             let sub = host.peers.swap_remove(i) catch { _ => fail .Closed }
             drop_subscriber(move sub)
             continue
         }
         if host.peers[i].phase != .Joined { pending += 1 }
         for body in move packets {
-            traffic = true
             let destination = body.slice(1,33)
             let frame = move body
             frame[0] += 2
@@ -245,16 +268,41 @@ pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) -> bool needs { Op
         i += 1
     }
     for _ in 0..64 {
-        if pending >= 64 || host.peers.len() >= 4096 { break }
-        let .Ok(fd) = try std.os.accept_nonblocking(host.fd) else { break }
+        if pending >= 64 || host.peers.len() >= 4096 || now < host.retry { break }
+        let fd = std.os.accept_nonblocking(host.fd) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN { break }
+                if code == std.os.EMFILE || code == std.os.ENFILE || code == std.os.ENOBUFS || code == std.os.ENOMEM {
+                    host.retry = now+250000000
+                    break
+                }
+                if code == std.os.EINTR || code == std.os.ECONNABORTED { continue }
+                fail .Io(code)
+            }
+        }
         let raw = fd.borrow().raw_fd()
         let .Some(p) = OpenSsl.create(raw,2,host.identity.cert,host.identity.key) else { std.os.close_quiet(move fd); continue }
         let io = Stream { input: raw,output: raw,owned: .Some(move fd),ssl: .Some(p) }
+        errdefer io.close()
+        std.sys.Poll.register(mut poll,raw,std.sys.Token { raw: host.next },std.sys.Interest.of(.Readable))?
         host.peers.push_linear(Subscriber { id: host.next,io,deadline: now+HANDSHAKE_NS })
         host.next += 1
         pending += 1
     }
-    traffic || pending > 0
+    // A full listener is level-triggered. Leave it off the poller until
+    // an admission, disconnect or resource retry frees a slot.
+    let pause = pending >= 64 || host.peers.len() >= 4096 || now < host.retry
+    if pause != host.paused {
+        if pause { std.sys.Poll.deregister_fd(mut poll,host.fd.borrow())? }
+        else { std.sys.Poll.register_fd(mut poll,host.fd.borrow(),std.sys.Token { raw: 1 },std.sys.Interest.of(.Readable))? }
+        host.paused = pause
+    }
+    if now < host.retry { end = std.num.min(end,host.retry) }
+    // A later sender may have queued a datagram on an earlier peer.
+    for j in 0..host.peers.len() {
+        end = std.num.min(end,subscriber_interest(mut host.peers[j],mut poll)?)
+    }
+    end
 }
 
 pub fn RelayHost.rebind(mut host: RelayHost,addr: std.sys.SocketAddr) needs { std.sys.Net,std.os.Libc,OpenSsl } fails { std.sys.IoError,std.os.Errno,LinkError } {
@@ -265,4 +313,19 @@ pub fn RelayHost.rebind(mut host: RelayHost,addr: std.sys.SocketAddr) needs { st
     close_discovery(std.mem.replace(mut host.qad,move next))
     let old = std.mem.replace(mut host.fd,move fd)
     std.os.close_quiet(move old)
+}
+
+priv fn subscriber_interest(mut sub: Subscriber,mut poll: std.sys.Poller) -> u64 needs { std.sys.Poll } fails { std.sys.IoError } {
+    let write = sub.want_write || sub.out.size > 0
+    if write != sub.writable {
+        let flags = std.sys.Interest.of(.Readable)
+        if write { flags = flags.with(.Writable) }
+        std.sys.Poll.modify(mut poll,sub.io.input,std.sys.Token { raw: sub.id },flags)?
+        sub.writable = write
+    }
+    if sub.again { return 0 }
+    let end = sub.deadline
+    if sub.out.size > 0 { end = std.num.min(end,sub.out.until) }
+    if sub.phase == .Joined { end = std.num.min(end,std.num.min(sub.check,sub.ping)) }
+    end
 }

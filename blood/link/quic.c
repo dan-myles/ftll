@@ -99,12 +99,16 @@ SSL *ftll_ssl_stream(SSL *s, int accept) {
                   : SSL_new_stream(s, SSL_STREAM_FLAG_NO_BLOCK);
 }
 
-int ftll_ssl_events(SSL *s) {
+int ftll_ssl_timeout(SSL *s) {
     struct timeval tv;
     int infinite = 0;
-    if (!SSL_handle_events(s) || !SSL_get_event_timeout(s, &tv, &infinite)) return -1;
+    if (!SSL_get_event_timeout(s, &tv, &infinite)) return -1;
     if (infinite || tv.tv_sec > 10) return 10000;
     return (int)(tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000);
+}
+
+int ftll_ssl_events(SSL *s) {
+    return SSL_handle_events(s) ? ftll_ssl_timeout(s) : -1;
 }
 
 void ftll_ssl_refuse(SSL *s, const unsigned char *reason, size_t len) {

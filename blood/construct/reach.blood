@@ -103,6 +103,7 @@ priv fn set_reach(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: L
     try {
         if iroh {
             if bridge.rebind.try_send(choice.clone()).is_err() { fail error.clone() }
+            bridge.notify_driver()
             let until = std.sys.Clock.now()+250000000
             loop {
                 let now = std.sys.Clock.now()
@@ -116,14 +117,14 @@ priv fn set_reach(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: L
         save_reach(listener,reach)?
     } catch {
         Rejected { code,message } => {
-            if iroh { let _ = bridge.rebind.try_send(listener.bound.clone()) }
+            if iroh { let _ = bridge.rebind.try_send(listener.bound.clone()); bridge.notify_driver() }
             std.os.close_quiet(move next)
             fail Rejected { code,message }
         }
     }
     host.replace_listener(mut socket,move next) catch {
         _ => {
-            if iroh { let _ = bridge.rebind.try_send(listener.bound.clone()) }
+            if iroh { let _ = bridge.rebind.try_send(listener.bound.clone()); bridge.notify_driver() }
             if saved_reach(listener.bound) is .Some(old) { save_reach(listener,old)? }
             fail error.clone()
         }

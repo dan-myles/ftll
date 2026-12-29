@@ -32,8 +32,8 @@ priv fn close_discovery(move server: Discovery) needs { OpenSsl,std.os.Libc } {
     std.os.close_quiet(move fd)
 }
 
-priv fn discovery_tick(mut server: Discovery,now: u64) needs { OpenSsl } {
-    if OpenSsl.events(server.listener) < 0 { return }
+priv fn discovery_tick(mut server: Discovery,now: u64) needs { OpenSsl } fails { LinkError } {
+    if OpenSsl.events(server.listener) < 0 { fail .Tls }
     for _ in 0..32 {
         let .Some(ssl) = OpenSsl.connection(server.listener) else { break }
         if server.peers.len() >= 64 { OpenSsl.free(ssl); continue }

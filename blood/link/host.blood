@@ -445,6 +445,7 @@ priv fn wait_sockets(mut host: Host, listener: std.os.Fd, identity: ServerIdenti
 pub const BRIDGE_FIRST: u64 = 9223372036854775808
 
 pub enum BridgeEvent {
+    Reset
     Check(u64, Vec<u8>, Option<str>, bool)
     Hello(u64, ftll.protocol.Hello, Vec<u8>)
     Message(u64, Frame)
@@ -461,6 +462,7 @@ pub enum BridgeOutput {
 }
 
 pub struct HostBridge {
+    priv driver: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>
     pub rebind: std.sync.Channel<str>
     pub network: std.sync.Channel<ftll.protocol.machine.Network>
     pub ingress: std.sync.Channel<BridgeEvent>
@@ -469,7 +471,7 @@ pub struct HostBridge {
 }
 
 pub fn HostBridge.new(waker: std.sys.Waker) -> HostBridge {
-    HostBridge { rebind: std.sync.Channel.new<str>(4), network: std.sync.Channel.new<ftll.protocol.machine.Network>(16), ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
+    HostBridge { driver: std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None), rebind: std.sync.Channel.new<str>(4), network: std.sync.Channel.new<ftll.protocol.machine.Network>(16), ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
 }
 
 // Close both channels before joining a driver that may be waiting on either.
@@ -478,10 +480,14 @@ pub fn HostBridge.stop(bridge: HostBridge) {
     bridge.network.close()
     bridge.ingress.close()
     bridge.egress.close()
+    bridge.notify_driver()
 }
 
 pub fn HostBridge.release(move bridge: HostBridge) {
-    let HostBridge { rebind, network, ingress, egress, waker } = move bridge
+    let HostBridge { driver, rebind, network, ingress, egress, waker } = move bridge
+    std.sync.Shared.release_mutex_with(move driver) { move old =>
+        match move old { .Some(wake) => std.sys.Waker.release(move wake), .None => () }
+    }
     std.sync.Channel.release(move rebind)
     std.sync.Channel.release(move network)
     std.sync.Channel.release(move ingress)
@@ -533,4 +539,28 @@ pub fn Host.clear_listeners(mut host: Host) needs { std.os.Libc, std.sys.Poll } 
     let extra = std.mem.replace(mut host.extra, Vec.new_linear<std.os.Fd>())
     for fd in extra { std.sys.Poll.deregister_fd(mut host.poll, fd.borrow()) ?? () }
     Vec.drain_with(move extra) { move fd => std.os.close_quiet(move fd) }
+}
+
+// The driver creates a fresh poller on recovery. Take a reference under
+// the lock so a concurrent replacement cannot free it during a wake.
+pub fn HostBridge.watch(bridge: HostBridge, mut poll: std.sys.Poller) fails { std.sys.IoError } {
+    let next = poll.waker(std.sys.WAKE_TOKEN)?
+    defer std.sys.Waker.release(move next)
+    let old = std.sync.Shared.with_mutex(bridge.driver) { mut slot =>
+        std.mem.replace(mut slot,.Some(next.share()))
+    }
+    match move old { .Some(wake) => std.sys.Waker.release(move wake), .None => () }
+}
+
+pub fn HostBridge.notify_driver(bridge: HostBridge) {
+    let wake: Option<std.sys.Waker> = std.sync.Shared.with_mutex(bridge.driver) { mut slot =>
+        if slot is .Some(w) { .Some(w.share()) } else { .None }
+    }
+    match move wake {
+        .None => return,
+        .Some(w) => {
+            w.wake()
+            std.sys.Waker.release(move w)
+        }
+    }
 }

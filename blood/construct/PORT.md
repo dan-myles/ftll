@@ -51,7 +51,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `lib.rs` | [config.blood](config.blood), [subjects.blood](subjects.blood) | Startup, lock and subject interface. Registered jobs run serially per name. Automatic event delivery remains. |
 | `listen.rs` | [listen.blood](listen.blood), [reach.blood](reach.blood), [config.blood](config.blood) | TCP, TLS, specific addresses and inherited loopback listener. |
 | `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |
-| `network.rs` | [network.blood](network.blood), [quic_host.blood](../link/quic_host.blood) | Concurrent QUIC sessions, lane streams, peer admission, network status and mDNS. machine.network reports authenticated QUIC peers and route changes. TCP links and separate LAN classification remain. |
+| `network.rs` | [network.blood](network.blood), [quic_host.blood](../link/quic_host.blood) | Concurrent QUIC sessions, lane streams, peer admission, network status and mDNS. machine.network reports authenticated QUIC peers, route changes and listener retry status. TCP links and separate LAN classification remain. |
 | `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic sweep while handling links. |
 | `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | [placement.blood](placement.blood) selects current checkouts by role, load and slots and pins models and layouts. Event decoration. Explicit home preference remains. |
 | `push.rs` | [push.blood](push.blood) | Generation checks, coalescing and retry helper. A standalone probe exercised link-up and change dispatch. Feature owners still drive their own pushes. |
@@ -82,3 +82,23 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | [Atomic pin and switch](transfer.blood), [restartable driver](transfer_driver.blood), verified blob lanes and durable release or rollback. Automatic repository checkout and retargeting live Git streams remain. |
 | `update.rs` |  | Missing |
 | `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. A standalone probe verified duplicate suppression and retry delay. Feature schedulers still run independently. |
+
+
+## Network recovery checks
+
+The construct waits on the QUIC and address discovery sockets, relay listener,
+subscriber sockets and broker waker. OpenSSL timers, peer deadlines, relay
+membership checks and mDNS determine when to wake without traffic. A driver
+failure retires the previous sessions and retries after 250 ms, doubling to
+30 seconds. A 30-second run resets that delay.
+
+Local checks used throwaway homes and explicit private relay mode. Holding the
+configured relay port busy produced three increasing retry delays in
+`machine.network`. Releasing it restored service. A separate build injected
+a driver failure with direct and relay sessions live. Both resumed with the
+same construct process and previously advertised ports. For a sleep and
+network-change check, the construct and two clients were suspended for 22
+seconds. A UDP proxy changed its source port and the reconnecting relay
+client got a new forwarded TCP connection. Both resumed their saved cursors
+and received fresh `machine.network` replies. This exercised local forwarding
+and process suspension. Physical sleep and a WAN switch remain untested.

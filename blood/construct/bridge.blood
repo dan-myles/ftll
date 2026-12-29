@@ -8,6 +8,8 @@ priv struct Transport {
 }
 
 priv fn flush_bridge(mut transport: Transport, bridge: ftll.link.HostBridge) {
+    if transport.output.is_empty() { return }
+    defer bridge.notify_driver()
     loop {
         let .Some(message) = transport.output.pop_front() else { return }
         match bridge.egress.try_send(move message) {
@@ -23,9 +25,16 @@ priv fn bridge_events(mut transport: Transport, bridge: ftll.link.HostBridge, mu
     if !transport.output.is_empty() { return }
     // Drain at most a channel's capacity per turn. Each transport wakes the
     // shared poller on publication and after making room on the return path.
+    let consumed = false
     for _ in 0..1024 {
         let .Ok(event) = bridge.ingress.try_recv() else { break }
+        consumed = true
         let slot = match event {
+            .Reset => {
+                for slot in transport.endpoints.keys_view() { events.push(.Left(slot)) }
+                transport.paused.clear()
+                continue
+            }
             .Hello(id, _, _) | .Message(id, _) | .Left(id) | .Paused(id) | .Drained(id) => id
             .Check(id, key, token, relay) => {
                 transport.output.push_back(.Checked(id, key.len() == 32 && allowed(key, token, relay)))
@@ -59,8 +68,9 @@ priv fn bridge_events(mut transport: Transport, bridge: ftll.link.HostBridge, mu
                 let _ = transport.paused.remove(slot)
                 events.push(.Left(slot))
             }
-            .Check(_, _, _, _) => {}
+            .Check(_, _, _, _) | .Reset => {}
         }
     }
+    if consumed { bridge.notify_driver() }
     if bridge.ingress.len() > 0 { bridge.waker.wake() }
 }
