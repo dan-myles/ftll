@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct GitReplacement {
+    placement: Option<ftll.protocol.placement.Place> = .None
     old: ftll.protocol.ThreadId
     revision: u64
     draft: str
@@ -45,11 +46,13 @@ fn git_choose_workspace(mut app: App, detail: str, move workspace: ftll.protocol
 }
 
 fn git_replacement_current(app: App, change: GitReplacement) -> bool {
-    git_movable(app) && app.thread == change.old && app.draft == change.draft &&
+    git_movable(app) && app.mentioned.is_empty() && app.excerpts.is_empty() && app.composer.undelivered.is_empty() &&
+        app.thread == change.old && app.draft == change.draft &&
         app.side.list.index.lookup(change.old) is .Some(i) && app.side.list.rows[i].revision == change.revision
 }
 
 priv fn git_destination(change: GitReplacement, thread: ftll.protocol.Thread) -> bool {
+    if change.placement is .Some(.Machine { machine }) && thread.machine != .Some(machine.clone()) { return false }
     if change.workspace is .Local { return thread.workspace.is_none() }
     let .Some(w) = thread.workspace else { return false }
     if !w.worktree || w.parked.is_some() || !w.repositories.is_empty() { return false }
@@ -81,6 +84,15 @@ fn git_finish_move(mut app: App, thread: ftll.protocol.Thread) {
         !(app.drafts.get_view(change.old) is .Some(old) && old.draft == change.draft && old.files.is_empty() && old.quote.is_empty()) ||
         !(app.side.list.index.lookup(change.old) is .Some(i) && app.side.list.rows[i].revision == change.revision) {
         app.notice = .Some("Kept the original thread because its draft or activity changed")
+        return
+    }
+    if change.placement is .Some(place) {
+        match place {
+            .Auto => { let _ = app.side.places.remove(thread.project.value) }
+            .Machine { machine } => app.side.places.insert(thread.project.value.clone(),machine.clone())
+        }
+        let handle = area_follow(mut app,.Side,.SubscribeThread { thread: change.old.clone() })
+        app.side.host_check = .Some((handle,move change))
         return
     }
     side_keep_workspace(mut app.side, thread.project, !(change.workspace is .Local))

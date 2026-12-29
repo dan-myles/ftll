@@ -21,14 +21,14 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         "fleet-thread-builds", "fleet-thread-device", "machines-actions", "machines-client",
         "machines-list", "machines-map-four", "machines-map-link", "machines-map-local",
         "machines-map-node", "machines-map-one", "machines-map-viewer", "machines-offline-thread",
-        "machines-pair-link", "machines-picker", "repo-preparing", "machines-remirror", "machines-ssh-joined",
+        "machines-pair-link", "machines-picker", "repo-preparing", "host-picker", "machines-remirror", "machines-ssh-joined",
         "machines-ssh-progress", "machines-threads", "machines-update", "motion-boat",
         "motion-fleet-map", "motion-machines", "motion-move", "move-dialog",
         "move-failed", "move-moved", "move-moving", "machines-config"
     ]
     if !names.contains(name) { return .None }
     let panel = name == "fleet-thread-device" || name == "fleet-thread-builds"
-    let overview = name == "repo-preparing" || name == "boat-setup" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
+    let overview = name == "host-picker" || name == "repo-preparing" || name == "boat-setup" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
     let .Some(app) = (if panel || overview || name == "machines-picker" { scene("streaming",dark) } else { side_area_scene("sidebar", dark) }) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
     app.nav.page = .Some(Route { area: .Machines, path: name.clone() })
@@ -179,13 +179,29 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         }
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "build" }, name: "build-box", role: .Satellite, status: .Pending, created: 0, phrase: .Some("cedar banjo atlas cliff amber cloud") })
     }
-    if name == "repo-preparing" {
+    if name == "repo-preparing" || name == "host-picker" {
         let url = "https://github.com/acme/website.git"
         app.side.list.projects[1].repo = ftll.protocol.RepoKey.remote(url)
         app.side.list.projects[1].remote = .Some(url.clone())
         app.side.list.projects[1].checkouts = [ftll.protocol.placement.Checkout { machine: f.machines[0].machine.id.clone(), path: "/src/website" }]
-        app.side.opening = .Some(1)
-        app.side.place_request = .Some((1,app.side.list.projects[1].id.clone(),.Some(host.clone())))
+        if name == "repo-preparing" {
+            app.side.opening = .Some(1)
+            app.side.place_request = .Some((1,app.side.list.projects[1].id.clone(),.Some(host.clone())))
+        } else {
+            let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-new" }, project: app.side.list.projects[1].id.clone(), title: "New thread",
+                machine: .Some(f.machines[0].machine.id.clone()), backend: "opencode", status: .Idle, created_at: 0, updated_at: app.now_ms }
+            app.side.list.projects[1].checkouts.push(ftll.protocol.placement.Checkout { machine: f.machines[2].machine.id.clone(), path: "/src/website" })
+            app.side.list.record(ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: 2 }, at: app.now_ms, event: .Core(.ThreadCreated { thread: thread.clone() }) })
+            switch_thread(mut app,thread.id.clone())
+            app.project_id = thread.project.clone()
+            app.project = "website"
+            app.status = "New thread"
+            app.model = "Big pickle"
+            app.machines.active = false
+            app.nav.page = .None
+            area_receive(mut app,.Thread(ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 2 }, thread, runs: [], items: [] }))
+            app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "host-picker" })
+        }
     }
     if name == "machines-approve" {
         app.machines.change = .Some(MachineChange { action: "Approve", title: "Approve build-box?", detail: "Only approve if both screens show “cedar banjo atlas cliff amber cloud”. This satellite will join your fleet.", command: .Machine(.DeviceApprove { device: f.devices[0].id.clone(), scopes: .Some([]) }) })

@@ -1,0 +1,119 @@
+namespace ftll.ui
+
+// Until the first message, placement can replace the empty thread. Once
+// there is history the transcript's Move action transfers it instead.
+priv fn host_choices(app: App) -> Vec<ftll.protocol.MachineId> {
+    let result: Vec<ftll.protocol.MachineId> = []
+    if !git_movable(app) || app.side.opening.is_some() || app.side.host_check.is_some() || app.git.replacement.is_some() ||
+        app.git.retiring.is_some() || app.git.pending.is_some() || app.connection != "Connected" ||
+        !app.excerpts.is_empty() || !app.mentioned.is_empty() || !app.composer.undelivered.is_empty() { return result }
+    let .Some(f) = app.machines.fleet else { return result }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return result }
+    let row = app.side.list.rows[i]
+    if row.deleted || row.data.machine.is_none() || row.data.sidebar.waiting_for_slot == .Some(true) || (row.moving is .Some(x) && !x.step.is_over()) { return result }
+    let .Some(p) = app.side.list.project_index.lookup(app.project_id) else { return result }
+    let project = app.side.list.projects[p]
+    let cold: Vec<ftll.protocol.MachineId> = []
+    for e in f.machines {
+        if e.host is .Some(h) && (!h.roles.threads || (h.roles.cordon ?? false)) { continue }
+        let id = e.machine.id
+        if !thread_checkout(app,project,id) { continue }
+        if for c in project.checkouts { if c.machine == id { break true } } else { false } {
+            result.push(id.clone())
+        } else { cold.push(id.clone()) }
+    }
+    for id in cold { result.push(id.clone()) }
+    result
+}
+
+priv fn host_chip(app: App, mut v: ui.View<Msg>, compact: bool) {
+    if host_choices(app).len() < 2 { return }
+    let pin = app.side.places.lookup(app.project_id.value)
+    let label = if pin.is_some() { side_machine_name(app,pin) } else { "Any machine" }
+    let open = app.nav.sheet is .Some(r) && r.area == .Machines && r.path == "host-picker"
+    let icon = compact || v.measure_text(label,app.theme.font(ftll.design.TEXT_UI)) > 140.0
+    ftll.design.composer_choice(mut v,app.theme,"host-chip",if icon { "" } else { label.clone() },if icon { ftll.design.GLYPH_SERVER } else { "" },open)
+    v.on_click(.Machines(.HostMenu))
+    v.describe_click_label("Where this thread runs · $label")
+}
+
+priv fn host_menu(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let .Some(f) = app.machines.fleet else { return }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+    let .Some(p) = app.side.list.project_index.lookup(app.project_id) else { return }
+    let pin = app.side.places.lookup(app.project_id.value)
+    let here = side_machine_name(app,app.side.list.rows[i].data.machine)
+    let left = navigation_width(app,v.width()) + thread_margin(thread_width(app,v.width()))
+    let checkout = if has_checkout(app) { ftll.design.SIZE_ROW } else { 0.0 }
+    let dock = if !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
+    let bottom = std.num.min(v.height()/2.0,checkout + dock + context_height(app) + app.prompt_editor.height +
+        ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("host-menu",ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape,ui.Mods {},.CloseArea(.Sheet))
+        v.rect("dismiss",ui.Box.fill())
+        v.on_click(.CloseArea(.Sheet))
+        v.col("place",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom } }) { mut v =>
+            let style = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t,.Float) })
+            v.col("picker",ui.Box { max_w: ftll.design.SIZE_GREETING, style, pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v,t,"title","Run this thread on",ftll.design.TEXT_UI_STRONG,t.ink3)
+                v.scroll("hosts",ui.Box { max_h: (v.height()-bottom-96.0).clamp(ftll.design.SIZE_ROW_TWO,340.0) }) { mut v =>
+                    ftll.design.row(mut v,t,"auto","Any machine",ftll.design.Row { detail: "Now on $here", selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
+                    v.on_click(.Machines(.ChooseHost(app.thread.clone(),.None)))
+                    for id in host_choices(app) {
+                        let issue = thread_host_issue(app,id)
+                        let label = side_machine_name(app,.Some(id.clone()))
+                        let detail = if f.home == .Some(id.clone()) { "Construct" } else { "Satellite" }
+                        if !issue.is_empty() { detail.push(" · $issue") }
+                        else if !(for c in app.side.list.projects[p].checkouts { if c.machine == id { break true } } else { false }) { detail.push(" · Clones first") }
+                        let chosen = pin == .Some(id.clone())
+                        ftll.design.row(mut v,t,"host-${id.value}",label,ftll.design.Row { detail, selected: chosen, meta: if chosen { "✓" } else { "" } })
+                        if issue.is_empty() { v.on_click(.Machines(.ChooseHost(app.thread.clone(),.Some(id.clone())))) }
+                    }
+                }
+                ftll.design.paragraph(mut v,t,"hint","Changing machines moves your draft and removes the original thread only if it stays empty.",t.ink2,ftll.design.TEXT_CAPTION)
+            }
+        }
+    }
+}
+
+priv fn choose_host(mut app: App, thread: ftll.protocol.ThreadId, choice: Option<ftll.protocol.MachineId>) {
+    if !(app.nav.sheet is .Some(r) && r.area == .Machines && r.path == "host-picker") || app.thread != thread { return }
+    app.nav.sheet = .None
+    let targets = host_choices(app)
+    if targets.len() < 2 { return }
+    let .Some(i) = app.side.list.index.lookup(thread) else { return }
+    let row = app.side.list.rows[i]
+    let project = row.data.project.clone()
+    let place: ftll.protocol.placement.Place = .Auto
+    if choice is .Some(id) {
+        if !targets.contains(id) || !thread_host_issue(app,id).is_empty() { app.problem = "That machine is no longer available."; return }
+        if row.data.machine == choice { app.side.places.insert(project.value.clone(),id.clone()); return }
+        place = .Machine { machine: id.clone() }
+    } else if !app.side.places.contains(project.value) { return }
+    let workspace: ftll.protocol.WorkspaceChoice = if row.data.workspace is .Some(w) && w.worktree { .NewWorktree {} } else { .Local }
+    let title: Option<str> = if row.data.sidebar.title_source == .User { .Some(row.data.title.clone()) } else { .None }
+    let change = GitReplacement { old: thread.clone(), revision: row.revision, draft: app.draft.clone(), workspace: workspace.clone(), placement: .Some(place.clone()) }
+    let serial = area_request(mut app,.Side,.Placement(.ThreadCreate { project: project.clone(), title, model: row.data.model.clone(), workspace, on_: place }))
+    app.side.opening = .Some(serial)
+    app.side.place_request = .Some((serial,project,choice.clone()))
+    app.side.host_change = .Some((serial,move change))
+}
+
+// The old subscription ended at the switch. Check it again for work sent
+// from another window while the destination was opening.
+priv fn finish_host_change(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
+    let .Some((handle,plan)) = std.mem.replace(mut app.side.host_check,.None) else { return }
+    area_unfollow(mut app,handle)
+    if snapshot.thread.id != plan.old || snapshot.thread.status != .Idle ||
+        !snapshot.items.is_empty() || !snapshot.runs.is_empty() || !snapshot.queue.is_empty() || !snapshot.undelivered.is_empty() ||
+        !(app.side.list.index.lookup(plan.old) is .Some(i) && app.side.list.rows[i].revision == plan.revision) ||
+        !(app.drafts.get_view(plan.old) is .Some(d) && d.draft == plan.draft && d.files.is_empty() && d.quote.is_empty() && d.mentioned.is_empty() && d.excerpts.is_empty()) ||
+        plan.target != .Some(app.thread.clone()) || app.git.retiring.is_some() {
+        app.notice = .Some("Kept the original thread because its draft or activity changed")
+        return
+    }
+    let serial = area_request(mut app,.Git,.Core(.ThreadDelete { thread: plan.old }))
+    app.git.retiring = .Some(serial)
+}

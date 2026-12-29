@@ -4,6 +4,8 @@ pub struct SideArea {
     palette_requests: Set<u64> = Set.new()
     // Explicit placement lasts for this session. Automatic clears the pin.
     places: Map<str, ftll.protocol.MachineId> = Map.new()
+    host_check: Option<(u64, GitReplacement)> = .None
+    host_change: Option<(u64,GitReplacement)> = .None
     place_request: Option<(u64, ftll.protocol.ProjectId, Option<ftll.protocol.MachineId>)> = .None
     workspaces: Map<str, bool> = Map.new()
     workspace_dirty: bool = false
@@ -200,6 +202,13 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 
 priv fn side_area_receive(mut app: App, input: AreaInput) {
     match input {
+        .Feed(handle, .Plain(.Thread { value })) if app.side.host_check is .Some((id,_)) && id == handle => {
+            finish_host_change(mut app,value)
+        }
+        .FeedStopped(handle,_) if app.side.host_check is .Some((id,_)) && id == handle => {
+            app.side.host_check = .None
+            app.notice = .Some("Kept the original thread because FTLL couldn’t check its contents.")
+        }
         .Feed(handle, .Plain(.Thread { value })) if app.side.copying.feed == .Some(handle) => {
             area_unfollow(mut app, handle)
             app.side.copying.feed = .None
@@ -288,6 +297,19 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.placing.remove(serial) is .Some(id) && reply is .Core(.Placed { before, revision, .. }) {
                 app.side.undo.push(SideUndo { thread: move id, before, revision })
             }
+            if app.side.host_change is .Some((request, _)) && request == serial {
+                let .Some((_,plan)) = std.mem.replace(mut app.side.host_change,.None) else { return }
+                app.side.place_request = .None
+                app.side.opening = .None
+                if reply is .Core(.Thread { thread }) && thread.project == app.project_id &&
+                    app.git.replacement.is_none() && git_replacement_current(app,plan) {
+                    app.git.replacement = .Some(move plan)
+                    git_workspace_created(mut app,thread)
+                    if app.watch.is_some() { return }
+                }
+                app.problem = "Couldn’t confirm the switch. The original thread and draft were kept."
+                return
+            }
             if app.side.place_request is .Some((request, project, choice)) && request == serial {
                 if reply is .Core(.Thread { thread }) && thread.project == project {
                     if choice is .Some(machine) { app.side.places.insert(project.value.clone(), machine.clone()) }
@@ -346,6 +368,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.setup.pending == .Some(serial) { app.side.setup.pending = .None }
             let _ = app.side.placing.remove(serial)
             let _ = app.side.undo_requested.remove(serial)
+            if app.side.host_change is .Some((request, _)) && request == serial { app.side.host_change = .None }
             if app.side.place_request is .Some((request, _, _)) && request == serial { app.side.place_request = .None }
             if app.side.workspace_request is .Some((request, _, _)) && request == serial { app.side.workspace_request = .None }
             if app.side.opening == .Some(serial) { app.side.opening = .None }

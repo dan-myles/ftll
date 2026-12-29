@@ -150,6 +150,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
                 v.describe_label("Choose an effort")
             }
             login_chip(app, mut v)
+            host_chip(app,mut v,compact)
             let mode = match app.runtime_mode {
                 .ApprovalRequired => "Ask before changes"
                 .AutoAcceptEdits => "Auto-accept edits"

@@ -84,6 +84,8 @@ pub enum MachinesMsg {
     Page(MachinePage)
     Host(str)
     Threads(str)
+    HostMenu
+    ChooseHost(ftll.protocol.ThreadId,Option<ftll.protocol.MachineId>)
     MoveMenu
     RetryMove(str)
     MoveTo(str)
@@ -210,6 +212,11 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             app.machines.thread_panel = route.place == .Panel
             app.machines.thread_builds = app.machines.thread_panel && app.machines.page == .Builds
         }
+        .HostMenu => {
+            if app.nav.sheet.is_some() || app.nav.page.is_some() || host_choices(app).len() < 2 { return }
+            app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "host-picker" })
+        }
+        .ChooseHost(thread,choice) => choose_host(mut app,thread,choice)
         .MoveMenu => {
             if !move_source_online(app) { return }
             if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
@@ -624,7 +631,7 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
     }
     watch_thread_machines(mut app)
     if app.nav.sheet is .Some(sheet) && sheet.area == .Machines {
-        if app.connection == "Disconnected" || (sheet.path == "move" && (app.machines.fleet.is_none() || app.side.list.index.lookup(app.thread).is_none())) {
+        if app.connection == "Disconnected" || (sheet.path == "host-picker" && host_choices(app).len() < 2) || (sheet.path == "move" && (app.machines.fleet.is_none() || app.side.list.index.lookup(app.thread).is_none())) {
             app.nav.sheet = .None
             return true
         }

@@ -82,6 +82,7 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
         script_menu(app, mut v, anchor)
         return
     }
+    if route.area == .Machines && route.path == "host-picker" { host_menu(app,mut v); return }
     let popover = route.area == .Machines && route.path == "move" && v.width() >= 680.0 && v.height() >= 440.0
     let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: if popover { .None } else { .Some(t.scrim) } })
     v.stack("area-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
