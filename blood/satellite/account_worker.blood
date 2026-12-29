@@ -52,6 +52,16 @@ priv fn public_catalog(machine: ftll.protocol.MachineId, dir: str, external: Opt
         default_model: move model, providers: move providers }
 }
 
+// A mismatched provider must never consume another provider's attempt.
+// OpenCode reports zero when the flow supplies no expiry.
+priv fn bound_attempt(mut state: Credentials, provider: str, attempt: str, now: i64) -> Option<bool> {
+    let .Some(start) = state.attempts.get_view(attempt) else { return .None }
+    if start.integration != provider { return .None }
+    if start.expires_at == 0 || start.expires_at > now { return .Some(start.managed) }
+    state.captured(attempt)
+    .None
+}
+
 priv fn provider_request(worker: Worker, call: MachineCall) -> Prepared
     needs { ftll.backend.Backend, std.sys.Clock, std.sys.Fs } fails { ftll.protocol.RpcError } {
     call.authorize()?
@@ -74,7 +84,7 @@ priv fn provider_request(worker: Worker, call: MachineCall) -> Prepared
             let .Started { attempt,url,instructions,paste,expires_at } = started else { fail account_error() }
             std.sync.Shared.with_mutex(worker.equipment) { mut state =>
                 if state.credentials.attempts.len() >= 32 { state.credentials.attempts = Map.new() }
-                state.credentials.attempts.insert(attempt.clone(),Capture { integration: provider.clone(),
+                state.credentials.attempts.insert(attempt.clone(),Capture { expires_at, integration: provider.clone(),
                     managed: false, before: Set.new(), label: .None })
             }
             let sign_in = ftll.protocol.provider.SignIn { machine, provider: provider.clone(), attempt, url,
@@ -91,13 +101,14 @@ priv fn provider_request(worker: Worker, call: MachineCall) -> Prepared
         .Wait { provider, .. } | .Code { provider, .. } | .Cancel { provider, .. } => provider.clone()
         _ => fail account_error()
     }
+    let now = std.sys.Clock.wall().ns / 1000000
     let known = std.sync.Shared.with_mutex(worker.equipment) { mut state =>
-        if state.credentials.attempts.get_view(attempt) is .Some(start) && start.integration == provider {
-            return Option.Some(start.managed)
-        }
-        Option.None
+        bound_attempt(mut state.credentials,provider,attempt,now)
     }
-    let .Some(managed) = known else { fail ftll.protocol.RpcError { code: .Expired, message: "This sign-in attempt is no longer available" } }
+    let .Some(managed) = known else {
+        if step is .Cancel { .. } { return .Machine(MachineResult { reply: .Core(.Accepted) }) }
+        return .Machine(MachineResult { reply: .Provider(.SignInState { state: .Expired }) })
+    }
     let result = ftll.backend.Backend.sign_in(step) catch { _ => fail account_error() }
     if step is .Cancel { .. } {
         std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.captured(attempt) }
