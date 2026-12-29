@@ -13,3 +13,4 @@
 | src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, additional subscriptions and snapshots pending. |
 | src/sidebar.rs | sidebar.blood | Placement, status, naming and search records. |
 | src/transcript.rs | transcript.blood | Imported messages and validation. |
+| src/git.rs | git.blood | Workspace validation, status, branch, diff, commit, push and pull request types and actions. |

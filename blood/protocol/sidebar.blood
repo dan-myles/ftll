@@ -32,7 +32,7 @@ pub struct Abilities {
     pub predates_forks: bool = false,
 }
 
-@derive(Copy, Eq, std.Json)
+@derive(Eq, std.Json)
 pub struct ThreadSidebar {
     pub shelf: Shelf = .Active,
     pub rank: Option<u32> = .None,

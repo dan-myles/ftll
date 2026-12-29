@@ -7,6 +7,18 @@ pub enum CoreCommand {
         path: str,
     },
     @std.Json(rename: "project.list") ProjectList,
+    @std.Json(rename: "thread.import") ThreadImport {
+        project: ProjectId,
+        model: Option<str> = .None,
+        messages: Vec<TranscriptMessage>,
+        @std.Json(omit_empty) repositories: Option<Vec<Repository>> = .None,
+    },
+    @std.Json(rename: "thread.create") ThreadCreate {
+        project: ProjectId,
+        title: Option<str> = .None,
+        model: Option<str> = .None,
+        workspace: WorkspaceChoice = .Local,
+    },
     @std.Json(rename: "run.interrupt") RunInterrupt {
         thread: ThreadId,
         run: RunId,
@@ -122,6 +134,10 @@ pub enum CoreCommand {
         thread: ThreadId,
         force: bool,
     },
+    @std.Json(rename: "git.diff") GitDiff {
+        thread: ThreadId,
+        diff: DiffKind,
+    },
     @std.Json(rename: "git.commits") GitCommits {
         thread: ThreadId,
         limit: u32,
@@ -143,6 +159,19 @@ pub enum CoreCommand {
     },
     @std.Json(rename: "git.push_preview") GitPushPreview {
         thread: ThreadId,
+    },
+    @std.Json(rename: "git.message") GitMessage {
+        thread: ThreadId,
+        action: GitAction,
+    },
+    @std.Json(rename: "git.action") GitAction {
+        thread: ThreadId,
+        action: GitAction,
+        commit: Option<CommitMessage> = .None,
+        pr: Option<PrText> = .None,
+        @std.Json(omit_empty) paths: Option<Vec<str>> = .None,
+        @std.Json(omit_empty) reviewed: Option<str> = .None,
+        @std.Json(omit_empty) approved_hooks: Option<HookApproval> = .None,
     },
     @std.Json(rename: "git.forge") GitForge {
         thread: ThreadId,
@@ -246,8 +275,13 @@ pub enum CoreCommand {
 pub enum Command {
     Core(CoreCommand),
     Config(ftll.protocol.config.Command),
+    Hub(ftll.protocol.hub.Command),
+    Board(ftll.protocol.hub.board.Command),
     Settings(ftll.protocol.settings.Command),
     Provider(ftll.protocol.provider.Command),
+    Memory(ftll.protocol.hub.memory.Command),
+    Artifact(ftll.protocol.hub.artifact.Command),
+    Dream(ftll.protocol.hub.dream.Command),
 }
 
 impl std.Json for Command {
@@ -255,8 +289,13 @@ impl std.Json for Command {
         match x {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
+            .Hub(value) => std.Json.to_json(value, mut out, mut at),
+            .Board(value) => std.Json.to_json(value, mut out, mut at),
             .Settings(value) => std.Json.to_json(value, mut out, mut at),
             .Provider(value) => std.Json.to_json(value, mut out, mut at),
+            .Memory(value) => std.Json.to_json(value, mut out, mut at),
+            .Artifact(value) => std.Json.to_json(value, mut out, mut at),
+            .Dream(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -266,8 +305,13 @@ impl std.Json for Command {
 
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.config.Command>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
+        if read_variant<ftll.protocol.hub.Command>(bytes, mut at, depth) is .Some(value) { return .Hub(move value) }
+        if read_variant<ftll.protocol.hub.board.Command>(bytes, mut at, depth) is .Some(value) { return .Board(move value) }
         if read_variant<ftll.protocol.settings.Command>(bytes, mut at, depth) is .Some(value) { return .Settings(move value) }
         if read_variant<ftll.protocol.provider.Command>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
+        if read_variant<ftll.protocol.hub.memory.Command>(bytes, mut at, depth) is .Some(value) { return .Memory(move value) }
+        if read_variant<ftll.protocol.hub.artifact.Command>(bytes, mut at, depth) is .Some(value) { return .Artifact(move value) }
+        if read_variant<ftll.protocol.hub.dream.Command>(bytes, mut at, depth) is .Some(value) { return .Dream(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 
@@ -298,6 +342,37 @@ pub enum CoreReply {
         ticket: LaneTicket,
         size: u64,
     },
+    GitRefs {
+        refs: Vec<GitRef>,
+        truncated: bool,
+    },
+    Worktrees {
+        worktrees: Vec<WorktreeInfo>,
+    },
+    Diff {
+        diff: Diff,
+    },
+    Commits {
+        commits: Vec<Commit>,
+    },
+    GitPushPreview {
+        preview: PushPreview,
+    },
+    GitMessage {
+        message: GitMessage,
+    },
+    GitActionDone {
+        done: GitActionDone,
+    },
+    Forge {
+        forge: Forge,
+    },
+    PullRequest {
+        pr: PrInfo,
+    },
+    PushHooks {
+        hooks: PushHooks,
+    },
     Reach {
         @std.Json(omit_empty) target: Option<str> = .None,
     },
@@ -322,6 +397,9 @@ pub enum Reply {
     Core(CoreReply),
     Config(ftll.protocol.config.Reply),
     Provider(ftll.protocol.provider.Reply),
+    Memory(ftll.protocol.hub.memory.Reply),
+    Artifact(ftll.protocol.hub.artifact.Reply),
+    Dream(ftll.protocol.hub.dream.Reply),
 }
 
 impl std.Json for Reply {
@@ -330,6 +408,9 @@ impl std.Json for Reply {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
             .Provider(value) => std.Json.to_json(value, mut out, mut at),
+            .Memory(value) => std.Json.to_json(value, mut out, mut at),
+            .Artifact(value) => std.Json.to_json(value, mut out, mut at),
+            .Dream(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -340,6 +421,9 @@ impl std.Json for Reply {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.config.Reply>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
         if read_variant<ftll.protocol.provider.Reply>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
+        if read_variant<ftll.protocol.hub.memory.Reply>(bytes, mut at, depth) is .Some(value) { return .Memory(move value) }
+        if read_variant<ftll.protocol.hub.artifact.Reply>(bytes, mut at, depth) is .Some(value) { return .Artifact(move value) }
+        if read_variant<ftll.protocol.hub.dream.Reply>(bytes, mut at, depth) is .Some(value) { return .Dream(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 

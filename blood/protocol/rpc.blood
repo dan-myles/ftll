@@ -92,8 +92,14 @@ pub enum Notification {
     },
 }
 
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum PlainStreamItem {
+    Git { @std.Json(flatten) value: GitStatus },
+}
 
 pub enum StreamItem {
+    Plain(PlainStreamItem),
     Event(EventRecord),
 }
 
@@ -103,6 +109,7 @@ priv struct StreamItemTag { kind: str }
 impl std.Json for StreamItem {
     fn to_json(x: Self, mut out: [u8], mut at: u64) {
         match x {
+            .Plain(value) => std.Json.to_json(value, mut out, mut at),
             .Event(value) => {
                 std.json.put(mut out, mut at, r#"{"kind":"event","#)
                 put_flattened(value, mut out, mut at)
@@ -118,7 +125,7 @@ impl std.Json for StreamItem {
         let cursor = at
         let tag: StreamItemTag = std.Json.from_json_at(bytes, mut cursor, depth)?
         if tag.kind == "event" { return .Event(std.Json.from_json_at(bytes, mut at, depth)?) }
-        fail std.json.Bad { at: at, expected: "stream kind", found: .Str }
+        .Plain(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 
     fn absent() -> Self fails { std.json.Bad } {

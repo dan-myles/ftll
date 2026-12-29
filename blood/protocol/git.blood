@@ -1,0 +1,422 @@
+namespace ftll.protocol
+
+pub const MAX_COMMITS: u32 = 100
+pub const MAX_REFS: u32 = 500
+pub const DIFF_INLINE_BYTES: u64 = 1024 * 1024
+pub const DIFF_MAX_BYTES: u64 = 64 * 1024 * 1024
+pub const MAX_REPOSITORIES: u64 = 8
+pub const DIRTY_SWITCH: str = "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
+pub const DIRTY_WORKTREE: str = "The worktree has uncommitted changes"
+pub const MAX_SUBJECT: u64 = 256
+pub const MAX_BODY: u64 = 65_536
+pub const MAX_PR_REF: u64 = 512
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum CheckOutcome {
+    Pending,
+    Passed,
+    Failed,
+    Quiet,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Repository {
+    pub project: ProjectId,
+    pub folder: str,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Workspace {
+    pub path: str,
+    pub worktree: bool,
+    @std.Json(omit_empty) pub parked: Option<str> = .None,
+    @std.Json(omit_empty) pub repositories: Vec<Repository> = [],
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "mode", rename_all: "snake_case")
+pub enum WorkspaceChoice {
+    Local,
+    Repositories {
+        members: Vec<Repository>,
+    },
+    NewWorktree {
+        base: Option<str> = .None,
+    },
+    Worktree {
+        path: str,
+    },
+    PullRequest {
+        number: u64,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct GitStatus {
+    pub workspace: str,
+    pub worktree: bool,
+    pub repo: bool,
+    pub branch: Option<str> = .None,
+    pub head: Option<str> = .None,
+    pub upstream: Option<str> = .None,
+    pub ahead: u32,
+    pub behind: u32,
+    pub staged: u32,
+    pub unstaged: u32,
+    pub untracked: u32,
+    pub conflicted: u32,
+    pub base: Option<str> = .None,
+    pub at: i64,
+    @std.Json(omit_empty) pub remote: Option<str> = .None,
+    @std.Json(omit_empty) pub ahead_of_base: Option<u32> = .None,
+    @std.Json(omit_empty) pub checkouts: Vec<CheckoutStatus> = [],
+}
+
+@derive(Eq, std.Json)
+pub struct CheckoutStatus {
+    pub folder: str,
+    pub repo: bool,
+    pub branch: Option<str> = .None,
+    pub head: Option<str> = .None,
+    pub changed: u32,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct GitRef {
+    pub name: str,
+    pub remote: Option<str> = .None,
+    pub current: bool,
+    pub worktree: Option<str> = .None,
+    pub upstream: Option<str> = .None,
+    @std.Json(omit_empty) pub tracking: Option<Tracking> = .None,
+    pub at: i64,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+pub struct Tracking {
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+@derive(Eq, std.Json)
+pub struct WorktreeInfo {
+    pub path: str,
+    pub branch: Option<str> = .None,
+    pub head: Option<str> = .None,
+    pub main: bool,
+    pub ours: bool,
+}
+
+@derive(Eq, Hash, std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum DiffKind {
+    Turn {
+        run: RunId,
+    },
+    Uncommitted,
+    Branch,
+    Commit {
+        sha: str,
+    },
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum FileChange {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+    Copied,
+    Mode,
+}
+
+@derive(Eq, std.Json)
+pub struct DiffFile {
+    pub path: str,
+    pub old_path: Option<str> = .None,
+    pub change: FileChange,
+    pub binary: bool,
+    pub additions: u32,
+    pub deletions: u32,
+    pub patch: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Diff {
+    pub kind: DiffKind,
+    @std.Json(rename: "from") pub from_: str,
+    pub to: str,
+    pub files: Vec<DiffFile>,
+    @std.Json(omit_empty) pub blob: Option<BlobId> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Commit {
+    pub sha: str,
+    pub short: str,
+    pub subject: str,
+    pub author: str,
+    pub at: i64,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum GitAction {
+    Commit,
+    Push,
+    CreatePr,
+    CommitPush,
+    CommitPushPr,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct CommitMessage {
+    pub subject: str,
+    pub body: str = "",
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PrText {
+    @std.Json(omit_empty) pub base: Option<str> = .None,
+    pub title: str,
+    pub body: str = "",
+    pub draft: bool = false,
+}
+
+@derive(Eq, std.Json)
+pub struct GitMessage {
+    pub commit: Option<CommitMessage> = .None,
+    pub pr: Option<PrText> = .None,
+    @std.Json(omit_empty) pub unwritten: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct GitActionDone {
+    pub commit: Option<str> = .None,
+    pub pushed: Option<str> = .None,
+    pub pr: Option<ThreadPr> = .None,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PrState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PrChecks {
+    Pending,
+    Passing,
+    Failing,
+    None,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PrReview {
+    Approved,
+    ChangesRequested,
+    None,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct ThreadCheck {
+    pub name: str,
+    @std.Json(rename: "outcome") pub outcome_: CheckOutcome,
+    pub started: Option<i64> = .None,
+    pub completed: Option<i64> = .None,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct ThreadPr {
+    pub number: u64,
+    pub url: str,
+    pub state: PrState,
+    pub checks: PrChecks,
+    pub review: PrReview,
+    pub title: str = "",
+    pub head: str = "",
+    pub base: str = "",
+    pub watch: bool = false,
+    @std.Json(omit_empty) pub check_rows: Vec<ThreadCheck> = [],
+    @std.Json(omit_empty) pub more_checks: Option<u32> = .None,
+    @std.Json(omit_empty) pub requested: Vec<str> = [],
+}
+
+@derive(Eq, Hash, std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum Forge {
+    Unknown,
+    Ready {
+        login: Option<str> = .None,
+    },
+    Missing,
+    SignedOut,
+    GlabMissing,
+    GlabSignedOut,
+    CommanderSignedOut,
+}
+
+@derive(Eq, std.Json)
+pub struct PrInfo {
+    pub number: u64,
+    pub url: str,
+    pub title: str,
+    pub state: PrState,
+    pub head: str,
+    pub base: str,
+    pub author: Option<str> = .None,
+    pub body: str,
+    pub same_repo: bool,
+    pub additions: u32,
+    pub deletions: u32,
+    pub files: u32,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum HookChoice {
+    Once,
+    Always,
+    Skip,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct HookApproval {
+    pub digest: str,
+    pub choice: HookChoice,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PushPreview {
+    pub source: str,
+    pub destination: str,
+    pub count: u32,
+    pub files: u32,
+    pub commits: Vec<OutgoingCommit>,
+    pub digest: str,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct OutgoingCommit {
+    pub short: str,
+    pub subject: str,
+    pub author: str,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PushHooks {
+    @std.Json(omit_empty) pub preview: Option<PushPreview> = .None,
+    pub destination: str,
+    pub project: ProjectId,
+    pub thread: Option<ThreadId> = .None,
+    pub names: Vec<str>,
+    pub digest: str,
+}
+
+pub struct InvalidLayout { pub message: str }
+
+pub fn check_layout(owner: ProjectId, members: [Repository]) fails { InvalidLayout } {
+    if members.len() == 0 { return }
+    if members.len() < 2 || members.len() > MAX_REPOSITORIES {
+        fail InvalidLayout { message: "Choose between two and eight repositories" }
+    }
+    if members[0].project != owner {
+        fail InvalidLayout { message: "The first repository must be this project" }
+    }
+    let paths: Vec<str> = []
+    let projects: Set<str> = Set.new()
+    for member in members {
+        let id = member.project.value
+        if id.is_empty() || id.len() > 256 || !projects.insert(id.clone()) {
+            fail InvalidLayout { message: "Choose a distinct project for each repository" }
+        }
+        let folder = std.text.ascii_lower_str(member.folder)
+        for part in folder.split("/") {
+            if folder.len() > 192 || part.is_empty() || part.ends_with(".") || part == ".git" || !is_plain(part) {
+                fail InvalidLayout { message: "Use relative folders like apps/shop with letters, digits, dots, dashes or underscores" }
+            }
+        }
+        folder.push("/")
+        for path in paths {
+            if path.starts_with(folder) || folder.starts_with(path) {
+                fail InvalidLayout { message: "Repository folders cannot overlap" }
+            }
+        }
+        paths.push(move folder)
+    }
+}
+
+pub fn GitStatus.changed(status: GitStatus) -> u32 {
+    status.staged + status.unstaged + status.untracked + status.conflicted
+}
+
+pub fn GitAction.commits(action: GitAction) -> bool {
+    action is .Commit || action is .CommitPush || action is .CommitPushPr
+}
+
+pub fn GitAction.pushes(action: GitAction) -> bool { !(action is .Commit) }
+
+pub fn GitAction.opens_pr(action: GitAction) -> bool {
+    action is .CreatePr || action is .CommitPushPr
+}
+
+pub fn GitAction.label(action: GitAction) -> str {
+    match action {
+        .Commit => "Commit",
+        .Push => "Push",
+        .CreatePr => "Push & create PR",
+        .CommitPush => "Commit & push",
+        .CommitPushPr => "Commit, push & PR",
+    }
+}
+
+pub fn PrState.is_open(state: PrState) -> bool { state is .Open || state is .Draft }
+
+pub fn Forge.ready(forge: Forge) -> bool { forge is .Ready { .. } }
+
+pub fn Forge.why(forge: Forge) -> Option<str> {
+    match forge {
+        .Missing => .Some("Pull requests need the GitHub CLI. Install gh on this machine, then run gh auth login."),
+        .SignedOut => .Some("Pull requests need GitHub sign-in. Run gh auth login on this machine."),
+        .CommanderSignedOut => .Some("Sign in to GitHub on the construct or set github.token in Settings."),
+        .GlabMissing => .Some("Install glab on this machine, then run glab auth login for GitLab."),
+        .GlabSignedOut => .Some("Sign in to GitLab with glab auth login on this machine."),
+        _ => .None,
+    }
+}
+
+pub fn HookChoice.label(choice: HookChoice) -> str {
+    match choice {
+        .Once => "Allow once",
+        .Always => "Always allow these hooks in this project",
+        .Skip => "Push without hooks",
+    }
+}
+
+test "layouts round trip and reject aliases before resolving machine paths" {
+    let root = decode<Workspace>(r#"{"path":"/w","worktree":true}"#)?
+    assert(root.repositories.is_empty())
+    let owner = ProjectId { value: "shop" }
+    root.repositories = [
+        Repository { project: ProjectId { value: "shop" }, folder: "apps/shop" },
+        Repository { project: ProjectId { value: "inventory" }, folder: "apps/stock" },
+    ]
+    check_layout(owner, root.repositories)?
+    assert(decode<Workspace>(std.json.encode(root))? == root)
+    assert((try check_layout(root.repositories[1].project, root.repositories)).is_err())
+    for folder in ["apps", "apps/Shop", "APPS/shop/db", "../db", ".git/db", "/db", "a//b", "a/./b", "a\\b", "C:/db"] {
+        root.repositories[1].folder = folder.clone()
+        assert((try check_layout(owner, root.repositories)).is_err())
+    }
+    root.repositories[1] = Repository { project: ProjectId { value: "shop" }, folder: "stock" }
+    assert((try check_layout(owner, root.repositories)).is_err())
+}

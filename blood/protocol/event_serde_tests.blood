@@ -18,6 +18,8 @@ test "Rust Event fixtures round trip" {
         r#"{"event":"thread.permissions_granted","thread":"sample","grants":[]}"#,
         r#"{"event":"thread.permission_revoked","thread":"sample","grant":{"action":"sample","pattern":"sample"}}"#,
         r#"{"event":"project.trust_set","project":"sample","trust":"undecided"}"#,
+        r#"{"event":"thread.pr_linked","thread":"sample","pr":{"number":1,"url":"sample","state":"open","checks":"pending","review":"approved","title":"","head":"","base":"","watch":false}}"#,
+        r#"{"event":"thread.pr_updated","thread":"sample","pr":{"number":1,"url":"sample","state":"open","checks":"pending","review":"approved","title":"","head":"","base":"","watch":false}}"#,
         r#"{"event":"thread.pr_unlinked","thread":"sample"}"#,
         r#"{"event":"thread.worktree_parked","thread":"sample","branch":null}"#,
         r#"{"event":"thread.resume_set","thread":"sample","resume":null}"#,

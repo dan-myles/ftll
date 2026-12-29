@@ -66,6 +66,14 @@ pub enum CoreEvent {
         project: ProjectId,
         trust: ProjectTrust,
     },
+    @std.Json(rename: "thread.pr_linked") ThreadPrLinked {
+        thread: ThreadId,
+        pr: ThreadPr,
+    },
+    @std.Json(rename: "thread.pr_updated") ThreadPrUpdated {
+        thread: ThreadId,
+        pr: ThreadPr,
+    },
     @std.Json(rename: "thread.pr_unlinked") ThreadPrUnlinked {
         thread: ThreadId,
     },
@@ -163,6 +171,8 @@ pub enum Event {
     Core(CoreEvent),
     Machine(ftll.protocol.machine.Event),
     Config(ftll.protocol.config.Event),
+    Hub(ftll.protocol.hub.Event),
+    Board(ftll.protocol.hub.board.Event),
 }
 
 impl std.Json for Event {
@@ -171,6 +181,8 @@ impl std.Json for Event {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Machine(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
+            .Hub(value) => std.Json.to_json(value, mut out, mut at),
+            .Board(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -181,6 +193,8 @@ impl std.Json for Event {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.machine.Event>(bytes, mut at, depth) is .Some(value) { return .Machine(move value) }
         if read_variant<ftll.protocol.config.Event>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
+        if read_variant<ftll.protocol.hub.Event>(bytes, mut at, depth) is .Some(value) { return .Hub(move value) }
+        if read_variant<ftll.protocol.hub.board.Event>(bytes, mut at, depth) is .Some(value) { return .Board(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 
@@ -205,6 +219,8 @@ pub fn Event.thread(event: Event) -> Option<view ThreadId> {
         .ThreadRuntimeModeSet { thread, .. } => .Some(thread),
         .ThreadPermissionsGranted { thread, .. } => .Some(thread),
         .ThreadPermissionRevoked { thread, .. } => .Some(thread),
+        .ThreadPrLinked { thread, .. } => .Some(thread),
+        .ThreadPrUpdated { thread, .. } => .Some(thread),
         .ThreadPrUnlinked { thread, .. } => .Some(thread),
         .ThreadWorktreeParked { thread, .. } => .Some(thread),
         .ThreadResumeSet { thread, .. } => .Some(thread),
