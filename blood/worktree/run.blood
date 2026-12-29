@@ -9,6 +9,11 @@ pub enum Error {
 
 priv fn git(dir: str, args: [str], seconds: u64, extra: [str]) -> str
     needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    execute(dir, args, seconds, extra, ftll.protocol.DIFF_MAX_BYTES, false)?
+}
+
+priv fn execute(dir: str, args: [str], seconds: u64, extra: [str], cap: u64, allow_missing: bool) -> str
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
     let cmd = std.sys.command("git")
     cmd.cwd = dir.clone()
     cmd.timeout_ns = seconds * 1000000000
@@ -27,12 +32,16 @@ priv fn git(dir: str, args: [str], seconds: u64, extra: [str]) -> str
     }
     for e in extra { env.push(e.clone()) }
     cmd.env = .Some(env)
-    let out = std.sys.run_bytes(cmd, 67108864)?
+    let out = std.sys.run_bytes(cmd, cap)?
     if out.timed_out { fail .Timeout }
     if out.truncated { fail .TooLarge }
+    if allow_missing && out.status == (.Code { code: 1 }) && out.stderr.is_empty() { return "" }
     if out.status != (.Code { code: 0 }) {
         let n = std.num.min(out.stderr.len(), 16384)
         fail .Failed(std.text.from_utf8_lossy(out.stderr[0..n]).trim())
+    }
+    if allow_missing {
+        return std.text.from_utf8(out.stdout) catch { _ => fail .Invalid }
     }
     std.text.from_utf8_lossy(out.stdout)
 }

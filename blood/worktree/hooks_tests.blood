@@ -1,0 +1,66 @@
+namespace ftll.worktree
+
+test "push approvals bind the destination, current hook bytes and configured commands" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("approval")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let dir = "$base/work"
+        std.sys.Fs.make_dir_all("$dir/.checks")?
+        let _ = read(dir, ["init", "-b", "main"])?
+        let _ = read(dir, ["config", "user.name", "Fixture"])?
+        let _ = read(dir, ["config", "user.email", "fixture@example.invalid"])?
+        let _ = read(dir, ["init", "--bare", "$base/upstream"])?
+        let _ = read(dir, ["remote", "add", "origin", "$base/upstream"])?
+        let _ = read(dir, ["config", "core.hooksPath", ".checks"])?
+        let _ = read(dir, ["config", "hook.record.event", "reference-transaction"])?
+        let _ = read(dir, ["config", "hook.record.command", "echo private >> .git/record"])?
+        let path = "$dir/.checks/pre-push"
+        let fd = std.os.open(path, std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY | std.os.O_CLOEXEC, 448)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, "#!/bin/sh\necho first >> .git/ran\n")?
+        let id = ftll.protocol.ProjectId { value: "test" }
+        let remembered = Set.new<str>()
+        let first = inspect(dir, id, .None, "origin/main")?
+        assert !authorize(first, .None, remembered)?
+        assert first.hooks.names.contains(".checks/pre-push")
+        assert !std.json.encode(first.hooks).contains("echo private")
+        assert hook_preview(dir, first.hooks, 0)? == "echo private >> .git/record"
+        std.sys.write_text(path, "#!/bin/sh\necho second >> .git/ran\n")?
+        let second = inspect(dir, id, .None, "origin/main")?
+        let old = ftll.protocol.HookApproval { digest: first.hooks.digest.clone(), choice: .Once }
+        assert (try authorize(second, .Some(old), remembered)).is_err()
+        let stale: Option<str> = try hook_preview(dir, first.hooks, 0)
+        assert stale.is_none()
+        let _ = read(dir, ["config", "hook.record.command", "true"])?
+        let current = inspect(dir, id, .None, "origin/main")?
+        assert current.hooks.digest != second.hooks.digest
+        assert !std.sys.Fs.exists("$dir/.git/ran")?
+        let other = inspect(dir, id, .None, "origin/other")?
+        assert current.hooks.digest != other.hooks.digest
+        let changed = ftll.protocol.HookApproval { digest: second.hooks.digest.clone(), choice: .Once }
+        assert (try authorize(current, .Some(changed), remembered)).is_err()
+        let n: u64 = 0
+        for choice in [ftll.protocol.HookChoice.Once, ftll.protocol.HookChoice.Skip, ftll.protocol.HookChoice.Always] {
+            assert !authorize(current, .None, remembered)?
+            let approval = ftll.protocol.HookApproval { digest: current.hooks.digest.clone(), choice }
+            n += 1
+            std.sys.write_text("$dir/file", "$n")?
+            let _ = commit_all(dir, "With checks $n", "")?
+            push(dir, id, "origin", "main", .Some(approval), remembered)?
+            if choice == .Always {
+                for hash in current.fingerprints { let _ = remembered.insert(hash.clone()) }
+            } else {
+                assert std.sys.Fs.read_text("$dir/.git/ran")? == "second\n"
+            }
+        }
+        assert authorize(current, .None, remembered)?
+        std.sys.write_text("$dir/file", "remembered")?
+        let _ = commit_all(dir, "Remembered", "")?
+        push(dir, id, "origin", "main", .None, remembered)?
+        assert std.sys.Fs.read_text("$dir/.git/ran")? == "second\nsecond\nsecond\n"
+        assert read("$base/upstream", ["log", "-1", "--format=%s", "main"])?.trim() == "Remembered"
+        std.sys.write_text(path, "#!/bin/sh\nexit 1\n")?
+        assert !authorize(inspect(dir, id, .None, "origin/main")?, .None, remembered)?
+    }
+}
