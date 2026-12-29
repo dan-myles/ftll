@@ -67,16 +67,19 @@ test "approval cards expose only the granted decisions and hide answered entries
         let mirror = ftll.store.open_mirror(mirror_path(dir, "log_a")?, "log_a", true)?
         defer ftll.store.close(move mirror)
         db.batch("INSERT INTO mirrors(log,machine) VALUES('log_a','home')")?
+        let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+        defer close_mirrors(move mirrors)
+        assert read_queue(db,dir,1,[],mut mirrors)?.total == 0
         mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}'); INSERT INTO threads VALUES('t','p',0,'{"status":"needs_approval"}');"#)?
         let item = r#"{"id":"i","thread":"t","ordinal":1,"status":"running","body":{"type":"approval_request","approval":"a","action":"edit","kind":"file_edit","resources":["file"],"always":[]}}"#
         let _ = mirror.execute("INSERT INTO items VALUES('i','t',NULL,1,'running',?1)", [.Text(item)])?
-        let snapshot = queue_snapshot(db, dir, 2)?
+        let snapshot = read_queue(db,dir,2,[],mut mirrors)?
         assert snapshot.total == 1
         assert snapshot.entries[0].options == ["Allow once","Deny"]
         let .Some(card) = snapshot.entries[0].decision_card else { fail ftll.store.Error.Invalid }
         assert card.options.len() == 2
         assert claim_answer(db, mirror, "approval:t:a", .Approval(.Once), 3)?
-        assert queue_snapshot(db, dir, 4)?.total == 0
+        assert read_queue(db,dir,4,[],mut mirrors)?.total == 0
     }
 }
 

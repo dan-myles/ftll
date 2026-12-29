@@ -179,6 +179,9 @@ priv linear struct MirrorBatch {
     active: Vec<Holder> = []
     heads: Map<str,ThreadHead> = Map.new()
     recent: Option<RecentEvent> = .None
+    // An empty candidate set stays valid only on the same open connection
+    // and until the next SQLite write. Pins and answers are always read live.
+    empty_requests: Map<u64,(i64,i64)> = Map.new()
     opened: Vec<OpenMirror>
 }
 
@@ -192,6 +195,7 @@ priv fn reset_reads(mut mirrors: MirrorBatch) {
 
 priv fn release_logs(mut mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
     reset_reads(mut mirrors)
+    mirrors.empty_requests.clear()
     while mirrors.opened.len_linear() > 0 {
         let OpenMirror { holder: _, db } = mirrors.opened.pop_linear() catch { std.NotFound {} => break }
         ftll.store.close(move db)
@@ -199,7 +203,7 @@ priv fn release_logs(mut mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
 }
 
 priv fn close_mirrors(move mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
-    let MirrorBatch { active: _, heads: _, recent: _, opened } = move mirrors
+    let MirrorBatch { active: _, heads: _, recent: _, empty_requests: _, opened } = move mirrors
     Vec.drain_with(move opened) { move mirror =>
         let OpenMirror { holder: _, db } = move mirror
         ftll.store.close(move db)

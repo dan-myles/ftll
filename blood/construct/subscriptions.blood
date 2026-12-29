@@ -186,7 +186,7 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
             }
         }
         .SubscribeQueue => {
-            let queue = combined_queue(db, listener.dir, now_ms(), Contributions.entries(db)?)?
+            let queue = read_queue(db, listener.dir, now_ms(), Contributions.entries(db)?, mut mirrors)?
             queue.one_password_available = FleetExtras.one_password_available()
             let payload = notification(sub.id, .Plain(.Queue { value: move queue }))
             if sub.last != .Some(payload.clone()) {

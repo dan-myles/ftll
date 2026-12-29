@@ -126,7 +126,7 @@ priv fn item_entry(item: ftll.protocol.TurnItem, machine: str, project: str, swa
     .Some(move entry)
 }
 
-priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64, mut mirrors: MirrorBatch) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let entries: Vec<ftll.protocol.QueueEntry> = []
     board_entries(db, mut entries)?
     artifact_entries(db, mut entries)?
@@ -140,17 +140,22 @@ priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protoco
     }
     for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
         let log = row[0].text()?
-        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
-        defer ftll.store.close(move mirror)
-        for thread in mirror.query("SELECT id,project FROM threads WHERE json->>'$.status' IN ('needs_approval','needs_input')", [])? {
+        let target = Holder { log: log.clone(), machine: row[1].text()? }
+        let index = open_log(dir,target,mut mirrors.opened)?
+        let version = registry_version(mirrors.opened.view_linear()[index].db)?
+        if mirrors.empty_requests.lookup(index) == .Some(version) { continue }
+        let sql = "SELECT id,project FROM threads WHERE json->>'$.status' IN ('needs_approval','needs_input')"
+        let candidates = mirrors.opened.view_linear()[index].db.query(sql,[])?
+        if candidates.is_empty() { mirrors.empty_requests.insert(index,version); continue }
+        for thread in candidates {
             let id = thread[0].text()?
             if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(id.clone())])? is .Some(pin) {
                 if pin != log { continue }
             }
             let swarm = db.integer("SELECT count(*) FROM hub_sessions WHERE thread=?1", [.Text(id.clone())])? != 0
-            for json in mirror.pending_requests(id)? {
+            for json in mirrors.opened.view_linear()[index].db.pending_requests(id)? {
                 let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
-                if !active_request(mirror, item)? { continue }
+                if !active_request(mirrors.opened.view_linear()[index].db, item)? { continue }
                 if item_entry(item, row[1].text()?, thread[1].text()?, swarm) is .Some(entry) { entries.push(move entry) }
             }
         }
@@ -161,7 +166,9 @@ priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protoco
 
 pub fn queue_count(db: ftll.store.Db, dir: str, now: i64) -> u32 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let count: u32 = 0
-    for entry in queue_entries(db,dir,now)? {
+    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+    defer close_mirrors(move mirrors)
+    for entry in queue_entries(db,dir,now,mut mirrors)? {
         if db.integer("SELECT count(*) FROM queue_answers WHERE entry=?1 AND state!='failed'",[.Text(entry.key.clone())])? == 0 { count += 1 }
     }
     count
@@ -180,6 +187,12 @@ pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Qu
 }
 
 pub fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>) -> ftll.protocol.Queue needs { DreamCalendar, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+    defer close_mirrors(move mirrors)
+    read_queue(db,dir,now,extra,mut mirrors)?
+}
+
+priv fn read_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>, mut mirrors: MirrorBatch) -> ftll.protocol.Queue needs { DreamCalendar, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let policy = ftll.protocol.hub.outbox.Policy.resolve(settings(db)?)
     let dnd: Option<i64> = .None
     if db.optional("SELECT value FROM queue_state WHERE key='dnd_until'", [])? is .Some(text) {
@@ -196,7 +209,7 @@ pub fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.pro
         }
     }
     let entries: Vec<ftll.protocol.QueueEntry> = []
-    let all = queue_entries(db, dir, now)?
+    let all = queue_entries(db, dir, now, mut mirrors)?
     for item in extra { all.push(item.clone()) }
     for item in all {
         let entry = item.clone()

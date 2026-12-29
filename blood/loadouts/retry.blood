@@ -13,14 +13,12 @@ pub fn delivery() -> std.sync.Shared<std.sync.Mutex<Delivery>> {
 
 // The listener offers one job at a time. Keep revision numbers only, never
 // serialized apply requests. Settings can change independently of config.
-pub fn retry(state: view std.sync.Shared<std.sync.Mutex<Delivery>>, dir: str, link: Option<view ftll.construct.Live>)
+pub fn retry(state: view std.sync.Shared<std.sync.Mutex<Delivery>>, db: ftll.store.Db, dir: str, link: Option<view ftll.construct.Live>)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     let .Some(live) = link else { return "" }
     let now = std.sys.Clock.now()
     let due = std.sync.Shared.with_mutex(state) { mut current => current.next <= now }
     if !due { return "" }
-    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
-    defer ftll.store.close(move db)
     let config = ftll.vaults.revision(db) catch { _ => fail failed() }
     let settings = db.integer("SELECT coalesce(max(rev),0) FROM settings_rev",[]) catch { _ => fail failed() }
     let errors = db.integer("SELECT EXISTS(SELECT 1 FROM config_machines c JOIN machines m ON c.machine=m.id WHERE c.error IS NOT NULL AND json_extract(m.json,'$.status')='online')",[]) catch { _ => fail failed() }

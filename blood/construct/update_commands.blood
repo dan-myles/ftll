@@ -124,7 +124,7 @@ priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
 
 // The scheduled job and admin commands share one writer. A status request
 // observes the latest checkpoint without waiting for a download or a reboot.
-pub fn serve_updates(state: view std.sync.Shared<std.sync.Mutex<Updates>>,config: Config,work: Work,live: Option<view Live>) -> str
+pub fn serve_updates(state: view std.sync.Shared<std.sync.Mutex<Updates>>,config: Config,work: Work,live: Option<view Live>,registry: Option<view ftll.store.Db>) -> str
     needs { ReleaseHost } fails { Rejected } {
     let .Some(link) = live else { fail offline() }
     let now = now_ms()
@@ -147,6 +147,11 @@ pub fn serve_updates(state: view std.sync.Shared<std.sync.Mutex<Updates>>,config
                 else if !(command is .Some(.Status) | .Some(.App)) { s.next_tick = 0 }
             }
         }
+    }
+    if job && registry is .Some(connection) {
+        load_updates(mut data,config.data_dir,now)?
+        update_tick(state,mut data,config,connection,link)?
+        return ""
     }
     let db = ftll.store.connect("${config.data_dir}/commander.sqlite",false) catch { _ => fail update_error("Could not open the registry.") }
     defer ftll.store.close(move db)
