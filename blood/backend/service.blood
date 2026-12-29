@@ -26,4 +26,10 @@ pub shareable service Backend {
     fn sign_in(step: SignInStep) -> SignInOutcome fails { BackendError }
     fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) -> () fails { BackendError }
     fn set_context(session: SessionId, context: Option<ftll.protocol.hub.project.Context>) -> () fails { BackendError }
+    fn configure(session: SessionId, config: SessionUpdate) -> () fails { BackendError }
+    fn credentials(op: CredentialOp) -> CredentialAnswer fails { BackendError }
+    fn models(directory: str) -> Models fails { BackendError }
+    fn commands(directory: str) -> Vec<ftll.protocol.SlashCommand> fails { BackendError }
+    fn usage_limits(directory: str) -> Option<ftll.protocol.UsageLimits> fails { BackendError }
+    fn import_session(request: ImportSession) -> ImportedSession fails { BackendError }
 }

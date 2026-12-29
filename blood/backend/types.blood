@@ -161,3 +161,72 @@ pub enum SignInOutcome {
     },
     State(ftll.protocol.provider.SignInState),
 }
+
+pub struct StoredCredential {
+    pub id: str,
+    pub integration: str,
+    pub label: str,
+    pub active: bool,
+    pub value: ftll.protocol.credential.Value,
+}
+
+pub enum CredentialOp {
+    List,
+    Create {
+        id: str,
+        integration: str,
+        label: str,
+        value: ftll.protocol.credential.Value,
+        activate: bool,
+    },
+    Delete { id: str },
+    Activate { id: str },
+    Relabel { id: str, label: str },
+    Problems { integrations: Vec<str> },
+    Known { integration: str },
+    Usage {
+        local: str,
+        integration: str,
+        value: ftll.protocol.credential.Value,
+        endpoint: Option<ftll.protocol.credential.Endpoint>,
+    },
+    Check {
+        integration: str,
+        value: ftll.protocol.credential.Value,
+        endpoint: Option<ftll.protocol.credential.Endpoint>,
+    },
+}
+
+pub enum CredentialAnswer {
+    List(Vec<StoredCredential>),
+    Done,
+    Problems(Map<str, str>),
+    Known(bool),
+    Check(ftll.protocol.credential.Check),
+    Usage(Vec<ftll.protocol.credential.Meter>),
+}
+
+pub enum SessionUpdate {
+    Model(SessionConfig),
+    Login {
+        config: SessionConfig,
+        pin: Option<ftll.protocol.credential.Pin>,
+        replay: bool,
+    },
+    Worktree {
+        directory: str,
+        automated: bool,
+    },
+}
+
+pub struct ImportedSession {
+    pub session: SessionId,
+    pub carried: ftll.protocol.Carried,
+    pub note: Option<str>,
+    pub kept_ids: bool,
+}
+
+pub struct Models {
+    pub models: Vec<ftll.protocol.ModelInfo>,
+    pub default_model: Option<str>,
+}
