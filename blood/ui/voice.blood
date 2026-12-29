@@ -96,7 +96,7 @@ priv fn voice_action(mut app: App, action: VoiceAction, mut cmds: ui.Cmds<Msg>) 
     match action {
         .Copy(row) => {
             let text = reply_text(app.transcript,row,false)
-            if text.is_empty() { app.problem = app.theme.word("This turn has no reply to copy") }
+            if text.is_empty() { app.problem = .Local("This turn has no reply to copy") }
             else { app.clipboard = .Some(move text) }
         }
         .Read(row) => {

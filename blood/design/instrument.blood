@@ -66,11 +66,11 @@ pub fn cursor<M>(mut v: ui.View<M>, t: Theme, key: str, height: f32) {
     v.rect(key, ui.Box { w: ui.Sizing.fixed(SIZE_CURSOR), h: ui.Sizing.fixed(height), style: v.style(ui.Style { bg: .Some(t.ink) }) })
 }
 
-pub fn ellipsis<M>(mut v: ui.View<M>, key: str, ink: ui.Color) {
+pub fn ellipsis<M>(mut v: ui.View<M>, key: str, ink: ui.Color, language: Language = .English) {
     v.canvas_static(key, ui.Size.new(SIZE_PIXEL * 5.0, SIZE_PIXEL)) { mut ctx =>
         for i in 0..3 { dot(mut ctx, i.to_f32()*SIZE_PIXEL*2.0, 0.0, SIZE_PIXEL, SIZE_PIXEL, ink) }
     }
-    v.describe_image("Working")
+    v.describe_image(language.word("Working"))
 }
 
 // Keep the odometer in the model and advance only while it is moving.

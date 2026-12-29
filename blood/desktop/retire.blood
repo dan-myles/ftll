@@ -40,5 +40,5 @@ priv fn deleted(mut app: ftll.ui.App, id: ftll.protocol.ThreadId) {
     // thread ID. A copy here would become an unrelated project draft.
     ftll.ui.reset_thread(mut app)
     app.thread = ftll.protocol.ThreadId { value: "" }
-    app.problem = "This thread was deleted"
+    app.problem = .Local("This thread was deleted")
 }

@@ -24,11 +24,11 @@ priv fn side_context(app: App) -> bool {
 
 priv fn ask_side(mut app: App, move text: str, quote: bool) needs { Client } {
     if app.branching.is_some() || app.pending_submit.is_some() || app.editing.is_some() { return }
-    if app.run.is_some() { app.problem = "Wait for this reply to finish before starting a side chat."; return }
-    if !can_branch(app) { app.problem = "This thread can’t be forked for a side chat."; return }
-    if !quote && side_context(app) { app.problem = "Open a side chat first, then add files or context there."; return }
+    if app.run.is_some() { app.problem = .Local("Wait for this reply to finish before starting a side chat."); return }
+    if !can_branch(app) { app.problem = .Local("This thread can’t be forked for a side chat."); return }
+    if !quote && side_context(app) { app.problem = .Local("Open a side chat first, then add files or context there."); return }
     if quote && text.trim().is_empty() { return }
-    if std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
+    if std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = .Local("Message is too long"); return }
     let thread = app.thread.clone()
     if !request(mut app, .ThreadSideChat { thread }) { return }
     app.branching = .Some(SideStart { serial: app.serial, window: app.window_id, source: app.thread.clone(),
@@ -50,7 +50,7 @@ priv fn branch_reply(mut app: App, reply: ftll.protocol.Reply) {
         pending.target = .Some(thread.id.clone())
         app.open_window = .Some(thread.id.clone())
         app.branching = .Some(move pending)
-    } else { app.problem = "Could not confirm the side conversation." }
+    } else { app.problem = .Local("Could not confirm the side conversation.") }
 }
 
 // Keep the original draft until the other window has subscribed to

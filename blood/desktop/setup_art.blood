@@ -81,7 +81,7 @@ priv fn install_art(mut page: Page, result: Artwork, mut w: ui.Window) -> bool n
     if result.strand is .Some(img) { strand = ftll.design.upload(mut w, img) }
     if strand is .Some(img) { page.art.assets.push(img) }
     if !ftll.ui.mount_setup(mut page.state, request, move images, strand) {
-        page.state.problem = "Could not load the setup illustration"
+        page.state.problem = .Local("Could not load the setup illustration")
     }
     true
 }

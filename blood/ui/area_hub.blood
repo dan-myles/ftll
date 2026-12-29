@@ -404,7 +404,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
                 let target = std.mem.replace(mut app.hub.checkout, .None)
                 if target is .Some(reference) && reference.thread == app.thread {
                     if snapshot.thread.machine == .Some(reference.machine.clone()) { artifact_checkout(mut app, reference) }
-                    else { app.problem = "The publisher’s checkout is on a different machine." }
+                    else { app.problem = .Local("The publisher’s checkout is on a different machine.") }
                 }
             }
         }
@@ -664,7 +664,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         let overview = route.path == "overview" && !app.hub.manage
         if overview { inset.top = ftll.design.SPACE_X3 }
         v.col("content", ui.Box { gap: if overview { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
-            if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
+            if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem.text(t), ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
             match route.path {
                 "home" => home_view(app, mut v)

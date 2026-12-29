@@ -61,7 +61,7 @@ priv fn replacing(value: std.json.Value, key: str, move field: std.json.Value) -
 
 priv fn stash_prompt(mut app: App) {
     if app.prompts.toggle.is_some() || app.prompts.pending.is_some() || app.pending_submit.is_some() { return }
-    if !app.prompts.valid { app.problem = "Could not read stashed prompts."; return }
+    if !app.prompts.valid { app.problem = .Local("Could not read stashed prompts."); return }
     if app.draft.trim().is_empty() && app.prompts.stash.is_empty() { return }
     app.prompts.pending = .Some(StashChange {
         thread: app.thread.clone(), revision: app.prompts.revision, draft: app.draft.clone()
@@ -85,7 +85,7 @@ priv fn unchanged_prompt(app: App, change: StashChange) -> bool {
 pub fn take_stash(mut app: App, mut root: std.json.Value) -> bool {
     if app.prompts.defaults {
         app.prompts.defaults = false
-        if !app.prompts.valid { app.problem = "Could not read composer preferences."; return false }
+        if !app.prompts.valid { app.problem = .Local("Could not read composer preferences."); return false }
         let prefs = root.get("composer") ?? .Null
         let model: std.json.Value = if app.prompts.model is .Some(id) { .Str { value: id.clone() } } else { .Null }
         let effort: std.json.Value = if app.prompts.variant is .Some(id) { .Str { value: id.clone() } } else { .Null }
@@ -128,16 +128,16 @@ pub fn take_stash(mut app: App, mut root: std.json.Value) -> bool {
 pub fn stash_result(mut app: App, saved: bool) {
     if app.prompts.writing_defaults {
         app.prompts.writing_defaults = false
-        if !saved { app.problem = "Could not save the model for new threads on this Mac." }
+        if !saved { app.problem = .Local("Could not save the model for new threads on this Mac.") }
         return
     }
     if std.mem.replace(mut app.prompts.toggle, .None) is .Some(on) {
         if saved { app.notice = .Some(if on { "Next prompt suggestions on. Each uses one model request." } else { "Next prompt suggestions off" }) }
-        else { app.problem = "Could not save next prompt preferences." }
+        else { app.problem = .Local("Could not save next prompt preferences.") }
         return
     }
     let .Some(change) = std.mem.replace(mut app.prompts.pending, .None) else { return }
-    if !saved { app.problem = "Could not save stashed prompts on this Mac."; return }
+    if !saved { app.problem = .Local("Could not save stashed prompts on this Mac."); return }
     if change.sent && unchanged_prompt(app, change) {
         app.draft = ""
         app.mentioned.clear()

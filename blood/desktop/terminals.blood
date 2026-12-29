@@ -30,7 +30,7 @@ priv fn terminal_turn(mut desk: Desktop, i: u64, ops: std.sync.Channel<ftll.clie
         desk.pages[i].state.serial += 1
         let origin = area_origin(desk.pages[i].state, desk.pages[i].state.serial)
         if ops.try_send(.ListTerminals(origin.clone())).is_ok() { dock.listing = .Some(origin.serial) }
-        else { desk.pages[i].state.problem = "Cannot list terminals. Client busy."; return }
+        else { desk.pages[i].state.problem = .Local("Cannot list terminals. Client busy."); return }
     }
     for k in 0..dock.panes.len() {
         if dock.panes[k].exited { continue }
@@ -38,7 +38,7 @@ priv fn terminal_turn(mut desk: Desktop, i: u64, ops: std.sync.Channel<ftll.clie
         let terminal = if dock.panes[k].remote is .Some(id) { id.clone() }
             else {
                 let .Ok(id) = try ftll.client.new_terminal_id() else {
-                    desk.pages[i].state.problem = "Cannot create a terminal ID"
+                    desk.pages[i].state.problem = .Local("Cannot create a terminal ID")
                     break
                 }
                 move id
@@ -49,7 +49,7 @@ priv fn terminal_turn(mut desk: Desktop, i: u64, ops: std.sync.Channel<ftll.clie
             let size = ftll.protocol.TerminalSize { cols: grid.cols.to_u16(), rows: grid.rows.to_u16() }
             let open: Option<ftll.protocol.TerminalOpen> = if fresh { .Some(ftll.protocol.TerminalOpen {}) } else { .None }
             if ops.try_send(.OpenTerminal(pane.clone(), size, move open)).is_err() {
-                desk.pages[i].state.problem = "Cannot open terminal. Client busy."
+                desk.pages[i].state.problem = .Local("Cannot open terminal. Client busy.")
                 continue
             }
             desk.terminals.insert(pane.clone(), true)
@@ -61,7 +61,7 @@ priv fn terminal_turn(mut desk: Desktop, i: u64, ops: std.sync.Channel<ftll.clie
                 .Write(bytes) => .WriteTerminal(pane.clone(), move bytes)
                 .Resize(size) => .ResizeTerminal(pane.clone(), size)
             }
-            if ops.try_send(move op).is_err() { desk.pages[i].state.problem = "Terminal input queue full"; break }
+            if ops.try_send(move op).is_err() { desk.pages[i].state.problem = .Local("Terminal input queue full"); break }
         }
     }
     desk.pages[i].state.terminal = .Some(move dock)
@@ -74,7 +74,7 @@ priv fn terminal_reply(mut desk: Desktop, origin: ftll.client.Origin, terminals:
             if terminals is .Some(items) { ftll.ui.terminal_listed(mut desk.pages[i].state, origin.serial, items) }
             else {
                 desk.pages[i].state.terminal = .None
-                desk.pages[i].state.problem = "Cannot list terminals. Try again."
+                desk.pages[i].state.problem = .Local("Cannot list terminals. Try again.")
             }
             return true
         }

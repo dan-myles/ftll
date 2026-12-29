@@ -62,7 +62,7 @@ pub fn destination(url: str) -> Destination fails { InvalidLink } {
 }
 
 pub fn follow_link(mut app: App, url: str) {
-    let target = destination(url) catch { InvalidLink { reason } => { app.problem = move reason; return } }
+    let target = destination(url) catch { InvalidLink { reason } => { app.problem = .Local(move reason); return } }
     match move target {
         .Thread(id) => {
             if id != app.thread { app.watch = .Some(move id) }
@@ -71,7 +71,7 @@ pub fn follow_link(mut app: App, url: str) {
         .Draft(draft) => {
             if app.project_id.value.is_empty() || (!draft.project.is_empty() && draft.project != app.project_id.value &&
                 std.text.lower(draft.project) != std.text.lower(app.project)) {
-                app.problem = "This project isn't loaded."
+                app.problem = .Local("This project isn't loaded.")
                 return
             }
             app.review = .Some(move draft)
@@ -80,13 +80,13 @@ pub fn follow_link(mut app: App, url: str) {
 }
 
 priv fn copy_prompt_link(mut app: App) {
-    if app.project_id.value.is_empty() || app.draft.trim().is_empty() { app.problem = "Write a prompt first, then copy its link"; return }
-    if app.draft.len() > 4096 { app.problem = "This draft is too long for a link"; return }
+    if app.project_id.value.is_empty() || app.draft.trim().is_empty() { app.problem = .Local("Write a prompt first, then copy its link"); return }
+    if app.draft.len() > 4096 { app.problem = .Local("This draft is too long for a link"); return }
     let url = "ftll://new?project="
     std.url.encode_component(mut url, app.project_id.value)
     url.push("&prompt=")
     std.url.encode_component(mut url, app.draft)
-    let _ = destination(url) catch { InvalidLink { reason } => { app.problem = move reason; return } }
+    let _ = destination(url) catch { InvalidLink { reason } => { app.problem = .Local(move reason); return } }
     app.clipboard = .Some(move url)
 }
 

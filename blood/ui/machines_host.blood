@@ -88,7 +88,7 @@ priv fn choose_host(mut app: App, thread: ftll.protocol.ThreadId, choice: Option
     let project = row.data.project.clone()
     let place: ftll.protocol.placement.Place = .Auto
     if choice is .Some(id) {
-        if !targets.contains(id) || !thread_host_issue(app,id).is_empty() { app.problem = "That machine is no longer available."; return }
+        if !targets.contains(id) || !thread_host_issue(app,id).is_empty() { app.problem = .Local("That machine is no longer available."); return }
         if row.data.machine == choice { app.side.places.insert(project.value.clone(),id.clone()); return }
         place = .Machine { machine: id.clone() }
     } else if !app.side.places.contains(project.value) { return }

@@ -42,7 +42,7 @@ priv fn accept_suggestion(mut app: App, serial: u64) {
 }
 
 priv fn toggle_suggestions(mut app: App) {
-    if !app.prompts.valid { app.problem = "Could not read composer preferences."; return }
+    if !app.prompts.valid { app.problem = .Local("Could not read composer preferences."); return }
     if app.prompts.pending.is_some() || app.prompts.toggle.is_some() { return }
     app.suggestion = .None
     app.prompts.toggle = .Some(!app.prompts.suggestions)

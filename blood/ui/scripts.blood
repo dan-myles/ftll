@@ -250,7 +250,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.heading(mut v, t, "title", t.word("Not a git repo"))
             ftll.design.paragraph(mut v, t, "detail", "Initialize Git in $name to start new threads. Other machines can clone it once you push to the origin.", t.ink2)
             ftll.design.label(mut v, t, "label", t.word("Origin (optional)"), ftll.design.TEXT_UI, t.ink2)
-            ftll.design.field(mut v, t, "origin", "https://github.com/owner/repo or owner/repo", state.url, |move text| .Files(.Script(rev, .URL(move text))))
+            ftll.design.field(mut v, t, "origin", t.word("https://github.com/owner/repo or owner/repo"), state.url, |move text| .Files(.Script(rev, .URL(move text))))
             if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
             v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet, hint: "esc" })

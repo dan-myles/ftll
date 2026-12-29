@@ -54,7 +54,7 @@ pub fn resume_move_prompt(mut app: App) needs { Client, ui.WindowHost } {
         }
     }
     app.machines.after_move = .None
-    app.problem = "Move incomplete. Review your draft before sending."
+    app.problem = .Local("Move incomplete. Review your draft before sending.")
 }
 
 priv fn move_source_online(app: App) -> bool {

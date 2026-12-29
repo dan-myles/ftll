@@ -17,7 +17,7 @@ pub fn offer_offline(mut app: App, move request: ftll.protocol.RequestId, move c
     }
     app.preferences.connection.unsent = .Some(UnsentMessage { request, command, machine, sent: .Some(move sent) })
     app.preferences.connection.receipt = ""
-    app.problem = ""
+    app.problem = .None
 }
 
 priv fn original_draft(app: App, item: UnsentMessage) -> bool {

@@ -43,7 +43,7 @@ priv fn voice_effects(mut page: Page) -> bool needs { Cocoa } {
             .Speak(text) => if !speak(mut page, text) {
                 stop_synth(mut page)
                 page.state.speech = ftll.ui.Speech { generation: page.state.speech.generation + 1 }
-                page.state.problem = "Could not start reading aloud"
+                page.state.problem = .Local("Could not start reading aloud")
                 return true
             }
             .Stop => stop_synth(mut page)
@@ -55,7 +55,7 @@ priv fn voice_effects(mut page: Page) -> bool needs { Cocoa } {
                 return true
             }
             .Dictate => if !dictate(Cocoa.bar(app_object())) {
-                page.state.problem = "Dictation is unavailable on this Mac"
+                page.state.problem = .Local("Dictation is unavailable on this Mac")
                 return true
             }
         }

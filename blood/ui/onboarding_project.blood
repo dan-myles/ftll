@@ -36,7 +36,7 @@ priv fn setup_repository(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Ms
     if ob.project.is_empty() || ob.previous_repo.is_some() {
         setup_copy(t, mut v, form_width, t.word("Choose a project."), t.word("Add a GitHub repository to open your first thread when setup finishes. You can also add one later."))
         ftll.design.label(mut v, t, "label", t.word("GitHub repository"), ftll.design.TEXT_UI, t.ink2)
-        ftll.design.field(mut v, t, "repo", "owner/name or https://github.com/owner/name", ob.repo, |move s| setup_msg(.Repo(move s)))
+        ftll.design.field(mut v, t, "repo", t.word("owner/name or https://github.com/owner/name"), ob.repo, |move s| setup_msg(.Repo(move s)))
         v.describe_label(t.word("GitHub repository"))
         v.on_key(.Enter, ui.Mods {}, setup_msg(.Next))
         return t.word("Add repo")

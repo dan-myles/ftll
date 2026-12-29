@@ -402,11 +402,11 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
     match input {
         .Reply(id, reply) if app.git.retiring == .Some(id) => {
             app.git.retiring = .None
-            if !(reply is .Core(.Accepted)) { app.problem = "Could not confirm removal of the empty thread" }
+            if !(reply is .Core(.Accepted)) { app.problem = .Local("Could not confirm removal of the empty thread") }
         }
         .Failed(id, reason) if app.git.retiring == .Some(id) => {
             app.git.retiring = .None
-            app.problem = "Could not remove the empty thread. $reason"
+            app.problem = .Detail("Could not remove the empty thread.", reason.clone())
         }
         .Reply(id, reply) if app.git.sending_comments.contains(id) => {
             git_comments_received(mut app.git, id, message_confirmed(reply))

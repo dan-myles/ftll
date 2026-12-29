@@ -201,9 +201,9 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
     if app.side.opening.is_some() || app.side.menu != .Workspace(owner) || owner >= app.side.list.projects.len() { return }
     if app.side.setup.machine is .Some(id) {
         let issue = thread_host_issue(app,id)
-        if !issue.is_empty() { app.problem = "$issue. Choose another machine or Automatic."; return }
+        if !issue.is_empty() { app.problem = .Machine(issue.clone()); return }
         if !thread_checkout(app,app.side.list.projects[owner],id) {
-            app.problem = "The project is unavailable there. Choose another machine or Automatic."
+            app.problem = .Local("The project is unavailable there. Choose another machine or Automatic.")
             return
         }
     }
@@ -215,10 +215,10 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
         for i in 0..app.side.list.projects.len() { if app.side.setup.members.contains(i) { indexes.push(i) } }
         for i in indexes {
             let item = app.side.list.projects[i]
-            let .Some(folder) = ftll.protocol.project_slug(item.name) else { app.problem = "Choose a project with a valid folder name"; return }
+            let .Some(folder) = ftll.protocol.project_slug(item.name) else { app.problem = .Local("Choose a project with a valid folder name"); return }
             members.push(ftll.protocol.Repository { project: item.id.clone(), folder: move folder })
         }
-        ftll.protocol.check_layout(project, members) catch { e => { app.problem = e.message.clone(); return } }
+        ftll.protocol.check_layout(project, members) catch { e => { app.problem = .Local(e.message.clone()); return } }
         workspace = .Repositories { members: move members }
     } else if worktree {
         let base = app.side.edit.trim()
@@ -238,7 +238,7 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
 priv fn side_create(mut app: App) {
     if app.side.setup.pending.is_some() { return }
     let text = app.side.edit.trim()
-    if text.is_empty() { app.problem = "Enter a name, path or URL"; return }
+    if text.is_empty() { app.problem = .Local("Enter a name, path or URL"); return }
     let machine = app.side.setup.machine.clone()
     let path = app.side.setup.parent.trim()
     let parent: Option<str> = if path.is_empty() { .None } else { .Some(path.clone()) }
@@ -247,15 +247,15 @@ priv fn side_create(mut app: App) {
         .Add if machine.is_none() => .Core(.ProjectAdd { path: text.clone() })
         .Add => .Placement(.ProjectAdd { path: text.clone(), machine: move machine })
         .Clone => {
-            let .Some(url) = ftll.protocol.github_url(text) else { app.problem = "Enter a repository URL or owner/name"; return }
+            let .Some(url) = ftll.protocol.github_url(text) else { app.problem = .Local("Enter a repository URL or owner/name"); return }
             let name = app.side.setup.folder.trim()
-            if name == "." || name == ".." || name.contains("/") { app.problem = "Enter a folder name without slashes"; return }
+            if name == "." || name == ".." || name.contains("/") { app.problem = .Local("Enter a folder name without slashes"); return }
             let folder: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
             let destination = ftll.protocol.placement.CloneDestination { parent: move parent, folder }
             .Placement(.RepoAdd { url, destination: .Some(move destination), machine: move machine })
         }
         .Create => {
-            let name = ftll.protocol.project_name(text) catch { e => { app.problem = e.message.clone(); return } }
+            let name = ftll.protocol.project_name(text) catch { e => { app.problem = .Local(e.message.clone()); return } }
             .Repo(.ProjectCreate { name: move name, parent: move parent, machine: move machine })
         }
         _ => return
@@ -296,7 +296,7 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
         if reply is .Repos(.GitHub { repos, why, .. }) && app.side.setup.catalog == serial {
             app.side.setup.repos = repos.clone()
             app.side.setup.note = why.clone() ?? ""
-        } else { app.problem = "Unexpected repository response" }
+        } else { app.problem = .Local("Unexpected repository response") }
         return
     }
     if app.side.menu != .Create && app.side.menu != .Add && app.side.menu != .Clone && app.side.menu != .Jobs && !(app.side.menu is .Attach) { return }
@@ -322,7 +322,7 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
             }
         }
         .Core(.Project) => { app.side.menu = .None; app.side.list.release_order() }
-        _ => app.problem = "Unexpected project response"
+        _ => app.problem = .Local("Unexpected project response")
     }
 }
 

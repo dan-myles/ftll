@@ -10,8 +10,8 @@ priv fn sample_shell(mut app: App, name: str) -> bool {
                 threads: [ftll.protocol.Thread { id: id.clone(), project, title: "Event log in SQLite", backend: "opencode",
                     machine: .Some(ftll.protocol.MachineId { value: "studio" }), status: .Idle, created_at: 0, updated_at: 0 }] }))
             switch_thread(mut app, move id)
-            if name == "state-thread-missing" { app.problem = "The thread is no longer available on studio." }
-            if name == "state-thread-unreachable" { app.problem = "Can’t reach studio." }
+            if name == "state-thread-missing" { app.problem = .Local("The thread is no longer available on studio.") }
+            if name == "state-thread-unreachable" { app.problem = .Local("Can’t reach studio.") }
         }
         "state-connecting" | "state-unavailable" => {
             app.thread.value = ""

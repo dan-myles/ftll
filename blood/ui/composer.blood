@@ -84,25 +84,25 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         text.push(review)
     }
     if text.trim().is_empty() && app.attachments.is_empty() && !has_conversation(app) { return }
-    if std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
+    if std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = .Local("Message is too long"); return }
     if app.editing is .Some(id) {
         let command: ftll.protocol.CoreCommand = .QueueUpdate { thread, id: id.clone(), text: move text }
         if request(mut app, move command) && app.pending_submit.is_none() { cancel_edit(mut app) }
         return
     }
     if run_slash(mut app, text[0..prompt_end].trim()) { return }
-    if app.attached.paste || !app.attached.saving.is_empty() { app.problem = "Wait for the paste to finish"; return }
+    if app.attached.paste || !app.attached.saving.is_empty() { app.problem = .Local("Wait for the paste to finish"); return }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
     for path in app.mentioned {
         if text.contains("@$path") && !app.attachments.contains(path) {
-            if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
+            if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = .Local("Too many attachments"); return }
             files.push(.Path { path: path.clone() })
         }
     }
     named_skills(app, mut files)
-    if files.len() > ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
+    if files.len() > ftll.protocol.MAX_ATTACHMENTS { app.problem = .Local("Too many attachments"); return }
     if app.conversations.get_view(thread) is .Some(local) {
-        if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
+        if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = .Local("Too many attachments"); return }
         files.push(.Inline { name: "conversation.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(local.text) } })
     }
     if app.side.list.index.lookup(thread) is .Some(index) && app.side.list.rows[index].moving is .Some(x) && !x.step.is_over() {
@@ -209,7 +209,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
             git_button(mut v, t, "show", if count == 1 { "1 review comment" } else { "$count review comments" }, .Comments)
         }
     }
-    if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem, .Dismiss) }
+    if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem.text(t), .Dismiss) }
     if app.editing.is_some() { context_row(mut v, t, "editing", t.word("Editing queued message"), .CancelEdit) }
     if !app.quote.is_empty() { context_row(mut v, t, "quote", app.quote, .ClearQuote) }
     if has_conversation(app) { context_row(mut v, t, "conversation", "conversation.txt", .RemoveConversation) }

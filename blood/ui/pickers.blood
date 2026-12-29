@@ -185,7 +185,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                 }
                 v.row("footer", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X2, ftll.design.SPACE_X1) }) { mut v =>
                     v.spacer("space", .Fill, .Hug)
-                    ftll.design.label(mut v, t, "hint", "↵ Choose", ftll.design.TEXT_CAPTION, t.ink2)
+                    ftll.design.label(mut v, t, "hint", t.word("↵ Choose"), ftll.design.TEXT_CAPTION, t.ink2)
                 }
             }
         }

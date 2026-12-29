@@ -28,7 +28,7 @@ priv struct Journal {
 priv fn plan_send(mut store: PromptStore, mut page: Page, owner: PromptOwner, mut slot: PromptSlot) {
     if std.mem.replace(mut page.state.delivery.recover, false) {
         if slot.pending || slot.dirty || page.state.delivery.checking || page.state.editing.is_some() || slot.value != (ftll.client.Prompt {}) {
-            page.state.problem = "Choose an empty composer to recover a draft"
+            page.state.problem = .Local("Choose an empty composer to recover a draft")
         } else if (try store.delivery.lost.pop()) is .Ok(entry) {
             store.next += 1
             store.waiting.insert(store.next, owner.clone())
@@ -229,7 +229,7 @@ priv fn journal_done(mut desk: Desktop, ticket: u64, result: ftll.client.PromptR
         desk.pages[i].state.delivery.outstanding = if remaining > 1 { remaining - 1 } else { 0 }
         desk.pages[i].state.delivery.checking = remaining > 1
         if result is .Failed(_, reason) {
-            desk.pages[i].state.problem = reason.clone()
+            desk.pages[i].state.problem = .Raw(reason.clone())
             if preparing is .Some(origin) && origin.window == desk.pages[i].state.transcript.host {
                 if !local_failed(mut desk, origin, reason.clone()) { ftll.ui.reject(mut desk.pages[i].state, origin.serial, reason) }
             } else if finishing.is_some() || owner.window == 0 { desk.pages[i].state.delivery.checking = true }

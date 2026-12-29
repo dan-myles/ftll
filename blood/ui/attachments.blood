@@ -31,23 +31,23 @@ priv fn attachment_bytes(app: App) -> u64 {
 }
 
 pub fn attach_path(mut app: App, move path: str) {
-    if app.editing.is_some() { app.problem = "Finish editing the queued message first"; return }
+    if app.editing.is_some() { app.problem = .Local("Finish editing the queued message first"); return }
     if app.attachments.contains(path) { return }
-    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
+    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = .Local("A message can have up to 20 attachments"); return }
     app.attachments.push(move path)
 }
 
 pub fn paste_image(mut app: App, move board: str, generation: i64, move kind: str) {
-    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
+    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = .Local("A message can have up to 20 attachments"); return }
     let serial = schedule_picture(mut app, .Paste, .BoardImage(move board, generation, move kind))
     app.attached.saving.insert(serial, 0)
 }
 
 pub fn paste_bytes(mut app: App, png: bool, move bytes: Vec<u8>) {
     if bytes.is_empty() || app.editing.is_some() { return }
-    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
-    if bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES { app.problem = "One attachment can be at most 20 MB"; return }
-    if attachment_bytes(app) + bytes.len() > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = "Attachments can total at most 50 MB"; return }
+    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = .Local("A message can have up to 20 attachments"); return }
+    if bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES { app.problem = .Local("One attachment can be at most 20 MB"); return }
+    if attachment_bytes(app) + bytes.len() > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = .Local("Attachments can total at most 50 MB"); return }
     let size = bytes.len()
     let serial = schedule_picture(mut app, .Paste, .Paste(png, move bytes))
     app.attached.saving.insert(serial, size)
@@ -85,9 +85,9 @@ pub fn attachment_window(mut app: App, mut window: ui.Window) needs { ui.WindowH
 priv fn attachment_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
     if result.target is .Paste {
         if app.attached.saving.remove(result.serial).is_none() { return }
-        if !result.problem.is_empty() { app.problem = result.problem.clone(); return }
+        if !result.problem.is_empty() { app.problem = .Raw(result.problem.clone()); return }
         if attachment_bytes(app) + result.size > ftll.protocol.MAX_MESSAGE_BYTES {
-            app.problem = "Attachments can total at most 50 MB"
+            app.problem = .Local("Attachments can total at most 50 MB")
             return
         }
         attach_path(mut app, result.path.clone())
@@ -98,7 +98,7 @@ priv fn attachment_result(mut app: App, result: PictureResult, mut window: ui.Wi
     let file = FilePreview { name: result.name.clone(), serial: 0, size: result.size, problem: result.problem.clone() }
     if result.pixels is .Some(pixels) { file.art = ftll.design.upload(mut window, pixels) }
     app.attached.previews.insert(result.path.clone(), move file)
-    if attachment_bytes(app) > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = "Attachments can total at most 50 MB" }
+    if attachment_bytes(app) > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = .Local("Attachments can total at most 50 MB") }
 }
 
 priv fn attachment_height(app: App) -> f32 {

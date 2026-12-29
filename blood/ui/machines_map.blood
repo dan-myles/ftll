@@ -267,8 +267,8 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
         }
     }
     v.row("key", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.label(mut v, t, "direct", "● Direct", ftll.design.TEXT_CAPTION, t.live)
-        ftll.design.label(mut v, t, "relay", "▪ ▪ Relay", ftll.design.TEXT_CAPTION, t.series(3))
+        ftll.design.label(mut v, t, "direct", t.word("● Direct"), ftll.design.TEXT_CAPTION, t.live)
+        ftll.design.label(mut v, t, "relay", t.word("▪ ▪ Relay"), ftll.design.TEXT_CAPTION, t.series(3))
         v.spacer("fill", .Fill, .Hug)
         if size.w > 560.0 {
             let kinds = ftll.protocol.flows.FlowKind.all()

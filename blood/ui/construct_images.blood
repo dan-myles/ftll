@@ -129,7 +129,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
         .Clipboard if app.attached.copying == result.serial => {
             app.attached.copying = 0
             app.attached.png = result.png.clone()
-            if !result.problem.is_empty() { app.problem = result.problem.clone() }
+            if !result.problem.is_empty() { app.problem = .Raw(result.problem.clone()) }
         }
         .File if app.files.image_job == .Some(result.serial) => {
             app.files.image_job = .None
@@ -142,7 +142,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
         }
         .Export => {
             if result.problem.is_empty() { app.notice = .Some("Saved PNG") }
-            else { app.problem = result.problem.clone() }
+            else { app.problem = .Raw(result.problem.clone()) }
         }
         .Ground if app.construct.ground_serial == result.serial => {
             if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }

@@ -143,3 +143,21 @@ while one is in flight. The picker compares account IDs and versions and
 sends the current thread revision when selecting a login. Running,
 queued or unresolved sends prevent switching. Account changes made in
 settings still need to invalidate the catalog in other windows.
+
+### English and Spanish
+
+Use `t.word("Open project")` for interface text in views and accessibility
+labels. Use `t.count(n, "thread", "threads")` for a count and `t.day(iso)`
+for an ISO date. For a sentence with changing parts, branch on
+`t.language == .Spanish` and keep the parts in the natural order for each
+language. Do the lookup when drawing, including after a language change.
+
+Add a translation with `python3 scripts/blood-i18n.py --add "Open report" "Abrir informe"`.
+Run `python3 scripts/blood-i18n.py` for warnings with file names and line
+numbers. It checks literal lookups, settings fields and common control
+arguments. Review computed strings, interpolation and layout in both languages
+separately. Prefix a scene name with `es-` for a Spanish snapshot.
+
+Keep IDs, names, commands and output verbatim. Use `app.problem = .Local("…")`
+for an app message, `.Raw(move reason)` for external output and
+`.Detail("…", move reason)` to put a translated explanation before that output.

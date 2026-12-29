@@ -41,7 +41,7 @@ priv fn move_after_send(mut app: App, move target: AfterSend) needs { Client } {
 priv fn send_and_move(mut app: App, fresh: bool) needs { Client, ui.WindowHost } {
     if app.pending_submit.is_some() || app.creating.is_some() { return }
     if app.run.is_some() || app.editing.is_some() {
-        app.problem = "Wait for the current turn or finish editing first."
+        app.problem = .Local("Wait for the current turn or finish editing first.")
         return
     }
     let target = send_destination(app, fresh)

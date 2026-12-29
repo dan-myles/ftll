@@ -72,7 +72,7 @@ priv fn relative_link(app: App, path: str) -> Option<str> {
 
 priv fn follow_workspace(mut app: App, target: WorkspaceLink, mut cmds: ui.Cmds<Msg>) {
     let .Some(path) = relative_link(app, target.path) else {
-        app.problem = "That file is outside this workspace."
+        app.problem = .Local("That file is outside this workspace.")
         return
     }
     browse(mut app, .Linked(path, target.line), mut cmds)

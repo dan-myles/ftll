@@ -27,17 +27,17 @@ priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.Pic
                         job.source = .Export(move selected, move bytes)
                     }
                     .Ok(.None) => continue
-                    .Err(_) => { app.problem = "Could not open the save dialog."; continue }
+                    .Err(_) => { app.problem = .Local("Could not open the save dialog."); continue }
                 }
             }
             match move jobs.try_send(move job) {
                 .Ok(_) => ()
                 .Err(.Full { item }) => app.construct.pictures.push(move item)
                 .Err(.Closed { item }) => {
-                    app.problem = "The image worker stopped."
+                    app.problem = .Local("The image worker stopped.")
                     if item.target is .Recover {
                         ftll.ui.picture_result(mut app, ftll.ui.PictureResult { window_id: item.window_id,
-                            serial: item.serial, target: .Recover, pixels: .None, problem: app.problem.clone() }, mut window)
+                            serial: item.serial, target: .Recover, pixels: .None, problem: app.problem.text(app.theme) }, mut window)
                     }
                 }
             }

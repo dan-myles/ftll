@@ -107,7 +107,7 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
             }
         }
         v.on_click(setup_msg(.DismissLaunch))
-        v.describe_click_label("Skip introduction")
+        v.describe_click_label(t.word("Skip introduction"))
         return
     }
     if ob.pairing && p.connection.phase is .Upgrade {
@@ -133,7 +133,7 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
             ftll.design.pixel_mark(mut v, t, "brand", ftll.design.SIZE_PIXEL)
             if local_art && p.local && ob.step != .Welcome && ob.step != .Done && ob.busy.is_empty() && !p.vault.open && !p.login.listing {
                 v.spacer("space", .Fill, .Hug)
-                ftll.design.button(mut v, t, "later", "Set up later", setup_msg(.Leave), ftll.design.Button { tone: .Quiet })
+                ftll.design.button(mut v, t, "later", t.word("Set up later"), setup_msg(.Leave), ftll.design.Button { tone: .Quiet })
                 v.spacer("right", .Fixed(ftll.design.SPACE_X6), .Hug)
             }
         }

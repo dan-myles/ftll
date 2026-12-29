@@ -60,7 +60,7 @@ priv fn edit_reply(mut app: App, item: ftll.protocol.TurnItemId, files: bool, mu
     let .Some(i) = app.items.lookup(item) else { return }
     let .Some(ordinal) = app.ordinals.lookup(item) else { return }
     let target = EditTarget { thread: app.thread.clone(), item: item.clone(), run: app.transcript.messages[i].turn.clone(), ordinal }
-    if !edit_ready(app, target) { app.problem = "Finish the current turn and put aside your draft before editing."; return }
+    if !edit_ready(app, target) { app.problem = .Local("Finish the current turn and put aside your draft before editing."); return }
     if files {
         let .Some(run) = target.run else { return }
         let path = "restore-edit/${run.value}"
@@ -87,7 +87,7 @@ priv fn rewind_reply(mut app: App, target: EditTarget, restored: bool = false) {
     let cmd = ftll.protocol.CoreCommand.ThreadRewind { thread: target.thread.clone(), item: target.item.clone() }
     let serial = area_request(mut app, .Side, .Core(move cmd))
     app.side.rewind = .Some(PendingRewind { serial, thread: target.thread.clone(), text, paths: target.paths.clone(), restored })
-    app.problem = ""
+    app.problem = .None
 }
 
 // A request can fail after the files have been restored, or after the
@@ -98,9 +98,8 @@ priv fn finish_rewind(mut app: App, serial: u64, accepted: bool, reason: str) ->
     if !accepted {
         let note = if edit.restored { "Files restored. Draft unchanged. Rewind not confirmed. You can undo the file restore." }
             else { "Draft unchanged. Rewind not confirmed." }
-        if !reason.is_empty() { note.push(" $reason") }
-        if edit.restored && app.files.scripts.thread == edit.thread.value { app.files.scripts.note = note.clone() }
-        app.problem = move note
+        app.problem = .Detail(move note, reason.clone())
+        if edit.restored && app.files.scripts.thread == edit.thread.value { app.files.scripts.note = app.problem.text(app.theme) }
         return true
     }
     app.side.rewound.insert(edit.thread.clone(),ThreadDraft { draft: move edit.text, files: move edit.paths, quote: "" })
@@ -112,7 +111,7 @@ priv fn recover_edit(mut app: App, thread: ftll.protocol.ThreadId) {
     if app.thread != thread || !app.side.rewound.contains(thread) { return }
     if !app.draft.is_empty() || app.editing.is_some() || app.pending_submit.is_some() || !app.attachments.is_empty() || !app.attached.saving.is_empty() ||
         !app.quote.is_empty() || has_conversation(app) || has_excerpts(app) || git_review_count(app) != 0 {
-        app.problem = "Put aside your draft to restore the rewound text."
+        app.problem = .Local("Put aside your draft to restore the rewound text.")
         return
     }
     let .Some(value) = app.side.rewound.remove(thread) else { return }

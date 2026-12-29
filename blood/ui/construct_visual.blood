@@ -110,8 +110,8 @@ priv fn visual_receive(mut app: App, serial: u64, input: AreaInput) -> bool {
         match input {
             .Reply(_, .Visual(.Rendered { blob, .. })) => app.construct.visuals.saving = area_blob(mut app, .Construct, blob)
             .Bytes(_, bytes) => { let _ = schedule_picture(mut app, .Export, .Export("", bytes.clone())) }
-            .Failed(_, reason) => app.problem = reason.clone()
-            _ => app.problem = "Could not retrieve this visual as a PNG."
+            .Failed(_, reason) => app.problem = .Raw(reason.clone())
+            _ => app.problem = .Local("Could not retrieve this visual as a PNG.")
         }
         return true
     }
@@ -129,7 +129,7 @@ priv fn visual_receive(mut app: App, serial: u64, input: AreaInput) -> bool {
             .Failed(_, message) => entry.problem = message.clone()
             _ => entry.problem = "Unexpected visual response."
         }
-    } else if input is .Failed(_, message) { app.problem = message.clone() }
+    } else if input is .Failed(_, message) { app.problem = .Raw(message.clone()) }
     app.construct.visuals.rows.insert(row, move entry)
     true
 }

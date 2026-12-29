@@ -243,7 +243,7 @@ priv fn prompt_done(mut desk: Desktop, move result: ftll.client.PromptResult) ne
             if saving { slot.retried = false }
             std.sys.Stdio.eprintln("FTLL could not recover or save a prompt")
             for i in 0..desk.pages.len() {
-                if active && desk.pages[i].id == owner.window { desk.pages[i].state.problem = reason.clone() }
+                if active && desk.pages[i].id == owner.window { desk.pages[i].state.problem = .Raw(reason.clone()) }
             }
         }
     }

@@ -513,13 +513,13 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "new", t.word("New swarm"), .Construct(.Swarm(.Create)), ftll.design.Button { tone: .Primary })
             }
             if empty {
-                ftll.design.paragraph(mut v, t, "intro", "A swarm plans work and hands threads to agents across your machines.", t.ink)
-                ftll.design.paragraph(mut v, t, "batch", "A batch runs one brief over many items, a thread for each.", t.ink2)
+                ftll.design.paragraph(mut v, t, "intro", t.word("A swarm plans work and hands threads to agents across your machines."), t.ink)
+                ftll.design.paragraph(mut v, t, "batch", t.word("A batch runs one brief over many items, a thread for each."), t.ink2)
                 if has_home {
                     ftll.design.button(mut v, t, "new", t.word("New swarm"), .Construct(.Swarm(.Create)), ftll.design.Button { tone: .Primary })
                     ftll.design.button(mut v, t, "ask", t.word("Ask Construct to start one"), .Construct(.Command(0)), ftll.design.Button { tone: .Quiet })
                 } else {
-                    ftll.design.paragraph(mut v, t, "repo", "A swarm works in a repo. Add one to start.", t.ink2)
+                    ftll.design.paragraph(mut v, t, "repo", t.word("A swarm works in a repo. Add one to start."), t.ink2)
                     side_project_button(mut v, t, "add", t.word("Add a repo"), .Add)
                 }
                 return

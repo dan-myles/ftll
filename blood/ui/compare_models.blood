@@ -15,7 +15,7 @@ priv fn comparing(app: App) -> bool {
 priv fn compare_ready(mut app: App) -> bool {
     if app.comparison.is_some() || app.pending_submit.is_some() || app.delivery.checking || app.thread.value.is_empty() { return false }
     let enabled = for hub in app.hub.snapshot.hubs { if hub.project == app.project_id && hub.enabled { break true } } else { false }
-    if !enabled { app.problem = "Start this project's swarm before comparing models."; return false }
+    if !enabled { app.problem = .Local("Start this project's swarm before comparing models."); return false }
     let skills: Vec<ftll.protocol.Attachment> = []
     named_skills(app,mut skills)
     let text = app.draft.trim()
@@ -26,11 +26,11 @@ priv fn compare_ready(mut app: App) -> bool {
         command = name == "model" || name == "compact" || name == "clear" || name == "side" || name == "btw" || slash_available(app,name)
     }
     if text.is_empty() || side_context(app) || !skills.is_empty() || app.editing.is_some() || command {
-        app.problem = "Write a text-only prompt to compare models in separate worktrees."
+        app.problem = .Local("Write a text-only prompt to compare models in separate worktrees.")
         return false
     }
     if app.draft.len() > ftll.protocol.swarm.MAX_INPUT {
-        app.problem = "A comparison prompt can contain up to ${ftll.protocol.swarm.MAX_INPUT} bytes."
+        app.problem = .InputLimit
         return false
     }
     true
@@ -43,7 +43,7 @@ priv fn compare_pick(mut app: App, model: str) {
         for id in ids { if id != model { keep.push(id.clone()) } }
         ids = move keep
     } else if ids.len() < ftll.protocol.swarm.MAX_MODELS { ids.push(model.clone()) }
-    else { app.problem = "Choose up to ${ftll.protocol.swarm.MAX_MODELS} models." }
+    else { app.problem = .ModelLimit }
     app.models.compare = .Some(move ids)
 }
 
@@ -53,7 +53,7 @@ priv fn compare_send(mut app: App) {
     if ids.len() < 2 { return }
     for id in ids {
         let found = for m in app.models.available { if m.id == id { break true } } else { false }
-        if !found { app.problem = "A selected model is no longer available."; return }
+        if !found { app.problem = .Local("A selected model is no longer available."); return }
     }
     let batch = "compare-${app.window_id}-${std.perf.now_ns()}"
     let title = ""
@@ -69,7 +69,7 @@ priv fn compare_send(mut app: App) {
         models: ids.clone(), max_parallel: ids.len().to_u32(), placement: .Any, worktree: .Some(true),
         retry: ftll.protocol.swarm.Retry { attempts: 1 }, collect: .Report, stages: []
     }
-    if (try value.planned()) is .Err(reason) { app.problem = reason.message.clone(); return }
+    if (try value.planned()) is .Err(reason) { app.problem = .Raw(reason.message.clone()); return }
     let serial = area_request(mut app,.Construct,.Swarm(.Launch { value: move value }))
     app.comparison = .Some(Comparison { batch, serial, thread: app.thread.clone(), revision: app.prompts.revision, draft: app.draft.clone() })
     app.models.compare = .None
@@ -86,7 +86,7 @@ priv fn compare_result(mut app: App, input: AreaInput) -> bool {
     }
     let same = comparing(app) && !side_context(app) && app.editing.is_none()
     let .Some(done) = std.mem.replace(mut app.comparison,.None) else { return false }
-    if !error.is_empty() { app.problem = move error; return true }
+    if !error.is_empty() { app.problem = .Raw(move error); return true }
     if !same { return true }
     app.draft = ""
     app.prompts.revision += 1

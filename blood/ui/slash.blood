@@ -31,8 +31,8 @@ priv fn run_slash(mut app: App, text: str) -> bool needs { Client } {
         return true
     }
     if name == "goal" {
-        if app.run.is_some() { app.problem = "Stop the current run or wait for it to finish before changing the goal."; return true }
-        if !slash_available(app, name) { app.problem = "This session has no goal command available."; return true }
+        if app.run.is_some() { app.problem = .Local("Stop the current run or wait for it to finish before changing the goal."); return true }
+        if !slash_available(app, name) { app.problem = .Local("This session has no goal command available."); return true }
     }
     if name == "model" {
         let cmds = ui.Cmds.new<Msg>()

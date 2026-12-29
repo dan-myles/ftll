@@ -36,7 +36,7 @@ priv fn picker_catalog(mut app: App) {
 }
 
 priv fn remember_model(mut app: App, model: str, variant: Option<str>) {
-    if !app.prompts.valid { app.problem = "Could not read composer preferences."; return }
+    if !app.prompts.valid { app.problem = .Local("Could not read composer preferences."); return }
     app.prompts.model = .Some(model.clone())
     app.prompts.variant = variant.clone()
     app.prompts.defaults = true

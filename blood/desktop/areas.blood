@@ -76,7 +76,7 @@ priv fn area_effects(mut app: ftll.ui.App, mut watching: Map<ftll.client.Watch, 
             if app.area_feeds.remove(id) is .Some(area) { ftll.ui.area_receive(mut app, .FeedStopped(id, reason), .Some(area)) }
         } else if app.area_pending.remove(id) is .Some(area) {
             ftll.ui.area_receive(mut app, .Failed(id, reason), .Some(area))
-        } else { app.problem = reason }
+        } else { app.problem = .Raw(reason) }
         failed = true
     }
     failed
@@ -131,12 +131,12 @@ priv fn area_feed(mut desk: Desktop, id: u64, move input: ftll.ui.AreaInput) {
 priv fn open_thread(mut page: Page, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
     let .Some(id) = std.mem.replace(mut page.state.watch, .None) else { return false }
     if page.state.thread == id { sidebar(mut page.state); return true }
-    if !live { page.state.problem = "Thread unavailable in this scene"; return true }
+    if !live { page.state.problem = .Local("Thread unavailable in this scene"); return true }
     if page.state.pending_submit.is_some() || page.state.creating.is_some() || page.state.clear_request.is_some() {
-        page.state.problem = "Wait for the pending request to finish"
+        page.state.problem = .Local("Wait for the pending request to finish")
         return true
     }
-    if ops.try_send(.Watch(id.clone())).is_err() { page.state.problem = "Cannot subscribe to thread"; return true }
+    if ops.try_send(.Watch(id.clone())).is_err() { page.state.problem = .Local("Cannot subscribe to thread"); return true }
     ftll.ui.switch_thread(mut page.state, move id)
     sidebar(mut page.state)
     true

@@ -210,7 +210,7 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
     ftll.design.button(mut v, t, "custom", if form.custom { t.word("Hide task settings") } else { t.word("Task settings") }, .Construct(.Launch(.Custom)))
     if form.custom {
         ftll.design.field(mut v, t, "models", t.word("Models, separated by commas"), form.models, |move text| .Construct(.Launch(.Models(move text))))
-        ftll.design.field(mut v, t, "stages", "Follow-up stages, separated by |", form.stages, |move text| .Construct(.Launch(.Stages(move text))))
+        ftll.design.field(mut v, t, "stages", t.word("Follow-up stages, separated by |"), form.stages, |move text| .Construct(.Launch(.Stages(move text))))
         if (try batch_tasks(app, form)) is .Ok(tasks) {
             for i in 0..tasks.len() {
                 let key = tasks[i].key

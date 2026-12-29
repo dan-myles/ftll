@@ -54,7 +54,7 @@ priv fn trust_choose(mut app: App, serial: u64, trust: ftll.protocol.ProjectTrus
             .Send(sent) => match sent.delivery {
                 .Queue => cmds.send(.Submit)
                 .Steer => cmds.send(.Steer)
-                .FirstBefore { .. } => app.problem = "Review the delivery deadline before sending again."
+                .FirstBefore { .. } => app.problem = .Local("Review the delivery deadline before sending again.")
             }
             .Settings => ()
         }

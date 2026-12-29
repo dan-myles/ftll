@@ -39,14 +39,14 @@ priv fn side_publish(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     let .Publish(p) = app.side.menu else { return }
     let d = app.side.publish
     if d.sending.is_some() || !d.url.is_empty() || d.hooks.is_some() != choice.is_some() { return }
-    let .Some(name) = side_publish_name(d, app.side.edit) else { app.problem = "Choose a GitHub account and a valid repository name"; return }
+    let .Some(name) = side_publish_name(d, app.side.edit) else { app.problem = .Local("Choose a GitHub account and a valid repository name"); return }
     let project = app.side.list.projects[p].id.clone()
     let approval: Option<ftll.protocol.HookApproval> = .None
     if d.hooks is .Some(hooks) {
-        if hooks.project != project || hooks.digest.is_empty() { app.problem = "Review the project’s hooks again"; return }
+        if hooks.project != project || hooks.digest.is_empty() { app.problem = .Local("Review the project’s hooks again"); return }
         let .Some(decision) = choice else { return }
         if decision == .Always && !d.remember { return }
-        if decision != .Once && d.script.is_empty() { app.problem = "Review the hooks first"; return }
+        if decision != .Once && d.script.is_empty() { app.problem = .Local("Review the hooks first"); return }
         approval = .Some(ftll.protocol.HookApproval { digest: hooks.digest.clone(), choice: decision })
     }
     let command: ftll.protocol.RepoCommand = .GitPublish { project: move project, name: .Some(move name), private: d.private, approved_hooks: move approval }
@@ -70,10 +70,10 @@ priv fn side_publish_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply
     let project = app.side.list.projects[p]
     if app.side.publish.owners == .Some(serial) {
         app.side.publish.owners = .None
-        let .Repo(.PublishOwners { login, orgs, why }) = reply else { app.problem = "Couldn’t load GitHub accounts"; return }
+        let .Repo(.PublishOwners { login, orgs, why }) = reply else { app.problem = .Local("Couldn’t load GitHub accounts"); return }
         if login is .Some(user) { app.side.publish.accounts.push(user.clone()) }
         for org in orgs { app.side.publish.accounts.push(org.clone()) }
-        if app.side.publish.accounts.is_empty() { app.problem = why.clone() ?? "No GitHub accounts available" }
+        if app.side.publish.accounts.is_empty() { app.problem = if why is .Some(detail) { .Raw(detail.clone()) } else { .Local("No GitHub accounts available") } }
     } else if app.side.publish.trees == .Some(serial) {
         app.side.publish.trees = .None
         if reply is .Core(.Worktrees { worktrees }) {
@@ -95,7 +95,7 @@ priv fn side_publish_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply
         match reply {
             .Core(.PushHooks { hooks }) if hooks.project == project.id && !hooks.digest.is_empty() => app.side.publish.hooks = .Some(hooks.clone())
             .Repo(.Published { url }) => app.side.publish.url = url.clone()
-            _ => app.problem = "Unexpected publish response"
+            _ => app.problem = .Local("Unexpected publish response")
         }
     }
 }

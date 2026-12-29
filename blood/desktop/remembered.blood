@@ -59,7 +59,7 @@ priv fn save_preferences(mut desk: Desktop, requests: std.sync.Channel<ftll.clie
         if desk.pages[i].state.prompts.pending.is_none() && desk.pages[i].state.prompts.toggle.is_none() && !desk.pages[i].state.prompts.defaults { continue }
         if !desk.remembered.valid && desk.pages[i].state.prompts.defaults {
             desk.pages[i].state.prompts.defaults = false
-            desk.pages[i].state.problem = "Could not read composer preferences."
+            desk.pages[i].state.problem = .Local("Could not read composer preferences.")
             return true
         }
         if !desk.remembered.valid { ftll.ui.stash_result(mut desk.pages[i].state,false); return true }

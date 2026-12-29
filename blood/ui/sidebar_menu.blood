@@ -101,7 +101,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             v.spacer("gap", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Side(.Cancel))
         }
-        if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem, t.failure) }
+        if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem.text(t), t.failure) }
     } else if menu != .Thread { side_link(mut v, t, "back", title, .Cancel, ftll.design.GLYPH_CHEVRON_LEFT, "", true) }
     v.scroll("options", ui.Box { gap: if sheet { ftll.design.SPACE_X3 } else { 0.0 }, max_h: std.num.max(1.0, v.height() - ftll.design.SIZE_THREAD_TWO * 2.0), pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
         match menu {
@@ -178,7 +178,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, t.word("Until I wake it"), .Shelve(.Snoozed {}))
                 if app.now_ms > 0 {
                     ftll.design.rule(mut v, t, "custom")
-                    ftll.design.field(mut v, t, "duration", "2h, Fri 5pm or Dec 24", app.side.edit, { move text => .Side(.Edit(move text)) })
+                    ftll.design.field(mut v, t, "duration", t.word("2h, Fri 5pm or Dec 24"), app.side.edit, { move text => .Side(.Edit(move text)) })
                     v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
                     if !app.side.edit.trim().is_empty() {
                         ftll.design.paragraph(mut v, t, "wake", side_wake_preview(app), t.ink2)

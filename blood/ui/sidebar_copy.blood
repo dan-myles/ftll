@@ -59,6 +59,6 @@ priv fn copy_part(mut app: App, id: ftll.protocol.ThreadId, part: CopyPart) {
         .Response if data.target == .Some(id.clone()) => data.response.clone()
         _ => .None
     }
-    if value.is_none() { app.problem = "Nothing available to copy"; return }
+    if value.is_none() { app.problem = .Local("Nothing available to copy"); return }
     app.clipboard = move value
 }

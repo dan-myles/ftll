@@ -155,7 +155,7 @@ priv fn checkpoint_turn(mut desk: Desktop, jobs: std.sync.Channel<DraftJob>, rep
     while replies.try_recv() is .Ok(receipt) {
         if receipt.epoch != desk.drafts.epoch {
             if receipt.reply is .Failed {
-                desk.pages[0].state.problem = "Could not save drafts for the previous connection."
+                desk.pages[0].state.problem = .Local("Could not save drafts for the previous connection.")
                 changed = true
             }
             continue
@@ -170,7 +170,7 @@ priv fn checkpoint_turn(mut desk: Desktop, jobs: std.sync.Channel<DraftJob>, rep
             .Saved(peer) if peer == desk.drafts.peer => desk.drafts.writing = false
             .Failed(peer) => {
                 if peer == desk.drafts.peer { desk.drafts.blocked = true }
-                desk.pages[0].state.problem = "Could not protect file drafts on this Mac. Copy your edits before closing."
+                desk.pages[0].state.problem = .Local("Could not protect file drafts on this Mac. Copy your edits before closing.")
                 changed = true
             }
             _ => ()

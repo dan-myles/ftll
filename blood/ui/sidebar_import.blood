@@ -19,7 +19,7 @@ pub struct SideImport {
 }
 
 priv fn side_import_start(mut app: App, p: u64) {
-    if app.side.session.sending.is_some() || app.side.session.reading.is_some() { app.problem = "Wait for the current import to finish"; return }
+    if app.side.session.sending.is_some() || app.side.session.reading.is_some() { app.problem = .Local("Wait for the current import to finish"); return }
     let serial = area_import(mut app, .Side)
     app.side.session = SideImport { reading: .Some(serial), project: app.side.list.projects[p].id.clone(),
         selected: app.thread.clone(), draft: app.draft.clone(), quote: app.quote.clone(), files: app.attachments.clone() }
@@ -56,7 +56,7 @@ priv fn side_import_preview(mut app: App, serial: u64, value: Option<SessionPrev
     app.side.session.reading = .None
     let .Some(preview) = value else { app.side.session = SideImport {}; return }
     if app.side.menu != .None || !side_import_current(app) { app.side.session = SideImport {}; return }
-    ftll.protocol.validate_transcript(preview.messages) catch { e => { app.problem = e.message.clone(); app.side.session = SideImport {}; return } }
+    ftll.protocol.validate_transcript(preview.messages) catch { e => { app.problem = .Local(e.message.clone()); app.side.session = SideImport {}; return } }
     app.side.session.path = preview.path.clone()
     app.side.session.agent = preview.agent.clone()
     app.side.session.messages = preview.messages.clone()
@@ -69,7 +69,7 @@ priv fn side_import_submit(mut app: App) {
     if app.side.menu != .Import || app.side.session.sending.is_some() { return }
     app.side.menu = .None
     if !side_import_current(app) {
-        app.problem = "The draft or project changed. Choose the conversation again."
+        app.problem = .Local("The draft or project changed. Choose the conversation again.")
         app.side.session = SideImport {}
         return
     }
@@ -82,7 +82,7 @@ priv fn side_import_submit(mut app: App) {
         app.side.session.body = std.text.join(lines, "\n\n")
     }
     let messages = std.mem.replace(mut app.side.session.messages, [])
-    ftll.protocol.validate_transcript(messages) catch { e => { app.problem = e.message.clone(); return } }
+    ftll.protocol.validate_transcript(messages) catch { e => { app.problem = .Local(e.message.clone()); return } }
     let cmd: ftll.protocol.CoreCommand = .ThreadImport { project: app.side.session.project.clone(), messages: move messages }
     let serial = area_request(mut app, .Side, .Core(move cmd))
     app.side.session.sending = .Some(serial)
@@ -92,13 +92,13 @@ priv fn side_import_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply)
     if app.side.session.sending != .Some(serial) { return }
     let current = side_import_current(app)
     let d = std.mem.replace(mut app.side.session, SideImport {})
-    let .Core(.Thread { thread }) = reply else { app.problem = "Expected an imported thread"; return }
+    let .Core(.Thread { thread }) = reply else { app.problem = .Local("Expected an imported thread"); return }
     if thread.project != d.project || !current || !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() || app.drafts.contains(thread.id) || app.conversations.contains(app.thread) || app.conversations.contains(thread.id) {
         app.notice = .Some("Conversation imported. Open it from the sidebar when you’re ready.")
         return
     }
     if d.include && !attach_conversation(mut app, thread.id, move d.body) {
-        app.problem = "Imported the conversation but couldn’t attach it to the draft"
+        app.problem = .Local("Imported the conversation but couldn’t attach it to the draft")
     }
     leave_areas(mut app)
     app.watch = .Some(thread.id.clone())

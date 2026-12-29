@@ -165,7 +165,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
                 if desk.pages[i].state.transcript.host != origin.window || desk.pages[i].state.thread != origin.thread { continue }
                 if ftll.ui.acknowledge(mut desk.pages[i].state, origin.serial, reply) {
                     if ops.try_send(.Watch(desk.pages[i].state.thread.clone())).is_err() {
-                        desk.pages[i].state.problem = "Cannot subscribe to thread"
+                        desk.pages[i].state.problem = .Local("Cannot subscribe to thread")
                     }
                 }
                 return
@@ -187,14 +187,14 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             }
         }
         .InstallFailed(version) => {
-            app.problem = "Could not install FTLL $version"
+            app.problem = .Detail("Could not install FTLL", version.clone())
             app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
         }
         .Connected(_) => {
             app.connection = "Connected"
-            app.problem = ""
+            app.problem = .None
         }
-        .Problem(reason) => app.problem = reason.clone()
+        .Problem(reason) => app.problem = .Raw(reason.clone())
         .PaneOutput(pane, frame) => if pane.thread == app.thread {
             ftll.ui.script_frame(mut app, pane.terminal, frame)
             ftll.ui.terminal_frame(mut app, pane.terminal, frame)

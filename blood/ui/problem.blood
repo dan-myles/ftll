@@ -1,0 +1,38 @@
+namespace ftll.ui
+
+// Keep interface copy separate from machine diagnostics. Even a one-word
+// reply such as "Done" can be literal output from a tool.
+pub enum AppProblem {
+    None
+    Raw(str)
+    Local(str)
+    Detail(str, str)
+    Restore(str)
+    Machine(str)
+    InputLimit
+    ModelLimit
+}
+
+pub fn AppProblem.is_empty(problem: AppProblem) -> bool {
+    match problem {
+        .None => true
+        .Raw(text) | .Local(text) => text.is_empty()
+        _ => false
+    }
+}
+
+pub fn AppProblem.text(problem: AppProblem, t: ftll.design.Theme) -> str {
+    let es = t.language == .Spanish
+    match problem {
+        .None => ""
+        .Raw(text) => text.clone()
+        .Local(key) => t.word(key)
+        .Detail(key, detail) => if detail.is_empty() { t.word(key) } else { "${t.word(key)} $detail" }
+        .Restore(name) => "${t.word("Couldn’t restore")} $name. ${t.word("Conversation unchanged")}."
+        .Machine(issue) => "${t.word(issue)}. ${t.word("Choose another machine or Automatic.")}"
+        .InputLimit => if es { "El mensaje de comparación admite hasta ${ftll.protocol.swarm.MAX_INPUT} bytes." }
+            else { "A comparison prompt can contain up to ${ftll.protocol.swarm.MAX_INPUT} bytes." }
+        .ModelLimit => if es { "Elige hasta ${ftll.protocol.swarm.MAX_MODELS} modelos." }
+            else { "Choose up to ${ftll.protocol.swarm.MAX_MODELS} models." }
+    }
+}

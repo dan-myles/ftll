@@ -293,7 +293,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             }
             if app.side.relocate is .Some(choice) && choice.pending == .Some(serial) {
                 if reply is .Core(.Thread { thread }) { side_move_finish(mut app, serial, .Some(thread.clone())) }
-                else { side_move_finish(mut app, serial, .None); app.problem = "Expected a moved thread" }
+                else { side_move_finish(mut app, serial, .None); app.problem = .Local("Expected a moved thread") }
                 return
             }
             side_import_reply(mut app, serial, reply)
@@ -313,7 +313,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                     git_workspace_created(mut app,thread)
                     if app.watch.is_some() { return }
                 }
-                app.problem = "Couldn’t confirm the switch. The original thread and draft were kept."
+                app.problem = .Local("Couldn’t confirm the switch. The original thread and draft were kept.")
                 return
             }
             if app.side.place_request is .Some((request, project, choice)) && request == serial {
@@ -335,7 +335,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                     new_thread_effort(mut app,thread)
                     leave_areas(mut app)
                     app.watch = .Some(thread.id.clone())
-                } else { app.problem = "Expected a new thread" }
+                } else { app.problem = .Local("Expected a new thread") }
             }
             if app.side.search == .Some(serial) {
                 app.side.search = .None
@@ -356,7 +356,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                 if serial != request { return }
                 if std.text.lower(reason).contains("model") {
                     app.side.title_failure = .Some((target.clone(), "The model couldn’t generate a title. Choose a text model or rename the thread."))
-                } else { app.problem = reason.clone() }
+                } else { app.problem = .Raw(reason.clone()) }
                 app.side.title_request = .None
                 return
             }
@@ -381,7 +381,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.workspace_request is .Some((request, _, _)) && request == serial { app.side.workspace_request = .None }
             if app.side.opening == .Some(serial) { app.side.opening = .None }
             if app.side.search == .Some(serial) { app.side.search = .None }
-            app.problem = reason.clone()
+            app.problem = .Raw(reason.clone())
         }
         _ => ()
     }

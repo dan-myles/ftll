@@ -127,7 +127,7 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
     v.col("position", ui.Box { pad: frame, w: .Hug }) { mut v =>
         v.col("conversation", ui.Box { w: .Fixed(chat.w - 52.0), h: .Fixed((chat.h - 84.0).max(100.0)), gap: 12.0, justify: .Center }) { mut v =>
             if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
-            if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem, t.failure) }
+            if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem.text(t), t.failure) }
             if c.brief is .Some(brief) && c.read_through != .Some(brief.to) {
                 return construct_brief(app, mut v, brief)
             }
@@ -205,7 +205,7 @@ priv fn construct_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         if c.session.thread == .Some(app.thread.clone()) {
             ftll.canvas.view(mut v, t, s, c.size, canvas_message)
             conversation_column(app, mut v, chat)
-            if c.size.w >= 640.0 { conversation_grip(mut v, c, chat) }
+            if c.size.w >= 640.0 { conversation_grip(mut v, app.theme, c, chat) }
         } else {
             v.col("opening", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
                 let text = if c.error.is_empty() { t.word("Opening Construct…") } else { c.error.clone() }
@@ -355,12 +355,12 @@ priv fn conversation_theme(t: ftll.design.Theme) -> ftll.design.Theme {
     ftll.design.Theme { text_scale: t.text_scale * 1.4, ..t.clone() }
 }
 
-priv fn conversation_grip(mut v: ui.View<Msg>, c: ConstructArea, chat: ftll.canvas.Box) {
+priv fn conversation_grip(mut v: ui.View<Msg>, t: ftll.design.Theme, c: ConstructArea, chat: ftll.canvas.Box) {
     let left = chat.x + chat.w * 0.5 < c.size.w * 0.5
     let x = if left { chat.x + chat.w - 4.0 } else { chat.x }
     v.col("divider", ui.Box { w: .Hug, pad: ui.Insets { left: x, top: chat.y } }) { mut v =>
         v.rect("grip", ui.Box.fixed(8.0, chat.h))
-        v.describe_label("Conversation width")
+        v.describe_label(t.word("Conversation width"))
         v.on_input { move e =>
             match e.kind {
                 .Down { button: .Left, clicks, .. } if clicks >= 2 => .Send(.Construct(.Width(.None)))

@@ -27,7 +27,7 @@ pub struct Creation {
 
 priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     let .Some(pending) = std.mem.replace(mut app.creating, .None) else { return false }
-    if pending.project != thread.project { app.problem = "Unexpected project in thread reply"; return false }
+    if pending.project != thread.project { app.problem = .Local("Unexpected project in thread reply"); return false }
     if pending.after_send is .Some(revision) && (app.prompts.revision != revision || !can_move_after_send(app)) { return false }
     new_thread_effort(mut app,thread)
     switch_thread(mut app, thread.id.clone())
@@ -43,7 +43,7 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
 
 priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs { Client } {
     if app.creating.is_some() { return }
-    if app.project_id.value.is_empty() { app.problem = "Select a project first"; return }
+    if app.project_id.value.is_empty() { app.problem = .Local("Select a project first"); return }
     app.serial += 1
     let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone(), model: app.prompts.model.clone(), workspace: side_default_workspace(app, app.project_id) }
     let context = RequestContext {
@@ -51,7 +51,7 @@ priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs
         running: false, serial: app.serial, ordinal: 0
     }
     let events = Client.dispatch(command, context) catch {
-        Unavailable { reason } => { app.problem = move reason; return }
+        Unavailable { reason } => { app.problem = .Raw(move reason); return }
     }
     app.creating = .Some(Creation { after_send: if after_send { .Some(app.prompts.revision) } else { .None }, serial: app.serial, prompt: prompt.clone(), project: app.project_id.clone() })
     for event in events {
@@ -90,7 +90,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         app.attached.copying = 0
         if reply is .Core(.Attachment { attachment }) && attachment.mime.starts_with("image/") && attachment.data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES {
             app.attached.copying = schedule_picture(mut app, .Clipboard, .CopyBytes(attachment.data.bytes.clone()))
-        } else { app.problem = "Image unavailable" }
+        } else { app.problem = .Local("Image unavailable") }
         return false
     }
     if app.allowance.reading == .Some(serial) { allowance_reply(mut app, reply); return false }
@@ -99,7 +99,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
     if app.clear_request == .Some(serial) {
         app.clear_request = .None
         if reply is .Core(.Accepted) { clear_next(mut app) }
-        else { app.clearing.clear(); app.problem = "Could not confirm queue removal" }
+        else { app.clearing.clear(); app.problem = .Local("Could not confirm queue removal") }
         return false
     }
     if app.models.request == .Some(serial) {
@@ -125,7 +125,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
                     app.mentions = .Some(move active)
                 }
             }
-        } else { app.problem = "Expected a list of models" }
+        } else { app.problem = .Local("Expected a list of models") }
         return false
     }
     if app.creating is .Some(pending) && pending.serial == serial {
@@ -138,7 +138,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         if sent.slash {
             if !(reply is .Core(.Accepted) || reply is .Core(.MessageSent)) {
                 app.pending_submit = .None
-                app.problem = "Could not confirm the command"
+                app.problem = .Local("Could not confirm the command")
                 return false
             }
             if sent.revision == app.prompts.revision && app.draft == sent.draft {
@@ -175,39 +175,39 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
-    if app.branching is .Some(start) && start.serial == serial { app.branching = .None; app.problem = reason.clone(); return }
+    if app.branching is .Some(start) && start.serial == serial { app.branching = .None; app.problem = .Raw(reason.clone()); return }
     if app.mentions is .Some(menu) && menu.loading == .Some(serial) {
         if std.mem.replace(mut app.mentions,.None) is .Some(m) { m.loading = .None; m.failed = true; app.mentions = .Some(move m) }
         return
     }
     if app.slash.loading == .Some(serial) { app.slash.loading = .None; app.slash.failed = true; return }
     if sent_result(mut app, serial, .None) { return }
-    if serial != 0 && app.attached.copying == serial { app.attached.copying = 0; app.problem = reason.clone(); return }
+    if serial != 0 && app.attached.copying == serial { app.attached.copying = 0; app.problem = .Raw(reason.clone()); return }
     if app.allowance.reading == .Some(serial) { app.allowance.reading = .None; return }
-    if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; app.problem = reason.clone(); return }
+    if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; app.problem = .Raw(reason.clone()); return }
     git_review_ack(mut app, serial, false)
     if files_trust_required(mut app, serial, reason) { return }
     if app.models.accounts.read == .Some(serial) {
         app.models.accounts.read = .None
-        app.problem = reason.clone()
+        app.problem = .Raw(reason.clone())
         return
     }
     if app.models.accounts.changing == .Some(serial) {
         app.models.accounts.changing = .None
         app.models.accounts.refresh = true
-        app.problem = reason.clone()
+        app.problem = .Raw(reason.clone())
         return
     }
     if app.clear_request == .Some(serial) {
         app.clear_request = .None
         app.clearing.clear()
-        app.problem = reason.clone()
+        app.problem = .Raw(reason.clone())
         return
     }
     for item in app.resolving.keys() {
         if app.resolving.lookup(item) == .Some(serial) {
             let _ = app.resolving.remove(item)
-            app.problem = reason.clone()
+            app.problem = .Raw(reason.clone())
             return
         }
     }
@@ -215,5 +215,5 @@ pub fn reject(mut app: App, serial: u64, reason: str) {
     else if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
     else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None }
     else if app.serial != serial { return }
-    app.problem = reason.clone()
+    app.problem = .Raw(reason.clone())
 }

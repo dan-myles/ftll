@@ -449,7 +449,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             let url = app.side.publish.url.clone()
             if !open { app.clipboard = .Some(move url) }
             else if url.starts_with("https://github.com/") { app.url = .Some(move url) }
-            else { app.problem = "Expected a GitHub URL" }
+            else { app.problem = .Local("Expected a GitHub URL") }
         }
         .Hook(n) => side_hook(mut app, n)
         .Import(p) => side_import_start(mut app, p)
@@ -461,7 +461,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Repository(serial, n) => {
             if app.side.menu != .GitHub || serial != app.side.setup.catalog { return }
             let .Some(repo) = app.side.setup.repos.get_view(n) else { return }
-            if !ftll.protocol.clone_url_ok(repo.url) { app.problem = "Invalid repository URL"; return }
+            if !ftll.protocol.clone_url_ok(repo.url) { app.problem = .Local("Invalid repository URL"); return }
             app.side.edit = repo.url.clone()
             app.side.menu = .Clone
         }
@@ -555,10 +555,10 @@ priv fn side_organize(mut app: App, action: SideMsg) {
     }
     if action is .Submit && menu == .Restore {
         for target in app.side.restores {
-            let .Some(i) = app.side.list.index.lookup(target.thread) else { app.problem = "Thread no longer exists"; return }
+            let .Some(i) = app.side.list.index.lookup(target.thread) else { app.problem = .Local("Thread no longer exists"); return }
             let row = app.side.list.rows[i].data
             if !(row.sidebar.shelf is .Archived) || row.sidebar.placement_revision != target.revision || row.machine != target.machine || row.workspace != target.workspace {
-                app.problem = "The thread changed. Review it again."
+                app.problem = .Local("The thread changed. Review it again.")
                 app.side.menu = .None
                 return
             }
@@ -583,7 +583,7 @@ priv fn side_organize(mut app: App, action: SideMsg) {
         app.side.list.release_order()
         return
     }
-    if action is .Submit && menu != .Group && menu != .Confirm && name.is_empty() { app.problem = "Enter a name or folder path"; return }
+    if action is .Submit && menu != .Group && menu != .Confirm && name.is_empty() { app.problem = .Local("Enter a name or folder path"); return }
     if action is .Shelve(destination) {
         app.side.undo.clear()
         app.side.placing.clear()
@@ -596,7 +596,7 @@ priv fn side_organize(mut app: App, action: SideMsg) {
         else { app.side.toast_message = "Threads moved"; app.side.toast_title = "${ids.len()} threads" }
     }
     if action is .Submit && menu is .EditProject(p) {
-        let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
+        let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = .Local(move message); return } }
         let project = app.side.list.projects[p].id.clone()
         let cmd: ftll.protocol.Command = .Core(.ProjectIdentity { project: move project, name: move title, icon: app.side.icon, color: app.side.color })
         let _ = area_request(mut app, .Side, move cmd)
@@ -611,7 +611,7 @@ priv fn side_organize(mut app: App, action: SideMsg) {
     } else {
         let targets = app.side.list.selected.keys()
         let group: Option<str> = if menu == .Group {
-            ftll.protocol.group_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
+            ftll.protocol.group_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = .Local(move message); return } }
         } else { .None }
         let title = name.clone()
         for id in targets {

@@ -70,7 +70,7 @@ priv fn side_clone_scene(name: str, dark: bool) -> Option<App> {
             })
         } else if name == "clone-limited" {
             app.side.edit = "octocat/Hello-World"
-            app.problem = "GitHub rate limit reached. Try again in 2 minutes."
+            app.problem = .Local("GitHub rate limit reached. Try again in 2 minutes.")
         } else {
             let machine = ftll.protocol.MachineId { value: "Iris" }
             app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: machine.clone(), path: "~/Developer/ftll" })

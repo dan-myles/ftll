@@ -102,7 +102,7 @@ priv fn reveal_hit(mut app: App) {
             hub_reveal(mut app.transcript,index)
             app.transcript.follow = false
             app.transcript.scroll = app.transcript.heights.top(index)
-        } else { app.problem = "That message is no longer in this thread." }
+        } else { app.problem = .Local("That message is no longer in this thread.") }
     }
 }
 

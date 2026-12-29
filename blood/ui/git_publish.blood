@@ -54,7 +54,7 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
         if w.truncated || !w.searched.is_empty() {
             git_button(mut v, t, "refs", if w.branch.is_empty() { t.word("Show all branches") } else { t.word("Search all branches") }, .Edit(.FindRefs))
         }
-        ftll.design.row(mut v, t, "create", "+   Create branch…", ftll.design.Row { selected: w.cursor == matches.len() })
+        ftll.design.row(mut v, t, "create", t.word("+   Create branch…"), ftll.design.Row { selected: w.cursor == matches.len() })
         v.on_click(.Git(.Edit(.NewBranch)))
     }
     ftll.design.rule(mut v, t, "divider")

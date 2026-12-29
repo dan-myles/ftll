@@ -77,7 +77,7 @@ pub struct App {
     recovered: u64 = 0
     saved_draft: str = ""
     quote: str = ""
-    problem: str = ""
+    problem: AppProblem = .None
     prompt_editor: PromptEditor = PromptEditor {}
     draft: str = ""
     allowance: Allowance = Allowance {}
@@ -235,7 +235,7 @@ pub fn reset_thread(mut app: App) {
     app.editing = .None
     app.saved_draft = ""
     app.quote = ""
-    app.problem = ""
+    app.problem = .None
     app.ordinals.clear()
     app.items.clear()
     app.open_items.clear()
@@ -413,7 +413,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if request(mut app, move command) { app.attached.copying = app.serial }
         }
         .Detach(i) => { let _ = app.attachments.remove(i) catch { std.NotFound {} => return } }
-        .Dismiss => app.problem = ""
+        .Dismiss => app.problem = .None
         .Quote => quote_selection(mut app)
         .SideQuote => {
             let text = app.transcript.selected_text()

@@ -16,7 +16,7 @@ priv fn attachment_effects(mut app: ftll.ui.App, mut window: ui.Window) -> bool 
     }
     ftll.ui.attachment_window(mut app, mut window)
     if std.mem.replace(mut app.attached.png, .None) is .Some(bytes) {
-        if (try ui.desktop.clipboard_write_png(bytes)).is_err() { app.problem = "Could not copy this image" }
+        if (try ui.desktop.clipboard_write_png(bytes)).is_err() { app.problem = .Local("Could not copy this image") }
         return true
     }
     paste

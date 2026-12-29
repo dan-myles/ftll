@@ -26,8 +26,8 @@ priv fn side_move_draft(app: App, id: ftll.protocol.ThreadId) -> bool {
 }
 
 priv fn side_move_pick(mut app: App, p: u64) {
-    if !side_can_move(app.side.list, p) { app.problem = "Choose a checkout on the same machine after the turn finishes"; return }
-    if app.side.relocate is .Some(old) && old.pending.is_some() { app.problem = "Wait for the current move to finish"; return }
+    if !side_can_move(app.side.list, p) { app.problem = .Local("Choose a checkout on the same machine after the turn finishes"); return }
+    if app.side.relocate is .Some(old) && old.pending.is_some() { app.problem = .Local("Wait for the current move to finish"); return }
     let source = app.side.list.selected.keys_view()[0].clone()
     let .Some(i) = app.side.list.index.lookup(source) else { return }
     let machine = app.side.list.rows[i].data.machine.clone()
@@ -41,14 +41,14 @@ priv fn side_move_submit(mut app: App) {
     let .Some(choice) = std.mem.replace(mut app.side.relocate, .None) else { return }
     if choice.pending.is_some() { app.side.relocate = .Some(move choice); return }
     app.side.menu = .None
-    let .Some(p) = app.side.list.project_index.lookup(choice.target) else { app.problem = "Project no longer available"; return }
-    let .Some(i) = app.side.list.index.lookup(choice.source) else { app.problem = "Thread no longer available"; return }
+    let .Some(p) = app.side.list.project_index.lookup(choice.target) else { app.problem = .Local("Project no longer available"); return }
+    let .Some(i) = app.side.list.index.lookup(choice.source) else { app.problem = .Local("Thread no longer available"); return }
     if !app.side.list.selected.contains(choice.source) || !side_can_move(app.side.list, p) ||
         app.side.list.rows[i].data.machine != choice.machine || side_move_path(app.side.list.projects[p], choice.machine) != .Some(choice.path.clone()) {
-        app.problem = "The checkout changed. Choose a project again."
+        app.problem = .Local("The checkout changed. Choose a project again.")
         return
     }
-    if side_move_draft(app, choice.source) { app.problem = "Send or put aside your draft before moving this thread"; return }
+    if side_move_draft(app, choice.source) { app.problem = .Local("Send or put aside your draft before moving this thread"); return }
     let command: ftll.protocol.CoreCommand = .ThreadMoveProject { thread: choice.source.clone(), project: choice.target.clone(), machine: choice.machine.clone() }
     let serial = area_request(mut app, .Side, .Core(move command))
     choice.pending = .Some(serial)

@@ -16,9 +16,8 @@ priv struct EditFiles {
 
 priv fn edit_file_error(mut app: App, job: EditFiles) {
     let name = job.files[job.target.paths.len()].name
-    let t = app.theme
-    app.problem = "${t.word("Couldn’t restore")} $name. ${t.word("Conversation unchanged")}."
-    if job.restore.is_some() && job.review == app.files.scripts.revision { app.files.scripts.note = app.problem.clone() }
+    app.problem = .Restore(name.clone())
+    if job.restore.is_some() && job.review == app.files.scripts.revision { app.files.scripts.note = app.problem.text(app.theme) }
 }
 
 priv fn read_edit_file(mut app: App, move job: EditFiles) {
@@ -47,7 +46,7 @@ priv fn prepare_edit(mut app: App, target: EditTarget, move restore: Option<ftll
     // A failed checkout restore can be retried. Re-read all positions.
     job.target.paths.clear()
     if job.restore.is_some() { app.files.scripts.note = app.theme.word("Restoring attachments…") }
-    app.problem = ""
+    app.problem = .None
     read_edit_file(mut app,move job)
 }
 

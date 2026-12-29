@@ -654,7 +654,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                         let msg = Action.Page { id, msg: .Drop(move selected) }
                         let _ = r.send(mut desk, id, move msg, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
                     }
-                    .Err(_) => desk.pages[i].state.problem = "Could not open the file picker"
+                    .Err(_) => desk.pages[i].state.problem = .Local("Could not open the file picker")
                     _ => ()
                 }
                 redraw = true

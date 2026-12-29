@@ -515,7 +515,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Failed(serial, reason) => {
-            if serial == app.construct.clearing { app.construct.clearing = 0; app.problem = reason.clone(); return }
+            if serial == app.construct.clearing { app.construct.clearing = 0; app.problem = .Raw(reason.clone()); return }
             if serial == app.construct.dismissing { app.construct.dismissing = 0; app.construct.read_through = .None }
             if serial == app.construct.errand_request { app.construct.errand_request = 0 }
             captain_saved(mut app, serial, false)

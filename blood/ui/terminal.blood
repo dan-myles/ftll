@@ -175,7 +175,7 @@ priv fn terminal_action(mut app: App, move action: TerminalAction) needs { ui.Wi
 
 priv fn toggle_terminal(mut app: App) {
     if app.terminal.is_none() {
-        if app.thread.value.is_empty() { app.problem = "Select a thread first"; return }
+        if app.thread.value.is_empty() { app.problem = .Local("Select a thread first"); return }
         app.terminal = .Some(TerminalDock {})
         app.terminal_hidden = false
     } else {

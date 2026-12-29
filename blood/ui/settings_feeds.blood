@@ -111,9 +111,9 @@ priv fn notification_pause(p: Preferences, now: i64, t: ftll.design.Theme, mut v
         else { t.word("Hold every notification for a while. The Inbox still keeps everything.") }
     v.row("pause", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.row(mut v, t, "title", t.word("Pause notifications"), ftll.design.Row { detail })
-        ftll.design.button(mut v, t, "hour", "1 hour", .Preferences(.Pause(60)))
-        ftll.design.button(mut v, t, "four", "4 hours", .Preferences(.Pause(240)))
-        ftll.design.button(mut v, t, "day", "1 day", .Preferences(.Pause(1440)))
+        ftll.design.button(mut v, t, "hour", t.word("1 hour"), .Preferences(.Pause(60)))
+        ftll.design.button(mut v, t, "four", t.word("4 hours"), .Preferences(.Pause(240)))
+        ftll.design.button(mut v, t, "day", t.word("1 day"), .Preferences(.Pause(1440)))
         if active { ftll.design.button(mut v, t, "resume", t.word("Resume"), .Preferences(.Pause(0)), ftll.design.Button { tone: .Primary }) }
     }
 }
