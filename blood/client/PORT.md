@@ -171,3 +171,8 @@ Use Sensitive(origin, command) for Account, Provision, Secret and Provider
 credentials. It never enters the retry map. Failure, disconnect and timeout
 return Failed without forwarding remote error text. Call discard(move op)
 on rejected sends and while draining unsent operations at shutdown.
+
+Launch.pairing() returns the original Joined.account() for a remote
+session. Stop the session before calling forget_pairing(root, expected)
+on the role worker. It checks the Mac and peer roles and saved account,
+preserves the role choice and reports credential or record deletion errors.

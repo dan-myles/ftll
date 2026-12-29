@@ -4,6 +4,7 @@ pub struct Remote {
     pub endpoint: Option<ftll.link.Endpoint> = .None
     priv quic: Option<QuicPeer> = .None
     priv digest: Vec<u8> = []
+    priv account: str
     priv token: str
 }
 
@@ -29,24 +30,54 @@ priv fn saved(keys: ftll.keychain.Keychain, account: str) -> Option<str> needs {
 pub fn load(dir: str, keys: ftll.keychain.Keychain) -> Option<Remote> needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
     let .Some(record) = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("Cannot read the pairing record") } else { return .None }
     if record.role != .Client { return .None }
+    let account = record.account()
     if record.endpoint.is_some() {
         let .Some(target) = record.iroh() catch { _ => fail .Protocol("Invalid Construct endpoint") } else { fail .InvalidHandshake }
-        let .Some(token) = saved(keys, record.account()) else { fail .Protocol("Missing Construct token. Connect again") }
+        let .Some(token) = saved(keys, account) else { fail .Protocol("Missing Construct token. Connect again") }
         let .Some(secret) = saved(keys, record.key_account()) else { fail .Protocol("Missing device key. Connect again") }
-        return .Some(Remote { quic: .Some(QuicPeer { target, key: machine_key(secret)? }), token })
+        return .Some(Remote { account, quic: .Some(QuicPeer { target, key: machine_key(secret)? }), token })
     }
     let .Some(digest) = record.pin() else { fail .Protocol("Damaged Construct fingerprint. Connect again") }
     let endpoint = ftll.link.Endpoint.parse(record.commander) catch { _ => fail .Protocol("Invalid Construct address") }
-    let .Some(token) = saved(keys, record.account()) else { fail .Protocol("Missing Construct token. Connect again") }
-    .Some(Remote { endpoint: .Some(move endpoint), digest, token })
+    let .Some(token) = saved(keys, account) else { fail .Protocol("Missing Construct token. Connect again") }
+    .Some(Remote { account, endpoint: .Some(move endpoint), digest, token })
 }
 
-pub fn forget(dir: str, keys: ftll.keychain.Keychain) needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    if ftll.link.Joined.load(dir)? is .Some(record) {
-        keys.delete(record.account()) ?? ()
-        keys.delete(record.key_account()) ?? ()
-        std.sys.Fs.remove("$dir/commander.json")?
-    }
+// The account is the one that supplied the live session's credentials.
+// Reading it from disk here could target a replacement pairing.
+pub fn Launch.pairing(config: Launch) -> Option<str> {
+    if config.remote is .Some(peer) { return .Some(peer.account.clone()) }
+    .None
+}
+
+priv fn remove_pairing(dir: str, keys: ftll.keychain.Keychain, record: ftll.link.Joined) needs {
+    ftll.keychain.Security, std.sys.Process, std.sys.Fs
+} fails { ftll.link.LinkError } {
+    keys.delete(record.account()) catch { _ => fail .Protocol("Cannot remove the Construct token") }
+    keys.delete(record.key_account()) catch { _ => fail .Protocol("Cannot remove the device key") }
+    std.sys.Fs.remove("$dir/commander.json") catch { _ => fail .Protocol("Cannot remove the saved pairing") }
+}
+
+priv fn checked_pairing(dir: str, expected: str) -> ftll.link.Joined needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    if !(choice(dir)? is .Some(Choice { role: .Client, .. })) { fail .Protocol("This Mac’s role changed") }
+    let data = "$dir/client"
+    let .Some(record) = ftll.link.Joined.load(data) catch { _ => fail .Protocol("Cannot read the pairing record") }
+        else { fail .Protocol("No saved Construct pairing") }
+    if record.role != .Client || record.account() != expected { fail .Protocol("The saved Construct pairing changed") }
+    move record
+}
+
+pub fn forget_pairing(dir: str, expected: str) needs {
+    std.sys.Env, ftll.keychain.Security, std.sys.Process, std.sys.Fs
+} fails { ftll.link.LinkError } {
+    let data = "$dir/client"
+    let keys = ftll.keychain.open(data)
+    let record = checked_pairing(dir, expected)?
+    remove_pairing(data, keys, record)?
+}
+
+pub fn forget(dir: str, keys: ftll.keychain.Keychain) needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, ftll.link.LinkError } {
+    if ftll.link.Joined.load(dir)? is .Some(record) { remove_pairing(dir, keys, record)? }
 }
 
 priv fn pairing_link(link: str) -> ftll.link.Join fails { ftll.link.LinkError } {
@@ -71,13 +102,43 @@ pub fn pair(dir: str, keys: ftll.keychain.Keychain, link: str, name: str) -> str
     let account = record.account()
     let token = saved(keys, account) ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device token") })
     let _ = keys.set(account, token) catch { _ => fail .Protocol("Cannot store device token") }
-    let remote = Remote { endpoint: .Some(move endpoint), digest, token }
+    let remote = Remote { account, endpoint: .Some(move endpoint), digest, token }
     let stream = remote.connect()?
     defer stream.close()
     let welcome = stream.dial(hello(name, "code:$code:${remote.token}"))?
     if welcome.role != .Commander { fail .InvalidHandshake }
     record.save(dir) catch { _ => fail .Protocol("Paired but could not save the connection") }
     welcome.name.clone()
+}
+
+test "forget checks the original account and both roles before touching credentials" {
+    provide { std.sys.Host, ftll.keychain.Security } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let dir = temp.path()
+        let data = "$dir/client"
+        let keys = ftll.keychain.file(data)
+        let record = ftll.link.Joined { commander: "localhost:8765", fingerprint: ftll.link.new_token()?,
+            name: "desktop", role: .Client, joined: 1 }
+        let expected = record.account()
+        let _ = keys.set(expected, ftll.link.new_token()?)?
+        record.save(data)?
+        let config = Launch { dir: dir.clone(), env: std.sys.EnvMap.empty(), remote: load(data, keys)? }
+        assert config.pairing() == .Some(expected.clone())
+        assert checked_pairing(dir, expected)?.account() == expected
+        choose(dir, Choice { role: .Commander })?
+        assert (try checked_pairing(dir, expected)).is_err()
+        choose(dir, Choice { role: .Client })?
+        record.role = .Satellite
+        record.save(data)?
+        assert (try checked_pairing(dir, record.account())).is_err()
+        record.role = .Client
+        record.fingerprint = ftll.link.new_token()?
+        record.save(data)?
+        assert config.pairing() == .Some(expected.clone())
+        assert (try checked_pairing(dir, expected)).is_err()
+        assert keys.get(expected)?.is_some()
+    }
 }
 
 test "a saved client loads its pin and private token and can be forgotten" {
@@ -93,7 +154,7 @@ test "a saved client loads its pin and private token and can be forgotten" {
         let _ = keys.set(record.account(), token)?
         record.save(dir)?
         let .Some(remote) = load(dir, keys)? else { fail ftll.link.LinkError.Closed }
-        assert remote.token == token && remote.digest == digest
+        assert remote.token == token && remote.digest == digest && remote.account == record.account()
         assert !std.sys.Fs.read_text("$dir/commander.json")?.contains(token)
         forget(dir, keys)?
         assert load(dir, keys)?.is_none()
