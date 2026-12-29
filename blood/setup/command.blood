@@ -1,7 +1,14 @@
 namespace ftll.setup
 
-pub service Machine {
-    fn forward(machine: str, request: str, cmd: ftll.protocol.setup.Command) -> ftll.protocol.setup.Report fails { ftll.construct.Rejected }
+priv fn forward(live: Option<view ftll.construct.Live>, machine: str, request: str, cmd: ftll.protocol.setup.Command) -> ftll.protocol.setup.Report needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let .Some(link) = live else { fail ftll.construct.Rejected { code: "unreachable", message: "No live satellite link" } }
+    let call = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: request.clone() }, request: .Command(.Setup(cmd.clone())) }
+    let payload = std.bytes.of_str(std.json.encode(call))
+    let raw = link.request(machine,move payload,60000)?
+    defer raw.zeroize()
+    let reply = std.json.decode_bytes<ftll.protocol.setup.Reply>(raw) catch { _ => fail bad("Invalid setup response") }
+    let .Report { report } = reply else { fail bad("Missing setup report") }
+    report.clone()
 }
 
 pub service Import {
@@ -73,11 +80,9 @@ priv fn apply(db: ftll.store.Db, dir: str, request: str, selected: Vec<ftll.prot
     }
     step += 1
     for item in items {
-        let replaced = false
         for i in 0..loadout.items.len() {
-            if loadout.items[i].reference() == item.reference() { loadout.items[i] = item.clone(); replaced = true; break }
-        }
-        if !replaced { loadout.items.push(item.clone()) }
+            if loadout.items[i].reference() == item.reference() { loadout.items[i] = item.clone(); break }
+        } else { loadout.items.push(item.clone()) }
     }
     let _ = ftll.loadouts.command(db,dir,"$request/$step",.LoadoutPut { loadout: move loadout, expect },now)?
     step += 1
@@ -87,8 +92,8 @@ priv fn apply(db: ftll.store.Db, dir: str, request: str, selected: Vec<ftll.prot
     reply
 }
 
-pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.setup.Command, now: i64) -> str
-    needs { Machine,Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.store.Error,ftll.construct.Rejected } {
+pub fn command(live: Option<view ftll.construct.Live>, db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.setup.Command, now: i64) -> str
+    needs { Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.store.Error,ftll.construct.Rejected } {
     cmd.validate() catch { e => fail bad(e.message) }
     let home = std.sys.Env.var("HOME")
     let reply: ftll.protocol.setup.Reply = match cmd {
@@ -100,7 +105,7 @@ pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.set
         }
         .Doctor { machine } | .Fix { machine, .. } => {
             let target = match machine { .Some(m) => m.value.clone(), .None => ftll.construct.home_machine(ftll.construct.machines(db)?,.None)? }
-            let report = Machine.forward(target,request,cmd)?
+            let report = forward(live,target,request,cmd)?
             if report.machine.value != target { fail bad("Wrong machine answered setup") }
             .Report { report }
         }
@@ -118,20 +123,20 @@ pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.set
     std.json.encode(reply)
 }
 
-pub fn handle_at(dir: str, work: ftll.construct.Work) -> str
-    needs { Machine,Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
+pub fn handle_at(dir: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str
+    needs { Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
     let .Command { request, json, .. } = work else { fail bad("Expected setup command") }
     let cmd = std.json.decode<ftll.protocol.setup.Command>(json) catch { _ => fail bad("Invalid setup command") }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail bad("Setup database unavailable") }
     defer ftll.store.close(move db)
     db.busy_timeout(5000) catch { _ => fail bad("Setup database busy") }
-    command(db,dir,request,cmd,std.time.wall_ns()/1000000) catch {
+    command(live,db,dir,request,cmd,std.time.wall_ns()/1000000) catch {
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail bad("Setup storage failed")
         _ => ?
     }
 }
 
-pub fn handle(work: ftll.construct.Work) -> str
-    needs { Machine,Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
-    handle_at(ftll.construct.default_data_dir()?,work)?
+pub fn handle(work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str
+    needs { Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
+    handle_at(ftll.construct.default_data_dir()?,work,live)?
 }

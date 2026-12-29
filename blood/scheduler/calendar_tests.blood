@@ -33,3 +33,30 @@ test "a crash cannot separate the fire from advancing its clock" {
         assert db.strings("SELECT key FROM automation_fires", [])? == ["job/at/60001"]
     }
 }
+
+test "inbox and settlement roll back together and queued briefs survive replay" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO hubs(project,updated) VALUES('p',0);
+            INSERT INTO automation_fires(key,automation,project,at,reason,action,state)
+            VALUES('wake','job','p',1,'now','{"kind":"wake_swarm"}','pending');
+            CREATE TRIGGER interrupt BEFORE UPDATE ON automation_fires BEGIN SELECT RAISE(ABORT,'interrupted'); END;"#)?
+        let interrupted: Option<()> = try tick(db,"",2)
+        assert interrupted.is_none()
+        assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 0
+        db.batch(r#"DROP TRIGGER interrupt;
+            INSERT INTO automation_fires(key,automation,project,at,reason,action,state,thread,machine)
+            VALUES('created','job','p',2,'now','{"kind":"start_thread","template":{"brief":"work"}}','pending','t','m');"#)?
+        tick(db,"",3)?
+        tick(db,"",4)?
+        assert db.strings("SELECT origin FROM hub_inbox",[])? == ["auto:wake"]
+        assert db.strings("SELECT request FROM outbox",[])? == ["auto/created/brief/0"]
+        let reply = std.json.Value.parse(std.json.encode(ftll.protocol.CoreReply.Accepted))?
+        assert ftll.construct.delivered(db,"auto/created/brief/0",.Ok { reply },5)?
+        tick(db,"",6)?
+        assert db.integer("SELECT count(*) FROM automation_fires WHERE state='done'",[])? == 2
+    }
+}

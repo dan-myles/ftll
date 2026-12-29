@@ -1,0 +1,141 @@
+namespace ftll.scheduler
+
+priv fn check_thread(db: ftll.store.Db, dir: str, project: str, id: str) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(found) = ftll.captain.locate(db, dir, id)? else { fail invalid("Unknown thread") }
+    if found.thread.project.value != project { fail invalid("Thread belongs to another project") }
+    found.machine.clone()
+}
+
+priv fn validate(db: ftll.store.Db, dir: str, project: str, draft: ftll.protocol.automation.Draft) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let _ = ftll.captain.project(db, dir, project)?
+    match draft.trigger {
+        .ThreadFinished { thread: .Some(t), .. } | .PrChanged { thread: .Some(t) } => { let _ = check_thread(db,dir,project,t.value)? }
+        .TaskChanged { state: .Some(s) } => {
+            let states: Vec<str> = ["todo","in_progress","in_review","done","cancelled","unblocked","lease_expired"]
+            if !states.contains(s) { fail invalid("Unknown task state") }
+        }
+        _ => ()
+    }
+    let named: Option<ftll.protocol.captain.CaptainId> = match draft.action {
+        .WakeSwarm { captain, .. } => captain.clone()
+        .StartThread { template } => {
+            if template.machine is .Some(m) {
+                let cmd: ftll.protocol.Command = .Placement(.ThreadCreate { project: ftll.protocol.ProjectId { value: project.clone() }, on_: .Machine { machine: m.clone() } })
+                let _ = ftll.construct.destination(db,dir,mut cmd)?
+            }
+            template.captain.clone()
+        }
+        .LaunchSwarm { value } => value.captain.clone()
+        .ContinueThread { thread, .. } => { let _ = check_thread(db,dir,project,thread.value)?; .None }
+    }
+    if named is .Some(c) && db.integer("SELECT count(*) FROM captains WHERE project=? AND id=?", [.Text(project.clone()),.Text(c.value.clone())])? == 0 { fail invalid("Unknown project swarm") }
+}
+
+pub fn batch_of(key: str) -> str {
+    let hash: u64 = 14695981039346656037
+    for i in 0..key.len() { hash = (hash ^ key.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    "auto-${std.text.fmt_hex_u64(hash,16)}"
+}
+
+priv fn wake(db: ftll.store.Db, row: Vec<ftll.store.Value>, hint: str, named: Option<ftll.protocol.captain.CaptainId>, now: i64) -> Result needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let project = row[1].text()?
+    let key = row[0].text()?
+    let summary = "${row[9].text()?} fired: ${row[10].text()?}"
+    let detail = hint.trim()
+    let context = row[8].text()?
+    if !context.is_empty() {
+        if !detail.is_empty() { detail.push("; ") }
+        detail.push(context)
+    }
+    let args: Vec<ftll.store.Value> = [.Text(project),.Text(summary),.Text(detail),.Text("auto:$key"),.Integer(now)]
+    if named is .Some(c) {
+        args.push(.Text(c.value.clone()))
+        if db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,summary,detail,origin,at) SELECT id,'automation_fired',?2,?3,?4,?5 FROM captains WHERE project=?1 AND archived=0 AND id=?6",args)? == 0 { return .Failed("Swarm unavailable") }
+    } else if db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,summary,detail,origin,at) SELECT project,'automation_fired',?2,?3,?4,?5 FROM hubs WHERE project=?1 AND enabled=1",args)? == 0 { return .Failed("Project swarm disabled") }
+    .Done("")
+}
+
+priv fn launch(db: ftll.store.Db, dir: str, row: Vec<ftll.store.Value>, batch: ftll.protocol.automation.BatchAction, now: i64) -> Result needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let id = batch_of(row[0].text()?)
+    let spec = ftll.protocol.swarm.Launch {
+        batch: ftll.protocol.swarm.BatchId { value: id.clone() }
+        project: ftll.protocol.ProjectId { value: row[1].text()? }
+        owner: match batch.captain { .Some(c) => .Named { captain: c.clone() }, .None => .Project }
+        title: if batch.title.trim().is_empty() { row[9].text()? } else { batch.title.trim() }
+        brief: batch.brief.clone(), items: batch.items.clone(), models: batch.models.clone()
+        max_parallel: batch.max_parallel, retry: batch.retry, collect: batch.collect
+        stages: batch.stages.clone(), worktree: .Some(false)
+    }
+    let _ = ftll.swarm.launch(db,dir,spec,"automation:${row[11].text()?}",id,now)?
+    .Done("launched batch $id")
+}
+
+priv fn send(db: ftll.store.Db, dir: str, row: Vec<ftll.store.Value>, action: ftll.protocol.automation.Action, now: i64) -> Result needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let key = row[0].text()?
+    let project = row[1].text()?
+    let attempt = row[5].integer()?
+    let create = action is .StartThread { .. } && row[3] is .Null
+    let step = if create { "create" } else if action is .StartThread { .. } { "brief/$attempt" } else { "send/$attempt" }
+    let request = "auto/$key/$step"
+    // Consult the original receipt before re-evaluating placement or defaults.
+    let state = ftll.construct.outbox_state(db,request)?
+    if state.is_none() {
+        if row[6].integer()? == 0 && row[3] is .Null && row[7].integer()? < std.i64.saturating_sub(now,86400000) { return .Failed("The machine was unavailable for a day") }
+        let machine = ""
+        let command: ftll.protocol.Command = match action {
+            .StartThread { template } if create => {
+                let allowed: Vec<ftll.protocol.MachineId> = []
+                if template.captain is .Some(c) {
+                    let .Some(raw) = db.optional("SELECT runs_on FROM captains WHERE id=? AND project=? AND archived=0",[.Text(c.value.clone()),.Text(project.clone())])? else { return .Failed("Swarm unavailable") }
+                    let scope = std.json.decode<ftll.protocol.captain.RunsOn>(raw) catch { _ => fail .Invalid }
+                    if scope is .Machines { machines } {
+                        if machines.is_empty() { return .Unknown }
+                        allowed = machines.clone()
+                    }
+                }
+                let pinned = optional(row[4])
+                if pinned.is_none() && template.machine is .Some(m) { pinned = .Some(m.value.clone()) }
+                if pinned.is_none() { pinned = ftll.captain.place(db,dir,project,allowed)? }
+                let .Some(target) = pinned else { return .Unknown }
+                let m = ftll.protocol.MachineId { value: target.clone() }
+                if !allowed.is_empty() && !allowed.contains(m) { return .Failed("Machine outside swarm") }
+                let title = (template.title ?? "").trim()
+                if title.is_empty() { title = row[9].text()? }
+                let cmd: ftll.protocol.Command = .Placement(.ThreadCreate { project: ftll.protocol.ProjectId { value: project.clone() }, title: .Some(title), model: template.model.clone(), on_: .Machine { machine: m } })
+                let .Some(selected) = ftll.construct.destination(db,dir,mut cmd)? else { return .Unknown }
+                machine = selected.clone()
+                move cmd
+            }
+            _ => {
+                let id = ""
+                let message = ""
+                match action {
+                    .StartThread { template } => { id = row[3].text()?; machine = row[4].text()?; message = template.brief.clone() }
+                    .ContinueThread { thread, message: text } => { id = thread.value.clone(); machine = check_thread(db,dir,project,id)?; message = text.clone() }
+                    _ => fail .Invalid
+                }
+                let context = row[8].text()?
+                if !context.is_empty() { message.push("\n\n(Automation: $context)") }
+                .Core(.MessageSend { thread: ftll.protocol.ThreadId { value: id }, text: message })
+            }
+        }
+        let .Core(core) = command else { fail .Invalid }
+        state = .Some(ftll.captain.queue(db,request,machine,std.json.encode(core),now)?)
+        let _ = db.execute("UPDATE automation_fires SET machine=?,sent=1 WHERE key=?", [.Text(machine),.Text(key)])?
+    }
+    match state {
+        .Some(.Delivered(.Ok { reply })) => {
+            let response = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
+            if !create { return .Done("") }
+            let .Thread { thread } = response else { return .Failed("Unexpected thread creation reply") }
+            if thread.project.value != project { return .Failed("Wrong project in creation reply") }
+            if action is .StartThread { template } && template.captain is .Some(c) {
+                let _ = db.execute("INSERT OR IGNORE INTO captain_crew(thread,captain,member,at) VALUES(?,?,1,?)",[.Text(thread.id.value.clone()),.Text(c.value.clone()),.Integer(now)])?
+            }
+            .Created(thread.id.value.clone())
+        }
+        .Some(.Delivered(.Err { .. })) => .Failed("Satellite refused the automation")
+        .Some(.Expired { .. }) => .Failed("Satellite delivery expired")
+        _ => .Unknown
+    }
+}

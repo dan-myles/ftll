@@ -1,0 +1,66 @@
+namespace ftll.scheduler
+
+pub fn local_zone() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("TZ") is .Some(t) && !t.is_empty() { return t.clone() }
+    let path = std.sys.Fs.resolve("/etc/localtime") ?? ""
+    if (try path.split_once("zoneinfo/")) is .Ok(p) { return p.after.clone() }
+    "UTC"
+}
+
+priv fn describe(db: ftll.store.Db, dir: str, trigger: ftll.protocol.automation.Trigger) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    match trigger {
+        .Schedule { schedule } => words(schedule)
+        .ThreadFinished { thread, ending } => {
+            let who = "a thread"
+            if thread is .Some(t) && ftll.captain.locate(db,dir,t.value)? is .Some(l) { who = l.thread.title.clone() }
+            let how = match ending { .Completed => "finishes", .Failed => "fails", .Any => "finishes or fails" }
+            "When $who $how"
+        }
+        .PrChanged { thread } => {
+            if thread is .Some(t) && ftll.captain.locate(db,dir,t.value)? is .Some(l) { return "When the pull request of ${l.thread.title} changes" }
+            "When a pull request changes"
+        }
+        .Webhook => "When its webhook is called"
+        .IssueFiled => "When an agent files an issue"
+        .TaskChanged { state } => match state {
+            .Some("unblocked") => "When a Board task becomes ready"
+            .Some("lease_expired") => "When a Board task's lease runs out"
+            .Some(s) => "When a Board task moves to ${s.replace("_"," ")}"
+            .None => "When a Board task changes"
+        }
+    }
+}
+
+priv fn thread_id(v: ftll.store.Value) -> Option<ftll.protocol.ThreadId> {
+    if v is .Text(t) { return .Some(ftll.protocol.ThreadId { value: t.clone() }) }
+    .None
+}
+
+pub fn snapshot(db: ftll.store.Db, dir: str, hook_base: Option<str>) -> ftll.protocol.automation.Automations needs { ftll.store.Sqlite, std.sys.Random, std.sys.Env, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let timezone = local_zone()
+    let automations: Vec<ftll.protocol.automation.Automation> = []
+    for row in db.query("SELECT id,project,name,trigger,action,paused,owner,cancel_on,next_at,created FROM automations ORDER BY project,created,id",[])? {
+        let id = row[0].text()?
+        let trigger = std.json.decode<ftll.protocol.automation.Trigger>(row[3].text()?) catch { _ => fail .Invalid }
+        let action = std.json.decode<ftll.protocol.automation.Action>(row[4].text()?) catch { _ => fail .Invalid }
+        let paused = row[5].integer()? != 0
+        let next_at: Option<i64> = .None
+        let next: Option<str> = .None
+        if !paused && row[8] is .Integer(ms) && trigger is .Schedule { schedule } {
+            next_at = .Some(ms)
+            next = .Some(when(schedule,ms,timezone)?)
+        }
+        let fires: Vec<ftll.protocol.automation.Fire> = []
+        for f in db.query("SELECT key,at,reason,state,CASE WHEN state='done' AND json_extract(action,'$$.kind')='continue_thread' THEN json_extract(action,'$$.thread') ELSE thread END,message FROM automation_fires WHERE automation=? ORDER BY at DESC,key DESC LIMIT ?",[.Text(id.clone()),.Integer(ftll.protocol.automation.SHOWN_FIRES.to_i64())])? {
+            let state: ftll.protocol.automation.FireState = match f[3].text()? { "done" => .Done, "failed" => .Failed, _ => .Pending }
+            fires.push(ftll.protocol.automation.Fire { key: f[0].text()?, at_: f[1].integer()?, reason: f[2].text()?, state, thread: thread_id(f[4]), message: f[5].text()? })
+        }
+        let label = describe(db,dir,trigger)?
+        automations.push(ftll.protocol.automation.Automation {
+            id: ftll.protocol.automation.AutomationId { value: id }, project: ftll.protocol.ProjectId { value: row[1].text()? }
+            name: row[2].text()?, trigger, action, paused, owner: thread_id(row[6]), cancel_on: optional(row[7])
+            words: label, next_at, next, fires, created_at: row[9].integer()?
+        })
+    }
+    ftll.protocol.automation.Automations { automations, timezone, hook_base: hook_base.clone() }
+}

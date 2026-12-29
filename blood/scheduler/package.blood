@@ -1,8 +1,13 @@
 Package {
     name: "ftll.scheduler"
     caps: [.Fs]
-    test_caps: [.Fs, .Random]
+    test_caps: [.Fs, .Random, .Env, .Process, .Clock]
     deps: [
+        Dep { name: "ftll.vaults", allow_ffi: true }
+        Dep { name: "ftll.secrets", allow_ffi: true }
+        Dep { name: "ftll.keychain", allow_ffi: true }
+        Dep { name: "ftll.captain", allow_ffi: true }
+        Dep { name: "ftll.swarm", allow_ffi: true }
         Dep { name: "ftll.construct", allow_ffi: true }
         Dep { name: "ftll.store", allow_ffi: true }
         Dep { name: "ftll.protocol" }
