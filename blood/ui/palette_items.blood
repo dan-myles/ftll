@@ -1,0 +1,92 @@
+namespace ftll.ui
+
+// Keep the large title list across keystrokes. Only results get copied
+// into the view, with stable keys in case a shell update moves a row.
+pub struct PaletteThreads {
+    revision: Option<u64> = .None
+    titles: Vec<str> = []
+    slots: Vec<u64> = []
+    waiting: Vec<u64> = []
+}
+
+priv fn available_thread(s: SideList, i: u64) -> bool {
+    let row = s.rows[i]
+    if row.deleted || row.data.sidebar.shelf is .Archived { return false }
+    if s.project_index.lookup(row.data.project) is .Some(at) && s.projects[at].sidebar.archived { return false }
+    true
+}
+
+priv fn index_titles(mut threads: PaletteThreads, s: SideList) {
+    if threads.revision == .Some(s.revision) { return }
+    threads = PaletteThreads { revision: .Some(s.revision) }
+    for i in 0..s.rows.len() {
+        if !available_thread(s,i) { continue }
+        let row = s.rows[i].data
+        if side_waits(row) { threads.waiting.push(i) }
+        threads.slots.push(i)
+        threads.titles.push(row.title.clone())
+    }
+}
+
+priv fn palette_item(mut p: Palette, move key: str, move title: str, move detail: ftll.design.PaletteItem) {
+    p.keys.push(move key)
+    p.titles.push(move title)
+    p.commands.push(.None)
+    p.details.push(move detail)
+}
+
+priv fn palette_thread(mut p: Palette, s: SideList, i: u64) {
+    let row = s.rows[i].data
+    let key = "thread:${row.id.value}"
+    if p.keys.contains(key) { return }
+    let meta = if s.project_index.lookup(row.project) is .Some(at) { s.projects[at].name.clone() } else { "Thread" }
+    let detail = ftll.design.PaletteItem { meta: move meta }
+    if side_waits(row) { detail.status = .Some(.Waiting) }
+    else if row.status is .Running { detail.status = .Some(.Running) }
+    palette_item(mut p,move key,row.title.clone(),move detail)
+}
+
+priv fn palette_targets(app: App, mut targets: Palette) {
+    let s = app.side.list
+    for project in s.projects {
+        if project.sidebar.archived || project.sidebar.scratch { continue }
+        let title = if app.theme.language == .Spanish { "Nuevo hilo en ${project.name}" } else { "New thread in ${project.name}" }
+        palette_item(mut targets,"project:${project.id.value}",move title,ftll.design.PaletteItem { meta: app.theme.word("Project") })
+    }
+    if app.machines.fleet is .Some(fleet) {
+        for entry in fleet.machines {
+            let m = entry.machine
+            let status: ftll.design.Status = if m.status == .Offline { .Offline } else { .Online }
+            palette_item(mut targets,"machine:${m.id.value}",m.display_name().clone(),ftll.design.PaletteItem { meta: app.theme.word("Machine"),status: .Some(status) })
+        }
+    }
+    for hub in app.hub.snapshot.hubs {
+        if !hub.enabled { continue }
+        let .Some(i) = s.project_index.lookup(hub.project) else { continue }
+        let detail = ftll.design.PaletteItem { meta: app.theme.word("Swarm") }
+        if hub.board.waiting > 0 { detail.status = .Some(.Waiting) }
+        palette_item(mut targets,"swarm:${hub.project.value}",s.projects[i].name.clone(),move detail)
+    }
+    for captain in app.hub.snapshot.captains {
+        if captain.archived == .Some(true) { continue }
+        palette_item(mut targets,"swarm:named-${captain.id.value}",captain.name.clone(),ftll.design.PaletteItem { meta: app.theme.word("Swarm") })
+    }
+}
+
+priv fn palette_target(mut p: Palette, targets: Palette, i: u64) {
+    palette_item(mut p,targets.keys[i].clone(),targets.titles[i].clone(),targets.details[i].clone())
+}
+
+priv fn open_palette_target(mut app: App, key: str, mut cmds: ui.Cmds<Msg>) {
+    if recent_thread(app,key) is .Some(i) { side_visit(mut app,i,true,mut cmds) }
+    else if key.starts_with("project:") {
+        let id = ftll.protocol.ProjectId { value: key[8..key.len()].clone() }
+        let .Some(i) = app.side.list.project_index.lookup(id) else { return }
+        let project = app.side.list.projects[i]
+        if !project.sidebar.archived && !project.sidebar.scratch { cmds.send(.Side(.New(i,false))) }
+    } else if key.starts_with("machine:") { cmds.send(area_command(.Machines,0)) }
+    else if key.starts_with("swarm:") {
+        app.sidebar = true
+        cmds.send(.Side(.Page(.Threads)))
+    }
+}

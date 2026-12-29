@@ -35,6 +35,7 @@ pub struct CommandEntry {
 }
 
 pub struct Palette {
+    threads: PaletteThreads = PaletteThreads {}
     keys: Vec<str> = []
     open: bool = false
     query: str = ""
@@ -115,9 +116,7 @@ priv fn recent_thread(app: App, key: str) -> Option<u64> {
     if !key.starts_with("thread:") { return .None }
     let s = app.side.list
     let i = s.index.lookup(ftll.protocol.ThreadId { value: key[7..key.len()].clone() })?
-    let row = s.rows[i]
-    if row.deleted || row.data.sidebar.shelf is .Archived { return .None }
-    if s.project_index.lookup(row.data.project) is .Some(at) && s.projects[at].sidebar.archived { return .None }
+    if !available_thread(s,i) { return .None }
     .Some(i)
 }
 
@@ -136,33 +135,74 @@ priv fn palette_search(mut app: App, query: str) {
         }
     }
     let p = Palette { open: true, query: query.clone() }
-    let titles = [entry.title.clone() for entry in entries]
-    let needle = if query.starts_with(">") { query[1..query.len()].trim() } else { query.trim() }
-    let matcher = fuzzy.Matcher.new(.Insensitive)
-    let order: Vec<u64> = []
+    let only = query.starts_with(">")
+    let needle = if only { query[1..query.len()].trim() } else { query.trim() }
+    let targets = Palette {}
+    let threads = std.mem.replace(mut app.palette.threads,PaletteThreads {})
+    if !only {
+        index_titles(mut threads,app.side.list)
+        palette_targets(app,mut targets)
+    }
     if needle.is_empty() {
         for key in app.window_prefs.recents {
             if key.starts_with("action:") {
                 let id = saved_action(key[7..key.len()].clone())
-                for i in 0..entries.len() {
-                    if id == entries[i].id && !order.contains(i) {
-                        palette_action(mut p,entries[i])
-                        order.push(i)
-                        break
+                for entry in entries {
+                    if id == entry.id && !p.keys.contains("action:$id") { palette_action(mut p,entry); break }
+                }
+            } else if !only && !p.keys.contains(key) {
+                if recent_thread(app,key) is .Some(i) { palette_thread(mut p,app.side.list,i) }
+                else {
+                    for i in 0..targets.keys.len() {
+                        if targets.keys[i] == key { palette_target(mut p,targets,i); break }
                     }
                 }
-            } else if !query.starts_with(">") && !p.keys.contains(key) && recent_thread(app,key) is .Some(i) {
-                let row = app.side.list.rows[i].data
-                p.keys.push(key.clone())
-                p.titles.push(row.title.clone())
-                p.commands.push(.None)
-                p.details.push(ftll.design.PaletteItem { meta: "Thread" })
             }
         }
-        for i in 0..entries.len() { if !order.contains(i) { palette_action(mut p,entries[i]) } }
+        if !p.details.is_empty() { p.details[0].group = app.theme.word("Recent") }
+        let waiting = p.keys.len()
+        if !only {
+            for i in threads.waiting {
+                palette_thread(mut p,app.side.list,i)
+                if p.keys.len() == waiting+60 { break }
+            }
+        }
+        if p.keys.len() > waiting { p.details[waiting].group = app.theme.word("Needs you") }
+        let first = p.keys.len()
+        if !only {
+            for id in ["thread.new","sidebar.toggle"] {
+                for entry in entries {
+                    if entry.id == id && !p.keys.contains("action:$id") { palette_action(mut p,entry); break }
+                }
+            }
+        }
+        for entry in entries {
+            if !p.keys.contains("action:${entry.id}") { palette_action(mut p,entry) }
+            if !only && p.keys.len() == first+8 { break }
+        }
+        if p.keys.len() > first { p.details[first].group = app.theme.word("Commands") }
+        let start = p.keys.len()
+        if !only {
+            for i in threads.slots {
+                if !side_waits(app.side.list.rows[i].data) { palette_thread(mut p,app.side.list,i) }
+                if p.keys.len() == start+8 { break }
+            }
+        }
+        if p.keys.len() > start { p.details[start].group = app.theme.word("Threads") }
     } else {
-        for hit in matcher.rank_lines(needle, titles, entries.len(), .Fuzzy) { palette_action(mut p,entries[hit.index]) }
+        let matcher = fuzzy.Matcher.new(.Insensitive)
+        let offset = if only { 0 } else { threads.slots.len() }
+        let titles = if only { Vec.new<str>() } else { std.mem.replace(mut threads.titles,[]) }
+        for title in targets.titles { titles.push(title.clone()) }
+        for entry in entries { titles.push(entry.title.clone()) }
+        for hit in matcher.rank_lines(needle,titles,60,.Fuzzy) {
+            if hit.index < offset { palette_thread(mut p,app.side.list,threads.slots[hit.index]) }
+            else if hit.index < offset+targets.keys.len() { palette_target(mut p,targets,hit.index-offset) }
+            else { palette_action(mut p,entries[hit.index-offset-targets.keys.len()]) }
+        }
+        if !only { titles.truncate(offset); threads.titles = move titles }
     }
+    p.threads = move threads
     app.palette = move p
 }
 
@@ -208,10 +248,10 @@ priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Ms
         app.window_prefs.recents = move recent
         app.window_prefs.picked = true
     }
-    let thread: Option<u64> = if command.is_none() { recent_thread(app,app.palette.keys[index]) } else { .None }
+    let key = app.palette.keys[index].clone()
     app.palette = Palette {}
     let .Some(command) = command else {
-        if thread is .Some(i) { side_visit(mut app,i,true,mut cmds) }
+        open_palette_target(mut app,key,mut cmds)
         return
     }
     if command == .Quit { cmds.quit(); return }
