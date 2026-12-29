@@ -125,20 +125,31 @@ priv fn text_item(t: Tracker, id: str, key: str, text: str, reasoning: bool, str
 }
 
 priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.Value,
-    status: ftll.protocol.ItemStatus) needs { ftll.backend.EventSink } {
+    reported: ftll.protocol.ItemStatus) needs { ftll.backend.EventSink } {
     let input = tool.input
-    let output = field(data, "output").as_str()
+    let (output, images) = tool_output(data)
     let meta = field(data, "metadata")
+    let status = if reported == .Completed && (tool.name == "task" || tool.name == "subagent") &&
+        string(meta, "status") == "running" { ftll.protocol.ItemStatus.Running } else { reported }
     let body: ftll.protocol.TurnItemBody = match tool.name {
         "shell" | "bash" => .CommandExecution {
-            command: string(input, "command"), output, exit_code: .None,
+            command: string(input, "command"), output,
+            exit_code: if field(meta, "exit").as_i64() is .Some(code) && code >= -2147483648 && code <= 2147483647 {
+                .Some(code.to_i32())
+            } else { .None },
         },
-        "edit" | "write" | "patch" | "apply_patch" | "multiedit" => .FileChange {
-            path: field(input, "filePath").as_str() ?? string(input, "path"), diffs: [],
+        "edit" | "write" | "patch" | "apply_patch" | "multiedit" => patches(meta, input, output),
+        "todowrite" | "todo" => {
+            let source = if field(meta, "todos").is_array() { meta.clone() } else { input.clone() }
+            let todos: Vec<ftll.protocol.Todo> = []
+            for entry in rows(source, "todos") {
+                if (try std.json.decode<ftll.protocol.Todo>(entry.encode())) is .Ok(todo) { todos.push(move todo) }
+            }
+            .TodoList { todos }
         },
         "subagent" | "task" => {
             let child = string(meta, "sessionID")
-            let agent = string(input, "subagent_type")
+            let agent = field(input, "agent").as_str() ?? string(input, "subagent_type")
             if is_segment(child) {
                 t.children.insert(child.clone(), agent.clone())
                 t.cards.insert(child.clone(), if id == t.root { key.clone() } else { "$id/$key" })
@@ -146,7 +157,8 @@ priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.
             .Subagent { session: child, agent, description: string(input, "description"),
                 prompt: string(input, "prompt"), result: output }
         },
-        _ => .Tool { name: tool.name.clone(), input: input.encode(), output, images: [], metadata: .None },
+        _ => .Tool { name: tool.name.clone(), input: input.encode(), output, images,
+            metadata: if meta.is_null() { .None } else { .Some(ftll.protocol.JsonValue { text: meta.encode() }) } },
     }
     item(t, id, key, status, body)
 }

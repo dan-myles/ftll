@@ -221,3 +221,33 @@ pub fn usage_limits(c: Client, directory: str) -> Option<ftll.protocol.UsageLimi
         meters, url: field(workspace, "usageURL").as_str(),
     })
 }
+
+priv fn goal_control(arguments: str) -> Option<str> {
+    let value = arguments.trim()
+    for (left, right) in [("\"", "\""), ("'", "'"), ("“", "”"), ("‘", "’")] {
+        if value.len() >= left.len() + right.len() && value.starts_with(left) && value.ends_with(right) {
+            value = value[left.len()..value.len() - right.len()].trim()
+            break
+        }
+    }
+    match std.text.ascii_lower_str(value) {
+        "" => .Some(""), "pause" => .Some("pause"), "clear" => .Some("clear"), _ => .None,
+    }
+}
+
+priv fn goal(c: Client, id: str, action: str) -> str needs { Network } fails { Error } {
+    let session = field(call(c, .Get, path_for(id)?, "")?, "data")
+    let directory = string(field(session, "location"), "directory")
+    if directory.is_empty() { fail .Invalid }
+    if !action.is_empty() { run_command(c, id, "goal", action)? }
+    let body = one("input", raw(one("sessionID", .Str { value: id.clone() }))?)
+    let reply = call(c, .Post, located("rpc/opencode.goal/get", directory), body)?
+    let data = reply.get("output") catch { _ => fail .Invalid }
+    if data.is_null() { return "No goal is set." }
+    let status = match string(data, "status") {
+        "active" => "Active goal", "paused" => "Paused goal", "complete" => "Completed goal", _ => fail .Invalid,
+    }
+    let .Some(objective) = field(data, "objective").as_str() else { fail .Invalid }
+    let reason = string(data, "reason")
+    if reason.is_empty() { "$status\n$objective" } else { "$status\n$objective\n$reason" }
+}

@@ -1,0 +1,90 @@
+namespace ftll.opencode
+
+// A JPEG can put a large EXIF block ahead of its frame. Read at most the
+// reference's 256 KiB prefix, even when an attachment is several MiB.
+priv fn dimensions(b: [u8]) -> Option<Vec<u32>> {
+    if b.len >= 24 && b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return .Some([b.load_u32_be(16), b.load_u32_be(20)])
+    }
+    if b.len >= 10 && b.starts_with(b"GIF8") {
+        return .Some([b.load_u16_le(6).to_u32(), b.load_u16_le(8).to_u32()])
+    }
+    if b.len >= 25 && b.starts_with(b"RIFF") && b[8..12].eq(b"WEBP") {
+        let kind = b[12..16]
+        if kind.eq(b"VP8L") {
+            let bits = b.load_u32_le(21)
+            return .Some([(bits & 16383) + 1, ((bits >> 14) & 16383) + 1])
+        }
+        if b.len < 30 { return .None }
+        if kind.eq(b"VP8X") { return .Some([b.load_u24_le(24) + 1, b.load_u24_le(27) + 1]) }
+        if kind.eq(b"VP8 ") { return .Some([b.load_u16_le(26).to_u32() & 16383, b.load_u16_le(28).to_u32() & 16383]) }
+    }
+    if !b.starts_with(b"\xff\xd8") { return .None }
+    let at: u64 = 2
+    while at < b.len {
+        while at < b.len && b[at] != 255 { at += 1 }
+        while at < b.len && b[at] == 255 { at += 1 }
+        if at + 3 > b.len { break }
+        let marker = b[at]
+        at += 1
+        if marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 {
+            if at + 7 > b.len { break }
+            return .Some([b.load_u16_be(at + 5).to_u32(), b.load_u16_be(at + 3).to_u32()])
+        }
+        if marker != 1 && (marker < 208 || marker > 217) {
+            let length = b.load_u16_be(at).to_u64()
+            if length < 2 { break }
+            at += length
+        }
+    }
+    .None
+}
+
+pub fn image_size(uri: str) -> Option<ftll.protocol.Pair<u32, u32>> {
+    let split = uri.find(",") ?? uri.len()
+    if split >= uri.len() || !uri.starts_with("data:") || !uri[0..split].ends_with(";base64") { return .None }
+    let data = uri[split + 1..uri.len()]
+    let n = std.num.min(data.len(), 262144) / 4 * 4
+    let bytes = std.enc.base64_decode_vec(data[0..data.floor_char_boundary(n)], .Standard) ?? []
+    let .Some(size) = dimensions(bytes) else { return .None }
+    if size[0] == 0 || size[1] == 0 { return .None }
+    .Some(ftll.protocol.Pair { first: size[0], second: size[1] })
+}
+
+priv fn tool_output(data: std.json.Value) -> (Option<str>, Vec<ftll.protocol.ImagePart>) {
+    let text = field(data, "output").as_str()
+    let images: Vec<ftll.protocol.ImagePart> = []
+    for part in rows(data, "content") {
+        if string(part, "type") == "text" && field(part, "text").as_str() is .Some(value) {
+            text = if text is .Some(previous) { .Some("$previous\n$value") } else { .Some(value) }
+        }
+        if string(part, "type") != "file" { continue }
+        let mime = string(part, "mime")
+        let uri = string(part, "uri")
+        if !mime.starts_with("image/") || !uri.starts_with("data:") || uri.len() > 4194304 { continue }
+        let size = image_size(uri)
+        images.push(ftll.protocol.ImagePart { mime, uri, size, name: field(part, "name").as_str() })
+    }
+    (text, images)
+}
+
+priv fn patches(meta: std.json.Value, input: std.json.Value, output: Option<str>) -> ftll.protocol.TurnItemBody {
+    let path = field(input, "path").as_str() ?? (field(input, "filePath").as_str() ?? string(input, "file_path"))
+    let diffs: Vec<ftll.protocol.FilePatch> = []
+    for file in rows(meta, "files") {
+        let .Some(name) = field(file, "file").as_str() else { continue }
+        diffs.push(ftll.protocol.FilePatch {
+            path: name, patch: string(file, "patch"),
+            additions: (field(file, "additions").as_u64() ?? 0).to_u32(),
+            deletions: (field(file, "deletions").as_u64() ?? 0).to_u32(),
+        })
+    }
+    if diffs.is_empty() && output is .Some(msg) && msg.starts_with("Created") &&
+        field(input, "content").as_str() is .Some(content) {
+        let lines = content.lines()
+        let patch = "--- /dev/null\n+++ $path\n@@ -0,0 +1,${lines.len()} @@\n"
+        for line in lines { patch.push("+$line\n") }
+        diffs.push(ftll.protocol.FilePatch { path: path.clone(), patch, additions: lines.len().to_u32(), deletions: 0 })
+    }
+    .FileChange { path, diffs }
+}
