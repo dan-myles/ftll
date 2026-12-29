@@ -162,13 +162,31 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
     ftll.design.rule(mut v, t, "bar-rule")
 }
 
+priv fn composer_hint(app: App) -> str {
+    let t = app.theme
+    if app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].archived {
+        return if t.language == .Spanish { "Añade un mensaje…" } else { "Add a follow-up…" }
+    }
+    if recovering(app.preferences.connection) {
+        let name = if app.machines.fleet is .Some(fleet) && !fleet.commander.is_empty() { fleet.commander.clone() }
+            else if !app.preferences.construct.is_empty() { app.preferences.construct.clone() }
+            else { t.word("the construct") }
+        return if t.language == .Spanish { "Se enviará cuando $name vuelva a conectarse" } else { "Sends when $name is back" }
+    }
+    if app.editing.is_some() { t.word("Edit the queued message") }
+    else if app.run.is_some() && app.prompts.steer { t.word("Steer the agent…") }
+    else if app.run.is_some() { t.word("Queue a follow-up…") }
+    else if app.side_parent.is_some() { t.word("Ask a side question…") }
+    else if app.transcript.messages.is_empty() { t.word("Describe a change or ask a question…") }
+    else { t.word("Ask a follow-up…") }
+}
+
 priv fn composer(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
     v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
         composer_context(app, mut v)
-        let hint = if app.editing.is_some() { t.word("Edit the queued message") } else if app.run.is_some() && app.prompts.steer { t.word("Steer the agent…") } else if app.run.is_some() { t.word("Queue a follow-up…") } else if app.side_parent.is_some() { t.word("Ask a side question…") } else if app.transcript.messages.is_empty() { t.word("Describe a change or ask a question…") } else { t.word("Ask a follow-up…") }
-        draft_view(app, mut v, hint)
+        draft_view(app, mut v, composer_hint(app))
         let length = prompt_counter(app.draft)
         let too_long = length > ftll.protocol.MAX_PROMPT_CHARS
         let field = v.scope_id().child("editor").child("draft")
