@@ -212,3 +212,12 @@ ftll.design.ellipsis(mut v, "working", t.ink)
 
 Use `GLYPH_INLINE_*` for the small 14 pt paths inside controls.
 `gallery/indicators` shows the lamp, check and pull request states in both themes.
+
+## Motion captures
+
+Use `--frame 7` with `--snap` for an intermediate frame. Live links use the source
+WebP timing. Launch, dream, reveal and the five `motion/` examples use the design
+clock at 12 frames per second. The frame index starts at zero. Omit it to take the
+regular reference picture. Launch ends at frame 20 and the field reveal at 17.
+The gallery queues at most one prepared image and replaces a single window image.
+Finite examples return to the ordinary event loop when finished.

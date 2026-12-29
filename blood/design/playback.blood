@@ -1,0 +1,112 @@
+namespace ftll.design
+
+// Decode ahead by at most one frame. A closed window wakes a blocked producer.
+priv struct Picture { pixels: image.Image, delay: u64, number: u64 }
+
+priv fn produce(queue: std.sync.Channel<Picture>, page: str, dark: bool, bytes: [u8]) {
+    let period = (1000.0 / MOTION_LIVE_FPS).to_u64()
+    if page == "gallery/network" || page == "gallery/connect" {
+        let .Some(animation) = flow(bytes.to_vec()) else { return }
+        let i: u64 = 0
+        while animation.advance() {
+            let frame = Picture { pixels: image.Image { w: animation.frame.w, h: animation.frame.h, pixels: animation.frame.pixels.clone() }, delay: animation.delay_ms, number: i }
+            if queue.send(move frame).is_err() { return }
+            i += 1
+        }
+        return
+    }
+    let t = theme(dark)
+    let i: u64 = 0
+    while true {
+        let time = i.to_f32() / MOTION_LIVE_FPS
+        let launch = page == "brand/launch"
+        let duration = if launch { BRAND_LAUNCH_SECONDS } else { MOTION_FIELD_REVEAL }
+        let pixels = if launch { sand(bytes, time) } else {
+            let spec = landscapes(page)[0]
+            if page == "gallery/dream" { spec.drift = time } else { spec.reveal = std.num.min(1.0, time / duration) }
+            let .Some(img) = landscape_print(t, spec) else { return }
+            move img
+        }
+        if queue.send(Picture { pixels: move pixels, delay: period, number: i }).is_err() { return }
+        if page != "gallery/dream" && time >= duration { return }
+        i += 1
+    }
+}
+
+priv fn play(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, bytes: [u8]) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Clock } {
+    g.tick = 0
+    let queue = std.sync.Channel.new<Picture>(1)
+    defer std.sync.Channel.release(move queue)
+    let page = g.page.clone()
+    let dark = g.t.dark
+    scope {
+        let worker = fork {
+            produce(queue, page, dark, bytes)
+            queue.close()
+        }
+        defer std.tasks.Task.join_ok(move worker)
+        defer queue.close()
+        let events = Vec.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+        let due: u64 = 0
+        while sh.is_open() {
+            let now = std.sys.Clock.now()
+            if g.page == "gallery/dream" && !g.checked {
+                let rest = scene.step_host_with(g, mut sh, draw)
+                if !(rest is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, rest, scene.wants_frame()) }
+                if !sh.poll_inputs_with(1000, mut events, mut scene, mut g, ui.OutlineText {}, draw, update) { break }
+                continue
+            }
+            if now >= due {
+                match move queue.try_recv() {
+                    .Ok(frame) => {
+                        let img = frame.pixels
+                        let id = sh.replace_image(g.art[0].id, img.pixels, img.w.to_u64(), img.h.to_u64())
+                        if id.is_none() { break }
+                        g.art[0].id = id
+                        g.tick = frame.number
+                        scene.invalidate()
+                        due = now + frame.delay * 1000000
+                    }
+                    .Err(.Closed) => { sh.run_with(mut scene, mut g, 1000, draw, update); break }
+                    .Err(.Empty) => due = now + 4000000
+                }
+            }
+            let kind = scene.step_host_with(g, mut sh, draw)
+            if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+            if !sh.poll_inputs_with((due - now + 999999)/1000000, mut events, mut scene, mut g, ui.OutlineText {}, draw, update) { break }
+        }
+    }
+}
+
+priv fn advance_gallery(mut g: Gallery, frame: u64) {
+    g.tick = frame
+    let wait = (MOTION_CARD_DELAY * MOTION_LIVE_FPS).to_u64()
+    g.started = g.page == "brand/launch" || (g.page.starts_with("motion/") && frame >= wait)
+    if g.page == "motion/ticks/move" { g.selected = std.num.min(2, frame / wait) }
+}
+
+// Headless capture can wait for the requested frame before the first draw.
+priv fn picture_at(mut sh: ui.Window, mut g: Gallery, bytes: [u8], number: u64) -> bool needs { std.tasks.Tasks, ui.WindowHost } {
+    let queue = std.sync.Channel.new<Picture>(1)
+    defer std.sync.Channel.release(move queue)
+    let page = g.page.clone()
+    let dark = g.t.dark
+    let found = false
+    scope {
+        let worker = fork {
+            produce(queue, page, dark, bytes)
+            queue.close()
+        }
+        defer std.tasks.Task.join_ok(move worker)
+        defer queue.close()
+        for i in 0..(number+1) {
+            let .Ok(frame) = try queue.recv() else { break }
+            if i == number {
+                let img = frame.pixels
+                let id = sh.replace_image(g.art[0].id, img.pixels, img.w.to_u64(), img.h.to_u64())
+                if !id.is_none() { g.art[0].id = id; found = true }
+            }
+        }
+    }
+    found
+}

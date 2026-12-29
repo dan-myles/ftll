@@ -8,7 +8,7 @@ priv fn setup_ledger(mut v: ui.View<Event>, g: Gallery, step: u64) {
     let titles: [str; 6] = ["Construct", "Harness", "Models", "Project", "Thread", "Machine"]
     let details: [str; 6] = ["Iris runs your Construct", "OpenCode 2.4.6 ready", "13 free models, no account", "ftll on main", "big-pickle answered pong", "Add one or keep it on Iris"]
     v.col("ledger", ui.Box { w: ui.Sizing.fixed(380.0), h: .Fill, pad: ui.Insets.all(SPACE_X8) }) { mut v =>
-        artwork(mut v, "logo", g.art[1], CHROME_WIDTH)
+        artwork(mut v, "logo", g.art[g.art.len()-1], CHROME_WIDTH)
         v.spacer("above", .Hug, .Fill)
         for i in 0..6 {
             let status: Status = if i < step { .Done } else if i == step { .Running } else { .Idle }
@@ -65,7 +65,7 @@ priv fn setup_card(mut v: ui.View<Event>, g: Gallery, step: u64, w: f32) {
     v.col("card", ui.Box { w: ui.Sizing.fixed(w), style: v.style(surface(t, .Flat, RADIUS_STAGE)) }) { mut v =>
         if !hero {
             v.stack("band", ui.Box { h: ui.Sizing.fixed(if done { 150.0 } else { SIZE_BAND }), align: .Center }) { mut v =>
-                artwork(mut v, "field", g.art[0], w, if done { 0.85 } else { 0.9 })
+                artwork(mut v, "field", g.art[if g.started { 1 } else { 0 }], w, if done { 0.85 } else { 0.9 })
                 if done {
                     v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => pixel_mark(mut v, t, "ftll", SPACE_X1) }
                 }
@@ -104,7 +104,7 @@ priv fn setup_card(mut v: ui.View<Event>, g: Gallery, step: u64, w: f32) {
 }
 
 priv fn onboarding_gallery(mut v: ui.View<Event>, g: Gallery) {
-    let step: u64 = match g.page { "onboarding/providers" => 2, "onboarding/installing" | "perf/live" => 1, "onboarding/answered" => 6, _ => 0 }
+    let step: u64 = match g.page { "motion/onboarding/next" => if g.started { 1 } else { 0 }, "onboarding/providers" => 2, "onboarding/installing" | "perf/live" => 1, "onboarding/answered" => 6, _ => 0 }
     let ledger = step != 0 && v.width() >= 1160.0
     let width = v.width()
     let height = v.height()

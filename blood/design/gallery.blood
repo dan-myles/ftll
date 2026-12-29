@@ -10,6 +10,7 @@ priv struct Gallery {
     checked: bool = true
     headless: bool = false
     pending: bool = true
+    started: bool = false
     tick: u64 = 12
     selected: u64 = 0
     inputs: Vec<str> = ["", "relay-1.tail.net", "4829"]
@@ -137,8 +138,9 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
     }
 }
 
-pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn run_gallery() -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
+    let sample: Option<u64> = .None
     let bench = false
     let path = ""
     let page = "control/button/rest"
@@ -154,6 +156,11 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
         if args[i] == "--measure" { bench = true; i += 1; continue }
         if i + 1 >= args.len() { return 2 }
         match args[i] {
+            "--frame" => {
+                let n = std.num.parse_u64(args[i+1]) ?? 601
+                if n > 600 { return 2 }
+                sample = .Some(n)
+            }
             "--scene" => page = args[i+1].clone()
             "--snap" => path = args[i+1].clone()
             "--theme" => {
@@ -195,7 +202,22 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     if !prepare_art(mut sh, mut g) { std.sys.Stdio.eprintln("Cannot load gallery artwork"); return 6 }
     let scene = ui.Scene.open<Event>(256, w, h)
     if bench { measure(mut sh, mut scene, mut g); return 0 }
-    if path.is_empty() && (g.page == "perf/live" || g.page == "onboarding/installing" || g.page == "transcript/running/writing" || (g.page.starts_with("dither/") && g.page.ends_with("/live"))) {
+    if sample is .Some(n) {
+        if path.is_empty() { return 2 }
+        advance_gallery(mut g, n)
+    }
+    if (path.is_empty() || sample is .Some(_)) && (g.page == "brand/launch" || g.page == "perf/hero-reveal" || g.page == "gallery/dream" || g.page == "gallery/network" || g.page == "gallery/connect") {
+        let source = match g.page { "brand/launch" => "brand/sand.bin", "gallery/network" => "links/radial.webp", "gallery/connect" => "links/fleet.webp", _ => "" }
+        let bytes: Vec<u8> = []
+        if !source.is_empty() {
+            let .Ok(data) = try std.sys.Fs.read("blood/design/assets/$source") else { return 6 }
+            bytes = move data
+        }
+        if sample is .Some(n) {
+            if !picture_at(mut sh, mut g, bytes, n) { return 6 }
+            if !snap(mut sh, mut scene, g, path, draw) { return 5 }
+        } else { play(mut sh, mut scene, mut g, bytes) }
+    } else if path.is_empty() && (g.page.starts_with("motion/") || g.page == "perf/live" || g.page == "onboarding/installing" || g.page == "transcript/running/writing" || (g.page.starts_with("dither/") && g.page.ends_with("/live"))) {
         live_gallery(mut sh, mut scene, mut g)
     } else if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }
     else if !snap(mut sh, mut scene, g, path, draw) { std.sys.Stdio.eprintln("Could not save $path"); return 5 }
@@ -247,7 +269,7 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
         if g.page.ends_with("info") { toast(mut v, g.t, "toast", .Done, "Pull request 41 merged", "", "View", .Toggle) }
         else if g.page.ends_with("error") { toast(mut v, g.t, "toast", .Failed, "forge stopped answering", "Its 7 threads keep running and resume when it returns.", "Retry", .Toggle) }
         else { toast(mut v, g.t, "toast", .Waiting, "Parity is waiting on you", "Merge PR 41 now or wait for Linux?", "Open", .Toggle) }
-    } else if g.page.starts_with("float/palette/") || g.page == "screen/palette" {
+    } else if g.page.starts_with("float/palette/") || g.page == "screen/palette" || g.page == "motion/palette/open" {
         let all: Vec<str> = ["Outbox answers reach the captain", "Outbox view on the Fleet screen", "Terminal over the protocol", "Construct: Outbox store", "Open Needs you", "Route this thread to another machine", "Check out a pull request", "Run cargo sqlx migrate run"]
         let results: Vec<str> = []
         for text in all {
@@ -394,7 +416,17 @@ priv fn live_gallery(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Galle
     while sh.is_open() {
         let elapsed = std.sys.Clock.now() - start
         let frame = elapsed / period
-        if frame != g.tick { g.tick = frame; scene.invalidate() }
+        if frame != g.tick {
+            advance_gallery(mut g, frame)
+            if g.page.starts_with("motion/") {
+                if frame >= 18 {
+                    scene.invalidate()
+                    sh.run_with(mut scene, mut g, 1000, draw, update)
+                    break
+                }
+            }
+            scene.invalidate()
+        }
         let kind = scene.step_host_with(g, mut sh, draw)
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
         let delay = (period - elapsed % period + 999999) / 1000000

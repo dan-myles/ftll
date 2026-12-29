@@ -15,7 +15,8 @@ priv fn artwork_names(page: str) -> Vec<str> {
 priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let root = "blood/design/assets"
     for spec in landscapes(g.page) {
-        let .Some(pixels) = landscape_print(g.t, spec) else { return false }
+        let initial = if g.page == "perf/hero-reveal" && !g.headless { Landscape { reveal: 0.0, ..spec } } else { spec }
+        let .Some(pixels) = landscape_print(g.t, initial) else { return false }
         let .Some(art) = upload(mut sh, pixels) else { return false }
         g.art.push(art)
     }
@@ -37,7 +38,7 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
     if g.page.starts_with("brand/") && names.is_empty() && g.page != "brand/type" {
         let seconds: f32 = match g.page { "brand/wind" => 0.1, "brand/storm" => 0.4, "brand/swirl" => 0.65, "brand/coalesce" => 0.95, _ => BRAND_LAUNCH_SECONDS }
         let .Ok(bytes) = try std.sys.Fs.read("$root/brand/sand.bin") else { return false }
-        let .Some(field) = upload(mut sh, sand(bytes, seconds)) else { return false }
+        let .Some(field) = upload(mut sh, sand(bytes, if !g.headless && g.page == "brand/launch" { 0.0 } else { seconds })) else { return false }
         g.art.push(field)
         names.push("brand/wordmark")
     }
@@ -126,7 +127,8 @@ priv fn brand_gallery(mut v: ui.View<Event>, g: Gallery) {
                 artwork(mut v, "wind", g.art[0], size.w)
                 if show {
                     v.col("heading", ui.Box { align: .Center, pad: ui.Insets { top: size.h * 96.0 / 900.0 } }) { mut v =>
-                        artwork(mut v, "word", g.art[1], size.w * 438.0 / 1440.0)
+                        let opacity = if (g.headless && !g.started) || g.page == "brand/reduced" { 1.0 } else { smooth((g.tick.to_f32() / MOTION_LIVE_FPS / BRAND_LAUNCH_SECONDS - 0.75)*4.0) }
+                        artwork(mut v, "word", g.art[1], size.w * 438.0 / 1440.0, opacity)
                     }
                 }
             }

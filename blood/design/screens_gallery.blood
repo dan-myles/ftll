@@ -32,7 +32,7 @@ priv fn sidebar_sample(mut v: ui.View<Event>, g: Gallery, here: str) {
 priv fn transcript_sample(mut v: ui.View<Event>, g: Gallery) {
     let t = g.t
     let wide = v.width() > 1100.0
-    let arrival = g.page == "motion/approval/arrive"
+    let arrival = g.page == "motion/approval/arrive" && !g.started
     let style = v.style(ui.Style { clip_children: true })
     v.col("feed", ui.Box { h: .Fill, style, justify: .End, gap: SPACE_X4 }) { mut v =>
         if arrival { message(mut v, t, "question", "The Fleet screen shows three decisions but the dock badge says two. Which one is right?") }
@@ -214,7 +214,7 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
     let thread = here == "thread"
     let captain = here == "captain"
     let room = room(v.width())
-    let palette = g.page == "screen/palette" || g.page.starts_with("float/palette/")
+    let palette = (g.page == "motion/palette/open" && g.started) || g.page == "screen/palette" || g.page.starts_with("float/palette/")
     v.stack("screen", ui.Box.fill()) { mut v =>
         v.row("window", ui.Box.fill()) { mut v =>
             if room.sidebar || g.page.starts_with("pane/sidebar/") { sidebar_sample(mut v, g, here) }
@@ -230,7 +230,7 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
                         if here == "fleet" { caption(mut v, t, "42 min since you returned") }
                         v.spacer("gap", .Fill, .Hug)
                         if thread || captain { state(mut v, t, "waiting", .Waiting, "Waiting on you") }
-                        if here == "needs" || here == "project" { state(mut v, t, "count", .Waiting, "3 waiting") }
+                        if here == "needs" || here == "project" { state(mut v, t, "count", .Waiting, "3 waiting", if g.page == "motion/label/decode" && g.started { std.num.min(g.tick - 6, DECODE_STEPS) } else { DECODE_STEPS }) }
                         if here == "fleet" { button(mut v, t, "new-captain", "New captain", .Action) }
                         if here == "fleet" || here == "project" { button(mut v, t, "new", "New thread", .Action, Button { tone: .Primary }) }
                     }
