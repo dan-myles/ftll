@@ -6,7 +6,7 @@ Paths below are relative to the Rust satellite source. Run disk operations on a 
 | --- | --- |
 | files/fsops.rs | path.blood and content.blood resolve from directory descriptors, cap reads and replace files atomically. |
 | files/mod.rs | files.blood and content.blood cover listing, viewing, saving, missing paths and matches. Satellite core: scope, write receipts, locks and notifications. |
-| files/grep.rs | grep.blood compiles queries and returns clipped lines and bounded batches. Missing cancellation during search and incremental delivery. Satellite core: subscription lifetime and flush timer. |
+| files/grep.rs | grep.blood compiles queries and returns clipped lines and bounded batches. Cursor.poll yields after 200 rows or 50 ms between files. Satellite core: drop the cursor on cancellation. |
 | files/index.rs | index.blood walks ignored trees and ranks matches. watch.blood rebuilds on events, overflow or stamp changes and offers index_worker for dedicated threads. Missing incremental subtree refresh. |
 | files/index/stamps.rs | index.blood records directory stamps and compares them on demand. Satellite core: scheduling. |
 | files/editors.rs | editors.blood discovers installed editors. Missing confined external open. |

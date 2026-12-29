@@ -33,32 +33,68 @@ pub struct Search {
     pub timed_out: bool = false,
 }
 
-pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Search needs { std.os.Libc } {
-    let until = std.perf.now_ns() + ftll.protocol.GREP_BUDGET_MS * 1000000
-    let result = Search {}
-    for path in index.paths {
-        if result.count >= ftll.protocol.MAX_GREP_MATCHES.to_u64() { break }
-        if std.perf.now_ns() >= until { result.timed_out = true; break }
+pub struct Cursor {
+    priv next: u64 = 0,
+    priv until: u64,
+    priv totals: Search = Search {},
+    priv closed: bool = false,
+}
+
+pub fn Cursor.new() -> Cursor {
+    Cursor { until: std.perf.now_ns() + ftll.protocol.GREP_BUDGET_MS * 1000000 }
+}
+
+// Hold the same snapshot for the search. Drop the cursor on cancellation.
+pub fn Cursor.poll(mut cursor: Cursor, root: std.os.DirFd, index: Index, matcher: regex.Matcher)
+    -> Option<ftll.protocol.GrepBatch> needs { std.os.Libc } {
+    if cursor.closed { return .None }
+    let flush = std.perf.now_ns() + 50000000
+    let batch = ftll.protocol.GrepBatch { files: [] }
+    let held: u64 = 0
+    while cursor.next < index.paths.len() {
+        if held >= 200 || std.perf.now_ns() >= flush { return .Some(move batch) }
+        let path = index.paths[cursor.next]
+        cursor.next += 1
+        if cursor.totals.count >= ftll.protocol.MAX_GREP_MATCHES.to_u64() { break }
+        if std.perf.now_ns() >= cursor.until { cursor.totals.timed_out = true; break }
         if index.directories.contains(path) { continue }
         let read: Option<Vec<u8>> = try read_capped(root, path, ftll.protocol.MAX_GREP_FILE)
-        let .Some(bytes) = read else { result.skipped += 1; continue }
+        let .Some(bytes) = read else { cursor.totals.skipped += 1; continue }
         let binary = for b in bytes[0..std.num.min(8192, bytes.len())] {
             if b == 0 { break true }
         } else { false }
-        if binary { result.skipped += 1; continue }
-        result.searched += 1
+        if binary { cursor.totals.skipped += 1; continue }
+        cursor.totals.searched += 1
         let spans: Vec<regex.Span> = []
         let at: u64 = 0
-        while at < bytes.len() && spans.len() < ftll.protocol.MAX_GREP_PER_FILE.to_u64() && result.count < ftll.protocol.MAX_GREP_MATCHES.to_u64() {
-            if std.perf.now_ns() >= until { result.timed_out = true; break }
+        while at < bytes.len() && spans.len() < ftll.protocol.MAX_GREP_PER_FILE.to_u64() && cursor.totals.count < ftll.protocol.MAX_GREP_MATCHES.to_u64() {
+            if std.perf.now_ns() >= cursor.until { cursor.totals.timed_out = true; break }
             let .Some(hit) = matcher.find_bytes_at(bytes, at) else { break }
             if hit.lo == bytes.len() { break }
             spans.push(hit)
             at = std.num.max(hit.lo + 1, hit.hi)
-            result.count += 1
+            cursor.totals.count += 1
         }
-        if !spans.is_empty() { result.files.push(ftll.protocol.GrepFile { path: path.clone(), matches: lines(bytes, spans) }) }
+        if !spans.is_empty() {
+            let matches = lines(bytes, spans)
+            held += matches.len()
+            batch.files.push(ftll.protocol.GrepFile { path: path.clone(), matches })
+        }
     }
+    cursor.closed = true
+    batch.done = .Some(summary(cursor.totals, index.complete))
+    .Some(move batch)
+}
+
+pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Search needs { std.os.Libc } {
+    let cursor = Cursor.new()
+    let files: Vec<ftll.protocol.GrepFile> = []
+    while !cursor.closed {
+        let .Some(batch) = cursor.poll(root, index, matcher) else { break }
+        for file in batch.files { files.push(file.clone()) }
+    }
+    let result = move cursor.totals
+    result.files = move files
     result
 }
 
@@ -109,11 +145,15 @@ pub fn batches(result: Search, complete: bool) -> Vec<ftll.protocol.GrepBatch> {
             held = 0
         }
     }
+    batch.done = .Some(summary(result, complete))
+    out.push(move batch)
+    out
+}
+
+priv fn summary(result: Search, complete: bool) -> ftll.protocol.GrepDone {
     let done = ftll.protocol.GrepDone { searched: result.searched.to_u32(), skipped: result.skipped.to_u32() }
     if !complete { done.partial = .Some(true) }
     if result.timed_out { done.stopped = .Some(.Budget) }
     if result.count >= ftll.protocol.MAX_GREP_MATCHES.to_u64() { done.stopped = .Some(.Matches) }
-    batch.done = .Some(done)
-    out.push(move batch)
-    out
+    done
 }
