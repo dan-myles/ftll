@@ -18,3 +18,23 @@ test "settings receipts survive a later change and a stale revision rolls back" 
         assert settings(db)?.is_empty()
     }
 }
+
+test "usage counts only completed runs in the local calendar window" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let mirror = ftll.store.open_mirror(mirror_path(dir, "log_a")?, "log_a", true)?
+        defer ftll.store.close(move mirror)
+        db.batch("INSERT INTO mirrors(log,machine) VALUES('log_a','host')")?
+        let now = now_ms()
+        let counts = r#"{"input":10,"output":2,"reasoning":3,"cache_read":0,"cache_write":0,"cost":0.5}"#
+        let _ = mirror.execute("INSERT INTO usage_by_run(run,model,ended,usage) VALUES('one','m',?1,?2),('later','m',?1+1,?2)", [.Integer(now), .Text(counts)])?
+        let .Usage { models, daily, .. } = usage(db, dir, 7, now)? else { fail ftll.store.Error.Invalid }
+        assert daily.len() == 7 && daily[6].output == 5
+        assert models.len() == 1 && models[0].runs == 1 && models[0].cost == 0.5
+    }
+}

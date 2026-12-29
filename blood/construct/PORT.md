@@ -62,7 +62,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `release/apps.rs` |  | Missing |
 | `release/fleet.rs` |  | Missing |
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
-| `search/mod.rs` |  | Missing |
+| `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
 | `server/agents.rs` |  | Missing |
 | `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. Lane handlers remain. |
 | `server/files.rs` |  | Missing |
@@ -76,7 +76,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `server/terminals.rs` |  | Missing |
 | `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. Downstream notifications, MCP and thread policy remain. |
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |
-| `settings/usage.rs` |  | Missing |
+| `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |
 | `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | Move tables and holder checks only. |
 | `update.rs` |  | Missing |
 | `wake.rs` |  | Missing |

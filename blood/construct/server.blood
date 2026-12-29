@@ -17,7 +17,7 @@ priv fn answer(state: State) -> str fails { Rejected } {
     }
 }
 
-pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
     let id = field(envelope, "id")?
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
@@ -36,14 +36,22 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
         }
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
     }
+    if tag == "thread.search" {
+        let .Some(server) = listener else { fail unsupported() }
+        let command = std.json.decode<ftll.protocol.CoreCommand>(request.encode()) catch { _ => fail bad_request() }
+        let .ThreadSearch { query, limit, .. } = command else { fail bad_request() }
+        let hits = search(db, server.dir, query, limit)?
+        return std.json.encode(ftll.protocol.CoreReply.SearchResults { query: query.clone(), hits })
+    }
     if tag == "queue.answer" {
         let .Some(server) = listener else { fail unsupported() }
         let command = std.json.decode<ftll.protocol.QueueCommand>(request.encode()) catch { _ => fail bad_request() }
         return queue_request(db, server.dir, command, now)?
     }
-    if tag == "settings.get" || tag == "settings.set" {
+    if tag == "settings.get" || tag == "settings.set" || tag == "settings.usage" {
         let .Some(server) = listener else { fail unsupported() }
         let command = std.json.decode<ftll.protocol.settings.Command>(request.encode()) catch { _ => fail bad_request() }
+        if command is .Usage { days } { return std.json.encode(usage(db, server.dir, days, now)?) }
         return settings_request(db, server.dir, id, command, now)?
     }
     if tag == "device.list" || tag == "device.approve" || tag == "device.pair" || tag == "device.revoke" {

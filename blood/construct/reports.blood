@@ -1,0 +1,105 @@
+namespace ftll.construct
+
+priv fn mirror_search(path: str, machine: str, query: str, limit: u32) -> Vec<ftll.protocol.SearchHit> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let mirror = ftll.store.connect(path, false)?
+    defer ftll.store.close(move mirror)
+    mirror.busy_timeout(0)?
+    mirror.batch("PRAGMA query_only=ON")?
+    let hits: Vec<ftll.protocol.SearchHit> = []
+    for json in mirror.search(query, limit)? {
+        let hit = std.json.decode<ftll.protocol.SearchHit>(json) catch { _ => fail .Invalid }
+        hit.machine = .Some(ftll.protocol.MachineId { value: machine.clone() })
+        hits.push(move hit)
+    }
+    hits
+}
+
+pub fn search(db: ftll.store.Db, dir: str, query: str, requested: u32) -> Vec<ftll.protocol.SearchHit> needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let limit = std.num.clamp(requested, 1, 100)
+    let deadline = std.sys.Clock.now() + 250000000
+    let lists: Vec<Vec<ftll.protocol.SearchHit>> = []
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+        if std.sys.Clock.now() >= deadline { break }
+        let path = mirror_path(dir, row[0].text()?)?
+        let name = row[1].text()?
+        if (try mirror_search(path, name, query, limit)) is .Ok(hits) { lists.push(move hits) }
+    }
+    let results: Vec<ftll.protocol.SearchHit> = []
+    for i in 0..limit.to_u64() {
+        let count = results.len()
+        for list in lists {
+            if i >= list.len() { continue }
+            results.push(list[i].clone())
+            if results.len() == limit.to_u64() { return results }
+        }
+        if results.len() == count { break }
+    }
+    results
+}
+
+priv fn add_usage(mut models: Vec<ftll.protocol.Spending>, mut day: ftll.protocol.UsageDay, row: Vec<ftll.store.Value>) fails { ftll.store.Error, Rejected } {
+    let model: Option<str> = if row[0] is .Text(text) {
+        if text.len() > 256 { fail Rejected { code: "bad_request", message: "A reported model name is too long." } }
+        .Some(text.clone())
+    } else { .None }
+    let i = for index in 0..models.len() {
+        if models[index].model == model { break index }
+    } else { models.len() }
+    if i == models.len() {
+        if i >= 256 { fail Rejected { code: "bad_request", message: "More than 256 models. Try a shorter period." } }
+        let usage = ftll.protocol.TokenUsage { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0, cost: 0.0 }
+        models.push(ftll.protocol.Spending { model, runs: 0, usage, cost: 0.0, custom: false })
+    }
+    let counts: Vec<u64> = []
+    for j in 1..7 {
+        let count = row[j].integer()?
+        if count < 0 { fail .Invalid }
+        counts.push(count.to_u64())
+    }
+    let cost = match row[7] { .Real(n) => n, .Integer(n) => n.to_f64(), _ => fail .Invalid }
+    day.input = std.u64.saturating_add(day.input, counts[1])
+    day.output = std.u64.saturating_add(day.output, std.u64.saturating_add(counts[2], counts[3]))
+    let entry = models[i].clone()
+    entry.runs = std.u64.saturating_add(entry.runs, counts[0])
+    entry.usage.input = std.u64.saturating_add(entry.usage.input, counts[1])
+    entry.usage.output = std.u64.saturating_add(entry.usage.output, counts[2])
+    entry.usage.reasoning = std.u64.saturating_add(entry.usage.reasoning, counts[3])
+    entry.usage.cache_read = std.u64.saturating_add(entry.usage.cache_read, counts[4])
+    entry.usage.cache_write = std.u64.saturating_add(entry.usage.cache_write, counts[5])
+    entry.usage.cost += cost
+    models[i] = move entry
+}
+
+pub fn usage(db: ftll.store.Db, dir: str, days: u8, end: i64) -> ftll.protocol.settings.Reply needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    if days != 1 && days != 7 && days != 30 && days != 90 { fail Rejected { code: "bad_request", message: "Choose 1, 7, 30 or 90 days." } }
+    let prices: Vec<ftll.protocol.UsagePrice> = if settings(db)?.get(ftll.protocol.PRICES, .Global) is .Some(value) {
+        std.json.decode<Vec<ftll.protocol.UsagePrice>>(value.encode()) catch { _ => fail .Invalid }
+    } else { [] }
+    let starts: Vec<i64> = []
+    let daily: Vec<ftll.protocol.UsageDay> = []
+    for row in db.query("WITH RECURSIVE dates(day,n) AS (SELECT date(?1/1000.0,'unixepoch','localtime'),1 UNION ALL SELECT date(day,'-1 day'),n+1 FROM dates WHERE n<?2) SELECT day,unixepoch(day,'utc')*1000 FROM dates ORDER BY day", [.Integer(end), .Integer(days.to_i64())])? {
+        starts.push(row[1].integer()?)
+        daily.push(ftll.protocol.UsageDay { date: row[0].text()?, input: 0, output: 0 })
+    }
+    let deadline = std.sys.Clock.now() + 5000000000
+    let models: Vec<ftll.protocol.Spending> = []
+    for log in db.strings("SELECT log FROM mirrors ORDER BY log", [])? {
+        let mirror = ftll.store.connect(mirror_path(dir, log)?, false)?
+        defer ftll.store.close(move mirror)
+        mirror.busy_timeout(250)?
+        mirror.batch("PRAGMA query_only=ON; BEGIN")?
+        for i in 0..starts.len() {
+            if std.sys.Clock.now() > deadline { fail Rejected { code: "bad_request", message: "Reading usage took too long. Try a shorter period." } }
+            let through = if i+1 == starts.len() { end } else { starts[i+1] - 1 }
+            for row in mirror.query("SELECT model,count(*),sum(usage->>'$.input'),sum(usage->>'$.output'),sum(usage->>'$.reasoning'),sum(usage->>'$.cache_read'),sum(usage->>'$.cache_write'),sum(usage->>'$.cost') FROM usage_by_run WHERE ended BETWEEN ?1 AND ?2 AND usage IS NOT NULL GROUP BY model LIMIT 257", [.Integer(starts[i]), .Integer(through)])? {
+                add_usage(mut models, mut daily[i], row)?
+            }
+        }
+        mirror.commit()?
+    }
+    for i in 0..models.len() { models[i].apply(prices) }
+    models.sort_by { a, b =>
+        if a.cost > b.cost { .Less } else if a.cost < b.cost { .Greater } else { std.text.cmp(a.model.clone() ?? "", b.model.clone() ?? "") }
+    }
+    ftll.protocol.settings.Reply.Usage { days, models, daily }
+}
