@@ -48,6 +48,11 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         let changes = allow(db, dir, call, cmd)?
         if receipt(db, call)? is .Some(saved) { return saved.clone() }
         let json = match cmd {
+            .Autopilot(action_cmd) => {
+                provide { ftll.autopilot.Mirrors(dir.clone()) } {
+                    ftll.autopilot.control(db,"${call.request}/$action",action_cmd,true,call.now)?
+                }
+            }
             .Tool(.Questions) => questions(db)?
             .Tool(.Answer { question, answer: text }) => answer(db, question.value, text, call.now)?
             _ => Router.command("${call.request}/$action", cmd)?
@@ -72,7 +77,13 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
     if call.tool == "commander" { return idea(db, dir, call)? }
     if call.tool == "machine" { return machines(db, dir, call)? }
     if call.tool == "queue" && action == "list" && call.agent is .Outside { .. } {
-        return rendered(std.json.encode(ftll.construct.queue_snapshot(db, dir, call.now)?))?
+        provide { ftll.swarm.Contributions } {
+            let extra = ftll.construct.Contributions.entries(db)?
+            for entry in move entries(db)? { extra.push(move entry) }
+            for entry in move ftll.feedback.entries(db)? { extra.push(move entry) }
+            for entry in move ftll.autopilot.entries(db)? { extra.push(move entry) }
+            return rendered(std.json.encode(ftll.construct.combined_queue(db,dir,call.now,extra)?))?
+        }
     }
     if call.agent is .Thread(t) {
         if call.tool=="device" { return device(db,t,call)? }

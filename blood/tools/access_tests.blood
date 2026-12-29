@@ -44,6 +44,8 @@ test "link ownership precedes replay and command targets come from the typed act
         let subjects = ftll.construct.Subjects.new()
         subjects.register(subject())?
         subjects.register(canvas_subject())?
+        subjects.register(ftll.autopilot.subject())?
+        subjects.register(ftll.feedback.subject())?
         subjects.register(ftll.captain.subject())?
         subjects.register(ftll.chief.subject())?
         subjects.register(ftll.swarm.subject())?
@@ -123,6 +125,8 @@ test "link ownership precedes replay and command targets come from the typed act
         assert uplink(db,dir,"m",question,10)?.text.contains("q:ask")
         assert questions(db)?.contains("Which project?")
         assert entries(db)?[0].key=="ask:q:ask"
+        let queue = ftll.construct.Work.Command { request: "queue",device: .Some("d"),json: r#"{"kind":"command","command":"tool.call","tool":"queue","arguments":{"action":"list"}}"# }
+        assert handle(db,dir,queue,10)?.contains("ask:q:ask")
         queue_answer(db,"ask:q:ask",.Text { text: "project p" },11)?
         queue_answer(db,"ask:q:ask",.Text { text: "project p" },12)?
         assert entries(db)?.is_empty()
