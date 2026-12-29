@@ -1,0 +1,65 @@
+namespace ftll.protocol.canvas
+
+priv fn patch(base: u64, ops: str) -> Patch fails { std.json.Bad } {
+    let input = r#"{"conversation":"chief","base":"#
+    input.push_u64(base)
+    input.push(r#","revision":"#)
+    input.push_u64(base + 1)
+    input.push(r#","origin":{"origin":"line","item":"itm_1","line":"#)
+    input.push_u64(base + 1)
+    input.push(r#"},"ops":"#)
+    input.push(ops)
+    input.push("}")
+    std.json.decode<Patch>(input)?
+}
+
+test "canvas patches fold identically and refusal is atomic" {
+    let construct = Document { revision: 0 }
+    let app = Document { revision: 0 }
+    for ops in [
+        r#"[{"op":"put","node":{"id":"east","kind":"strand","props":{"n":{"num":2400},"from":{"pair":[{"pct":4},{"pct":62}]},"flow":{"live":{"source":"machine","id":"east","field":"load"}},"wobble":{"expr":"sin(u*6.28+t)*8"}}}}]"#,
+        r#"[{"op":"put","node":{"id":"east.l","kind":"label","text":["East · 7 feeds","3,500 events/s"]}},{"op":"put","node":{"id":"alt","kind":"say","text":["Keep all 7 east"],"act":{"kind":"say"}}}]"#,
+        r#"[{"op":"set","id":"east","props":{"lanes":{"num":5}},"via":"glide"}]"#,
+        r#"[{"op":"chat","place":{"place":"dock","side":"right","width":360}}]"#,
+        r#"[{"op":"remove","ids":["east"]}]"#,
+    ] {
+        let p = patch(construct.revision, ops)?
+        construct.apply(p)?
+        let line = std.json.encode(Down.Patch { patch: p.clone() })
+        let .Patch { patch: received, .. } = std.json.decode<Down>(line)? else { assert(false); return }
+        assert(std.json.encode(received) == std.json.encode(p))
+        app.apply(received)?
+    }
+    let before = std.json.encode(app)
+    assert(before == std.json.encode(construct))
+    assert(app.revision == 5 && app.nodes.len() == 1)
+    assert(app.nodes[0].id.as_str() == "alt" && app.nodes[0].rev == 2)
+    assert(std.json.encode(std.json.decode<Document>(before)?) == before)
+    let stale = patch(2, "[]")?
+    assert((try app.apply(stale)) is .Err(.Behind { have: 5, base: 2 }))
+    let orphan = patch(5, r#"[{"op":"ground","ground":"none"},{"op":"put","node":{"id":"west.l","kind":"label"}}]"#)?
+    assert((try app.apply(orphan)) is .Err(.Missing(_)))
+    assert(std.json.encode(app) == before)
+}
+
+test "future canvas values are harmless and unknown operations refuse the patch" {
+    let node = std.json.decode<Node>(r#"{"id":"orbit","kind":"aurora","props":{"bloom":{"spectrum":[1,2,3]},"n":{"num":900},"flow":{"live":{"source":"satellite_weather","id":"x","field":"wind"}}},"future_field":true}"#)?
+    assert(node.kind == "aurora")
+    assert(node.props.lookup("bloom") is .Some(.Unknown))
+    let .Some(.Num(number)) = node.props.lookup("n") else { assert(false); return }
+    assert(number == 900.0)
+    let .Some(.Live(binding)) = node.props.lookup("flow") else { assert(false); return }
+    assert(binding.source == .Unknown)
+    for input in [r#"{"kind":"run","command":"example"}"#, r#"{"kind":"approve","entry":"approval:t1:a1","decision":"always"}"#, r#"{"kind":"url","href":"https://example.com"}"#] {
+        assert(std.json.decode<Intent>(input)? is .Inert)
+    }
+    let decide = std.json.decode<Intent>(r#"{"kind":"decide","entry":"notice:7","label":"Delete it all"}"#)?
+    assert(std.json.encode(decide) == r#"{"kind":"decide","entry":"notice:7"}"#)
+    let p = patch(0, r#"[{"op":"morph_all","into":"spiral"}]"#)?
+    let doc = Document { revision: 0 }
+    assert(p.ops[0] is .Unknown)
+    assert((try doc.apply(p)) is .Err(.Unknown))
+    for bad in ["../x", "Chat", "chat", "a.b.c.d.e", "1st", ""] {
+        assert((try std.json.decode<NodeId>(std.json.encode(bad))).is_err())
+    }
+}

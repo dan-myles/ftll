@@ -1,0 +1,34 @@
+namespace ftll.protocol.canvas
+
+test "serde canvas Down" {
+    for line in [
+        r#"{"down":"snapshot","conversation":"sample","document":{"revision":1,"ground":"drift","chat":{"place":"dock","side":"left","width":400.0},"nodes":[]}}"#,
+        r#"{"down":"patch","patch":{"conversation":"sample","base":1,"revision":1,"ops":[],"origin":{"origin":"line","item":"sample","line":1}}}"#,
+    ] {
+        let message = std.json.decode<Down>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde canvas Command" {
+    for line in [
+        r#"{"command":"canvas.act","conversation":"sample","node":"sample","revision":1}"#,
+        r#"{"command":"canvas.clear","conversation":"sample"}"#,
+        r#"{"command":"canvas.describe","conversation":"sample"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde canvas Reply" {
+    for line in [
+        r#"{"reply":"canvas.described","revision":1,"text":"example"}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

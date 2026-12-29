@@ -1,0 +1,710 @@
+namespace ftll.protocol.canvas
+
+@derive(Eq, Hash, Ord)
+pub struct NodeId { priv value: str }
+
+impl std.Json for NodeId {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put_str(mut out, mut at, x.value)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        NodeId.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } {
+        let text = std.json.get_str(bytes, mut at)?
+        let .Some(id) = NodeId.parse(text) else { fail std.json.Bad { at: at, expected: "node id", found: .Str } }
+        id
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "NodeId", found: .Missing }
+    }
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Ground {
+    Graphite,
+    Drift,
+    Field,
+    None,
+}
+
+@derive(Copy)
+pub enum Len {
+    Pt(f32),
+    Pct(f32),
+}
+
+impl std.Json for Len {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Pt(value) => {
+                std.json.put(mut out, mut at, r#"{"pt":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Pct(value) => {
+                std.json.put(mut out, mut at, r#"{"pct":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Len.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let fields = std.json.decode<Map<str, ftll.protocol.JsonValue>>(raw)?
+        if fields.len() == 1 {
+            if fields.lookup("pt") is .Some(v) { return .Pt(std.json.decode<f32>(v.text)?) }
+            if fields.lookup("pct") is .Some(v) { return .Pct(std.json.decode<f32>(v.text)?) }
+        }
+        fail std.json.Bad { at: at, expected: "Len", found: .Other }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Len", found: .Missing }
+    }
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Side {
+    Left,
+    Right,
+}
+
+@derive(std.Json, Copy)
+@std.Json(tag: "place", rename_all: "snake_case")
+pub enum ChatPlace {
+    Dock {
+        side: Side,
+        width: f32,
+    },
+    Float {
+        x: Len,
+        y: Len,
+        w: Len,
+        h: Len,
+    },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Pin {
+    Tl,
+    T,
+    Tr,
+    L,
+    C,
+    R,
+    Bl,
+    B,
+    Br,
+}
+
+@derive(Copy)
+pub enum Spot {
+    Pin(Pin),
+    Along(f32),
+}
+
+impl std.Json for Spot {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Pin(value) => {
+                std.json.put(mut out, mut at, r#"{"pin":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Along(value) => {
+                std.json.put(mut out, mut at, r#"{"along":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Spot.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let fields = std.json.decode<Map<str, ftll.protocol.JsonValue>>(raw)?
+        if fields.len() == 1 {
+            if fields.lookup("pin") is .Some(v) { return .Pin(std.json.decode<Pin>(v.text)?) }
+            if fields.lookup("along") is .Some(v) { return .Along(std.json.decode<f32>(v.text)?) }
+        }
+        fail std.json.Bad { at: at, expected: "Spot", found: .Other }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Spot", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct Ref {
+    pub node: NodeId,
+    pub spot: Spot,
+    @std.Json(omit_empty) pub dx: Option<f32> = .None,
+    @std.Json(omit_empty) pub dy: Option<f32> = .None,
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Source { Thread, Run, Swarm, Machine, Pr, Build, Queue, Usage, Fleet, Move, Unknown }
+
+pub fn Source.name(x: Source) -> str {
+    match x {
+        .Thread => "thread",
+        .Run => "run",
+        .Swarm => "swarm",
+        .Machine => "machine",
+        .Pr => "pr",
+        .Build => "build",
+        .Queue => "queue",
+        .Usage => "usage",
+        .Fleet => "fleet",
+        .Move => "move",
+        .Unknown => "unknown",
+    }
+}
+
+impl std.Json for Source {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put_str(mut out, mut at, x.name())
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Source.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } {
+        match std.json.get_str(bytes, mut at)? {
+            "thread" => .Thread,
+            "run" => .Run,
+            "swarm" => .Swarm,
+            "machine" => .Machine,
+            "pr" => .Pr,
+            "build" => .Build,
+            "queue" => .Queue,
+            "usage" => .Usage,
+            "fleet" => .Fleet,
+            "move" => .Move,
+            _ => .Unknown,
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Source", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct Binding {
+    pub source: Source,
+    pub id: str,
+    pub field: str,
+}
+
+pub enum Intent {
+    Say,
+    Decide { entry: str, option: Option<u32> },
+    Open { source: Source, id: str },
+    Inert,
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+priv enum IntentWire {
+    Say,
+    Decide {
+        entry: str,
+        @std.Json(omit_empty) option: Option<u32>,
+    },
+    Open {
+        source: Source,
+        id: str,
+    },
+    Inert,
+}
+
+impl std.Json for Intent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire: IntentWire = match x {
+            .Say => .Say,
+            .Decide { entry, option } => .Decide { entry: entry.clone(), option: option },
+            .Open { source, id } => .Open { source: source, id: id.clone() },
+            .Inert => .Inert,
+        }
+        std.Json.to_json(wire, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Intent.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let tag = std.json.Cursor.new(raw).field("kind")?.as_str()?
+        match tag {
+            "say" | "decide" | "open" | "inert" => (),
+            _ => return .Inert,
+        }
+        match std.json.decode<IntentWire>(raw)? {
+            .Say => .Say,
+            .Decide { entry, option } => .Decide { entry: entry.clone(), option: option },
+            .Open { source, id } => .Open { source: source, id: id.clone() },
+            .Inert => .Inert,
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Intent", found: .Missing }
+    }
+}
+
+pub enum Value {
+    Num(f32),
+    Pt(f32),
+    Pct(f32),
+    Ms(f32),
+    Deg(f32),
+    Bool(bool),
+    Text(str),
+    Word(str),
+    Pair(Vec<Value>),
+    Ref(Ref),
+    Live(Binding),
+    Expr(str),
+    List(Vec<Value>),
+    Unknown,
+}
+
+impl std.Json for Value {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Num(value) => {
+                std.json.put(mut out, mut at, r#"{"num":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Pt(value) => {
+                std.json.put(mut out, mut at, r#"{"pt":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Pct(value) => {
+                std.json.put(mut out, mut at, r#"{"pct":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Ms(value) => {
+                std.json.put(mut out, mut at, r#"{"ms":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Deg(value) => {
+                std.json.put(mut out, mut at, r#"{"deg":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Bool(value) => {
+                std.json.put(mut out, mut at, r#"{"bool":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Text(value) => {
+                std.json.put(mut out, mut at, r#"{"text":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Word(value) => {
+                std.json.put(mut out, mut at, r#"{"word":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Pair(value) => {
+                std.json.put(mut out, mut at, r#"{"pair":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Ref(value) => {
+                std.json.put(mut out, mut at, r#"{"ref":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Live(value) => {
+                std.json.put(mut out, mut at, r#"{"live":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Expr(value) => {
+                std.json.put(mut out, mut at, r#"{"expr":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .List(value) => {
+                std.json.put(mut out, mut at, r#"{"list":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Unknown => std.json.put(mut out, mut at, "null"),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Value.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (std.json.decode<str>(raw) ?? "") == "unknown" { return .Unknown }
+        let .Ok(fields) = try std.json.decode<Map<str, ftll.protocol.JsonValue>>(raw) else { return .Unknown }
+        if fields.len() == 1 {
+            if fields.lookup("num") is .Some(v) { let .Ok(data) = try std.json.decode<f32>(v.text) else { return .Unknown }; return .Num(data) }
+            if fields.lookup("pt") is .Some(v) { let .Ok(data) = try std.json.decode<f32>(v.text) else { return .Unknown }; return .Pt(data) }
+            if fields.lookup("pct") is .Some(v) { let .Ok(data) = try std.json.decode<f32>(v.text) else { return .Unknown }; return .Pct(data) }
+            if fields.lookup("ms") is .Some(v) { let .Ok(data) = try std.json.decode<f32>(v.text) else { return .Unknown }; return .Ms(data) }
+            if fields.lookup("deg") is .Some(v) { let .Ok(data) = try std.json.decode<f32>(v.text) else { return .Unknown }; return .Deg(data) }
+            if fields.lookup("bool") is .Some(v) { let .Ok(data) = try std.json.decode<bool>(v.text) else { return .Unknown }; return .Bool(data) }
+            if fields.lookup("text") is .Some(v) { let .Ok(data) = try std.json.decode<str>(v.text) else { return .Unknown }; return .Text(data) }
+            if fields.lookup("word") is .Some(v) { let .Ok(data) = try std.json.decode<str>(v.text) else { return .Unknown }; return .Word(data) }
+            if fields.lookup("pair") is .Some(v) { let .Ok(data) = try std.json.decode<Vec<Value>>(v.text) else { return .Unknown }; if data.len() != 2 { return .Unknown }; return .Pair(data) }
+            if fields.lookup("ref") is .Some(v) { let .Ok(data) = try std.json.decode<Ref>(v.text) else { return .Unknown }; return .Ref(data) }
+            if fields.lookup("live") is .Some(v) { let .Ok(data) = try std.json.decode<Binding>(v.text) else { return .Unknown }; return .Live(data) }
+            if fields.lookup("expr") is .Some(v) { let .Ok(data) = try std.json.decode<str>(v.text) else { return .Unknown }; return .Expr(data) }
+            if fields.lookup("list") is .Some(v) { let .Ok(data) = try std.json.decode<Vec<Value>>(v.text) else { return .Unknown }; return .List(data) }
+        }
+        .Unknown
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Value", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct Node {
+    pub id: NodeId,
+    pub kind: str,
+    @std.Json(omit_empty) pub text: Vec<str> = [],
+    @std.Json(omit_empty) pub props: Map<str, Value> = Map.new(),
+    @std.Json(omit_empty) pub act: Option<Intent> = .None,
+    pub rev: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct Define {
+    pub name: str,
+    pub params: Vec<str>,
+    pub source: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "origin", rename_all: "snake_case")
+pub enum Origin {
+    Line {
+        item: ftll.protocol.TurnItemId,
+        line: u32,
+    },
+    Tool,
+    Person,
+    Construct,
+}
+
+@derive(std.Json)
+pub struct Note {
+    pub origin: Origin,
+    pub text: str,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Via {
+    Glide,
+    Snap,
+    Settle,
+}
+
+pub enum Op {
+    Put { node: Node },
+    Set { id: NodeId, props: Map<str, Option<Value>>, text: Option<Vec<str>>, via_: Option<Via> },
+    Remove { ids: Vec<NodeId> },
+    Pulse { id: NodeId },
+    Chat { place: ChatPlace },
+    Ground { ground: Ground },
+    Clear { keep: Vec<NodeId> },
+    Define { define: Define },
+    Note { note: Note },
+    Unknown,
+}
+
+@derive(std.Json)
+@std.Json(tag: "op", rename_all: "snake_case")
+priv enum OpWire {
+    Put {
+        node: Node,
+    },
+    Set {
+        id: NodeId,
+        @std.Json(omit_empty) props: Map<str, Option<Value>> = Map.new(),
+        @std.Json(omit_empty) text: Option<Vec<str>>,
+        @std.Json(rename: "via", omit_empty) via_: Option<Via>,
+    },
+    Remove {
+        ids: Vec<NodeId>,
+    },
+    Pulse {
+        id: NodeId,
+    },
+    Chat {
+        place: ChatPlace,
+    },
+    Ground {
+        ground: Ground,
+    },
+    Clear {
+        @std.Json(omit_empty) keep: Vec<NodeId> = [],
+    },
+    Define {
+        define: Define,
+    },
+    Note {
+        note: Note,
+    },
+    Unknown,
+}
+
+impl std.Json for Op {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire: OpWire = match x {
+            .Put { node } => .Put { node: node.clone() },
+            .Set { id, props, text, via_ } => .Set { id: id.clone(), props: props.clone(), text: text.clone(), via_: via_ },
+            .Remove { ids } => .Remove { ids: ids.clone() },
+            .Pulse { id } => .Pulse { id: id.clone() },
+            .Chat { place } => .Chat { place: place },
+            .Ground { ground } => .Ground { ground: ground },
+            .Clear { keep } => .Clear { keep: keep.clone() },
+            .Define { define } => .Define { define: define.clone() },
+            .Note { note } => .Note { note: note.clone() },
+            .Unknown => .Unknown,
+        }
+        std.Json.to_json(wire, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Op.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let tag = std.json.Cursor.new(raw).field("op")?.as_str()?
+        match tag {
+            "put" | "set" | "remove" | "pulse" | "chat" | "ground" | "clear" | "define" | "note" | "unknown" => (),
+            _ => return .Unknown,
+        }
+        match std.json.decode<OpWire>(raw)? {
+            .Put { node } => .Put { node: node.clone() },
+            .Set { id, props, text, via_ } => .Set { id: id.clone(), props: props.clone(), text: text.clone(), via_: via_ },
+            .Remove { ids } => .Remove { ids: ids.clone() },
+            .Pulse { id } => .Pulse { id: id.clone() },
+            .Chat { place } => .Chat { place: place },
+            .Ground { ground } => .Ground { ground: ground },
+            .Clear { keep } => .Clear { keep: keep.clone() },
+            .Define { define } => .Define { define: define.clone() },
+            .Note { note } => .Note { note: note.clone() },
+            .Unknown => .Unknown,
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Op", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct Patch {
+    pub conversation: ftll.protocol.captain.CaptainId,
+    pub base: u64,
+    pub revision: u64,
+    pub ops: Vec<Op>,
+    pub origin: Origin,
+}
+
+@derive(std.Json)
+pub struct Document {
+    pub revision: u64,
+    pub ground: Ground = .Drift,
+    pub chat: ChatPlace = .Dock { side: .Left, width: 400.0 },
+    pub nodes: Vec<Node> = [],
+    @std.Json(omit_empty) pub defines: Vec<Define> = [],
+    @std.Json(omit_empty) pub notes: Vec<Note> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "down", rename_all: "snake_case")
+pub enum Down {
+    Snapshot {
+        conversation: ftll.protocol.captain.CaptainId,
+        document: Document,
+    },
+    Patch {
+        patch: Patch,
+        @std.Json(omit_empty) replay: Option<bool> = .None,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "canvas.act")
+    Act {
+        conversation: ftll.protocol.captain.CaptainId,
+        node: NodeId,
+        revision: u64,
+    },
+    @std.Json(rename: "canvas.clear")
+    Clear {
+        conversation: ftll.protocol.captain.CaptainId,
+    },
+    @std.Json(rename: "canvas.describe")
+    Describe {
+        conversation: ftll.protocol.captain.CaptainId,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "canvas.described")
+    Described {
+        revision: u64,
+        text: str,
+    },
+}
+
+pub const MAX_NODES: u64 = 400
+pub const MAX_ID: u64 = 32
+pub const MAX_PATH: u64 = 96
+pub const MAX_DEPTH: u64 = 4
+pub const MAX_DEFINES: u64 = 32
+pub const MAX_NOTES: u64 = 32
+
+pub fn NodeId.parse(text: str) -> Option<NodeId> {
+    if text.is_empty() || text.len() > MAX_PATH { return .None }
+    let reserved: Vec<str> = ["chat", "ground", "clear", "define", "end", "pulse"]
+    if reserved.contains(text) { return .None }
+    let parts = text.split(".")
+    if parts.len() > MAX_DEPTH { return .None }
+    for part in parts {
+        if part.is_empty() || part.len() > MAX_ID || !std.text.is_ascii_lower(part.byte(0)) { return .None }
+        for i in 1..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '_' && b != '-' { return .None }
+        }
+    }
+    .Some(NodeId { value: text.clone() })
+}
+
+pub fn NodeId.as_str(id: NodeId) -> view str { id.value }
+
+pub fn NodeId.parent(id: NodeId) -> Option<NodeId> {
+    let pos = std.text.rfind(id.value, ".") ?? 0
+    if pos == 0 { return .None }
+    .Some(NodeId { value: id.value[0..pos].clone() })
+}
+
+pub fn NodeId.within(id: NodeId, other: NodeId) -> bool {
+    id == other || id.value.starts_with("${other.value}.")
+}
+
+pub fn Command.changes(command: Command) -> bool { !(command is .Describe { .. }) }
+
+pub fn Len.resolve(length: Len, size: f32) -> f32 {
+    match length { .Pt(v) => v, .Pct(v) => v / 100.0 * size }
+}
+
+pub enum Refusal {
+    Behind { have: u64, base: u64 },
+    Unknown,
+    Missing(NodeId),
+    TooMany,
+}
+
+priv fn Document.position(doc: Document, id: NodeId) -> Option<u64> {
+    for i in 0..doc.nodes.len() { if doc.nodes[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Document.node(doc: Document, id: NodeId) -> Option<Node> {
+    let .Some(i) = doc.position(id) else { return .None }
+    .Some(doc.nodes[i].clone())
+}
+
+priv fn keep_node(id: NodeId, ids: Vec<NodeId>, ancestors: bool) -> bool {
+    for other in ids {
+        if id.within(other) || (ancestors && other.within(id)) { return true }
+    }
+    false
+}
+
+pub fn Document.apply(mut doc: Document, patch: Patch) fails { Refusal } {
+    if doc.revision != patch.base { fail .Behind { have: doc.revision, base: patch.base } }
+    let next = doc.clone()
+    for op in patch.ops { next.apply_op(op, patch.revision)? }
+    if next.nodes.len() > MAX_NODES { fail .TooMany }
+    next.revision = patch.revision
+    doc = move next
+}
+
+priv fn Document.apply_op(mut doc: Document, op: Op, revision: u64) fails { Refusal } {
+    match op {
+        .Put { node } => {
+            if node.id.parent() is .Some(parent) {
+                if doc.position(parent).is_none() { fail .Missing(parent.clone()) }
+            }
+            let updated = node.clone()
+            updated.rev = revision
+            if doc.position(node.id) is .Some(i) { doc.nodes[i] = move updated }
+            else { doc.nodes.push(move updated) }
+        },
+        .Set { id, props, text, .. } => {
+            let .Some(i) = doc.position(id) else { fail .Missing(id.clone()) }
+            for key in props.keys_view() {
+                if props.lookup(key) is .Some(.Some(value)) { doc.nodes[i].props.insert(key.clone(), value.clone()) }
+                else { let _ = doc.nodes[i].props.remove(key) }
+            }
+            if text is .Some(lines) { doc.nodes[i].text = lines.clone() }
+            doc.nodes[i].rev = revision
+        },
+        .Pulse { id } => {
+            let .Some(i) = doc.position(id) else { fail .Missing(id.clone()) }
+            doc.nodes[i].rev = revision
+        },
+        .Remove { ids } => { doc.nodes.retain { node => !keep_node(node.id, ids, false) } },
+        .Clear { keep } => {
+            doc.nodes.retain { node => keep_node(node.id, keep, true) }
+            doc.defines.clear()
+        },
+        .Ground { ground } => { doc.ground = ground },
+        .Chat { place } => { doc.chat = place },
+        .Define { define } => {
+            doc.defines.retain { d => d.name != define.name }
+            if doc.defines.len() >= MAX_DEFINES { let _ = doc.defines.try_remove(0) }
+            doc.defines.push(define.clone())
+        },
+        .Note { note } => {
+            if doc.notes.len() >= MAX_NOTES { let _ = doc.notes.try_remove(0) }
+            doc.notes.push(note.clone())
+        },
+        .Unknown => fail .Unknown,
+    }
+}

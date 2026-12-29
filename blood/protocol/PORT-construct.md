@@ -31,3 +31,4 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | secret.rs | secret.blood, secret_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | autopilot.rs | autopilot.blood, autopilot_serde_tests.blood | Commands, replies and responses. Lease and Step await RepoKey. |
 | flows.rs | flows.blood | Link rates, peers, labels and flow queries. |
+| canvas.rs | canvas.blood, canvas_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
