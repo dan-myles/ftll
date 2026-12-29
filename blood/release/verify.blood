@@ -5,7 +5,7 @@ pub const MAX_ASSET: u64 = 1073741824
 pub const APP_ASSET: str = "FTLL-macos-arm64.zip"
 pub const GITHUB_API: str = "https://api.github.com/repos/dan-myles/ftll"
 
-pub extern service Verify {
+pub shareable extern service Verify {
     priv fn init() -> i32 = "sodium_init"
     priv fn prehash(mut digest: [u8], data: [u8], key: u64, key_len: u64) -> i32 = "crypto_generichash"
     priv fn verify(@ptr signature: [u8], data: [u8], @ptr key: [u8]) -> i32 = "crypto_sign_verify_detached"
