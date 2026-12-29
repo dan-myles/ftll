@@ -64,12 +64,14 @@ priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftl
 }
 
 priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, move role: str) -> u8
-    needs { std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Workers, ftll.construct.Socket,
+    needs { std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Workers, ftll.visual.Typography, ftll.construct.Socket,
         std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random,
         ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
     let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
     let routes = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
     let environment = std.sys.Env.snapshot()
+    let pool = ftll.visual.renderer()
+    defer ftll.visual.release(move pool)
     let tools = ftll.tools.runtime()
     defer ftll.tools.close(move tools)
     let ssh = ftll.ssh.session()
@@ -79,6 +81,17 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     let listeners = std.sync.Channel.new<std.os.Fd>(1)
     defer std.sync.Channel.close_drain(move listeners) { move fd => std.sys.Net.close_quiet(move fd) }
     scope {
+        let fonts = visual_fonts()
+        if fonts.is_some() { ftll.tools.set_renderer(tools,pool) }
+        let first = fork {
+            if fonts is .Some(pair) { ftll.visual.worker(pool,pair.sans,pair.mono) }
+        }
+        defer std.tasks.Task.join_ok(move first)
+        let second = fork {
+            if fonts is .Some(pair) { ftll.visual.worker(pool,pair.sans,pair.mono) }
+        }
+        defer std.tasks.Task.join_ok(move second)
+        defer pool.close()
         let web = fork {
             let received: Option<std.os.Fd> = try listeners.recv()
             if move received is .Some(listener) {
@@ -106,7 +119,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
 priv fn serve(gate: view std.sync.Shared<std.sync.Mutex<ftll.satellite.HomeUpdate>>,config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
     needs { std.sys.Process, std.sys.TlsRoots, pty.PtySys, ftll.terminals.JobControl, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
         ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
-        Workers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
+        Workers, ftll.visual.Typography, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
         std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
     let ports = std.sync.Channel.new<u16>(1)
     defer std.sync.Channel.release(move ports)
@@ -156,3 +169,18 @@ priv layer Startup(move sender: std.sync.Sink<std.os.Fd>): ftll.construct.Startu
 }
 
 priv fn release_listeners(move listeners: std.sync.Sink<std.os.Fd>) { std.sync.Sink.release(move listeners) }
+
+priv struct Fonts { sans: Vec<u8>,mono: Vec<u8> }
+
+priv fn visual_fonts() -> Option<Fonts> needs { std.sys.Fs,std.sys.Env,std.sys.Process } {
+    if std.os.target() != .MacOs { return .None }
+    let root = std.sys.Env.var_non_empty("FTLL_DESIGN_ASSETS") ?? ""
+    if root.is_empty() && (try std.sys.Process.self_path()) is .Ok(exe) {
+        let bin = std.path.parent(exe) ?? ""
+        if bin.ends_with("/Contents/MacOS") { root = "$bin/../Resources/assets" }
+    }
+    if root.is_empty() { root = "blood/design/assets" }
+    let .Ok(sans) = try std.sys.Fs.read_regular_bounded_nofollow("$root/fonts/SpaceGrotesk-Variable.ttf",8388608) else { return .None }
+    let .Ok(mono) = try std.sys.Fs.read_regular_bounded_nofollow("$root/fonts/JetBrainsMono-Variable.ttf",8388608) else { return .None }
+    .Some(Fonts { sans: std.bytes.Bytes.into_vec(move sans),mono: std.bytes.Bytes.into_vec(move mono) })
+}

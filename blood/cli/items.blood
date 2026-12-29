@@ -1,0 +1,90 @@
+namespace ftll.cli
+
+priv fn loadout_item(args: Args,mut secrets: Vec<PendingSecret>) -> ftll.protocol.config.Item needs { Client,std.sys.Env } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    let kind = w[2]
+    if kind == "deadbolt-mcp" && w.len() == 3 {
+        return .Mcp(ftll.protocol.config.McpServer { name: args.flags.get_cloned("--name") ?? "deadbolt",transport: .Local { command: ["deadbolt","mcp"],cwd: .None },disabled: false,broker: [] })
+    }
+    if w.len() != 4 { fail Usage { message: "give a single item to add" } }
+    let spec = w[3]
+    match kind {
+        "mcp" => {
+            if !args.flags.contains("--url") && args.rest.is_empty() && args.repeated.is_empty() {
+                return .McpRef(ftll.protocol.config.McpRef { name: spec.clone() })
+            }
+            let server = server_spec(args,spec,mut secrets)?
+            for broker in args.repeated.get_cloned("--broker") ?? [] {
+                server.broker.push(ftll.protocol.config.Route.parse(broker) catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) })
+            }
+            .Mcp(move server)
+        }
+        "setting" => {
+            let .Ok(pair) = try spec.split_once("=") else { fail Usage { message: "setting takes KEY=VALUE" } }
+            .Setting(ftll.protocol.config.Setting { name: pair.before.clone(),value: .Str { value: pair.after.clone() } })
+        }
+        "rule" => {
+            let name = if args.flags.get_cloned("--name") is .Some(name) { name.clone() } else {
+                if spec == "-" { fail Usage { message: "a rule from stdin needs --name" } }
+                let leaf = if (try spec.rsplit_once("/")) is .Ok(parts) { parts.after.clone() } else { spec.clone() }
+                ftll.imports.item_name(if (try leaf.rsplit_once(".")) is .Ok(parts) { parts.before.clone() } else { leaf.clone() })
+            }
+            let bytes = if spec == "-" { std.sys.Stdio.read_all_bytes(1048576) catch { _ => fail ftll.link.LinkError.Protocol("Cannot read stdin") } }
+                else { std.sys.Fs.read_regular_bounded_nofollow(spec,1048576) catch { _ => fail ftll.link.LinkError.Protocol("Cannot read $spec") } }
+            let text = bytes.to_str() catch { _ => fail ftll.link.LinkError.Protocol("Expected a UTF-8 rule") }
+            .Rule(ftll.protocol.config.Rule { name: move name,text: move text })
+        }
+        "agent" | "skill" => {
+            let scan = ftll.imports.scan("","","",[])
+            defer ftll.imports.close(move scan)
+            if kind == "agent" { ftll.imports.agent_path(mut scan,.Claude,spec) }
+            else { ftll.imports.skill_dir(mut scan,.Claude,spec) }
+            if scan.shown.found.is_empty() { fail ftll.link.LinkError.Protocol("Cannot read $kind from $spec: ${std.text.join(scan.shown.notes,"; ")}") }
+            let item = scan.item(0,args.local.dir) catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) }
+            if item is .Agent(agent) && args.flags.get_cloned("--name") is .Some(name) {
+                let renamed = agent.clone()
+                renamed.name = name.clone()
+                return .Agent(move renamed)
+            }
+            move item
+        }
+        _ => fail Usage { message: "add takes `mcp SERVER`, `skill DIR`, `agent FILE`, `rule FILE` or `setting KEY=VALUE`, not $kind $spec" }
+    }
+}
+
+priv fn change_item(args: Args,add: bool) -> u8 needs { Client,std.sys.Env } fails { Usage,ftll.link.LinkError } {
+    if add { only(args,["--env","--cwd","--url","--header","--name","--broker"])? } else { only(args,[])? }
+    let name = args.words[1]
+    let .Loadout { saved } = config_request(args.local,"ftll loadout",.LoadoutGet { name: name.clone() })? else { fail ftll.link.LinkError.Protocol("Expected a loadout") }
+    let loadout = saved.loadout.clone()
+    let secrets: Vec<PendingSecret> = []
+    defer { for i in 0..secrets.len() { secrets[i].value.zeroize() } }
+    let reference = ""
+    if add {
+        let original = loadout_item(args,mut secrets)?
+        original.validate() catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) }
+        reference = original.reference()
+        let item: ftll.protocol.config.Item = if original is .Mcp(server) { .McpRef(ftll.protocol.config.McpRef { name: server.name.clone() }) } else { original.clone() }
+        let slot = for i in 0..loadout.items.len() { if loadout.items[i].reference() == reference { break i } } else { loadout.items.len() }
+        if slot == loadout.items.len() { loadout.items.push(move item) } else { loadout.items[slot] = move item }
+        loadout.validate() catch { e => fail ftll.link.LinkError.Protocol(e.message.clone()) }
+        save_secrets(args,secrets)?
+        if original is .Mcp(server) { let _ = config_request(args.local,"ftll loadout",.McpPut { server: server.clone(),expect: .Any })? }
+    } else {
+        let wanted = args.words[2]
+        let matches: Vec<str> = []
+        for item in loadout.items {
+            if item.reference() == wanted || item.name() == wanted { matches.push(item.reference()) }
+        }
+        if matches.is_empty() { fail ftll.link.LinkError.Protocol("$name has no item $wanted") }
+        if matches.len() > 1 { fail ftll.link.LinkError.Protocol("$wanted could be ${std.text.join(matches," or ")}; name the kind too") }
+        reference = matches[0].clone()
+        loadout.items.retain { item => item.reference() != reference }
+    }
+    let reply = config_request(args.local,"ftll loadout",.LoadoutPut { loadout: move loadout,expect: .At { revision: saved.revision } })?
+    if args.json { return pretty(std.json.encode(reply)) }
+    let .Changed { rev,.. } = reply else { fail ftll.link.LinkError.Protocol("Expected a loadout change") }
+    if !add { return print_line("Removed $reference from $name. Machines drop it as they apply the change.") }
+    for secret in secrets { let _ = print_line("Stored a value that looked like a secret as secret:${secret.name}, encrypted on the construct.") }
+    print_line("Added $reference to $name (r${rev.value}).")
+}

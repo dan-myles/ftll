@@ -153,8 +153,10 @@ priv fn assign_loadout(args: Args,name: str,on: bool) -> u8 needs { Client } fai
     print_line("Unassigned $name from $what (r${rev.value}). Machines drop what it brought.")
 }
 
-priv fn loadouts(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+priv fn loadouts(args: Args) -> u8 needs { Client,std.sys.Env } fails { Usage,ftll.link.LinkError } {
     let w = args.words
+    if w.len() >= 3 && w[0] == "add" { return change_item(args,true)? }
+    if w.len() == 3 && w[0] == "rm" { return change_item(args,false)? }
     let what = ""
     let command: ftll.protocol.config.Command = if w.is_empty() || (w.len() == 1 && w[0] == "list") {
         only(args,[])?

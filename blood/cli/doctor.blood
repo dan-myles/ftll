@@ -109,9 +109,22 @@ priv fn agent_check(binary: Option<str>) -> ftll.protocol.machine.Finding needs 
     let result = finding(.Fail,"OpenCode is not on PATH. FTLL needs OpenCode $want to run agents.")
     if binary.is_none() { result.fix = .Some(.InstallOpencode { version: want.clone() }) }
     let path = binary.clone() ?? (on_path("opencode") ?? "")
+    let login = ""
+    if binary.is_none() && path.is_empty() {
+        login = login_path(std.sys.Env.var("SHELL") ?? "/bin/sh")
+        if !login.is_empty() { path = find_program("opencode",login) ?? "" }
+    }
     if path.is_empty() { return move result }
     let place = if binary.is_some() { "at $path" } else { "on PATH at $path" }
-    if probe(path,["--version"]) is .Some(out) {
+    let command = std.sys.command(path)
+    command.args = ["--version"]
+    command.timeout_ns = 5000000000
+    if !login.is_empty() {
+        let env: Vec<str> = ["PATH=$login"]
+        for (key,value) in std.sys.Env.vars() { if key != "PATH" { env.push("$key=$value") } }
+        command.env = .Some(move env)
+    }
+    if (try std.sys.Process.run_status(command)) is .Ok(out) {
         if out.timed_out { result.sentence = "OpenCode $place did not report its version: it did not answer within 5s." }
         else if binary_version(out.stdout) is .Some(v) {
             if v == want { return finding(.Ok,"OpenCode $v is $place.") }

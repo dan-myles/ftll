@@ -42,13 +42,27 @@ priv fn check(rc: i32) fails { Error } {
 }
 
 pub fn connect(path: str, create: bool) -> Db needs { Sqlite } fails { Error } {
+    connection(path, if create { 6 } else { 2 }, 5000)?
+}
+
+// A check must never create, migrate or checkpoint a store.
+pub fn inspect_before(path: str, deadline: u64) -> Db needs { Sqlite, std.sys.Clock } fails { Error } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { fail .Sql(9) }
+    let ms = std.num.min((deadline-now)/1000000,2147483647)
+    let db = connection(path,1,ms.to_i32())?
+    Sqlite.progress(db.raw,1000,Sqlite.expired().raw(),deadline)
+    move db
+}
+
+priv fn connection(path: str, flags: i32, timeout: i32) -> Db needs { Sqlite } fails { Error } {
     let raw: u64 = 0
     provide { std.mem.Arena } {
         let name = std.ffi.CStr.from_str(path) catch { _ => fail .Invalid }
-        let rc = Sqlite.connect(name, mut raw, if create { 6 } else { 2 }, 0)
+        let rc = Sqlite.connect(name, mut raw, flags, 0)
         errdefer { let _ = Sqlite.disconnect(raw) }
         check(rc)?
-        check(Sqlite.timeout(raw, 5000))?
+        check(Sqlite.timeout(raw, timeout))?
     }
     Db { raw }
 }

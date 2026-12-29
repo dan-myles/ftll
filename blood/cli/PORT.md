@@ -8,8 +8,9 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   subjects.blood registers the construct migrations and routes. handlers.blood
   connects tools, canvas, accounts, loadouts, secrets, setup, catalog,
   executor commands, scheduler, builds, issues, Slack, repos, Autopilot jobs and commands, captain, chief,
-  swarm and private answers. Startup migrates the vault and GitHub database. Remaining
-  subjects and the visual worker still need wiring. Startup opens the gateway.
+  swarm and private answers. Startup migrates the vault and GitHub database. Startup opens
+  the gateway. macOS render workers need the design fonts from app assets,
+  FTLL_DESIGN_ASSETS or blood/design/assets. Linux has no renderer.
   pages.blood routes nearby HTTP requests for MCP, hooks, visuals and artifacts.
 - up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Both roles run service log rotation when configured.
@@ -53,7 +54,8 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   inherited PATH and then the login shell PATH. Explicit binaries take precedence.
 - doctor/, doctor*.blood checks local services, data permissions, SQLite
   integrity, the listening process, network, accounts, Executor, OpenCode,
-  GitHub CLI and app signing. SQLite checks need the sqlite3 command.
+  GitHub CLI and app signing. Read-only integrity checks use the
+  bundled SQLite with a shared five-second deadline.
   Missing Simlock, Baku and some relay diagnostics. JSON and exit
   codes matched Rust on a fresh folder and an isolated running up.
 - transfer.rs, transfer.blood and backup.blood handle export, import, backup
@@ -66,3 +68,9 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - trace.rs, trace.blood shows the satellite timing summary and supplies the
   last day of run statistics to doctor. Text, JSON, time window, limit and
   error cases matched Rust on isolated SQLite data.
+- mcp.rs and loadout.rs, catalog.blood, loadout.blood and items.blood
+  handle catalog entries, Executor, loadout creation, item changes,
+  assignment, resolution and synchronization. Verified catalog, status,
+  setting, rule and MCP changes against both hosts. Executor installation
+  and live MCP testing need a rehearsal. Missing import, edit, folder
+  export and apply-dir. Text show still prints JSON in place of YAML.

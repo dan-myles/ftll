@@ -13,7 +13,7 @@ priv fn service_env(dir: str, log: str) -> Map<str,str> needs { std.sys.Env } {
     let vars = std.sys.Env.snapshot()
     for pair in vars.entries_bytes() {
         let .Ok(key) = try pair.key.to_str() else { continue }
-        if key == "HOME" || key == "PATH" || key == "HOSTNAME" || key == "RUST_LOG" || key.starts_with("FTLL_") {
+        if key == "HOME" || key == "SHELL" || key == "PATH" || key == "HOSTNAME" || key == "RUST_LOG" || key.starts_with("FTLL_") {
             if vars.get(key) is .Some(value) { result.insert(key.clone(),value.clone()) }
         }
     }

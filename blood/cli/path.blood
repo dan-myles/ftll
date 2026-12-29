@@ -183,9 +183,10 @@ priv fn agent_environment(mut config: ftll.satellite.Config) -> std.sys.EnvMap n
         return move env
     }
     let login = login_path(std.sys.Env.var("SHELL") ?? "/bin/sh")
-    if !login.is_empty() && find_program("opencode",login) is .Some(path) {
-        config.opencode = .Some(path.clone())
-        return env.set("PATH",login) catch { _ => std.sys.Env.snapshot() }
+    if !login.is_empty() {
+        // Keep the search path for retries after OpenCode is installed.
+        if find_program("opencode",login) is .Some(path) { config.opencode = .Some(path.clone()) }
+        return env.set("PATH",login) ?? std.sys.Env.snapshot()
     }
     move env
 }

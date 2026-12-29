@@ -28,7 +28,7 @@ priv fn folder_check(dir: str) -> ftll.protocol.machine.Finding needs { std.sys.
     finding(.Fail,"FTLL can't write to its data folder $dir.")
 }
 
-priv fn store_checks(root: str, mut findings: Vec<ftll.protocol.machine.Finding>) needs { ServiceHost } {
+priv fn store_checks(root: str, mut findings: Vec<ftll.protocol.machine.Finding>) needs { ServiceHost,ftll.store.Sqlite } {
     let deadline = std.sys.Clock.now()+5000000000
     let paths: Vec<str> = ["$root/commander/commander.sqlite","$root/satellite/ftlld.sqlite","$root/ftlld.sqlite"]
     let mirrors = "$root/commander/mirrors"
@@ -44,7 +44,7 @@ priv fn store_checks(root: str, mut findings: Vec<ftll.protocol.machine.Finding>
         let now = std.sys.Clock.now()
         let limit = count >= 256 || now >= deadline
         let result = if limit { finding(.Note,"The store check reached its limit before checking every database.") }
-            else { check_database(path,deadline-now) }
+            else { check_database(path,deadline) }
         result.area = .Some(.Store)
         findings.push(move result)
         if limit { break }
@@ -52,16 +52,27 @@ priv fn store_checks(root: str, mut findings: Vec<ftll.protocol.machine.Finding>
     }
 }
 
-priv fn check_database(path: str, budget: u64) -> ftll.protocol.machine.Finding needs { std.sys.Process } {
-    let sql = "BEGIN; SELECT length(value)>0 FROM meta WHERE key='log'; SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('events','projects','threads','runs','items','receipts'); PRAGMA quick_check(1); ROLLBACK;"
-    let cmd = std.sys.command("sqlite3")
-    cmd.args = ["-batch","-init","/dev/null","-readonly",path.clone(),move sql]
-    cmd.timeout_ns = budget
-    let .Ok(out) = try std.sys.Process.run_status(cmd) else { return finding(.Note,"Couldn't verify the store at $path. sqlite3 is unavailable.") }
-    if out.timed_out || out.stderr.contains("locked") || out.stderr.contains("busy") { return finding(.Note,"The check of $path didn't finish. Run checks again.") }
-    if !(out.status is .Code { code: 0 }) { return finding(.Fail,"Couldn't verify the store at $path. ${out.stderr.trim()}") }
-    if out.stdout.trim() == "1\n6\nok" { return finding(.Ok,"Store integrity passed for $path.") }
-    finding(.Fail,"The store at $path failed its integrity check.")
+priv fn integrity(path: str, deadline: u64) -> bool needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.store.Error } {
+    let db = ftll.store.inspect_before(path,deadline)?
+    defer ftll.store.close(move db)
+    db.batch("BEGIN")?
+    let log = db.integer("SELECT length(value)>0 FROM meta WHERE key='log'",[])?
+    let count = db.integer("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('events','projects','threads','runs','items','receipts')",[])?
+    let checks = db.strings("PRAGMA quick_check(1)",[])?
+    log == 1 && count == 6 && checks.len() == 1 && checks[0] == "ok"
+}
+
+priv fn check_database(path: str, deadline: u64) -> ftll.protocol.machine.Finding needs { ftll.store.Sqlite,std.sys.Clock } {
+    let outcome = try integrity(path,deadline)
+    if std.sys.Clock.now() >= deadline || outcome is .Err(.Sql(5)) || outcome is .Err(.Sql(6)) || outcome is .Err(.Sql(9)) {
+        return finding(.Note,"The check of $path didn't finish. Run checks again.")
+    }
+    match outcome {
+        .Ok(true) => finding(.Ok,"Store integrity passed for $path.")
+        .Ok(false) => finding(.Fail,"The store at $path failed its integrity check.")
+        .Err(.Sql(26)) => finding(.Fail,"Couldn't verify the store at $path. file is not a database")
+        .Err(_) => finding(.Fail,"Couldn't verify the store at $path.")
+    }
 }
 
 priv fn octal(mode: u16) -> str { "${mode/64%8}${mode/8%8}${mode%8}" }
