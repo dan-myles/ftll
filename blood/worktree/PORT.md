@@ -27,10 +27,10 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/gitlab.rs | forge.blood pins the host and project. Missing merge request operations. |
 | git/issues.rs | issues.blood lists, reads and updates GitLab issues. Satellite core: thread links. |
 | git/pr.rs | pr.blood converts GitHub summaries. Missing remarks and watch updates. Satellite core: linking, watch and state. |
-| git/review.rs | Missing review parsing. Satellite core: guide orchestration. |
-| git/review/details.rs | Missing optional page details. |
-| git/review/source.rs | Missing GitHub record conversion. |
-| git/review/guide.rs | Satellite core: backend guide generation. Missing prompt formatting. |
+| git/review.rs | review.blood bounds patch previews. page.blood reads review rows, comments, checks and file details. Satellite core: guide orchestration. |
+| git/review/details.rs | review.blood reads stacks and line comments. |
+| git/review/source.rs | page.blood combines Construct review records. Satellite core: fetch and verify the head. |
+| git/review/guide.rs | review.blood builds bounded guide prompts and binds results to supplied paths. Satellite core: model calls and head revalidation. |
 | git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. Missing candidate preparation. |
 | git/autopilot/checks.rs | Missing trusted isolated checks. |
 | git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. |

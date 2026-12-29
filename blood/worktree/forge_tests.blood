@@ -17,3 +17,19 @@ test "a failing check beyond the preview remains visible" {
     assert thread.check_rows[0].name == "gate"
     assert thread.more_checks == .Some(1)
 }
+
+test "guide output can only point at supplied files" {
+    let g = Guide { prompt: "", paths: ["src/one"] }
+    let rows = g.stops(r#"[{"file":0,"title":"bad","note":"bad"},{"file":1,"title":"ok","note":"ok"},{"file":1,"title":"dup","note":"dup"}]"#)?
+    assert rows.len() == 1 && rows[0].path == "src/one" && rows[0].title == "ok"
+    assert (try g.stops(r#"[{"file":2,"title":"bad","note":"bad"}]"#)).is_err()
+}
+
+test "review source verifies the requested number and carries the rollup past partial checks" {
+    let raw = r#"{"number":7,"headRefOid":"abc","checkState":"FAILURE","statusCheckRollup":[{"context":"test","state":"SUCCESS"}],"files":[{"path":"src","changeType":"ADDED"}]}"#
+    let data: ftll.protocol.ReviewData = .Page { view_: raw, notes: [] }
+    assert (try review_source(data, 8)).is_err()
+    let page = review_source(data, 7)?
+    assert page.row.checks == .Failing && page.checks[0].outcome_ == .Passed
+    assert page.files[0].change == .Added
+}

@@ -1,0 +1,119 @@
+namespace ftll.worktree
+
+@derive(std.Json)
+priv struct ReviewNote {
+    id: str = "",
+    author: Option<Reviewer> = .None,
+    state: str = "",
+    body: str = "",
+    @std.Json(rename: "submittedAt") submitted: Option<str> = .None,
+    @std.Json(rename: "createdAt") created: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct ReviewFile {
+    path: str = "",
+    @std.Json(rename: "changeType") kind: str = "",
+    additions: u32 = 0,
+    deletions: u32 = 0,
+}
+
+priv fn pull_row(pr: Pull) -> ftll.protocol.PullsRow {
+    let (info, thread) = summarize(pr, false)
+    let row = ftll.protocol.PullsRow { number: pr.number, title: pr.title.clone(), author: info.author.clone(), state: info.state,
+        head: pr.head.clone(), base: pr.base.clone(), updated: date(pr.updated), checks: thread.checks, review: thread.review,
+        additions: pr.additions, deletions: pr.deletions }
+    for label in pr.labels ?? [] { if !label.name.is_empty() { row.labels.push(label.clone()) } }
+    row
+}
+
+pub fn review_rows(raw: str) -> Vec<ftll.protocol.PullsRow> fails { ForgeError } {
+    if raw.len() > 8388608 { fail .TooLarge }
+    let prs = std.json.decode<Vec<Pull>>(raw) catch { _ => fail .Invalid }
+    let rows: Vec<ftll.protocol.PullsRow> = []
+    for pr in prs { rows.push(pull_row(pr)) }
+    rows
+}
+
+priv fn mergeable(pr: Pull) -> ftll.protocol.Mergeable {
+    if std.text.ascii_lower_str(pr.mergeable ?? "") == "conflicting" { return .Conflicting }
+    match std.text.ascii_lower_str(pr.merge_state ?? "") {
+        "dirty" => .Conflicting, "blocked" => .Blocked, "behind" => .Behind,
+        "clean" | "unstable" | "has_hooks" => .Clean, _ => .Unknown,
+    }
+}
+
+priv fn remarks(mut page: ftll.protocol.PullsView, items: Vec<ReviewNote>, review: bool) {
+    for item in items {
+        if item.id.is_empty() { continue }
+        let state = std.text.ascii_lower_str(item.state)
+        if item.body.trim().is_empty() && (!review || state == "commented") { continue }
+        let note = ftll.protocol.Remark { id: item.id.clone(), body: item.body.clone(),
+            at: if review { date(item.submitted) } else { date(item.created) } }
+        if item.author is .Some(user) && user.login is .Some(login) && !login.is_empty() { note.author = .Some(login.clone()) }
+        if review {
+            note.verdict = .Some(match state { "approved" => .Approve, "changes_requested" => .RequestChanges, _ => .Comment })
+        }
+        page.remarks.push(note)
+    }
+}
+
+pub fn review_page(raw: str) -> (ftll.protocol.PullsView, bool) fails { ForgeError } {
+    if raw.len() > 8388608 { fail .TooLarge }
+    let pr = std.json.decode<Pull>(raw) catch { _ => fail .Invalid }
+    let row = pull_row(pr)
+    if pr.rollup is .Some(state) {
+        row.checks = match state { "SUCCESS" => .Passing, "ERROR" | "FAILURE" => .Failing, _ => .Pending }
+    }
+    let page = ftll.protocol.PullsView { row: move row, url: pr.url.clone(), body: (pr.body ?? "").clone(), head_oid: (pr.oid ?? "").clone(), mergeable: .Unknown }
+    if page.row.state == .Open || page.row.state == .Draft { page.mergeable = mergeable(pr) }
+    for person in pr.requested ?? [] {
+        let name = person.login ?? (person.slug ?? (person.name ?? ""))
+        if !name.is_empty() { page.requested.push(name.clone()) }
+    }
+    for check in pr.checks ?? [] {
+        let c = ftll.protocol.PullsCheck { name: (check.name ?? (check.context ?? "check")).clone(), outcome_: outcome(check),
+            started: timestamp(check.started), completed: timestamp(check.completed), url: check.details.clone() }
+        if c.url.is_none() { c.url = check.target.clone() }
+        if check.summary is .Some(text) { c.summary = .Some(prefix(text, 1024)) }
+        else if check.workflow is .Some(text) { c.summary = .Some(prefix(text, 1024)) }
+        page.checks.push(c)
+    }
+    remarks(mut page, pr.reviews ?? [], true)
+    remarks(mut page, pr.comments ?? [], false)
+    page.remarks.sort_by(|a: ftll.protocol.Remark, b: ftll.protocol.Remark| -> std.Ordering { a.at.cmp(b.at) })
+    let n = page.remarks.len()
+    if n > ftll.protocol.MAX_REMARKS { page.remarks = page.remarks.slice(n - ftll.protocol.MAX_REMARKS, n) }
+    for file in pr.paths ?? [] {
+        if page.files.len() >= ftll.protocol.MAX_PULL_FILES { break }
+        let change: ftll.protocol.FileChange = match std.text.ascii_lower_str(file.kind) {
+            "added" => .Added, "deleted" => .Deleted, "renamed" => .Renamed, "copied" => .Copied, _ => .Modified,
+        }
+        page.files.push(ftll.protocol.PullsFile { path: file.path.clone(), change, additions: file.additions, deletions: file.deletions })
+    }
+    (page, !pr.fork)
+}
+
+pub fn review_source(data: ftll.protocol.ReviewData, number: u64) -> ftll.protocol.PullsView fails { ForgeError } {
+    let .Page { login, view_, stack, inline, notes } = data else { fail .Invalid }
+    let (page, _) = review_page(view_)?
+    if page.row.number != number { fail .Invalid }
+    page.me = login.clone()
+    page.notes = notes.clone()
+    if stack is .Some(raw) {
+        match try read_stack(raw, number) {
+            .Ok(value) => page.stack = .Some(move value),
+            .Err(_) => page.notes.push("Couldn’t load the stack."),
+        }
+    }
+    if inline is .Some(raw) {
+        match try read_comments(raw) {
+            .Ok(value) => {
+                if value.len() == 100 { page.notes.push("Showing the latest 100 line comments.") }
+                page.inline = move value
+            },
+            .Err(_) => page.notes.push("Couldn’t load line comments."),
+        }
+    }
+    page
+}

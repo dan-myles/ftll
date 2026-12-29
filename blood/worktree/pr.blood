@@ -2,6 +2,10 @@ namespace ftll.worktree
 
 @derive(std.Json)
 priv struct Rollup {
+    @std.Json(rename: "detailsUrl") details: Option<str> = .None,
+    @std.Json(rename: "targetUrl") target: Option<str> = .None,
+    @std.Json(rename: "workflowName") workflow: Option<str> = .None,
+    summary: Option<str> = .None,
     name: Option<str> = .None,
     context: Option<str> = .None,
     state: Option<str> = .None,
@@ -21,7 +25,16 @@ priv struct Reviewer {
 @derive(std.Json)
 priv struct Pull {
     number: u64,
-    url: str,
+    url: str = "",
+    @std.Json(rename: "updatedAt") updated: Option<str> = .None,
+    labels: Option<Vec<ftll.protocol.PullsLabel>> = .None,
+    @std.Json(rename: "checkState") rollup: Option<str> = .None,
+    @std.Json(rename: "headRefOid") oid: Option<str> = .None,
+    mergeable: Option<str> = .None,
+    @std.Json(rename: "mergeStateStatus") merge_state: Option<str> = .None,
+    reviews: Option<Vec<ReviewNote>> = .None,
+    comments: Option<Vec<ReviewNote>> = .None,
+    @std.Json(rename: "files") paths: Option<Vec<ReviewFile>> = .None,
     title: str = "",
     state: str = "",
     @std.Json(rename: "isDraft") draft: bool = false,
@@ -60,6 +73,11 @@ priv fn timestamp(value: Option<str>) -> Option<i64> {
 pub fn pull_info(raw: str, watch: bool) -> (ftll.protocol.PrInfo, ftll.protocol.ThreadPr) fails { ForgeError } {
     if raw.len() > 8388608 { fail .TooLarge }
     let pr = std.json.decode<Pull>(raw) catch { _ => fail .Invalid }
+    if pr.url.is_empty() { fail .Invalid }
+    summarize(pr, watch)
+}
+
+priv fn summarize(pr: Pull, watch: bool) -> (ftll.protocol.PrInfo, ftll.protocol.ThreadPr) {
     let state: ftll.protocol.PrState = match std.text.ascii_lower_str(pr.state) {
         "merged" => .Merged, "closed" => .Closed, _ => if pr.draft { .Draft } else { .Open },
     }
