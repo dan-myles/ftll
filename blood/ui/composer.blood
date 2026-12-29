@@ -31,6 +31,7 @@ priv fn cancel_edit(mut app: App) {
 }
 
 priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, ui.WindowHost } {
+    if app.pending_submit.is_some() || app.creating.is_some() { return }
     let thread = app.thread.clone()
     let text = ""
     if !app.quote.is_empty() && app.editing.is_none() {
@@ -48,12 +49,12 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, u
     if size > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
     if app.editing is .Some(id) {
         let command: ftll.protocol.CoreCommand = .QueueUpdate { thread, id: id.clone(), text: move text }
-        if request(mut app, move command) { cancel_edit(mut app) }
+        if request(mut app, move command) && app.pending_submit.is_none() { cancel_edit(mut app) }
         return
     }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
     let command: ftll.protocol.CoreCommand = .MessageSend { thread, text: move text, attachments: move files, delivery }
-    if !request(mut app, move command) { return }
+    if !request(mut app, move command) || app.pending_submit.is_some() { return }
     app.draft = ""
     app.quote = ""
     app.attachments.clear()

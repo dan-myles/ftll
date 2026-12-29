@@ -7,7 +7,7 @@ priv layer Live(move sender: std.sync.Sink<ftll.client.Op>): ftll.ui.Client {
         fail ftll.ui.Unavailable { reason: "Live settings and setup are unavailable" }
     }
     fn dispatch(command: ftll.protocol.CoreCommand, context: ftll.ui.RequestContext) -> Vec<ftll.protocol.Event> fails { ftll.ui.Unavailable } {
-        if context.thread.value.is_empty() { fail ftll.ui.Unavailable { reason: "Select a thread first" } }
+        if context.thread.value.is_empty() && !(command is .ThreadCreate) { fail ftll.ui.Unavailable { reason: "Select a thread first" } }
         let origin = ftll.client.Origin { window: context.window, thread: context.thread.clone(), serial: context.serial }
         if sink.try_send(.Send(move origin, command.clone())).is_err() { fail ftll.ui.Unavailable { reason: "Client busy. Try again" } }
         []
@@ -19,20 +19,22 @@ priv fn sidebar(mut app: ftll.ui.App, store: ftll.client.Store, ops: std.sync.Ch
     for i in 0..store.threads.len() {
         if store.threads[i].id == app.thread { selected = i; break }
     }
+    app.connection = "Connected"
     app.recent.clear()
     if store.threads.is_empty() {
         app.status = "No threads"
-        if !store.projects.is_empty() { app.project = store.projects[0].name.clone() }
+        if !store.projects.is_empty() { app.project = store.projects[0].name.clone(); app.project_id = store.projects[0].id.clone() }
         return
     }
     let thread = store.threads[selected]
+    if thread.id != app.thread && app.creating.is_some() { return }
     if thread.id != app.thread {
         if ops.try_send(.Watch(thread.id.clone())).is_err() { app.problem = "Cannot subscribe to thread"; return }
+        ftll.ui.reset_thread(mut app)
         app.thread = thread.id.clone()
-        app.draft = ""
-        app.attachments.clear()
         app.serial += 1
     }
+    app.project_id = thread.project.clone()
     app.status = thread.title.clone()
     for project in store.projects { if project.id == thread.project { app.project = project.name.clone() } }
     for row in store.threads {
@@ -55,6 +57,18 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             desk.store.apply(record)
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
         }
+        .Reply(origin, reply) => {
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].state.transcript.host != origin.window || desk.pages[i].state.thread != origin.thread { continue }
+                if ftll.ui.acknowledge(mut desk.pages[i].state, origin.serial, reply) {
+                    desk.pages[i].attached = false
+                    if ops.try_send(.Watch(desk.pages[i].state.thread.clone())).is_err() {
+                        desk.pages[i].state.problem = "Cannot subscribe to thread"
+                    }
+                }
+                return
+            }
+        }
         other => {
             for i in 0..desk.pages.len() { deliver_page(mut desk.pages[i].state, other) }
         }
@@ -65,12 +79,13 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
     match update {
         .Connected(reset) => {
             if reset { app = ftll.ui.App { theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+            app.connection = "Connected"
             app.problem = ""
         }
         .Problem(reason) => app.problem = reason.clone()
         .Failed(origin, reason) => {
-            if origin.thread == app.thread && origin.window == app.transcript.host && origin.serial == app.serial {
-                app.problem = reason.clone()
+            if origin.thread == app.thread && origin.window == app.transcript.host {
+                ftll.ui.reject(mut app, origin.serial, reason)
             }
         }
         .Thread(snapshot) => ftll.ui.restore(mut app, snapshot)

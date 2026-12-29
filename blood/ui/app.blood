@@ -20,6 +20,8 @@ pub struct App {
     context: bool = false
     find: Find = Find {}
     palette: Palette = Palette {}
+    pending_submit: Option<Submission> = .None
+    creating: Option<Creation> = .None
     review: Option<DraftLink> = .None
     project_id: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     project: str = ""
@@ -38,6 +40,7 @@ pub struct App {
     draft: str = ""
     attachments: Vec<str> = []
     clipboard: Option<str> = .None
+    connection: str = "Scripted client"
     status: str = ""
     quit_until: u64 = 0
     theme: ftll.design.Theme
@@ -83,6 +86,7 @@ pub enum Msg {
     MovePalette(bool)
     Pick(u64, ui.Id)
     Query(str)
+    NewDraft(str)
     CopyPrompt
     CancelPrompt
     OpenPrompt
@@ -91,9 +95,16 @@ pub enum Msg {
     ClearQuit
 }
 
-priv fn reset_thread(mut app: App) {
+pub fn reset_thread(mut app: App) {
+    app.pending_submit = .None
+    app.creating = .None
+    app.terminal = .None
+    app.terminal_requests.clear()
+    app.terminal_offset = 0
+    app.terminal_size = .None
+    app.terminal_title = "Terminal"
     app.find = Find {}
-    app.transcript = Transcript {}
+    app.transcript = Transcript { host: app.transcript.host }
     app.composer = ftll.protocol.ComposerState {}
     app.clearing.clear()
     app.editing = .None
@@ -241,10 +252,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .Pick(i, root) => palette_pick(mut app, i, root, mut cmds)
         .Query(text) => palette_search(mut app, text)
-        .Reset => reset_thread(mut app)
+        .Reset => create_thread(mut app, "")
+        .NewDraft(text) => create_thread(mut app, text)
         .CopyPrompt => copy_prompt_link(mut app)
-        .CancelPrompt => app.review = .None
-        .OpenPrompt => open_prompt(mut app)
+        .CancelPrompt => { app.review = .None; app.creating = .None }
+        .OpenPrompt => { if app.review is .Some(draft) { let value = draft.prompt.clone(); create_thread(mut app, value) } }
         .Terminal(id) => {
             toggle_terminal(mut app)
             if !app.terminal_hidden { cmds.focus(id) }

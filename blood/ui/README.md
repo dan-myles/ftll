@@ -14,11 +14,13 @@ ID and ignores deliveries to closed windows.
   scenes.blood. The host renders the same draw function for --scene NAME
   --snap PATH. Keep fixture data out of screen renderers.
 - Store prepared transcript lines on arrival. The viewport owns one
-  selection across rows. Only copying walks the selected range.
+  selection across rows. Copying walks the selected range. Explicit search walks all items.
 
 ## Current entry points
 
-The desktop host provides `ftll.ui.Scripted` for the `ftll.ui.Client` service.
+The desktop host provides Live for the `ftll.ui.Client` service and uses
+`ftll.ui.Scripted` for scenes. Command replies return to the originating
+window, thread and serial. Call acknowledge or reject to settle pending edits.
 `apply(mut app, event)` consumes a borrowed `ftll.protocol.Event`.
 `update(mut app, move msg, mut cmds)` needs Client and ui.WindowHost. Use a closure when passing
 it to Runner. Only the host uses AppKit. Window state in desktop/windows.blood keeps
@@ -64,8 +66,7 @@ The UI folds queue events with ftll.protocol.ComposerState.apply.
 A window owns its terminal pane. Drain App.terminal_requests in order through
 the terminal client and fold each protocol TerminalFrame with terminal_frame.
 The scene host uses scripted_terminal for local echo. It never starts a shell.
-Hiding the pane preserves scrollback. A Closed frame releases it. Live attach,
-reconnect, multiple tabs and split panes are still missing.
+Hiding the pane preserves scrollback. A Closed frame releases it. Live transport uses ftll.client. Multiple tabs and split panes are still missing.
 
 The command palette uses commands(app) for the available actions and the
 default shortcuts. Add the stable action ID, title and Command there, and
@@ -74,4 +75,4 @@ searches once per revision on Return and moves through matching items.
 
 Use follow_link for FTLL links in loaded projects. The review sheet only
 creates a draft after an explicit click. Pairing links, opening other
-projects, native URL dispatch and asynchronous thread creation are pending.
+projects, and native URL dispatch are pending.

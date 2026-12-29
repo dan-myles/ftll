@@ -48,7 +48,7 @@ priv fn navigation(app: App, mut v: ui.View<Msg>) {
                 }
                 v.spacer("fill", .Fill, .Fill)
                 ftll.design.rule(mut v, t, "bottom")
-                ftll.design.label(mut v, t, "connection", "Scripted client", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "connection", app.connection, ftll.design.TEXT_UI, t.ink2)
             }
         }
     }

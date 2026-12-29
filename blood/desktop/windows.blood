@@ -50,7 +50,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
             if desk.pages.is_empty() { return }
             let id = desk.next
             desk.next += 1
-            let state = ftll.ui.App { theme: ftll.design.theme(desk.pages[0].state.theme.dark), status: "New thread" }
+            let state = ftll.ui.App { theme: ftll.design.theme(desk.pages[0].state.theme.dark), status: "New thread", connection: desk.pages[0].state.connection.clone(), project: desk.pages[0].state.project.clone(), project_id: desk.pages[0].state.project_id.clone() }
             desk.pages.push(Page { id, state: move state })
         }
         .Close(id) => {

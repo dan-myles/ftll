@@ -12,7 +12,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | chrome.rs | chrome.blood | Partial |
 | composer/attachments.rs | app.blood, ../desktop/mac.blood | Partial |
 | composer/context.rs | composer.blood | Partial |
-| composer/input.rs | chrome.blood | Partial |
+| composer/input.rs | chrome.blood, composer.blood, ack.blood | Partial |
 | composer/keys.rs | chrome.blood | Partial |
 | composer/limits.rs |  | Missing |
 | composer/logins.rs |  | Missing |

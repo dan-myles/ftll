@@ -116,24 +116,3 @@ priv fn review_prompt(app: App, mut v: ui.View<Msg>, draft: DraftLink) {
         }
     }
 }
-
-// Only a creation event returned by this request can take the reviewed draft.
-priv fn open_prompt(mut app: App) needs { Client } {
-    if app.review.is_none() { return }
-    app.serial += 1
-    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone() }
-    let events = Client.dispatch(command, RequestContext { running: false, serial: app.serial, ordinal: 0 }) catch {
-        Unavailable { reason } => { app.problem = move reason; return }
-    }
-    for event in events {
-        if event is .Core(.ThreadCreated { thread }) && thread.project == app.project_id {
-            let .Some(draft) = std.mem.replace(mut app.review, .None) else { return }
-            reset_thread(mut app)
-            app.thread = thread.id.clone()
-            app.draft = draft.prompt
-            for response in events { apply(mut app, response) }
-            return
-        }
-    }
-    app.problem = "The new thread hasn't opened yet."
-}

@@ -1,0 +1,77 @@
+namespace ftll.ui
+
+pub struct Submission {
+    serial: u64
+    draft: str
+    quote: str
+    files: Vec<str>
+    editing: Option<ftll.protocol.QueuedId>
+}
+
+pub struct Creation {
+    serial: u64
+    prompt: str
+    project: ftll.protocol.ProjectId
+}
+
+priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
+    let .Some(pending) = std.mem.replace(mut app.creating, .None) else { return false }
+    if pending.project != thread.project { app.problem = "Unexpected project in thread reply"; return false }
+    reset_thread(mut app)
+    app.review = .None
+    app.thread = thread.id.clone()
+    app.project_id = thread.project.clone()
+    app.status = thread.title.clone()
+    app.draft = pending.prompt
+    true
+}
+
+priv fn create_thread(mut app: App, prompt: str) needs { Client } {
+    if app.creating.is_some() { return }
+    if app.project_id.value.is_empty() { app.problem = "Select a project first"; return }
+    app.serial += 1
+    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone() }
+    let context = RequestContext {
+        thread: app.thread.clone(), window: app.transcript.host,
+        running: false, serial: app.serial, ordinal: 0
+    }
+    let events = Client.dispatch(command, context) catch {
+        Unavailable { reason } => { app.problem = move reason; return }
+    }
+    app.creating = .Some(Creation { serial: app.serial, prompt: prompt.clone(), project: app.project_id.clone() })
+    for event in events {
+        if event is .Core(.ThreadCreated { thread }) { let _ = created(mut app, thread) }
+        apply(mut app, event)
+    }
+}
+
+// The host has already checked the originating window and thread. A command
+// may complete after another action or an edit to the same field.
+pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool {
+    if app.creating is .Some(pending) && pending.serial == serial {
+        if reply is .Core(.Thread { thread }) { return created(mut app, thread) }
+        reject(mut app, serial, "Expected a new thread")
+        return false
+    }
+    if app.pending_submit is .Some(sent) && sent.serial == serial {
+        let unchanged = app.draft == sent.draft && app.attachments == sent.files && app.quote == sent.quote && app.editing == sent.editing
+        app.pending_submit = .None
+        if unchanged {
+            if app.editing.is_some() { cancel_edit(mut app) }
+            else {
+                app.draft = ""
+                app.quote = ""
+                app.attachments.clear()
+                app.transcript.follow = true
+            }
+        }
+    }
+    false
+}
+
+pub fn reject(mut app: App, serial: u64, reason: str) {
+    if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
+    else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None }
+    else if app.serial != serial { return }
+    app.problem = reason.clone()
+}

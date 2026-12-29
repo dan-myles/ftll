@@ -61,7 +61,7 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
             }
         }
         result = provide { Live(ops.sink()) } {
-            window(ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting" }, args, path, true, ops, updates)
+            window(ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting", connection: "Connecting" }, args, path, true, ops, updates)
         }
         updates.close()
         std.tasks.Task.cancel(move worker)

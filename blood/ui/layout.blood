@@ -131,11 +131,12 @@ pub fn Transcript.locate(t: Transcript, y: i64) -> (u64, u64, i64) {
 }
 
 pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
-    if t.messages.is_empty() || host == 0 { return false }
+    if host == 0 { return false }
     let changed = t.width != width || t.height != height || t.host != host
     t.width = width
     t.height = height
     t.host = host
+    if t.messages.is_empty() { return changed }
     let old = t.scroll
     let view = ui.engine.height_units(height)
     let over = ui.engine.height_units(ftll.design.SIZE_THREAD_LOCATION)

@@ -93,8 +93,7 @@ priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Ms
         if app.palette.query.starts_with(">") || app.palette.query.trim().is_empty() { return }
         let draft = app.palette.query.clone()
         app.palette = Palette {}
-        cmds.send(.Reset)
-        cmds.send(.Edit(move draft))
+        cmds.send(.NewDraft(move draft))
         return
     }
     let command = app.palette.commands[index]
