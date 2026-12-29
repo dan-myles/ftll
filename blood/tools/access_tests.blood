@@ -111,7 +111,11 @@ test "link ownership precedes replay and command targets come from the typed act
         let question = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "ask" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "ask_user", arguments: r#"{"question":"Which project?","decision_card":{"context":"Choose a project","links":[{"kind":"source","label":"work"}],"options":[],"why_human":"Preference"}}"# }
         assert uplink(db,dir,"m",question,10)?.text.contains("q:ask")
         assert questions(db)?.contains("Which project?")
-        let _ = answer(db,"q:ask","project p",11)?
+        assert entries(db)?[0].key=="ask:q:ask"
+        queue_answer(db,"ask:q:ask",.Text { text: "project p" },11)?
+        queue_answer(db,"ask:q:ask",.Text { text: "project p" },12)?
+        assert entries(db)?.is_empty()
+        assert db.integer("SELECT count(*) FROM queue_answers WHERE entry='ask:q:ask' AND state='done'",[])?==1
         assert uplink(db,dir,"m",question,12)?.text.contains("project p")
         let timer = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "timer" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "project_hub", arguments: r#"{"action":"schedule_timer","in_minutes":5,"note":"Check the result","owner":"sibling"}"# }
         assert uplink(db,dir,"m",timer,10000)?.text.contains("scheduled")

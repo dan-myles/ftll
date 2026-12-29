@@ -13,9 +13,15 @@ priv fn questions(db: ftll.store.Db) -> str needs { ftll.store.Sqlite } fails { 
 }
 
 priv fn answer(db: ftll.store.Db, id: str, text: str, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
-    if text.trim().is_empty() || text.len() > ftll.protocol.MAX_QUESTION { fail invalid("an answer is 1 to 4096 bytes") }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
+    let _ = answer_in_transaction(db,id,text,now)?
+    db.commit()?
+    std.json.encode(ftll.protocol.CoreReply.Accepted)
+}
+
+priv fn answer_in_transaction(db: ftll.store.Db,id: str,text: str,now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if text.trim().is_empty() || text.len() > ftll.protocol.MAX_QUESTION { fail invalid("an answer is 1 to 4096 bytes") }
     let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1", [.Text(id.clone())])? else { fail invalid("no such question $id") }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
     if q.secret_name.is_some() && text!=DISMISSED { fail refused("Use the private answer form for this question.") }
@@ -27,8 +33,40 @@ priv fn answer(db: ftll.store.Db, id: str, text: str, now: i64) -> str needs { f
         let _ = db.execute("UPDATE questions SET json=?2,answered=1 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(q))])?
         event(db, now, .Answered { question: q.id.clone(), answer: text.clone() })?
     }
+    q.text.clone()
+}
+
+pub fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<ftll.protocol.QueueEntry> = []
+    for row in db.query("SELECT json,EXISTS(SELECT 1 FROM hub_sessions h WHERE h.thread=q.thread) FROM questions q WHERE answered=0 ORDER BY q.rowid",[])? {
+        let q = std.json.decode<ftll.protocol.ToolQuestion>(row[0].text()?) catch { _ => fail .Invalid }
+        let other = q.push_hooks.is_none() && q.secret_name.is_none()
+        result.push(ftll.protocol.QueueEntry {
+            key: "ask:${q.id.value}",kind: .Question,at: q.asked_at,title: q.text.clone(),swarm: .Some(row[1].integer()?!=0),
+            options: q.options.clone(),decision_card: q.decision_card.clone(),other: .Some(other),secret_name: q.secret_name.clone(),
+            push_hooks: q.push_hooks.clone(),thread: .Some(q.thread.clone()),machine: .Some(q.machine.clone()),project: .Some(q.project.clone())
+        })
+    }
+    result
+}
+
+pub fn queue_answer(db: ftll.store.Db,key: str,choice: ftll.protocol.QueueAnswer,now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let id = std.text.strip_prefix(key,"ask:") catch { _ => fail invalid("Expected a question.") }
+    let text = match choice {
+        .Text { text: supplied } => supplied.clone()
+        .Dismiss => DISMISSED
+        _ => fail invalid("an agent's question takes words")
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let json = std.json.encode(choice)
+    if db.optional("SELECT answer FROM queue_answers WHERE entry=?1",[.Text(key.clone())])? is .Some(saved) {
+        if saved!=json { fail refused("This question was already answered.") }
+    } else {
+        let title = answer_in_transaction(db,id,text,now)?
+        let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES(?1,?2,?3,0,'done',?4,?4)",[.Text(key.clone()),.Text(title),.Text(json),.Integer(now)])?
+    }
     db.commit()?
-    std.json.encode(ftll.protocol.CoreReply.Accepted)
 }
 
 @derive(std.Json)
