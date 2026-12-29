@@ -1,0 +1,28 @@
+namespace ftll.protocol.feedback
+
+test "serde feedback Command" {
+    for line in [
+        r#"{"command":"feedback.list","query":{"scope":"open","workarounds":false,"sort":"newest","limit":1,"offset":0}}"#,
+        r#"{"command":"feedback.get","seq":1}"#,
+        r#"{"command":"feedback.triage","seq":1,"triage":{}}"#,
+        r#"{"command":"feedback.comment","seq":1,"body":"example","workaround":false}"#,
+        r#"{"command":"feedback.merge","seq":1,"into":1}"#,
+        r#"{"command":"feedback.cleanup","project":"sample","enabled":true}"#,
+        r#"{"command":"feedback.task","seq":1,"project":"sample"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde feedback Reply" {
+    for line in [
+        r#"{"reply":"feedback.page","query":{"scope":"open","workarounds":false,"sort":"newest","limit":1,"offset":0},"issues":[],"total":1,"stats":{"open":1,"closed":1,"statuses":{},"by_model":[],"by_machine":[],"reports":1,"with_workaround":1,"priorities":[0,0,0,0],"tags":[]}}"#,
+        r#"{"reply":"feedback.issue","seq":1,"title":"example","status":"triage","priority":1,"tags":[],"reporter":"example","reports":1,"comments":1,"has_workaround":true,"created":1,"updated":1,"project":"sample","automatic_cleanup":true,"intent":"example","details":"example","filed":[],"discussion":[]}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

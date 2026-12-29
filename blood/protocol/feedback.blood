@@ -1,0 +1,212 @@
+namespace ftll.protocol.feedback
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Status {
+    Triage,
+    Todo,
+    InProgress,
+    Blocked,
+    Closed,
+}
+
+@derive(std.Json)
+pub struct Checkout {
+    pub workspace: str,
+    @std.Json(omit_empty) pub branch: Option<str> = .None,
+    @std.Json(omit_empty) pub revision: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub thread: ftll.protocol.ThreadId,
+    pub project: ftll.protocol.ProjectId,
+    pub machine: ftll.protocol.MachineId,
+    pub backend: str,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    @std.Json(omit_empty) pub captain: Option<str> = .None,
+    pub health: str,
+    @std.Json(omit_empty) pub checkout: Option<Checkout> = .None,
+    pub workaround: bool,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json)
+pub struct Comment {
+    pub author: str,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    pub body: str,
+    pub workaround: bool,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json)
+pub struct TaskLink {
+    pub project: ftll.protocol.ProjectId,
+    pub seq: u64,
+    pub done: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum Cleanup {
+    Activation {
+        entry: str,
+    },
+    Queued,
+    Fixing {
+        thread: ftll.protocol.ThreadId,
+    },
+    Fixed {
+        thread: ftll.protocol.ThreadId,
+        pr: str,
+    },
+    NeedsYou {
+        entry: str,
+    },
+}
+
+@derive(std.Json, Copy)
+pub struct CleanupCounts {
+    pub activation: u32,
+    pub queued: u32,
+    pub fixing: u32,
+    pub fixed: u32,
+    pub needs_you: u32,
+}
+
+@derive(std.Json)
+pub struct Summary {
+    pub seq: u64,
+    pub title: str,
+    pub status: Status,
+    pub priority: u8,
+    pub tags: Vec<str>,
+    pub reporter: str,
+    pub reports: u32,
+    pub comments: u32,
+    pub has_workaround: bool,
+    pub created: i64,
+    pub updated: i64,
+    @std.Json(omit_empty) pub task: Option<TaskLink> = .None,
+    @std.Json(omit_empty) pub merged_into: Option<u64> = .None,
+    pub project: ftll.protocol.ProjectId,
+    pub automatic_cleanup: bool,
+    @std.Json(omit_empty) pub cleanup: Option<Cleanup> = .None,
+}
+
+@derive(std.Json)
+pub struct Issue {
+    @std.Json(flatten) pub summary: Summary,
+    pub intent: str,
+    pub details: str,
+    @std.Json(omit_empty) pub workaround: Option<str> = .None,
+    pub filed: Vec<Report>,
+    pub discussion: Vec<Comment>,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Scope {
+    Open,
+    Closed,
+    All,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Sort {
+    Newest,
+    Priority,
+}
+
+@derive(std.Json)
+pub struct Query {
+    pub scope: Scope = .Open,
+    @std.Json(omit_empty) pub statuses: Vec<Status> = [],
+    @std.Json(omit_empty) pub text: str = "",
+    pub workarounds: bool = false,
+    pub sort: Sort = .Newest,
+    pub limit: u32,
+    pub offset: u32 = 0,
+}
+
+@derive(std.Json)
+pub struct Stats {
+    pub open: u32,
+    pub closed: u32,
+    pub statuses: Map<str, u32>,
+    pub by_model: Vec<ftll.protocol.Pair<str, u32>>,
+    pub by_machine: Vec<ftll.protocol.Pair<str, u32>>,
+    pub reports: u32,
+    pub with_workaround: u32,
+    pub priorities: Vec<u32>,
+    pub tags: Vec<ftll.protocol.Pair<str, u32>>,
+}
+
+@derive(std.Json)
+pub struct Page {
+    pub query: Query,
+    pub issues: Vec<Summary>,
+    pub total: u32,
+    pub stats: Stats,
+}
+
+@derive(std.Json)
+pub struct Triage {
+    @std.Json(omit_empty) pub status: Option<Status> = .None,
+    @std.Json(omit_empty) pub priority: Option<u8> = .None,
+    @std.Json(omit_empty) pub tags: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "feedback.list")
+    List {
+        query: Query,
+    },
+    @std.Json(rename: "feedback.get")
+    Get {
+        seq: u64,
+    },
+    @std.Json(rename: "feedback.triage")
+    Triage {
+        seq: u64,
+        triage: Triage,
+    },
+    @std.Json(rename: "feedback.comment")
+    Comment {
+        seq: u64,
+        body: str,
+        workaround: bool = false,
+    },
+    @std.Json(rename: "feedback.merge")
+    Merge {
+        seq: u64,
+        into: u64,
+    },
+    @std.Json(rename: "feedback.cleanup")
+    Cleanup {
+        project: ftll.protocol.ProjectId,
+        enabled: bool,
+    },
+    @std.Json(rename: "feedback.task")
+    Task {
+        seq: u64,
+        project: ftll.protocol.ProjectId,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "feedback.page")
+    Page {
+        @std.Json(flatten) value: Page,
+    },
+    @std.Json(rename: "feedback.issue")
+    Issue {
+        @std.Json(flatten) value: Issue,
+    },
+}
