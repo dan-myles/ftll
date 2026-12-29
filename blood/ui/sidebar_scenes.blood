@@ -1,0 +1,40 @@
+namespace ftll.ui
+
+priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
+    let names: Vec<str> = ["sidebar", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
+        "sidebar-working", "sidebar-groups", "sidebar-confirm", "sidebar-rename", "sidebar-grouped", "sidebar-toast"]
+    if !names.contains(name) { return .None }
+    let project = ftll.protocol.ProjectId { value: "p-ftll" }
+    let app = App { theme: ftll.design.theme(dark), now_ms: 20000000, connection: "Connected", project: "ftll",
+        project_id: project.clone(), thread: ftll.protocol.ThreadId { value: "t5" }, status: "Explain the event log", model: "Big pickle" }
+    let titles = ["Release checklist", "Stream replies into the transcript", "Run the migration on staging",
+        "Which icon set should we use?", "Bump wgpu and fix the build", "Explain the event log", "Profile the scroll path",
+        "Split the protocol into modules", "Try the new font stack", "Add the folder picker", "Write the architecture doc", "Old pricing table"]
+    let statuses: Vec<ftll.protocol.ThreadStatus> = [.Idle, .Running, .NeedsApproval, .NeedsInput, .Failed, .Idle, .Interrupted, .Idle, .Idle, .Idle, .Idle, .Idle]
+    let shelves: Vec<ftll.protocol.Shelf> = [.Pinned, .Active, .Active, .Active, .Active, .Active, .Active, .Active, .Snoozed {}, .Settled, .Settled, .Archived]
+    let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 40 }, threads: [],
+        projects: [ftll.protocol.Project { id: project.clone(), name: "ftll", path: "/src/ftll", created_at: 0 }] }
+    for i in 0..titles.len() {
+        let minutes: i64 = if i == 0 { 180 } else if i >= 7 { 30 + (i - 7).to_i64() } else { 0 }
+        shell.threads.push(ftll.protocol.Thread {
+            id: ftll.protocol.ThreadId { value: "t$i" }, project: project.clone(), title: titles[i].clone(),
+            backend: "opencode", status: statuses[i], created_at: 0, updated_at: app.now_ms - minutes * 60000,
+            group: if name == "sidebar-groups" && i == 2 { .Some("Release") } else { .None },
+            sidebar: ftll.protocol.ThreadSidebar { shelf: shelves[i], unread: i == 5, can: ftll.protocol.Abilities { fork: true, generate_title: true } }
+        })
+    }
+    side_area_receive(mut app, .Shell(move shell))
+    app.headless = true
+    app.side.list.working = name == "sidebar-working"
+    if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false) }
+    if name == "sidebar-grouped" { app.side.list.order = .Time }
+    if name == "sidebar-search" { app.side.list.page = .Search; app.side.list.query = "event" }
+    if name == "sidebar-archived" { app.side.list.page = .Archive }
+    if name == "sidebar-filter" { app.side.filter = true; app.side.list.query = "protocol" }
+    app.side.menu = match name { "sidebar-menu" => .Thread, "sidebar-confirm" => .Confirm, "sidebar-rename" => .Rename, _ => .None }
+    if app.side.menu != .None { app.side.list.selected.insert(app.thread.clone(), true); app.side.edit = app.status.clone() }
+    if name == "sidebar-toast" { app.side.undo.push(SideUndo { thread: app.thread.clone(), before: ftll.protocol.Placement {}, revision: 1 }) }
+    app.side.filter_text = app.side.list.query.clone()
+    app.side.list.layout()
+    .Some(move app)
+}

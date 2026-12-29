@@ -1,0 +1,47 @@
+namespace ftll.ui
+
+priv fn side_glyph(icon: Option<ftll.protocol.ProjectIcon>) -> str {
+    let .Some(shape) = icon else { return ftll.design.GLYPH_FOLDER }
+    match shape {
+        .Branch => ftll.design.GLYPH_GIT_BRANCH
+        .Web => ftll.design.GLYPH_GLOBE
+        .Terminal => ftll.design.GLYPH_TERMINAL
+        .Server => ftll.design.GLYPH_SERVER
+        .Docs => ftll.design.GLYPH_FILE_TEXT
+        .Bot => ftll.design.GLYPH_BOT
+        .Tools => ftll.design.GLYPH_WRENCH
+    }
+}
+
+priv fn side_color(color: ftll.protocol.ProjectColor) -> u64 {
+    match color { .Mint => 0, .Blue => 1, .Coral => 2, .Gold => 3, .Mauve => 4, .Slate => 5 }
+}
+
+priv fn side_identity(app: App, mut v: ui.View<Msg>, project: u64) {
+    let icons: Vec<Option<ftll.protocol.ProjectIcon>> = [.None, .Some(.Branch), .Some(.Web), .Some(.Terminal), .Some(.Server), .Some(.Docs), .Some(.Bot), .Some(.Tools)]
+    let colors: Vec<ftll.protocol.ProjectColor> = [.Mint, .Blue, .Coral, .Gold, .Mauve, .Slate]
+    let color = app.side.color ?? app.side.list.projects[project].sidebar.color
+    let t = app.theme
+    for n in 0..2 {
+        v.row_ix(n, ui.Box { justify: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            for i in n * 4..(n + 1) * 4 {
+                let active = app.side.icon == icons[i]
+                let style = v.style(t.interactive(if active { t.select } else { t.row_ground }, .Rest))
+                v.row_ix(i, ui.Box { w: .Fixed(ftll.design.SIZE_THREAD), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, justify: .Center, style }) { mut v =>
+                    ftll.design.icon(mut v, "icon", side_glyph(icons[i]), if active { t.project(side_color(color)) } else { t.ink2 })
+                }
+                v.on_click(.Side(.Icon(icons[i])))
+                v.describe_radio(active)
+            }
+        }
+    }
+    v.row("colors", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD), justify: .Center, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        for i in 0..colors.len() {
+            let active = colors[i] == color
+            let style = v.style(ui.Style { bg: .Some(t.project(i)), border: .Some(t.ink), border_w: if active { 2.0 } else { 0.0 }, radius: ftll.design.SPACE_X3 })
+            v.rect("color-$i", ui.Box { w: .Fixed(ftll.design.SPACE_X5), h: .Fixed(ftll.design.SPACE_X5), style })
+            v.on_click(.Side(.Color(colors[i])))
+            v.describe_radio(active)
+        }
+    }
+}

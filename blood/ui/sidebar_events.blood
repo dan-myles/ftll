@@ -5,6 +5,7 @@ pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
     s.seq = record.seq.value
     s.now = std.num.max(s.now, record.at)
     let .Core(event) = record.event else { return }
+    s.revision += 1
     match event {
         .ProjectAdded { project } | .ProjectUpdated { project } => {
             if s.project_index.lookup(project.id) is .Some(p) { s.projects[p] = project.clone() }
@@ -20,6 +21,7 @@ pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
                 s.index.insert(thread.id.clone(), i)
                 s.rows.push(SideThread { data: thread.clone() })
             } else { s.rows[i].data = thread.clone() }
+            s.rows[i].revision = s.revision
             s.attention(i)
             s.relocate(i)
         }
@@ -35,6 +37,7 @@ pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
         _ => {
             let .Some(id) = record.event.thread() else { return }
             let .Some(i) = s.index.lookup(id) else { return }
+            s.rows[i].revision = s.revision
             if event is .ThreadDeleted {
                 s.rows[i].deleted = true
                 let _ = s.index.remove(id)

@@ -350,6 +350,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
                 }
             }
             shell_view(app, mut v)
+            side_overlay(app, mut v)
             area_overlay(app, mut v)
             if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
             else if app.palette.open { palette_view(app, mut v, root) }

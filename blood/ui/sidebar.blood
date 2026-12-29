@@ -20,6 +20,7 @@ pub struct SideSection {
     name: str
     project: Option<u64> = .None
     rows: Vec<SideEntry> = []
+    tall: Vec<SideEntry> = []
     waiting: u64 = 0
     fold: bool = false
 }
@@ -29,11 +30,15 @@ pub struct SideThread {
     runs: Vec<ftll.protocol.RunId> = []
     section: Option<u64> = .None
     entry: Option<SideEntry> = .None
+    revision: u64 = 0
     waiting: bool = false
     deleted: bool = false
+    archived: bool = false
 }
 
 pub struct SideList {
+    revision: u64 = 0
+    archived: u64 = 0
     seq: u64 = 0
     now: i64 = 0
     projects: Vec<ftll.protocol.Project> = []
@@ -41,6 +46,7 @@ pub struct SideList {
     rows: Vec<SideThread> = []
     index: Map<ftll.protocol.ThreadId, u64> = Map.new()
     groups: Vec<SideSection> = []
+    display: Vec<u64> = []
     sections: Map<str, u64> = Map.new()
     collapsed: Map<str, bool> = Map.new()
     order: SideOrder = .Project
@@ -80,6 +86,17 @@ pub fn SideList.section(mut s: SideList, key: str, name: str, project: Option<u6
     if s.sections.lookup(key) is .Some(i) { return i }
     let i = s.groups.len()
     s.groups.push(SideSection { key: key.clone(), name: name.clone(), project, fold })
+    let position = s.display.len()
+    if key.starts_with("named-") {
+        for n in 0..s.display.len() {
+            let other = s.groups[s.display[n]]
+            if other.project.is_some() || other.fold || (other.key.starts_with("named-") && other.key > key) {
+                position = n
+                break
+            }
+        }
+    } else if key == "snoozed" && s.sections.contains("settled") { position -= 1 }
+    s.display.insert_copy(position, i) ?? ()
     s.sections.insert(key.clone(), i)
     i
 }
@@ -106,7 +123,7 @@ priv fn side_destination(s: SideList, i: u64) -> Option<(str, str)> {
     }
     if shelf is .Archived || project.sidebar.archived { return .None }
     if s.page == .Inbox {
-        if side_waits(t) || t.status is .Failed { return .Some(("inbox", "Inbox")) }
+        if side_waits(t) || t.status is .Failed { return .Some(("inbox-$p", project.name.clone())) }
         return .None
     }
     if project.sidebar.scratch { return .None }
@@ -144,17 +161,30 @@ pub fn SideList.relocate(mut s: SideList, i: u64) {
         let pos = side_position(s.groups[old].rows, prev)
         if s.rows[i].waiting { s.groups[old].waiting -= 1 }
         let _ = s.groups[old].rows.remove_copy(pos) ?? prev
+        if prev.tall {
+            let j = side_position(s.groups[old].tall, prev)
+            let _ = s.groups[old].tall.remove_copy(j) ?? prev
+        }
     }
     s.rows[i].section = section
     s.rows[i].entry = .Some(entry)
     if section is .Some(g) {
         let pos = side_position(s.groups[g].rows, entry)
         s.groups[g].rows.insert_copy(pos, entry) ?? ()
+        if entry.tall {
+            let j = side_position(s.groups[g].tall, entry)
+            s.groups[g].tall.insert_copy(j, entry) ?? ()
+        }
         if s.rows[i].waiting { s.groups[g].waiting += 1 }
     }
 }
 
 pub fn SideList.attention(mut s: SideList, i: u64) {
+    let archived = !s.rows[i].deleted && s.rows[i].data.sidebar.shelf is .Archived
+    if archived != s.rows[i].archived {
+        if archived { s.archived += 1 } else { s.archived -= 1 }
+        s.rows[i].archived = archived
+    }
     let row = s.rows[i]
     let waiting = !row.deleted && side_waits(row.data) && !(row.data.sidebar.shelf is .Archived)
         && s.project_index.lookup(row.data.project) is .Some(p) && !s.projects[p].sidebar.archived
@@ -169,11 +199,24 @@ pub fn SideList.attention(mut s: SideList, i: u64) {
 pub fn SideList.layout(mut s: SideList) {
     s.rebuild = false
     s.pending.clear()
+    s.display.clear()
     s.sections.clear()
     s.groups.clear()
     s.waiting = 0
+    s.archived = 0
+    s.revision += 1
     let held = s.held
     s.held = false
+    if s.page == .Inbox {
+        for pinned in [true, false] {
+            for p in 0..s.projects.len() {
+                let project = s.projects[p]
+                if project.sidebar.archived || project.sidebar.scratch || project.sidebar.pinned != pinned { continue }
+                let name = project.name.clone()
+                let _ = s.section("inbox-$p", name)
+            }
+        }
+    }
     if s.page == .Threads {
         let _ = s.section("working", "Working")
         if s.order == .Time && s.query.is_empty() {
@@ -193,6 +236,8 @@ pub fn SideList.layout(mut s: SideList) {
         s.rows[i].section = .None
         s.rows[i].entry = .None
         s.rows[i].waiting = false
+        s.rows[i].archived = false
+        s.rows[i].revision = s.revision
         s.attention(i)
         s.relocate(i)
     }
@@ -219,4 +264,19 @@ pub fn SideList.load(mut s: SideList, shell: ftll.protocol.ShellSnapshot) {
         s.rows.push(SideThread { data: t.clone() })
     }
     s.layout()
+}
+
+pub fn SideSection.top(g: SideSection, n: u64) -> f32 {
+    let extra = if n >= g.rows.len() { g.tall.len() } else { side_position(g.tall, g.rows[n]) }
+    n.to_f32() * ftll.design.SIZE_THREAD + extra.to_f32() * (ftll.design.SIZE_THREAD_TWO - ftll.design.SIZE_THREAD)
+}
+
+pub fn SideSection.first(g: SideSection, y: f32) -> u64 {
+    let lo: u64 = 0
+    let hi = g.rows.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if g.top(mid + 1) <= y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
 }

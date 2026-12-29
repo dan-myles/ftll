@@ -1,0 +1,29 @@
+# Blood sidebar coverage
+
+The desktop delivers Shell and Sidebar records through area_side.blood. The
+sidebar keeps its own per-window SideList. Opening a row asks the host to
+watch its thread. Only the selected transcript's snapshot can acknowledge
+its finished count. A shelf change offers Undo with the placement revision
+from the reply. A disconnected or unsupported request goes to app.problem.
+
+| Rust source under native/crates/ftll-ui/src | Blood under blood/ui | Coverage |
+| --- | --- | --- |
+| sidebar/mod.rs, layout.rs, list.rs | sidebar.blood, sidebar_events.blood, sidebar_rows.blood | Partial. Stable indexed rows, project and time order, named groups, Working, Inbox, folds, held placement and visible range. Side chats still list independently. |
+| sidebar/projects.rs, threads.rs | sidebar_rows.blood | Partial. Status, pinned, unread, PR state, check state, click, selection and shelf-local drag. Missing rich hover previews and nested rows. |
+| sidebar/orchestrators.rs, rail.rs | sidebar_view.blood | Partial. Uses the Hub subscription for swarms and captains. Destination pages depend on their owners. |
+| sidebar/actions.rs, menus.rs, toasts.rs | sidebar_actions.blood, sidebar_menu.blood, area_side.blood | Partial. Multi-select, grouping, shelves, read, fork, title, delete confirmation, revision-checked undo. Missing new-window action and full toast lifecycle. |
+| sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch on Return. No hit highlighting or jump to item. |
+| sidebar/tabs.rs | | Missing closed-sidebar tab strip. |
+| sidebar/tests.rs, scenes/sidebar.rs, organize/scenes.rs, create/scenes.rs | sidebar_scenes.blood | Partial. Scripted snapshots only. |
+| organize/mod.rs, threads.rs, view.rs, when.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Group, pin, settle, snooze presets and archive. Missing free-form civil times and saved view preferences. |
+| organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move. Missing checkout management, multi-machine transfer and project browser. |
+| organize/import.rs | | Missing transcript import. |
+| create/mod.rs, view.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Add folder, create project and create local or new-worktree threads. Missing repository selection, clone and publish flow. |
+| create/publish.rs | | Missing publish review and hook approvals. |
+| speech.rs | Desktop and composer owner U0 | Separate work. |
+
+Use the desktop with --scene sidebar, sidebar-menu, sidebar-rename,
+sidebar-confirm, sidebar-grouped, sidebar-groups, sidebar-working,
+sidebar-filter, sidebar-settled, sidebar-archived, sidebar-toast or
+sidebar-search. Use --light for the light palette. The scripted client
+rejects live area commands. Pictures do not verify persistence across devices.

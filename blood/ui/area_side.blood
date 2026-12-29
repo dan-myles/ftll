@@ -1,22 +1,191 @@
 namespace ftll.ui
 
-@derive(Copy) pub struct SideArea {}
+pub struct SideArea {
+    back: Vec<ftll.protocol.ThreadId> = []
+    forward: Vec<ftll.protocol.ThreadId> = []
+    list: SideList = SideList {}
+    menu_x: f32 = 257.0
+    menu_y: f32 = 218.0
+    unread_intent: Option<ftll.protocol.ThreadId> = .None
+    menu: SideMenu = .None
+    edit: str = ""
+    icon: Option<ftll.protocol.ProjectIcon> = .None
+    color: Option<ftll.protocol.ProjectColor> = .None
+    restores: Vec<SideRestore> = []
+    filter: bool = false
+    anchor: Option<ftll.protocol.ThreadId> = .None
+    drag: Option<SideDrag> = .None
+    undo: Vec<SideUndo> = []
+    placing: Map<u64, ftll.protocol.ThreadId> = Map.new()
+    opening: Option<u64> = .None
+    filter_text: str = ""
+    search: Option<u64> = .None
+    hits: Vec<ftll.protocol.SearchHit> = []
+    reading: Option<(ftll.protocol.ThreadId, u64)> = .None
+    loaded: bool = false
+}
+
+pub struct SideRestore {
+    thread: ftll.protocol.ThreadId
+    machine: Option<ftll.protocol.MachineId>
+    workspace: Option<ftll.protocol.Workspace>
+    revision: u64
+}
+
+pub struct SideUndo {
+    thread: ftll.protocol.ThreadId
+    before: ftll.protocol.Placement
+    revision: u64
+}
+
+@derive(Copy)
+pub struct SideDrag {
+    slot: u64
+    y: f32
+    delta: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum SideMenu {
+    None, Thread, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Move
+}
 
 pub enum SideMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Page(SidePage)
+    Filter
+    Working
+    Time
+    Query(str)
+    Search
+    Fold(str)
+    Hold(bool)
+    Scroll(f32, f32)
+    Press(u64, f32, bool, bool)
+    Drag(f32)
+    Drop(f32)
+    Cancel
+    Menu(u64, f32, f32)
+    Regenerate
+    Copy(bool)
+    Code
+    History(bool)
+    Jump(u64)
+    Show(SideMenu)
+    Edit(str)
+    Submit
+    Shelve(ftll.protocol.Shelf)
+    Read(bool)
+    Undo
+    New(u64, bool)
+    Icon(Option<ftll.protocol.ProjectIcon>)
+    Color(ftll.protocol.ProjectColor)
+    ProjectPin(u64)
+    ProjectArchive(u64)
+    Fork(bool)
+    Move(u64)
 }
 
-priv fn side_area_update(mut _app: App, move _msg: SideMsg, mut _cmds: ui.Cmds<Msg>) {}
-
-priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
-    legacy_navigation(app, mut v)
+priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "side.inbox", title: "Open inbox", command: .Area(.Side, 1) })
+    entries.push(CommandEntry { id: "side.search", title: "Search threads", command: .Area(.Side, 2), chord: 'f', shift: true, shortcut: "⇧⌘F" })
+    entries.push(CommandEntry { id: "side.archive", title: "Show archived threads", command: .Area(.Side, 3) })
+    if app.nav.page.is_none() && app.side.menu == .None && app.side.list.index.contains(app.thread) {
+        entries.push(CommandEntry { id: "side.pin", title: "Pin or unpin thread", command: .Area(.Side, 5), chord: 'p', shift: true, shortcut: "⇧⌘P" })
+        entries.push(CommandEntry { id: "side.settle", title: "Settle or reopen thread", command: .Area(.Side, 6), chord: 's', shift: true, shortcut: "⇧⌘S" })
+        entries.push(CommandEntry { id: "side.shelve", title: "Archive thread", command: .Area(.Side, 7), chord: 'e', shortcut: "⌘E" })
+    }
+    entries.push(CommandEntry { id: "side.project", title: "Add project", command: .Area(.Side, 4) })
 }
 
-priv fn side_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
-priv fn side_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
-priv fn side_area_receive(mut _app: App, _input: AreaInput) {}
+priv fn side_area_receive(mut app: App, input: AreaInput) {
+    match input {
+        .Shell(shell) => {
+            app.side.loaded = true
+            app.side.list.now = app.now_ms
+            app.side.list.held = false
+            app.side.list.selected.clear()
+            app.side.list.load(shell)
+            app.side.menu = .None
+            app.side.drag = .None
+        }
+        .Thread(snapshot) => {
+            let id = snapshot.thread.id
+            if id != app.thread || app.nav.page.is_some() || app.side.unread_intent == .Some(id.clone()) { return }
+            let through = snapshot.thread.sidebar.finished
+            if app.side.reading is .Some((last, seen)) && last == id && seen >= through { return }
+            app.side.reading = .Some((id.clone(), through))
+            if snapshot.thread.sidebar.unread {
+                let _ = area_request(mut app, .Side, .Core(.ThreadMarkRead { thread: id.clone(), through }))
+            }
+        }
+        .Sidebar(record) => app.side.list.record(record)
+        .Reply(serial, reply) => {
+            if app.side.placing.remove(serial) is .Some(id) && reply is .Core(.Placed { before, revision, .. }) {
+                app.side.undo.push(SideUndo { thread: move id, before, revision })
+            }
+            if app.side.opening == .Some(serial) {
+                app.side.opening = .None
+                if reply is .Core(.Thread { thread }) {
+                    app.nav.page = .None
+                    app.watch = .Some(thread.id.clone())
+                } else { app.problem = "Expected a new thread" }
+            }
+            if app.side.search == .Some(serial) && reply is .Core(.SearchResults { hits, .. }) {
+                app.side.hits = hits.clone()
+                app.side.search = .None
+            }
+            if reply is .Repo(.Created { project, .. }) {
+                app.notice = .Some("Added ${project.name}")
+            }
+        }
+        .Failed(serial, reason) => {
+            let _ = app.side.placing.remove(serial)
+            if app.side.opening == .Some(serial) { app.side.opening = .None }
+            if app.side.search == .Some(serial) { app.side.search = .None }
+            app.problem = reason.clone()
+        }
+        _ => ()
+    }
+}
+
 priv fn side_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
 priv fn side_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
 priv fn side_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
+
+priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+    if !app.side.loaded && !app.recent.is_empty() && app.side.menu == .None && app.side.list.page == .Threads && !app.side.filter {
+        legacy_navigation(app, mut v)
+        return
+    }
+    let t = app.theme
+    let style = v.style(ui.Style { bg: .Some(t.palette.sidebar) })
+    v.col("navigation", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR), h: .Fill, style }) { mut v =>
+        v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            if app.headless {
+                v.col("lights", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill }) { mut v => ftll.design.traffic_lights(mut v, "buttons") }
+            } else { v.spacer("lights", .Fixed(ftll.design.SIZE_RAIL), .Hug) }
+            icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, "Toggle sidebar", .Sidebar)
+            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous thread", .Side(.History(false)))
+            icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, "Next thread", .Side(.History(true)))
+            for n in 1..=9 { v.key(.Char { ch: '0' + n.to_u32() }, ui.Mods { cmd: true }, .Side(.Jump(n))) }
+            v.spacer("flex", .Fill, .Hug)
+            icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, "New thread", .Side(.Show(.New)))
+        }
+        ftll.design.rule(mut v, t, "divider")
+        v.row("navigation-body", ui.Box { h: .Fill }) { mut v =>
+            side_rail(app, mut v)
+            v.col("projects", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SIZE_LIST_MARGIN, 0.0) }) { mut v =>
+                side_brand(app, mut v)
+                side_content(app, mut v)
+                ftll.design.rule(mut v, t, "bottom")
+                v.row("connection", ui.Box { h: .Fixed(58.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
+                    ftll.design.lamp(mut v, t, "lamp", if app.connection == "Connected" { .Live } else { .Offline }, 7.0)
+                    ftll.design.label(mut v, t, "text", app.connection, ftll.design.TEXT_UI, t.ink2)
+                }
+            }
+        }
+    }
+}

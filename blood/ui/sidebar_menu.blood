@@ -1,0 +1,148 @@
+namespace ftll.ui
+
+priv fn side_option(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move msg: SideMsg, icon: str = "") {
+    ftll.design.row(mut v, t, title, title, ftll.design.Row { glyph: icon.clone(), danger: title == "Delete…", height: ftll.design.SIZE_THREAD })
+    v.on_click(.Side(move msg))
+}
+
+priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
+    let s = app.side.list
+    let t = app.theme
+    if s.selected.is_empty() { return }
+    let .Some(i) = s.index.lookup(s.selected.keys_view()[0]) else { return }
+    let row = s.rows[i].data
+    let only = s.selected.len() == 1
+    let shelf = row.sidebar.shelf
+    if only {
+        side_option(mut v, t, "Rename", .Show(.Rename), ftll.design.GLYPH_PENCIL)
+        if row.sidebar.can.generate_title { side_option(mut v, t, "Regenerate title", .Regenerate) }
+        side_option(mut v, t, "Copy title", .Copy(false))
+        side_option(mut v, t, "Copy link", .Copy(true))
+        if row.sidebar.can.fork {
+            side_option(mut v, t, "Fork", .Fork(false), ftll.design.GLYPH_GIT_BRANCH)
+            side_option(mut v, t, "Side chat", .Fork(true))
+        }
+        if row.sidebar.can.predates_forks { ftll.design.label(mut v, t, "why", "Predates saved agent sessions", ftll.design.TEXT_CAPTION, t.ink3) }
+        side_option(mut v, t, "Move to project", .Show(.Move))
+    }
+    side_option(mut v, t, "Group", .Show(.Group))
+    if !only || row.sidebar.unread { side_option(mut v, t, "Mark read", .Read(true)) }
+    if !only || !row.sidebar.unread { side_option(mut v, t, "Mark unread", .Read(false)) }
+    ftll.design.rule(mut v, t, "rule")
+    if !only || !(shelf is .Active) {
+        let label = match shelf { .Pinned => "Unpin", .Snoozed => "Wake", .Archived => "Unarchive", _ => "Back to active" }
+        side_option(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
+    }
+    if !only || !(shelf is .Pinned) { side_option(mut v, t, "Pin", .Shelve(.Pinned), ftll.design.GLYPH_PIN) }
+    if !only || !(shelf is .Settled) { side_option(mut v, t, "Settle", .Shelve(.Settled), ftll.design.GLYPH_CHECK) }
+    side_option(mut v, t, "Snooze", .Show(.Snooze), ftll.design.GLYPH_CLOCK)
+    if !only || !(shelf is .Archived) { side_option(mut v, t, "Archive", .Shelve(.Archived), ftll.design.GLYPH_ARCHIVE) }
+    side_option(mut v, t, "Delete…", .Show(.Confirm), ftll.design.GLYPH_TRASH_2)
+}
+
+priv fn side_menu(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let s = app.side.list
+    let menu = app.side.menu
+    let title = match menu {
+        .New => "New thread"
+        .Move => "Move to project"
+        .Project(p) => s.projects[p].name.clone()
+        .EditProject => "Edit project"
+        .Add => "Add project"
+        .Create => "Create project"
+        .Archive => "Archive threads?"
+        .Restore => "Restore threads?"
+        .Confirm => "Delete threads?"
+        .Group => "Group threads"
+        .Rename => "Rename thread"
+        .Snooze => "Snooze until"
+        _ => if s.selected.len() > 1 { "${s.selected.len()} threads" } else { "Thread" }
+    }
+    v.key(.Escape, ui.Mods {}, .Side(.Cancel))
+    if menu != .Thread { side_link(mut v, t, "back", title, .Cancel, ftll.design.GLYPH_CHEVRON_LEFT, "", true) }
+    v.scroll("options", ui.Box { max_h: v.height() - ftll.design.SIZE_THREAD_TWO * 2.0, pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
+        match menu {
+            .None => ()
+            .Thread => side_thread_menu(app, mut v)
+            .Project(p) => {
+                let project = s.projects[p]
+                side_option(mut v, t, "New thread", .New(p, false))
+                if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
+                side_option(mut v, t, "Edit project", .Show(.EditProject(p)))
+                side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
+                side_option(mut v, t, "Archive project", .ProjectArchive(p))
+            }
+            .Move | .New => {
+                for p in 0..s.projects.len() {
+                    let project = s.projects[p]
+                    if project.sidebar.archived || project.sidebar.scratch { continue }
+                    side_link(mut v, t, "project-$p", project.name, if menu == .Move { .Move(p) } else { .New(p, false) }, ftll.design.GLYPH_FOLDER, "")
+                }
+                if menu == .New { side_option(mut v, t, "Add project", .Show(.Add), ftll.design.GLYPH_PLUS) }
+            }
+            .Snooze => {
+                if app.now_ms > 0 {
+                    side_option(mut v, t, "In an hour", .Shelve(.Snoozed { until: .Some(app.now_ms + 3600000) }))
+                    if app.tomorrow_nine_ms is .Some(at) && at > app.now_ms { side_option(mut v, t, "Tomorrow at 9 AM", .Shelve(.Snoozed { until: .Some(at) })) }
+                    side_option(mut v, t, "In a day", .Shelve(.Snoozed { until: .Some(app.now_ms + 86400000) }))
+                    side_option(mut v, t, "In a week", .Shelve(.Snoozed { until: .Some(app.now_ms + 604800000) }))
+                }
+                side_option(mut v, t, "Until I wake it", .Shelve(.Snoozed {}))
+            }
+            .Archive | .Restore | .Confirm => {
+                for id in s.selected.keys_view() {
+                    if s.index.lookup(id) is .Some(i) { ftll.design.row(mut v, t, "target-$i", s.rows[i].data.title) }
+                }
+                if menu == .Confirm {
+                    ftll.design.label(mut v, t, "warning", "This can’t be undone.", ftll.design.TEXT_UI, t.failure)
+                    ftll.design.button(mut v, t, "delete", "Delete", .Side(.Submit), ftll.design.Button { tone: .Destructive })
+                } else if menu == .Restore {
+                    for target in app.side.restores {
+                        if target.workspace is .Some(workspace) && workspace.parked is .Some(branch) {
+                            ftll.design.row(mut v, t, "workspace-${target.thread.value}", "Recreate worktree", ftll.design.Row { detail: branch.clone() })
+                        }
+                    }
+                    ftll.design.button(mut v, t, "restore", "Restore", .Side(.Submit))
+                } else { ftll.design.button(mut v, t, "archive", "Archive", .Side(.Shelve(.Archived))) }
+                side_option(mut v, t, "Cancel", .Cancel)
+            }
+            _ => {
+                let hint = match menu { .Add => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
+                ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) })
+                v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
+                if menu is .EditProject(p) { side_identity(app, mut v, p) }
+                if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
+                let submit = match menu { .Add => "Add project", .Create => "Create project", _ => "Save" }
+                ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
+                if menu == .Add { side_option(mut v, t, "Create a new project", .Show(.Create)) }
+            }
+        }
+    }
+}
+
+priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
+    let menu = app.side.menu
+    if menu == .None { return }
+    let width = ftll.design.SIZE_MENU
+    let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
+    let rows: f32 = match menu {
+        .Thread => 14.0
+        .Project => 6.0
+        .Move | .New => app.side.list.projects.len().to_f32() + 2.0
+        .Archive | .Restore | .Confirm => app.side.list.selected.len().to_f32() + 4.0
+        _ => 6.0
+    }
+    let top = std.num.clamp(app.side.menu_y, 0.0, std.num.max(0.0, v.height() - rows * ftll.design.SIZE_THREAD - ftll.design.SPACE_X6))
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("side-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.Side(.Cancel))
+        v.col("place", ui.Box { h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
+            let bg = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(app.theme, .Float) })
+            v.col("menu", ui.Box { w: .Fixed(width), max_h: v.height() - top, style: bg }) { mut v =>
+                side_menu(app, mut v)
+            }
+        }
+    }
+}

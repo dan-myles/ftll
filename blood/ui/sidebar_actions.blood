@@ -1,0 +1,339 @@
+namespace ftll.ui
+
+priv fn side_page(mut side: SideArea, page: SidePage) {
+    side.list.page = page
+    side.filter_text = ""
+    side.list.query = ""
+    side.list.scroll = 0.0
+    side.filter = false
+    side.menu = .None
+    side.list.selected.clear()
+    side.search = .None
+    side.hits.clear()
+    side.list.layout()
+}
+
+priv fn side_pick(mut s: SideList, i: u64, anchor: Option<ftll.protocol.ThreadId>, extend: bool, toggle: bool) {
+    if !toggle { s.selected.clear() }
+    let id = s.rows[i].data.id.clone()
+    if extend && anchor is .Some(start) {
+        let range = false
+        for group_id in s.display {
+            let group = s.groups[group_id]
+            if s.collapsed.lookup(group.key) ?? group.fold { continue }
+            for entry in group.rows {
+                let other = s.rows[entry.slot].data.id
+                let edge = other == id || other == start
+                if range || edge { s.selected.insert(other.clone(), true) }
+                if edge && range { return }
+                if edge { range = true }
+            }
+        }
+        s.selected.clear()
+    }
+    if toggle && s.selected.remove(id).is_some() { return }
+    s.selected.insert(move id, true)
+}
+
+priv fn side_visit(mut app: App, i: u64, remember: bool, mut cmds: ui.Cmds<Msg>) {
+    if i >= app.side.list.rows.len() || app.side.list.rows[i].deleted { return }
+    let id = app.side.list.rows[i].data.id.clone()
+    if remember && app.thread != id && !app.thread.value.is_empty() {
+        app.side.back.push(app.thread.clone())
+        app.side.forward.clear()
+    }
+    app.side.opening = .None
+    app.side.unread_intent = .None
+    app.side.reading = .None
+    if app.thread == id && app.side.list.rows[i].data.sidebar.unread {
+        let through = app.side.list.rows[i].data.sidebar.finished
+        app.side.reading = .Some((id.clone(), through))
+        let _ = area_request(mut app, .Side, .Core(.ThreadMarkRead { thread: id.clone(), through }))
+    }
+    app.side.anchor = .Some(id.clone())
+    app.side.list.selected.clear()
+    cmds.send(.WatchThread(move id))
+}
+
+priv fn side_drop(mut app: App, y: f32, mut cmds: ui.Cmds<Msg>) {
+    let .Some(drag) = std.mem.replace(mut app.side.drag, .None) else { return }
+    let s = app.side.list
+    let .Some(row) = s.rows.get_view(drag.slot) else { return }
+    if row.deleted { return }
+    let dy = y - drag.y
+    if dy > -4.0 && dy < 4.0 {
+        side_visit(mut app, drag.slot, true, mut cmds)
+        return
+    }
+    if s.page != .Threads || s.order != .Project || !s.query.is_empty() || !row.data.sidebar.shelf.is_open() { return }
+    let .Some(g) = row.section else { return }
+    let threads: Vec<ftll.protocol.ThreadId> = []
+    let sizes: Vec<f32> = []
+    let from: u64 = 0
+    for e in s.groups[g].rows {
+        if e.slot == drag.slot { from = threads.len(); continue }
+        let peer = s.rows[e.slot]
+        if peer.deleted || peer.data.sidebar.shelf != row.data.sidebar.shelf || peer.data.project != row.data.project { continue }
+        sizes.push(if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD })
+        threads.push(peer.data.id.clone())
+    }
+    let offset = dy
+    let to = from
+    while to > 0 && offset < -sizes[to - 1] * 0.5 { to -= 1; offset += sizes[to] }
+    while to < sizes.len() && offset > sizes[to] * 0.5 { offset -= sizes[to]; to += 1 }
+    if from == to { return }
+    threads.insert(to, row.data.id.clone()) catch { std.NotFound {} => return }
+    let _ = area_request(mut app, .Side, .Core(.ThreadReorder { threads: move threads }))
+}
+
+priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(route) => { if route.path == "search" { side_page(mut app.side, .Search) } }
+        .Close(_) | .Cancel => {
+            app.side.menu = .None
+            app.side.drag = .None
+            app.side.list.selected.clear()
+            app.side.list.release_order()
+        }
+        .Command(code) => {
+            app.sidebar = true
+            if code >= 5 {
+                let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+                let shelf = app.side.list.rows[i].data.sidebar.shelf
+                let next: ftll.protocol.Shelf = match code {
+                    5 => if shelf is .Pinned { .Active } else { .Pinned }
+                    6 => if shelf is .Settled { .Active } else { .Settled }
+                    _ => .Archived
+                }
+                side_pick(mut app.side.list, i, .None, false, false)
+                side_organize(mut app, .Shelve(next))
+            } else if code == 4 { app.side.menu = .Add }
+            else { side_page(mut app.side, match code { 1 => .Inbox, 2 => .Search, 3 => .Archive, _ => .Threads }) }
+        }
+        .Page(page) => side_page(mut app.side, page)
+        .Filter => {
+            side_page(mut app.side, .Threads)
+            app.side.filter = true
+        }
+        .Working => { app.side.list.working = !app.side.list.working; app.side.list.layout() }
+        .Time => {
+            app.side.list.order = if app.side.list.order == .Time { .Project } else { .Time }
+            app.side.list.layout()
+        }
+        .Query(text) => {
+            app.side.list.query = std.text.lower(text.trim())
+            app.side.filter_text = move text
+            app.side.list.scroll = 0.0
+            app.side.search = .None
+            app.side.hits.clear()
+            app.side.list.layout()
+        }
+        .Search => {
+            if app.side.list.query.trim().is_empty() { return }
+            let cmd: ftll.protocol.Command = .Core(.ThreadSearch { query: app.side.list.query.clone(), limit: 100 })
+            let serial = area_request(mut app, .Side, move cmd)
+            app.side.search = .Some(serial)
+        }
+        .Fold(key) => {
+            let .Some(g) = app.side.list.sections.lookup(key) else { return }
+            let collapsed = app.side.list.collapsed.lookup(key) ?? app.side.list.groups[g].fold
+            if collapsed && app.side.list.groups[g].fold {
+                let y: f32 = 0.0
+                for other in app.side.list.display {
+                    if other == g { break }
+                    let group = app.side.list.groups[other]
+                    if !side_visible(group, app.side.list) { continue }
+                    y += side_header_height(group, app.side.list)
+                    if !side_closed(group, app.side.list) { y += group.top(group.rows.len()) }
+                }
+                app.side.list.scroll = std.num.max(0.0, y - ftll.design.SIZE_THREAD * 2.0)
+            } else { app.side.list.scroll = 0.0 }
+            app.side.list.collapsed.insert(move key, !collapsed)
+        }
+        .Scroll(dy, height) => {
+            let limit = std.num.max(0.0, side_extent(app.side.list) - height)
+            app.side.list.scroll = std.num.clamp(app.side.list.scroll + dy, 0.0, limit)
+        }
+        .Hold(hold) => {
+            if hold { app.side.list.held = true }
+            else if app.side.drag.is_none() && app.side.menu == .None { app.side.list.release_order() }
+        }
+        .Press(i, y, toggle, extend) => {
+            if i >= app.side.list.rows.len() || app.side.list.rows[i].deleted { return }
+            app.side.list.held = true
+            if toggle || extend {
+                side_pick(mut app.side.list, i, app.side.anchor, extend, toggle)
+                if !extend { app.side.anchor = .Some(app.side.list.rows[i].data.id.clone()) }
+            } else { app.side.drag = .Some(SideDrag { slot: i, y }) }
+        }
+        .Drag(y) => {
+            if app.side.drag is .Some(drag) { app.side.drag = .Some(SideDrag { slot: drag.slot, y: drag.y, delta: y - drag.y }) }
+        }
+        .Drop(y) => side_drop(mut app, y, mut cmds)
+        .History(forward) => {
+            loop {
+                let id = if forward { app.side.forward.pop() catch { std.NotFound {} => return } }
+                    else { app.side.back.pop() catch { std.NotFound {} => return } }
+                let .Some(i) = app.side.list.index.lookup(id) else { continue }
+                if forward { app.side.back.push(app.thread.clone()) } else { app.side.forward.push(app.thread.clone()) }
+                side_visit(mut app, i, false, mut cmds)
+                return
+            }
+        }
+        .Jump(n) => {
+            if n == 0 { return }
+            let pos = n
+            for group_id in app.side.list.display {
+                let group = app.side.list.groups[group_id]
+                if side_closed(group, app.side.list) { continue }
+                if pos > 0 && pos <= group.rows.len() {
+                    let slot = group.rows[pos - 1].slot
+                    side_visit(mut app, slot, true, mut cmds)
+                    return
+                }
+                pos -= group.rows.len()
+            }
+        }
+        .Code => {
+            side_page(mut app.side, .Threads)
+            cmds.send(.CloseArea(.Page))
+        }
+        .Menu(i, x, y) => {
+            app.side.menu_x = x
+            app.side.menu_y = y
+            if i >= app.side.list.rows.len() || app.side.list.rows[i].deleted { return }
+            if !app.side.list.selected.contains(app.side.list.rows[i].data.id) { side_pick(mut app.side.list, i, .None, false, false) }
+            app.side.menu = .Thread
+        }
+        .Show(menu) => {
+            if app.side.menu == .None {
+                app.side.menu_x = ftll.design.SIZE_RAIL + ftll.design.SPACE_X3
+                app.side.menu_y = ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X4
+            }
+            app.side.menu = menu
+            app.side.edit = ""
+            if menu is .EditProject(p) {
+                app.side.edit = app.side.list.projects[p].name.clone()
+                app.side.icon = app.side.list.projects[p].sidebar.icon
+                app.side.color = .None
+            }
+            if menu is .Rename && app.side.list.selected.len() == 1 && app.side.list.index.lookup(app.side.list.selected.keys_view()[0]) is .Some(i) {
+                app.side.edit = app.side.list.rows[i].data.title.clone()
+            }
+        }
+        .Icon(icon) => app.side.icon = icon
+        .Color(color) => app.side.color = .Some(color)
+        .Edit(text) => app.side.edit = move text
+        .New(p, worktree) => {
+            if app.side.opening.is_some() || p >= app.side.list.projects.len() { return }
+            let project = app.side.list.projects[p].id.clone()
+            let serial = area_request(mut app, .Side, .Core(.ThreadCreate { project: move project, workspace: if worktree { .NewWorktree {} } else { .Local } }))
+            app.side.opening = .Some(serial)
+            app.side.menu = .None
+        }
+        .Undo => {
+            let changes = std.mem.replace(mut app.side.undo, [])
+            for change in changes {
+                let _ = area_request(mut app, .Side, .Core(.ThreadRestore { thread: change.thread.clone(), place: change.before, revision: change.revision }))
+            }
+        }
+        other => side_organize(mut app, other)
+    }
+}
+
+priv fn side_organize(mut app: App, action: SideMsg) {
+    let name = app.side.edit.trim()
+    let menu = app.side.menu
+    if action is .Shelve(shelf) {
+        app.side.restores.clear()
+        for id in app.side.list.selected.keys_view() {
+            let .Some(i) = app.side.list.index.lookup(id) else { continue }
+            let t = app.side.list.rows[i].data
+            if t.sidebar.shelf is .Archived && !(shelf is .Archived) {
+                app.side.restores.push(SideRestore { thread: id.clone(), machine: t.machine.clone(), workspace: t.workspace.clone(), revision: t.sidebar.placement_revision })
+            }
+        }
+        if !app.side.restores.is_empty() {
+            app.side.menu = .Restore
+            return
+        }
+        if shelf is .Archived && menu != .Archive { app.side.menu = .Archive; return }
+    }
+    if action is .Submit && menu == .Restore {
+        for target in app.side.restores {
+            let .Some(i) = app.side.list.index.lookup(target.thread) else { app.problem = "Thread no longer exists"; return }
+            let row = app.side.list.rows[i].data
+            if !(row.sidebar.shelf is .Archived) || row.sidebar.placement_revision != target.revision || row.machine != target.machine || row.workspace != target.workspace {
+                app.problem = "The thread changed. Review it again."
+                app.side.menu = .None
+                return
+            }
+        }
+        let restores = std.mem.replace(mut app.side.restores, [])
+        for target in restores {
+            let _ = area_request(mut app, .Side, .Core(.ThreadRestore { thread: target.thread.clone(), place: ftll.protocol.Placement {}, revision: target.revision }))
+        }
+        app.side.menu = .None
+        app.side.list.selected.clear()
+        app.side.list.release_order()
+        return
+    }
+    if action is .Submit && menu != .Group && menu != .Confirm && name.is_empty() { app.problem = "Enter a name or folder path"; return }
+    if action is .Shelve { app.side.undo.clear(); app.side.placing.clear() }
+    if action is .Submit && (menu == .Add || menu == .Create || menu is .EditProject) {
+        let cmd: ftll.protocol.Command = if menu == .Add { .Core(.ProjectAdd { path: name.clone() }) }
+        else {
+            let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
+            if menu is .EditProject(p) {
+                let project = app.side.list.projects[p]
+                .Core(.ProjectIdentity { project: project.id.clone(), name: move title, icon: app.side.icon, color: app.side.color })
+            } else { .Repo(.ProjectCreate { name: move title }) }
+        }
+        let _ = area_request(mut app, .Side, move cmd)
+    } else if action is .ProjectPin(p) {
+        let project = app.side.list.projects[p]
+        let cmd: ftll.protocol.Command = .Core(.ProjectPin { project: project.id.clone(), pinned: !project.sidebar.pinned })
+        let _ = area_request(mut app, .Side, move cmd)
+    } else if action is .ProjectArchive(p) {
+        let project = app.side.list.projects[p]
+        let cmd: ftll.protocol.Command = .Core(.ProjectArchive { project: project.id.clone(), archived: !project.sidebar.archived })
+        let _ = area_request(mut app, .Side, move cmd)
+    } else {
+        let targets = app.side.list.selected.keys()
+        let group: Option<str> = if menu == .Group {
+            ftll.protocol.group_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
+        } else { .None }
+        let title = name.clone()
+        for id in targets {
+            let .Some(i) = app.side.list.index.lookup(id) else { continue }
+            if action is .Read(read) && app.thread == id {
+                app.side.unread_intent = if read { .None } else { .Some(id.clone()) }
+            }
+            if action is .Copy(link) {
+                app.clipboard = .Some(if link { "ftll://thread/${id.value}" } else { app.side.list.rows[i].data.title.clone() })
+                break
+            }
+            if action is .Shelve(shelf) && app.side.list.rows[i].data.sidebar.shelf == shelf { continue }
+            let thread = id.clone()
+            let cmd: ftll.protocol.CoreCommand = match action {
+                .Shelve(shelf) => .ThreadShelve { thread: move thread, shelf }
+                .Read(true) => .ThreadMarkRead { thread: move thread, through: app.side.list.rows[i].data.sidebar.finished }
+                .Read(false) => .ThreadMarkUnread { thread: move thread }
+                .Regenerate => .ThreadRegenerateTitle { thread: move thread }
+                .Fork(true) => .ThreadSideChat { thread: move thread }
+                .Fork(false) => .ThreadFork { thread: move thread }
+                .Move(p) => .ThreadMoveProject { thread: move thread, project: app.side.list.projects[p].id.clone(), machine: app.side.list.rows[i].data.machine.clone() }
+                .Submit if menu == .Confirm => .ThreadDelete { thread: move thread }
+                .Submit if menu == .Rename => .ThreadRename { thread: move thread, title: title.clone() }
+                .Submit if menu == .Group => .ThreadGroupSet { thread: move thread, group: group.clone() }
+                _ => return
+            }
+            let serial = area_request(mut app, .Side, .Core(move cmd))
+            if action is .Shelve { app.side.placing.insert(serial, id.clone()) }
+            if action is .Fork { app.side.opening = .Some(serial) }
+        }
+    }
+    app.side.menu = .None
+    app.side.list.selected.clear()
+    app.side.list.release_order()
+}
