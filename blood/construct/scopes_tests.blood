@@ -6,7 +6,7 @@ test "only granted scopes authorize commands, including nested repository change
     device.allow(create)?
     let change = std.json.Value.parse(r#"{"kind":"command","command":"captain.create","repositories":[{}]}"#)?
     let denied = try device.allow(change)
-    assert denied is .Err(Rejected { code: "forbidden", .. })
+    assert denied is .Err(Rejected { code: "forbidden", message: "this device may not send `captain.create`: that needs the admin scope, and it has read and operate" })
     let unknown = std.json.Value.parse(r#"{"kind":"command","command":"future"}"#)?
     assert (try device.allow(unknown)) is .Err(_)
 }

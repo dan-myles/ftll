@@ -7,6 +7,9 @@ test "the missing hour shifts forward and a repeated hour has only one slot" {
         let gap = std.time.parse_rfc3339("2026-03-08T08:30:00Z")?.ns / 1000000
         let fold = std.time.parse_rfc3339("2026-11-01T06:30:00Z")?.ns / 1000000
         provide { DreamCalendar } {
+            assert ftll.construct.DreamCalendar.offset("America/Chicago",gap-3600000) == .Some(-21600)
+            assert ftll.construct.DreamCalendar.offset("America/Chicago",gap) == .Some(-18000)
+            assert ftll.construct.DreamCalendar.offset("Unknown/Zone",gap).is_none()
             assert ftll.construct.DreamCalendar.latest("02:30","America/Chicago",gap)? == gap
             assert ftll.construct.DreamCalendar.latest("01:30","America/Chicago",fold+3600000)? == fold
             assert ftll.construct.DreamCalendar.latest("01:30","America/Chicago",fold-1)? == fold-86400000

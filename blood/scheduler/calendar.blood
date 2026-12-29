@@ -134,6 +134,11 @@ pub fn preview(schedule: ftll.protocol.automation.Schedule, now: i64, local: str
 
 /// Nightly work shares the scheduler's treatment of skipped and repeated hours.
 pub layer DreamCalendar: ftll.construct.DreamCalendar needs { std.sys.Fs } {
+    fn offset(timezone: str, now: i64) -> Option<i64> {
+        let .Ok(tz) = try zone(timezone) else { return .None }
+        .Some(tz.offset_at(std.i64.div_floor(now,1000)).offset_secs.to_i64())
+    }
+
     fn latest(clock: str, timezone: str, now: i64) -> i64 fails { ftll.construct.Rejected } {
         let plan = ftll.protocol.automation.Schedule.FixedTime { time: clock.clone(),timezone: timezone.clone() }
         let cursor = std.i64.saturating_sub(now,172800000)

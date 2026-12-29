@@ -50,10 +50,12 @@ priv fn schedule_dreams(db: ftll.store.Db, dir: str, now: i64) needs { DreamChie
 }
 
 pub service DreamCalendar default DreamCalendar.Local {
+    fn offset(timezone: str, now: i64) -> Option<i64>
     fn latest(clock: str, timezone: str, now: i64) -> i64 fails { Rejected }
 }
 
 pub layer DreamCalendar.Local: DreamCalendar {
+    fn offset(timezone: str, _now: i64) -> Option<i64> { if timezone == "UTC" { .Some(0) } else { .None } }
     fn latest(_clock: str, _timezone: str, _now: i64) -> i64 fails { Rejected } {
         fail Rejected { code: "unsupported", message: "Named time zones need the scheduler." }
     }

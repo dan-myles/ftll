@@ -132,11 +132,19 @@ pub fn queue_count(db: ftll.store.Db, dir: str, now: i64) -> u32 needs { ftll.st
     count
 }
 
-pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn local_minute(db: ftll.store.Db, name: str, now: i64) -> i64 needs { DreamCalendar, ftll.store.Sqlite } fails { ftll.store.Error } {
+    if !name.is_empty() && DreamCalendar.offset(name,now) is .Some(offset) {
+        let local = std.i64.div_floor(now,1000) + offset
+        return ((local % 86400 + 86400) % 86400) / 60
+    }
+    db.integer("SELECT 60*strftime('%H',?1,'unixepoch','localtime')+strftime('%M',?1,'unixepoch','localtime')", [.Integer(std.i64.div_floor(now,1000))])?
+}
+
+pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Queue needs { DreamCalendar, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     combined_queue(db, dir, now, [])?
 }
 
-pub fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>) -> ftll.protocol.Queue needs { DreamCalendar, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let policy = ftll.protocol.hub.outbox.Policy.resolve(settings(db)?)
     let dnd: Option<i64> = .None
     if db.optional("SELECT value FROM queue_state WHERE key='dnd_until'", [])? is .Some(text) {
@@ -146,12 +154,10 @@ pub fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.pro
     if dnd is .Some(until) {
         held = .Some(.Dnd { until })
     } else if policy.quiet is .Some(hours) {
-        if !policy.timezone.is_empty() && policy.timezone != "UTC" { fail unsupported() }
-        let zone = if policy.timezone == "UTC" { "+0 seconds" } else { "localtime" }
-        let minute = db.integer("SELECT 60*strftime('%H',?1/1000,'unixepoch',?2)+strftime('%M',?1/1000,'unixepoch',?2)", [.Integer(now), .Text(zone)])?
+        let minute = local_minute(db,policy.timezone,now)?
         if hours.contains(minute.to_u16()) {
             let wait = (hours.to.to_i64()+1440-minute)%1440
-            held = .Some(.Quiet { until: now - now%60000 + (if wait == 0 { 1440 } else { wait }) * 60000 })
+            held = .Some(.Quiet { until: std.i64.div_floor(now,60000)*60000 + (if wait == 0 { 1440 } else { wait }) * 60000 })
         }
     }
     let entries: Vec<ftll.protocol.QueueEntry> = []

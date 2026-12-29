@@ -73,7 +73,7 @@ priv fn replay(db: ftll.store.Db, registry: ftll.store.Db, dir: str, source: Opt
     }
 }
 
-priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { FleetExtras, Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { DreamCalendar, FleetExtras, Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
     match sub.request {
         .SubscribeShell { .. } => {
             let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }

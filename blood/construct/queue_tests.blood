@@ -57,7 +57,7 @@ test "startup reconciles an interrupted decision before and after its outbox rec
 }
 
 test "approval cards expose only the granted decisions and hide answered entries" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, ftll.store.Sqlite, DreamCalendar.Local } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()

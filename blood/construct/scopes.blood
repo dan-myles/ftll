@@ -163,11 +163,38 @@ pub enum Caller {
     Device { id: str, scopes: Vec<str> }
 }
 
+priv fn describe_request(request: std.json.Value) -> str fails { Rejected } {
+    match field(request,"kind")? {
+        "command" => "send `${field(request,"command")?}`"
+        "subscribe_shell" => "follow the shell"
+        "subscribe_thread" => "follow a thread"
+        "unsubscribe" => "unsubscribe"
+        "blob_get" => "read blobs"
+        "backup_get" => "download a backup"
+        "blob_put" => "store blobs"
+        "subscribe_log" => "follow a machine's log"
+        "subscribe_live" => "follow a thread's live status"
+        "subscribe_fleet" => "follow the fleet"
+        "subscribe_hub" => "follow the swarms"
+        "subscribe_grep" => "search files"
+        "subscribe_automations" => "follow the automations"
+        "subscribe_queue" => "follow the Inbox"
+        "subscribe_board" => "follow a Board"
+        "subscribe_flows" => "watch the fleet map"
+        "subscribe_canvas" => "watch the Construct's canvas"
+        "terminal_list" => "list terminals"
+        "terminal_attach" | "terminal_resize" | "terminal_close" => "use terminals"
+        "device_watch" => "watch a device"
+        "scene_watch" => "watch a 3D scene"
+        _ => fail bad_request()
+    }
+}
+
 pub fn Caller.allow(caller: Caller, request: std.json.Value) fails { Rejected } {
     let scope = required(request)?
     if caller is .Device { scopes, .. } {
         if !scopes.contains(scope) {
-            fail Rejected { code: "forbidden", message: "This request needs the $scope scope" }
+            fail Rejected { code: "forbidden", message: "this device may not ${describe_request(request)?}: that needs the $scope scope, and it has ${std.text.join(scopes, " and ")}" }
         }
     }
     if field(request, "kind")? == "command" {
