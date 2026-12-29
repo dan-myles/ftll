@@ -1,0 +1,82 @@
+namespace ftll.terminals
+
+// The owner serializes reservations before it starts a PTY worker.
+pub struct Slots {
+    priv active: Map<ftll.protocol.ThreadId, Set<ftll.protocol.TerminalId>> = Map.new(),
+    priv total: u64 = 0,
+}
+
+pub fn Slots.new() -> Slots { Slots {} }
+
+pub fn Slots.reserve(mut slots: Slots, thread: ftll.protocol.ThreadId, id: ftll.protocol.TerminalId) -> bool
+    fails { std.sys.IoError } {
+    if (try slots.active.get(thread)) is .Ok(ids) {
+        if ids.contains(id) { return false }
+        if ids.len() >= ftll.protocol.MAX_TERMINALS_PER_THREAD { fail std.sys.io(.Invalid, "thread terminal limit") }
+    }
+    if slots.total >= ftll.protocol.MAX_TERMINALS { fail std.sys.io(.Invalid, "machine terminal limit") }
+    let ids = slots.active.remove(thread) ?? Set.new<ftll.protocol.TerminalId>()
+    let _ = ids.insert(id.clone())
+    slots.active.insert(thread.clone(), ids)
+    slots.total += 1
+    true
+}
+
+pub fn Slots.release(mut slots: Slots, thread: ftll.protocol.ThreadId, id: ftll.protocol.TerminalId) {
+    let .Some(ids) = slots.active.remove(thread) else { return }
+    if ids.remove(id) { slots.total -= 1 }
+    if !ids.is_empty() { slots.active.insert(thread.clone(), move ids) }
+}
+
+pub struct Session {
+    priv shell: pty.Pty,
+    priv history: History,
+    priv info: ftll.protocol.TerminalInfo,
+}
+
+pub fn start(info: ftll.protocol.TerminalInfo, program: str, args: [str]) -> Session
+    needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let state = info.clone()
+    state.status = .Running
+    if state.command is .Some(line) { state.label = label(line) }
+    let shell = spawn(info.cwd, program, args, info.size.cols, info.size.rows, info.command)?
+    Session { shell: move shell, history: History.new(), info: move state }
+}
+
+pub fn Session.info(session: Session) -> ftll.protocol.TerminalInfo { session.info.clone() }
+
+pub fn Session.input(mut session: Session, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    if bytes.len() > ftll.protocol.MAX_TERMINAL_FRAME { fail std.sys.io(.Invalid, "terminal input") }
+    session.shell.write_all(bytes)?
+}
+
+pub fn Session.resize(mut session: Session, size: ftll.protocol.TerminalSize) -> ftll.protocol.TerminalFrame
+    needs { pty.PtySys } fails { std.sys.IoError } {
+    resize(session.shell, size.cols, size.rows)?
+    session.info.size = size
+    .Resized(size)
+}
+
+pub fn Session.pump(mut session: Session) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    if session.info.status is .Exited { return false }
+    let buffer = std.bytes.Bytes.new()
+    let size = session.shell.read_within(mut buffer, std.time.millis(50)) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return false,
+        _ => ?
+    }
+    if size > 0 { session.history.push(buffer.view_of()); return true }
+    let .Some(status) = session.shell.try_wait() else { return false }
+    let code: Option<i32> = if status.code() is .Some(value) { .Some(value.to_i32()) } else { .None }
+    session.info.status = .Exited { code }
+    true
+}
+
+pub fn Session.frame(session: Session, after: Option<u64>) -> Option<ftll.protocol.TerminalFrame> {
+    if session.history.replay(after) is .Some(frame) { return .Some(move frame) }
+    if session.info.status is .Exited { code } { return .Some(.Exited(code)) }
+    .None
+}
+
+pub fn Session.close(move session: Session) -> pty.ExitStatus needs { pty.PtySys, std.os.Libc } {
+    session.shell.kill_and_close()
+}

@@ -1,0 +1,18 @@
+namespace ftll.terminals
+
+test "repeated attachment does not spend another terminal slot" {
+    let slots = Slots.new()
+    let thread = ftll.protocol.ThreadId { value: "thread" }
+    for i in 0..ftll.protocol.MAX_TERMINALS_PER_THREAD {
+        let .Some(id) = ftll.protocol.TerminalId.parse("term-$i") else { assert false; return }
+        assert slots.reserve(thread, id)?
+        assert !slots.reserve(thread, id)?
+    }
+    let .Some(first) = ftll.protocol.TerminalId.parse("term-0") else { assert false; return }
+    let .Some(extra) = ftll.protocol.TerminalId.parse("extra") else { assert false; return }
+    assert (try slots.reserve(thread, extra)).is_err()
+    slots.release(thread, first)
+    slots.release(thread, first)
+    assert slots.reserve(thread, extra)?
+    assert (try slots.reserve(thread, first)).is_err()
+}
