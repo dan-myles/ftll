@@ -77,6 +77,13 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
     if original is .Command { device: client,.. } {
         let .Outside { link,.. } = outside(db,client)? else { fail .Invalid }
         link.allow(value)?
+        if command is .Machine(.Network) {
+            return std.json.encode(ftll.protocol.CoreReply.Network { network: live.network()? })
+        }
+        if command is .Machine(.Remirror { machine }) {
+            live.remirror(machine.value,request)?
+            return std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
         if command is .Machine(_) { return ftll.construct.route(db,link,std.json.encode(envelope),now,.None)? }
         if command is .Dream(_) || command is .Board(_) || command is .Memory(_) || command is .Hub(_) || command is .Queue(_) || (command is .Artifact(_) && owner!=.Some("visual")) {
             provide { ftll.chief.DreamChief,ftll.construct.DreamCalendar.Local,ftll.swarm.Contributions } {
