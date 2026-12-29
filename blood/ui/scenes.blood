@@ -59,6 +59,13 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         }
         side_area_receive(mut app, .Shell(move shell))
     }
+    if name == "composer-mentions" {
+        app.draft = "Check @op"
+        sync_draft(mut app)
+        let picks = local_mentions(app,"op")
+        app.mentions = .Some(Mentions { start: 6, caret: 9, query: "op", revision: app.prompts.revision, project: app.project_id.clone(), local: move picks,
+            files: [ftll.protocol.FileMatch { path: "blood/opencode/session.blood" }, ftll.protocol.FileMatch { path: "docs/OPENCODE.md" }] })
+    }
     if name == "thread-copy-menu" {
         git_bind(mut app)
         app.git.workspace.current = "ftll/stream-replies"
@@ -198,7 +205,7 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         app.recovered = 1
         return .Some(move app)
     }
-    if name == "composer-undelivered" || name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "composer-queue-slot" || name == "composer-queue-paused" || name == "composer-queue-returned" || name == "sent-image-loading" || name == "sent-image-missing" {
+    if name == "composer-mentions" || name == "composer-undelivered" || name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "composer-queue-slot" || name == "composer-queue-paused" || name == "composer-queue-returned" || name == "sent-image-loading" || name == "sent-image-missing" {
         composer_scene(mut app, name)
         return .Some(move app)
     }

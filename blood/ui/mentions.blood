@@ -1,0 +1,178 @@
+namespace ftll.ui
+
+priv struct Mention {
+    label: str
+    detail: str
+    text: str
+}
+
+priv struct Mentions {
+    start: u64
+    caret: u64
+    query: str
+    revision: u64
+    project: ftll.protocol.ProjectId
+    selected: u64 = 0
+    local: Vec<Mention> = []
+    files: Vec<ftll.protocol.FileMatch> = []
+    loading: Option<u64> = .None
+    failed: bool = false
+}
+
+@derive(Copy)
+pub enum MentionAction {
+    Move(bool)
+    Pick(u64, u64, u64)
+    Close
+}
+
+priv fn mention_words(text: str) -> Vec<str> {
+    let words = ""
+    for c in std.text.lower(text).chars() {
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c >= 128 { std.text.push_char(mut words, c) }
+        else { words.push(" ") }
+    }
+    std.text.split_whitespace(words)
+}
+
+priv fn mention_model(name: str, query: Vec<str>) -> bool {
+    let fields = mention_words(name)
+    for word in query {
+        let found = for field in fields { if field.starts_with(word) { break true } } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn local_mentions(app: App, query: str) -> Vec<Mention> {
+    let picks: Vec<Mention> = []
+    let list = app.side.list
+    let .Some(index) = list.index.lookup(app.thread) else { return [] }
+    let thread = list.rows[index].data
+    let threads: Vec<Mention> = []
+    for row in list.rows {
+        let other = row.data
+        if row.deleted || other.project != thread.project || other.id == thread.id || other.sidebar.shelf is .Archived || app.side.agents.contains(other.id) { continue }
+        if !std.text.lower(other.title).contains(query) { continue }
+        threads.push(Mention { label: other.title.clone(), detail: "Thread", text: "ftll://thread/${other.id.value} (ftll_thread read, thread=${other.id.value})" })
+        if threads.len() == 4 { break }
+    }
+    let projects: Vec<Mention> = []
+    for p in list.projects {
+        if p.sidebar.archived || p.sidebar.scratch { continue }
+        let path = if thread.machine is .Some(machine) {
+            for checkout in p.checkouts { if checkout.machine == machine { break checkout.path.clone() } } else { "" }
+        } else { p.path.clone() }
+        if path.is_empty() { continue }
+        let folder = ""
+        for part in std.text.replace(path,"\\","/").split("/") { folder = part.clone() }
+        if !std.text.lower(p.name).contains(query) && !std.text.lower(folder).contains(query) { continue }
+        projects.push(Mention { label: p.name.clone(), detail: "Project · $path", text: "@${std.json.encode(path)}" })
+        if projects.len() == 4 { break }
+    }
+    let models: Vec<Mention> = []
+    let words = mention_words(query)
+    let length: u64 = 0
+    for word in words { for _ in word.chars() { length += 1 } }
+    if length >= 2 {
+        for model in app.models.available {
+            if !mention_model("${model.id} ${model.name} ${model.provider_name}",words) { continue }
+            models.push(Mention { label: model.name.clone(), detail: "Model · ${model.id}", text: "model:${model.id}" })
+            if models.len() == 4 { break }
+        }
+    }
+    for i in 0..4 {
+        if i < threads.len() { picks.push(threads[i].clone()) }
+        if i < projects.len() && picks.len() < 4 { picks.push(projects[i].clone()) }
+        if i < models.len() && picks.len() < 4 { picks.push(models[i].clone()) }
+        if picks.len() == 4 { break }
+    }
+    move picks
+}
+
+priv fn mention_count(m: Mentions) -> u64 { std.num.min(8, m.local.len() + m.files.len()) }
+
+priv fn mention_refresh(mut app: App) needs { Client } {
+    let e = app.prompt_editor
+    if !e.marked.is_empty() || !e.selection.is_empty() || app.thread.value.is_empty() || app.editing.is_some() {
+        app.mentions = .None
+        return
+    }
+    let caret = e.selection.caret
+    if caret > app.draft.len() || !app.draft.is_char_boundary(caret) { app.mentions = .None; return }
+    let start = caret
+    while start > 0 {
+        let prev = app.draft.floor_char_boundary(start - 1)
+        if app.draft[prev..start].trim().is_empty() { break }
+        start = prev
+    }
+    if start == caret || app.draft.byte(start) != '@' { app.mentions = .None; return }
+    if app.mentions is .Some(old) && old.revision == app.prompts.revision && old.caret == caret { return }
+    let query = app.draft[start + 1..caret].clone()
+    let m = Mentions { start, caret, query: query.clone(), project: app.project_id.clone(), revision: app.prompts.revision }
+    if !query.is_empty() {
+        m.local = local_mentions(app, std.text.lower(query))
+        let command = ftll.protocol.CoreCommand.FileSearch { project: app.project_id.clone(), query, limit: 8 }
+        app.serial += 1
+        let ctx = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: 0, serial: app.serial }
+        if (try Client.dispatch(command,ctx)).is_ok() { m.loading = .Some(app.serial) } else { m.failed = true }
+        if app.models.available.is_empty() && app.models.request.is_none() {
+            app.serial += 1
+            ctx.serial = app.serial
+            if (try Client.dispatch(.ModelList { project: app.project_id.clone() },ctx)).is_ok() { app.models.request = .Some(app.serial) }
+        }
+    }
+    app.mentions = .Some(move m)
+}
+
+priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Msg>) {
+    let .Some(m) = std.mem.replace(mut app.mentions,.None) else { return }
+    let n = mention_count(m)
+    if m.revision != app.prompts.revision || m.project != app.project_id || m.caret != app.prompt_editor.selection.caret || m.caret > app.draft.len() { return }
+    match action {
+        .Close => return
+        .Move(up) => {
+            if n > 0 { m.selected = (m.selected + if up { n - 1 } else { 1 }) % n }
+            app.mentions = .Some(move m)
+        }
+        .Pick(revision, locals, i) => {
+            if revision != m.revision || locals != m.local.len() || i >= n || app.draft[m.start..m.caret] != "@${m.query}" { return }
+            let text = if i < m.local.len() { m.local[i].text.clone() } else {
+                let file = m.files[i - m.local.len()]
+                if !app.mentioned.contains(file.path) { app.mentioned.push(file.path.clone()) }
+                "@${file.path}"
+            }
+            let selection = ui.doc.Selection { anchor: m.start, caret: m.caret }
+            draft_edit(mut app.prompt_editor, .Replace { selection, text: "$text " })
+            app.draft = app.prompt_editor.doc.to_str()
+            app.prompts.revision += 1
+            app.prompts.recall = .None
+            cmds.focus(draft_field())
+        }
+    }
+}
+
+priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
+    if m.revision != app.prompts.revision || app.nav.page.is_some() || app.nav.sheet.is_some() { return }
+    let t = app.theme
+    let left = navigation_width(app,v.width()) + ftll.design.SPACE_X4
+    let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0)
+    let width = std.num.min(ftll.design.SIZE_GREETING, v.width() - left - ftll.design.SPACE_X4)
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    let n = mention_count(m)
+    v.col("mentions", ui.Box { h: .Fill, style: layer, justify: .End, pad: ui.Insets { left, bottom } }) { mut v =>
+        let bg = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+        v.scroll("matches", ui.Box { w: .Fixed(width), max_h: v.height() - bottom, style: bg, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
+            if n == 0 {
+                let note = if m.query.is_empty() { "Type to search the workspace" } else if m.loading.is_some() { "Searching files…" } else if m.failed { "File search unavailable" } else { "No matches" }
+                ftll.design.label(mut v,t,"note",note,ftll.design.TEXT_UI,t.ink2)
+            }
+            for i in 0..n {
+                let (name,detail) = if i < m.local.len() { (m.local[i].label.clone(),m.local[i].detail.clone()) }
+                    else { let file = m.files[i - m.local.len()]; (file.path.clone(),if file.directory == .Some(true) { "Folder" } else { "File" }) }
+                ftll.design.row(mut v,t,"pick-$i",name,ftll.design.Row { meta: detail, selected: i == m.selected })
+                v.on_click(.Mention(.Pick(m.revision,m.local.len(),i)))
+            }
+        }
+    }
+}

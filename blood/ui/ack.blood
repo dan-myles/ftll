@@ -57,6 +57,15 @@ priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs
 // The host has already checked the originating window and thread. A command
 // may complete after another action or an edit to the same field.
 pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool needs { Client } {
+    if app.mentions is .Some(m) && m.loading == .Some(serial) {
+        if std.mem.replace(mut app.mentions,.None) is .Some(active) {
+            active.loading = .None
+            if reply is .Core(.Files { files }) { active.files = files.clone() }
+            else { active.failed = true }
+            app.mentions = .Some(move active)
+        }
+        return false
+    }
     if app.slash.loading == .Some(serial) {
         app.slash.loading = .None
         if reply is .Core(.SlashCommands { commands }) { app.slash.entries = commands.clone() }
@@ -86,6 +95,10 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
             if app.models.id.is_empty() { app.models.id = default_.clone() ?? "" }
             update_model(mut app)
             filter_models(mut app.models)
+            if app.mentions is .Some(m) && !m.query.is_empty() {
+                let picks = local_mentions(app,std.text.lower(m.query))
+                if std.mem.replace(mut app.mentions,.None) is .Some(active) { active.local = move picks; app.mentions = .Some(move active) }
+            }
         } else { app.problem = "Expected a list of models" }
         return false
     }
@@ -122,6 +135,8 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
                 app.draft = ""
                 app.quote = ""
                 app.attachments.clear()
+                app.mentions = .None
+                app.mentioned.clear()
                 app.transcript.follow = true
                 if move after is .Some(target) { move_after_send(mut app, move target) }
             }
@@ -131,6 +146,10 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
+    if app.mentions is .Some(menu) && menu.loading == .Some(serial) {
+        if std.mem.replace(mut app.mentions,.None) is .Some(m) { m.loading = .None; m.failed = true; app.mentions = .Some(move m) }
+        return
+    }
     if app.slash.loading == .Some(serial) { app.slash.loading = .None; return }
     if sent_result(mut app, serial, .None) { return }
     if serial != 0 && app.attached.copying == serial { app.attached.copying = 0; app.problem = reason.clone(); return }

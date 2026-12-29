@@ -93,6 +93,12 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
     if run_slash(mut app, text[0..prompt_end].trim()) { return }
     if app.attached.paste || !app.attached.saving.is_empty() { app.problem = "Wait for the paste to finish"; return }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
+    for path in app.mentioned {
+        if text.contains("@$path") && !app.attachments.contains(path) {
+            if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
+            files.push(.Path { path: path.clone() })
+        }
+    }
     if app.conversations.get_view(thread) is .Some(local) {
         if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
         files.push(.Inline { name: "conversation.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(local.text) } })
@@ -119,6 +125,8 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
     app.quote = ""
     let _ = app.conversations.remove(app.thread)
     app.attachments.clear()
+    app.mentions = .None
+    app.mentioned.clear()
     app.transcript.follow = true
     refresh(mut app)
     if move after is .Some(target) { move_after_send(mut app, move target) }

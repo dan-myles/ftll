@@ -134,6 +134,16 @@ priv fn send_action(app: App, alternate: bool) -> Msg {
 }
 
 priv fn prompt_keys(app: App, mut v: ui.View<Msg>) {
+    if app.mentions is .Some(m) && m.revision == app.prompts.revision {
+        v.on_key(.Escape, ui.Mods {}, .Mention(.Close))
+        if mention_count(m) > 0 {
+            v.on_key(.Enter, ui.Mods {}, .Mention(.Pick(m.revision,m.local.len(),m.selected)))
+            v.on_key(.Tab, ui.Mods {}, .Mention(.Pick(m.revision,m.local.len(),m.selected)))
+            v.on_key(.Up, ui.Mods {}, .Mention(.Move(true)))
+            v.on_key(.Down, ui.Mods {}, .Mention(.Move(false)))
+            return
+        }
+    }
     let enter = files_composer_enter(app)
     if !(enter is .Submit) {
         if enter is .Files(.Answer(false, rev, .Permit(_))) {

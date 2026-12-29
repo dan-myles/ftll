@@ -28,6 +28,7 @@ pub struct SideArea {
     menu_y: f32 = 218.0
     unread_intent: Option<ftll.protocol.ThreadId> = .None
     menu: SideMenu = .None
+    agents: Set<ftll.protocol.ThreadId> = Set.new()
     title: ui.TextField = ui.TextField {}
     edit: str = ""
     icon: Option<ftll.protocol.ProjectIcon> = .None
@@ -210,6 +211,8 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.menu != .None { app.side.list.held = false }
             app.side.list.selected.clear()
             alert_snapshot(mut app.hub.notices, app.side.list, shell)
+            app.side.agents.clear()
+            for id in shell.agents { let _ = app.side.agents.insert(id.clone()) }
             app.side.list.load(shell)
             if side_index_open(app) { side_index_sync(mut app) }
             let old = std.mem.replace(mut app.side.tabs, [])
@@ -232,6 +235,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Sidebar(record) => {
+            if record.event is .Core(.ThreadLaunched { thread }) { let _ = app.side.agents.insert(thread.clone()) }
             alert_record(mut app.hub.notices, mut app.side.list, record)
             if side_index_open(app) && record.event is .Core(.ProjectUpdated | .ProjectAdded) { side_index_sync(mut app) }
             if record.event is .Core(.ThreadDeleted { thread }) && !app.side.list.index.contains(thread) {

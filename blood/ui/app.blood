@@ -56,6 +56,8 @@ pub struct App {
     transcript: Transcript = Transcript {}
     goal: Goal = Goal {}
     goal_events: Vec<GoalEvent> = []
+    mentions: Option<Mentions> = .None
+    mentioned: Vec<str> = []
     slash: SlashCommands = SlashCommands {}
     composer: ftll.protocol.ComposerState = ftll.protocol.ComposerState {}
     resolving: Map<ftll.protocol.TurnItemId, u64> = Map.new()
@@ -114,6 +116,7 @@ pub enum Msg {
     Context
     Edit(str)
     SwarmGoal(ui.Id, ui.InputEvent)
+    Mention(MentionAction)
     DraftInput(ui.Id, ui.InputEvent)
     ScheduleRetry(u64, i64, bool)
     Stash
@@ -184,6 +187,8 @@ pub fn reset_thread(mut app: App) {
     app.goal = Goal {}
     app.goal_events.clear()
     app.slash = SlashCommands {}
+    app.mentions = .None
+    app.mentioned.clear()
     app.composer = ftll.protocol.ComposerState {}
     app.resolving.clear()
     app.clear_request = .None
@@ -330,9 +335,12 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if event.kind is .Down { cmds.focus(field) }
             editor_input(mut app.construct.swarm.goal, mut app.clipboard, app.transcript.host, move event)
         }
+        .Mention(action) => mention_update(mut app,action,mut cmds)
         .DraftInput(field, event) => {
             if event.kind is .Down { cmds.focus(field) }
+            let changed = !(event.kind is .Blur || event.kind is .Focus || event.kind is .Wheel)
             draft_input(mut app, move event)
+            if changed { mention_refresh(mut app) }
         }
         .Edit(value) => { app.prompts.revision += 1; app.prompts.recall = .None; app.draft = move value }
         .ScheduleRetry(after, at, cancel) => schedule_retry(mut app, after, at, cancel)
@@ -439,6 +447,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             else if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
             else if app.palette.open { palette_view(app, mut v, root, amount) }
             else if app.models.picker != .Closed { model_picker(app, mut v, picker_progress) }
+            else if app.mentions is .Some(m) { mention_view(app, mut v, m) }
         }
         return
     }
