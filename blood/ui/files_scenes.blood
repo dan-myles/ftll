@@ -17,6 +17,15 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "permissions" })
         return .Some(move app)
     }
+    if name == "clone-github" {
+        let app = operations_scene("clone-dialog", dark)
+        app.files.scripts.choosing = true
+        app.files.scripts.repos = [
+            ftll.protocol.HostRepo { name: "workspace/ftll", description: "Native agent client", url: "https://example.org/workspace/ftll.git", private: true },
+            ftll.protocol.HostRepo { name: "workspace/design", description: "Shared design library", url: "https://example.org/workspace/design.git", private: false }
+        ]
+        return .Some(move app)
+    }
     if name == "scripts-menu" || name == "script-running" || name == "clone-dialog" || name == "restore-confirm" || name == "feedback" || name == "feedback-issue" {
         return .Some(operations_scene(name, dark))
     }
@@ -25,13 +34,16 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         app.nav.page = .Some(Route { area: .Files, path: "search" })
         app.files.lookup = ThreadLookup { query: "stream", request: .Some(1) }
         lookup_reply(mut app.files.lookup, 1, .Core(.SearchResults { query: "stream", hits: [
-            ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t1" }, project: ftll.protocol.ProjectId { value: "ftll" }, title: "Stream replies into the transcript", snippet: .Some("Where do streamed text deltas get coalesced?") },
+            ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t1" }, project: ftll.protocol.ProjectId { value: "ftll" }, title: "Stream replies into the transcript", title_marks: [ftll.protocol.Pair<u32, u32> { first: 0, second: 6 }],
+                field: if name == "search-pull" { .PullRequest } else { .Message },
+                snippet: .Some(if name == "search-pull" { "#42 Stream replies" } else { "Where do streamed text deltas get coalesced?" }),
+                marks: [ftll.protocol.Pair<u32, u32> { first: if name == "search-pull" { 4 } else { 9 }, second: if name == "search-pull" { 10 } else { 15 } }] },
             ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t2" }, project: ftll.protocol.ProjectId { value: "ftll" }, title: "Split the protocol into modules", snippet: .Some("A stream carries batches in order.") }
         ] }))
         return .Some(move app)
     }
     if name.starts_with("files-") { return workspace_scene(name, dark) }
-    let inbox = name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
+    let inbox = name == "inbox-decision" || name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
         || name == "git-push-inbox" || name == "autopilot-decision" || name == "inbox-private"
     let question = name == "question" || name == "question-files" || name == "question-single" || name == "inbox-question"
     if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
@@ -70,7 +82,15 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         app.nav.page = .Some(Route { area: .Files, path: "inbox" })
         app.files.loaded = true
         app.recent.clear()
-        let first = if name == "git-push-inbox" {
+        let first = if name == "inbox-decision" {
+            let chart: ftll.protocol.Diagram = .Chart { title: "Build time in seconds", spec: r#"{"kind":"bar","x":{"categories":["Current","Proposed"]},"series":[{"name":"Build","values":[42,19]}],"height":160}"# }
+            let card = ftll.protocol.Decision { question: "Use the new build cache?", context: "The proposed cache cuts local build time.",
+                links: [], why_human: "This changes the default for everyone.", options: [
+                    ftll.protocol.OptionChange { label: "Enable", consequence: "Use the cache for all builds.", diagram: .Some(chart) },
+                    ftll.protocol.OptionChange { label: "Keep current settings", consequence: "Leave the cache disabled." }
+                ] }
+            ftll.protocol.QueueEntry { key: "ask:cache", at: 0, title: card.question.clone(), kind: .Question, options: ["Enable", "Keep current settings"], decision_card: .Some(card) }
+        } else if name == "git-push-inbox" {
             ftll.protocol.QueueEntry { key: "push:1", at: 0, title: "Push feat/wal to origin", kind: .Approval,
                 push_hooks: .Some(ftll.protocol.PushHooks { destination: "origin/feat/wal", project: app.project_id.clone(), names: ["pre-push"], digest: "preview" }) }
         } else if name == "autopilot-decision" {

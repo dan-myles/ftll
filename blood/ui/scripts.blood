@@ -12,6 +12,11 @@ priv struct ScriptPanel {
     note: str = ""
     url: str = ""
     parent: str = ""
+    machine: Option<ftll.protocol.MachineId> = .None
+    repos: Vec<ftll.protocol.HostRepo> = []
+    choosing: bool = false
+    filter: str = ""
+    init: bool = false
     clones: Vec<ftll.protocol.CloneJob> = []
     cloning: bool = false
     polling: bool = false
@@ -30,6 +35,13 @@ pub enum ScriptAction {
     Parent(str)
     Clone
     Cancel(str)
+    Config
+    Machine(Option<ftll.protocol.MachineId>)
+    Repos
+    Filter(str)
+    Pick(str)
+    Init(ftll.protocol.ProjectId)
+    Initialize(ftll.protocol.ProjectId)
     Poll
 }
 
@@ -43,10 +55,11 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
     if rev != app.files.scripts.revision || app.files.scripts.thread != app.thread.value { return }
     if action is .URL(text) { app.files.scripts.url = text.clone(); return }
     if action is .Parent(text) { app.files.scripts.parent = text.clone(); return }
+    if action is .Filter(query) { app.files.scripts.filter = query.clone(); return }
     if action is .Poll {
         app.files.scripts.polling = false
         if !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && (sheet.path == "scripts" || sheet.path == "clone")) { return }
-        if app.files.scripts.plan.is_some() || !app.files.scripts.note.is_empty() { return }
+        if app.files.scripts.choosing || app.files.scripts.init || app.files.scripts.plan.is_some() || !app.files.scripts.note.is_empty() { return }
         let running = if app.files.scripts.cloning {
             for job in app.files.scripts.clones { if job.state == .Running { break true } } else { false }
         } else if app.files.scripts.scripts is .Some(data) {
@@ -58,8 +71,46 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
     }
     if app.files.scripts.pending.is_some() { return }
     let thread = app.thread.clone()
+    let machine = app.files.scripts.machine.clone()
     let command: ftll.protocol.RepoCommand = match action {
-        .Refresh | .Poll => if app.files.scripts.cloning { .CloneList {} } else { .ScriptsList { thread } }
+        .Machine(id) => {
+            app.files.scripts.machine = id.clone()
+            app.files.scripts.parent = ""
+            app.files.scripts.clones.clear()
+            app.files.scripts.repos.clear()
+            app.files.scripts.choosing = false
+            .CloneList { machine: id.clone() }
+        }
+        .Repos => {
+            app.files.scripts.choosing = true
+            let filter = app.files.scripts.filter.trim()
+            .CloneRepos { machine, query: if filter.is_empty() { .None } else { .Some(filter.clone()) } }
+        }
+        .Pick(url) => {
+            if !url.is_empty() {
+                let offered = for repo in app.files.scripts.repos { if repo.url == url { break true } } else { false }
+                if !offered { return }
+                app.files.scripts.url = url.clone()
+            }
+            app.files.scripts.choosing = false
+            .CloneList { machine }
+        }
+        .Init(project) if project == app.project_id => { app.files.scripts.init = true; return }
+        .Initialize(project) if project == app.project_id && app.files.scripts.init => {
+            app.files.scripts.init = false
+            .GitInit { project: project.clone() }
+        }
+        .Config => {
+            let .Some(data) = app.files.scripts.scripts else { return }
+            let .Some(config) = data.config else { return }
+            if !ftll.protocol.config_files().contains(config.file) { return }
+            if files_dirty(app) { app.files.scripts.note = "Save or discard your open draft first."; return }
+            let path = config.file.clone()
+            cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: "config" }))
+            cmds.send(.Files(.Browse(.Config(thread, path))))
+            return
+        }
+        .Refresh | .Poll => if app.files.scripts.cloning { .CloneList { machine } } else { .ScriptsList { thread } }
         .Run(id) => {
             let .Some(data) = app.files.scripts.scripts else { return }
             if !data.trusted || !(data.config is .Some(config) && config.script(id).is_some()) { return }
@@ -93,14 +144,14 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             .GitRestoreUndo { thread, kept: app.files.scripts.kept.clone() }
         }
         .Clone => {
-            if app.files.scripts.url.trim().is_empty() { return }
+            if !ftll.protocol.clone_url_ok(app.files.scripts.url.trim()) { app.files.scripts.note = "Enter a valid repository URL."; return }
             let parent: Option<str> = if app.files.scripts.parent.trim().is_empty() { .None } else { .Some(app.files.scripts.parent.trim().clone()) }
-            .CloneStart { url: app.files.scripts.url.trim().clone(), parent }
+            .CloneStart { url: app.files.scripts.url.trim().clone(), parent, machine }
         }
-        .Cancel(id) => .CloneCancel { job: id.clone() }
+        .Cancel(id) => .CloneCancel { job: id.clone(), machine }
         _ => return
     }
-    if !app.files.scripts.polling && (action is .Run || action is .Clone || action is .Refresh) {
+    if !app.files.scripts.polling && (action is .Run || action is .Clone || action is .Refresh || action is .Pick || action is .Machine) {
         app.files.scripts.polling = true
         cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
     }
@@ -114,6 +165,10 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
     match reply {
         .Repo(.Scripts { scripts }) => app.files.scripts.scripts = .Some(scripts.clone())
         .Repo(.ScriptRun { .. }) => { let thread = app.thread.clone(); script_request(mut app, .ScriptsList { thread }) }
+        .Repo(.HostRepos { repos, why }) => {
+            app.files.scripts.repos = repos.clone()
+            app.files.scripts.note = why.clone() ?? ""
+        }
         .Repo(.Clones { jobs }) => app.files.scripts.clones = jobs.clone()
         .Repo(.Clone { job }) => app.files.scripts.clones = [job.clone()]
         .Repo(.Pulled { pulled }) => app.files.scripts.note = if pulled.changed() { "Updated ${pulled.branch}" } else { "Already up to date" }
@@ -127,7 +182,7 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
             app.files.scripts.note = "Restored ${restored.files} files"
         }
         .Core(.Accepted) => {
-            if app.files.scripts.cloning { script_request(mut app, .CloneList {}) }
+            if app.files.scripts.cloning { let machine = app.files.scripts.machine.clone(); script_request(mut app, .CloneList { machine }) }
             else { let thread = app.thread.clone(); script_request(mut app, .ScriptsList { thread }) }
         }
         _ => app.files.scripts.note = "Unexpected repository reply"
@@ -148,7 +203,20 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
         if state.pending.is_some() { ftll.design.label(mut v, t, "loading", "Working…", ftll.design.TEXT_UI, t.ink2) }
         if state.thread != app.thread.value { ftll.design.heading(mut v, t, "changed", "Thread changed. Reopen this menu."); return }
         v.scroll("content", ui.Box { max_h: v.height() * 0.6 }) { mut v =>
-            if state.cloning {
+            if state.choosing {
+                ftll.design.field(mut v, t, "filter", "Search hosted repositories", state.filter, |move s| .Files(.Script(rev, .Filter(move s))))
+                v.on_key(.Enter, ui.Mods {}, .Files(.Script(rev, .Repos)))
+                ftll.design.button(mut v, t, "back", "Back to clone", .Files(.Script(rev, .Pick(""))))
+                if state.repos.is_empty() && state.pending.is_none() { ftll.design.heading(mut v, t, "empty", "No repositories found") }
+                for i in 0..state.repos.len() {
+                    let repo = state.repos[i]
+                    ftll.design.row(mut v, t, "repo-$i", repo.name, ftll.design.Row { detail: repo.description.clone(), height: ftll.design.SIZE_THREAD_TWO,
+                        meta: if repo.private { "Private" } else { "Public" } })
+                    v.on_click(.Files(.Script(rev, .Pick(repo.url.clone()))))
+                }
+            } else if state.cloning {
+                clone_targets(app, mut v)
+                ftll.design.button(mut v, t, "hosted", "Browse hosted repositories", .Files(.Script(rev, .Repos)))
                 ftll.design.field(mut v, t, "url", "Repository URL", state.url, |move s| .Files(.Script(rev, .URL(move s))))
                 ftll.design.field(mut v, t, "parent", "Parent folder (optional)", state.parent, |move s| .Files(.Script(rev, .Parent(move s))))
                 ftll.design.button(mut v, t, "start", "Clone", .Files(.Script(rev, .Clone)), ftll.design.Button { tone: .Primary })
@@ -158,6 +226,10 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                         ftll.design.button(mut v, t, "cancel-${job.id}", "Cancel ${job.stage.label()} ${job.percent ?? 0}%", .Files(.Script(rev, .Cancel(job.id.clone()))))
                     } else { ftll.design.paragraph(mut v, t, "result-${job.id}", job.error.clone() ?? (if job.state == .Done { "Cloned" } else { "Stopped" }), t.ink2) }
                 }
+            } else if state.init {
+                ftll.design.heading(mut v, t, "init", "Initialize Git in ${app.project}?")
+                ftll.design.paragraph(mut v, t, "detail", "Create an empty Git repository in this project folder.", t.ink2)
+                ftll.design.button(mut v, t, "confirm", "Initialize Git", .Files(.Script(rev, .Initialize(app.project_id.clone()))))
             } else if state.plan is .Some(plan) {
                 ftll.design.heading(mut v, t, "restore", "Restore files before this turn")
                 let turns = if plan.later_turns == 1 { "1 later turn" } else { "${plan.later_turns} later turns" }
@@ -178,6 +250,8 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                     }
                 }
                 if data.config is .Some(config) {
+                    ftll.design.button(mut v, t, "config", "Open ${config.file}", .Files(.Script(rev, .Config)))
+                    for i in 0..config.skipped.len() { ftll.design.paragraph(mut v, t, "skipped-$i", config.skipped[i], t.ink2) }
                     for script in config.scripts {
                         ftll.design.row(mut v, t, "script-${script.id}", script.name, ftll.design.Row { detail: script.command.clone(), height: ftll.design.SIZE_THREAD_TWO, meta: if data.trusted { "Run" } else { "" } })
                         if data.trusted { v.on_click(.Files(.Script(rev, .Run(script.id.clone())))) }
@@ -190,11 +264,39 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                     }
                 }
                 ftll.design.rule(mut v, t, "line")
-                ftll.design.button(mut v, t, "pull", "Pull branch", .Files(.Script(rev, .Pull)))
+                if app.side.list.project_index.lookup(app.project_id) is .Some(i) && app.side.list.projects[i].git == .Some(false) {
+                    ftll.design.button(mut v, t, "init", "Initialize Git…", .Files(.Script(rev, .Init(app.project_id.clone()))))
+                } else { ftll.design.button(mut v, t, "pull", "Pull branch", .Files(.Script(rev, .Pull))) }
                 if state.run.is_some() { ftll.design.button(mut v, t, "review", "Review last turn for restore", .Files(.Script(rev, .Review))) }
                 if !state.kept.is_empty() { ftll.design.button(mut v, t, "undo", "Undo restore", .Files(.Script(rev, .Undo))) }
             }
         }
-        ftll.design.button(mut v, t, "reload", "Refresh", .Files(.Script(rev, .Refresh)))
+        if !state.init && state.plan.is_none() {
+            ftll.design.button(mut v, t, "reload", "Refresh", .Files(.Script(rev, if state.choosing { .Repos } else { .Refresh })))
+        }
+    }
+}
+
+priv fn clone_targets(app: App, mut v: ui.View<Msg>) {
+    let seen: Set<str> = Set.new()
+    let machines: Vec<ftll.protocol.MachineId> = []
+    if app.machines.fleet is .Some(fleet) {
+        for entry in fleet.machines {
+            if seen.insert(entry.machine.id.value.clone()) { machines.push(entry.machine.id.clone()) }
+        }
+    }
+    for project in app.side.list.projects {
+        for checkout in project.checkouts {
+            if seen.insert(checkout.machine.value.clone()) { machines.push(checkout.machine.clone()) }
+        }
+    }
+    if machines.is_empty() { return }
+    let state = app.files.scripts
+    ftll.design.heading(mut v, app.theme, "destination", "Clone on")
+    ftll.design.row(mut v, app.theme, "auto", "Automatic", ftll.design.Row { selected: state.machine.is_none() })
+    v.on_click(.Files(.Script(state.revision, .Machine(.None))))
+    for machine in machines {
+        ftll.design.row(mut v, app.theme, machine.value, machine.value, ftll.design.Row { selected: state.machine == .Some(machine.clone()) })
+        v.on_click(.Files(.Script(state.revision, .Machine(.Some(machine.clone())))))
     }
 }

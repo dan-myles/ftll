@@ -4,6 +4,8 @@ namespace ftll.ui
 
 priv struct FileDraft {
     lines: Vec<str>
+    active: Option<u64> = .None
+    field: ui.TextField = ui.TextField {}
     generation: u64 = 0
     confirm: bool = false
     saving: Option<u64> = .None
@@ -55,6 +57,7 @@ priv struct Browser {
 }
 
 pub enum FileAction {
+    Config(ftll.protocol.ThreadId, str)
     Folder(str)
     Find
     Grep
@@ -70,6 +73,7 @@ pub enum FileAction {
     Pick(u64, u64)
     Edit(u64)
     Line(u64, u64, u64, str)
+    Input(u64, u64, u64, ui.Id, Option<ui.FieldChange>)
     Insert(u64, u64, u64)
     Remove(u64, u64, u64)
     Save(u64)
@@ -132,7 +136,11 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         stop_grep(mut app)
         let rev = app.files.browser.revision + 1
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
-        if !(action is .Folder || action is .Grep || action is .Find) { return }
+        if !(action is .Folder || action is .Grep || action is .Find || action is .Config) { return }
+    }
+    if action is .Input(serial, gen, n, key, edit) {
+        file_input(mut app, serial, gen, n, key, edit, mut cmds)
+        return
     }
     if action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Insert || action is .Remove || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Editors || action is .External {
@@ -159,6 +167,13 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
     stop_grep(mut app)
     let find = action is .Find
     match move action {
+        .Config(thread, path) if thread == app.thread && ftll.protocol.config_files().contains(path) => {
+            browser_reset(mut app.files.browser, .Folder)
+            app.files.browser.dir = ""
+            app.files.browser.line = 0
+            app.files.browser.pending_path = path.clone()
+            file_query(mut app, .Read { scope, path })
+        }
         .Folder(dir) => {
             browser_reset(mut app.files.browser, .Folder)
             app.files.browser.dir = dir.clone()
@@ -225,6 +240,7 @@ priv fn edit_document(mut app: App, move action: FileAction) {
                 match move other {
                     .Disk(serial, top, left) if serial == id => { d.disk_top = top; d.disk_left = left }
                     .Line(serial, gen, i, text) if serial == id && gen == d.generation && i < d.lines.len() => {
+                        d.active = .None
                         let cr = d.lines[i].ends_with("\r")
                         d.lines[i] = move text
                         if cr && !d.lines[i].ends_with("\r") { d.lines[i].push("\r") }
@@ -233,11 +249,13 @@ priv fn edit_document(mut app: App, move action: FileAction) {
                     .Insert(serial, gen, i) if serial == id && gen == d.generation && i < d.lines.len() => {
                         let ending = if d.lines[i].ends_with("\r") { "\r" } else { "" }
                         if (try d.lines.insert(i + 1, ending)).is_err() { app.files.browser.status = "Could not insert the line" }
+                        d.active = .None
                         d.generation += 1
                         d.confirm = false
                     }
                     .Remove(serial, gen, i) if serial == id && gen == d.generation && i < d.lines.len() && d.lines.len() > 1 => {
                         if (try d.lines.remove(i)).is_err() { app.files.browser.status = "Could not delete the line" }
+                        d.active = .None
                         d.generation += 1
                         d.confirm = false
                     }

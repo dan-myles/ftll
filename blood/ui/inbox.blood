@@ -44,17 +44,19 @@ priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identi
 }
 
 priv fn refresh_inbox(mut r: Requests, mut revision: u64, entries: Vec<ftll.protocol.QueueEntry>) {
-    let old: Map<str, u64> = Map.new()
-    for i in 0..r.rows.len() { old.insert(r.rows[i].source.clone(), i) }
+    // Move unchanged drafts, including potentially large answer attachments.
+    let old: Map<str, Ticket> = Map.new()
+    let previous = std.mem.replace(mut r.rows, [])
+    for ticket in move previous { old.insert(ticket.source.clone(), move ticket) }
     let rows: Vec<Ticket> = []
     for entry in entries {
         let identity = std.json.encode(entry)
-        if old.lookup(entry.key) is .Some(i) {
-            if r.rows[i].identity == identity {
-                rows.push(r.rows[i].clone())
+        if old.remove(entry.key) is .Some(ticket) {
+            if ticket.identity == identity {
+                rows.push(move ticket)
                 continue
             }
-            if r.selected == .Some(r.rows[i].revision) { r.notice = "Request changed. Select it again to review." }
+            if r.selected == .Some(ticket.revision) { r.notice = "Request changed. Select it again to review." }
         }
         revision += 1
         rows.push(queue_ticket(entry, revision, move identity))
@@ -104,7 +106,7 @@ priv fn decision_result(mut r: Requests, serial: u64, reason: str) -> bool {
     for i in 0..r.rows.len() {
         if r.rows[i].sending != .Some(serial) { continue }
         if reason.is_empty() { decision_retire(mut r, i, "Answer sent.") }
-        else if reason.contains("expired") || reason.contains("already answered") || reason.contains("no longer") || reason.contains("changed") {
+        else if reason.starts_with("No such request") || reason.starts_with("No such question") || reason.contains("expired") || reason.contains("already answered") || reason.contains("no longer") || reason.contains("changed") {
             decision_retire(mut r, i, reason)
         } else {
             r.rows[i].sending = .None

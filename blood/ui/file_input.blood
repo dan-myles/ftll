@@ -1,0 +1,75 @@
+namespace ftll.ui
+
+priv fn line_field(line: str) -> ui.TextField {
+    let end = if line.ends_with("\r") { line.len() - 1 } else { line.len() }
+    ui.TextField { value: line[0..end].clone() }
+}
+
+priv fn activate_line(mut d: FileDraft, n: u64) {
+    if d.active == .Some(n) { return }
+    d.field = line_field(d.lines[n])
+    d.active = .Some(n)
+}
+
+// Apply a multi-line paste as one splice. A delayed edit still names the old
+// generation and cannot be applied to a line shifted by the splice.
+priv fn splice_lines(mut d: FileDraft, n: u64, anchor: u64, caret_byte: u64, input: str) -> u64 {
+    let line = d.field.value
+    let start = std.num.min(std.num.min(anchor, caret_byte), line.len())
+    let end = std.num.min(std.num.max(anchor, caret_byte), line.len())
+    if !line.is_char_boundary(start) || !line.is_char_boundary(end) { return n }
+    let crlf = d.lines[n].ends_with("\r") || (n > 0 && d.lines[n - 1].ends_with("\r"))
+    let replacement = line[0..start].clone()
+    let normalized = std.text.replace(input, "\r\n", "\n")
+    if crlf { replacement.push(std.text.replace(normalized, "\n", "\r\n")) }
+    else { replacement.push(normalized) }
+    let added = replacement.split("\n")
+    let next = n + added.len() - 1
+    let caret = added[added.len() - 1].len()
+    let suffix = d.lines[n][end..d.lines[n].len()].clone()
+    let lines = std.mem.replace(mut d.lines, [])
+    let i: u64 = 0
+    for value in move lines {
+        if i == n {
+            for part in added { d.lines.push(part.clone()) }
+            d.lines[next].push(suffix)
+        } else { d.lines.push(move value) }
+        i += 1
+    }
+    d.generation += 1
+    d.confirm = false
+    d.active = .None
+    activate_line(mut d, next)
+    d.field.select(caret, caret)
+    next
+}
+
+priv fn file_input(mut app: App, serial: u64, generation: u64, n: u64, key: ui.Id,
+    change: Option<ui.FieldChange>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return }
+    if std.mem.replace(mut doc.draft, .None) is .Some(d) {
+        if serial == doc.serial && d.generation == generation && n < d.lines.len() {
+            activate_line(mut d, n)
+            let next: Option<u64> = .None
+            if change is .Some(edit) {
+                if edit.operation is .Paste && edit.text.contains("\n") && d.field.accepts(d.field.rev, edit) {
+                    next = .Some(splice_lines(mut d, n, edit.selection.anchor, edit.selection.caret, edit.text))
+                } else if d.field.apply_change(edit) == .Changed {
+                    let cr = d.lines[n].ends_with("\r")
+                    d.lines[n] = d.field.value.clone()
+                    if cr { d.lines[n].push("\r") }
+                    d.confirm = false
+                }
+            } else {
+                let selection = d.field.selection
+                next = .Some(splice_lines(mut d, n, selection.anchor, selection.caret, "\n"))
+            }
+            if next is .Some(row) {
+                if row > app.files.browser.offset + 4 { app.files.browser.offset = row - 4 }
+                cmds.focus(key.child("draft-$serial-${d.generation}").index(row).child("edit"))
+            }
+        }
+        doc.draft = .Some(move d)
+    }
+    app.files.browser.doc = .Some(move doc)
+}

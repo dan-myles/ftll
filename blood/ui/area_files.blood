@@ -128,7 +128,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 script_action(mut app, rev, .Refresh, mut cmds)
                 return
             }
-            if route.path == "search" { return }
+            if route.path == "search" || route.path == "config" { return }
             if route.path == "inbox" { follow_inbox(mut app) }
             else if route.path == "goto" { browse(mut app, .Find, mut cmds) }
             else if route.path == "grep" { browse(mut app, .Grep, mut cmds) }

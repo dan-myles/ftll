@@ -167,15 +167,19 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
     let first = first_row(b.offset, d.lines.len())
     let height = ftll.design.SIZE_ROW
     let last = std.num.min(d.lines.len(), first + (v.height() / height).to_u64() + 2)
+    let key = v.scope_id()
     v.col("draft-$id-${d.generation}", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.well) }) }) { mut v =>
         for i in first..last {
             v.row_ix(i, ui.Box { h: .Fixed(height), align: .Center }) { mut v =>
                 v.text_box("line", "${i + 1}", .Fixed(ftll.design.SIZE_BAR), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
-                let line = d.lines[i]
-                let end = if line.ends_with("\r") { line.len() - 1 } else { line.len() }
-                v.field("edit", "", line[0..end], ui.FieldSpec { h: .Fixed(height), style: v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink), bg: .Some(t.well) }) },
-                    { move s => file_msg(.Line(id, d.generation, i, move s)) })
-                v.on_key(.Enter, ui.Mods {}, file_msg(.Insert(id, d.generation, i)))
+                let spec = ui.FieldSpec { h: .Fixed(height), style: v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink), bg: .Some(t.well) }) }
+                if d.active == .Some(i) {
+                    v.text_field("edit", "", d.field, spec, { move edit => file_msg(.Input(id, d.generation, i, key, .Some(move edit))) })
+                } else {
+                    let field = line_field(d.lines[i])
+                    v.text_field("edit", "", field, spec, { move edit => file_msg(.Input(id, d.generation, i, key, .Some(move edit))) })
+                }
+                v.on_key(.Enter, ui.Mods {}, file_msg(.Input(id, d.generation, i, key, .None)))
                 icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", file_msg(.Insert(id, d.generation, i)))
                 icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", file_msg(.Remove(id, d.generation, i)))
             }
@@ -190,7 +194,7 @@ priv fn code_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, path
     let height = font.line_height + 2.0
     let cell = v.measure_text("0", font).max(1.0)
     let first = first_row(top, offsets.len())
-    let viewport = if disk { ftll.design.SIZE_MACHINE } else { v.height() }
+    let viewport = if disk { std.num.min(ftll.design.SIZE_MACHINE, height * std.num.max(2, offsets.len()).to_f32()) } else { v.height() }
     let last = std.num.min(offsets.len(), first + (viewport / height).to_u64() + 2)
     let language = if (try std.text.rsplit_once(path, ".")) is .Ok(pair) { pair.after.clone() } else { "" }
     let lexer = syntax.start(language)

@@ -86,14 +86,61 @@ priv fn thread_lookup_view(app: App, mut v: ui.View<Msg>) {
         v.scroll("hits-$rev", ui.Box { h: .Fill }) { mut v =>
             for n in 0..count {
                 let hit = state.hits[n]
-                let meta = hit.project.value.clone()
+                let list = app.side.list
+                let meta = if list.project_index.lookup(hit.project) is .Some(p) { list.projects[p].name.clone() } else { hit.project.value.clone() }
                 if hit.machine is .Some(machine) { meta.push(" · ${machine.value}") }
-                ftll.design.row(mut v, t, "hit-$n", hit.title, ftll.design.Row {
-                    meta, detail: hit.snippet.clone() ?? "", height: ftll.design.SIZE_THREAD_TWO,
-                    selected: state.selected == n, glyph: ftll.design.GLYPH_SEARCH
-                })
+                let active = state.selected == n
+                let fill = if active { t.select } else { ui.Color.clear() }
+                v.row("hit-$n", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X3,
+                    pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(t.interactive(fill, .Rest)) }) { mut v =>
+                    let glyph = match hit.field {
+                        .PullRequest => ftll.design.GLYPH_GIT_PULL_REQUEST
+                        .Branch => ftll.design.GLYPH_GIT_BRANCH
+                        _ => ftll.design.GLYPH_SEARCH
+                    }
+                    ftll.design.icon(mut v, "icon", glyph, t.ink2)
+                    v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                        if (hit.field == .Branch || hit.field == .PullRequest) && hit.snippet is .Some(text) {
+                            marked_line(mut v, t, "headline", text, hit.marks, false)
+                            marked_line(mut v, t, "thread", hit.title, hit.title_marks, true)
+                        } else {
+                            marked_line(mut v, t, "thread", hit.title, hit.title_marks, false)
+                            if hit.snippet is .Some(text) { marked_line(mut v, t, "message", text, hit.marks, true) }
+                        }
+                    }
+                    ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_UI, t.ink3)
+                }
                 v.on_click(.Files(.Lookup(.Open(rev, n))))
             }
+        }
+    }
+}
+
+priv fn marked_line(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str, marks: Vec<ftll.protocol.Pair<u32, u32>>, muted: bool) {
+    let font = t.font(if muted { ftll.design.TEXT_UI } else { ftll.design.TEXT_UI_STRONG })
+    let h = font.line_height
+    v.row(key, ui.Box { h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let x = 0.0
+        let at: u64 = 0
+        for i in 0..=marks.len() {
+            let start = if i < marks.len() { marks[i].first.to_u64() } else { text.len() }
+            let end = if i < marks.len() { marks[i].second.to_u64() } else { text.len() }
+            if start < at || end < start || end > text.len() || !text.is_char_boundary(start) || !text.is_char_boundary(end) { continue }
+            if start > at {
+                let word = text[at..start]
+                let w = v.measure_text(word, font)
+                let _ = v.paint_text(word, ui.PaintText { at: ui.Rect { x, y: 0.0, w: w + 2.0, h }, font, color: if muted { t.ink2 } else { t.ink } })
+                x += w
+            }
+            if end > start {
+                let word = text[start..end]
+                let w = v.measure_text(word, font)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w, h }, fill: t.text_select })
+                let _ = v.paint_text(word, ui.PaintText { at: ui.Rect { x, y: 0.0, w: w + 2.0, h }, font, color: t.ink })
+                x += w
+            }
+            at = end
+            if x > v.width() { break }
         }
     }
 }

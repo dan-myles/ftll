@@ -34,14 +34,21 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
         .Permit { always, once } => {
             let scope = std.text.join(always, ", ")
             if !inbox {
-                v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
-                    if !always.is_empty() { ftll.design.paragraph(mut v, t, "scope", "Always allow $scope in this thread", t.ink2, ftll.design.TEXT_UI) }
+                let remember = !always.is_empty() && row.choice == .Some(1)
+                let decision: ftll.protocol.ApprovalDecision = if remember { .Always } else { .Once }
+                v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+                    if !always.is_empty() {
+                        ftll.design.switch(mut v, t, "remember", "Always in this thread", remember,
+                            respond(false, id, .Choose(0, if remember { 0 } else { 1 })), .Compact)
+                        ftll.design.paragraph(mut v, t, "scope", "Always allow $scope in this thread", t.ink2, ftll.design.TEXT_UI)
+                        v.on_click(respond(false, id, .Choose(0, if remember { 0 } else { 1 })))
+                    }
                     ftll.design.button(mut v, t, "deny", "Deny", respond(false, id, .Deny), ftll.design.Button { tone: .Quiet, hint: "esc" })
-                    if !always.is_empty() { ftll.design.button(mut v, t, "always", "Always in this thread", respond(false, id, .Permit(.Always)), ftll.design.Button { hint: "⇧↵" }) }
-                    ftll.design.button(mut v, t, "once", "Allow once", respond(false, id, .Permit(.Once)), ftll.design.Button { tone: .Primary, hint: "↵" })
+                    ftll.design.button(mut v, t, "confirm", if remember { "Always in this thread" } else { "Allow once" },
+                        respond(false, id, .Permit(decision)), ftll.design.Button { tone: .Primary, hint: "↵" })
                 }
                 if keys {
-                    v.key(.Enter, ui.Mods {}, respond(false, id, .Permit(.Once)))
+                    v.key(.Enter, ui.Mods {}, respond(false, id, .Permit(decision)))
                     v.key(.Escape, ui.Mods {}, respond(false, id, .Deny))
                     if !always.is_empty() { v.key(.Enter, ui.Mods { shift: true }, respond(false, id, .Permit(.Always))) }
                 }
@@ -73,11 +80,18 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                     if focused { cursor = stops.len() }
                     stops.push((i, n))
                     option_row(mut v, t, "option-$i-$n", if focused { "›  ${option.label}" } else { option.label.clone() }, option.description.clone() ?? "", row.fields[i].picked.contains(n), respond(inbox, id, .Choose(i, n)))
+                    if row.card is .Some(card) && n < card.options.len() && card.options[n].label == option.label
+                        && card.options[n].diagram is .Some(diagram) {
+                        v.col("evidence-$i-$n", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                            decision_diagram(mut v, t, diagram)
+                        }
+                    }
                     if keys && i == 0 && n < 9 { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods { ctrl: true }, respond(inbox, id, .Choose(i, n))) }
                 }
                 if q.custom {
                     if row.item.is_some() { answer_files(mut v, t, row, inbox, i) }
                     ftll.design.field(mut v, t, "custom-$i", "Or type your own", row.fields[i].custom, { move s => respond(inbox, id, .Write(i, move s)) })
+                    v.on_key(.Enter, ui.Mods {}, respond(inbox, id, .Submit))
                 }
             }
             if keys && !stops.is_empty() {
@@ -220,7 +234,10 @@ pub fn files_composer_enter(app: App) -> Msg {
         || app.models.picker != .Closed || app.find.open || app.nav.sheet.is_some() || app.nav.page.is_some() || app.nav.panel.is_some() { return .Submit }
     let .Some(i) = decision_current(app.files.inline) else { return .Submit }
     let row = app.files.inline.rows[i]
-    if row.ask is .Permit { return respond(false, row.revision, .Permit(.Once)) }
+    if row.ask is .Permit { always, .. } {
+        let decision: ftll.protocol.ApprovalDecision = if !always.is_empty() && row.choice == .Some(1) { .Always } else { .Once }
+        return respond(false, row.revision, .Permit(decision))
+    }
     if row.highlight is .Some((field, n)) { return respond(false, row.revision, .Choose(field, n)) }
     respond(false, row.revision, .Submit)
 }
@@ -248,6 +265,19 @@ priv fn inbox_rows(app: App, mut v: ui.View<Msg>) {
                 detail: request_origin(app.side.list, row), height: ftll.design.SIZE_THREAD_TWO
             })
             v.on_click(respond(true, row.revision, .Select))
+        }
+    }
+}
+
+priv fn decision_diagram(mut v: ui.View<Msg>, t: ftll.design.Theme, diagram: ftll.protocol.Diagram) {
+    match diagram {
+        .Mermaid { source } => ftll.design.paragraph(mut v, t, "mermaid", source, t.ink2, ftll.design.TEXT_CODE)
+        .Chart { title, spec } => {
+            ftll.design.heading(mut v, t, "chart", title)
+            if spec.len() <= 8192 && (try ftll.chart.checked(spec)) is .Ok(data)
+                && (try ftll.chart.layout(data, 440.0)) is .Ok(plot) {
+                ftll.canvas.inline_chart(mut v, t, plot)
+            } else { ftll.design.paragraph(mut v, t, "invalid", "Chart unavailable", t.ink2) }
         }
     }
 }
