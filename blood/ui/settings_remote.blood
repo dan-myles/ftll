@@ -20,6 +20,7 @@ pub enum SettingsAwait {
     ChangeAccount
     Login(u64)
     CancelLogin
+    CheckInvitation
     ChangeSecret
     Policy(str, Option<u64>)
     Local(ftll.protocol.MachineId)
@@ -84,6 +85,7 @@ priv fn load_remote_page(mut p: Preferences) {
 
 priv fn stream_key(asked: SettingsAwait) -> str {
     match asked {
+        .CheckInvitation => "invite"
         .Setup(_) => "setup"
         .Read => "settings"
         .Providers => "providers"
@@ -164,6 +166,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if asked is .SaveServer { app.preferences.remote.server_pending = false }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
+        if asked is .CheckInvitation { return }
         if asked is .Setup(.Resume) || asked is .FirstCatalog || asked is .FirstRead { return }
         if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
         if asked is .Setup { app.preferences.setup.busy = "" }
@@ -222,6 +225,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             } else if !(asked is .Read) { p.error = "Unexpected settings reply."; return }
             if values.rev >= p.synced.rev { p.synced = values.clone(); p.remote.loaded = true }
         }
+        .Core(.Machines { machines }) if asked is .CheckInvitation => check_invitation(mut p, machines)
         .Core(.Machines { machines }) if asked is .Machines => {
             if p.fleet.loaded { return }
             p.targets.retain { level => !(level is .Machine) }

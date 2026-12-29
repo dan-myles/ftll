@@ -48,7 +48,7 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
         v.key(.Up, ui.Mods {}, setup_msg(.Manage(true)))
         v.key(.Down, ui.Mods {}, setup_msg(.Manage(false)))
     }
-    if ob.step == .Import || ob.step == .Project || ob.step == .Tools || ob.waiting || ob.login || ob.tour.is_some() {
+    if ob.step == .Import || ob.step == .Project || ob.step == .Tools || ob.step == .Machines || ob.waiting || ob.login || ob.tour.is_some() {
         v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip))
     }
 }
@@ -224,17 +224,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 skip = "Skip for now"
             }
             .Machines => {
-                if ob.waiting {
-                    setup_copy(t, mut v, "Waiting for a machine.", "Run the join command on the other machine before the pairing link expires.")
-                    primary = "Check again"
-                    skip = "Skip for now"
-                } else if !ob.joined.is_empty() {
-                    setup_copy(t, mut v, "${ob.joined} joined.", "Your construct can now send work to this machine.")
-                } else {
-                    setup_copy(t, mut v, "Add another machine.", if ob.lan { "Create a one-use link for another machine." } else { "Enable local network access to pair another machine." })
-                    ftll.design.button(mut v, t, "pair", if ob.lan { "Pair a machine" } else { "Enable local network access" }, setup_msg(.AddMachine))
-                    primary = "Only ${p.construct}, for now"
-                }
+                primary = setup_machines(p, t, mut v)
+                if !ob.waiting && ob.joined.is_empty() { skip = "Later" }
             }
             .Done => {
                 if ob.login {

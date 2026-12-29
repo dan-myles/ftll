@@ -1,0 +1,91 @@
+namespace ftll.ui
+
+pub struct Invitation {
+    link: ftll.protocol.credential.Secret
+    expires: i64
+}
+
+priv fn clear_invitation(mut ob: Onboarding) {
+    if std.mem.replace(mut ob.invitation, .None) is .Some(invite) { invite.link.zeroize() }
+    ob.waiting = false
+    ob.check_at = 0
+    ob.known.clear()
+}
+
+priv fn valid_invite(link: str) -> bool {
+    if !link.starts_with("ftll://") || link.len() <= 7 || link.len() > 16384 { return false }
+    for c in link.chars() { if c <= 32 || c == 39 || control(c) { return false } }
+    true
+}
+
+priv fn copy_invitation(mut app: App) {
+    let ob = app.preferences.setup
+    if !ob.open || ob.step != .Machines || !ob.waiting || !app.preferences.local { return }
+    let .Some(invite) = ob.invitation else { return }
+    if invite.expires <= app.now_ms || !valid_invite(invite.link.expose()) { return }
+    app.clipboard = .Some("ftll join '${invite.link.expose()}'")
+}
+
+priv fn invitation_turn(mut app: App) -> bool {
+    if !app.preferences.setup.waiting || !app.preferences.remote.live { return false }
+    let ob = app.preferences.setup
+    let .Some(invite) = ob.invitation else { return false }
+    if !ob.open || ob.step != .Machines || !app.preferences.local || app.now_ms >= invite.expires {
+        let visible = ob.open && ob.step == .Machines
+        clear_invitation(mut app.preferences.setup)
+        if visible { app.preferences.error = "This link expired. Create a new link." }
+        return true
+    }
+    let now = std.perf.now_ns()
+    if now < ob.check_at || !ob.busy.is_empty() { return false }
+    if app.preferences.remote.latest.lookup("invite") is .Some(id) && app.preferences.remote.pending.contains(id) { return false }
+    app.preferences.setup.check_at = now + 2000000000
+    app.preferences.remote.queue(.Machine(.List), .CheckInvitation)
+    send_settings(mut app)
+    false
+}
+
+priv fn check_invitation(mut p: Preferences, machines: Vec<ftll.protocol.machine.Machine>) {
+    if !p.setup.waiting || !p.setup.open || !p.local || p.setup.step != .Machines || p.setup.invitation.is_none() { return }
+    p.setup.online = 0
+    for machine in machines {
+        if machine.status != .Online { continue }
+        p.setup.online += 1
+        if !p.setup.known.contains(machine.id) && p.setup.joined.is_empty() {
+            p.setup.joined = machine.display_name()
+        }
+    }
+    if !p.setup.joined.is_empty() { clear_invitation(mut p.setup) }
+}
+
+priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> str {
+    let ob = p.setup
+    if ob.waiting {
+        setup_copy(t, mut v, "Pair a machine.", "To run threads on another Mac, copy this command and run it in Terminal on that Mac.")
+        v.row("command", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
+            ftll.design.label(mut v, t, "link", "ftll join 'ftll://…#••••••'", ftll.design.TEXT_CODE, t.ink)
+            v.spacer("space", .Fill, .Hug)
+            if ob.invitation.is_some() {
+                v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Preferences(.CopyInvitation))
+                ftll.design.button(mut v, t, "copy", "Copy command", .Preferences(.CopyInvitation), ftll.design.Button { hint: "⌘C" })
+            }
+        }
+        ftll.design.paragraph(mut v, t, "expiry", "The link works once. Use it before it expires.", t.ink2)
+    } else if !ob.joined.is_empty() {
+        setup_copy(t, mut v, "Your fleet is online.", "This Mac runs your construct and coordinates the other machines. Each new machine needs its own link.")
+        ftll.design.paragraph(mut v, t, "joined", "${ob.joined} joined", t.ink)
+        if ob.lan { ftll.design.button(mut v, t, "again", "Create link", setup_msg(.AddMachine)) }
+    } else {
+        if ob.lan { setup_copy(t, mut v, "Ready for another machine.", "Use a pairing link to run threads on another computer.") }
+        else { setup_copy(t, mut v, "Allow nearby machines.", "Only this Mac can reach your construct. Enable local network access to pair another machine.") }
+        v.row("network", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
+            ftll.design.row(mut v, t, "label", "Local network", ftll.design.Row { detail: if ob.lan { "Nearby machines can ask to join." } else { "This Mac only" } })
+            if ob.fixed.is_empty() { ftll.design.switch(mut v, t, "reach", "Local network", ob.lan, setup_msg(.Reach(!ob.lan))) }
+        }
+        if !ob.fixed.is_empty() { ftll.design.paragraph(mut v, t, "fixed", ob.fixed, t.ink2) }
+        return if ob.lan { "Create link" } else if ob.fixed.is_empty() { "Enable access" } else { "Continue" }
+    }
+    let count = ob.online
+    ftll.design.row(mut v, t, "online", if count == 1 { "1 machine connected" } else { "$count machines connected" }, ftll.design.Row { status: .Some(if count > 0 { .Online } else { .Offline }) })
+    if ob.waiting && ob.invitation.is_none() { "Check again" } else { "Done" }
+}

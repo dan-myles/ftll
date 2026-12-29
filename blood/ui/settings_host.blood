@@ -161,6 +161,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
 // The desktop calls this before discarding a window or replacing its identity.
 pub fn close_preferences(mut app: App) {
     clear_vault(mut app.preferences.vault)
+    clear_invitation(mut app.preferences.setup)
     app.preferences.setup.phrase.zeroize()
     forget_login(mut app.preferences)
     let cancelled = std.mem.replace(mut app.preferences.host.cancel_login, [])

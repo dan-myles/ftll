@@ -45,7 +45,7 @@ priv fn scripted_setup(request: PreferenceRequest, state: Preferences) -> Prefer
         }
         .ConfirmPair(name) if state.setup.pairing && state.setup.nearby.get_cloned(state.setup.selected) == .Some(name.clone()) => .Connected(name.clone())
         .CancelPair(_) if state.setup.pairing => .Completed
-        .Machine(.Reach { reach: .Lan }) if state.setup.here => .Completed
+        .Machine(.Reach { .. }) if state.setup.here => .Completed
         .Machine(.DevicePair { role: .Satellite, .. }) if state.setup.here => .Joining
         .Machine(.List) if state.setup.waiting => .Joined("forge")
         .Machine(.Diagnose { machine: .Some(id) }) => {
@@ -134,6 +134,7 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 ob.step = .Machines
                 ob.lan = name != "ob-machines"
                 ob.waiting = name == "ob-machines-pairing"
+                ob.online = if name == "ob-machines-joined" { 2 } else { 1 }
                 if name == "ob-machines-joined" { ob.joined = "forge" }
             }
             "ob-done-one" | "ob-done-free" | "ob-done-both" => {

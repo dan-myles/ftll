@@ -13,7 +13,10 @@ pub enum SetupWait {
     Install
     Assign
     Project
-    Lan
+    Lan(bool)
+    Network
+    BeforeInvite
+    Invite
 }
 
 priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait: SetupWait, move label: str) {
@@ -78,6 +81,7 @@ priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress, 
             p.setup.scanned = false
             ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Looking for agent setups")
         }
+        .Machines => ask_setup(mut p, .Machine(.Network), .Network, "Checking network access")
         .Done => p.setup.login = true
         _ => ()
     }
@@ -133,6 +137,8 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
             ask_setup(mut p, .Placement(.RepoAdd { url }), .Project, "Adding project")
         }
         .Machines => {
+            clear_invitation(mut p.setup)
+            let _ = p.remote.latest.remove("invite")
             let text = if p.setup.joined.is_empty() { "Only ${p.construct}, for now" } else { "${p.setup.joined} joined" }
             save_setup(mut p, move text)
         }
@@ -177,7 +183,23 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
             p.setup.project = project.name.clone()
             save_setup(mut p, "${project.name} is the first project")
         }
-        .Core(.Network { network }) if wait is .Lan && network.reach == .Some(.Lan) => p.setup.lan = true
+        .Core(.Network { network }) if wait is .Network || wait is .Lan => {
+            p.setup.fixed = network.reach_fixed.clone() ?? ""
+            p.setup.lan = network.reach == .Some(.Lan)
+            if network.reach.is_none() { p.setup.fixed = "Network access is unavailable." }
+            if wait is .Lan(on) && p.setup.lan != on { p.error = "The Construct did not confirm the network change." }
+        }
+        .Core(.Machines { machines }) if wait is .BeforeInvite && p.setup.lan && p.setup.step == .Machines => {
+            p.setup.known = [m.id.clone() for m in machines]
+            p.setup.online = 0
+            for m in machines { if m.status == .Online { p.setup.online += 1 } }
+            ask_setup(mut p, .Machine(.DevicePair { role: .Satellite }), .Invite, "Creating link")
+        }
+        .Core(.Pairing { pairing }) if wait is .Invite && p.setup.step == .Machines && pairing.role == .Satellite && valid_invite(pairing.link) => {
+            p.setup.invitation = .Some(Invitation { link: ftll.protocol.credential.Secret.new(pairing.link.clone()), expires: pairing.expires })
+            p.setup.waiting = true
+            p.setup.joined = ""
+        }
         _ => p.error = "The Construct did not confirm this step. Try again."
     }
 }

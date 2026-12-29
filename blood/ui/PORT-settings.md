@@ -40,7 +40,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/accounts.rs | onboarding_view, settings_vault | Free, key, default, machine import and subscription paths. Remote sign-in and browser launch need end-to-end checks. |
 | onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
 | onboarding/view/imports.rs | onboarding, onboarding_view | Scan, grouped selection, secret hints, apply and receipt. Conflict resolution and detailed review missing. |
-| onboarding/view/machine_step.rs | onboarding, onboarding_view | LAN consent, pairing request and join check. One-use link display, expiry and polling missing. |
+| onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. QR, SSH and map handoff missing. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_view | Repository entry and skip. Local folder selection and preview missing. |
 | connection.rs | connection, connection_scenes | Route, status and card. Duplicated shell status and incomplete host integration. |
 | connection/recovery.rs | connection | Retry, pause and timer generation. Automatic host lifecycle and route repair missing. |
@@ -57,7 +57,7 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 
 ## Verification
 
-In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed.
+In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
@@ -114,10 +114,10 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-import-done | 6.4 | 6.19 | Switches, sample selection and note layout |
 | ob-import-empty | 5.64 | 5.41 | Switches, sample selection and note layout |
 | ob-launch | 7.77 | 7.29 | Settled frame only, no reveal captured |
-| ob-machines | 7.06 | 6.45 | Link delivery, machine count and timing |
-| ob-machines-joined | 8.11 | 8.39 | Link delivery, machine count and timing |
-| ob-machines-lan | 7.55 | 6.96 | Link delivery, machine count and timing |
-| ob-machines-pairing | 7.32 | 6.84 | Link delivery, machine count and timing |
+| ob-machines | 7.22 | 6.66 | Link delivery, machine count and timing |
+| ob-machines-joined | 8.33 | 8.69 | Link delivery, machine count and timing |
+| ob-machines-lan | 5.86 | 5.27 | Link delivery, machine count and timing |
+| ob-machines-pairing | 7.19 | 6.8 | Link delivery, machine count and timing |
 | ob-paired | 5.93 | 5.72 | Topology scale, background, title bar and copy |
 | ob-project | 5.86 | 6.03 | Folder picker, repository state and copy |
 | ob-project-chosen | 6.24 | 6.32 | Folder picker, repository state and copy |

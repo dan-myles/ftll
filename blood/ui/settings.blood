@@ -119,6 +119,7 @@ pub enum PreferenceAction {
     Browse(ftll.protocol.settings.SlackList, str)
     CloseDirectory
     Reach(ftll.protocol.machine.Reach)
+    CopyInvitation
     CopyLogin(bool)
     BrowserLogin
     LoginFlow(LoginAction)
@@ -230,6 +231,7 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 }
 
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    if action is .CopyInvitation { copy_invitation(mut app); return }
     if action is .CopyLogin(code) {
         if app.preferences.login.listing && app.preferences.remote.live && app.preferences.login.wait is .Some(flow) {
             if code { app.clipboard = flow.code.clone() }
@@ -262,7 +264,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Browse(list, cursor) => read_directory(mut p, list, move cursor)
         .CloseDirectory => { p.slack = .None; let _ = p.remote.latest.remove("slack") }
         .Reach(reach) => load_network(mut p, .Some(reach))
-        .CopyLogin(_) | .BrowserLogin => ()
+        .CopyInvitation | .CopyLogin(_) | .BrowserLogin => ()
         .LoginFlow(event) => login_update(mut p, move event)
         .Catalog(event) => catalog_update(mut p, move event)
         .Diagnose(machine) => diagnose(mut p, move machine)

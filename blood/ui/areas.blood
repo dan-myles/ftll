@@ -87,6 +87,7 @@ pub fn area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Windo
     if construct_area_window(mut app, mut window) { changed = true }
     if files_area_window(mut app, mut window) { changed = true }
     if machines_area_window(mut app, mut window) { changed = true }
+    if invitation_turn(mut app) { changed = true }
     changed
 }
 

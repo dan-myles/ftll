@@ -152,3 +152,17 @@ test "cancelled subscription challenges cannot complete a later sign-in" {
         close_preferences(mut app)
     }
 }
+
+test "expired machine invitations and command delimiters cannot enter the clipboard" {
+    let app = App { theme: ftll.design.theme(true), now_ms: 8 }
+    app.preferences.local = true
+    app.preferences.remote.live = true
+    app.preferences.setup = Onboarding { open: true, step: .Machines, here: true, waiting: true }
+    assert !valid_invite("ftll://invalid'") && !valid_invite("ftll://invalid\n")
+    app.preferences.setup.invitation = .Some(Invitation { link: ftll.protocol.credential.Secret.new("ftll://invalid"), expires: 8 })
+    copy_invitation(mut app)
+    assert app.clipboard.is_none()
+    assert invitation_turn(mut app)
+    assert !app.preferences.setup.waiting && app.preferences.setup.invitation.is_none()
+    assert app.area_ops.is_empty()
+}

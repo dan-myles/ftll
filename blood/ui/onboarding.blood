@@ -13,6 +13,11 @@ pub struct Onboarding {
     pairing: bool = false
     nearby: Vec<str> = []
     phrase: str = ""
+    invitation: Option<Invitation> = .None
+    check_at: u64 = 0
+    known: Vec<ftll.protocol.MachineId> = []
+    online: u64 = 0
+    fixed: str = ""
     lan: bool = false
     waiting: bool = false
     joined: str = ""
@@ -48,6 +53,7 @@ pub enum SetupAction {
     Repo(str)
     Start
     AddMachine
+    Reach(bool)
     Link
     Tour
 }
@@ -123,6 +129,10 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
         p.local = false
         p.setup.pairing = false
         p.setup.step = .Done
+        return
+    }
+    if p.setup.step == .Machines && !skip && !p.setup.waiting && p.setup.joined.is_empty() && (p.setup.lan || p.setup.fixed.is_empty()) {
+        onboarding_update(mut p, .AddMachine)
         return
     }
     if p.remote.live && p.setup.here && p.local && !p.setup.login {
@@ -216,6 +226,7 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
             if p.setup.waiting && !skip {
                 let .Joined(machine) = setup_request(p, .Machine(.List))? else { fail Unavailable { reason: "Waiting for the machine to join." } }
                 p.setup.waiting = false
+                p.setup.online += 1
                 p.setup.joined = move machine
                 return
             }
@@ -253,16 +264,24 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
     if !p.setup.busy.is_empty() && !(action is .Back) { return }
     match move action {
         .DismissLaunch => { p.setup.launch = false; p.setup.wind = .None; p.setup.word = .None }
-        .Begin => { p.host.generation += 1; clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
+        .Begin => { clear_invitation(mut p.setup); p.host.generation += 1; clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
         .Role(here) => p.setup.here = here
         .Nearby(i) => { if p.setup.phrase.is_empty() && i < p.setup.nearby.len() { p.setup.selected = i } }
         .Link => {
             if p.setup.pairing && p.setup.phrase.is_empty() { vault_update(mut p, .Add) }
         }
+        .Reach(on) => {
+            if p.setup.step != .Machines || !p.setup.here || p.setup.waiting || !p.setup.fixed.is_empty() { return }
+            let reach: ftll.protocol.machine.Reach = if on { .Lan } else { .ThisMachine }
+            if p.remote.live && p.local { ask_setup(mut p, .Machine(.Reach { reach }), .Lan(on), "Changing local network access"); return }
+            let result = try setup_request(p, .Machine(.Reach { reach }))
+            if result is .Ok(.Completed) { p.setup.lan = on } else { p.error = "Could not change local network access." }
+        }
         .AddMachine => {
             if p.setup.step != .Machines || !p.setup.here || p.setup.waiting { return }
-            if !p.setup.lan && p.remote.live && p.local {
-                ask_setup(mut p, .Machine(.Reach { reach: .Lan }), .Lan, "Allowing local connections")
+            if p.remote.live && p.local {
+                if p.setup.lan { ask_setup(mut p, .Machine(.List), .BeforeInvite, "Checking machines") }
+                else if p.setup.fixed.is_empty() { ask_setup(mut p, .Machine(.Reach { reach: .Lan }), .Lan(true), "Allowing local connections") }
                 return
             }
             if !p.setup.lan {
@@ -272,7 +291,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
                 return
             }
             let pair = try setup_request(p, .Machine(.DevicePair { role: .Satellite }))
-            if pair is .Ok(.Joining) { p.setup.waiting = true }
+            if pair is .Ok(.Joining) { p.setup.waiting = true; p.setup.online = 1; p.setup.joined = "" }
             else { p.error = "Could not create a pairing link." }
         }
         .Manage(on) => p.setup.managed = on
@@ -292,6 +311,8 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Start => p.setup.start = !p.setup.start
         .Tour => p.setup.tour = .Some(0)
         .Back => {
+            clear_invitation(mut p.setup)
+            let _ = p.remote.latest.remove("invite")
             p.host.generation += 1
             if p.host.active && p.setup.pairing && !p.setup.busy.is_empty() {
                 if p.setup.nearby.get_cloned(p.setup.selected) is .Some(name) { p.host.ask(.CancelPair(move name), .Cancel) }
