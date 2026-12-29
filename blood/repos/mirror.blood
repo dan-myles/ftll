@@ -74,6 +74,12 @@ pub fn Mirror.verify(m: Mirror) needs { std.sys.Process, std.sys.Env } fails { f
     }
 }
 
+priv fn has_snapshot(m: Mirror) -> bool needs { std.sys.Process,std.sys.Env } fails { ftll.construct.Rejected } {
+    m.verify()?
+    let tip = git(m.path,["for-each-ref","--count=1","--format=%(objectname)","refs/heads","refs/tags"])?
+    oid(tip) && git(m.path,["cat-file","-t",tip.clone()])?.len() > 0
+}
+
 pub fn Mirror.refresh(m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
     m.verify()?
     let args: Vec<str> = ["fetch","--atomic","--prune","--quiet","--no-tags","--",m.url.clone(),"+refs/heads/*:refs/heads/*","+refs/tags/*:refs/tags/*"]

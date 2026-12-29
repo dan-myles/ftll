@@ -9,6 +9,10 @@ pub struct Session {
     priv policy: Map<str,Policy>
     priv cli_key: str = ""
     priv cli_until: u64 = 0
+    priv feed_at: i64 = 0
+    priv polling: bool = false
+    priv feeds: Map<str,PullFeed> = Map.new()
+    priv delivery: Option<Delivery> = .None
     priv scan_at: i64 = 0
 }
 
@@ -160,6 +164,12 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
             copy_for_thread(ftll.protocol.ProjectId { value: ids[0].clone() },ftll.protocol.MachineId { value: ids[1].clone() })?
             return ""
         }
+        if work is .Job { name: "pull_feed" } {
+            if (try poll_linked(state,db,dir,link)).is_err() {
+                std.sync.Shared.with_mutex(state) { mut s => s.feed_at = now_ms()+60000 }
+            }
+            return ""
+        }
         if work is .Job { name: "refresh" } {
             let task: Option<Clone> = std.sync.Shared.with_mutex(state) { mut s =>
                 if s.clones.is_empty() { .None } else { .Some(s.clones[0].clone()) }
@@ -199,6 +209,12 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
                 if cmd is .Publish { .. } | .RepoCreate { .. } { return write_uplink(state,host,generation,cmd)? }
                 if cmd is .RepoPullRead { project,selector: .Number(number),fresh: false } && !user.token.is_empty() {
                     let key = github_origin(checkout_origin(host,project)?)?
+                    let scope = std.enc.hex_str(user.scope)
+                    let pending: Option<ftll.protocol.PullRead> = std.sync.Shared.with_mutex(state) { mut s =>
+                        if s.delivery is .Some(d) && d.machine == host && d.generation == generation && d.project == project &&
+                            d.repo == key && d.number == number && d.scope == scope { .Some(d.read.clone()) } else { .None }
+                    }
+                    if pending is .Some(read) { return std.json.encode(read) }
                     let numbers: Vec<u64> = []
                     for thread in snapshot(db,dir)?.threads {
                         if thread.project != project { continue }

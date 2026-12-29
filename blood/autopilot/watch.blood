@@ -191,3 +191,18 @@ priv fn observe(db: ftll.store.Db, j0: Job, revision: i64, now: i64, observed: R
     save(db,j)?
     db.commit()?
 }
+
+// A mirrored change only schedules a new inspection. The driver re-reads
+// permissions, checks and the head before deciding what it can do.
+priv fn wake_pull(db: ftll.store.Db, dir: str, log: str, json: str, now: i64)
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let event = std.json.decode<ftll.protocol.CoreEvent>(json) catch { _ => fail ftll.store.Error.Invalid }
+    let id = match event {
+        .ThreadPrLinked { thread,.. } | .ThreadPrUpdated { thread,.. } => thread.value.clone()
+        _ => return
+    }
+    let .Some(owner) = ftll.captain.locate(db,dir,id)? else { return }
+    if owner.log != log { return }
+    let _ = db.execute("UPDATE autopilot SET due=?1, revision=revision+1 WHERE thread=?2 AND active=1 AND due IS NOT NULL",
+        [.Integer(now),.Text(id.clone())])?
+}

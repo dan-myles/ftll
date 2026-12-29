@@ -38,7 +38,25 @@ priv fn pulls(key: ftll.protocol.RepoKey, read: ftll.protocol.PullsRequest) -> f
     }
 }
 
-priv fn route(request: str, cmd: ftll.protocol.Command) -> str needs { Checkouts, GitHub, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn route(request: str, cmd: ftll.protocol.Command) -> str
+    needs { Checkouts,GitHub,ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Pulls(.Plain(.List { project,filter,query,limit,captain: .Some(captain) })) = cmd else { return unfiltered(request,cmd)? }
+    let db = ftll.store.connect(Checkouts.database(),false)?
+    defer ftll.store.close(move db)
+    let linked = ftll.captain.linked_pulls(db,Checkouts.root(),project,captain)?
+    if linked.is_empty() { return std.json.encode(ftll.protocol.PullsReply.List { rows: [],me: .None }) }
+    let raw = unfiltered(request,.Pulls(.Plain(.List { project: project.clone(),filter,query: query.clone(),limit: 100 })))?
+    let reply = std.json.decode<ftll.protocol.PullsReply>(raw) catch { _ => fail incomplete() }
+    let .List { rows,me } = reply else { fail incomplete() }
+    let selected: Vec<ftll.protocol.PullsRow> = []
+    for row in rows {
+        if linked.contains(row.number) { selected.push(row.clone()) }
+        if selected.len() >= std.num.clamp(limit,1,100).to_u64() { break }
+    }
+    std.json.encode(ftll.protocol.PullsReply.List { rows: selected,me: me.clone() })
+}
+
+priv fn unfiltered(request: str, cmd: ftll.protocol.Command) -> str needs { Checkouts, GitHub, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
     let id = match cmd {
         .Issues(.Plain(.List { project,.. })) => project.clone()
         .Issues(.Plain(.View { project,.. })) => project.clone()

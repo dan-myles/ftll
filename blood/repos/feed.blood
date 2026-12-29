@@ -1,0 +1,121 @@
+namespace ftll.repos
+
+// Only the satellite writes its thread log. Its background read can reuse
+// this result while the same connection and account are serving the update.
+priv struct Delivery {
+    machine: ftll.protocol.MachineId
+    generation: u64
+    project: ftll.protocol.ProjectId
+    repo: ftll.protocol.RepoKey
+    scope: str
+    number: u64
+    read: ftll.protocol.PullRead
+}
+
+priv struct LinkedPull {
+    machine: ftll.protocol.MachineId
+    project: ftll.protocol.ProjectId
+    thread: ftll.protocol.ThreadId
+    pr: ftll.protocol.ThreadPr
+}
+
+priv fn linked(shell: ftll.protocol.ShellSnapshot, online: Vec<str>, now: i64) -> Map<str,Vec<LinkedPull>> {
+    let groups: Map<str,Vec<LinkedPull>> = Map.new()
+    for t in shell.threads {
+        let .Some(pr) = t.pr else { continue }
+        if t.sidebar.shelf == .Archived || pr.number == 0 || pr.number > 2147483647 || pr.state == .Merged || (pr.state == .Closed && t.updated_at < now-86400000) { continue }
+        let .Some(machine) = t.machine else { continue }
+        if !online.contains(machine.value) { continue }
+        for p in shell.projects {
+            if p.id != t.project || p.trust != .Trusted || p.sidebar.archived { continue }
+            let .Ok(pair) = try origin(p,machine) else { continue }
+            let .Ok(key) = try github_origin(pair) else { continue }
+            let rows: Vec<LinkedPull> = groups.remove(key.as_str()).unwrap_or([])
+            rows.push(LinkedPull { machine: machine.clone(),project: p.id.clone(),thread: t.id.clone(),pr: pr.clone() })
+            groups.insert(key.as_str().to_owned(),move rows)
+            break
+        }
+    }
+    move groups
+}
+
+priv fn deliver(state: view std.sync.Shared<std.sync.Mutex<Session>>, live: view ftll.construct.Live,
+    scope: str, repo: ftll.protocol.RepoKey, row: LinkedPull, read: ftll.protocol.PullRead)
+    needs { std.sys.Clock,std.sys.Random,Checkouts } fails { ftll.construct.Rejected } {
+    let .Found { view_,.. } = read else { return }
+    let (_,next) = ftll.worktree.pull_info(view_,row.pr.watch) catch { _ => fail incomplete() }
+    if next.number != row.pr.number { fail incomplete() }
+    if next == row.pr && !row.pr.watch { return }
+    let generation = live.generation(row.machine.value)?
+    let project = Checkouts.checkout(row.machine,row.thread)?
+    if project.id != row.project || github_origin(origin(project,row.machine)?)? != repo { fail incomplete() }
+    let nonce = request_id()?
+    let id = ftll.protocol.RequestId { value: "feed-$nonce" }
+    let request = ftll.protocol.ClientRequest.new(id,.Command(.Core(.GitPrRefresh { thread: row.thread.clone() })))
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.delivery = .Some(Delivery { machine: row.machine.clone(),generation,project: row.project.clone(),repo: repo.clone(),
+            scope: scope.clone(),number: row.pr.number,read: read.clone() })
+    }
+    defer std.sync.Shared.with_mutex(state) { mut s => s.delivery = .None }
+    let bytes = live.request_pinned(row.machine.value,generation,std.bytes.of_str(std.json.encode(request)),30000)?
+    let .Ok(.Core(.Accepted)) = try std.json.decode_bytes<ftll.protocol.Reply>(bytes) else { fail incomplete() }
+}
+
+priv fn poll_linked(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str, live: view ftll.construct.Live)
+    needs { Host,Checkouts } fails { ftll.construct.Rejected } {
+    let now = now_ms()
+    let run = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.polling || (s.feed_at > now && s.feed_at <= now+120000) { false }
+        else { s.polling = true; s.feed_at = now+15000; true }
+    }
+    if !run { return }
+    defer std.sync.Shared.with_mutex(state) { mut s => s.polling = false }
+    let groups = linked(snapshot(db,dir)?,live.online()?,now)
+    if groups.is_empty() { return }
+    let user = session_account(state,dir)?
+    defer release(move user)
+    if user.token.is_empty() { return }
+    let scope = std.enc.hex_str(user.scope)
+    let scale = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.policy.get_view(scope) is .Some(p) { p.scale(.Graphql,now) } else { 1i64 }
+    }
+    std.sync.Shared.with_mutex(state) { mut s => s.feed_at = now+15000*scale }
+    provide { Http(state,dir,user),CachedGitHub } {
+        if GitHub.budget().waiting_until is .Some(until) && until > now { return }
+        let notices = try GitHub.request("GET","/notifications?all=true&per_page=100","",false)
+        let active: Map<str,PullFeed> = Map.new()
+        for name in groups.keys() {
+            let .Some(key) = ftll.protocol.RepoKey.parse(name) else { continue }
+            let .Some(rows) = groups.remove(name) else { continue }
+            let slot = "$scope/$name"
+            let saved = std.sync.Shared.with_mutex(state) { mut s => s.feeds.remove(slot) }
+            let feed = saved.unwrap_or(PullFeed.new(key))
+            let notified = if notices is .Ok(json) { (try feed.observe(json,true,now_ms())).is_ok() } else { false }
+            if !notified && (try GitHub.request("GET","/repos/${key.short()}/issues/events?per_page=100","",false)) is .Ok(events) {
+                if (try feed.observe(events,false,now_ms())).is_err() { feed.changed = Map.new() }
+            }
+            let due: Vec<u64> = []
+            for row in rows {
+                let n = row.pr.number
+                if !due.contains(n) && feed.due(n,now) { due.push(n) }
+            }
+            let first: u64 = 0
+            while first < due.len() {
+                let end = std.num.min(first+32,due.len())
+                let batch = due.slice(first,end)
+                first = end
+                let .Ok(changes) = try feed.refresh(batch,now_ms()) else { break }
+                for (n,read) in changes {
+                    for row in rows {
+                        if row.pr.number != n { continue }
+                        if (try deliver(state,live,scope,key,row,read)).is_err() {
+                            let _ = feed.fingerprints.remove(n)
+                        }
+                    }
+                }
+            }
+            active.insert(slot,move feed)
+        }
+        std.sync.Shared.with_mutex(state) { mut s => s.feeds = active.clone() }
+    }
+}

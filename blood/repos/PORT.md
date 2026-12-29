@@ -45,8 +45,9 @@ Construct. A local Git wrapper permitted only file transport, mapped a
 GitHub-shaped URL to a disposable bare repository and refused pushes outside
 the Construct. The tip matched the preview and exactly one claim remained.
 The satellite owner repeated the same check with a direct file origin.
-Live GitHub verification, end-to-end satellite clone cancellation, stale
-mirror fallback and Autopilot callbacks still need work.
+A checkout can reuse objects from the last atomic fetch after verifying the
+effective remote. Pulls and publication still require a successful fetch.
+Live GitHub verification and end-to-end satellite clone cancellation remain.
 
 
 Call open_github(dir) at startup. Keep session() for the listener lifetime and
@@ -61,9 +62,15 @@ entry on transport failure or rate limits. Fresh checks, mutations, diffs,
 permission errors and invalid replies do not use this fallback. On a numbered satellite read of a watched pull,
 the Construct batches up to 32 watched numbers from the same project.
 The shared cache keys the sorted query by account and repository. Fresh
-inspections skip the batch. Notification and issue-event hints are tested
-with fixtures. Automatic feed polling and app delivery still need a host.
-Autopilot uses fresh reads.
+inspections skip the batch. The pull_feed job polls notifications and falls back to issue
+events. It periodically checks linked pulls even without hints. GitPrRefresh
+on the owning satellite reads the batch through its authenticated uplink.
+ThreadPrUpdated reaches the app, scheduler and Autopilot. Watch marks and
+queued messages commit together. Autopilot makes fresh inspections and its
+questions go to the Inbox. A loopback CLI with a fake HTTP transport mirrored
+a failed check, review and merge without a refresh command from a client.
+Named swarm lists intersect the newest 100 results with the current crew
+before applying the requested limit.
 
 The repos subject handles authenticated fetch, forge, review, issue and pull
 uplinks. Each requires a current link generation. Project reads also check

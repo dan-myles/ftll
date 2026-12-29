@@ -14,10 +14,14 @@ test "publish consumes a matching approval and never replaces a concurrent push"
         let url = "file://$remote"
         let _ = git(root, ["push",url.clone(),"main"])?
         let mirror = open(root, url)?
+        assert !has_snapshot(mirror)?
         mirror.refresh()?
+        std.sys.Fs.rename(remote,"$root/away")?
+        assert (try mirror.refresh()).is_err() && has_snapshot(mirror)?
+        std.sys.Fs.rename("$root/away",remote)?
         let redirect = "url.file://$root/other.git.pushInsteadOf"
         let _ = git(mirror.path,["config",redirect.clone(),url.clone()])?
-        assert (try mirror.verify()).is_err()
+        assert (try mirror.verify()).is_err() && (try has_snapshot(mirror)).is_err()
         let _ = git(mirror.path,["config","--unset",redirect.clone()])?
         let base = mirror.tip("main")?
         assert mirror.bundle("$root/initial", [], .None)?

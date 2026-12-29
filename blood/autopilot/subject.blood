@@ -35,7 +35,7 @@ pub fn subject() -> ftll.construct.Subject {
 "#
         ]
         commands: ["autopilot.status", "autopilot.candidate", "autopilot.on", "autopilot.off", "autopilot.pause", "autopilot.configure", "autopilot.pause_all"]
-        events: []
+        events: ["thread.pr_linked","thread.pr_updated"]
         jobs: ["autopilot"]
     }
 }

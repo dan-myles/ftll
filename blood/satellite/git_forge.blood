@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 pub struct ForgeJob {
+    background: bool = false
     command: ftll.protocol.Command
     project: ftll.protocol.Project
     owner: Option<ftll.protocol.Thread> = .None
@@ -8,6 +9,8 @@ pub struct ForgeJob {
 }
 
 pub struct ForgeResult {
+    report: Option<ftll.protocol.PullsView> = .None
+    previous: Option<ftll.protocol.ThreadPr> = .None
     reply: ftll.protocol.Reply = .Core(.Accepted)
     event: Option<ftll.protocol.CoreEvent> = .None
 }
@@ -21,9 +24,8 @@ priv fn plan_forge(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Issues(.Plain(.Link { thread,.. })) => {
             let current = changing(db,thread)?
             if call.command is .Core(.GitPrWatch { watch: true,.. }) {
-                for mark in pr_marks(db,thread,"autopilot/")? {
-                    let step = std.json.decode<ftll.protocol.autopilot.Step>(mark[10..mark.len()]) catch { _ => fail ftll.store.Error.Invalid }
-                    if step is .Bind { active: true,.. } { fail ftll.protocol.RpcError.bad_request("Turn off Autopilot before starting Watch") }
+                if pilot_binding(db,thread)? is .Some(.Bind { active: true,.. }) {
+                    fail ftll.protocol.RpcError.bad_request("Turn off Autopilot before starting Watch")
                 }
             }
             owner = .Some(current.clone())
@@ -44,7 +46,8 @@ priv fn plan_forge(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Pulls(.Plain(.List { project,.. } | .View { project,.. } | .Diff { project,.. })) => project.clone()
         _ => fail unsupported_feature("Unknown forge command")
     }
-    .Forge(ForgeJob { project: project_record(db,project)?, command: call.command.clone(), owner: move owner, session: move session })
+    let background = call.peer is .Commander && call.request.value.starts_with("feed-repos-") && call.command is .Core(.GitPrRefresh { .. })
+    .Forge(ForgeJob { background, project: project_record(db,project)?, command: call.command.clone(), owner: move owner, session: move session })
 }
 
 priv fn read_linked(rpc: ConstructRpc, project: ftll.protocol.ProjectId, move selector: ftll.protocol.PullSelector, watch: bool)
@@ -91,10 +94,22 @@ priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread,
         }
         .Core(.GitPrRefresh { .. }) => {
             let .Some(previous) = owner.pr else { return ForgeResult {} }
-            let (_,linked) = if managed { read_linked(rpc,job.project.id,.Number(previous.number),previous.watch)? }
-                else { ftll.worktree.local_pull(dir,.Number(previous.number),previous.watch)? }
-            if linked == previous { return ForgeResult {} }
-            ForgeResult { event: .Some(.ThreadPrUpdated { thread: id.clone(), pr: move linked }) }
+            let report: Option<ftll.protocol.PullsView> = .None
+            let (_,linked) = if managed {
+                let reply = rpc.request<ftll.protocol.PullRead>(.Request(.RepoPullRead { project: job.project.id.clone(),
+                    selector: .Number(previous.number),fresh: !job.background }),60000)?
+                let .Found { view_,login } = reply else { fail move_conflict("Cannot refresh the linked pull request") }
+                if previous.watch {
+                    let (page,_) = ftll.worktree.review_page(view_)?
+                    page.me = login.clone()
+                    report = .Some(move page)
+                }
+                ftll.worktree.pull_info(view_,previous.watch)?
+            } else { ftll.worktree.local_pull(dir,.Number(previous.number),previous.watch)? }
+            if linked.number != previous.number { fail move_conflict("The linked pull request changed") }
+            if linked.state is .Closed | .Merged { linked.watch = false }
+            if linked == previous { return ForgeResult { report,previous: .Some(previous.clone()) } }
+            ForgeResult { report,previous: .Some(previous.clone()),event: .Some(.ThreadPrUpdated { thread: id.clone(), pr: move linked }) }
         }
         .Issues(.Plain(.Link { number,.. })) => {
             let issue: Option<ftll.protocol.ThreadIssue> = .None
@@ -217,7 +232,21 @@ priv fn prepare_forge(worker: Worker, job: ForgeJob) -> Prepared
 priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, now: i64)
     -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,call.request,{ =>
+        if result.report is .Some(page) && result.previous is .Some(before) && call.command is .Core(.GitPrRefresh { thread }) {
+            let owner = changing(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
+            if owner.pr != .Some(before.clone()) { return .Err(.Store(.Invalid)) }
+            let next = match result.event { .Some(.ThreadPrUpdated { pr,.. }) => pr.clone(), _ => before.clone() }
+            notify_watch(db,owner,next,page,now) catch { e => return .Err(.Store(e)) }
+        }
         if result.event is .Some(event) {
+            if result.previous is .Some(before) && event is .ThreadPrUpdated { thread,pr } {
+                let current = changing(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
+                if current.pr != .Some(before.clone()) { return .Err(.Store(.Invalid)) }
+                if before.watch && !pr.watch {
+                    let _ = db.execute("DELETE FROM git_pr_marks WHERE thread=?1 AND key=?2",
+                        [.Text(thread.value.clone()),.Text("watch:${pr.number}")]) catch { e => return .Err(.Store(e)) }
+                }
+            }
             if event is .ThreadPrUnlinked { thread } {
                 let owner = thread_record(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
                 if owner.pr is .Some(pr) {

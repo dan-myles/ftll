@@ -282,11 +282,16 @@ priv fn owner_command(json: str) -> ftll.protocol.autopilot.Command fails { ftll
     std.json.decode<ftll.protocol.autopilot.Command>(std.json.encode(fields)) catch { _ => fail conflict("Invalid Autopilot command") }
 }
 
-priv fn local(dir: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str needs { Host, Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
-    let .Command { request, json, .. } = work else { fail conflict("Autopilot jobs require repository transport") }
+priv fn local(dir: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str needs { std.sys.Random, Host, Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+
     let db = ftll.store.connect(Host.path(),false)?
     defer ftll.store.close(move db)
     db.busy_timeout(5000)?
+    if work is .Event { log,json,.. } {
+        wake_pull(db,dir,log,json,std.time.wall_ns()/1000000)?
+        return ""
+    }
+    let .Command { request, json, .. } = work else { fail conflict("Autopilot jobs require repository transport") }
     let cmd = owner_command(json)?
     if cmd is .Candidate { thread, entry } { return preview(db,dir,thread,entry)? }
     let result = control(db,request,cmd,false,std.time.wall_ns()/1000000)?
@@ -305,7 +310,7 @@ priv fn local(dir: str, work: ftll.construct.Work, live: Option<view ftll.constr
 }
 
 pub fn serve_work(dir: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str
-    needs { Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.construct.Rejected } {
+    needs { std.sys.Random, Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.construct.Rejected } {
     provide { Mirrors(dir.clone()) } {
         local(dir,work,live) catch {
             ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail conflict("Autopilot storage failed")

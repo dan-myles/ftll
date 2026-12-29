@@ -45,7 +45,13 @@ pub fn Mirror.source(m: Mirror, machine: ftll.protocol.MachineId, heads: Vec<str
 priv fn source(machine: ftll.protocol.MachineId, url: str, key: ftll.protocol.RepoKey, initial: bool) -> ftll.protocol.CloneSource
     needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
     let m = open(Checkouts.root(),url)?
-    refresh(m,false)?
+    // A checkout may start from the last atomic fetch. Explicit pulls and
+    // publication still need a successful upstream read.
+    refresh(m,false) catch {
+        ftll.construct.Rejected { code,message } => {
+            if !has_snapshot(m)? { fail ftll.construct.Rejected { code,message } }
+        }
+    }
     let heads: Vec<str> = []
     if !initial {
         let .Heads { heads: known } = Checkouts.ask(machine,.Heads { repo: key.clone() })? else { fail reject("Missing checkout revisions.") }
