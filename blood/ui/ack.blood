@@ -48,6 +48,16 @@ priv fn create_thread(mut app: App, prompt: str) needs { Client } {
 // The host has already checked the originating window and thread. A command
 // may complete after another action or an edit to the same field.
 pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool {
+    if app.models.request == .Some(serial) {
+        app.models.request = .None
+        if reply is .Core(.Models { models, default_ }) {
+            app.models.available = models.clone()
+            if app.models.id.is_empty() { app.models.id = default_.clone() ?? "" }
+            update_model(mut app)
+            filter_models(mut app.models)
+        } else { app.problem = "Expected a list of models" }
+        return false
+    }
     if app.creating is .Some(pending) && pending.serial == serial {
         if reply is .Core(.Thread { thread }) { return created(mut app, thread) }
         reject(mut app, serial, "Expected a new thread")
@@ -70,7 +80,8 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
-    if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
+    if app.models.request == .Some(serial) { app.models.request = .None; app.models.picker = .Closed }
+    else if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
     else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None }
     else if app.serial != serial { return }
     app.problem = reason.clone()

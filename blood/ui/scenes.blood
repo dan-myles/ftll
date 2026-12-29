@@ -58,7 +58,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         } else { follow_link(mut app, "ftll://new?project=p-ftll&prompt=Explain+how+the+diff+panel+keeps+the+cursor+visible.") }
         return .Some(move app)
     }
-    if name == "composer-idle" || name == "composer-queue" || name == "sent-image-loading" || name == "sent-image-missing" {
+    if name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "sent-image-loading" || name == "sent-image-missing" {
         composer_scene(mut app, name)
         return .Some(move app)
     }
@@ -133,9 +133,26 @@ priv fn markdown_sample() -> str {
     "A heading\n=========\n\nA paragraph with *emphasis across\ntwo lines* and café.\r\n\r\n1. First\n\n   Another paragraph\n\n   - Nested\n\n     ~~~blood\n     let x = 1\n     ~~~\n\n2. Second\n\n> A quote\n> spanning lines\n\n~~~blood\nlet y = 2\n~~~\n\n````blood\nlet z = 3\n````\n\nA | B\n--- | ---\na\\|b | `c|d`\n\nA [reference][guide].\n\n[guide]: https://example.org/\n"
 }
 
+priv fn scene_model(id: str, name: str, move variants: Vec<str>, context: u64) -> ftll.protocol.ModelInfo {
+    let images = !variants.is_empty()
+    ftll.protocol.ModelInfo { id: "opencode/$id", name: name.clone(), provider: "opencode", provider_name: "OpenCode", images, variants: move variants, context: .Some(context) }
+}
+
 priv fn composer_scene(mut app: App, name: str) {
     app.thread = ftll.protocol.ThreadId { value: "t-sqlite" }
-    app.model = "DeepSeek V4.1 Flash Free"
+    app.models = Models {
+        id: "opencode/deepseek-v4.1-flash-free", variant: "high",
+        available: [
+            scene_model("big-pickle", "Big Pickle", [], 200000),
+            scene_model("deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", ["low", "high", "max"], 200000),
+            scene_model("muse-ember-1.1-free", "Muse Ember 1.1 Free", ["minimal", "low", "medium", "high"], 1048576),
+            scene_model("nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free", [], 262144)
+        ]
+    }
+    app.composer.usage = .Some(ftll.protocol.Usage { context_tokens: 48200 })
+    update_model(mut app)
+    if name == "composer-models" { app.models.picker = .Model; filter_models(mut app.models) }
+    app.recent = ["Stream replies into the transcript", "Split the protocol into modules"]
     app.status = "Event log in SQLite"
     let running = name == "composer-queue"
     item(mut app, .UserMessage { text: "Where does the daemon write events?", attachments: [

@@ -3,6 +3,10 @@ namespace ftll.ui
 @derive(Copy, Eq)
 pub enum Command {
     New
+    Model
+    Effort
+    Queue
+    Steer
     CopyPrompt
     Find
     Stop
@@ -17,6 +21,7 @@ pub struct CommandEntry {
     id: str
     title: str
     command: Command
+    shift: bool = false
     chord: u32 = 0
     shortcut: str = ""
 }
@@ -37,10 +42,14 @@ priv fn commands(app: App) -> Vec<CommandEntry> {
     ]
     if !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
+        entries.push(CommandEntry { id: "composer.pickModel", title: "Choose a model", command: .Model, chord: 'm', shift: true, shortcut: "⇧⌘M" })
+        entries.push(CommandEntry { id: "composer.pickEffort", title: "Choose an effort", command: .Effort, chord: 'e', shift: true, shortcut: "⇧⌘E" })
         entries.push(CommandEntry { id: "composer.copyPromptLink", title: "Copy prompt link", command: .CopyPrompt })
         entries.push(CommandEntry { id: "thread.find", title: "Find in thread", command: .Find, chord: 'f', shortcut: "⌘F" })
     }
     if app.run.is_some() {
+        entries.push(CommandEntry { id: "composer.queue", title: "Queue the message", command: .Queue })
+        entries.push(CommandEntry { id: "composer.steer", title: "Steer the agent with the message", command: .Steer })
         entries.push(CommandEntry { id: "thread.stop", title: "Stop thread", command: .Stop })
     }
     entries.push(CommandEntry { id: "settings.open", title: "Settings", command: .Settings, chord: ',', shortcut: "⌘," })
@@ -77,6 +86,10 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = root.child("shell").child("thread")
     match command {
         .New => .Reset
+        .Model => .Picker(.Model)
+        .Effort => .Picker(.Effort)
+        .Queue => .Submit
+        .Steer => .Steer
         .CopyPrompt => .CopyPrompt
         .Stop => .Stop
         .Sidebar => .Sidebar

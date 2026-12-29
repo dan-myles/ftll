@@ -25,6 +25,7 @@ pub struct App {
     review: Option<DraftLink> = .None
     project_id: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     project: str = ""
+    models: Models = Models {}
     model: str = ""
     age: str = ""
     recent: Vec<str> = []
@@ -88,6 +89,10 @@ pub enum Msg {
     Pick(u64, ui.Id)
     Query(str)
     NewDraft(str)
+    Picker(Picker)
+    PickMove(bool)
+    ModelQuery(str)
+    PickModel(u64)
     CopyPrompt
     CancelPrompt
     OpenPrompt
@@ -104,6 +109,8 @@ pub fn reset_thread(mut app: App) {
     app.terminal_offset = 0
     app.terminal_size = .None
     app.terminal_title = "Terminal"
+    app.models = Models {}
+    app.model = ""
     app.find = Find {}
     app.transcript = Transcript { host: app.transcript.host }
     app.composer = ftll.protocol.ComposerState {}
@@ -243,6 +250,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if app.palette.open { app.palette = Palette {} }
             else {
                 app.find = Find {}
+                app.models.picker = .Closed
                 palette_search(mut app, "")
                 cmds.focus(ui.key("page").child("layers").child("picker").child("center").child("palette").child("input").child("query"))
             }
@@ -255,6 +263,13 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Query(text) => palette_search(mut app, text)
         .Reset => create_thread(mut app, "")
         .NewDraft(text) => create_thread(mut app, text)
+        .Picker(kind) => open_picker(mut app, kind, mut cmds)
+        .PickModel(i) => select_model(mut app, i)
+        .PickMove(back) => {
+            let n = app.models.choices.len()
+            if n > 0 { app.models.selected = (app.models.selected + (if back { n - 1 } else { 1 })) % n }
+        }
+        .ModelQuery(text) => { app.models.query = move text; filter_models(mut app.models) }
         .CopyPrompt => copy_prompt_link(mut app)
         .CancelPrompt => { app.review = .None; app.creating = .None }
         .OpenPrompt => { if app.review is .Some(draft) { let value = draft.prompt.clone(); create_thread(mut app, value) } }
@@ -284,7 +299,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             if !app.palette.open && app.review.is_none() {
                 for entry in commands(app) {
                     if entry.chord != 0 && entry.command != .Settings {
-                        v.key(.Char { ch: entry.chord }, ui.Mods { cmd: true }, command_message(entry.command, root))
+                        v.key(.Char { ch: entry.chord }, ui.Mods { cmd: true, shift: entry.shift }, command_message(entry.command, root))
                     }
                 }
                 v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, command_message(.Terminal, root))
@@ -297,6 +312,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             shell_view(app, mut v)
             if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
             else if app.palette.open { palette_view(app, mut v, root) }
+            else if app.models.picker != .Closed { model_picker(app, mut v) }
         }
         return
     }

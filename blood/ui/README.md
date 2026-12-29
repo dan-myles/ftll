@@ -76,3 +76,10 @@ searches once per revision on Return and moves through matching items.
 Use follow_link for FTLL links in loaded projects. The review sheet only
 creates a draft after an explicit click. Pairing links, opening other
 projects, and native URL dispatch are pending.
+
+Opening the model picker requests ModelList for the current project. The
+host passes replies to acknowledge with the originating request serial.
+ThreadConfigured selects the model and effort, including changes on other
+clients. The context meter prefers the reported window over the model limit.
+The composer-models scene supplies the catalog directly. Provider filters,
+account names and manual models from settings still need wiring.

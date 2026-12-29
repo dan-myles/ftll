@@ -55,6 +55,7 @@ pub layer Scripted: Client {
             .RunInterrupt { thread, run } => [.Core(.RunFinished { thread: thread.clone(), run: run.clone(), outcome_: .Interrupted { reason: "Stopped" } })]
             .QueueRemove { thread, id } => [.Core(.QueueRemoved { thread: thread.clone(), id: id.clone() })]
             .QueueMove { thread, id, to } => [.Core(.QueueMoved { thread: thread.clone(), id: id.clone(), to })]
+            .ThreadConfigure { thread, model, variant } => [.Core(.ThreadConfigured { thread: thread.clone(), model: model.clone(), variant: variant.clone() })]
             .QueueUpdate { thread, id, text } => [.Core(.QueueUpdated { thread: thread.clone(), id: id.clone(), text: text.clone() })]
             .QueueSendNow { thread, id } => {
                 let .Some(row) = context.queued else { fail Unavailable { reason: "Message is no longer queued" } }
@@ -97,6 +98,15 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
     match e {
         .QueueRemoved { thread, id } => {
             if thread == app.thread && app.editing == .Some(id.clone()) { cancel_edit(mut app) }
+        }
+        .ThreadConfigured { thread, model, variant } => {
+            if app.thread == thread {
+                app.models.id = model.clone() ?? ""
+                app.models.variant = variant.clone() ?? ""
+                app.model = app.models.id.clone()
+                update_model(mut app)
+                filter_models(mut app.models)
+            }
         }
         .ThreadRenamed { thread, title } | .ThreadTitled { thread, title } => {
             if thread == app.thread { app.status = title.clone() }
@@ -197,7 +207,12 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     }
     for item in snapshot.items { upsert(mut app, item) }
     for run in snapshot.runs { if run.status is .Running { app.run = .Some(run.id.clone()) } }
+    if app.project_id != snapshot.thread.project { app.models = Models {} }
     app.project_id = snapshot.thread.project.clone()
     app.status = snapshot.thread.title.clone()
     app.model = snapshot.thread.model.clone() ?? snapshot.thread.backend.clone()
+    app.models.id = snapshot.thread.model.clone() ?? ""
+    app.models.variant = snapshot.thread.variant.clone() ?? ""
+    update_model(mut app)
+    filter_models(mut app.models)
 }

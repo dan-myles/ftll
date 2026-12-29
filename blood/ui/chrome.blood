@@ -91,17 +91,28 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         v.row("controls", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.icon(mut v, "attach", ftll.design.GLYPH_PLUS, t.ink2)
-            ftll.design.label(mut v, t, "model", app.model, ftll.design.TEXT_UI_STRONG, t.ink)
-            ftll.design.icon(mut v, "model-list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+            v.row("model", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "name", if app.model.is_empty() { "Model" } else { app.model.clone() }, ftll.design.TEXT_CAPTION, t.ink)
+                ftll.design.icon(mut v, "model-list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+            }
+            v.on_click(.Picker(.Model))
+            v.describe_label("Choose a model")
+            if !app.models.variant.is_empty() || (active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty()) {
+                v.row("effort", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+                    ftll.design.label(mut v, t, "variant", if app.models.variant.is_empty() { "Default" } else { app.models.variant.clone() }, ftll.design.TEXT_CAPTION, t.ink2)
+                    ftll.design.icon(mut v, "list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+                }
+                v.on_click(.Picker(.Effort))
+                v.describe_label("Choose an effort")
+            }
             ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
             ftll.design.label(mut v, t, "mode", "Ask before changes", ftll.design.TEXT_UI, t.ink)
             v.spacer("fill", .Fill, .Hug)
-            if !app.draft.is_empty() || !app.attachments.is_empty() || app.run.is_none() {
-                icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit)
-            }
-            if app.run.is_some() {
-                icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop)
-            }
+            let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 })
+            if width >= ftll.design.SIZE_PROSE { context_usage(app, mut v) }
+            let filled = !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
+            if filled || app.run.is_none() { delivery_button(mut v, t, false, filled && app.pending_submit.is_none() && app.creating.is_none()) }
+            if app.run.is_some() { delivery_button(mut v, t, true, true) }
         }
     }
 }

@@ -18,8 +18,8 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/logins.rs |  | Missing |
 | composer/mentions.rs |  | Missing |
 | composer/mod.rs | chrome.blood | Partial |
-| composer/pickers.rs |  | Missing |
-| composer/popovers.rs |  | Missing |
+| composer/pickers.rs | pickers.blood, chrome.blood | Partial |
+| composer/popovers.rs | pickers.blood | Partial |
 | composer/prefs.rs |  | Missing |
 | composer/queue.rs | composer.blood, client.blood | Partial |
 | composer/references.rs |  | Missing |
