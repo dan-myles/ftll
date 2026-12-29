@@ -29,7 +29,7 @@ priv fn host_choices(app: App) -> Vec<ftll.protocol.MachineId> {
 priv fn host_chip(app: App, mut v: ui.View<Msg>, compact: bool) {
     if host_choices(app).len() < 2 { return }
     let pin = app.side.places.lookup(app.project_id.value)
-    let label = if pin.is_some() { side_machine_name(app,pin) } else { "Any machine" }
+    let label = if pin.is_some() { side_machine_name(app,pin) } else { app.theme.word("Any machine") }
     let open = app.nav.sheet is .Some(r) && r.area == .Machines && r.path == "host-picker"
     let icon = compact || v.measure_text(label,app.theme.font(ftll.design.TEXT_UI)) > 140.0
     ftll.design.composer_choice(mut v,app.theme,"host-chip",if icon { "" } else { label.clone() },if icon { ftll.design.GLYPH_SERVER } else { "" },open)
@@ -57,14 +57,14 @@ priv fn host_menu(app: App, mut v: ui.View<Msg>) {
         v.col("place",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom } }) { mut v =>
             let style = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t,.Float) })
             v.col("picker",ui.Box { max_w: ftll.design.SIZE_GREETING, style, pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.label(mut v,t,"title","Run this thread on",ftll.design.TEXT_UI_STRONG,t.ink3)
+                ftll.design.label(mut v,t,"title",t.word("Run this thread on"),ftll.design.TEXT_UI_STRONG,t.ink3)
                 v.scroll("hosts",ui.Box { max_h: (v.height()-bottom-96.0).clamp(ftll.design.SIZE_ROW_TWO,340.0) }) { mut v =>
-                    ftll.design.row(mut v,t,"auto","Any machine",ftll.design.Row { detail: "Now on $here", selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
+                    ftll.design.row(mut v,t,"auto",t.word("Any machine"),ftll.design.Row { detail: "Now on $here", selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
                     v.on_click(.Machines(.ChooseHost(app.thread.clone(),.None)))
                     for id in host_choices(app) {
                         let issue = thread_host_issue(app,id)
                         let label = side_machine_name(app,.Some(id.clone()))
-                        let detail = if f.home == .Some(id.clone()) { "Construct" } else { "Satellite" }
+                        let detail = if f.home == .Some(id.clone()) { t.word("Construct") } else { t.word("Satellite") }
                         if !issue.is_empty() { detail.push(" · $issue") }
                         else if !(for c in app.side.list.projects[p].checkouts { if c.machine == id { break true } } else { false }) { detail.push(" · Clones first") }
                         let chosen = pin == .Some(id.clone())
@@ -72,7 +72,7 @@ priv fn host_menu(app: App, mut v: ui.View<Msg>) {
                         if issue.is_empty() { v.on_click(.Machines(.ChooseHost(app.thread.clone(),.Some(id.clone())))) }
                     }
                 }
-                ftll.design.paragraph(mut v,t,"hint","Changing machines moves your draft and removes the original thread only if it stays empty.",t.ink2,ftll.design.TEXT_CAPTION)
+                ftll.design.paragraph(mut v,t,"hint",t.word("Changing machines moves your draft and removes the original thread only if it stays empty."),t.ink2,ftll.design.TEXT_CAPTION)
             }
         }
     }

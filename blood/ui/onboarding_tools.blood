@@ -50,7 +50,7 @@ priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
     let name = p.construct
     if ob.installing_tools && !ob.busy.is_empty() {
         if es { setup_copy(t, mut v, width, "Instalando Executor…", "Tu constructo iniciará el servicio al terminar la instalación.") }
-        else { setup_copy(t, mut v, width, "Installing Executor…", "Your construct will start the service when the installation finishes.") }
+        else { setup_copy(t, mut v, width, t.word("Installing Executor…"), t.word("Your construct will start the service when the installation finishes.")) }
         let stage: u64 = if executor_running(ob) { 3 } else if ob.executor is .Some(service) && service.managed {
             if service.state == .NotInstalled { 1 } else { 2 }
         } else { 0 }
@@ -71,7 +71,7 @@ priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
         return ""
     }
     if es { setup_copy(t, mut v, width, "Configura Executor.", "Executor permite que los agentes usen las herramientas conectadas. Las claves se quedan en $name.") }
-    else { setup_copy(t, mut v, width, "Set up Executor.", "Executor makes connected tools available to agents. Keys stay on $name.") }
+    else { setup_copy(t, mut v, width, t.word("Set up Executor."), "Executor makes connected tools available to agents. Keys stay on $name.") }
     v.col("options", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
         setup_choice(t, mut v, "managed", if es { "Dejar que FTLL lo gestione" } else { "Let FTLL manage it" },
             if es { "Instalar e iniciar Executor aquí." } else { "Install and start Executor here." }, ob.managed, .Manage(true))
@@ -101,7 +101,7 @@ priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
 priv fn setup_login(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
     let es = t.language == .Spanish
     if es { setup_copy(t, mut v, width, "¿Iniciar FTLL al iniciar sesión?", "Inicia tu constructo cuando accedas a este Mac.") }
-    else { setup_copy(t, mut v, width, "Start FTLL at login?", "Start your construct when you sign in to this Mac.") }
+    else { setup_copy(t, mut v, width, t.word("Start FTLL at login?"), t.word("Start your construct when you sign in to this Mac.")) }
     let title = if es { "Iniciar al iniciar sesión" } else { "Start at login" }
     v.col("login", ui.Box {}) { mut v =>
         ftll.design.rule(mut v, t, "before")
@@ -116,7 +116,7 @@ priv fn setup_login(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
     }
     let detail = if p.setup.start {
         if es { "Añade el agente ~/Library/LaunchAgents/dev.ftll.up.plist, que ejecuta ftll up al iniciar sesión y lo reinicia si se detiene. Usa ftll service uninstall para eliminarlo." }
-        else { "Adds the launch agent ~/Library/LaunchAgents/dev.ftll.up.plist, which runs ftll up when you log in and restarts it if it stops. ftll service uninstall removes it." }
+        else { t.word("Adds the launch agent ~/Library/LaunchAgents/dev.ftll.up.plist, which runs ftll up when you log in and restarts it if it stops. ftll service uninstall removes it.") }
     } else if es { "FTLL se inicia al abrir esta app y se detiene al cerrar sesión." } else { "FTLL starts when you open this app and stops when you log out." }
     ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.TEXT_UI)
 }

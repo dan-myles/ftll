@@ -127,7 +127,7 @@ priv fn attachment_rows(app: App, mut v: ui.View<Msg>) {
                     if file.art is .Some(art) {
                         ftll.design.artwork(mut v, "preview", art, std.num.min(112.0, (h - 4.0) / art.aspect))
                         v.describe_image(label)
-                        icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, "Copy image", .CopyAttachment(path.clone()))
+                        icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, t.word("Copy image"), .CopyAttachment(path.clone()))
                     } else { ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.ink3) }
                     if !file.problem.is_empty() { label.push(" · ${file.problem}") }
                     else if file.serial != 0 { label.push(" · Reading…") }
@@ -135,7 +135,7 @@ priv fn attachment_rows(app: App, mut v: ui.View<Msg>) {
                     else if file.size > 0 { label.push(" · ${file.size} B") }
                 }
                 v.text_box("name", label, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
-                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove", .Detach(i))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Remove"), .Detach(i))
             }
         }
     }

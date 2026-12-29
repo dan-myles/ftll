@@ -59,11 +59,11 @@ priv fn overview_view(app: App, mut v: ui.View<Msg>) {
         v.row("title", ui.Box { gap: 18.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
             if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "construct", mark, 88.0) }
             v.col("heading", ui.Box { gap: 6.0 }) { mut v =>
-                ftll.design.paragraph(mut v, t, "title", "While you were away", t.ink, ftll.design.FONT_DISPLAY)
+                ftll.design.paragraph(mut v, t, "title", t.word("While you were away"), t.ink, ftll.design.FONT_DISPLAY)
                 if state.brief is .Some(b) && b.from_ > 0 { ftll.design.label(mut v, t, "since", brief_since(b.from_, app.zone_seconds), ftll.design.TEXT_UI, t.ink2) }
             }
             if state.brief is .Some(brief) {
-                ftll.design.button(mut v, t, "read", "Mark as read", .Files(.Overview(.Dismiss(brief.to))))
+                ftll.design.button(mut v, t, "read", t.word("Mark as read"), .Files(.Overview(.Dismiss(brief.to))))
             }
         }
         if decision_current(app.files.inbox) is .Some(i) {
@@ -76,12 +76,12 @@ priv fn overview_view(app: App, mut v: ui.View<Msg>) {
             for i in 0..digest.titles.len() { ftll.design.paragraph(mut v, t, "digest-$i", digest.titles[i], t.ink2) }
         }
         if state.brief is .Some(brief) {
-            brief_rows(mut v, t, "Blocked", brief.blocked)
-            brief_rows(mut v, t, "Failed", brief.failed)
-            brief_rows(mut v, t, "Decisions", brief.decisions)
-            brief_rows(mut v, t, "Unread", brief.unread)
-            brief_rows(mut v, t, "Completed", brief.completed)
-            brief_rows(mut v, t, "Merged", brief.merged)
+            brief_rows(mut v, t, t.word("Blocked"), brief.blocked)
+            brief_rows(mut v, t, t.word("Failed"), brief.failed)
+            brief_rows(mut v, t, t.word("Decisions"), brief.decisions)
+            brief_rows(mut v, t, t.word("Unread"), brief.unread)
+            brief_rows(mut v, t, t.word("Completed"), brief.completed)
+            brief_rows(mut v, t, t.word("Merged"), brief.merged)
         }
     }
 }

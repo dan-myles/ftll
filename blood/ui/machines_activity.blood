@@ -3,22 +3,22 @@ namespace ftll.ui
 priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
     let builds = app.machines.page == .Builds
-    if builds { ftll.design.label(mut v, t, "title", "Builds", ftll.design.BRAND_PAGE_TITLE, t.ink) }
+    if builds { ftll.design.label(mut v, t, "title", t.word("Builds"), ftll.design.BRAND_PAGE_TITLE, t.ink) }
     if f.activity is .Some(activity) {
         if builds { build_list(app, f, activity, mut v) } else { device_list(app, f, activity, mut v) }
-    } else { ftll.design.paragraph(mut v, t, "unknown", "The Construct hasn’t reported fleet activity.", t.ink3) }
+    } else { ftll.design.paragraph(mut v, t, "unknown", t.word("The Construct hasn’t reported fleet activity."), t.ink3) }
     if !builds && !app.machines.lease.is_empty() { return }
-    ftll.design.heading(mut v, t, "hosts", "Hosts")
+    ftll.design.heading(mut v, t, "hosts", t.word("Hosts"))
     for e in f.machines {
         let .Some(h) = e.host else { continue }
         if builds && !h.roles.build || !builds && !h.roles.devices { continue }
         let m = e.machine
         v.row(m.id.value, ui.Box { align: .Center }) { mut v =>
-            let capacity = if m.status == .Offline { "Offline" } else if builds { "${h.builds_running}/${h.roles.build_slots} builds" } else { "${h.devices_leased}/${h.device_capacity} devices" }
+            let capacity = if m.status == .Offline { t.word("Offline") } else if builds { "${h.builds_running}/${h.roles.build_slots} builds" } else { "${h.devices_leased}/${h.device_capacity} devices" }
             ftll.design.row(mut v, t, "host", m.display_name(), ftll.design.Row { detail: capacity })
             v.on_click(.Machines(.Host(m.id.value.clone())))
             if builds && app.machines.build_host != m.id.value {
-                machine_button(mut v,t,"filter","Show builds",.BuildHost(m.id.value.clone()))
+                machine_button(mut v,t,"filter",t.word("Show builds"),.BuildHost(m.id.value.clone()))
             }
             if f.admin && m.status == .Online {
                 for c in h.capabilities {
@@ -27,7 +27,7 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
                     if c.reason is .Some(reason) { ftll.design.paragraph(mut v,t,"issue-${c.key}",reason,t.failure) }
                     if c.key != "simlock" && c.key != "baku" { continue }
                     let tool: ftll.protocol.fleet.Tool = if c.key == "simlock" { .Simlock } else { .Baku }
-                    ask_machine(mut v, t, c.key, "Install ${c.key}", "Install ${c.key} on ${m.display_name()}?", "FTLL will download and run the installer on this machine.", .Fleet(.Setup { machine: m.id.clone(), tool }))
+                    ask_machine(mut v, t, c.key, "Install ${c.key}", "Install ${c.key} on ${m.display_name()}?", t.word("FTLL will download and run the installer on this machine."), .Fleet(.Setup { machine: m.id.clone(), tool }))
                 }
             }
         }
@@ -42,10 +42,10 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
             let name = s.build_host.clone()
             for e in f.machines { if e.machine.id.value == s.build_host { name = e.machine.display_name() } }
             ftll.design.label(mut v,t,"filter",name,ftll.design.TEXT_UI_STRONG,t.ink)
-            machine_button(mut v,t,"reset","All hosts",.BuildHost(""))
+            machine_button(mut v,t,"reset",t.word("All hosts"),.BuildHost(""))
         }
         if !s.thread_panel && (!app.thread.value.is_empty() || s.thread_builds) {
-            machine_button(mut v,t,"thread",if s.thread_builds { "All threads" } else { "Current thread only" },.ThreadBuilds)
+            machine_button(mut v,t,"thread",if s.thread_builds { t.word("All threads") } else { t.word("Current thread only") },.ThreadBuilds)
         }
     }
     let shown = false
@@ -54,8 +54,8 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
         if !s.build_host.is_empty() && !(b.host is .Some(id) && id.value == s.build_host) { continue }
         shown = true
         let open = b.id == s.build
-        let label = if b.cancelling ?? false { "Cancelling" } else {
-            match b.state { .Queued => "Queued", .Syncing => "Syncing", .Running => "Running", .Succeeded => "Passed", .Failed => "Failed", .Cancelled => "Cancelled", .Lost => "Lost" }
+        let label = if b.cancelling ?? false { t.word("Cancelling") } else {
+            match b.state { .Queued => t.word("Queued"), .Syncing => t.word("Syncing"), .Running => t.word("Running"), .Succeeded => t.word("Passed"), .Failed => t.word("Failed"), .Cancelled => t.word("Cancelled"), .Lost => t.word("Lost") }
         }
         let status: ftll.design.Status = match b.state { .Queued | .Cancelled => .Idle, .Lost | .Failed => .Failed, .Succeeded => .Done, _ => .Running }
         let detail = b.commit.clone()
@@ -75,7 +75,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
             ftll.design.row(mut v, t, "build", b.target.clone() ?? b.command.clone(), ftll.design.Row { status: .Some(status), meta: label.clone(), detail: detail.clone(), selected: open })
             v.on_click(.Machines(.Log(b.id.clone())))
             if !b.state.is_done() && !(b.cancelling ?? false) {
-                ask_machine(mut v, t, "stop", "Cancel", "Cancel this build?", b.command, .Build(.Cancel { build: b.id.clone() }))
+                ask_machine(mut v, t, "stop", t.word("Cancel"), t.word("Cancel this build?"), b.command, .Build(.Cancel { build: b.id.clone() }))
             }
         }
         if b.error is .Some(e) { ftll.design.paragraph(mut v, t, "error-${b.id}", e, t.failure) }
@@ -87,12 +87,12 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
         ftll.design.card(mut v, t, "log") { mut v =>
             ftll.design.paragraph(mut v, t, "command", b.command, t.ink, ftll.design.TEXT_FIGURE)
             if !s.log.is_empty() { ftll.design.paragraph(mut v, t, "output", s.log, t.ink2, ftll.design.TEXT_FIGURE) }
-            if b.log_len > s.offset { machine_button(mut v, t, "more", "Load more output", .Log(b.id.clone())) }
+            if b.log_len > s.offset { machine_button(mut v, t, "more", t.word("Load more output"), .Log(b.id.clone())) }
             for file in b.artifacts { ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { meta: "${file.size} bytes" }) }
-            ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(b.thread.clone()))
+            ftll.design.button(mut v, t, "thread", t.word("Open thread"), .WatchThread(b.thread.clone()))
         }
     }
-    if !shown { ftll.design.paragraph(mut v, t, "empty", "No builds in this view.", t.ink3) }
+    if !shown { ftll.design.paragraph(mut v, t, "empty", t.word("No builds in this view."), t.ink3) }
 }
 
 priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fleet.Activity, mut v: ui.View<Msg>) {
@@ -102,7 +102,7 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
         for lease in a.leases {
             if lease.id == focus { device_view(app, f, lease, true, mut v); return }
         }
-        machine_button(mut v,t,"back","All devices",.Watch(""))
+        machine_button(mut v,t,"back",t.word("All devices"),.Watch(""))
         return
     }
     let count: u64 = 0
@@ -115,13 +115,13 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
         count += 1
     }
     v.row("devices",ui.Box { align: .Center }) { mut v =>
-        let detail = if count == 0 { "No active leases." } else if count == 1 { "1 active lease" } else { "$count active leases" }
+        let detail = if count == 0 { t.word("No active leases.") } else if count == 1 { "1 active lease" } else { "$count active leases" }
         if common { for e in f.machines { if e.machine.id.value == host { detail.push(" on ${e.machine.display_name()}") } } }
         v.col("summary",ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.label(mut v,t,"title","Devices",ftll.design.BRAND_PAGE_TITLE,t.ink)
+            ftll.design.label(mut v,t,"title",t.word("Devices"),ftll.design.BRAND_PAGE_TITLE,t.ink)
             ftll.design.label(mut v,t,"count",detail,ftll.design.TEXT_UI,t.ink2)
         }
-        if common && !host.is_empty() { machine_button(mut v,t,"manage","Manage host",.Host(host.clone())) }
+        if common && !host.is_empty() { machine_button(mut v,t,"manage",t.word("Manage host"),.Host(host.clone())) }
     }
     let cols = if v.width() >= 1060.0 && a.leases.len() > 1 { 2u64 } else { 1u64 }
     for row in 0..((a.leases.len()+cols-1)/cols) {
@@ -136,7 +136,7 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
 }
 
 priv fn release_device(mut v: ui.View<Msg>, t: ftll.design.Theme, lease: ftll.protocol.fleet.Lease) {
-    ask_machine(mut v,t,"release","Release","Release ${lease.model}?","This ends the lease and disconnects the device from its thread.",.Fleet(.Release { lease: lease.id.clone() }))
+    ask_machine(mut v,t,"release",t.word("Release"),"Release ${lease.model}?",t.word("This ends the lease and disconnects the device from its thread."),.Fleet(.Release { lease: lease.id.clone() }))
 }
 
 priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protocol.fleet.Lease, focus: bool, mut v: ui.View<Msg>) {
@@ -148,7 +148,7 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
     let info = "$system ${lease.os} · $host"
     let left = lease.expires-app.now_ms
     if app.now_ms > 0 && left > 0 { info.push(" · ${(left+59999)/60000} min left") }
-    let title = if app.side.list.index.lookup(lease.thread) is .Some(index) { app.side.list.rows[index].data.title.clone() } else { "Open thread" }
+    let title = if app.side.list.index.lookup(lease.thread) is .Some(index) { app.side.list.rows[index].data.title.clone() } else { t.word("Open thread") }
     let phone = if s.phones[1].id == lease.id { s.phones[1] } else { s.phones[0] }
     let watching = phone.id == lease.id && left > 0
     let ready = watching && phone.slot.is_some()
@@ -156,12 +156,12 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
     v.col(lease.id,ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         v.row("name",ui.Box { justify: .Center, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             if focus && !s.thread_panel {
-                machine_button(mut v,t,"close","All devices",.Watch(""))
+                machine_button(mut v,t,"close",t.word("All devices"),.Watch(""))
                 v.spacer("start",.Fill,.Hug)
             }
             if ready { v.rect("live",ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(t.live) }) }) }
             ftll.design.label(mut v,t,"model",lease.model,ftll.design.TEXT_UI,t.ink)
-            let state = if ready { "Live" } else if left <= 0 { "Expired" } else if failed { "Unavailable" } else if watching { "Opening…" } else { "Leased" }
+            let state = if ready { t.word("Live") } else if left <= 0 { t.word("Expired") } else if failed { t.word("Unavailable") } else if watching { t.word("Opening…") } else { t.word("Leased") }
             ftll.design.label(mut v,t,"status",state,ftll.design.TEXT_FIGURE,t.ink2)
             if focus {
                 v.spacer("end",.Fill,.Hug)
@@ -179,7 +179,7 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
         v.row("thread",ui.Box { justify: .Center, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v,t,"title",title,ftll.design.TEXT_UI,t.ink2)
             v.on_click(.WatchThread(lease.thread.clone()))
-            if left > 0 { machine_button(mut v,t,"focus",if failed { "Retry" } else { "Focus" },.Watch(lease.id.clone())) }
+            if left > 0 { machine_button(mut v,t,"focus",if failed { t.word("Retry") } else { t.word("Focus") },.Watch(lease.id.clone())) }
         }
         v.row("details",ui.Box { justify: .Center, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v,t,"info",info,ftll.design.TEXT_FIGURE,t.ink3)
@@ -224,10 +224,10 @@ priv fn phone_mirror(app: App, phone: Phone, lease: ftll.protocol.fleet.Lease, f
 
 priv fn phone_buttons(lease: ftll.protocol.fleet.Lease, opening: u64, t: ftll.design.Theme, landscape: bool, mut v: ui.View<Msg>) {
     v.row("hardware", ui.Box { justify: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        if lease.platform == .Android { machine_button(mut v, t, "back", "Back", .Input(opening,.Button { button: .Back })) }
-        machine_button(mut v, t, "home", "Home", .Input(opening,.Button { button: .Home }))
-        machine_button(mut v, t, "lock", "Lock", .Input(opening,.Button { button: .Lock }))
-        machine_button(mut v, t, "rotate", "Rotate", .Input(opening,.Orientation { orientation: if landscape { "portrait" } else { "landscape-left" } }))
+        if lease.platform == .Android { machine_button(mut v, t, "back", t.word("Back"), .Input(opening,.Button { button: .Back })) }
+        machine_button(mut v, t, "home", t.word("Home"), .Input(opening,.Button { button: .Home }))
+        machine_button(mut v, t, "lock", t.word("Lock"), .Input(opening,.Button { button: .Lock }))
+        machine_button(mut v, t, "rotate", t.word("Rotate"), .Input(opening,.Orientation { orientation: if landscape { "portrait" } else { "landscape-left" } }))
     }
 }
 

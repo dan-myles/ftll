@@ -145,12 +145,12 @@ priv fn transport(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.row("speech", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         icon_button(mut v, t, "play", if s.paused { ftll.design.GLYPH_INLINE_PLAY } else { ftll.design.GLYPH_INLINE_PAUSE },
-            if s.paused { "Resume reading" } else { "Pause reading" }, .Voice(.Pause))
-        ftll.design.label(mut v, t, "label", "Read aloud", ftll.design.TEXT_UI_STRONG, t.ink)
+            if s.paused { t.word("Resume reading") } else { t.word("Pause reading") }, .Voice(.Pause))
+        ftll.design.label(mut v, t, "label", t.word("Read aloud"), ftll.design.TEXT_UI_STRONG, t.ink)
         ftll.design.meter(mut v, t, "progress", s.spoken / std.num.max(1, s.words).to_f32(), t.ink, t.line_strong)
         v.spacer("gap", .Fill, .Hug)
         let speeds = ["1×", "1.25×", "1.5×", "0.75×"]
         ftll.design.button(mut v, t, "speed", speeds[s.speed], .Voice(.Speed))
-        icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop reading", .Voice(.Stop))
+        icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, t.word("Stop reading"), .Voice(.Stop))
     }
 }

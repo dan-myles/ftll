@@ -79,16 +79,16 @@ priv fn review_rental(mut s: MachinesArea) {
 
 priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
-    ftll.design.label(mut v, t, "title", "Rented machines", ftll.design.BRAND_PAGE_TITLE, t.ink)
-    let .Some(r) = f.rent else { ftll.design.paragraph(mut v, t, "unknown", "Renting is unavailable. The Construct has not reported a provider.", t.ink2); return }
+    ftll.design.label(mut v, t, "title", t.word("Rented machines"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+    let .Some(r) = f.rent else { ftll.design.paragraph(mut v, t, "unknown", t.word("Renting is unavailable. The Construct has not reported a provider."), t.ink2); return }
     let p = r.provider
     let g = p.guard
     let cost = machine_cost(p.spent_micro_dollars)
-    ftll.design.row(mut v, t, "provider", p.account.clone() ?? p.name.clone(), ftll.design.Row { detail: "$cost spent · ${machine_cost(g.monthly_cap_micro_dollars)} monthly cap", meta: if p.connected { "Connected" } else { "Disconnected" } })
-    if p.warn { ftll.design.paragraph(mut v,t,"warn","You’ve used at least 80% of the monthly cap.",t.ink) }
-    if !p.connected { ftll.design.paragraph(mut v, t, "setup", "Connect Boat in Settings to manage rented machines.", t.ink2); return }
+    ftll.design.row(mut v, t, "provider", p.account.clone() ?? p.name.clone(), ftll.design.Row { detail: "$cost spent · ${machine_cost(g.monthly_cap_micro_dollars)} monthly cap", meta: if p.connected { t.word("Connected") } else { t.word("Disconnected") } })
+    if p.warn { ftll.design.paragraph(mut v,t,"warn",t.word("You’ve used at least 80% of the monthly cap."),t.ink) }
+    if !p.connected { ftll.design.paragraph(mut v, t, "setup", t.word("Connect Boat in Settings to manage rented machines."), t.ink2); return }
     if rental_limit(r) is .Some(reason) { ftll.design.paragraph(mut v,t,"limit",reason,t.failure) }
-    if f.admin { machine_button(mut v, t, "new", "Rent a machine", .Page(.AddRent)) }
+    if f.admin { machine_button(mut v, t, "new", t.word("Rent a machine"), .Page(.AddRent)) }
     for vm in r.machines {
         let name = vm.name
         let state = vm.provider_state
@@ -106,16 +106,16 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
             if f.admin {
                 v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     if rental_setup(vm) {
-                        machine_button(mut v,t,"progress","View setup",.SetupProgress(vm.id.clone()))
+                        machine_button(mut v,t,"progress",t.word("View setup"),.SetupProgress(vm.id.clone()))
                     } else if vm.op.is_none() {
                         if state == "running" {
-                            ask_machine(mut v, t, "drain", "Drain and stop", "Drain $name?", "New work stops now. Charges continue until existing work finishes and the machine stops.", .Provision(.Drain { id: vm.id.clone(), then: .Stop }))
-                            ask_machine(mut v, t, "now", "Stop now", "Stop $name now?", "Running work will be interrupted. The disk is kept and may still incur charges.", .Provision(.Stop { id: vm.id.clone() }))
+                            ask_machine(mut v, t, "drain", t.word("Drain and stop"), "Drain $name?", t.word("New work stops now. Charges continue until existing work finishes and the machine stops."), .Provision(.Drain { id: vm.id.clone(), then: .Stop }))
+                            ask_machine(mut v, t, "now", t.word("Stop now"), "Stop $name now?", t.word("Running work will be interrupted. The disk is kept and may still incur charges."), .Provision(.Stop { id: vm.id.clone() }))
                         } else if state == "stopped" {
-                            ask_machine(mut v, t, "resume", "Resume", "Resume $name?", "This starts the machine and resumes provider charges.", .Provision(.Resume { id: vm.id.clone() }))
-                            machine_button(mut v,t,"delete","Delete",.Ask(delete_rental(vm)))
+                            ask_machine(mut v, t, "resume", t.word("Resume"), "Resume $name?", t.word("This starts the machine and resumes provider charges."), .Provision(.Resume { id: vm.id.clone() }))
+                            machine_button(mut v,t,"delete",t.word("Delete"),.Ask(delete_rental(vm)))
                         }
-                        if vm.error.is_some() { ask_machine(mut v, t, "retry", "Retry", "Retry setup for $name?", "Retrying may restart billable work.", .Provision(.Retry { id: vm.id.clone() })) }
+                        if vm.error.is_some() { ask_machine(mut v, t, "retry", t.word("Retry"), "Retry setup for $name?", t.word("Retrying may restart billable work."), .Provision(.Retry { id: vm.id.clone() })) }
                     }
                 }
             }
@@ -130,20 +130,20 @@ priv fn delete_rental(vm: ftll.protocol.provision.Rented) -> MachineChange {
 priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.machines
-    let .Some(r) = f.rent else { ftll.design.paragraph(mut v,t,"missing","Provider status is unavailable. Close this form and reconnect.",t.failure); return }
+    let .Some(r) = f.rent else { ftll.design.paragraph(mut v,t,"missing",t.word("Provider status is unavailable. Close this form and reconnect."),t.failure); return }
     let g = r.provider.guard
     v.scroll("choices",ui.Box { max_h: std.num.max(96.0,v.height()-214.0) }) { mut v =>
         v.col("fields",ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
             if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error,t.failure) }
-            ftll.design.label(mut v,t,"label","Machine name",ftll.design.TEXT_UI_STRONG,t.ink)
-            ftll.design.field(mut v, t, "name", "Machine name", s.edit) { move text => .Machines(.Edit(move text)) }
-            ftll.design.label(mut v,t,"size","Size",ftll.design.TEXT_UI_STRONG,t.ink)
+            ftll.design.label(mut v,t,"label",t.word("Machine name"),ftll.design.TEXT_UI_STRONG,t.ink)
+            ftll.design.field(mut v, t, "name", t.word("Machine name"), s.edit) { move text => .Machines(.Edit(move text)) }
+            ftll.design.label(mut v,t,"size",t.word("Size"),ftll.design.TEXT_UI_STRONG,t.ink)
             v.grid("sizes", ui.Box { gap: ftll.design.SPACE_X2 }, [ui.GridTrack.fr(1.0),ui.GridTrack.fr(1.0),ui.GridTrack.fr(1.0)]) { mut v =>
                 for size in g.sizes {
                     ftll.design.button(mut v, t, size, size, .Machines(.Size(size.clone())), ftll.design.Button { tone: if size == s.rental.size { .Primary } else { .Secondary } })
                 }
             }
-            ftll.design.label(mut v,t,"stop","Auto-stop",ftll.design.TEXT_UI_STRONG,t.ink)
+            ftll.design.label(mut v,t,"stop",t.word("Auto-stop"),ftll.design.TEXT_UI_STRONG,t.ink)
             v.grid("duration", ui.Box { gap: ftll.design.SPACE_X2 }, [ui.GridTrack.fr(1.0),ui.GridTrack.fr(1.0),ui.GridTrack.fr(1.0),ui.GridTrack.fr(1.0)]) { mut v =>
                 let times: Vec<u64> = [3600,7200,14400,28800]
                 if !times.contains(g.ttl_default_secs) { times.push(g.ttl_default_secs) }
@@ -156,7 +156,7 @@ priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
             }
             v.row("roles",ui.Box { gap: ftll.design.SPACE_X4, align: .Center }) { mut v =>
                 for role in ["builds", "threads", "devices"] {
-                    let title = if v.width() < 560.0 { role.clone() } else { match role { "builds" => "Run builds", "threads" => "Run threads", _ => "Android devices" } }
+                    let title = if v.width() < 560.0 { role.clone() } else { match role { "builds" => t.word("Run builds"), "threads" => t.word("Run threads"), _ => t.word("Android devices") } }
                     ftll.design.switch(mut v,t,role,title,s.rental.duties.contains(role),.Machines(.Duty(role.clone())),.Compact)
                     ftll.design.label(mut v,t,"label-$role",title,ftll.design.TEXT_UI,t.ink)
                 }
@@ -165,8 +165,8 @@ priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
     }
     ftll.design.rule(mut v,t,"line")
     v.row("submit",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.button(mut v,t,"cancel","Cancel",.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet, large: true })
-        ftll.design.button(mut v,t,"review","Review charges",.Machines(.Submit),ftll.design.Button { tone: .Primary, large: true })
+        ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet, large: true })
+        ftll.design.button(mut v,t,"review",t.word("Review charges"),.Machines(.Submit),ftll.design.Button { tone: .Primary, large: true })
     }
 }
 
@@ -186,13 +186,13 @@ priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
                     else if active { "Setting up ${vm.name}" } else { "Setup ended for ${vm.name}" }
                 v.row("heading",ui.Box { align: .Center }) { mut v =>
                     v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_IMAGE_TITLE) }))
-                    icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Hide",.CloseArea(.Sheet))
+                    icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Hide"),.CloseArea(.Sheet))
                 }
-                let install = if installed { "Done" } else if !active { "Incomplete" } else if running { "Installing" } else { "Waiting" }
-                let join = if !installed { "Waiting" } else if vm.health == "pairing" { "Pairing" } else { vm.health.clone() }
+                let install = if installed { t.word("Done") } else if !active { t.word("Incomplete") } else if running { t.word("Installing") } else { t.word("Waiting") }
+                let join = if !installed { t.word("Waiting") } else if vm.health == "pairing" { t.word("Pairing") } else { vm.health.clone() }
                 let done = if vm.ready { 3u64 } else if installed { 2u64 } else if running { 1u64 } else { 0u64 }
-                let labels = ["Create VM","Install FTLL","Join ${f.commander}"]
-                let states = [if running { "Running" } else { vm.provider_state.clone() },install,join]
+                let labels = [t.word("Create VM"),t.word("Install FTLL"),"Join ${f.commander}"]
+                let states = [if running { t.word("Running") } else { vm.provider_state.clone() },install,join]
                 v.col("steps",ui.Box {}) { mut v =>
                     for i in 0..3 {
                         ftll.design.rule(mut v,t,"line-$i")
@@ -212,16 +212,16 @@ priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
                 v.row("actions",ui.Box { align: .Center, justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
                     if active && f.admin && r.provider.connected && s.pending == 0 {
                         let review = MachineChange { title: "Cancel setup for ${vm.name}?", action: "Cancel setup",
-                            detail: "This permanently deletes the new machine and its disk. Charges already incurred may still apply.",
+                            detail: t.word("This permanently deletes the new machine and its disk. Charges already incurred may still apply."),
                             command: .Provision(.Cancel { id: vm.id.clone() }) }
-                        ftll.design.button(mut v,t,"cancel","Cancel",.Machines(.Ask(move review)),ftll.design.Button { tone: .Quiet, large: true })
+                        ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.Machines(.Ask(move review)),ftll.design.Button { tone: .Quiet, large: true })
                     }
-                    ftll.design.setup_primary(mut v,t,"hide","Hide",.CloseArea(.Sheet),ftll.design.SetupButton { hint: true })
+                    ftll.design.setup_primary(mut v,t,"hide",t.word("Hide"),.CloseArea(.Sheet),ftll.design.SetupButton { hint: true })
                 }
                 return
             }
         }
-        machine_heading(t,"Machine setup",mut v)
-        ftll.design.paragraph(mut v,t,"waiting","Setup status is unavailable. Check the rented machines list for the latest report.",t.ink2)
+        machine_heading(t,t.word("Machine setup"),mut v)
+        ftll.design.paragraph(mut v,t,"waiting",t.word("Setup status is unavailable. Check the rented machines list for the latest report."),t.ink2)
     }
 }

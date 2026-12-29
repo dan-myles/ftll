@@ -119,13 +119,13 @@ priv fn figure_view(mut v: ui.View<Msg>,t: ftll.design.Theme,p: ftll.figure.Pict
                 p.view(mut v,t,figure_scale(p,width))
             }
             v.on_click(.ZoomFigure(.Some(point)))
-            v.describe_click_label("Enlarge figure")
+            v.describe_click_label(t.word("Enlarge figure"))
             let panel = v.scope_id()
             if !v.hover_within(panel) { return }
             v.row("tools",ui.Box { justify: .End }) { mut v =>
                 v.col("buttons",ui.Box { w: .Hug }) { mut v =>
-                    icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,"Enlarge",.ZoomFigure(.Some(point)))
-                    icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,"Copy source",.CopyCode(point))
+                    icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,t.word("Enlarge"),.ZoomFigure(.Some(point)))
+                    icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,t.word("Copy source"),.CopyCode(point))
                 }
             }
         }
@@ -151,10 +151,10 @@ priv fn figure_overlay(app: App,mut v: ui.View<Msg>) {
             v.col("viewer",ui.Box { w: .Fixed(width),h: .Fixed(body+96.0),pad: ui.Insets.all(20.0),
                 style: v.style(ui.Style { blocks_input: true,..ftll.design.surface(t,.Float) }) }) { mut v =>
                 v.row("bar",ui.Box { align: .Center,h: .Fixed(48.0) }) { mut v =>
-                    ftll.design.label(mut v,t,"title",if line.text == "mermaid" { "Mermaid" } else { "Math" },ftll.design.TEXT_TITLE,t.ink)
+                    ftll.design.label(mut v,t,"title",if line.text == "mermaid" { "Mermaid" } else { t.word("Math") },ftll.design.TEXT_TITLE,t.ink)
                     v.spacer("gap",.Fill,.Hug)
-                    ftll.design.button(mut v,t,"copy","Copy source",.CopyCode(p))
-                    icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Close",.ZoomFigure(.None))
+                    ftll.design.button(mut v,t,"copy",t.word("Copy source"),.CopyCode(p))
+                    icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Close"),.ZoomFigure(.None))
                 }
                 v.scroll("content",ui.Box { h: .Fixed(body) }) { mut v =>
                     v.col("center",ui.Box { align: .Center }) { mut v => picture.view(mut v,t,scale) }

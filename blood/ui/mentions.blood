@@ -213,13 +213,13 @@ priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
         v.scroll("matches", ui.Box { w: .Fixed(width), max_h: v.height() - bottom, style: bg, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
             if n == 0 {
                 let note = if m.prefix == "#" {
-                    if m.loading.is_some() { "Loading pull requests…" } else if m.failed { "Pull requests unavailable" } else { "No matching pull requests" }
-                } else if m.query.is_empty() { "Type to search the workspace" } else if m.loading.is_some() { "Searching files…" } else if m.failed { "File search unavailable" } else { "No matches" }
+                    if m.loading.is_some() { t.word("Loading pull requests…") } else if m.failed { t.word("Pull requests unavailable") } else { t.word("No matching pull requests") }
+                } else if m.query.is_empty() { t.word("Type to search the workspace") } else if m.loading.is_some() { t.word("Searching files…") } else if m.failed { t.word("File search unavailable") } else { t.word("No matches") }
                 ftll.design.label(mut v,t,"note",note,ftll.design.TEXT_UI,t.ink2)
             }
             for i in 0..n {
-                if i == 0 && !m.local.is_empty() { ftll.design.label(mut v, t, "local", "Threads and projects", ftll.design.TEXT_CAPTION, t.ink2) }
-                if i == m.local.len() && i > 0 { ftll.design.label(mut v, t, "files", "Files", ftll.design.TEXT_CAPTION, t.ink2) }
+                if i == 0 && !m.local.is_empty() { ftll.design.label(mut v, t, "local", t.word("Threads and projects"), ftll.design.TEXT_CAPTION, t.ink2) }
+                if i == m.local.len() && i > 0 { ftll.design.label(mut v, t, "files", t.word("Files"), ftll.design.TEXT_CAPTION, t.ink2) }
                 if i < m.local.len() {
                     ftll.design.row(mut v, t, "pick-$i", m.local[i].label, ftll.design.Row {
                         detail: m.local[i].detail.clone(), selected: i == m.selected, height: ftll.design.SIZE_THREAD_LOCATION })

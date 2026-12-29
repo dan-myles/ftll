@@ -215,12 +215,12 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
         ftll.design.card(mut v, t, "inspector") { mut v =>
             let title = node.label.clone()
             ftll.design.heading(mut v, t, "name", title)
-            if link.route is .Some(route) { ftll.design.row(mut v,t,"route","Connection",ftll.design.Row { meta: route.name() }) }
-            if link.rtt_ms is .Some(ms) { ftll.design.row(mut v,t,"round-trip","Round trip",ftll.design.Row { meta: "$ms ms" }) }
+            if link.route is .Some(route) { ftll.design.row(mut v,t,"route",t.word("Connection"),ftll.design.Row { meta: route.name() }) }
+            if link.rtt_ms is .Some(ms) { ftll.design.row(mut v,t,"round-trip",t.word("Round trip"),ftll.design.Row { meta: "$ms ms" }) }
             for rate in link.rates {
                 ftll.design.row(mut v, t, rate.kind.label(), rate.kind.label(), ftll.design.Row { meta: "↓ ${machine_rate(rate.in_bytes)}   ↑ ${machine_rate(rate.out_bytes)}" })
             }
-            machine_button(mut v, t, "done", "Close", .Inspect(peer.clone()))
+            machine_button(mut v, t, "done", t.word("Close"), .Inspect(peer.clone()))
         }
     }
     v.stack("map", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>

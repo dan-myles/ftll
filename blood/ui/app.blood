@@ -588,9 +588,9 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
         let title = v.style(ui.Style { font: app.theme.font(ftll.design.FONT_UI_STRONG), color: .Some(app.theme.ink) })
         v.label_styled(app.status, title)
         transcript_view(app, mut v)
-        if app.context { ftll.design.button(mut v, app.theme, "copy", "Copy", .Copy) }
-        if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+        if app.context { ftll.design.button(mut v, app.theme, "copy", app.theme.word("Copy"), .Copy) }
+        if app.quit_until != 0 { v.label(app.theme.word("Hold ⌘Q or press it again to quit")) }
         for path in app.attachments { v.label(path) }
-        v.field("composer", "Message Construct", app.draft, ui.FieldSpec {}, |move value| .Edit(move value))
+        v.field("composer", app.theme.word("Message Construct"), app.draft, ui.FieldSpec {}, |move value| .Edit(move value))
     }
 }

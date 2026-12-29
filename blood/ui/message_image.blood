@@ -107,8 +107,8 @@ priv fn message_image(app: App, mut v: ui.View<Msg>) {
         v.row("header", ui.Box { align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "name", viewer.name, ftll.design.TEXT_TITLE, t.ink)
             v.spacer("space", .Fill, .Hug)
-            if viewer.png.is_some() { ftll.design.button(mut v, t, "save", "Save PNG", .SaveImage, ftll.design.Button { tone: .Quiet }) }
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close image", .CloseArea(.Sheet))
+            if viewer.png.is_some() { ftll.design.button(mut v, t, "save", t.word("Save PNG"), .SaveImage, ftll.design.Button { tone: .Quiet }) }
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close image"), .CloseArea(.Sheet))
         }
         if viewer.art is .Some(art) {
             let x = viewer.x
@@ -130,19 +130,19 @@ priv fn message_image(app: App, mut v: ui.View<Msg>) {
         } else if viewer.width > 0 {
             v.spacer("pending", .Fixed(scale), .Fixed(scale * aspect))
         } else {
-            ftll.design.label(mut v, t, "state", if viewer.loading { "Loading image…" } else { "Image unavailable" }, ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "state", if viewer.loading { t.word("Loading image…") } else { t.word("Image unavailable") }, ftll.design.TEXT_UI, t.ink2)
         }
         v.row("controls", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            if image_step(files, pos, false).is_some() { ftll.design.button(mut v, t, "previous", "Previous", .StepImage(false)) }
+            if image_step(files, pos, false).is_some() { ftll.design.button(mut v, t, "previous", t.word("Previous"), .StepImage(false)) }
             v.spacer("left", .Fill, .Hug)
             if viewer.width > 0 {
-                if viewer.width.to_f32() > fit { ftll.design.button(mut v, t, "fit", if viewer.zoom == 0.0 { "100%" } else { "Fit" }, .ScaleImage(if viewer.zoom == 0.0 { 1.0 } else { 0.0 }, 0.5, 0.5)) }
+                if viewer.width.to_f32() > fit { ftll.design.button(mut v, t, "fit", if viewer.zoom == 0.0 { "100%" } else { t.word("Fit") }, .ScaleImage(if viewer.zoom == 0.0 { 1.0 } else { 0.0 }, 0.5, 0.5)) }
                 ftll.design.button(mut v, t, "less", "−", .ScaleImage((zoom * 0.5).max(0.01), viewer.x, viewer.y))
                 ftll.design.label(mut v, t, "scale", "${(100.0 * zoom).to_u64()}%", ftll.design.TEXT_UI, t.ink)
                 if zoom < 8.0 { ftll.design.button(mut v, t, "more", "+", .ScaleImage((zoom * 2.0).min(8.0), viewer.x, viewer.y)) }
             }
             v.spacer("right", .Fill, .Hug)
-            if image_step(files, pos, true).is_some() { ftll.design.button(mut v, t, "next", "Next", .StepImage(true)) }
+            if image_step(files, pos, true).is_some() { ftll.design.button(mut v, t, "next", t.word("Next"), .StepImage(true)) }
         }
     }
 }

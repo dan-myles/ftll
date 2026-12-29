@@ -46,15 +46,15 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
     let thread = app.thread.value
     v.col("permissions", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3 }) { mut v =>
         v.row("head", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "title", "Permission mode", ftll.design.TEXT_UI_STRONG, t.ink2)
+            ftll.design.label(mut v, t, "title", t.word("Permission mode"), ftll.design.TEXT_UI_STRONG, t.ink2)
             v.spacer("fill", .Fill, .Hug)
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(.Sheet))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(.Sheet))
         }
-        if thread.is_empty() || app.files.thread != thread { ftll.design.heading(mut v, t, "empty", "Select a thread first"); return }
+        if thread.is_empty() || app.files.thread != thread { ftll.design.heading(mut v, t, "empty", t.word("Select a thread first")); return }
         if !state.error.is_empty() { ftll.design.paragraph(mut v, t, "error", state.error, t.failure) }
         let modes: Vec<ftll.protocol.RuntimeMode> = [.ApprovalRequired, .AutoAcceptEdits, .Auto, .FullAccess]
-        let labels = ["Ask before changes", "Auto-accept edits", "Automatic", "Full access"]
-        let details = ["Approve each command and edit", "Ask before running commands", "OpenCode asks before each change", "Only ask before publishing an artifact"]
+        let labels = [t.word("Ask before changes"), t.word("Auto-accept edits"), t.word("Automatic"), t.word("Full access")]
+        let details = [t.word("Approve each command and edit"), t.word("Ask before running commands"), t.word("OpenCode asks before each change"), t.word("Only ask before publishing an artifact")]
         for n in 0..modes.len() {
             ftll.design.row(mut v, t, "mode-$n", labels[n], ftll.design.Row {
                 selected: app.runtime_mode == modes[n], detail: details[n].clone(), meta: "${n + 1}", height: ftll.design.SIZE_THREAD_TWO
@@ -65,16 +65,16 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
             }
         }
         if !app.project_id.value.is_empty() {
-            ftll.design.button(mut v, t, "trust", "Project configuration", .Navigate(Route { area: .Files, place: .Sheet, path: "trust" }))
+            ftll.design.button(mut v, t, "trust", t.word("Project configuration"), .Navigate(Route { area: .Files, place: .Sheet, path: "trust" }))
         }
         if !state.grants.is_empty() {
-            ftll.design.label(mut v, t, "grants", "Saved permissions", ftll.design.TEXT_UI_STRONG, t.ink2)
+            ftll.design.label(mut v, t, "grants", t.word("Saved permissions"), ftll.design.TEXT_UI_STRONG, t.ink2)
             v.scroll("granted", ui.Box { max_h: ftll.design.SIZE_MACHINE }) { mut v =>
                 for n in 0..state.grants.len() {
                     let grant = state.grants[n]
                     v.row_ix(n, ui.Box { align: .Center }) { mut v =>
                         ftll.design.paragraph(mut v, t, "scope", "${grant.action} · ${grant.pattern}", t.ink, ftll.design.TEXT_CODE)
-                        ftll.design.button(mut v, t, "revoke", "Revoke", .Files(.Permission(thread.clone(), .Revoke(grant.clone()))))
+                        ftll.design.button(mut v, t, "revoke", t.word("Revoke"), .Files(.Permission(thread.clone(), .Revoke(grant.clone()))))
                     }
                 }
             }

@@ -33,7 +33,7 @@ priv fn setup_running(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>,
 priv fn setup_starting(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
     let es = t.language == .Spanish
     if es { setup_copy(t, mut v, width, "Iniciando FTLL…", "Este Mac ejecuta tu constructo. Mantenlo activo mientras trabajas desde otro dispositivo.") }
-    else { setup_copy(t, mut v, width, "Starting FTLL…", "This Mac runs your construct. Keep it awake while you work from another device.") }
+    else { setup_copy(t, mut v, width, t.word("Starting FTLL…"), t.word("This Mac runs your construct. Keep it awake while you work from another device.")) }
     if p.local {
         v.col("ready", ui.Box {}) { mut v =>
             ftll.design.rule(mut v, t, "before")
@@ -61,14 +61,14 @@ priv fn setup_agent(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
     if ob.checking && !ob.busy.is_empty() {
         if ob.fixing is .Some(fix) {
             if es { setup_copy(t, mut v, width, "Configurando OpenCode…", "FTLL volverá a comprobar el agente al terminar.") }
-            else { setup_copy(t, mut v, width, "Setting up OpenCode…", "FTLL will check the agent again when setup finishes.") }
+            else { setup_copy(t, mut v, width, t.word("Setting up OpenCode…"), t.word("FTLL will check the agent again when setup finishes.")) }
             let work = if fix == .RestartOpenCode { if es { "Reiniciando OpenCode" } else { "Restarting OpenCode" } }
                 else if es { "Instalando OpenCode" } else { "Installing OpenCode" }
             setup_running(ob, t, mut v, work)
             return
         }
         if es { setup_copy(t, mut v, width, "Comprobando OpenCode…", "FTLL está comprobando si este Mac puede ejecutar agentes.") }
-        else { setup_copy(t, mut v, width, "Checking OpenCode…", "FTLL is checking whether this Mac can run agents.") }
+        else { setup_copy(t, mut v, width, t.word("Checking OpenCode…"), t.word("FTLL is checking whether this Mac can run agents.")) }
         v.col("checking", ui.Box {}) { mut v =>
             ftll.design.rule(mut v, t, "before")
             agent_construct(p, t, mut v)
@@ -83,12 +83,12 @@ priv fn setup_agent(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
         if report.first_failure() is .Some(check) {
             if check.fix == .Some(.InstallOpenCode) {
                 if es { setup_copy(t, mut v, width, "Instala OpenCode.", "Este Mac ya puede coordinar tu flota. Instala el agente para ejecutar hilos de OpenCode aquí.") }
-                else { setup_copy(t, mut v, width, "Install OpenCode.", "This Mac can coordinate your fleet now. To run OpenCode threads here, install the agent.") }
+                else { setup_copy(t, mut v, width, t.word("Install OpenCode."), t.word("This Mac can coordinate your fleet now. To run OpenCode threads here, install the agent.")) }
                 primary = if es { "Instalar" } else { "Install" }
                 later = true
             } else if check.fix == .Some(.RestartOpenCode) {
                 if es { setup_copy(t, mut v, width, "Reinicia OpenCode.", "FTLL reiniciará el agente local y volverá a comprobar la conexión.") }
-                else { setup_copy(t, mut v, width, "Restart OpenCode.", "FTLL will restart the local agent and check the connection again.") }
+                else { setup_copy(t, mut v, width, t.word("Restart OpenCode."), t.word("FTLL will restart the local agent and check the connection again.")) }
                 primary = if es { "Reiniciar" } else { "Restart" }
             } else {
                 let title = if check.id == "server" { if es { "El agente no respondió." } else { "The agent didn’t respond." } }
@@ -106,7 +106,7 @@ priv fn setup_agent(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
             }
         } else {
             if es { setup_copy(t, mut v, width, "El agente está listo.", "Este Mac puede iniciar hilos y recibir tareas.") }
-            else { setup_copy(t, mut v, width, "The agent is ready.", "This Mac can start threads and receive work.") }
+            else { setup_copy(t, mut v, width, t.word("The agent is ready."), t.word("This Mac can start threads and receive work.")) }
             v.col("ready", ui.Box {}) { mut v =>
                 ftll.design.rule(mut v, t, "before")
                 agent_construct(p, t, mut v)

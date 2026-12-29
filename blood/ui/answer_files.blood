@@ -45,9 +45,9 @@ priv fn finish_file(mut r: Requests, serial: u64, file: Option<ftll.protocol.Att
 
 priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inbox: bool, field: u64) {
     if row.reading is .Some((_, active)) {
-        if field == active { ftll.design.label(mut v, t, "reading-$field", "Reading file…", ftll.design.TEXT_UI, t.ink2) }
+        if field == active { ftll.design.label(mut v, t, "reading-$field", t.word("Reading file…"), ftll.design.TEXT_UI, t.ink2) }
     } else {
-        ftll.design.button(mut v, t, "add-$field", "Attach file or drop here", respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "add-$field", t.word("Attach file or drop here"), respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet })
     }
     for n in 0..row.fields[field].files.len() {
         if row.fields[field].files[n] is .Inline { name, .. } {

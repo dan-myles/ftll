@@ -288,13 +288,13 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 if ob.login && !ob.busy.is_empty() {
                     let es = t.language == .Spanish
                     if es { setup_copy(t, mut v, form_width, "Configurando el inicio automático…", "FTLL está registrando el servicio de inicio de sesión en este Mac.") }
-                    else { setup_copy(t, mut v, form_width, "Setting up automatic start…", "FTLL is registering the login service on this Mac.") }
+                    else { setup_copy(t, mut v, form_width, t.word("Setting up automatic start…"), t.word("FTLL is registering the login service on this Mac.")) }
                     setup_running(ob, t, mut v, if es { "Registrando el servicio…" } else { "Registering service…" })
                     return
                 } else if ob.login {
                     setup_login(p, t, mut v, form_width)
                     if t.language == .Spanish { primary = "Continuar"; skip = "Más tarde" }
-                    else { skip = "Later" }
+                    else { skip = t.word("Later") }
                 } else {
                     if ob.here {
                         setup_copy(t, mut v, form_width, t.word("FTLL is ready."), "")

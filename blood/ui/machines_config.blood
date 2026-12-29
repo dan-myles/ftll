@@ -53,14 +53,14 @@ priv fn machine_config(app: App, c: ftll.protocol.config.MachineState, admin: bo
     if c.applied_hash is .Some(hash) { ftll.design.paragraph(mut v,t,"applied","Applied hash · $hash",t.ink2,ftll.design.TEXT_FIGURE) }
     if !c.wanted_hash.is_empty() { ftll.design.paragraph(mut v,t,"wanted","Wanted hash · ${c.wanted_hash}",t.ink2,ftll.design.TEXT_FIGURE) }
     if app.machines.config is .Some(diff) && diff.ready && diff.id == c.machine.value && diff.wanted == c.wanted_hash {
-        ftll.design.heading(mut v,t,"items","Wanted configuration")
-        ftll.design.paragraph(mut v,t,"note","Only the current configuration is available. FTLL has no item history for the applied revision.",t.ink2)
+        ftll.design.heading(mut v,t,"items",t.word("Wanted configuration"))
+        ftll.design.paragraph(mut v,t,"note",t.word("Only the current configuration is available. FTLL has no item history for the applied revision."),t.ink2)
         for i in 0..diff.entries.len() {
             let (title,origin) = diff.entries[i]
             ftll.design.row(mut v,t,"config-$i",title,ftll.design.Row { detail: origin.clone() })
         }
-        if diff.entries.is_empty() { ftll.design.paragraph(mut v,t,"none","No items assigned.",t.ink2) }
+        if diff.entries.is_empty() { ftll.design.paragraph(mut v,t,"none",t.word("No items assigned."),t.ink2) }
         if !diff.overrides.is_empty() { ftll.design.paragraph(mut v,t,"overrides","Overridden · ${std.text.join(diff.overrides,", ")}",t.ink2) }
         if !diff.missing.is_empty() { ftll.design.paragraph(mut v,t,"missing","Add missing secrets in Settings · ${std.text.join(diff.missing,", ")}",t.failure) }
-    } else { machine_button(mut v,t,"resolve","Show wanted configuration",.Resolve(c.machine.clone(),c.wanted_hash.clone())) }
+    } else { machine_button(mut v,t,"resolve",t.word("Show wanted configuration"),.Resolve(c.machine.clone(),c.wanted_hash.clone())) }
 }

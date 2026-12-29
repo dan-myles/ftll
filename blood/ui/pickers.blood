@@ -134,14 +134,14 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
         v.col("place", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: left + ftll.design.SPACE_X12, bottom: bottom - ftll.design.SPACE_X3 * (1.0 - progress) } }) { mut v =>
             let bg = v.style(ui.Style { opacity: 0.78 + 0.22 * progress, blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("picker", ui.Box { w: .Fixed(width), style: bg, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
-                if m.compare.is_some() { ftll.design.label(mut v,t,"compare","Compare replies",ftll.design.TEXT_UI_STRONG,t.ink) }
-                if m.picker == .Model { ftll.design.field(mut v, t, "search", "Find a model", m.query, |move text| .ModelQuery(move text)) }
+                if m.compare.is_some() { ftll.design.label(mut v,t,"compare",t.word("Compare replies"),ftll.design.TEXT_UI_STRONG,t.ink) }
+                if m.picker == .Model { ftll.design.field(mut v, t, "search", t.word("Find a model"), m.query, |move text| .ModelQuery(move text)) }
                 if m.picker == .Login {
-                    let title = if login_index(m.accounts).is_none() { "Choose another account" } else { "Account for this thread" }
+                    let title = if login_index(m.accounts).is_none() { t.word("Choose another account") } else { t.word("Account for this thread") }
                     ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_UI_STRONG, t.ink)
                 }
                 if m.choices.is_empty() {
-                    ftll.design.label(mut v, t, "empty", if m.request.is_some() { "Loading models…" } else { "Nothing matches." }, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "empty", if m.request.is_some() { t.word("Loading models…") } else { t.word("Nothing matches.") }, ftll.design.TEXT_UI, t.ink2)
                 }
                 v.scroll("list", ui.Box { max_h: list_height }) { mut v =>
                     for i in 0..m.choices.len() {
@@ -166,7 +166,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                                 selected: m.selected == i, meta: if checked { "✓" } else { "" }
                             })
                         } else if active_model(m) is .Some(at) {
-                            let name = if k == 0 { "Default" } else { m.available[at].variants[k - 1].clone() }
+                            let name = if k == 0 { t.word("Default") } else { m.available[at].variants[k - 1].clone() }
                             ftll.design.row(mut v, t, "effort-$i", name, ftll.design.Row { selected: m.selected == i })
                         }
                         v.on_click(.PickModel(i))
@@ -177,10 +177,10 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                 if m.picker == .Login { return }
                 ftll.design.rule(mut v, t, "rule")
                 if m.compare is .Some(ids) {
-                    ftll.design.label(mut v,t,"worktrees","Each model gets its own worktree",ftll.design.TEXT_CAPTION,t.ink2)
+                    ftll.design.label(mut v,t,"worktrees",t.word("Each model gets its own worktree"),ftll.design.TEXT_CAPTION,t.ink2)
                     if ids.len() >= 2 {
                         ftll.design.button(mut v,t,"send","Send to ${ids.len()} models",.CompareSend,ftll.design.Button { tone: .Primary })
-                    } else { ftll.design.label(mut v,t,"choose","Choose at least two models",ftll.design.TEXT_UI,t.ink2) }
+                    } else { ftll.design.label(mut v,t,"choose",t.word("Choose at least two models"),ftll.design.TEXT_UI,t.ink2) }
                     return
                 }
                 v.row("footer", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X2, ftll.design.SPACE_X1) }) { mut v =>
