@@ -7,6 +7,8 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    captures: std.VecDeque<GitCapture> = std.VecDeque.new()
+    capturing: Set<ftll.protocol.ThreadId> = Set.new()
     reload: Option<Reload> = .None
     restarting: bool = false
     staging: bool = false
@@ -162,6 +164,10 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
 priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, done: Completion, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
+        .Captured(job,tree) => {
+            let _ = run.capturing.remove(job.thread)
+            if tree is .Some(value) { save_capture(db,job,value)? }
+        }
         .Staged(_,_) => fail ftll.store.Error.Invalid
         .Reloaded(success) => report_restart(mut run,listener,success)?
         .BuildEnded => run.builds -= 1

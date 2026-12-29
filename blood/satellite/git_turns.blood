@@ -1,0 +1,54 @@
+namespace ftll.satellite
+
+pub struct TurnRange {
+    before: str
+    after: Option<str>
+}
+
+priv fn turn_range(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId) -> TurnRange
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let args: Vec<ftll.store.Value> = [.Text(thread.value.clone()),.Text(run.value.clone())]
+    let .Some(status) = db.optional("SELECT status FROM runs WHERE thread=?1 AND id=?2",args)? else {
+        fail ftll.protocol.RpcError { code: .NotFound, message: "No such turn in this thread" }
+    }
+    let after = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND run=?2 ORDER BY seq LIMIT 1",args)?
+    if after.is_none() && status != "running" && db.last_run(thread.value)? != .Some(run.value.clone()) {
+        fail ftll.protocol.RpcError { code: .NotFound, message: "FTLL has no checkpoint for the end of this turn" }
+    }
+    let before = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND seq<coalesce((SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2),9223372036854775807) ORDER BY seq DESC LIMIT 1",args)?
+    let .Some(tree) = before else {
+        fail ftll.protocol.RpcError { code: .NotFound, message: "FTLL has no checkpoint from before this turn" }
+    }
+    TurnRange { before: move tree, after: move after }
+}
+
+priv fn git_targets(query: GitQuery, dir: str) -> Vec<ftll.worktree.Target>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let targets: Vec<ftll.worktree.Target> = []
+    for i in 0..query.members.len() {
+        let folder = query.members[i].folder
+        let path = if folder.is_empty() { dir.clone() } else { "$dir/$folder" }
+        let owner = resolve_project(query.owners[i])?
+        let valid: Option<()> = try ftll.worktree.validate_workspace(owner,path)
+        if valid.is_none() { fail ftll.protocol.RpcError.bad_request("The workspace no longer belongs to this repository") }
+        targets.push(ftll.worktree.Target { dir: move path, folder: folder.clone() })
+    }
+    move targets
+}
+
+priv fn turn_trees(query: GitQuery, targets: Vec<ftll.worktree.Target>) -> Option<ftll.worktree.TurnTrees>
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { ftll.protocol.RpcError } {
+    let .Some(pair) = query.turn else { return .None }
+    let mismatch = ftll.protocol.RpcError.bad_request("The checkpoint does not match the workspace")
+    let before = ftll.worktree.decode_trees(query.members,pair.before) catch { _ => fail mismatch }
+    let after: Vec<str> = []
+    if pair.after is .Some(tree) {
+        after = ftll.worktree.decode_trees(query.members,tree) catch { _ => fail mismatch }
+    } else {
+        for target in targets {
+            let tree = ftll.worktree.capture(target.dir) catch { _ => fail ftll.protocol.RpcError.internal("Could not capture the working tree") }
+            after.push(move tree)
+        }
+    }
+    .Some(ftll.worktree.TurnTrees { before: move before, after: move after, ended: pair.after.is_some() })
+}

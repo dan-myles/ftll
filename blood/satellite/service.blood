@@ -77,7 +77,10 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
         _ => false
     }
     if check_queue { drain_one(mut run,db,queue,now)? }
-    if db.last_seq()? == before { return }
+    let changed = db.last_seq()? != before
+    if changed { collect_captures(mut run,db,before)? }
+    if !run.captures.is_empty() { schedule_captures(mut run,db,queue)? }
+    if !changed { return }
     for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
 }
 

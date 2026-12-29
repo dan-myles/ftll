@@ -1,0 +1,61 @@
+namespace ftll.satellite
+
+priv struct GitCapture {
+    thread: ftll.protocol.ThreadId
+    seq: i64
+    run: Option<ftll.protocol.RunId> = .None
+    initial: bool = false
+}
+
+priv fn capture_workspace(data: str, job: GitCapture, query: GitQuery) -> str
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    let dir = query.checkout ?? resolve_project(query.project)?
+    let held = writer_lock(data,dir)?
+    defer std.os.close_quiet(move held)
+    let targets = git_targets(query,dir)?
+    let trees: Vec<str> = []
+    for target in targets {
+        let tree = ftll.worktree.capture(target.dir)?
+        ftll.worktree.checkpoint(target.dir,job.thread,job.seq.to_u64(),tree)?
+        trees.push(move tree)
+    }
+    ftll.worktree.encode_trees(query.members,trees)?
+}
+
+priv fn collect_captures(mut run: Scheduler, db: ftll.store.Db, before: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let records = db.query("SELECT seq,json FROM events WHERE seq>?1 AND shell=1 AND json_extract(json,'$.event') IN ('thread.created','run.started','run.finished') ORDER BY seq",[.Integer(before)])?
+    for row in records {
+        let seq = row[0].integer()?
+        let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
+        let job = match event {
+            .ThreadCreated(thread) => GitCapture { thread: thread.id.clone(), seq }
+            .RunStarted(start) if !start.id.value.starts_with("run_autopilot_") => GitCapture { thread: start.thread.clone(), seq, initial: true }
+            .RunFinished { thread, run: id, .. } if !id.value.starts_with("run_autopilot_") => GitCapture { thread: thread.clone(), seq, run: .Some(id.clone()) }
+            _ => continue
+        }
+        run.captures.push_back(move job)
+    }
+}
+
+// Preserve log order per thread. Leave worker capacity for agent messages.
+priv fn schedule_captures(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if run.capturing.len() >= 4 { return }
+    for _ in 0..run.captures.len() {
+        let .Some(job) = run.captures.pop_front() else { break }
+        if run.capturing.len() >= 4 || run.capturing.contains(job.thread) { run.captures.push_back(move job); continue }
+        if job.initial && db.integer("SELECT EXISTS(SELECT 1 FROM git_checkpoints WHERE thread=?1)",[.Text(job.thread.value.clone())])? == 1 { continue }
+        let plan: Option<Preparation> = try thread_git(db,job.thread,.Diff(.Uncommitted))
+        let .Some(.Git(query)) = plan else { continue }
+        if queue.try_send(.GitCapture(job.clone(),query.clone())) is .Err(_) { run.captures.push_back(move job); continue }
+        let _ = run.capturing.insert(job.thread.clone())
+    }
+}
+
+priv fn save_capture(db: ftll.store.Db, job: GitCapture, tree: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let id: ftll.store.Value = if job.run is .Some(run) { .Text(run.value.clone()) } else { .Null }
+    let _ = db.execute("INSERT OR IGNORE INTO git_checkpoints(thread,seq,run,tree) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM threads WHERE id=?1)",
+        [.Text(job.thread.value.clone()),.Integer(job.seq),move id,.Text(tree.clone())])?
+}
