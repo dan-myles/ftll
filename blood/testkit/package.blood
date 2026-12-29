@@ -1,0 +1,8 @@
+Package {
+    name: "ftll.testkit"
+    deps: [
+        Dep { name: "ftll.backend" }
+        Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.link" }
+    ]
+}

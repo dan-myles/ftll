@@ -1,0 +1,86 @@
+namespace ftll.testkit
+
+pub bundle LinkIO = { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+
+pub struct Client {
+    pub link: ftll.link.Link,
+    pub welcome: ftll.protocol.Welcome,
+    priv incoming: Vec<ftll.protocol.Notification> = [],
+    priv prefix: str,
+    priv next: u64 = 0,
+}
+
+pub fn client_config(auth: Option<str>) -> ftll.protocol.Hello {
+    ftll.protocol.Hello {
+        protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, name: "test",
+        auth: auth.clone(), max_frame: 256 * 1024 * 1024,
+    }
+}
+
+pub fn over(stream: ftll.link.Stream, config: ftll.protocol.Hello) -> Client
+    needs { LinkIO, std.sys.Random } fails { ftll.link.LinkError } {
+    let welcome = stream.dial(config)?
+    let link = ftll.link.Link.new(true, config.max_frame, welcome.max_frame)?
+    let nonce = std.sys.Random.bytes(16) catch { _ => fail .Protocol("No randomness for request IDs") }
+    Client { link, welcome, prefix: std.enc.hex_str(nonce) }
+}
+
+pub fn Client.id(mut client: Client) -> ftll.protocol.RequestId {
+    client.next += 1
+    ftll.protocol.RequestId { value: "req-${client.prefix}-${client.next}" }
+}
+
+priv fn decoded<T: std.Json>(payload: Vec<u8>) -> T fails { ftll.link.LinkError } {
+    std.json.decode_bytes<T>(payload) catch { _ => fail .Protocol("Unreadable test client response") }
+}
+
+pub fn Client.send(mut client: Client, stream: ftll.link.Stream, request: ftll.protocol.ClientRequest)
+    -> Result<ftll.protocol.Reply, ftll.protocol.RpcError> needs { LinkIO } fails { ftll.link.LinkError } {
+    let payload = std.bytes.of_str(std.json.encode(request))
+    let sent = client.link.request(stream, move payload, 60000)?
+    loop {
+        match client.link.next_frame(stream)? {
+            .Reply(id, body) if id == sent => return .Ok(decoded<ftll.protocol.Reply>(body)?),
+            .Error(id, body) if id == sent => return .Err(decoded<ftll.protocol.RpcError>(body)?),
+            .Notify(body) => client.incoming.push(decoded<ftll.protocol.Notification>(body)?),
+            .Cancel(id) if id == sent => fail .Timeout,
+            .Goodbye(_) => fail .Closed,
+            _ => fail .Protocol("Unexpected frame while awaiting reply"),
+        }
+    }
+}
+
+pub fn Client.request_as(mut client: Client, stream: ftll.link.Stream, move id: ftll.protocol.RequestId,
+    move request: ftll.protocol.Request) -> Result<ftll.protocol.Reply, ftll.protocol.RpcError>
+    needs { LinkIO } fails { ftll.link.LinkError } {
+    client.send(stream, ftll.protocol.ClientRequest.new(move id, move request))?
+}
+
+pub fn Client.request(mut client: Client, stream: ftll.link.Stream, move request: ftll.protocol.Request)
+    -> Result<ftll.protocol.Reply, ftll.protocol.RpcError> needs { LinkIO } fails { ftll.link.LinkError } {
+    let id = client.id()
+    client.request_as(stream, move id, move request)?
+}
+
+pub fn Client.command(mut client: Client, stream: ftll.link.Stream, move command: ftll.protocol.Command)
+    -> Result<ftll.protocol.Reply, ftll.protocol.RpcError> needs { LinkIO } fails { ftll.link.LinkError } {
+    client.request(stream, .Command(move command))?
+}
+
+pub fn Client.command_with(mut client: Client, stream: ftll.link.Stream, move id: ftll.protocol.RequestId,
+    move command: ftll.protocol.Command, delivery: ftll.protocol.placement.Delivery)
+    -> Result<ftll.protocol.Reply, ftll.protocol.RpcError> needs { LinkIO } fails { ftll.link.LinkError } {
+    client.send(stream, ftll.protocol.ClientRequest { id, request: .Command(move command), delivery: .Some(delivery) })?
+}
+
+pub fn Client.next_stream(mut client: Client, stream: ftll.link.Stream) -> ftll.protocol.Notification
+    needs { LinkIO } fails { ftll.link.LinkError } {
+    if !client.incoming.is_empty() {
+        return client.incoming.remove(0) catch { NotFound { .. } => fail .Closed }
+    }
+    match client.link.next_frame(stream)? {
+        .Notify(bytes) => decoded<ftll.protocol.Notification>(bytes)?,
+        .Goodbye(_) => fail .Closed,
+        _ => fail .Protocol("Expected a subscription notification"),
+    }
+}
