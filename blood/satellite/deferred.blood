@@ -1,0 +1,100 @@
+namespace ftll.satellite
+
+// A failed launch parks only that supervisor. Its peer holds its authenticated
+// client but cannot consume events until both stores have synchronized.
+priv fn wait_repair(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, attempt: u64)
+    -> bool needs { std.sys.Clock } {
+    while !std.tasks.scope_cancelled() {
+        if (std.sync.Shared.with_mutex(shared) { mut s => s.boot_attempt != attempt }) { return true }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+    false
+}
+
+priv fn release_servers(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>) -> bool
+    needs { ftll.opencode.Network, std.sys.Random, std.sys.TlsRoots } {
+    let (api,other) = std.sync.Shared.with_mutex(shared) { mut state => (state.normal.clone(),state.restricted.clone()) }
+    let .Some(restricted) = other else { return false }
+    if (try ftll.opencode.sync_keys(api,restricted)).is_err() { return false }
+    std.sync.Shared.with_mutex(shared) { mut state => state.deferred = false }
+    true
+}
+
+pub struct Repair {
+    machine: ftll.protocol.MachineId
+    binary: str
+    install: bool
+    update: bool
+}
+
+priv fn repair_plan(call: MachineCall, config: Option<Config>) -> Preparation fails { ftll.protocol.RpcError } {
+    call.authorize()?
+    let .Some(local) = config else { fail unsupported_feature("This machine cannot repair OpenCode") }
+    let .Some(program) = local.opencode else { fail unsupported_feature("Start the satellite without --no-opencode to use an agent") }
+    let machine = ftll.protocol.MachineId { value: local.machine.clone() }
+    match call.command {
+        .Setup(.Fix { machine: target,fix }) => {
+            if target.is_some() && target != .Some(machine.clone()) { fail ftll.protocol.RpcError.bad_request("That machine is not this satellite") }
+            .Repair(Repair { machine, binary: program.clone(), install: fix is .InstallOpenCode, update: false })
+        }
+        .Update(.Opencode { machine: target,version }) => {
+            if target != machine { fail ftll.protocol.RpcError.bad_request("That machine is not this satellite") }
+            if version != ftll.opencode.OPENCODE_VERSION { fail unsupported_feature("FTLL has not been checked against this OpenCode version") }
+            .Repair(Repair { machine, binary: program.clone(), install: true, update: true })
+        }
+        _ => fail unsupported_feature("Unknown agent repair")
+    }
+}
+
+priv fn repair_error(message: str) -> ftll.protocol.RpcError {
+    ftll.protocol.RpcError { code: .Backend, message: message.clone() }
+}
+
+priv fn install_agent() needs { std.sys.Env, std.sys.Process } fails { ftll.protocol.RpcError } {
+    let npm = std.sys.Env.var("FTLL_NPM") ?? "npm"
+    let cmd = std.sys.command(npm)
+    cmd.args = ["install","--global","--no-fund","--no-audit","@opencode/cli@${ftll.opencode.OPENCODE_VERSION}"]
+    cmd.timeout_ns = 300000000000
+    let output = std.sys.run_bytes(cmd,65536) catch { _ => fail repair_error("Could not run npm. Install Node.js first.") }
+    if output.timed_out { fail repair_error("npm took more than five minutes to install OpenCode") }
+    if !(output.status is .Code { code: 0 }) { fail repair_error("npm could not install OpenCode. Check npm's global installation permissions.") }
+}
+
+priv fn repair_agent(worker: Worker, plan: Repair) -> Prepared
+    needs { std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.TlsRoots, ftll.opencode.Network, ftll.backend.Backend }
+    fails { ftll.protocol.RpcError } {
+    let .Some(backend) = worker.backend else { fail unsupported_feature("The agent is disabled") }
+    if plan.install { install_agent()? }
+    let deferred = std.sync.Shared.with_mutex(backend) { mut state =>
+        if !state.deferred { return false }
+        state.boot_failed = false
+        state.boot_attempt += 1
+        true
+    }
+    if deferred {
+        let until = std.sys.Clock.now()+90000000000
+        loop {
+            let (failed,ready) = std.sync.Shared.with_mutex(backend) { mut state =>
+                (state.boot_failed,state.native_ready && state.restricted.is_some())
+            }
+            if failed || worker.receiver.is_closed() || std.sys.Clock.now() >= until { fail repair_error("Could not start OpenCode") }
+            if ready { break }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        if !release_servers(backend) { fail repair_error("Could not synchronize OpenCode accounts") }
+    } else {
+        let generation = std.sync.Shared.with_mutex(backend) { mut state => state.restart() }
+        let until = std.sys.Clock.now()+90000000000
+        while !(std.sync.Shared.with_mutex(backend) { mut state => state.reloaded(generation) }) {
+            if worker.receiver.is_closed() || std.sys.Clock.now() >= until { fail repair_error("Could not restart OpenCode") }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    if plan.update { return .Repaired(.Core(.Accepted)) }
+    .Repaired(.Setup(.Report { report: doctor_report(worker.data,plan.machine,.Some(plan.binary.clone())) }))
+}
+
+priv fn uncertain_repair() -> str {
+    let error = move_conflict("The satellite stopped during agent repair. Check the agent in Setup before trying again.")
+    "{\"Err\":${std.json.encode(error)}}"
+}

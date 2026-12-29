@@ -117,3 +117,21 @@ pub fn message_refs(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> Map<ft
     }
     move refs
 }
+
+// A worker may have already launched an external process at the point of a
+// crash. Only its completion may replace the durable, ambiguous response.
+priv fn settle_claim(db: ftll.store.Db, request: ftll.protocol.RequestId, placeholder: str,
+    result: Result<ftll.protocol.Reply,ftll.protocol.RpcError>)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let receipt = match result {
+        .Ok(reply) => "{\"Ok\":${std.json.encode(reply)}}"
+        .Err(error) => "{\"Err\":${std.json.encode(error)}}"
+    }
+    let changed = db.execute("INSERT INTO receipts(request,reply) VALUES(?1,?2) ON CONFLICT(request) DO UPDATE SET reply=excluded.reply WHERE receipts.reply=?3",
+        [.Text(request.value.clone()),.Text(receipt.clone()),.Text(placeholder.clone())])?
+    if changed == 0 {
+        let .Some(first) = db.receipt(request.value)? else { fail .Invalid }
+        return first.clone()
+    }
+    move receipt
+}

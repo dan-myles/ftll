@@ -1,0 +1,49 @@
+namespace ftll.satellite
+
+priv fn resumable(thread: ftll.protocol.Thread, after: u64) -> bool {
+    (thread.status == .Interrupted || thread.status == .Failed) && thread.sidebar.finished == after
+}
+
+priv fn set_resume(db: ftll.store.Db, request: ftll.protocol.RequestId, thread: ftll.protocol.ThreadId,
+    resume: Option<ftll.protocol.ResumeAt>, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let stored = changing(db,thread) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        if stored.resume_at != resume {
+            let _ = append_event(db,.ThreadResumeSet { thread: thread.clone(), resume },now) catch { e => return .Err(.Store(e)) }
+        }
+        .Ok(.Core(.Accepted))
+    })?
+}
+
+// Only scan at startup, at a changed schedule or at a deadline. A receipt
+// left by an earlier process clears the same schedule without another send.
+priv fn due_resumes(mut run: Scheduler, db: ftll.store.Db, now: u64, wall: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    run.resume_wake = std.u64.MAX
+    for row in db.query("SELECT id,json->'$.resume_at' FROM threads WHERE json_type(json,'$.resume_at')='object' ORDER BY json->>'$.resume_at.at'",[])? {
+        let thread = ftll.protocol.ThreadId { value: row[0].text()? }
+        let resume = std.json.decode<ftll.protocol.ResumeAt>(row[1].text()?) catch { _ => fail .Invalid }
+        if resume.at > wall {
+            // Recheck wall time after a system clock adjustment or wake.
+            let wait = std.num.min(resume.at-wall,60000).to_u64()
+            run.resume_wake = std.num.min(run.resume_wake,now.saturating_add(wait*1000000))
+            break
+        }
+        let request = ftll.protocol.RequestId { value: "resume-at:${thread.value}:${resume.after}" }
+        if run.pending.contains(request) { continue }
+        if db.receipt(request.value)?.is_some() {
+            let _ = append_event(db,.ThreadResumeSet { thread: thread.clone(), resume: .None },wall)?
+            continue
+        }
+        if run.pending.len() >= 256 {
+            run.resume_wake = now+1000000000
+            break
+        }
+        let call = MachineCall { peer: .Client, request: request.clone(), command: .Core(.ThreadResume { thread: thread.clone(), after: resume.after }) }
+        run.pending.insert(request.clone(),WaitingCall { call: move call, thread: thread.clone(), replies: [], scheduled: .Some(resume) })
+        run.waiting.push_back(move request)
+    }
+}

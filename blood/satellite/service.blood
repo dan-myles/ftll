@@ -158,7 +158,8 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     if persisted.settings.is_some() { state.limit = thread_limit(persisted.settings) }
     let shells = Shells {}
     defer { listener.jobs.close(); close_shells(move shells) }
-    let run = Scheduler { state: move state, agents: backend.is_some() }
+    let available = backend is .Some(agent) && (std.sync.Shared.with_mutex(agent) { mut s => !s.deferred })
+    let run = Scheduler { state: move state, agents: available }
     configure_idle(mut run.idle,persisted.settings)
     set_shelf_delay(mut run,persisted.settings)
     want_pull(mut run,persisted.settings,queue)
@@ -192,6 +193,16 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         sample_git(mut run.watches,db,queue,now)?
         advance_scripts(mut shells,listener,db,now)?
         let ports = std.num.min(shells.scripts.deadline,poll_scripts(mut shells,queue,now)?)
+        if run.agents && run.resume_wake <= now {
+            let before_resume = db.last_seq()?
+            let wall = std.sys.Clock.wall().ns/1000000
+            due_resumes(mut run,db,now,wall)?
+            schedule(mut run,db,listener,queue,wall)?
+            if db.last_seq()? != before_resume {
+                observe_commits(mut run,db,before_resume,now)?
+                for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
+            }
+        }
         if run.idle.wake <= now {
             claim_idle(mut run,now)
             schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
@@ -200,6 +211,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         wake = std.num.min(wake,run.watches.wake)
         wake = std.num.min(wake,run.shelf_wake)
         wake = std.num.min(wake,run.clone_scan)
+        if run.agents { wake = std.num.min(wake,run.resume_wake) }
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
         }

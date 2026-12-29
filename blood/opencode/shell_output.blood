@@ -82,7 +82,7 @@ pub fn shell_output(shared: view std.sync.Shared<std.sync.Mutex<State>>, restric
     needs { Network, ftll.backend.EventSink } {
     while !std.tasks.scope_cancelled() {
         let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut state =>
-            if restricted { state.restricted.clone() } else { .Some(state.normal.clone()) }
+            if state.deferred { .None } else if restricted { state.restricted.clone() } else { .Some(state.normal.clone()) }
         }
         if api is .Some(c) { poll_shells(shared, c, restricted) }
         std.sys.Clock.sleep(std.time.millis(150))

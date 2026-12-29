@@ -15,8 +15,10 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, ftll.backend.EventSink }
     fails { ftll.opencode.Error } {
     let first = true
+    let reported = false
     let delay: i64 = 250
     while !std.tasks.scope_cancelled() {
+        let attempt = std.sync.Shared.with_mutex(shared) { mut state => state.boot_attempt }
         let started = std.sys.Clock.now()
         let next = config.clone()
         let generation = std.sync.Shared.with_mutex(shared) { mut state => state.configure_reload(mut next) }
@@ -25,7 +27,7 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             match move recovered {
                 .Ok(adopted) => {
                     defer ftll.opencode.Adopted.close(move adopted)
-                    publish_client(shared,config,adopted.api,ready,first)?
+                    publish_client(shared,config,adopted.api,ready,first,reported,generation)?
                     first = false
                     ftll.opencode.watch_client(shared,adopted.api,adopted.pid,!config.project_config,generation)?
                 }
@@ -34,13 +36,22 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
                     defer ftll.opencode.stop(move server)
                     server.arm(next,pidfile)?
                     defer { server.unhold() ?? () }
-                    publish_client(shared,config,server.api,ready,first)?
+                    publish_client(shared,config,server.api,ready,first,reported,generation)?
                     first = false
                     ftll.opencode.watch_client(shared,server.api,server.pid,!config.project_config,generation)?
                 }
             }
         }
-        if result is .Err(e) && (first || e is .Version || e is .Invalid) { fail e }
+        if first && result.is_err() {
+            std.sync.Shared.with_mutex(shared) { mut state => state.boot_failed = true }
+            if !reported {
+                if ready.send(.Err(.Startup)) is .Err(_) { return }
+                reported = true
+            }
+            if !wait_repair(shared,attempt) { return }
+            continue
+        }
+        if result is .Err(e) && (e is .Version || e is .Invalid) { fail e }
         if std.tasks.scope_cancelled() { return }
         if std.sys.Clock.now()-started > 30000000000 { delay = 250 }
         std.sys.Clock.sleep(std.time.millis(delay))
@@ -49,16 +60,44 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
 }
 
 priv fn publish_client(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
-    client: ftll.opencode.Client, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, first: bool)
+    client: ftll.opencode.Client, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, first: bool, reported: bool, generation: u64)
     needs { ftll.opencode.Network, std.sys.Random, std.sys.TlsRoots } fails { ftll.opencode.Error } {
-    let (native,restricted) = std.sync.Shared.with_mutex(shared) { mut state =>
-        if config.project_config { state.normal = client.clone() }
-        else { state.restricted = .Some(client.clone()) }
-        (state.normal.clone(),state.restricted.clone())
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        if config.project_config {
+            state.normal = client.clone()
+            state.native_ready = true
+            state.native_published = generation
+        } else {
+            state.restricted = .Some(client.clone())
+            state.restricted_published = generation
+        }
     }
     if first {
-        if ready.send(.Ok(())) is .Err(_) { fail .Startup }
-    } else if restricted is .Some(other) { ftll.opencode.sync_keys(native,other)? }
+        if !reported && ready.send(.Ok(())) is .Err(_) { fail .Startup }
+        while (std.sync.Shared.with_mutex(shared) { mut state => state.deferred }) {
+            if std.tasks.scope_cancelled() { fail .Startup }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        return
+    }
+    // During a paired restart the first arrival would otherwise try to
+    // authenticate against its retiring peer. Only the native server copies
+    // credentials. A single crash at the current generation can sync directly.
+    let until = std.sys.Clock.now()+90000000000
+    loop {
+        let (both,synced) = std.sync.Shared.with_mutex(shared) { mut state =>
+            (state.native_published == generation && state.restricted_published == generation,state.synchronized == generation)
+        }
+        if synced { break }
+        if both && config.project_config { break }
+        if std.tasks.scope_cancelled() || std.sys.Clock.now() >= until { fail .Startup }
+        std.sys.Clock.sleep(std.time.millis(100))
+        if (std.sync.Shared.with_mutex(shared) { mut state => state.synchronized == generation }) { return }
+    }
+    let (native,restricted) = std.sync.Shared.with_mutex(shared) { mut state => (state.normal.clone(),state.restricted.clone()) }
+    let .Some(other) = restricted else { fail .Startup }
+    ftll.opencode.sync_keys(native,other)?
+    std.sync.Shared.with_mutex(shared) { mut state => state.synchronized = generation }
 }
 
 priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
@@ -117,6 +156,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     recover_stand_ins(db,std.sys.Clock.wall().ns/1000000)?
     restore_sessions(db,mut initial,state.max_mode)?
     restore_stops(db,mut initial,std.sys.Clock.wall().ns/1000000)?
+    initial.deferred = true
     let shared = std.sync.Shared.new_mutex(move initial)
     defer std.sync.Shared.release_mutex(move shared)
     let machines = std.sync.Shared.new_mutex(move equipment)
@@ -159,13 +199,11 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
                 std.tasks.Task.cancel(move executor_task)
                 std.tasks.Task.cancel(move login_task)
             }
+            let started = true
             for _ in 0..2 {
-                let .Ok(started) = ready.recv_timeout(60000000000) else { fail ftll.opencode.Error.Startup }
-                started?
+                if !(ready.recv_timeout(60000000000) is .Ok(.Ok(_))) { started = false }
             }
-            let (first,second) = std.sync.Shared.with_mutex(shared) { mut s => (s.normal.clone(),s.restricted.clone()) }
-            let .Some(other) = second else { fail ftll.opencode.Error.Startup }
-            ftll.opencode.sync_keys(first,other)?
+            if started && !release_servers(shared) { fail ftll.opencode.Error.Startup }
             let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .Some(shared.share())
             defer release_backend(move backend)
             let handle = shared.share()

@@ -1,0 +1,16 @@
+namespace ftll.satellite
+
+test "Only the construct may install the pinned agent on this satellite" {
+    let local = Config { machine: "here", data_dir: "data" }
+    let machine = ftll.protocol.MachineId { value: "here" }
+    let command = ftll.protocol.Command.Update(.Opencode { machine: machine.clone(), version: ftll.opencode.OPENCODE_VERSION })
+    let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "install" }, command: move command }
+    assert (try repair_plan(call,.Some(local.clone()))) is .Err(ftll.protocol.RpcError { code: .Forbidden, .. })
+    call.peer = .Commander
+    assert repair_plan(call,.Some(local.clone()))? is .Repair(_)
+    call.command = .Update(.Opencode { machine: machine.clone(), version: "latest" })
+    assert (try repair_plan(call,.Some(local.clone()))) is .Err(ftll.protocol.RpcError { code: .Unsupported, .. })
+    local.machine = "elsewhere"
+    call.command = .Setup(.Fix { machine: .Some(machine.clone()), fix: .InstallOpenCode })
+    assert (try repair_plan(call,.Some(local.clone()))) is .Err(ftll.protocol.RpcError { code: .BadRequest, .. })
+}

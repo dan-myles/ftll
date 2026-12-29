@@ -67,11 +67,10 @@ pub fn trace_summary(dir: str, since: Option<i64>) -> Option<TraceSummary>
         path = "$dir/$DATABASE"
         if !std.sys.Fs.exists(path)? { return .None }
     }
-    let db = ftll.store.connect(path,false)?
+    let deadline = std.sys.Clock.now()+3000000000
+    let db = ftll.store.inspect_before(path,deadline)?
     defer ftll.store.close(move db)
     db.busy_timeout(250)?
-    db.batch("PRAGMA query_only=ON")?
-    let deadline = std.sys.Clock.now()+3000000000
     let groups = Map.new<str,Timings>()
     let summary = TraceSummary {}
     for runs in [true,false] {

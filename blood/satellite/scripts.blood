@@ -149,17 +149,7 @@ priv fn uncertain_script() -> str {
 
 priv fn settle_script(db: ftll.store.Db, request: ftll.protocol.RequestId, result: Result<ftll.protocol.Reply,ftll.protocol.RpcError>)
     -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    let receipt = match result {
-        .Ok(reply) => "{\"Ok\":${std.json.encode(reply)}}"
-        .Err(error) => "{\"Err\":${std.json.encode(error)}}"
-    }
-    let changed = db.execute("INSERT INTO receipts(request,reply) VALUES(?1,?2) ON CONFLICT(request) DO UPDATE SET reply=excluded.reply WHERE receipts.reply=?3",
-        [.Text(request.value.clone()),.Text(receipt.clone()),.Text(uncertain_script())])?
-    if changed == 0 {
-        let .Some(first) = db.receipt(request.value)? else { fail .Invalid }
-        return first.clone()
-    }
-    move receipt
+    settle_claim(db,request,uncertain_script(),result)?
 }
 
 // The shell stays responsive while a command worker walks its descendants.

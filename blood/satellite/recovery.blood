@@ -18,7 +18,14 @@ pub fn outstanding(db: ftll.store.Db, binding: Binding) -> Vec<RestoredSend> nee
         let run = ftll.protocol.RunId { value: move owner }
         let message = ftll.backend.MessageRef { value: send.message.clone() }
         let intent: ftll.backend.Intent = if restored.is_empty() { .Start } else { .Steer }
-        let unconfirmed = restored.is_empty() && send.login.is_none() && send.attachments.is_empty() &&
+        // Inline bytes are already frozen in the outbox. Never reopen a
+        // path from a previous process to rebuild the first delivery.
+        let frozen = for attachment in send.attachments {
+            if !(attachment is .Inline { .. }) { break false }
+        } else { true }
+        let size: Option<u64> = try ftll.files.check_message(send.text,send.attachments)
+        let unconfirmed = restored.is_empty() && send.login.is_none() && frozen &&
+            size.is_some() &&
             db.integer("SELECT count(*) FROM items WHERE run=?1",[.Text(run.value.clone())])? == 1 &&
             db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND sent=0",[.Text(send.item.value.clone())])? == 1
         restored.push(RestoredSend { unconfirmed, run: move run, message: move message, prompt: send.prompt(intent,true) })

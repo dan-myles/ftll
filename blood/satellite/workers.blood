@@ -232,6 +232,11 @@ priv fn work_loop(worker: Worker)
             if worker.sender.send(.Done(.Prepared(request.clone(),move prepared))).is_err() { return }
             continue
         }
+        if job is .Prepare(request,.Repair(plan)) {
+            let result: Result<Prepared,ftll.protocol.RpcError> = provide { http.DnsLookup } { try repair_agent(worker,plan) }
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Reload {
             if worker.sender.send(.Done(.Reloaded(restart_servers(worker)))).is_err() { return }
             continue

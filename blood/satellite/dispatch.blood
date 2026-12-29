@@ -13,6 +13,7 @@ pub enum Preparation {
     Retry(Retry)
     Interrupt(ftll.backend.SessionId,ftll.protocol.RunId)
     Build(Option<FileRoot>,ftll.protocol.BuildCommand)
+    Repair(Repair)
     Doctor(ftll.protocol.MachineId,Option<str>)
     Diagnose(DiagnosisCommand,ftll.protocol.MachineId)
     Catalog(str,Catalog)
@@ -48,6 +49,7 @@ pub enum Prepared {
     Interrupted
     Deleted
     Build(ftll.protocol.BuildReply)
+    Repaired(ftll.protocol.Reply)
     Diagnosis(ftll.protocol.Reply)
     Catalog(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
@@ -185,6 +187,14 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
             .Send(move project,move owner,move bound,entry.text.clone(),queued_attachments(db,id)?,.Steer,.Some(move entry))
         }
+        .Core(.ThreadResume { thread, after }) => {
+            let owner = changing(db,thread)?
+            if !resumable(owner,after) { fail move_conflict("This thread has nothing to resume") }
+            let project = project_record(db,owner.project)?
+            let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
+            let .Some(bound) = session else { fail move_conflict("This thread has no session") }
+            .Send(move project,move owner,move bound,"continue",[],.Queue,.None)
+        }
         .Core(.MessageSend { thread, text, attachments, delivery }) => {
             let owner = thread_record(db,thread)?
             let project = project_record(db,owner.project)?
@@ -243,6 +253,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             .Interrupted
         }
         .Build(root,command) => .Build(build_request(data,root,command)?)
+        .Repair(_) => fail unsupported_feature("Agent repair needs the supervisor")
         .Doctor(machine,binary) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary) }))
         .Diagnose(doctor,machine) => .Diagnosis(doctor.run(machine)?)
         .Catalog(path,request) => .Catalog(catalog(path,request) catch { e => fail backend_error(e) })
@@ -391,6 +402,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         .Edited(job,result) => commit_edit(db,call.request,job,result,now)?
         .Configured(change) => commit_model(db,call.request,change,now)?
         .Deleted => commit_management(db,call,.None,now)?
+        .Repaired(_) => fail ftll.store.Error.Invalid
         .Interrupted => transact(db,call.request,{ => .Ok(.Core(.Accepted)) })?
         .Build(reply) => {
             call.authorize()?
@@ -416,7 +428,14 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         .CreatedProject(project,note) => register_created(db,call.request,project,note)?
         .Project(project) => register_project(db,call.request,project,call.command is .Core(.ProjectAttach { .. }))?
         .Created(thread) => commit_thread(db,call.request,thread)?
-        .Message(message,delivery) => commit_message(db,call.request,message,delivery,now,limit)?
+        .Message(message,delivery) => {
+            if call.command is .Core(.ThreadResume { after, .. }) {
+                let checked = message.clone()
+                checked.resume_after = .Some(after)
+                return commit_message(db,call.request,checked,delivery,now,limit)?
+            }
+            commit_message(db,call.request,message,delivery,now,limit)?
+        }
         .Answered(reply) => commit_answer(db,call.request,reply,now)?
         .Machine(result) => {
             call.authorize()?

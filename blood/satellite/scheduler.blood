@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv struct WaitingCall {
+    scheduled: Option<ftll.protocol.ResumeAt> = .None
     idle: Option<ftll.protocol.RunId> = .None
     call: MachineCall
     replies: Vec<(u64,u64)>
@@ -8,6 +9,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    resume_wake: u64 = 0
     idle: Idle = Idle {}
     shelf_wake: u64 = 0
     settle_seconds: Option<u64> = .None
@@ -54,7 +56,7 @@ priv fn gate(command: ftll.protocol.Command, request: ftll.protocol.RequestId) -
         return step_lease(work).thread
     }
     if command is .Repos(.PrepareClone { .. }) { return ftll.protocol.ThreadId { value: "clone/reserve" } }
-    if command is .Config(.Apply { .. }) { return ftll.protocol.ThreadId { value: "machine/loadout" } }
+    if command is .Config(.Apply { .. }) || command is .Setup(.Fix { .. }) || command is .Update(.Opencode { .. }) { return ftll.protocol.ThreadId { value: "machine/loadout" } }
     if command is .Build(build) && build_target(build) is .Some(thread) { return thread.clone() }
     if command is .Transfer(action) {
         match action {
@@ -100,6 +102,7 @@ priv fn complete(mut run: Scheduler, listener: Listener, request: ftll.protocol.
     }
     if current.call.command is .Core(.ThreadRegenerateTitle { .. } | .ThreadRename { .. }) { run.title_due = 0 }
     if current.call.command is .Transfer(.Release { .. } | .Abandon { .. }) { run.retire_due = 0 }
+    if current.scheduled.is_some() { run.resume_wake = 0 }
     run.state.release(current.thread,request)
     for (slot,rpc) in current.replies {
         if run.clients.contains(slot) { listener.deliver(.Frames(slot,[replay(rpc,outcome)?],false))? }
@@ -119,12 +122,13 @@ priv fn immediate(db: ftll.store.Db, call: MachineCall, now: i64) -> Option<Queu
 priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.link.LinkError } {
     if !run.stopping.is_empty() { finish_stops(mut run,db,listener,now)? }
-    if run.restarting { return }
-    drain_retirements(mut run,db,queue,now)?
-    send_title(mut run,db,queue,now)?
+    if run.agents && !run.restarting {
+        drain_retirements(mut run,db,queue,now)?
+        send_title(mut run,db,queue,now)?
+    }
     let count = run.waiting.len()
     for _ in 0..count {
-        if run.active >= 16 { return }
+        if run.active >= 16 || (run.restarting && run.agents) { return }
         let .Some(request) = run.waiting.pop_front() else { break }
         let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
         if pending.call.command is .Core(.MessageSend { .. }) || pending.call.command is .Core(.RunInterrupt { .. }) {
@@ -149,6 +153,23 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         }
         if !live_reply(pending.call.command) && db.receipt(request.value)? is .Some(previous) {
             complete(mut run,listener,request,previous)?
+            continue
+        }
+        if pending.scheduled is .Some(saved) {
+            let latest = db.optional("SELECT json->'$.resume_at' FROM threads WHERE id=?1 AND json_type(json,'$.resume_at')='object'",[.Text(pending.thread.value.clone())])?
+            let current: Option<ftll.protocol.ResumeAt> = if latest is .Some(raw) {
+                .Some(std.json.decode<ftll.protocol.ResumeAt>(raw) catch { _ => fail ftll.store.Error.Invalid })
+            } else { .None }
+            if current != .Some(saved) {
+                let error = move_conflict("This scheduled resume has changed")
+                complete(mut run,listener,request,"{\"Err\":${std.json.encode(error)}}")?
+                continue
+            }
+        }
+        if pending.call.command is .Core(.ThreadResumeAt { thread, resume }) {
+            let outcome = set_resume(db,request,thread,resume,now)?
+            run.resume_wake = 0
+            complete(mut run,listener,request,outcome)?
             continue
         }
         if pending.call.command is .Repos(.Autopilot { work }) && pending.call.peer == .Commander {
@@ -209,6 +230,20 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             e => fail e
         }
         if pending.call.command is .Transfer(.Import { .. }) { run.imports += 1 }
+        if task is .Repair(_) {
+            if run.agents && (run.active != 0 || run.draining.is_some() || !run.delivering.is_empty() || holding_update(db,now)? != 0) {
+                let outcome = refusal(db,pending.call,move_conflict("Wait for the agent to finish before restarting it"))?
+                complete(mut run,listener,request,outcome)?
+                continue
+            }
+            db.save_receipt(request.value,uncertain_repair())?
+            run.restarting = true
+        }
+        if !run.agents && (task is .Send(_,_,_,_,_,_,_) || task is .Command(_) || task is .Retry(_) || task is .Create(_,_,_,_,_,_) || task is .Relocate(_,_,_) || task is .Scratch(_,_)) {
+            let outcome = refusal(db,pending.call,repair_error("OpenCode is unavailable. Check this machine in Setup."))?
+            complete(mut run,listener,request,outcome)?
+            continue
+        }
         if task is .Build(_,.Start { .. }) { run.builds += 1 }
         if queue.try_send(.Prepare(request.clone(),move task)) is .Err(_) { fail ftll.link.LinkError.Closed }
         run.active += 1
@@ -361,6 +396,17 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 return
             }
             run.active -= 1
+            if run.pending.get_view(request) is .Some(entry) &&
+                (entry.call.command is .Setup(.Fix { .. }) || entry.call.command is .Update(.Opencode { .. })) {
+                run.restarting = false
+                let answer: Result<ftll.protocol.Reply,ftll.protocol.RpcError> = match result {
+                    .Ok(.Repaired(reply)) => { run.agents = true; .Ok(reply.clone()) }
+                    .Err(error) => .Err(error.clone())
+                    _ => fail ftll.store.Error.Invalid
+                }
+                let outcome = settle_claim(db,request,uncertain_repair(),answer)?
+                return complete(mut run,listener,request,outcome)?
+            }
             let adjusted: Option<ftll.protocol.Reply> = if result is .Ok(.Machine(machine)) && machine.reply is .Config(.Applied { .. }) {
                 if run.pending.get_view(request) is .Some(applied) && applied.call.command is .Config(.Apply { bundle }) {
                     configure_idle(mut run.idle,bundle.settings)

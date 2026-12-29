@@ -1,0 +1,32 @@
+namespace ftll.satellite
+
+test "A due resume uses one receipt across restarts and rechecks the last stopped turn" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        db.batch("UPDATE threads SET json=json_set(json,'$.status','interrupted','$.sidebar.finished',2)")?
+        let resume = ftll.protocol.ResumeAt { after: 2, at: 100 }
+        let _ = set_resume(db,ftll.protocol.RequestId { value: "set" },thread,.Some(resume),2)?
+        let run = Scheduler { state: Orchestrator {}, agents: true }
+        due_resumes(mut run,db,0,99)?
+        assert run.pending.is_empty() && run.resume_wake == 1000000
+        due_resumes(mut run,db,1000000,100)?
+        due_resumes(mut run,db,1000001,100)?
+        let request = ftll.protocol.RequestId { value: "resume-at:t1:2" }
+        assert run.pending.len() == 1 && run.pending.contains(request)
+        let message = prepared(db)?
+        message.resume_after = .Some(1)
+        assert commit_message(db,ftll.protocol.RequestId { value: "stale" },message,.Queue,101,.None)?.contains("nothing to resume")
+        message.resume_after = .Some(2)
+        message.text = "continue"
+        let first = commit_message(db,request,message,.Queue,102,.None)?
+        assert first.contains(message.run.id.value)
+        let fresh = Scheduler { state: Orchestrator {}, agents: true }
+        due_resumes(mut fresh,db,2000000,103)?
+        assert fresh.pending.is_empty() && thread_record(db,thread)?.resume_at.is_none()
+        assert db.integer("SELECT count(*) FROM runs",[])? == 1
+    }
+}

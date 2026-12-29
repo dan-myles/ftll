@@ -16,6 +16,7 @@ test "one request admits one run and a busy thread queues later messages" {
         let thread = ftll.protocol.ThreadId { value: "t1" }
         let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
         let send = prepared(db)?
+        send.resolved.files.push(.Inline { name: "saved.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: [65,66] } })
         let request = ftll.protocol.RequestId { value: "a" }
         let first = commit_message(db,request,send,.Queue,2,.Some(1))?
         assert first.contains(send.item.value) && first.contains(send.run.id.value)
@@ -30,7 +31,9 @@ test "one request admits one run and a busy thread queues later messages" {
         let expired = commit_message(db,ftll.protocol.RequestId { value: "c" },retry,.FirstBefore { deadline: 3 },3,.None)?
         assert expired.contains("expired")
         let binding = Binding { thread: thread.clone(), session: "s1" }
-        assert outstanding(db,binding)?[0].unconfirmed
+        let restored = outstanding(db,binding)?
+        assert restored[0].unconfirmed
+        assert restored[0].prompt.files[0] is .Bytes { data, .. } && data.len() == 2 && data[0] == 65
         assert outstanding(db,binding)?.len() == 1
         let stale: Option<ftll.backend.SessionId> = try stop_delivery(db,thread,retry.run.id)
         assert stale.is_none()

@@ -42,6 +42,7 @@ pub fn DiagnosisCommand.run(doctor: DiagnosisCommand, machine: ftll.protocol.Mac
 
 priv fn plan_command(db: ftll.store.Db, call: MachineCall, config: Option<Config>) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if call.command is .Setup(.Fix { .. }) || call.command is .Update(.Opencode { .. }) { return repair_plan(call,config)? }
     if call.command is .Setup(.Doctor { machine }) {
         call.authorize()?
         let .Some(local) = config else { fail unsupported_feature("This machine cannot check itself") }

@@ -1,6 +1,13 @@
 namespace ftll.opencode
 
 pub struct State {
+    pub deferred: bool = false,
+    pub boot_failed: bool = false,
+    pub boot_attempt: u64 = 0,
+    pub native_ready: bool = false,
+    pub native_published: u64 = 0,
+    pub restricted_published: u64 = 0,
+    pub synchronized: u64 = 0,
     pub normal: Client,
     pub restricted: Option<Client> = .None,
     pub tracked: Map<str, Tracker> = Map.new(),
@@ -121,8 +128,17 @@ priv fn release_state(move state: std.sync.Shared<std.sync.Mutex<State>>) {
 
 priv struct Route { pub api: Client, pub id: str, pub restricted: bool }
 
+priv fn normal_client(shared: view std.sync.Shared<std.sync.Mutex<State>>) -> Client fails { ftll.backend.BackendError } {
+    let client: Option<Client> = std.sync.Shared.with_mutex(shared) { mut state =>
+        if state.deferred { .None } else { .Some(state.normal.clone()) }
+    }
+    let .Some(api) = client else { fail .NotRunning("OpenCode") }
+    api
+}
+
 priv fn route(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId)
     -> Route fails { ftll.backend.BackendError } {
+    if (std.sync.Shared.with_mutex(shared) { mut s => s.deferred }) { fail .NotRunning("OpenCode") }
     let restricted = session.value.starts_with(RESTRICTED)
     let id = if restricted { session.value[RESTRICTED.len()..session.value.len()].clone() } else { session.value.clone() }
     if !is_segment(id) { fail .UnknownSession(session.clone()) }
@@ -242,13 +258,13 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn version() -> str fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         ftll.opencode.version(c) catch { e => fail backend_error(e) }
     }
 
     fn start_session(request: ftll.backend.StartSession) -> ftll.backend.SessionId fails { ftll.backend.BackendError } {
         let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
-            if request.project_config { .Some(s.normal.clone()) } else if s.dirty { .None } else { s.restricted.clone() }
+            if s.deferred { .None } else if request.project_config { .Some(s.normal.clone()) } else if s.dirty { .None } else { s.restricted.clone() }
         }
         let .Some(c) = api else { fail .NotRunning("restricted OpenCode") }
         let id = create_session(c, request.directory, request.config) catch { e => fail backend_error(e) }
@@ -475,19 +491,19 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn providers() -> ftll.backend.Providers fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         ftll.opencode.providers(c) catch { e => fail backend_error(e) }
     }
 
     fn sign_in(step: ftll.backend.SignInStep) -> ftll.backend.SignInOutcome fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         let outcome = ftll.opencode.sign_in(c, step) catch { e => fail backend_error(e) }
         if outcome is .State(.Complete) { load_redactions(shared, c) catch { e => fail backend_error(e) } }
         outcome
     }
 
     fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         ftll.opencode.account(c, provider, account, action) catch { e => fail backend_error(e) }
     }
 
@@ -502,7 +518,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn credentials(op: ftll.backend.CredentialOp) -> ftll.backend.CredentialAnswer fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         if op is .Create { value, .. } {
             std.sync.Shared.with_mutex(shared) { mut s => remember(mut s.secrets, value) }
         }
@@ -526,23 +542,23 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn commands(directory: str) -> Vec<ftll.protocol.SlashCommand> fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         ftll.opencode.commands(c, directory) catch { e => fail backend_error(e) }
     }
 
     fn models(directory: str) -> ftll.backend.Models fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         ftll.opencode.models(c, directory) catch { e => fail backend_error(e) }
     }
 
     fn usage_limits(directory: str) -> Option<ftll.protocol.UsageLimits> fails { ftll.backend.BackendError } {
-        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        let c = normal_client(shared)?
         ftll.opencode.usage_limits(c, directory) catch { e => fail backend_error(e) }
     }
 
     fn import_session(request: ftll.backend.ImportSession) -> ftll.backend.ImportedSession fails { ftll.backend.BackendError } {
         let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
-            if request.project_config { .Some(s.normal.clone()) } else if s.dirty { .None } else { s.restricted.clone() }
+            if s.deferred { .None } else if request.project_config { .Some(s.normal.clone()) } else if s.dirty { .None } else { s.restricted.clone() }
         }
         let .Some(c) = api else { fail .NotRunning("restricted OpenCode") }
         let result = transfer(c, request) catch { e => fail backend_error(e) }
@@ -553,6 +569,11 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
 // Both supervisors keep their own trust settings and loopback credentials.
 // Only the secret environment changes, including after a later crash.
+pub fn State.restart(mut state: State) -> u64 {
+    state.generation += 1
+    state.generation
+}
+
 pub fn State.reload(mut state: State, secrets: Map<str,str>) -> u64 {
     if state.desired_env != .Some(secrets.clone()) {
         state.desired_env = .Some(secrets.clone())

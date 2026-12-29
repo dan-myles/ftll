@@ -43,6 +43,9 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
         fail ftll.protocol.RpcError { code: .Conflict, message: "This thread is moving" }
     }
     let active = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid LIMIT 1",[.Text(id.value.clone())])?
+    if prepared.resume_after is .Some(after) && (active.is_some() || !resumable(thread,after)) {
+        fail move_conflict("This thread has nothing to resume")
+    }
     if active.is_some() && prepared.operation.is_some() { fail move_conflict("This thread is already running. Stop it or wait.") }
     let waiting = db.integer("SELECT EXISTS(SELECT 1 FROM queue WHERE thread=?1 AND json->>'$.waiting_for_slot')",[.Text(id.value.clone())])? != 0
     let draining = db.integer("SELECT coalesce((SELECT json->>'$.error' IS NULL FROM queue WHERE thread=?1 ORDER BY position LIMIT 1) AND (SELECT status='completed' FROM runs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1),0)",[.Text(id.value.clone())])? != 0
