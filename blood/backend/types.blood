@@ -144,3 +144,20 @@ test "only cancellation and uncertain delivery leave completion with the backend
     assert !BackendError.Busy.backend_ends_run()
     assert !BackendError.Refused("refused").backend_ends_run()
 }
+
+pub struct Providers {
+    pub harness: str,
+    pub default_model: Option<str>,
+    pub providers: Vec<ftll.protocol.provider.Provider>,
+}
+
+pub enum SignInOutcome {
+    Started {
+        attempt: str,
+        url: str,
+        instructions: str,
+        paste: bool,
+        expires_at: i64,
+    },
+    State(ftll.protocol.provider.SignInState),
+}

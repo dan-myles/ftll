@@ -22,4 +22,7 @@ pub shareable service Backend {
     fn generate_title(session: SessionId) -> str fails { BackendError }
     fn generate_text(session: SessionId, prompt: str, model: Option<str>) -> Generated fails { BackendError }
     fn export_session(session: SessionId) -> Vec<u8> fails { BackendError }
+    fn providers() -> Providers fails { BackendError }
+    fn sign_in(step: SignInStep) -> SignInOutcome fails { BackendError }
+    fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) -> () fails { BackendError }
 }
