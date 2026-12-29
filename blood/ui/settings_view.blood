@@ -18,9 +18,13 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
         return false
     }
     let t = app.theme
-    v.key(.Escape, ui.Mods {}, .Preferences(.Close))
-    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
-    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    if !app.shortcuts.recording.is_empty() {
+        v.key(.Escape, ui.Mods {}, .Shortcut(.Cancel))
+    } else {
+        v.key(.Escape, ui.Mods {}, .Preferences(.Close))
+        v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
+        v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    }
     let side = app.sidebar && ftll.design.room(v.width()).sidebar
     let directory = ftll.design.float_progress(mut v, t, "directory-motion", p.directory)
     if p.directory {
@@ -86,15 +90,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                 v.scroll(if p.searching { "results" } else { "page-${p.page.slug()}-${p.directory}" }, ui.Box { h: .Fill, style: page }) { mut v =>
                     v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
                         if p.searching { settings_results(p, t, mut v) }
-                        else if p.page == .Keybindings {
-                            ftll.design.label(mut v, t, "keys", p.page.title(), ftll.design.BRAND_PAGE_TITLE, t.ink)
-                            if !app.keymap.error.is_empty() { ftll.design.paragraph(mut v, t, "invalid", app.keymap.error, t.failure) }
-                            for command in commands(app) {
-                                if command.shortcut.is_empty() { continue }
-                                ftll.design.row(mut v, t, command.id, command.title, ftll.design.Row { meta: command.shortcut.clone() })
-                                ftll.design.rule(mut v, t, "after-${command.id}")
-                            }
-                        }
+                        else if p.page == .Keybindings { shortcut_view(app,mut v) }
                         else { settings_page(p, t, app, mut v) }
                     }
                 }

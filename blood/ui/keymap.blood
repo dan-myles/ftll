@@ -7,6 +7,7 @@ priv struct Chord {
 }
 
 pub struct Keymap {
+    source: Vec<str> = []
     rules: Vec<KeyRule> = []
     error: str = ""
 }
@@ -122,6 +123,8 @@ priv fn parse_chord(input: str) -> Option<(Chord, str)> {
         "enter" | "return" => .Enter
         "escape" | "esc" => .Escape
         "tab" => .Tab
+        "comma" => .Char { ch: ',' }
+        "plus" => .Char { ch: '+' }
         "space" => .Space
         "backspace" => .Backspace
         "delete" => .Delete
@@ -170,7 +173,7 @@ pub fn keymap(text: str) -> Keymap {
     let .List { items } = std.json.Value.parse(text) ?? .Null else { return Keymap { error: "Expected a list of shortcuts in keybindings.json." } }
     let map = Keymap {}
     for i in 0..items.len() {
-        if parse_rule(items[i]) is .Some(rule) { map.rules.push(move rule) }
+        if parse_rule(items[i]) is .Some(rule) { map.rules.push(move rule); map.source.push(items[i].encode()) }
         else if map.error.is_empty() { map.error = "Could not apply rule ${i + 1} in keybindings.json." }
     }
     move map

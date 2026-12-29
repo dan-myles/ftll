@@ -36,7 +36,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | keys/menu.rs | ../desktop/mac.blood | Partial |
 | keys/mod.rs | app.blood | Partial |
 | keys/quit.rs | app.blood, ../desktop/mac.blood | Partial |
-| keys/settings.rs | settings_view.blood | Partial. Shows shortcuts and invalid rules. In-app rebinding, conflict details and reset are missing. |
+| keys/settings.rs | settings_view.blood, shortcut_editor.blood, ../desktop/remembered.blood | Record, remove, filter and reset custom bindings. Conflicts reflect the current context. Invalid files stay read-only. |
 | keys/when.rs | keymap.blood | Partial. Logical operators, grouping and window context. Unsupported swarm state and update predicates reject the rule. |
 | lib.rs | app.blood, client.blood | Partial |
 | links.rs | links.blood | Partial |
@@ -64,7 +64,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/session.rs | terminal.blood, scripted_terminal.blood, ../desktop/terminals.blood | Partial. List, attach, resize, input, detach and close. Verified two new panes in a live app against Rust by sending exit 21 and exit 22 and checking each pane’s title. Shared windows receive subsequent output but lack a replay of the already attached pane. |
 | terminal/view.rs | terminal_view.blood, chrome.blood | Partial. Tabs, split rows or columns, zoom and focus. Nested splits and draggable dividers missing. |
 | theme.rs | ../design/theme.blood | Partial |
-| thread/diff.rs | tool_rows.blood, area_git.blood | Partial. Changed files, line counts and turn-scoped Review. Per-file drilldown still differs. |
+| thread/diff.rs | tool_rows.blood, area_git.blood | Numbered patch rows in activity.blood, 14-line previews, counts and turn-scoped Open diff. |
 | thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
 | thread/images.rs | images.blood, scenes.blood, viewport.blood | Partial |
@@ -73,7 +73,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/links.rs | markdown.blood | Partial |
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
-| thread/output.rs | tool_rows.blood, selection.blood | Partial. Plain expanded output. Missing terminal styling and output tail controls. |
+| thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Expansion keeps the full output. Terminal styling differs. |
 | thread/quote.rs | composer.blood | Partial |
 | thread/recovery.rs |  | Missing |
 | thread/scenes.rs | scenes.blood, thread_scenes.blood, thread_samples.blood | Partial |
@@ -81,9 +81,9 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/state.rs | transcript.blood, selection.blood | Partial |
 | thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | thread/timeline.rs | layout.blood, heights.blood, selection.blood | Partial. Wrapped lists use the same marker advance for drawing and selection. |
-| thread/tools.rs | tool_rows.blood, viewport.blood, client.blood | Partial. Tool arguments, status, duration, expandable output and finished call groups. Nested tool metadata, images and folding thresholds still differ. |
 | widgets/confirm.rs | navigation.blood, ../design/overlays.blood | Partial. Shared sheets and dialog surfaces. Form focus and keyboard parity unverified. |
 | widgets/menu.rs | sidebar_menu.blood, ../design/overlays.blood | Partial. Context menus and menu panels. |
 | widgets/mod.rs | navigation.blood, ../design/overlays.blood | Partial. Shared overlay surfaces. Retry actions remain specific to each area. |
 | widgets/toast.rs | sidebar_menu.blood, ../design/overlays.blood | Partial. Sidebar actions and design toast. Timing and placement differ by area. |
+| thread/tools.rs | tool_rows.blood, viewport.blood, client.blood | Tool arguments, nested execute calls, MCP labels, status, duration and expandable output. Finished runs past six calls collapse with three visible. |
 | windows.rs | ../desktop/windows.blood, ../desktop/main.blood | Partial. Connection timers and setup route to the owning window. window_state.blood restores placement. Reopening all prior threads and tabs remains missing. |

@@ -554,7 +554,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             }
             if info.focused { focused = id; front = true }
             let state = desk.pages[i].state
-            if state.preferences.open || state.preferences.setup.open || state.machines.active || desk.pages[i].synth.raw != 0 ||
+            if desk.window.shortcuts.is_some() || state.preferences.open || state.preferences.setup.open || state.machines.active || desk.pages[i].synth.raw != 0 ||
                !state.construct.pictures.is_empty() || !state.preferences.host.pending.is_empty() { polling = true }
             let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && state.nav.page.is_none()
             if !draft { desk.pages[i].draft_mounted = false }

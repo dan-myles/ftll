@@ -11,6 +11,7 @@ priv struct Remembered {
 }
 
 priv struct WindowStore {
+    shortcuts: Option<str> = .None
     root: std.json.Value = .Null
     proposed: std.json.Value = .Null
     pending: bool = false
@@ -115,6 +116,27 @@ priv fn window_turn(mut desk: Desktop, saves: std.sync.Channel<ftll.client.Save>
         window_written(mut desk,receipt.saved)
         redraw = true
     }
+    if desk.window.shortcuts.is_some() {
+        let .Ok(receipt) = written.try_recv() else { return redraw }
+        shortcuts_written(mut desk,receipt.saved)
+        redraw = true
+    }
+    for i in 0..desk.pages.len() {
+        let .Some(text) = std.mem.replace(mut desk.pages[i].state.shortcuts.pending,.None) else { continue }
+        desk.window.shortcuts = .Some(text.clone())
+        for j in 0..desk.pages.len() {
+            desk.pages[j].state.shortcuts.saving = true
+            desk.pages[j].state.shortcuts.recording = ""
+            if desk.pages[j].state.shortcuts.pending.is_some() {
+                desk.pages[j].state.shortcuts.pending = .None
+                desk.pages[j].state.preferences.error = "Another window is saving shortcuts. Try your change again."
+            }
+        }
+        if saves.try_send(ftll.client.Save { file: .Keybindings, contents: move text, ticket: .Some(3) }).is_err() {
+            shortcuts_written(mut desk,false)
+        }
+        return true
+    }
     if !desk.window.root.is_object() { return redraw }
     let moved = desk.window.due != 0 && now >= desk.window.due
     if !moved {
@@ -136,4 +158,13 @@ priv fn window_turn(mut desk: Desktop, saves: std.sync.Channel<ftll.client.Save>
         return true
     }
     redraw
+}
+
+priv fn shortcuts_written(mut desk: Desktop, saved: bool) {
+    let .Some(text) = std.mem.replace(mut desk.window.shortcuts,.None) else { return }
+    for i in 0..desk.pages.len() {
+        desk.pages[i].state.shortcuts.saving = false
+        if saved { desk.pages[i].state.keymap = ftll.ui.keymap(text) }
+        else { desk.pages[i].state.preferences.error = "Could not save keybindings.json. Your previous shortcuts are still active." }
+    }
 }

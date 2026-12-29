@@ -1,0 +1,204 @@
+namespace ftll.ui
+
+pub struct ShortcutEditor {
+    filter: str = ""
+    recording: str = ""
+    confirm: bool = false
+    saving: bool = false
+    pending: Option<str> = .None
+}
+
+pub enum ShortcutAction {
+    Filter(str)
+    Record(str,ui.Id)
+    Key(ui.KeyIn,ui.Mods)
+    Reset(str)
+    Unbind(str)
+    Clear
+    Cancel
+}
+
+priv fn shortcut_input(event: ui.InputEvent) -> ui.Reply<Msg> {
+    match event.kind {
+        .Key { key, repeat: false } => .Send(.Shortcut(.Key(key,event.mods)))
+        .Key | .Text => .Take
+        .Blur => .Send(.Shortcut(.Cancel))
+        _ => .Pass
+    }
+}
+
+priv fn shortcut_name(key: ui.KeyIn, mods: ui.Mods) -> str {
+    if !mods.cmd && !mods.ctrl && !mods.opt && !(key is .F) { return "" }
+    let name = match key {
+        .Char { ch: ',' } => "comma"
+        .Char { ch: '+' } => "plus"
+        .Char { ch } => {
+            let text = ""
+            let .Some(c) = std.text.Char.check(ch) else { return "" }
+            std.text.push_char(mut text,c)
+            text.ascii_lower_str()
+        }
+        .F { n } => "f$n"
+        .Tab => "tab"
+        .Enter => "enter"
+        .Backspace => "backspace"
+        .Delete => "delete"
+        .Space => "space"
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+        .Home => "home"
+        .End => "end"
+        .PageUp => "pageup"
+        .PageDown => "pagedown"
+        _ => return ""
+    }
+    let spec = ""
+    if mods.cmd { spec.push("mod+") }
+    if mods.ctrl { spec.push("ctrl+") }
+    if mods.opt { spec.push("alt+") }
+    if mods.shift { spec.push("shift+") }
+    spec.push(name)
+    if parse_chord(spec).is_none() { return "" }
+    move spec
+}
+
+// Preserve unrelated rules, including their conditions and extra fields.
+priv fn shortcut_change(map: Keymap, id: str, replacement: Option<str>) -> str {
+    let rules: Vec<str> = []
+    for i in 0..map.rules.len() {
+        if map.rules[i].id != id { rules.push(map.source[i].clone()) }
+    }
+    if replacement is .Some(key) {
+        let unbind = std.json.object()
+        unbind.push("command",.Str { value: "-$id" })
+        rules.push(unbind.finish().encode())
+        if !key.is_empty() {
+            let bind = std.json.object()
+            bind.push("command",.Str { value: id.clone() })
+            bind.push("key",.Str { value: key.clone() })
+            rules.push(bind.finish().encode())
+        }
+    }
+    let result = "["
+    for i in 0..rules.len() {
+        if i > 0 { result.push(",") }
+        result.push("\n  ${rules[i]}")
+    }
+    result.push("\n]\n")
+    move result
+}
+
+priv fn shortcut_update(mut app: App, move action: ShortcutAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .Filter(text) { app.shortcuts.filter = text.clone(); return }
+    if app.shortcuts.saving || !app.keymap.error.is_empty() { return }
+    let id = app.shortcuts.recording.clone()
+    let proposed = match move action {
+        .Filter(_) => return
+        .Record(name,field) => {
+            app.shortcuts.confirm = false
+            app.shortcuts.recording = move name
+            cmds.focus(field)
+            return
+        }
+        .Cancel => { app.shortcuts.recording = ""; app.shortcuts.confirm = false; return }
+        .Clear => {
+            if !app.shortcuts.confirm { app.shortcuts.confirm = true; return }
+            "[]\n"
+        }
+        .Reset(name) => shortcut_change(app.keymap,name,.None)
+        .Unbind(name) => shortcut_change(app.keymap,name,.Some(""))
+        .Key(key,mods) => {
+            if id.is_empty() { return }
+            if key is .Escape { app.shortcuts.recording = ""; return }
+            let remove = (key is .Backspace || key is .Delete) && !mods.cmd && !mods.ctrl && !mods.opt
+            let spec = shortcut_name(key,mods)
+            if !remove && spec.is_empty() { return }
+            shortcut_change(app.keymap,id,.Some(move spec))
+        }
+    }
+    app.shortcuts.recording = ""
+    app.shortcuts.confirm = false
+    app.shortcuts.pending = .Some(move proposed)
+    app.shortcuts.saving = true
+}
+
+priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let e = app.shortcuts
+    let disabled = e.saving || !app.keymap.error.is_empty()
+    v.row("heading",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v,t,"keys","Keybindings",ftll.design.BRAND_PAGE_TITLE,t.ink)
+        v.spacer("gap",.Fill,.Hug)
+        if e.saving { ftll.design.label(mut v,t,"saving","Saving…",ftll.design.TEXT_UI,t.ink2) }
+        else if !disabled && !app.keymap.rules.is_empty() {
+            if e.confirm { ftll.design.button(mut v,t,"cancel","Cancel",.Shortcut(.Cancel)) }
+            ftll.design.button(mut v,t,"clear",if e.confirm { "Clear all custom shortcuts" } else { "Reset all" },.Shortcut(.Clear))
+        }
+    }
+    if !app.keymap.error.is_empty() { ftll.design.paragraph(mut v,t,"invalid",app.keymap.error,t.failure) }
+    ftll.design.field(mut v,t,"filter","Search commands or shortcuts",e.filter,|move q| .Shortcut(.Filter(move q)))
+    ftll.design.label(mut v,t,"help","Choose a shortcut, then press new keys. Delete unbinds it. Esc cancels.",ftll.design.TEXT_UI,t.ink2)
+    let entries = default_commands(app)
+    let _ = bindings(app,mut entries)
+    let conflicts = shortcut_conflicts(app,mut entries)
+    let query = std.text.lower(e.filter.trim())
+    for entry in entries {
+        if !query.is_empty() && !std.text.lower("${entry.title} ${entry.id} ${entry.shortcut}").contains(query) { continue }
+        let id = entry.id
+        let changed = for rule in app.keymap.rules { if rule.id == id { break true } } else { false }
+        let label = if e.recording == id { "Press keys…" } else if entry.shortcut.is_empty() { "Not bound" } else { entry.shortcut.clone() }
+        v.row(id,ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v,t,"name",entry.title,ftll.design.TEXT_UI,t.ink)
+            v.spacer("gap",.Fill,.Hug)
+            if changed && !disabled { ftll.design.button(mut v,t,"reset","Reset",.Shortcut(.Reset(id.clone())),ftll.design.Button { tone: .Quiet }) }
+            let field = v.scope_id().child("key")
+            let style = v.style(ui.Style { bg: .Some(t.well), font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink), radius: ftll.design.RADIUS_CONTROL })
+            v.button_box("key",label,.Fixed(135.0),.Fixed(ftll.design.SIZE_FIELD),style,.Shortcut(.Record(id.clone(),field)))
+            if e.recording == id { v.on_input { move event => shortcut_input(event) } }
+        }
+        if conflicts.lookup(id) is .Some(other) {
+            v.row("conflict-$id",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v,t,"note","Also assigned to $other",ftll.design.TEXT_UI,t.failure)
+                v.spacer("gap",.Fill,.Hug)
+                ftll.design.button(mut v,t,"other","Unbind the other",.Shortcut(.Unbind(other.clone())))
+            }
+        }
+        ftll.design.rule(mut v,t,"after-$id")
+    }
+}
+
+// Keep a shadowed default visible in Settings so the user can resolve it.
+// Dispatch still uses the last matching rule for the chord.
+priv fn shortcut_conflicts(app: App, mut entries: Vec<CommandEntry>) -> Map<str,str> {
+    let claimed: Map<Chord,str> = Map.new()
+    let conflicts: Map<str,str> = Map.new()
+    let cleared: Set<str> = Set.new()
+    let disabled: Set<(str,Chord)> = Set.new()
+    for rule in app.keymap.rules {
+        if !rule.remove { continue }
+        if rule.chord is .Some(key) { disabled.insert((rule.id.clone(),key)) }
+        else { cleared.insert(rule.id.clone()) }
+    }
+    for i in 0..entries.len() {
+        let entry = entries[i]
+        let id = entry.id.clone()
+        if entry.chord == 0 || cleared.contains(id) { continue }
+        let key = Chord { key: .Char { ch: entry.chord }, mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
+        if !disabled.contains((id.clone(),key)) { claimed.insert(key,id.clone()) }
+    }
+    for rule in app.keymap.rules {
+        if rule.remove || !holds(app,rule.condition) { continue }
+        let .Some(key) = rule.chord else { continue }
+        if claimed.lookup(key) is .Some(other) && other != rule.id {
+            conflicts.insert(rule.id.clone(),other.clone())
+            conflicts.insert(other.clone(),rule.id.clone())
+            for i in 0..entries.len() {
+                if entries[i].id == other && entries[i].shortcut.is_empty() { entries[i].shortcut = rule.label.clone() }
+            }
+        }
+        claimed.insert(key,rule.id.clone())
+    }
+    move conflicts
+}
