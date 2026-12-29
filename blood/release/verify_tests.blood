@@ -55,3 +55,11 @@ test "only the regular root ftll is unpacked" {
         assert std.sys.Fs.list(dir.path())?.len() == 1
     }
 }
+
+test "the update target keeps an app and its embedded CLI together" {
+    let cli = Target.of("/tmp/bin/ftll")
+    assert !cli.bundle && cli.path == "/tmp/bin/ftll"
+    let app = Target.of("/tmp/Example.app/Contents/MacOS/ftll")
+    assert app.bundle == std.os.macos()
+    if app.bundle { assert app.path == "/tmp/Example.app" }
+}

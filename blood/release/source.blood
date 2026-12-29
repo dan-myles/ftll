@@ -72,7 +72,27 @@ priv fn get(url: str, cap: u64, asset: bool) -> Vec<u8> needs { std.sys.Process 
     }
     args.push("--")
     args.push(url.clone())
-    run("/usr/bin/curl",move args,if asset { 0 } else { 30000000000 },cap)?
+    if !asset { return run("/usr/bin/curl",move args,30000000000,cap)? }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = move args
+    let opts = std.sys.SpawnOptions { stdin: .Null,stdout: .Capture,stderr: .Null,own_group: true,reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd,opts) catch { _ => fail .Download }
+    let data = std.bytes.Bytes.new()
+    loop {
+        let timeout: u64 = if data.is_empty() { 30000000000 } else { 60000000000 }
+        let n = child.read_stdout_within(mut data,timeout) catch {
+            _ => { std.sys.IoChild.abort(move child); fail .Download }
+        }
+        if data.len() > cap { std.sys.IoChild.abort(move child); fail .TooLarge }
+        if n == 0 { break }
+    }
+    if (child.wait_within(60000000000) ?? .None).is_none() {
+        std.sys.IoChild.abort(move child)
+        fail .Download
+    }
+    let status = std.sys.IoChild.close_exit(move child) catch { _ => fail .Download }
+    if status != (.Code { code: 0 }) { fail .Download }
+    std.bytes.Bytes.into_vec(move data)
 }
 
 priv fn download(a: Asset, cap: u64) -> Vec<u8> needs { std.sys.Process } fails { Error } {
@@ -80,11 +100,26 @@ priv fn download(a: Asset, cap: u64) -> Vec<u8> needs { std.sys.Process } fails 
     get(a.browser_download_url,cap,cap == MAX_ASSET)?
 }
 
-pub fn latest(api: str, channel: Channel) -> Option<Release> needs { std.sys.Process } fails { Error } {
+pub fn github() -> str needs { std.sys.Env } {
+    let url = std.sys.Env.var("FTLL_UPDATE_SOURCE") ?? GITHUB_API.clone()
+    let n = url.len()
+    while n > 0 && url.byte(n-1) == 47 { n -= 1 }
+    url[0..n].clone()
+}
+
+pub fn releases(api: str) -> Vec<Release> needs { std.sys.Process } fails { Error } {
     let bytes = get("$api/releases?per_page=50",8388608,false)?
     let text = bytes.to_str() catch { _ => fail .Download }
     let releases = std.json.decode<Vec<Release>>(text) catch { _ => fail .Download }
-    newest(releases,channel)
+    let published: Vec<Release> = []
+    for r in releases {
+        if (try r.version()).is_ok() { published.push(r.clone()) }
+    }
+    move published
+}
+
+pub fn latest(api: str, channel: Channel) -> Option<Release> needs { std.sys.Process } fails { Error } {
+    newest(releases(api)?,channel)
 }
 
 pub fn release(api: str, tag: str) -> Release needs { std.sys.Process } fails { Error } {
@@ -94,4 +129,19 @@ pub fn release(api: str, tag: str) -> Release needs { std.sys.Process } fails { 
     if r.tag_name != tag { fail .WrongRelease }
     let _ = r.version()?
     move r
+}
+
+pub fn Release.sums(r: Release) -> Sums needs { Verify,std.sys.Process } fails { Error } {
+    let sums = download(r.asset("SHA256SUMS")?,65536)?
+    let sig = download(r.asset("SHA256SUMS.minisig")?,4096)?
+    let signature = sig.to_str() catch { _ => fail Error.BadSignature }
+    verify_sums(sums,signature,r.tag_name)?
+}
+
+pub fn Release.fetch(r: Release, name: str) -> Vec<u8> needs { Verify,std.sys.Process } fails { Error } {
+    let signed = r.sums()?
+    let _ = signed.get(name)?
+    let data = download(r.asset(name)?,MAX_ASSET)?
+    signed.check(name,data)?
+    move data
 }

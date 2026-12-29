@@ -23,3 +23,8 @@ and license match the build described in ../secrets/PORT.md.
 
 target selects the macOS arm64 or GNU/Linux arm64 or x86-64 CLI archive.
 See ../secrets/PORT.md for the Zig build and the Linux linker requirements.
+
+github reads FTLL_UPDATE_SOURCE. Release.fetch returns verified bytes for
+distribution. For installation, use Target.of(executable), pass its bundle
+flag to stage and its path to install. The installed version check also
+warms the new executable on macOS.

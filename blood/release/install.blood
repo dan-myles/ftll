@@ -56,8 +56,9 @@ priv fn run(program: str, move args: Vec<str>, timeout: u64, cap: u64) -> Vec<u8
     move output.stdout
 }
 
-priv fn says_version(path: str, version: str) needs { std.sys.Process } fails { Error } {
-    let out = run(path,["--version"],30000000000,4096)?
+pub fn says_version(path: str, version: str) needs { std.sys.Process } fails { Error } {
+    let binary = if path.contains("/") { path.clone() } else { "./$path" }
+    let out = run(binary,["--version"],30000000000,4096)?
     let text = out.to_str() catch { _ => fail .Unpack }
     if text.trim() != "ftll $version" { fail .Unpack }
 }
@@ -72,6 +73,23 @@ priv fn unpack_app(data: Vec<u8>, stage: str) -> str needs { std.sys.Process,std
         if entry.name.ends_with(".app") { return "$into/${entry.name}" }
     }
     fail Error.Unpack
+}
+
+pub struct Target { pub path: str, pub bundle: bool }
+
+pub fn Target.of(exe: str) -> Target {
+    if std.os.macos() {
+        let end = exe.len()
+        while end > 0 {
+            let part = exe[0..end]
+            if part.ends_with(".app") && !part.ends_with("/.app") && part != ".app" {
+                return Target { path: part.clone(), bundle: true }
+            }
+            let .Ok(slash) = try std.text.rfind(part,"/") else { break }
+            end = slash
+        }
+    }
+    Target { path: exe.clone(), bundle: false }
 }
 
 pub struct Staged { priv path: str, priv bundle: bool, priv version: str }
@@ -92,13 +110,7 @@ pub fn stage(r: Release, installed: semver.Version, channel: Channel, bundle: bo
     let triple = target()?
     if bundle && !std.os.macos() { fail Error.NoAsset }
     let name = if bundle { APP_ASSET } else { "ftll-$triple.tar.gz" }
-    let sums = download(r.asset("SHA256SUMS")?,65536)?
-    let sig = download(r.asset("SHA256SUMS.minisig")?,4096)?
-    let signature = sig.to_str() catch { _ => fail Error.BadSignature }
-    let signed = verify_sums(sums,signature,r.tag_name)?
-    let _ = signed.get(name)?
-    let data = download(r.asset(name)?,MAX_ASSET)?
-    signed.check(name,data)?
+    let data = r.fetch(name)?
     std.sys.Fs.make_dir_all(dir)?
     let path = if bundle { unpack_app(data,dir)? } else {
         let dest = "$dir/ftll"
@@ -111,6 +123,8 @@ pub fn stage(r: Release, installed: semver.Version, channel: Channel, bundle: bo
 }
 
 pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.Process,std.sys.Random } fails { Error,std.sys.IoError } {
+    let destination = Target.of(at)
+    if destination.bundle != staged.bundle || destination.path != at { fail Error.Unpack }
     let prev = "$at.prev"
     if staged.bundle {
         if std.sys.Fs.exists(prev)? { std.sys.Fs.remove_tree(prev)? }
@@ -130,8 +144,11 @@ pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.P
         let fd = std.sys.Fs.open(scratch,.ReadNonBlockNoFollow)?
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.sync(fd,.Stable)?
-        let _ = std.sys.Fs.copy_file(at,prev)?
-        executable(prev)?
+        let backup = "$prev-${uuid.text()}"
+        errdefer { std.sys.Fs.remove(backup) ?? () }
+        let _ = std.sys.Fs.copy_file(at,backup)?
+        executable(backup)?
+        std.sys.Fs.rename(backup,prev)?
         std.sys.Fs.rename(scratch,at)?
     }
     let binary = if staged.bundle { "$at/Contents/MacOS/ftll" } else { at.clone() }
