@@ -19,6 +19,9 @@ priv struct DreamEvent {
 
 @derive(std.Json)
 priv struct DreamPage {
+    @std.Json(omit_empty) drift: Vec<DriftFinding> = []
+    @std.Json(omit_empty) drift_unchecked: Option<str> = .None
+    @std.Json(omit_empty) drift_truncated: Option<bool> = .None
     journal: Vec<JournalEntry> = []
     activity: Vec<DreamEvent> = []
     more: bool = false

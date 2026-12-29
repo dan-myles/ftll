@@ -1,0 +1,153 @@
+namespace ftll.construct
+
+pub service DreamFiles default DreamFiles.Unavailable {
+    fn check(machine: str,request: str,action: ftll.protocol.Request) -> str fails { Rejected }
+}
+
+pub layer DreamFiles.Unavailable: DreamFiles {
+    fn check(_machine: str,_request: str,_action: ftll.protocol.Request) -> str fails { Rejected } { fail offline() }
+}
+
+@derive(std.Json)
+priv struct DriftFinding { file: str,missing: Vec<str> = [] }
+priv struct CitedFile { file: str,paths: Vec<ftll.protocol.Citation> = [] }
+priv struct Citations { files: Vec<CitedFile> = [],paths: Vec<ftll.protocol.Citation> = [],truncated: bool = false }
+
+priv fn code_suffix(extension: str) -> bool {
+    let extensions: Vec<str> = ["rs","ts","tsx","js","jsx","mjs","md","toml","json","yaml","yml","py","go","swift","kt","java","rb","sh","lock","txt","css","html","sql","c","h","cpp","hpp","zig","blood"]
+    extensions.contains(extension)
+}
+
+priv fn letter(b: u8) -> bool { (b>=65 && b<=90) || (b>=97 && b<=122) }
+priv fn digit(b: u8) -> bool { b>=48 && b<=57 }
+
+priv fn cited_path(word: str,quoted: bool) -> Option<str> {
+    let end = word.len()
+    while end>0 && (word.byte(end-1) is 46 | 44 | 59 | 58 | 41 | 33 | 63) { end -= 1 }
+    if end == 0 || end>300 || word.contains("://") { return .None }
+    end = std.text.find(word[0..end],"#L") ?? end
+    loop {
+        let .Ok(split) = try std.text.rfind(word[0..end],":") else { break }
+        if split+1==end { return .None }
+        for j in split+1..end { if !digit(word.byte(j)) { return .None } }
+        end = split
+    }
+    let path = std.text.strip_prefix(word[0..end],"./") ?? word[0..end].clone()
+    if path.is_empty() || path.starts_with("/") || path.starts_with("-") || path.starts_with(".") || path.contains("..") { return .None }
+    let numeric = true
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b==47 || b==46 || digit(b) { continue }
+        if !letter(b) && b!=45 && b!=95 && b!=64 && b!=43 { return .None }
+        numeric = false
+    }
+    if numeric || (try ftll.protocol.hub.memory.check_path(path)).is_ok() { return .None }
+    for folder in ftll.protocol.hub.memory.FOLDERS { if path.starts_with("$folder/") { return .None } }
+    let segments = (std.text.strip_suffix(path,"/") ?? path.clone()).split("/")
+    for segment in segments { if segment.is_empty() || segment==".git" { return .None } }
+    let last = segments[segments.len()-1]
+    let suffix = ""
+    if (try std.text.rfind(last,".")) is .Ok(dot) && dot>0 && last.len()-dot<=9 {
+        suffix = last[dot+1..last.len()].clone()
+        for i in 0..suffix.len() { if !letter(suffix.byte(i)) && !digit(suffix.byte(i)) { suffix = ""; break } }
+    }
+    if segments.len()==1 {
+        if !quoted || !code_suffix(suffix) { return .None }
+    } else if !quoted && suffix.is_empty() { return .None }
+    .Some(move path)
+}
+
+priv fn cited_word(word: str,quoted: bool) -> Option<ftll.protocol.Citation> {
+    if quoted && (try std.text.find(word,"::")) is .Ok(at) {
+        let .Some(path) = cited_path(word[0..at],true) else { return .None }
+        let .Ok(dot) = try std.text.rfind(path,".") else { return .None }
+        if !code_suffix(path[dot+1..path.len()]) { return .None }
+        let name = word[at+2..word.len()]
+        if name.is_empty() || name.len()>128 || digit(name.byte(0)) { return .None }
+        for i in 0..name.len() {
+            let b = name.byte(i)
+            if !letter(b) && !digit(b) && b!=95 { return .None }
+        }
+        return .Some(.Symbol { path: path.clone(),name: name.clone() })
+    }
+    let .Some(path) = cited_path(word,quoted) else { return .None }
+    .Some(.Path(path.clone()))
+}
+
+priv fn collect_citations(mut cited: Citations,file: str,text: str) {
+    let group = CitedFile { file: file.clone() }
+    let pieces = text.split("`")
+    for i in 0..pieces.len() {
+        let quoted = i%2 == 1
+        let words: Vec<str> = []
+        if quoted { words.push(pieces[i].trim()) }
+        else {
+            let start: u64 = 0
+            for j in 0..pieces[i].len()+1 {
+                if j < pieces[i].len() {
+                    let b = pieces[i].byte(j)
+                    if b>32 && !(b is 40 | 41 | 91 | 93 | 123 | 125 | 60 | 62 | 44 | 59 | 34 | 39 | 124) { continue }
+                }
+                if j>start { words.push(pieces[i][start..j].clone()) }
+                start = j+1
+            }
+        }
+        for word in words {
+            let .Some(c) = cited_word(word,quoted) else { continue }
+            if group.paths.contains(c) { continue }
+            if cited.paths.len() >= ftll.protocol.MAX_EXIST { cited.truncated = true; break }
+            group.paths.push(c.clone())
+            cited.paths.push(c.clone())
+        }
+        if cited.truncated { break }
+    }
+    if !group.paths.is_empty() { cited.files.push(move group) }
+}
+
+priv fn dream_citations(db: ftll.store.Db,project: str) -> Citations needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let cited = Citations {}
+    let sql = "SELECT path,text FROM memory_revisions r WHERE project=?1 AND revision=(SELECT max(revision) FROM memory_revisions m WHERE m.project=r.project AND m.path=r.path) ORDER BY path"
+    for row in db.query(sql,[.Text(project.clone())])? {
+        let file = row[0].text()?
+        if (try ftll.protocol.hub.memory.check_path(file)) is .Ok(.Notes | .Facts | .Topics) {
+            collect_citations(mut cited,file,row[1].text()?)
+            if cited.truncated { break }
+        }
+    }
+    cited
+}
+
+priv fn check_drift(cited: Citations,t: ftll.protocol.Thread,request: str,raw: str) -> str needs { DreamFiles } {
+    if cited.paths.is_empty() { return raw.clone() }
+    let .Some(machine) = t.machine else { return raw.clone() }
+    let .Ok(page) = try std.json.decode<DreamPage>(raw) else { return raw.clone() }
+    let paths: Vec<ftll.protocol.Citation> = []
+    for path in cited.paths { if !paths.contains(path) { paths.push(path.clone()) } }
+    let action = ftll.protocol.Request.Command(.Files(.Exist { scope: .Project(t.project.clone()),paths }))
+    let reply = DreamFiles.check(machine.value,"$request/drift",action) ?? ""
+    let .Ok(.Missing { missing,unchecked }) = try std.json.decode<ftll.protocol.FilesReply>(reply) else {
+        page.drift_unchecked = .Some("The worker could not check the cited paths. Leave them unchanged.")
+        return std.json.encode(page)
+    }
+    if unchecked!=0 { page.drift_unchecked = .Some("Inconclusive symbol checks: $unchecked") }
+    let room = ftll.protocol.MAX_RESULT - raw.len() - 512
+    if cited.truncated { page.drift_truncated = .Some(true) }
+    for group in cited.files {
+        let finding = DriftFinding { file: group.file.clone() }
+        for path in group.paths {
+            if !missing.contains(path) { continue }
+            let label = match path { .Path(p) => p.clone(), .Symbol { path: p,name } => "$p::$name" }
+            let cost = label.len()+16+if finding.missing.is_empty() { group.file.len()+96 } else { 0 }
+            if cost>room { page.drift_truncated = .Some(true); break }
+            room -= cost
+            finding.missing.push(move label)
+        }
+        if !finding.missing.is_empty() { page.drift.push(move finding) }
+    }
+    if !page.drift.is_empty() {
+        page.note = "Some citations name missing files or symbols. Replace or remove confirmed stale references. Leave unchecked citations alone. ${page.note}"
+    }
+    let encoded = std.json.encode(page)
+    if encoded.len()>ftll.protocol.MAX_RESULT { return raw.clone() }
+    encoded
+}

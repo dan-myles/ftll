@@ -35,19 +35,12 @@ priv fn end_dream(db: ftll.store.Db, run: i64, state: ftll.protocol.hub.dream.Ru
 }
 
 priv fn propose_dream_task(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, task: DreamTask, now: i64) -> ftll.protocol.hub.dream.ProposedTask needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
-    let project = t.project.value
-    let title = task.title.trim()
-    let body = (task.body.clone() ?? "").trim()
-    let seq = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?1),1)", [.Text(project.clone())])?
-    if seq > 100000 { fail board_conflict("The Board is full.") }
-    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq)]
-    let _ = db.execute("INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,cap,created,updated) VALUES(?1,?2,?3,?4,'todo',2,'Dream',2,?5,?5)", [.Text(project.clone()), .Integer(seq), .Text(title.clone()), .Text(body), .Integer(now)])?
-    let _ = db.execute("INSERT OR REPLACE INTO board_next(project,seq) VALUES(?1,?2+1)", args)?
-    let _ = db.execute("INSERT INTO board_labels(project,seq,label) VALUES(?1,?2,'dream')", args)?
     let machine = db.optional("SELECT machine FROM dream_runs WHERE id=?1 AND machine IS NOT NULL", [.Integer(run)])? ?? ""
     let by = ftll.protocol.hub.board.Actor.Agent { thread: t.id.clone(), machine: ftll.protocol.MachineId { value: machine } }
-    append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.TaskCreated { project: t.project.clone(), seq: seq.to_u64(), by }))?
-    ftll.protocol.hub.dream.ProposedTask { seq: seq.to_u64(), title }
+    let change = BoardChange { project: t.project.clone(),actor: by,creator: "Dream",request: "dream/$run",now }
+    let outcome = create_task(db,change,.TaskCreate { project: t.project.clone(),title: task.title.trim(),body: (task.body.clone() ?? "").trim(),labels: ["dream"] })?
+    let .Some(created) = outcome.task else { fail .Invalid }
+    ftll.protocol.hub.dream.ProposedTask { seq: created.seq,title: created.title.clone() }
 }
 
 priv fn dream_finish(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, finish: DreamFinish, now: i64) -> str needs { ftll.store.Sqlite, DreamChief } fails { ftll.store.Error, Rejected } {

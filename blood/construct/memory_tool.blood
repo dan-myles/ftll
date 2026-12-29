@@ -159,6 +159,10 @@ pub fn project_memory(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, inpu
 }
 
 pub fn project_memory_with_chief(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, DreamChief, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
+    provide { DreamFiles.Unavailable } { project_memory_checked(db,dir,t,input,now)? }
+}
+
+pub fn project_memory_checked(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, DreamChief, DreamFiles, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
     if input.caller != t.id { fail Rejected { code: "forbidden", message: "The calling thread changed." } }
     let action = std.json.decode<MemoryAction>(input.arguments) catch { _ => fail bad_request() }
     let project = t.project.clone()
@@ -168,14 +172,20 @@ pub fn project_memory_with_chief(db: ftll.store.Db, dir: str, t: ftll.protocol.T
             errdefer db.rollback()
             let author = memory_author(db, t)?
             let .Some(run) = author.dream else { fail Rejected { code: "forbidden", message: "Only the active dream worker can do this." } }
+            let cited = Citations {}
             let result = if action is .DreamFinish {
                 let finish = std.json.decode<DreamFinish>(input.arguments) catch { _ => fail bad_request() }
                 dream_finish(db, t, run, finish, now)?
             } else if chief_dream(db, project.value)? {
                 DreamChief.inputs(db, t.id.value, now)?
-            } else { dream_inputs(db, project.value, run, now)? }
+            } else {
+                if db.execute("UPDATE dream_runs SET drift_checked=1 WHERE id=?1 AND drift_checked=0",[.Integer(run)])? == 1 {
+                    cited = dream_citations(db,project.value)?
+                }
+                dream_inputs(db,project.value,run,now)?
+            }
             db.commit()?
-            result
+            check_drift(cited,t,input.request.value,result)
         }
         .List | .History { .. } | .Read { .. } | .Search { .. } => {
             let author = memory_author(db, t)?

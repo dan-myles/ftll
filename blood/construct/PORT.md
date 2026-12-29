@@ -29,11 +29,11 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `hub/board/queue.rs` | [board_queue.blood](board_queue.blood), [board_write.blood](board_write.blood) | Review grants and post decisions, atomic queue answers, receipt recovery, inbox and pending notices. Notice delivery uses the hub driver and the outbox. |
 | `hub/board/tool.rs` | [board.blood](../tools/board.blood) | Agent commands in ftll.tools. |
 | `hub/board/view.rs` | [board_view.blood](board_view.blood), [subscriptions.blood](subscriptions.blood) | Task and post subscriptions, counts, label facets, paging, detail and dependencies. Query optimization remains. |
-| `hub/bootstrap.rs` | `bootstrap.blood` | Transactional project setup, seed receipts, cross-project admission and replay. Tool dispatch belongs to tools. |
+| `hub/bootstrap.rs` | `bootstrap.blood` | Transactional project setup, seed receipts, cross-project admission and replay. The tools package dispatches bootstrap_project. |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
 | `hub/context.rs` | [hub_context.blood](hub_context.blood) | Authenticated project context, role, fleet hints, board, memory, artifacts and worker summaries. Captain merge requires host integration. |
-| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | History, coverage, [claims](dream_claim.blood), [local and UTC scheduling](dream_schedule.blood), [driver](dream_driver.blood), [commands and guarded reverts](dream_commands.blood). Named time zones and Chief need host layers. Live worker lifecycle needs integration verification. |
-| `hub/dream/drift.rs` |  | Missing |
+| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | History, coverage, [claims](dream_claim.blood), [local and UTC scheduling](dream_schedule.blood), [driver](dream_driver.blood), [commands and guarded reverts](dream_commands.blood). Scheduler and Chief provide host layers. Isolated protocol probe exercised worker creation, brief, duplicate start and stop against a simulated satellite. |
+| `hub/dream/drift.rs` | [dream_drift.blood](dream_drift.blood) | First-page repository citations and symbols, capped findings, partial-check warnings. Host routes files.exist after the claim commits. |
 | `hub/dream/queue.rs` | [dream_queue.blood](dream_queue.blood) | Proposal decisions preserve later habit edits and claimed tasks. |
 | `hub/dream/tool.rs` | [dream_inputs.blood](dream_inputs.blood), [dream_finish.blood](dream_finish.blood), [memory_tool.blood](memory_tool.blood) | Linked-worker paging, proposals, completion and trigger_dream. Tool host wiring required. |
 | `hub/federation.rs` | [federation.blood](../tools/federation.blood) | Tools package owns project messages and listing. |
@@ -61,8 +61,8 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay in [fleet.blood](fleet.blood). |
 | `relay.rs` | [relay.blood](relay.blood), [relay_host.blood](../link/relay_host.blood) | Authenticated private relay, address discovery, n0 selection and publication. Tested 20 concurrent Rust peers and a 100 MiB upload and download via private relay. WAN failover remains unverified. |
 | `release.rs` | [updates.blood](updates.blood), [update_driver.blood](update_driver.blood) | Signed intake, version and channel checks, staged install, idle window, durable restart intent. Host service admission and restart belong to the CLI. |
-| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Scheduled by the updates subject. Live migration probe pending. |
-| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Scheduled by the updates subject. Live migration probe pending. |
+| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Scheduled by the updates subject. Isolated probe recovered a restarting Construct. A real signed install remains untested. |
+| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Scheduled by the updates subject. Isolated probe recovered a restarting Construct. A real signed install remains untested. |
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
 | `server/agents.rs` | [agents.blood](agents.blood) | One-shot Git and grep subscriptions with generation checks, deadlines, result limits and unsubscribe. Terminal attachment supports bidirectional IO. |

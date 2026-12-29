@@ -1,7 +1,16 @@
 namespace ftll.construct
 
+priv layer CheckCitations: DreamFiles {
+    fn check(machine: str,_request: str,action: ftll.protocol.Request) -> str fails { Rejected } {
+        let .Command(.Files(.Exist { scope: .Project(project),paths })) = action else { fail bad_request() }
+        assert machine == "host" && project.value == "p" && paths.len() == 2
+        assert paths[0] == .Path("src/item.rs") && paths[1] == .Symbol { path: "src/item.rs",name: "Old" }
+        std.json.encode(ftll.protocol.FilesReply.Missing { missing: [paths[1].clone()],unchecked: 1 })
+    }
+}
+
 test "a nightly claim survives retry and only the active worker can cover its inputs" {
-    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, DreamChief.Unavailable, DreamCalendar.Local } {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, DreamChief.Unavailable, DreamCalendar.Local, CheckCitations } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()
@@ -20,7 +29,11 @@ test "a nightly claim survives retry and only the active worker can cover its in
         let denied = try { let _ = project_memory(db, dir, t, call, now)?; false } catch { Rejected { code: "forbidden", .. } => true, _ => ? }
         assert denied
         db.batch("UPDATE dream_runs SET thread='t',sent=1,state='running'")?
-        let page = std.json.decode<DreamPage>(project_memory(db, dir, t, call, now)?.text)?
+        t.machine = .Some(ftll.protocol.MachineId { value: "host" })
+        db.batch("INSERT INTO memory_revisions(project,path,revision,actor,note,text,at) VALUES('p','MEMORY.md',1,'worker','write','src/item.rs:7 `src/item.rs::Old` `facts/a.md` https://example.org/file.rs `/etc/local.rs` `../path.rs`',22)")?
+        let page = std.json.decode<DreamPage>(project_memory_checked(db,dir,t,call,now)?.text)?
+        assert page.drift.len() == 1 && page.drift[0].missing == ["src/item.rs::Old"] && page.drift_unchecked.is_some()
+        assert std.json.decode<DreamPage>(project_memory_checked(db,dir,t,call,now)?.text)?.drift.is_empty()
         assert page.journal.len() == 1 && page.journal[0].revisions == [1,2] && page.activity.len() == 1
         assert db.integer("SELECT count(*) FROM dream_coverage", [])? == 0
         call.request.value = "write"
