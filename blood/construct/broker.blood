@@ -16,6 +16,7 @@ priv struct Session {
 priv struct Broker {
     sessions: Map<u64, Session>
     calls: Vec<Call> = []
+    streams: Vec<StreamRelay> = []
     bridges: Vec<Bridge> = []
     pump: bool = false
     feeds: Feeds
@@ -25,6 +26,8 @@ priv struct Broker {
 
 priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { std.sys.Fs, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
     let .Some(session) = state.sessions.remove(slot) else { return }
+    detach_streams(mut state.streams, session)
+    state.pump = true
     for file in session.files { discard_file(file) }
     state.calls.retain { call => call.client != slot }
     for i in 0..state.bridges.len() {
@@ -76,6 +79,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
     bridge_step(mut session, mut state.bridges, input, mut frames) catch { _ => fail bad_request() }
     if session.satellite {
         satellite_step(mut session, mut state.calls, mut state.feeds, input, db, listener.dir, mut frames)?
+        run_streams(mut session, mut state.streams, input, mut frames)
         if session.feed is .Some(f) {
             let generation = f.cursor.generation
             open_replies(mut session, mut state, generation, mut frames)
@@ -95,6 +99,11 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
                 for call in state.calls {
                     if call.client == session.slot && call.id == id { return .Stop }
                 }
+                let stream = stream_command(mut state, session, db, listener.dir, id, bytes, mut frames) catch {
+                    Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
+                    _ => ?
+                }
+                if stream { return .Frames(move frames) }
                 let file = file_request(mut session, listener.dir, id, bytes, mut frames) catch {
                     Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
                     std.sys.IoError { .. } => { frames.push(error_frame(id, "internal", "File transfer failed")); true }
@@ -106,11 +115,20 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
                 }
                 if !routed { frames.push(respond(db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices)) }
             }
-            .Cancel(id) => state.calls.retain { call => call.client != session.slot || call.id != id }
+            .Cancel(id) => {
+                state.calls.retain { call => call.client != session.slot || call.id != id }
+                for i in 0..state.streams.len() {
+                    if state.streams[i].client == session.slot && state.streams[i].request == .Some(id) { state.streams[i].cancelled = true; state.pump = true }
+                }
+            }
             .Ping(_) | .LaneAccept(_, _) | .LaneCredit(_, _) | .LaneData(_, _) | .LaneEnd(_) | .LaneReset(_, _) => ()
             _ => return .Stop
         }
     }
+    if session.subscriptions.len() > before {
+        follow_live(mut state, db, listener.dir, session.slot, session.subscriptions[before])?
+    }
+    run_streams(mut session, mut state.streams, input, mut frames)
     collect(mut state.calls, session.slot, mut frames)
     let now = std.sys.Clock.now()
     if session.revision != state.revision || now >= session.refresh {

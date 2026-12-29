@@ -130,3 +130,24 @@ test "read-only terminal input stops at the relay and output remains credit limi
     assert relay_side(mut lanes, lane, mut input, mut output, .Frame(.LaneData(lane, chunk)), mut frames, 4, true, mut ready)?
     assert input.chunks.len() == 1
 }
+
+test "a search accepts only its own upstream subscription and reports a lost feed" {
+    let cursor = Cursor { generation: 4, seq: 0, at: .None, diverged: false }
+    let feed = Feed { machine: "m", log: "l", cursor, subscription: "mirror", subscribe: .None }
+    let command = ftll.protocol.PlainRequest.SubscribeGrep { scope: .Project(ftll.protocol.ProjectId { value: "p" }), query: ftll.protocol.GrepQuery { pattern: "test" } }
+    let sub = StreamRelay { client: 3, name: ftll.protocol.RequestId { value: "local" }, upstream: ftll.protocol.RequestId { value: "remote" }, generation: 4, machine: "m", command, request: .Some(8) }
+    let frames: Vec<ftll.link.Frame> = []
+    stream_step(mut sub, mut feed, .Tick, mut frames, 1)
+    assert frames.len() == 1
+    stream_step(mut sub, mut feed, .Frame(.Reply(2, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Subscribed)))), mut frames, 2)
+    assert sub.active && sub.items.len() == 1
+    let batch = ftll.protocol.GrepBatch { files: [] }
+    let other = notification(ftll.protocol.RequestId { value: "other" }, .Plain(.Grep { value: batch }))
+    stream_step(mut sub, mut feed, .Frame(.Notify(std.bytes.of_str(other))), mut frames, 3)
+    assert sub.items.len() == 1
+    stream_lost(mut sub)
+    let .Notify(data) = sub.items[1] else { fail bad_request() }
+    let item = std.json.decode<ftll.protocol.Notification>(std.text.from_utf8(data)?)?
+    let .Stream { subscription, item: .Plain(.Grep { value }) } = item else { fail bad_request() }
+    assert subscription.value == "local" && value.done is .Some(ftll.protocol.GrepDone { stopped: .Some(.Lost), .. })
+}

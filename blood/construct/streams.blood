@@ -1,0 +1,181 @@
+namespace ftll.construct
+
+priv struct StreamRelay {
+    client: u64
+    name: ftll.protocol.RequestId
+    upstream: ftll.protocol.RequestId
+    generation: u64
+    machine: str
+    command: ftll.protocol.PlainRequest
+    request: Option<u64>
+    wire: Option<u64> = .None
+    deadline: u64 = 0
+    active: bool = false
+    cancelled: bool = false
+    done: bool = false
+    items: Vec<ftll.link.Frame> = []
+    queued: u64 = 0
+}
+
+priv fn stream_command(mut state: Broker, session: Session, db: ftll.store.Db, dir: str, id: u64, bytes: Vec<u8>, mut frames: Vec<ftll.link.Frame>) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
+    let json = std.json.Value.parse(text) catch { _ => fail bad_request() }
+    let .Some(body) = json.get_view("request") else { fail bad_request() }
+    let tag = field(body, "kind")?
+    if !tag.starts_with("subscribe_") && tag != "unsubscribe" { return false }
+    session.caller.allow(body)?
+    let name = ftll.protocol.RequestId { value: field(json, "id")? }
+    if tag == "unsubscribe" {
+        let key = field(body, "subscription")?
+        for i in 0..state.streams.len() {
+            if state.streams[i].client != session.slot || state.streams[i].name.value != key || state.streams[i].cancelled { continue }
+            state.streams[i].cancelled = true
+            state.streams[i].items.clear()
+            if state.streams[i].command is .SubscribeLive { .. } { return false }
+            frames.push(accepted(id))
+            return true
+        }
+        return false
+    }
+    for stream in state.streams {
+        if stream.client == session.slot && stream.name == name && !stream.cancelled { fail bad_request() }
+    }
+    if tag != "subscribe_grep" { return false }
+    for sub in session.subscriptions { if sub.id == name { fail bad_request() } }
+    let command = std.json.decode<ftll.protocol.PlainRequest>(body.encode()) catch { _ => fail bad_request() }
+    let .SubscribeGrep { scope: target, .. } = command else { fail bad_request() }
+    let machine = match target {
+        .Thread(thread) => {
+            let .Some(found) = holder(db, dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            found.machine.clone()
+        }
+        .Project(project) => checkout_machine(db, dir, project, .None, false, [])?
+    }
+    let .Some(generation) = state.feeds.links.lookup(machine) else { fail Rejected { code: "unreachable", message: "$machine is offline." } }
+    let upstream = ftll.protocol.RequestId { value: "grep:${session.slot}:${state.revision}:$generation" }
+    state.streams.push(StreamRelay { client: session.slot, name, upstream, generation, machine, command, request: .Some(id) })
+    true
+}
+
+priv fn follow_live(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, sub: Subscription) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .SubscribeThread { thread, .. } = sub.request else { return }
+    let .Some(target) = holder(db, dir, thread.value)? else { return }
+    let generation = state.feeds.links.lookup(target.machine) ?? 0
+    let upstream = ftll.protocol.RequestId { value: "live:$client:${state.revision}:$generation" }
+    let command = ftll.protocol.PlainRequest.SubscribeLive { thread: thread.clone() }
+    state.streams.push(StreamRelay { client, name: sub.id.clone(), upstream, generation, machine: target.machine.clone(), command, request: .None })
+}
+
+priv fn stream_lost(mut sub: StreamRelay) {
+    if sub.command is .SubscribeLive { .. } {
+        sub.generation = 0
+        sub.active = false
+        sub.wire = .None
+        sub.deadline = 0
+        return
+    }
+    if sub.request is .Some(id) {
+        sub.items.push(error_frame(id, "unreachable", "The machine disconnected"))
+    } else {
+        let done = ftll.protocol.GrepDone { searched: 0, skipped: 0, stopped: .Some(.Lost) }
+        let value = ftll.protocol.GrepBatch { files: [], done: .Some(done) }
+        sub.items.push(.Notify(std.bytes.of_str(notification(sub.name, .Plain(.Grep { value })))))
+    }
+    sub.done = true
+}
+
+priv fn stream_step(mut sub: StreamRelay, mut feed: Feed, input: Input, mut frames: Vec<ftll.link.Frame>, now: u64) {
+    if sub.cancelled || (sub.wire.is_some() && !sub.active && now >= sub.deadline) {
+        if sub.wire.is_some() {
+            let stop = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "stop:${sub.upstream.value}" }, .Plain(.Unsubscribe { subscription: sub.upstream.clone() }))
+            frames.push(.Request(feed.next, ftll.link.REQUEST_MS, std.bytes.of_str(std.json.encode(stop))))
+            feed.next += 1
+        }
+        if !sub.cancelled { stream_lost(mut sub) } else { sub.done = true }
+        return
+    }
+    if sub.wire.is_none() {
+        let start = ftll.protocol.ClientRequest.new(sub.upstream.clone(), .Plain(sub.command.clone()))
+        frames.push(.Request(feed.next, ftll.link.REQUEST_MS, std.bytes.of_str(std.json.encode(start))))
+        sub.wire = .Some(feed.next)
+        sub.deadline = now + 30000000000
+        feed.next += 1
+        return
+    }
+    let .Frame(frame) = input else { return }
+    match frame {
+        .Reply(id, bytes) | .Error(id, bytes) => {
+            if sub.wire != .Some(id) || sub.active { return }
+            if frame is .Error(_, _) {
+                if sub.request is .Some(client) { sub.items.push(.Error(client, bytes.clone())) }
+                sub.done = true
+                return
+            }
+            let text = std.text.from_utf8(bytes) ?? ""
+            if !((try std.json.decode<ftll.protocol.CoreReply>(text)) is .Ok(.Subscribed)) { stream_lost(mut sub); return }
+            if sub.request is .Some(client) { sub.items.push(.Reply(client, bytes.clone())) }
+            sub.request = .None
+            sub.active = true
+        }
+        .Notify(bytes) => {
+            if !sub.active { return }
+            let text = std.text.from_utf8(bytes) ?? ""
+            let .Ok(.Stream { subscription, item }) = try std.json.decode<ftll.protocol.Notification>(text) else { return }
+            if subscription != sub.upstream { return }
+            match item {
+                .Plain(.Grep { value }) => {
+                    if !(sub.command is .SubscribeGrep { .. }) { return }
+                    sub.done = value.done.is_some()
+                }
+                .Plain(.Git { .. }) => { if !(sub.command is .SubscribeLive { .. }) { return } }
+                _ => return
+            }
+            if sub.queued + bytes.len() > ftll.protocol.MAX_FRAME_BYTES {
+                stream_lost(mut sub)
+                sub.cancelled = true
+                return
+            }
+            sub.queued += bytes.len()
+            sub.items.push(.Notify(std.bytes.of_str(notification(sub.name, item.clone()))))
+        }
+        _ => ()
+    }
+}
+
+priv fn run_streams(mut session: Session, mut streams: Vec<StreamRelay>, input: Input, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } {
+    if session.feed is .Some(current) {
+        let feed = current.clone()
+        let now = std.sys.Clock.now()
+        for i in 0..streams.len() {
+            if streams[i].done || streams[i].machine != feed.machine { continue }
+            if streams[i].generation == 0 && !streams[i].cancelled {
+                streams[i].generation = feed.cursor.generation
+                streams[i].upstream.value.push(":${feed.cursor.generation}")
+            }
+            if streams[i].generation == feed.cursor.generation { stream_step(mut streams[i], mut feed, input, mut frames, now) }
+        }
+        session.feed = .Some(move feed)
+    } else {
+        for i in 0..streams.len() {
+            if streams[i].client != session.slot { continue }
+            for item in streams[i].items { frames.push(item.clone()) }
+            streams[i].items.clear()
+            streams[i].queued = 0
+        }
+    }
+    streams.retain { sub => !(sub.done && sub.items.is_empty()) && !(sub.cancelled && sub.generation == 0) }
+}
+
+priv fn detach_streams(mut streams: Vec<StreamRelay>, session: Session) {
+    for i in 0..streams.len() {
+        if streams[i].client == session.slot {
+            streams[i].cancelled = true
+            streams[i].items.clear()
+        }
+        if session.feed is .Some(f) && streams[i].generation == f.cursor.generation {
+            if streams[i].cancelled { streams[i].done = true }
+            else if !streams[i].done { stream_lost(mut streams[i]) }
+        }
+    }
+    streams.retain { sub => !(sub.done && sub.items.is_empty()) && !(sub.cancelled && sub.generation == 0) }
+}

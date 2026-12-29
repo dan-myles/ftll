@@ -122,3 +122,34 @@ priv fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Comm
         _ => .None
     }
 }
+
+priv fn decorate(db: ftll.store.Db, dir: str, event: ftll.protocol.Event, source: Option<str>) -> ftll.protocol.Event needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    match event {
+        .Core(.ThreadCreated { thread } | .ThreadImported { thread, .. }) => {
+            let value = thread.clone()
+            let machine = source.clone()
+            if machine.is_none() && holder(db, dir, thread.id.value)? is .Some(found) { machine = .Some(found.machine.clone()) }
+            if machine is .Some(id) { value.machine = .Some(ftll.protocol.MachineId { value: id.clone() }) }
+            if event is .Core(.ThreadImported { runs, items, .. }) {
+                return .Core(.ThreadImported { thread: move value, runs: runs.clone(), items: items.clone() })
+            }
+            .Core(.ThreadCreated { thread: move value })
+        }
+        .Core(.ProjectAdded { project } | .ProjectUpdated { project }) => {
+            let merged: Vec<ftll.protocol.Project> = []
+            for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+                let log = row[0].text()?
+                let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+                defer ftll.store.close(move mirror)
+                if mirror.project(project.id.value)? is .Some(json) {
+                    let copy = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+                    merge_project(mut merged, move copy, ftll.protocol.MachineId { value: row[1].text()? })
+                }
+            }
+            if merged.is_empty() { return event.clone() }
+            if event is .Core(.ProjectAdded { .. }) { return .Core(.ProjectAdded { project: merged[0].clone() }) }
+            .Core(.ProjectUpdated { project: merged[0].clone() })
+        }
+        _ => event.clone()
+    }
+}

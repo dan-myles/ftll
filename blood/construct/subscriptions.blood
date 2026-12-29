@@ -80,10 +80,10 @@ priv fn notification(id: ftll.protocol.RequestId, move item: ftll.protocol.Strea
     std.json.encode(ftll.protocol.Notification.Stream { subscription: id.clone(), item: move item })
 }
 
-priv fn replay(db: ftll.store.Db, id: ftll.protocol.RequestId, cursor: ftll.protocol.Seq, thread: Option<str>, mut notices: Vec<str>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn replay(db: ftll.store.Db, registry: ftll.store.Db, dir: str, source: Option<str>, id: ftll.protocol.RequestId, cursor: ftll.protocol.Seq, thread: Option<str>, mut notices: Vec<str>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     for row in db.events_after(cursor.value.to_i64(), thread)? {
         let event = std.json.decode<ftll.protocol.Event>(row.json) catch { _ => fail .Invalid }
-        let record = ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: row.seq.to_u64() }, at: row.at, event }
+        let record = ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: row.seq.to_u64() }, at: row.at, event: decorate(registry, dir, event, source)? }
         notices.push(notification(id, .Event(move record)))
     }
 }
@@ -93,7 +93,7 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
         .SubscribeShell { .. } => {
             let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }
             if sub.cursor is .Some(cursor) && cursor.value <= end.value {
-                replay(db, sub.id, cursor, .None, mut notices)?
+                replay(db, db, listener.dir, .None, sub.id, cursor, .None, mut notices)?
             } else {
                 notices.push(notification(sub.id, .Plain(.Shell { value: shell_snapshot(db, listener.dir)? })))
             }
@@ -124,7 +124,7 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
                 .None => match log { .None => true, .Some(previous) => previous.value == target.log }
             }
             if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor.to_u64() {
-                replay(mirror, sub.id, cursor, .Some(thread.value.clone()), mut notices)?
+                replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices)?
             } else {
                 let .Some(json) = mirror.thread_snapshot(thread.value)? else { fail .Invalid }
                 let snapshot = std.json.decode<ftll.protocol.ThreadSnapshot>(json) catch { _ => fail .Invalid }
