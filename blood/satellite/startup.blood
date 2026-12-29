@@ -47,6 +47,7 @@ pub fn run_config(move config: Config) -> u8
     config.settle_machine() catch { _ => { std.sys.Stdio.eprintln("Cannot determine satellite identity"); return 1 } }
     let db = open_store(config.data_dir,transfer_subject()) catch { _ => { std.sys.Stdio.eprintln("Cannot open satellite store"); return 1 } }
     defer ftll.store.close(move db)
+    restore_scratch(db,config.data_dir) catch { _ => std.sys.Stdio.eprintln("Could not check scratch folders") }
     let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
     let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }

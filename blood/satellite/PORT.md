@@ -30,6 +30,7 @@ typed data for transfer landing when needed.
 | src/approvals/managed.rs | managed.blood and policy_tests.blood |
 | src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
 | src/projects.rs | projects.blood |
+| src/manage.rs scratch and delete | scratch.blood, dispatch.blood, orchestrator.blood, manage.blood and startup.blood. Construct-only creation commits the project and thread with one receipt. Deleting the bootstrap session keeps the folder. Running threads must be stopped first. Terminal and answer-file cleanup on deletion remain. |
 | src/threads.rs | threads.blood |
 | src/queue.rs | threads.blood and queue.blood |
 | src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. The delivery gate stays held until the backend finishes a send. Missing independent run scheduling. |

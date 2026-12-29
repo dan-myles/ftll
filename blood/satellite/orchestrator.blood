@@ -30,6 +30,7 @@ pub fn Orchestrator.release(mut state: Orchestrator, thread: ftll.protocol.Threa
 pub struct PreparedThread {
     pub thread: ftll.protocol.Thread
     pub session: ftll.backend.SessionId
+    priv scratch: bool = false
     priv relocation: Option<Relocation> = .None
     priv events: Vec<ftll.protocol.CoreEvent>
     priv project: ftll.protocol.Project
@@ -69,6 +70,9 @@ pub fn commit_thread(db: ftll.store.Db, request: ftll.protocol.RequestId, prepar
                 e => return .Err(.Store(e))
             }
             return .Ok(move reply)
+        }
+        if prepared.scratch {
+            let _ = append_event(db,.ProjectAdded(prepared.project.clone()),prepared.thread.created_at) catch { e => return .Err(.Store(e)) }
         }
         let raw = db.project(prepared.project.id.value) catch { e => return .Err(.Store(e)) }
         let .Some(json) = raw else { return .Err(conflict("The project was removed")) }

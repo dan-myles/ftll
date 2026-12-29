@@ -9,6 +9,11 @@ priv fn changing(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> ftll.prot
 priv fn edit_thread(db: ftll.store.Db, command: ftll.protocol.CoreCommand, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
     -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     let event: ftll.protocol.CoreEvent = match command {
+        .ThreadDelete { thread } => {
+            let current = changing(db,thread)?
+            if current.status.is_running() { fail ftll.protocol.RpcError { code: .Conflict, message: "Stop the running thread before deleting it" } }
+            .ThreadDeleted { thread: thread.clone() }
+        }
         .ProjectTrustSet { project, trust } => {
             if project_record(db,project)?.trust == trust { return .Core(.Accepted) }
             .ProjectTrustSet { project: project.clone(), trust }
