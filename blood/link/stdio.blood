@@ -59,22 +59,29 @@ pub fn Child.stream(child: view Child) -> Stream from { child } needs { std.os.L
     Stream.socket(child.socket)?
 }
 
+pub linear struct ChildProcess {
+    priv pid: i32
+    priv stderr: std.os.Fd
+}
+
 pub fn Child.close(move child: Child) needs { std.sys.Net, std.sys.ProcSys } {
-    match child {
-        Child { pid, socket, stderr, .. } => {
-            std.sys.Net.close_quiet(move socket)
-            std.sys.Net.close_quiet(move stderr)
-            let status = std.sys.SpawnStatus { value: 0 }
-            if pid > 0 && (std.sys.ProcSys.wait(pid, mut status, 1) ?? -1) == 0 {
-                let _ = std.sys.ProcSys.kill(pid, 9)
-                loop {
-                    let _ = std.sys.ProcSys.wait(pid, mut status, 0) catch {
-                        std.os.Errno { code } => { if code == std.os.EINTR { continue }; break },
-                    }
-                    break
-                }
+    let Child { pid, socket, stderr, .. } = move child
+    std.sys.Net.close_quiet(move socket)
+    ChildProcess.close(ChildProcess { pid, stderr })
+}
+
+pub fn ChildProcess.close(move process: ChildProcess) needs { std.sys.Net, std.sys.ProcSys } {
+    let ChildProcess { pid, stderr } = move process
+    std.sys.Net.close_quiet(move stderr)
+    let status = std.sys.SpawnStatus { value: 0 }
+    if pid > 0 && (std.sys.ProcSys.wait(pid, mut status, 1) ?? -1) == 0 {
+        let _ = std.sys.ProcSys.kill(pid, 9)
+        loop {
+            let _ = std.sys.ProcSys.wait(pid, mut status, 0) catch {
+                std.os.Errno { code } => { if code == std.os.EINTR { continue }; break },
             }
-        },
+            break
+        }
     }
 }
 

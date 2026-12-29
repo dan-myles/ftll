@@ -8,6 +8,7 @@ priv struct Session {
     route: Option<ftll.protocol.machine.Route> = .None
     name: str
     satellite: bool
+    expected: Option<str> = .None
     lanes: ftll.link.Lanes
     ports: Vec<Port> = []
     serial: u64 = 0

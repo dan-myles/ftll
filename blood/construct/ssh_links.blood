@@ -1,0 +1,98 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct SshCommand { program: str, args: Vec<str> }
+
+priv linear struct SshChild {
+    slot: u64
+    machine: str
+    process: ftll.link.ChildProcess
+}
+
+pub fn Live.attach_ssh(live: Live, machine: str, command: std.sys.Command, hello_ms: u64) needs { std.sys.Clock } fails { Rejected } {
+    let .Ssh(slot) = live.service else { fail service_denied() }
+    if hello_ms == 0 || hello_ms > 300000 || device_name(machine)? != machine { fail bad_request() }
+    let invocation = SshCommand { program: command.program.clone(), args: command.args.clone() }
+    let _ = exchange(live,.None,.AttachSsh(slot),.None,.Some(machine.clone()),std.bytes.of_str(std.json.encode(invocation)),hello_ms.to_u32())?
+}
+
+pub fn Live.detach_ssh(live: Live, machine: str) needs { std.sys.Clock } fails { Rejected } {
+    let .Ssh(slot) = live.service else { fail service_denied() }
+    let _ = exchange(live,.None,.DetachSsh(slot),.None,.Some(machine.clone()),[],5000)?
+}
+
+priv fn reap_ssh(mut children: Vec<SshChild>, slot: u64) needs { std.sys.Net, std.sys.ProcSys } {
+    for i in 0..children.len() {
+        if children[i].slot == slot {
+            let .Some(child) = children.try_remove(i) else { return }
+            let SshChild { process, .. } = move child
+            ftll.link.ChildProcess.close(move process)
+            return
+        }
+    }
+}
+
+// Only a child descriptor created by attach_child has a pinned identity.
+// No field supplied in a TCP or relay handshake can select this path.
+priv fn ssh_hello(mut state: Broker, slot: u64, expected: str, h: ftll.protocol.Hello) -> Output {
+    if h.role != .Satellite || (h.machine is .Some(machine) && machine.value != expected) {
+        return .Admit(.Some(ftll.protocol.Refusal { code: .Role, reason: "Expected the configured SSH satellite" }))
+    }
+    state.joins += 1
+    state.sessions.insert(slot, Session { slot, caller: .Owner, software: h.software.clone(), joined: state.joins,
+        route: .Some(.Ssh), lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW),
+        name: h.name.clone(), satellite: true, expected: .Some(expected.clone()) })
+    state.revision += 1
+    state.fleet = .None
+    .Admit(.None)
+}
+
+priv fn start_ssh(db: ftll.store.Db, state: Broker, mut host: ftll.link.Host, mut children: Vec<SshChild>, call: LiveCall, origin: u64) -> u64
+    needs { ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.ProcSys, std.os.Libc, ftll.link.OpenSsl } fails { Rejected } {
+    let _ = service_caller(db,state,origin) catch { _ => fail service_denied() }
+    let .Some(machine) = call.machine else { fail bad_request() }
+    for child in children {
+        if child.machine != machine { continue }
+        if call.io is .DetachSsh(_) { host.disconnect(child.slot); return 0 }
+        fail Rejected { code: "conflict", message: "SSH link already attached" }
+    }
+    if call.io is .DetachSsh(_) { return 0 }
+    if state.feeds.links.contains(machine) { fail Rejected { code: "conflict", message: "Machine already online" } }
+    let invocation = std.json.decode_bytes<SshCommand>(call.payload) catch { _ => fail bad_request() }
+    let dialer = ftll.link.CommandDialer { program: invocation.program.clone(), args: invocation.args.clone() }
+    let child = dialer.dial() catch { _ => fail Rejected { code: "unreachable", message: "Could not start SSH" } }
+    let (slot,process) = host.attach_child(move child,call.deadline) catch { _ => fail offline() }
+    children.push_linear(SshChild { slot, machine: machine.clone(), process })
+    slot
+}
+
+priv fn dispatch_ssh(db: ftll.store.Db, state: Broker, mut host: ftll.link.Host, mut children: Vec<SshChild>, mut calls: Vec<LiveCall>)
+    needs { ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.ProcSys, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } {
+    let i = calls.len()
+    while i > 0 {
+        i -= 1
+        let result: Result<Vec<u8>,Rejected> = .Err(offline())
+        match calls[i].io {
+            .AttachSsh(origin) | .DetachSsh(origin) => {
+                if std.sys.Clock.now() < calls[i].deadline {
+                    match try start_ssh(db,state,mut host,mut children,calls[i],origin) {
+                        .Ok(0) => result = .Ok([])
+                        .Ok(slot) => { calls[i].io = .JoiningSsh(slot); continue }
+                        .Err(e) => result = .Err(e.clone())
+                    }
+                }
+            }
+            .JoiningSsh(slot) => {
+                if std.sys.Clock.now() >= calls[i].deadline { host.disconnect(slot) }
+                else if state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) && state.feeds.links.lookup(feed.machine) == .Some(feed.cursor.generation) {
+                    result = .Ok([])
+                } else if for child in children { if child.slot == slot { break true } } else { false } { continue }
+            }
+            _ => continue
+        }
+        let .Some(call) = calls.try_remove(i) else { continue }
+        let LiveCall { answer, payload, .. } = move call
+        payload.zeroize()
+        finish_live(move answer,move result)
+    }
+}

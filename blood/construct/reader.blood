@@ -18,6 +18,9 @@ priv enum LaneOp {
     Rpc
     Approved
     Pair(u64)
+    AttachSsh(u64)
+    DetachSsh(u64)
+    JoiningSsh(u64)
     Collect(u64)
     Pin
     Accept(PortKey,ftll.protocol.LaneTicket)

@@ -109,8 +109,13 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
+    let children = Vec.new_linear<SshChild>()
+    defer Vec.drain_with(move children) { move child =>
+        let SshChild { process, .. } = move child
+        ftll.link.ChildProcess.close(move process)
+    }
     let tails: Vec<LiveCall> = []
     defer Vec.drain_with(move tails) { move call => refuse_live(move call) }
     let waiting: Vec<Waiting> = []
@@ -159,6 +164,15 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
                 .Drained(_) => .Tick
             }
             defer erase_input(move input)
+            if input is .Left { reap_ssh(mut children,slot) }
+            if input is .Hello(h,_) {
+                let expected = for child in children { if child.slot == slot { break Option.Some(child.machine.clone()) } } else { .None }
+                if expected is .Some(name) {
+                    let admission = ssh_hello(mut state,slot,name,h)
+                    deliver(mut host,mut transport,slot,admission,welcome)
+                    continue
+                }
+            }
             if input is .Frame(frame) { meter(mut transport, state, slot, frame, false) }
             if input is .Left { let _ = transport.totals.remove(slot) }
             if live_reply(db, mut waiting, state, slot, input) { continue }
@@ -317,6 +331,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
             sample = now + ftll.protocol.flows.SAMPLE_MS * 1000000
         }
         dispatch_live(db, listener, live, mut tails, mut waiting, mut state, mut host, mut transport)
+        dispatch_ssh(db, state, mut host, mut children, mut tails)
         dispatch_services(db, listener, state, mut tails)
         dispatch_ports(db, mut tails, mut state, mut host, mut transport)
         dispatch_tails(db, mut tails, mut pending, mut state, mut host, mut transport)
@@ -380,7 +395,7 @@ pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: 
             }
         }
         let current = listener.clone()
-        drive(pages,live, mut host, mut socket, bridge, welcome, mut current, db, jobs, reads, backups, results)?
+        provide { std.sys.ProcSys } { drive(pages,live, mut host, mut socket, bridge, welcome, mut current, db, jobs, reads, backups, results)? }
     }
 }
 

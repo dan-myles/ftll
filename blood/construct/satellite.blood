@@ -143,5 +143,8 @@ priv fn satellite_step(mut session: Session, mut calls: Vec<Call>, mut feeds: Fe
     if input is .Tick { return }
     let .Frame(.Request(id, _, bytes)) = input else { fail bad_request() }
     let reg = registration(db, session.caller, bytes)?
+    if session.expected is .Some(expected) && (reg.machine.value != expected || feeds.links.contains(expected)) {
+        fail Rejected { code: "forbidden", message: "SSH satellite did not match an available machine" }
+    }
     session.feed = .Some(start_feed(db, dir, session.name, reg, mut feeds, id, mut frames)?)
 }

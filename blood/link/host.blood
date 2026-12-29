@@ -564,3 +564,22 @@ pub fn HostBridge.notify_driver(bridge: HostBridge) {
         }
     }
 }
+
+// A child socket is already connected and carries the FTLL preamble directly.
+// Announce even a pre-handshake close so the owner can always reap the child.
+pub fn Host.attach_child(mut host: Host, move child: Child, until: u64) -> (u64,ChildProcess)
+    needs { std.sys.Poll, std.sys.Net, std.sys.ProcSys, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
+    let Child { pid, socket, stderr, .. } = move child
+    let process = ChildProcess { pid, stderr }
+    errdefer ChildProcess.close(move process)
+    let id = host.next
+    host.next += 1
+    let peer = SocketState { fd: socket, id, remote: false, until, phase: .Tls, announced: true }
+    errdefer dispose_peer(move peer)
+    let active: u64 = 0
+    for other in host.peers { if other.live { active += 1 } }
+    if host.peers.len() - active >= host.limits.handshakes || active >= host.limits.active { fail .Protocol("Connection limit reached") }
+    std.sys.Poll.register_fd(mut host.poll, peer.fd.borrow(), std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))?
+    host.peers.push_linear(move peer)
+    (id,move process)
+}
