@@ -1,0 +1,29 @@
+namespace ftll.mcp
+
+priv layer Reject: Host {
+    fn call(_call: Call) -> ftll.protocol.ToolResult { ftll.protocol.ToolResult.error("denied") }
+}
+
+test "the loopback endpoint authenticates before dispatch and recovers a held endpoint" {
+    provide { std.sys.Host, ftll.link.OpenSsl, Reject } {
+        let (listener, endpoint) = bind(.None)?
+        std.sys.Net.close_quiet(move listener)
+        let (again, held) = bind(.Some(endpoint.clone()))?
+        defer std.sys.Net.close_quiet(move again)
+        assert held.url == endpoint.url && held.token == endpoint.token
+        let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(again)?)
+        for valid in [false, true] {
+            let client = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 60, nsec: 0 }))?
+            defer std.sys.Net.close_quiet(move client)
+            let auth = if valid { held.token } else { "invalid" }
+            let body = r#"{"id":7,"method":"tools/call","params":{"name":"thread"}}"#
+            std.sys.Net.send(client, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $auth\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
+            connection(std.sys.Net.accept(again)?, held, false)?
+            let bytes = std.bytes.Bytes.new()
+            while std.sys.Net.recv_upto(client, mut bytes, 4096)? > 0 {}
+            let response = bytes.to_str()?
+            if valid { assert response.contains("denied") }
+            else { assert response.contains("401") && !response.contains("denied") }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+namespace ftll.mcp
+
+test "the two MCP catalogs and the satellite capability stay separate" {
+    let outside = std.json.Value.parse(catalog(.Outside))?.get("tools")?
+    assert outside.len() == 17
+    let inside = std.json.Value.parse(catalog(.Thread { baku: false }))?.get("tools")?
+    assert inside.len() == 28
+    assert !names(.Outside).contains("ask_user")
+    assert !names(.Thread { baku: false }).contains("inbox")
+    assert names(.Thread { baku: true }).contains("3d")
+}
+
+test "only harness metadata names a session and a notification cannot invoke a tool" {
+    let body = r#"{"id":"x","method":"tools/call","params":{"name":"thread","arguments":{"session":"other"},"_meta":{"ai.opencode/sessionID":"harness"}}}"#
+    let inside = Audience.Thread { baku: false }
+    let call = receive(inside, body)
+    assert call is .Invoke { call: Call { session: .Some("harness"), .. }, .. }
+    assert receive(.Outside, body) is .Invoke { call: Call { session: .None, .. }, .. }
+    assert receive(inside, r#"{"method":"tools/call","params":{"name":"thread"}}"#) is .Notification
+    assert receive(.Outside, r#"{"id":1,"method":"tools/call","params":{"name":"chief"}}"#) is .Reply(_)
+    assert receive(inside, r#"{"id":1,"method":"tools/call","name":"thread"}"#) is .Reply(_)
+    let reply = rendered("1", ftll.protocol.ToolResult.error("stop"))
+    assert std.json.Value.parse(reply)?.get("result")?.get("isError")?.as_bool() == .Some(true)
+}

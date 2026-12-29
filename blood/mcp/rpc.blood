@@ -1,0 +1,79 @@
+namespace ftll.mcp
+
+pub struct Call {
+    pub session: Option<str>
+    pub tool: str
+    pub arguments: str
+}
+
+pub enum Message {
+    Notification
+    Reply(str)
+    Invoke { id: str, call: Call }
+}
+
+priv fn field(value: std.json.Value, key: str) -> Option<str> {
+    if value.get_view(key) is .Some(item) { return item.as_str() }
+    .None
+}
+
+priv fn error(id: str, code: i64, message: str) -> Message {
+    let reason = std.json.encode(message)
+    .Reply("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":$reason}}")
+}
+
+priv fn result(id: str, body: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$body}"
+}
+
+priv fn initialize(audience: Audience, params: std.json.Value) -> str {
+    let asked = field(params, "protocolVersion") ?? ""
+    let version = match asked {
+        "2025-06-18" | "2025-03-26" | "2024-11-05" => asked
+        _ => "2025-11-25"
+    }
+    let instructions = std.json.encode(if audience is .Outside { OUTSIDE_INSTRUCTIONS } else { INSTRUCTIONS })
+    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"ftll\",\"version\":\"0.2.0\"},\"instructions\":$instructions}"
+}
+
+priv fn invoke(audience: Audience, id: str, params: std.json.Value) -> Message {
+    let .Some(name) = field(params, "name") else { return error(id, -32602, "tools/call needs a tool name") }
+    if !names(audience).contains(name) { return error(id, -32602, "ftll has no tool $name") }
+    let arguments = "{}"
+    if params.get_view("arguments") is .Some(args) && !args.is_null() {
+        if !args.is_object() { return error(id, -32602, "a tool's arguments are a JSON object") }
+        arguments = args.encode()
+    }
+    if arguments.len() > ftll.protocol.MAX_ARGUMENTS {
+        return error(id, -32602, "the arguments are ${arguments.len()} bytes; the most is ${ftll.protocol.MAX_ARGUMENTS}")
+    }
+    let session: Option<str> = .None
+    if audience is .Thread { .. } && params.get_view("_meta") is .Some(meta) {
+        session = field(meta, "ai.opencode/sessionID")
+    }
+    .Invoke { id: id.clone(), call: Call { session, tool: name, arguments } }
+}
+
+pub fn receive(audience: Audience, body: str) -> Message {
+    let .Ok(msg) = try std.json.Value.parse(body) else { return error("null", -32700, "invalid JSON") }
+    if !msg.is_object() {
+        return error("null", -32600, "send one JSON-RPC message per request; batches are not supported")
+    }
+    let .Some(key) = msg.get_view("id") else { return .Notification }
+    let id = key.encode()
+    let .Some(method) = field(msg, "method") else { return error(id, -32600, "a request needs a method") }
+    let params = msg.get("params") ?? .Null
+    match method {
+        "initialize" => .Reply(result(id, initialize(audience, params)))
+        "ping" => .Reply(result(id, "{}"))
+        "tools/list" => .Reply(result(id, catalog(audience)))
+        "tools/call" => invoke(audience, id, params)
+        _ => error(id, -32601, "ftll has no method $method")
+    }
+}
+
+pub fn rendered(id: str, outcome: ftll.protocol.ToolResult) -> str {
+    let text = std.json.encode(outcome.text)
+    let failed = outcome.error ?? false
+    result(id, "{\"content\":[{\"type\":\"text\",\"text\":$text}],\"isError\":$failed}")
+}

@@ -1,0 +1,97 @@
+namespace ftll.mcp
+
+@derive(std.Json)
+pub struct Endpoint {
+    pub url: str
+    pub token: str
+}
+
+pub shareable service Host {
+    fn call(call: Call) -> ftll.protocol.ToolResult
+}
+
+priv const PREFIX: str = "http://127.0.0.1:"
+
+priv fn port(endpoint: Endpoint) -> Option<u16> {
+    if endpoint.token.len() != 64 || !endpoint.url.starts_with(PREFIX) || !endpoint.url.ends_with("/mcp") { return .None }
+    for byte in std.bytes.of_str(endpoint.token) {
+        if std.enc.hex_nibble(byte).is_none() { return .None }
+    }
+    let number = std.num.parse_u16(endpoint.url[PREFIX.len()..endpoint.url.len()-4]) ?? 0
+    if number == 0 { .None } else { .Some(number) }
+}
+
+pub fn bind(previous: Option<Endpoint>) -> (std.os.Fd, Endpoint) needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    if previous is .Some(old) && port(old) is .Some(number) {
+        if (try std.sys.Net.listen(std.sys.SocketAddr.localhost(number), .{})) is .Ok(socket) {
+            return (move socket, old.clone())
+        }
+    }
+    let token = std.enc.hex_str(std.sys.Random.bytes(32)?)
+    let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+    errdefer std.sys.Net.close_quiet(move socket)
+    let number = std.sys.Net.local_port(socket)?
+    (move socket, Endpoint { url: "${PREFIX}$number/mcp", token })
+}
+
+pub fn answer(audience: Audience, body: str) -> Option<str> needs { Host } {
+    match receive(audience, body) {
+        .Notification => .None
+        .Reply(json) => .Some(json)
+        .Invoke { id, call } => .Some(rendered(id, Host.call(call)))
+    }
+}
+
+priv layer Loopback(move token: str, baku: bool): http.App needs { Host, ftll.link.OpenSsl } {
+    fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } {
+        routes.add(.Post, "/mcp", 0)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (std.text.from_utf8_slice(req.path()) ?? "") != "/mcp" { return http.Response.text(404, "not found") }
+        let auth = req.header("Authorization") ?? ""
+        if !ftll.link.constant_time_equal(std.bytes.of_str(auth), std.bytes.of_str("Bearer $token")) {
+            return http.Response.text(401, "unauthorized")
+        }
+        if req.method() != .Post {
+            return http.Response.text(405, "post JSON-RPC messages").with_header("Allow", "POST")
+        }
+        let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+        let .Some(reply) = answer(.Thread { baku }, body) else { return http.Response.empty(202) }
+        http.Response.text(200, reply).with_content_type("application/json")
+    }
+}
+
+pub fn connection(move fd: std.os.Fd, endpoint: Endpoint, baku: bool)
+    needs { Host, ftll.link.OpenSsl, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let socket = http.Socket.from_fd(move fd)?
+    defer socket.close()
+    if port(endpoint).is_none() { return }
+    provide { Loopback(endpoint.token.clone(), baku) } {
+        let router = http.compile_app()?
+        let config = http.Config { idle_ms: 10000, max_requests: 1 }
+        let conn = http.Conn.open(config, std.sys.Clock.now() / 1000000)
+        let deadline = std.sys.Clock.now() + 10000000000
+        loop {
+            if (socket.read(mut conn.rx, 16384, deadline) ?? 0) == 0 { return }
+            let now = http.Now { ms: std.sys.Clock.now() / 1000000, date: http.date_header(std.sys.Clock.wall()) }
+            http.received_service(mut conn, router, config, now)
+            if conn.tx.len() == 0 { continue }
+            let sent: Option<()> = try socket.write_all(conn.tx.view_of(), std.sys.Clock.now() + 30000000000)
+            if sent.is_none() { return }
+            let n = conn.tx.len()
+            http.wrote(mut conn, n, config, std.sys.Clock.now() / 1000000)
+            if !(http.interest(conn) is .Read) { return }
+        }
+    }
+}
+
+pub fn serve(listener: std.os.Fd, endpoint: Endpoint, baku: bool)
+    needs { Host, ftll.link.OpenSsl, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let _ = std.tasks.for_n_bounded(64, 64) { _ =>
+        while !std.tasks.scope_cancelled() {
+            let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+            connection(move fd, endpoint, baku) ?? ()
+        }
+    }
+}
