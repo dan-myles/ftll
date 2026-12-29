@@ -100,7 +100,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
         .Slack(_) => "slack"
         .Servers => "servers"
         .Backup(name) if name.is_empty() => "backup"
-        .Update => "update"
+        .Update | .UpdateLogs(_, _) => "update"
         .Network(_) => "network"
         .Assignments => "assignments"
         _ => ""

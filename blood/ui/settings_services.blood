@@ -25,6 +25,7 @@ pub enum SettingsRequest {
 }
 
 priv fn load_service(mut p: Preferences) needs { Client } {
+    if p.page == .ThisMac { mac_request(mut p, .Survey); return }
     if p.remote.live { load_remote_page(mut p); return }
     match p.page {
         .Accounts => {

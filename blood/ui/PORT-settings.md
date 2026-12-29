@@ -27,7 +27,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/secrets/access.rs | settings_access | Create scope, policy edit and recent use. Audit drill-down and dates missing. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Dedicated detail page available. Connection status missing. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
-| settings/this_mac.rs | settings_fleet | Role, CLI installation request and backups. Service, migration, disconnect and uninstall workflows missing. |
+| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker, migration and per-item results unverified. No destructive operation tested. |
 | settings/tools.rs | settings_tools | Add, edit with revision, delete, assign by level, test and send to Executor. Initial machine assignments follow save. Broker details incomplete. |
 | settings/updates.rs | settings_services | Check, release notes, install and errors. Scheduling and host update missing. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps and per-app restart missing. |
@@ -180,7 +180,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-source-control | 7.65 | 9.35 | Sidebar, tabs, type, controls and section spacing |
 | settings-subscriptions | 14.89 | 23.74 | Sidebar, tabs, type, controls and section spacing |
 | settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |
-| settings-this-mac | 7.9 | 9.23 | Sidebar, tabs, type, controls and section spacing |
+| settings-this-mac | 9.14 | 10.41 | Laptop icon, paths, refresh button and spacing |
 | settings-threads | 10.0 | 11.27 | Sidebar, tabs, type, controls and section spacing |
 | settings-tools | 6.53 | 7.62 | Catalog positions, form fields, assignment list |
 | settings-tools-add | 12.91 | 26.35 | Catalog positions, form fields, assignment list |

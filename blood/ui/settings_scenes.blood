@@ -2,6 +2,13 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Survey => {
+            let folders: Map<str, u64> = Map.new()
+            folders.insert("~/.ftll", 32000)
+            folders.insert("~/Library/Application Support/FTLL", 148000)
+            .Survey(MacSurvey { device: "MacBook Pro · Apple M4 Pro · macOS 26.2", local: .Some(state.local),
+                folders, accounts: 2, services: [], shim: .None, port: .None })
+        }
         .Remember(_) => .Completed
         .Pause(until) => .Paused(until)
         .Provision(.Status) => .Rent(state.rent.clone() ?? sample_rent(false))
@@ -132,6 +139,11 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
             if name == "settings-${page.slug()}" { p.page = page; break true }
         } else { false }
         if !found { return .None }
+    }
+    if p.page == .ThisMac {
+        p.local = false
+        p.connection.route = .Lan
+        provide { Scripted } { load_service(mut p) }
     }
     p.refresh_rows()
     if name == "settings-slack-picker" { provide { Scripted } { read_directory(mut p, .Channels, "") } }

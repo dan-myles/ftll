@@ -155,18 +155,6 @@ priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll
                 ftll.design.rule(mut v, t, "after-${machine.value}")
             }
         }
-        .ThisMac => {
-            if p.host.active {
-                if p.host.installing { ftll.design.label(mut v, t, "installing", "Installing the command line tool", ftll.design.TEXT_UI, t.ink2) }
-                else if p.host.installed { ftll.design.label(mut v, t, "installed", "Command line tool installed", ftll.design.TEXT_UI, t.live) }
-                else { ftll.design.button(mut v, t, "cli", "Install the command line tool", .Preferences(.InstallCli)) }
-            }
-            if p.construct.is_empty() { ftll.design.paragraph(mut v, t, "unknown", "This Mac’s role is unavailable.", t.ink2) }
-            else {
-                ftll.design.row(mut v, t, "role", if p.local { "This Mac runs your construct" } else { "Client of ${p.construct}" }, ftll.design.Row { detail: p.construct.clone() })
-                ftll.design.button(mut v, t, "backups", "Backups", .Preferences(.Page(.Backups)))
-            }
-        }
         _ => return false
     }
     true

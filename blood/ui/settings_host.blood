@@ -13,6 +13,7 @@ impl Show for PreferenceEffect {
 }
 
 pub enum PreferenceWait {
+    Mac(MacTask)
     Read
     Write(str, Option<std.json.Value>, u64)
     Local
@@ -93,6 +94,10 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
 
 pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
     let .Some(wait) = awaited(mut app.preferences, serial) else { return }
+    if wait is .Mac(task) {
+        app.preferences.mac.busy = .None
+        if task != .Reveal { app.preferences.mac = MacReview {} }
+    }
     if wait is .Write { app.preferences.host.ask(.LoadDevice, .Read) }
     if wait is .Cancel { return }
     app.preferences.error = if wait is .Join || wait is .Phrase { "Could not join. Ask for a new pairing request." } else { move reason }
@@ -101,6 +106,11 @@ pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
 pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply) {
     let .Some(wait) = awaited(mut app.preferences, serial) else {
         if move reply is .Phrase(words) { words.zeroize() }
+        return
+    }
+    if wait is .Mac(task) {
+        mac_result(mut app.preferences, serial, task, move reply)
+        send_settings(mut app)
         return
     }
     if reply is .Device(values) && (wait is .Read || wait is .Write) {
@@ -150,7 +160,14 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
             }
         }
         .Completed if wait is .Login => app.preferences.setup.login = false
-        .Completed if wait is .Install => app.preferences.host.installed = true
+        .Completed if wait is .Install => {
+            app.preferences.host.installed = true
+            app.preferences.mac = MacReview {}
+            if app.preferences.open && app.preferences.page == .ThisMac {
+                app.preferences.mac.busy = .Some(.Survey)
+                app.preferences.host.ask(.Survey, .Mac(.Survey))
+            }
+        }
         _ => {
             if wait is .Write { app.preferences.host.ask(.LoadDevice, .Read) }
             app.preferences.error = "The device did not confirm the change. Try again."

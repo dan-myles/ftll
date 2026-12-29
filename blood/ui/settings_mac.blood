@@ -1,0 +1,248 @@
+namespace ftll.ui
+
+// The device worker retains the original footprint. Only display data and
+// the serial of this window's survey are needed for review.
+pub struct MacSurvey {
+    pub device: str
+    pub local: Option<bool>
+    pub folders: Map<str, u64>
+    pub accounts: u64
+    pub services: Vec<str>
+    pub shim: Option<str>
+    pub port: Option<u16>
+}
+
+@derive(Copy, Eq)
+pub enum MacTask { Survey, Reveal, Role(bool), Remove }
+
+pub struct MacReview {
+    survey: Option<MacSurvey> = .None
+    serial: u64 = 0
+    busy: Option<MacTask> = .None
+    review: Option<MacTask> = .None
+    typed: str = ""
+    removed: bool = false
+}
+
+pub enum MacAction {
+    Refresh
+    Reveal
+    Change
+    Remove
+    Type(str)
+    Confirm(u64)
+    Cancel
+}
+
+priv fn mac_request(mut p: Preferences, task: MacTask) needs { Client } {
+    if p.host.installing || p.mac.busy.is_some() || p.mac.removed { return }
+    p.mac.review = .None
+    p.mac.typed = ""
+    let serial = p.mac.serial
+    let request: PreferenceRequest = match task {
+        .Survey => .Survey
+        .Reveal => .RevealData
+        .Remove => .RemoveMac(serial)
+        .Role(local) => .ChangeRole(serial, local)
+    }
+    p.error = ""
+    if p.host.active {
+        p.mac.busy = .Some(task)
+        p.host.ask(move request, .Mac(task))
+        return
+    }
+    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    if reply is .Survey(survey) && task == .Survey { p.mac = MacReview { serial: serial + 1, survey: .Some(survey.clone()) } }
+    else { p.error = "This action needs a connected desktop." }
+}
+
+priv fn mac_result(mut p: Preferences, serial: u64, task: MacTask, move reply: PreferenceReply) {
+    if p.mac.busy != .Some(task) { return }
+    p.mac.busy = .None
+    if reply is .Survey(survey) && task == .Survey {
+        let local = survey.local == .Some(true)
+        p.mac = MacReview { serial, survey: .Some(survey.clone()) }
+        if local && p.remote.live { p.remote.queue(.Backup(.List), .Backup("")) }
+        return
+    }
+    if !(reply is .Completed) || task == .Survey { p.error = "This Mac did not confirm the change."; return }
+    match task {
+        .Remove => p.mac = MacReview { removed: true }
+        .Role(local) => {
+            p.local = local
+            p.mac = MacReview {}
+            p.open = false
+            p.setup = Onboarding { open: true, here: local }
+        }
+        _ => ()
+    }
+}
+
+priv fn mac_can_remove(p: Preferences, survey: MacSurvey) -> bool {
+    if survey.folders.is_empty() && survey.accounts == 0 && survey.services.is_empty() && survey.shim.is_none() && survey.port.is_none() { return false }
+    if survey.local == .Some(false) && !p.local { return true }
+    !p.construct.trim().is_empty() && p.mac.typed.trim() == p.construct
+}
+
+priv fn mac_action(mut p: Preferences, move action: MacAction) needs { Client } {
+    if !p.open || p.directory || p.searching || p.host.installing || p.page != .ThisMac || p.mac.busy.is_some() || p.mac.removed { return }
+    if action is .Refresh { mac_request(mut p, .Survey); return }
+    let .Some(survey) = p.mac.survey else { return }
+    match move action {
+        .Refresh => ()
+        .Reveal => mac_request(mut p, .Reveal)
+        .Cancel => { p.mac.review = .None; p.mac.typed = ""; p.error = "" }
+        .Change => { p.mac.review = .Some(.Role(survey.local != .Some(true))); p.mac.typed = "" }
+        .Remove => { p.mac.review = .Some(.Remove); p.mac.typed = "" }
+        .Type(value) => { if p.mac.review == .Some(.Remove) { p.mac.typed = move value } }
+        .Confirm(serial) => {
+            if serial == 0 || serial != p.mac.serial { return }
+            let .Some(task) = p.mac.review else { return }
+            if task == .Remove && !mac_can_remove(p, survey) { return }
+            if task is .Role(local) && local == (survey.local == .Some(true)) { return }
+            if task == .Remove || task is .Role { mac_request(mut p, task) }
+        }
+    }
+}
+
+priv fn mac_msg(move action: MacAction) -> Msg { .Preferences(.Mac(move action)) }
+
+priv fn mac_size(bytes: u64) -> str {
+    if bytes < 1000 { "$bytes B" }
+    else if bytes < 1000000 { "${bytes/1000} KB" }
+    else { "${bytes/1000000} MB" }
+}
+
+priv fn mac_line(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, label: str, value: str, size: str = "") {
+    ftll.design.rule(mut v, t, "rule-$key")
+    v.row(key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("label", ui.Box { w: .Fixed(ftll.design.SIZE_MENU - ftll.design.SPACE_X8) }) { mut v =>
+            ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_UI_STRONG, t.ink)
+        }
+        ftll.design.paragraph(mut v, t, "value", value, t.ink2, ftll.design.TEXT_CODE)
+        if !size.is_empty() { ftll.design.label(mut v, t, "size", size, ftll.design.TEXT_CODE, t.ink2) }
+    }
+}
+
+priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if p.mac.removed {
+        ftll.design.paragraph(mut v, t, "removed", "FTLL data was removed from this Mac. Quit the app to finish.", t.ink)
+        ftll.design.button(mut v, t, "quit", "Quit FTLL", .Quit)
+        return
+    }
+    let .Some(survey) = p.mac.survey else {
+        ftll.design.label(mut v, t, "title", "This Mac", ftll.design.BRAND_PAGE_TITLE, t.ink)
+        if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "loading", "Checking this Mac…", t.ink2) }
+        else { ftll.design.button(mut v, t, "refresh", "Check this Mac", mac_msg(.Refresh)) }
+        return
+    }
+    let local = survey.local == .Some(true)
+    v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("identity", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", "This Mac", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            ftll.design.paragraph(mut v, t, "device", survey.device, t.ink2)
+        }
+        if p.mac.review.is_none() { ftll.design.button(mut v, t, "change", "Change role", mac_msg(.Change)) }
+    }
+    if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "busy", "Waiting for this Mac…", t.ink2) }
+    v.col("identity", ui.Box { gap: ftll.design.SPACE_X6, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X6) }) { mut v =>
+        ftll.design.rule(mut v, t, "before")
+        v.row("role", ui.Box { align: .Center, gap: ftll.design.SPACE_X5, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
+            ftll.design.icon(mut v, "mac", ftll.design.GLYPH_LAPTOP, t.ink2, ftll.design.SIZE_SWARM_AGENT)
+            let title = if local { "This Mac runs your construct" } else if p.construct.is_empty() { "Not connected" } else { "Connected to your construct on ${p.construct}" }
+            let detail = if local { "Your projects, threads and accounts live here." } else { "This Mac is a viewer. Your construct assigns work to the machines in your fleet." }
+            v.col("summary", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "role", title, ftll.design.TEXT_DEVICE_TITLE, t.ink)
+                ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.TEXT_UI)
+            }
+            if p.connection.phase is .Connected || p.connection.phase is .Back {
+                let route = match p.connection.route { .Local => "This Mac", .Lan => "LAN", .Direct => "Direct", .Ssh => "SSH", _ => "Relay" }
+                let link = if p.connection.round_trip is .Some(ms) { "$route · $ms ms" } else { route }
+                ftll.design.label(mut v, t, "link", link, ftll.design.TEXT_CODE, t.live)
+            }
+        }
+        ftll.design.rule(mut v, t, "after")
+    }
+    v.row("stored", ui.Box { align: .Center, min_h: ftll.design.SIZE_ROW_TWO }) { mut v =>
+        ftll.design.label(mut v, t, "title", "Stored on this Mac", ftll.design.FONT_BODY_STRONG, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "show", "Show in Finder", mac_msg(.Reveal), ftll.design.Button { tone: .Quiet })
+    }
+    v.col("storage", ui.Box {}) { mut v =>
+        let paths = survey.folders.keys()
+        paths.sort()
+        for i in 0..paths.len() {
+            let path = paths[i]
+            let label = if path.contains("Application Support") || path.contains(".config/") { "Preferences" } else if local { "Construct data" } else { "Pairing data" }
+            mac_line(t, mut v, "folder-$i", label, path, mac_size(survey.folders.lookup(path) ?? 0))
+        }
+        mac_line(t, mut v, "keys", "Keychain", "The macOS Keychain", "${survey.accounts} items")
+        mac_line(t, mut v, "services", "Login service", if survey.services.is_empty() { "Off" } else { std.text.join(survey.services, ", ") })
+        if survey.shim is .Some(path) { mac_line(t, mut v, "cli", "Command line", path) }
+        if survey.port is .Some(port) { mac_line(t, mut v, "port", "Local port", "$port") }
+        ftll.design.rule(mut v, t, "end")
+    }
+    if p.mac.review is .Some(task) {
+        mac_confirmation(p, survey, task, t, mut v)
+        return
+    }
+    v.row("remove", ui.Box { align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.row(mut v, t, "label", "Remove FTLL from this Mac", ftll.design.Row {
+            detail: if local { "Stop the Construct and delete its local data." } else { "Delete local data and disconnect from your construct. Your threads will keep running." } })
+        ftll.design.button(mut v, t, "review", "Remove FTLL…", mac_msg(.Remove))
+    }
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        if local { ftll.design.button(mut v, t, "backups", "Backups", .Preferences(.Page(.Backups))) }
+        if p.host.installing { ftll.design.label(mut v, t, "installing", "Installing the command line tool", ftll.design.TEXT_UI, t.ink2) }
+        else if p.host.installed { ftll.design.label(mut v, t, "installed", "Command line tool installed", ftll.design.TEXT_UI, t.live) }
+        else if survey.shim.is_none() && !p.host.installing && !p.host.installed && p.host.active { ftll.design.button(mut v, t, "cli", "Install the command line tool", .Preferences(.InstallCli)) }
+        ftll.design.button(mut v, t, "refresh", "Refresh", mac_msg(.Refresh))
+    }
+}
+
+priv fn mac_confirmation(p: Preferences, survey: MacSurvey, task: MacTask, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let remove = task == .Remove
+    let label = if remove { "Remove FTLL" } else { "Change role" }
+    let detail = if remove { "This deletes the listed folders and FTLL Keychain items and removes the login service and command line tool. This can’t be undone." }
+        else if task == .Role(false) { "Stop your construct and its login service. The data stays on this Mac. You’ll need to connect to another construct." }
+        else { "Disconnect from the current construct and run one on this Mac." }
+    ftll.design.paragraph(mut v, t, "warning", detail, if remove { t.failure } else { t.ink })
+    if survey.local == .Some(true) || p.local {
+        let backup = if p.services.backup is .Some(status) && status.last() is .Some(entry) { entry.name.clone() } else { "No backup confirmed" }
+        ftll.design.row(mut v, t, "backup", "Last backup", ftll.design.Row { meta: backup })
+    }
+    if remove && (survey.local != .Some(false) || p.local) {
+        let prompt = "Type ${p.construct} to confirm"
+        ftll.design.field(mut v, t, "name", prompt, p.mac.typed, |move value| mac_msg(.Type(move value)))
+        v.describe_label(prompt)
+    }
+    if p.mac.busy.is_none() {
+        v.row("confirm", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.button(mut v, t, "cancel", "Cancel", mac_msg(.Cancel))
+            if !remove || mac_can_remove(p, survey) {
+                ftll.design.button(mut v, t, "confirm", label, mac_msg(.Confirm(p.mac.serial)), ftll.design.Button { tone: if remove { .Destructive } else { .Primary } })
+            }
+        }
+    }
+}
+
+test "local deletion requires the surveyed revision and the Construct name" {
+    provide { Scripted } {
+        let p = Preferences { open: true, local: true, page: .ThisMac, construct: "Iris" }
+        mac_request(mut p, .Survey)
+        let .Some(survey) = p.mac.survey else { assert false; return }
+        assert !mac_can_remove(p, survey)
+        p.mac.typed = "iris"
+        assert !mac_can_remove(p, survey)
+        p.mac.typed = "Iris"
+        assert mac_can_remove(p, survey)
+        p.host.active = true
+        p.mac.review = .Some(.Remove)
+        let stale = p.mac.serial + 1
+        mac_action(mut p, .Confirm(stale))
+        assert p.host.calls.is_empty()
+        mac_action(mut p, .Cancel)
+        assert p.mac.review.is_none() && p.mac.typed.is_empty()
+    }
+}
