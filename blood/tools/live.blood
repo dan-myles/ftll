@@ -31,6 +31,9 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
     }
     if command is .Settings(settings) { return ftll.construct.settings_request(db,dir,request,settings,now)? }
     let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(command.clone()))
+    if command is .Visual(.Render { .. }) && original is .Uplink { .. } {
+        return ftll.construct.Handlers.handle("visual",original,.None)?
+    }
     let .Command { device, .. } = original else { fail refused("That command requires an app link.") }
     let .Outside { link, .. } = outside(db,device)? else { fail .Invalid }
     let value = std.json.Value.parse(std.json.encode(envelope.request)) catch { _ => fail .Invalid }

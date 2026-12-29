@@ -41,6 +41,15 @@ test "link ownership precedes replay and command targets come from the typed act
         assert handle(db, dir, link, 10)?.contains("child")
         assert invoke(db, dir, "m", "mode", r#"{"action":"launch","brief":"go","runtime_mode":"full_access"}"#)?.text.contains("stricter")
         assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
+        let post = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "post" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "project_board", arguments: r#"{"action":"post","body":"Question","project":"other","author":"You","kind":"question"}"# }
+        let posted = uplink(db,dir,"m",post,10)?
+        assert posted.error.is_none() && posted == uplink(db,dir,"m",post,10)?
+        assert db.integer("SELECT count(*) FROM board_posts WHERE project='p' AND author='work' AND thread='t' AND waiting=1",[])? == 1
+        post.request.value = "post2"
+        post.arguments = r#"{"action":"post","body":"mentions","mentions":["sibling","unknown"]}"#
+        assert uplink(db,dir,"m",post,10)?.error == .Some(true)
+        assert db.integer("SELECT count(*) FROM board_notices",[])? == 0
+        assert db.integer("SELECT count(*) FROM board_posts",[])? == 1
         let drawing = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "draw" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "canvas", arguments: r#"{"action":"apply","source":"clear","caller":"chief"}"# }
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('t','chief','test',1)")?

@@ -1,0 +1,127 @@
+namespace ftll.tools
+
+priv fn task_number(args: std.json.Value) -> Option<u64> fails { ftll.construct.Rejected } {
+    let .Some(task) = args.get_view("task") else { return .None }
+    if task.is_null() { return .None }
+    let s = (task.as_str() ?? task.encode()).trim()
+    let raw = std.text.strip_prefix(s,"task:") ?? s.clone()
+    let n = std.num.parse_u64(std.text.strip_prefix(raw,"#") ?? raw.clone()) catch { _ => fail invalid("Expected a task number like #12.") }
+    if n > std.i64.MAX.to_u64() { fail invalid("Task number is too large.") }
+    .Some(n)
+}
+
+@derive(std.Json)
+priv struct BoardRead {
+    limit: u32 = 20
+    offset: u32 = 0
+    channel: Option<str> = .None
+    status: Option<ftll.protocol.hub.board.TaskStatus> = .None
+    label: Option<str> = .None
+}
+
+priv fn board(db: ftll.store.Db,dir: str,t: ftll.protocol.Thread,call: Call,action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if action == "post" { return post(db,dir,t,call)? }
+    let args = std.json.decode<BoardRead>(call.args.encode()) catch { _ => fail invalid("Invalid Board filters.") }
+    let query = ftll.protocol.hub.board.BoardView.tasks(t.project,std.num.clamp(args.limit,1,50))
+    query.offset = args.offset
+    match action {
+        "list_tasks" => {
+            query.status = args.status
+            if args.label is .Some(label) { query.labels.push(label.clone()) }
+        }
+        "get_task" => {
+            query.open = task_number(call.args)?
+            if query.open.is_none() { fail invalid("Expected a task number like #12.") }
+        }
+        "read_channel" | "channels" => { query.tab = .Posts; query.channel = args.channel.clone() }
+        _ => fail invalid("That Board action is unavailable.")
+    }
+    let page = ftll.construct.board_page(db,query)?
+    if action == "get_task" {
+        let .Some(detail) = page.detail else { fail invalid("There is no such task on this Board.") }
+        return ftll.protocol.ToolResult.json(detail)
+    }
+    if action == "channels" {
+        let names: Vec<str> = []
+        if !page.channels.contains("general") { names.push("general") }
+        for name in page.channels { names.push(name.clone()) }
+        return rendered("{\"channels\":${std.json.encode(names)}}")?
+    }
+    let shown = args.offset.to_u64()+page.tasks.len()+page.posts.len()
+    let next = if shown < page.total.to_u64() { "$shown" } else { "null" }
+    let paging = "\"total\":${page.total},\"next_offset\":$next"
+    if action == "read_channel" { return rendered("{\"posts\":${std.json.encode(page.posts)},$paging}")? }
+    let counts = std.json.object()
+    for pair in page.counts { counts.push(pair.first.name(),std.json.Value.parse("${pair.second}") catch { _ => fail .Invalid }) }
+    rendered("{\"tasks\":${std.json.encode(page.tasks)},\"counts\":${counts.finish().encode()},$paging}")?
+}
+
+@derive(std.Json)
+priv struct Message {
+    channel: str = "general"
+    kind: ftll.protocol.hub.board.PostKind = .Note
+    body: str
+    mentions: Vec<str> = []
+}
+
+priv fn post(db: ftll.store.Db,dir: str,t: ftll.protocol.Thread,call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let args = std.json.decode<Message>(call.args.encode()) catch { _ => fail invalid("A Board post needs a body.") }
+    let body = args.body
+    if body.trim().is_empty() || body.len() > ftll.protocol.hub.board.MAX_BODY { fail invalid("A Board post needs 1 to 8192 bytes.") }
+    let name = std.text.lower(args.channel.trim())
+    let i: u64 = 0
+    while i < name.len() && name.byte(i)==35 { i += 1 }
+    let channel = if i == name.len() { "general" } else { name[i..name.len()].clone() }
+    for c in channel.chars() {
+        if channel.len()>40 || c>127 || !(std.text.is_ascii_alnum(c.to_u8()) || c=='-' || c=='_') { fail invalid("a channel is a short name of letters, digits, - and _ (at most 40)") }
+    }
+    let task = task_number(call.args)?
+    let mentions = args.mentions.clone()
+    mentions.sort()
+    mentions.dedup()
+    if mentions.len()>10 { fail invalid("a post mentions at most 10 threads") }
+    let p = t.project.value
+    let sender = t.id.value
+    let .Some(machine) = t.machine else { fail .Invalid }
+    let depth = hop(db,dir,call.agent) catch { ftll.construct.Rejected { .. } => 9, _ => ? }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if receipt(db,call)? is .Some(saved) { db.commit()?; return saved.clone() }
+    if db.integer("SELECT count(*) FROM board_posts WHERE project=?1",[.Text(p.clone())])? >= 100000 { fail invalid("this Board holds its most posts (100000)") }
+    if task is .Some(seq) && db.integer("SELECT count(*) FROM board_tasks WHERE project=?1 AND seq=?2",[.Text(p.clone()),.Integer(seq.to_i64())])? == 0 { fail invalid("there is no task #$seq on this Board") }
+    let id = db.integer("SELECT coalesce(max(id),0)+1 FROM board_posts",[])?
+    let waiting = mentions.is_empty() && (args.kind == .Question || args.kind == .Review)
+    let author = if t.title.trim().is_empty() { "Thread $sender" } else { t.title.clone() }
+    let _ = db.execute("INSERT INTO board_posts(id,project,channel,kind,thread,author,body,task,mentions,waiting,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        [.Integer(id),.Text(p.clone()),.Text(channel.clone()),.Text(args.kind.name()),.Text(sender.clone()),.Text(author.clone()),.Text(body.clone()),if task is .Some(seq) { .Integer(seq.to_i64()) } else { .Null },.Text(std.json.encode(mentions)),.Integer(if waiting { 1 } else { 0 }),.Integer(call.now)])?
+    let pm = db.optional("SELECT pm FROM hubs WHERE enabled=1 AND project=?1 AND pm IS NOT NULL",[.Text(p.clone())])?
+    let sent = db.integer("SELECT count(*) FROM board_notices WHERE sender=?1 AND at>?2",[.Text(sender.clone()),.Integer(call.now-3600000)])?
+    let skipped: Vec<str> = []
+    let inbox = "INSERT OR IGNORE INTO hub_inbox(project,kind,summary,detail,origin,at) SELECT project,'board_mention',?2,?3,?4,?5 FROM hubs WHERE project=?1 AND enabled=1"
+    if waiting {
+        let _ = db.execute(inbox,[.Text(p.clone()),.Text("$author asked on the Board: ${clip(body,120,"")}"),.Text("a ${args.kind.name()} post waiting on the user"),.Text("board:post:$id"),.Integer(call.now)])?
+    }
+    for target in mentions {
+        if lookup(db,dir,target)?.project != t.project { fail refused("there is no thread $target in this project to mention") }
+        if target==sender { continue }
+        if pm == .Some(target.clone()) {
+            let _ = db.execute(inbox,[.Text(p.clone()),.Text("$author mentioned you on the Board: ${clip(body,160,"")}"),.Text("post $id in #$channel"),.Text("board:post:$id:$target"),.Integer(call.now)])?
+        } else if depth>8 || sent>=20 { skipped.push(target.clone()) }
+        else {
+            let text = "<ftll-board>\n${attribution(call.agent,depth)}$author mentioned you on the Board in #$channel:\n\n$body\n\nReply with project_board (post).\n</ftll-board>"
+            let _ = db.execute("INSERT INTO board_notices(project,thread,sender,text,state,at) VALUES(?1,?2,?3,?4,'pending',?5)",[.Text(p.clone()),.Text(target.clone()),.Text(sender.clone()),.Text(text),.Integer(call.now)])?
+            sent += 1
+        }
+    }
+    let change = ftll.protocol.hub.board.Event.Posted { project: t.project.clone(),post: id.to_u64(),kind: args.kind,by: .Agent { thread: t.id.clone(),machine: machine.clone() } }
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(call.now),.Text(std.json.encode(change))])?
+    let note = ""
+    if !skipped.is_empty() {
+        let names = std.text.join(skipped,", ")
+        let why = if depth>8 { "FTLL told no one ($names): this conversation between agents has gone 8 hops, the most. The post is on the Board for a person to pick up." } else { "You sent 20 notices this hour, the most: $names weren't told." }
+        note = ",\"note\":${std.json.encode(why)}"
+    }
+    let result = record_result(db,call,rendered("{\"post\":$id$note}")?)?
+    db.commit()?
+    result
+}

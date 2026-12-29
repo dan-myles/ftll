@@ -1,0 +1,58 @@
+namespace ftll.tools
+
+pub fn visual_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject { name: "visual",steps: ["CREATE TABLE visual_renders (blob TEXT PRIMARY KEY, used_at INTEGER NOT NULL);"],commands: ["visual.render","visual.open"],events: [],jobs: [] }
+}
+
+priv fn source_of(text: str) -> ftll.protocol.VisualSource fails { ftll.construct.Rejected } {
+    let source = std.json.decode<ftll.protocol.VisualSource>(text) catch { _ => fail invalid("Expected a title and either html or a chart spec.") }
+    let title = source.title().trim()
+    if title.is_empty() { fail invalid("`title` is empty.") }
+    if std.text.char_count(title)>ftll.protocol.MAX_VISUAL_TITLE { fail invalid("`title` is longer than 120 characters.") }
+    if source is .Html { html,.. } {
+        if html.trim().is_empty() { fail invalid("`html` is empty.") }
+        if html.len()>ftll.protocol.MAX_HTML { fail invalid("`html` is ${html.len()} bytes; the most is 61440. Show less, or split it into two visuals.") }
+    }
+    source
+}
+
+priv fn show(call: Call) -> ftll.protocol.ToolResult needs { Router } fails { ftll.construct.Rejected } {
+    let source = source_of(call.args.encode())?
+    let title = source.title().trim()
+    let reply = Router.command("${call.request}/render",.Visual(.Render { source: move source,dark: true,width: 680 })) catch {
+        ftll.construct.Rejected { message, .. } => return ftll.protocol.ToolResult.error("\"$title\" can't be shown: $message.")
+    }
+    let .Ok(.Rendered { height,cut,.. }) = try std.json.decode<ftll.protocol.VisualReply>(reply) else { fail invalid("Invalid render reply.") }
+    let points = height/2
+    let note = if cut == .Some(true) { " It was cut at the most FTLL shows; make it shorter to show all of it." } else { "" }
+    ftll.protocol.ToolResult.ok("Posted \"$title\" to this thread: 680 by $points pt. The user sees it in the transcript; don't repeat its contents in your reply.$note")
+}
+
+priv fn visual_input(work: ftll.construct.Work) -> ftll.protocol.VisualCommand fails { ftll.construct.Rejected } {
+    if work is .Command { json,.. } {
+        return std.json.decode<ftll.protocol.VisualCommand>(json) catch { _ => fail invalid("Invalid visual command.") }
+    }
+    if work is .Uplink { tag: "hub.tool_call",json,.. } {
+        let .Ok(.ToolCall { value }) = try std.json.decode<ftll.protocol.machine.Request>(json) else { fail invalid("Invalid tool uplink.") }
+        if value.tool == "visual" { return .Render { source: source_of(value.arguments)?, dark: true,width: 680 } }
+    }
+    fail invalid("Expected a visual.")
+}
+
+pub fn visual_command(db: ftll.store.Db, blobs: ftll.blobs.Blobs, pool: std.sync.Channel<ftll.visual.Job>, work: ftll.construct.Work, now: i64) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Render { source,dark,width,.. } = visual_input(work)? else { fail invalid("Visual browser links are unavailable.") }
+    if width<240 || width>1600 { fail invalid("Width must be 240 to 1600 points.") }
+    let theme: ftll.visual.Theme = if dark { .Dark } else { .Light }
+    let clean = match source {
+        .Html { html,.. } => ftll.visual.sanitize(html) catch { _ => fail invalid("Invalid or unsafe HTML") }
+        .Chart { spec,.. } => {
+            let chart = ftll.chart.checked(spec) catch { _ => fail invalid("Invalid chart specification") }
+            ftll.visual.chart_html(chart,width.to_u64(),theme) catch { _ => fail invalid("The chart can't be drawn") }
+        }
+    }
+    let png = ftll.visual.render(pool,clean,theme,width.to_u64()) catch { _ => fail invalid("Could not render the visual") }
+    let blob = blobs.store(png.bytes) catch { _ => fail invalid("Could not store the visual") }
+    let _ = db.execute("INSERT OR REPLACE INTO visual_renders(blob,used_at) VALUES(?1,?2)",[.Text("${blob.as_str()}"),.Integer(now)])?
+    std.json.encode(ftll.protocol.VisualReply.Rendered { blob,width: png.width,height: png.height,scale: 2.0,cut: if png.cut { .Some(true) } else { .None } })
+}

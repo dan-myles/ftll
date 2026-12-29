@@ -1,6 +1,6 @@
 # Construct agent tools
 
-Register subject(), canvas_subject(), and the captain, chief and swarm subjects. Pass canvas work to canvas_command(db, work, now)
+Register subject(), visual_subject(), canvas_subject(), and the captain, chief and swarm subjects. Pass canvas work to canvas_command(db, work, now)
 and tool work to serve_work(dir, subjects, work, live), or provide your own Router and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
 Give uplink(db, dir, machine, call, now) the authenticated satellite machine.
 Provide Router.command with the construct's command dispatcher, which must
@@ -20,7 +20,8 @@ session or scopes from arguments.
 | chief/idea | idea | Intake, ranking, delivery and audit. User choice and undo need chief integration. |
 | tools/terminal.rs, devices.rs | | Missing. |
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. Transcript feed, subscriptions and act remain. |
-| visual.rs | | Missing. |
+| visual.rs | visual | Route visual work to visual_command(db, blobs, pool, work, now) with live ftll.visual workers. Sanitized HTML and checked charts render to the blob store. Browser links, prewarming and cleanup remain. |
+| hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. Task changes remain. |
 
 ## Human actions
 
