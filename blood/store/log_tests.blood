@@ -1,0 +1,56 @@
+namespace ftll.store
+
+priv fn project_row(at: i64, archived: bool) -> LogRow {
+    let event = if at == 1 { "project.added" } else { "project.updated" }
+    let pinned = at == 40
+    let json = "{\"event\":\"$event\",\"project\":{\"id\":\"p1\",\"name\":\"app\",\"path\":\"/src/app\",\"created_at\":1,\"sidebar\":{\"archived\":$archived,\"pinned\":$pinned}}}"
+    LogRow { seq: 0, at, thread: .None, shell: true, json: move json }
+}
+
+test "old projects recover the most recent archive transition on migration and replay" {
+    provide { Sqlite, std.sys.Random.Live } {
+        let db = open(":memory:", [])?
+        defer close(move db)
+        let mirror = open_mirror(":memory:", "old", true)?
+        defer close(move mirror)
+        let times: Vec<i64> = [1,10,20,30,40]
+        for at in times {
+            let row = project_row(at, at == 10 || at >= 30)
+            let _ = db.relay(row)?
+        }
+        db.batch("INSERT INTO projects SELECT 'p1','/src/app',json->'$.project' FROM events WHERE at=40; UPDATE schema_versions SET version=6 WHERE subject='log'")?
+        db.migrate([])?
+        let events = db.events_after(0, .None)?
+        for row in events { mirror.mirror(row)? }
+        let query = "SELECT json->>'$.sidebar.archived_at' FROM projects WHERE json->>'$.sidebar.archived' AND json->>'$.sidebar.pinned'"
+        assert db.integer(query, [])? == 30
+        assert mirror.integer(query, [])? == 30
+        assert mirror.last_seq()? == 5
+        assert mirror.log()? == "old"
+    }
+}
+
+test "log projection and snapshot fold streamed text and preserve queue order" {
+    provide { Sqlite, std.sys.Random.Live } {
+        let db = open(":memory:", [])?
+        defer close(move db)
+        let _ = db.append(project_row(1, false))?
+        let events = [
+            r#"{"event":"thread.created","thread":{"id":"t","project":"p1","updated_at":1,"title":"Example"}}"#,
+            r#"{"event":"run.started","run":{"id":"r","thread":"t","status":"running"}}"#,
+            r#"{"event":"item.upserted","item":{"id":"i","thread":"t","ordinal":1,"status":"running","body":{"type":"assistant_message","text":"hi"}}}"#,
+            r#"{"event":"item.text_appended","item":"i","thread":"t","text":"!"}"#,
+            r#"{"event":"queue.added","thread":"t","message":{"id":"q","text":"one"}}"#,
+            r#"{"event":"queue.added","thread":"t","message":{"id":"z","text":"two"}}"#,
+            r#"{"event":"queue.moved","thread":"t","id":"z","to":0}"#,
+            r#"{"event":"run.finished","thread":"t","run":"r","outcome":{"status":"completed"}}"#
+        ]
+        for json in events {
+            let _ = db.append(LogRow { at: 2, seq: 0, thread: .Some("t"), shell: false, json: json.clone() })?
+        }
+        let .Some(snapshot) = db.thread_snapshot("t")? else { fail Error.Invalid }
+        assert db.integer("SELECT ?1->>'$.items[0].body.text'='hi!' AND ?1->>'$.queue[0].id'='z' AND ?1->>'$.thread.status'='idle'", [.Text(move snapshot)])? == 1
+        assert db.shell_snapshot()?.contains("mint")
+        assert db.search("Exam", 3)?.len() == 1
+    }
+}

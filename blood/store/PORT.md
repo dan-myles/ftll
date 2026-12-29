@@ -11,9 +11,23 @@ Use `db.begin()?`, `errdefer db.rollback()`, then `db.commit()?` in one scope.
 | ftll-store | Blood |
 | --- | --- |
 | Cargo.toml | package.blood |
-| src/lib.rs | sqlite.blood and migrations.blood for connections and log identity. Event APIs pending |
+| src/lib.rs | sqlite.blood, migrations.blood, log.blood and reads.blood |
 | src/migrations.rs | migrations.blood and sqlite_tests.blood |
 
 vendor/sqlite3.c is the unchanged public-domain SQLite amalgamation from
 libsqlite3-sys 0.35.0 in Cargo.lock. Blood 0.0.26 bsqlite rejects the FTS5
 prefix indexes used by log steps 3 and 5.
+
+| ftll-store | Blood |
+| --- | --- |
+| src/projections.rs | projections.blood and composer.blood |
+| src/approvals.rs | projections.blood and reads.blood |
+| src/search.rs | search.blood and projections.blood |
+| src/tests.rs | log_tests.blood |
+
+Pass validated protocol JSON in LogRow with the protocol event's thread,
+shell flag and timestamp. Db.append assigns a sequence, Db.mirror preserves
+the source sequence and Db.relay skips projections. Batch these together
+with subject writes inside a transaction. Reads return stored JSON for
+decoding into the caller's protocol types. Receipts take the externally
+tagged Ok or Err object.

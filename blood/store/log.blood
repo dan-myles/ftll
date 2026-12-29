@@ -1,0 +1,95 @@
+namespace ftll.store
+
+pub struct LogRow {
+    pub seq: i64
+    pub at: i64
+    pub thread: Option<str>
+    pub shell: bool
+    pub json: str
+}
+
+pub fn Value.text(value: Value) -> str fails { Error } {
+    let .Text(s) = value else { fail .Invalid }
+    s.clone()
+}
+
+pub fn Value.integer(value: Value) -> i64 fails { Error } {
+    let .Integer(n) = value else { fail .Invalid }
+    n
+}
+
+pub fn Db.strings(db: Db, sql: str, args: Vec<Value>) -> Vec<str> needs { Sqlite } fails { Error } {
+    let rows = db.query(sql, args)?
+    let out: Vec<str> = []
+    for row in rows { out.push(row[0].text()?) }
+    move out
+}
+
+pub fn Db.optional(db: Db, sql: str, args: Vec<Value>) -> Option<str> needs { Sqlite } fails { Error } {
+    let rows = db.query(sql, args)?
+    if rows.is_empty() { return .None }
+    .Some(rows[0][0].text()?)
+}
+
+pub fn Db.last_seq(db: Db) -> i64 needs { Sqlite } fails { Error } {
+    db.integer("SELECT coalesce(max(seq),0) FROM events", [])?
+}
+
+priv fn records(db: Db, filter: str, args: Vec<Value>) -> Vec<LogRow> needs { Sqlite } fails { Error } {
+    let rows = db.query("SELECT seq,at,thread,shell,json FROM events WHERE $filter", args)?
+    let out: Vec<LogRow> = []
+    for row in rows {
+        let thread: Option<str> = if row[2] is .Null { .None } else { .Some(row[2].text()?) }
+        out.push(LogRow { seq: row[0].integer()?, at: row[1].integer()?, thread: move thread, shell: row[3].integer()? != 0, json: row[4].text()? })
+    }
+    move out
+}
+
+pub fn Db.log_after(db: Db, after: i64, limit: i64) -> Vec<LogRow> needs { Sqlite } fails { Error } {
+    if limit < 0 { fail .Invalid }
+    records(db, "seq>?1 ORDER BY seq LIMIT ?2", [.Integer(after), .Integer(limit)])?
+}
+
+pub fn Db.events_after(db: Db, after: i64, thread: Option<str>) -> Vec<LogRow> needs { Sqlite } fails { Error } {
+    if thread is .Some(t) {
+        return records(db, "seq>?1 AND thread=?2 ORDER BY seq", [.Integer(after), .Text(t.clone())])?
+    }
+    records(db, "seq>?1 AND shell=1 ORDER BY seq", [.Integer(after)])?
+}
+
+priv fn parameters(row: LogRow) -> Vec<Value> {
+    let thread: Value = match row.thread { .Some(t) => .Text(t.clone()), .None => .Null }
+    [.Integer(row.at), move thread, .Integer(if row.shell { 1 } else { 0 }), .Text(row.json.clone())]
+}
+
+pub fn Db.relay(db: Db, row: LogRow) -> i64 needs { Sqlite } fails { Error } {
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,?2,?3,?4)", parameters(row))?
+    db.rowid()
+}
+
+pub fn Db.append(db: Db, row: LogRow) -> i64 needs { Sqlite } fails { Error } {
+    db.batch("SAVEPOINT append_event")?
+    errdefer { db.batch("ROLLBACK TO append_event; RELEASE append_event") ?? () }
+    project_event(db, row)?
+    let seq = db.relay(row)?
+    db.batch("RELEASE append_event")?
+    seq
+}
+
+pub fn Db.mirror(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
+    db.batch("SAVEPOINT mirror_event")?
+    errdefer { db.batch("ROLLBACK TO mirror_event; RELEASE mirror_event") ?? () }
+    let args = parameters(row)
+    args.push(.Integer(row.seq))
+    if db.execute("INSERT INTO events(at,thread,shell,json,seq) SELECT ?1,?2,?3,?4,?5 WHERE ?5>(SELECT coalesce(max(seq),0) FROM events)", args)? != 1 { fail .Invalid }
+    project_event(db, row)?
+    db.batch("RELEASE mirror_event")?
+}
+
+pub fn Db.save_receipt(db: Db, request: str, outcome: str) needs { Sqlite } fails { Error } {
+    let _ = db.execute("INSERT OR IGNORE INTO receipts(request,reply) VALUES(?1,?2)", [.Text(request.clone()), .Text(outcome.clone())])?
+}
+
+pub fn Db.receipt(db: Db, request: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT CASE WHEN json_type(reply,'$.Ok') IS NOT NULL OR json_type(reply,'$.Err') IS NOT NULL THEN reply ELSE json_object('Ok',json(reply)) END FROM receipts WHERE request=?1", [.Text(request.clone())])?
+}

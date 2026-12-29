@@ -1,0 +1,116 @@
+namespace ftll.store
+
+priv fn words(text: str) -> Vec<Vec<u64>> {
+    let ranges: Vec<Vec<u64>> = []
+    let start: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        let d = std.text.decode_char(text, pos)
+        if !std.text.is_alphanumeric(d.c) && d.c != '_' {
+            if pos > start { ranges.push([start,pos]) }
+            start = pos + d.len
+        }
+        pos += d.len
+    }
+    if pos > start { ranges.push([start,pos]) }
+    move ranges
+}
+
+pub fn fts_query(query: str) -> Option<str> {
+    let tokens: Vec<str> = []
+    for span in words(query) {
+        let token = query[span[0]..span[1]]
+        tokens.push("\"$token\"")
+    }
+    if tokens.is_empty() { return .None }
+    let expression = std.text.join(tokens, " ")
+    .Some("$expression*")
+}
+
+pub fn marks_in(text: str, query: str) -> Vec<Vec<u64>> {
+    let tokens: Vec<str> = []
+    for span in words(query) { tokens.push(std.text.lower(query[span[0]..span[1]])) }
+    let marks: Vec<Vec<u64>> = []
+    if tokens.is_empty() { return [] }
+    for span in words(text) {
+        let token = std.text.lower(text[span[0]..span[1]])
+        if token.starts_with(tokens[tokens.len()-1]) || tokens.contains(token) { marks.push(span.clone()) }
+    }
+    move marks
+}
+
+priv fn excerpt(text: str, marks: Vec<Vec<u64>>) -> (str, Vec<Vec<u64>>) {
+    if marks.is_empty() {
+        let tokens = std.text.split_whitespace(text)
+        let first: Vec<str> = []
+        for token in tokens {
+            if first.len() == 24 { break }
+            first.push(token.clone())
+        }
+        return (std.text.join(first," "), [])
+    }
+    let starts: Vec<u64> = [0]
+    let at: u64 = 0
+    let pos: u64 = 0
+    let space = false
+    while pos < text.len() {
+        let d = std.text.decode_char(text, pos)
+        if space && !std.text.is_whitespace(d.c) {
+            if pos <= marks[0][0] { at = starts.len() }
+            starts.push(pos)
+        }
+        space = std.text.is_whitespace(d.c)
+        pos += d.len
+    }
+    let from = if at > 6 { starts[at-6] } else { 0 }
+    let to = if at+13 < starts.len() { starts[at+13] } else { text.len() }
+    let body = std.text.trim_end(text[from..to])
+    let out = if from > 0 { "…" } else { "" }
+    let offset = out.len()
+    out.push(body)
+    if from+body.len() < std.text.trim_end(text).len() { out.push("…") }
+    let moved: Vec<Vec<u64>> = []
+    for span in marks {
+        if span[0] >= from && span[1] <= from+body.len() { moved.push([span[0]-from+offset,span[1]-from+offset]) }
+    }
+    (out.replace("\n"," "), move moved)
+}
+
+pub fn Db.search(db: Db, query: str, limit: u32) -> Vec<str> needs { Sqlite } fails { Error } {
+    let .Some(expr) = fts_query(query) else { return [] }
+    let sql = "WITH titles AS MATERIALIZED (SELECT thread,bm25(search_titles,0,10.0,4.0,4.0,0) score,branch,pr FROM search_titles WHERE search_titles MATCH ?1 AND archived=0 ORDER BY rowid DESC LIMIT 500), recent AS MATERIALIZED (SELECT d.thread,d.item,s.rowid AS id FROM search s JOIN search_docs d ON d.id=s.rowid WHERE search MATCH ?1 AND d.archived=0 ORDER BY s.rowid DESC LIMIT 1000), ranked AS (SELECT thread,0 AS priority,score,branch,pr,NULL AS item,NULL AS doc FROM titles UNION ALL SELECT thread,1,-max(id),'','',item,max(id) FROM recent WHERE thread NOT IN (SELECT thread FROM titles) GROUP BY thread) SELECT r.thread,t.project,t.json->>'$.title',r.branch,r.pr,r.item,(SELECT text FROM search WHERE rowid=r.doc) FROM ranked r JOIN threads t ON t.id=r.thread WHERE coalesce(t.json->>'$.sidebar.shelf.shelf','active')!='archived' ORDER BY priority,score,r.thread LIMIT ?2"
+    let rows = db.query(sql, [.Text(move expr),.Integer(limit.to_i64())])?
+    let hits: Vec<str> = []
+    for r in rows {
+        let title = r[2].text()?
+        let field = "title"
+        let snippet: Option<str> = .None
+        let item: Option<str> = .None
+        let title_marks: Vec<Vec<u64>> = []
+        let marks: Vec<Vec<u64>> = []
+        if r[5] is .Text(id) {
+            item = .Some(id.clone())
+            field = "message"
+            let text = r[6].text()?
+            let (body, ranges) = excerpt(text,marks_in(text,query))
+            snippet = .Some(move body)
+            marks = move ranges
+        } else {
+            title_marks = marks_in(title,query)
+            if title_marks.is_empty() {
+                for i in 3..5 {
+                    let text = r[i].text()?
+                    let ranges = marks_in(text,query)
+                    if ranges.len() > marks.len() {
+                        field = if i == 3 { "branch" } else { "pull_request" }
+                        snippet = .Some(move text)
+                        marks = move ranges
+                    }
+                }
+            }
+        }
+        let hit = "{\"thread\":${std.json.encode(r[0].text()?)},\"project\":${std.json.encode(r[1].text()?)},\"title\":${std.json.encode(title)},\"field\":\"$field\",\"snippet\":${std.json.encode(snippet)},\"item\":${std.json.encode(item)},\"marks\":${std.json.encode(marks)},\"title_marks\":${std.json.encode(title_marks)}}"
+        hits.push(move hit)
+    }
+    move hits
+}

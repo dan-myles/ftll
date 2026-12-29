@@ -1,6 +1,7 @@
 Package {
     name: "ftll.store"
     caps: []
+    test_caps: [.Random]
     ffi: Ffi {
         symbols: ["sqlite3_*", "memcpy"]
         common: Link {

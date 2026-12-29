@@ -1,0 +1,69 @@
+namespace ftll.store
+
+priv const PROJECT: str = "json_insert(json,'$.sidebar.color','mint')"
+priv const ITEM: str = "CASE WHEN NOT EXISTS(SELECT 1 FROM item_text WHERE item=items.id) THEN json WHEN json->>'$.body.type' IN ('assistant_message','reasoning') THEN json_set(json,'$.body.text',(json->>'$.body.text')||(SELECT group_concat(text,'' ORDER BY seq) FROM item_text WHERE item=items.id)) WHEN json->>'$.body.type'='command_execution' THEN json_set(json,'$.body.output',coalesce(json->>'$.body.output','')||(SELECT group_concat(text,'' ORDER BY seq) FROM item_text WHERE item=items.id)) ELSE json END"
+
+pub fn Db.shell_snapshot(db: Db) -> str needs { Sqlite } fails { Error } {
+    let .Some(snapshot) = db.optional("SELECT json_object('seq',(SELECT coalesce(max(seq),0) FROM events),'projects',(SELECT json_group_array(json($PROJECT) ORDER BY rowid) FROM projects),'threads',(SELECT json_group_array(json(json) ORDER BY updated_at DESC) FROM threads),'default_runtime_mode',coalesce((SELECT json_extract(value,'$') FROM meta WHERE key='default_runtime_mode'),'approval_required'),'agents',json_array())", [])? else { fail .Invalid }
+    move snapshot
+}
+
+pub fn Db.thread_snapshot(db: Db, id: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT json_object('seq',(SELECT coalesce(max(seq),0) FROM events),'thread',json(t.json),'log',(SELECT value FROM meta WHERE key='log'),'runs',(SELECT json_group_array(json(json) ORDER BY rowid) FROM runs WHERE thread=?1),'items',(SELECT json_group_array(json($ITEM) ORDER BY ordinal) FROM items WHERE thread=?1),'queue',json(coalesce(c.json->'$.queue','[]')),'usage',c.json->'$.usage','session_from',c.json->'$.session_from','undelivered',json(coalesce(c.json->'$.undelivered','[]'))) FROM threads t LEFT JOIN thread_composer c ON t.id=c.thread WHERE t.id=?1", [.Text(id.clone())])?
+}
+
+pub fn Db.next_ordinal(db: Db, thread: str) -> i64 needs { Sqlite } fails { Error } {
+    db.integer("SELECT coalesce(max(ordinal)+1,0) FROM items WHERE thread=?1", [.Text(thread.clone())])?
+}
+
+pub fn Db.project(db: Db, id: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT $PROJECT FROM projects WHERE id=?1", [.Text(id.clone())])?
+}
+
+pub fn Db.project_by_path(db: Db, path: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT $PROJECT FROM projects WHERE path=?1", [.Text(path.clone())])?
+}
+
+pub fn Db.projects(db: Db) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT $PROJECT FROM projects ORDER BY rowid", [])?
+}
+
+pub fn Db.thread(db: Db, id: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT json FROM threads WHERE id=?1", [.Text(id.clone())])?
+}
+
+pub fn Db.threads(db: Db) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT json FROM threads ORDER BY updated_at DESC", [])?
+}
+
+pub fn Db.item(db: Db, id: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT $ITEM FROM items WHERE id=?1", [.Text(id.clone())])?
+}
+
+pub fn Db.last_run(db: Db, thread: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT id FROM runs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1", [.Text(thread.clone())])?
+}
+
+pub fn Db.running_runs(db: Db) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT json FROM runs WHERE status='running'", [])?
+}
+
+pub fn Db.running_items(db: Db, run: str) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT $ITEM FROM items WHERE thread=(SELECT thread FROM runs WHERE id=?1) AND run=?1 AND status='running' ORDER BY ordinal", [.Text(run.clone())])?
+}
+
+pub fn Db.open_items(db: Db) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT $ITEM FROM items NOT INDEXED WHERE status='running' ORDER BY thread,ordinal", [])?
+}
+
+pub fn Db.request_item(db: Db, thread: str, id: str) -> Option<str> needs { Sqlite } fails { Error } {
+    db.optional("SELECT json FROM items WHERE thread=?1 AND ?2 IN (json->>'$.body.approval',json->>'$.body.request')", [.Text(thread.clone()), .Text(id.clone())])?
+}
+
+pub fn Db.pending_requests(db: Db, thread: str) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT json FROM items WHERE thread=?1 AND status='running' AND json->>'$.body.type' IN ('approval_request','user_input_request')", [.Text(thread.clone())])?
+}
+
+pub fn Db.all_pending_requests(db: Db) -> Vec<str> needs { Sqlite } fails { Error } {
+    db.strings("SELECT json FROM items WHERE status='running' AND json->>'$.body.type' IN ('approval_request','user_input_request')", [])?
+}

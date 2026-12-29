@@ -112,3 +112,7 @@ pub fn Db.execute(db: Db, sql: str, args: Vec<Value>) -> i64 needs { Sqlite } fa
 }
 
 pub fn Db.rowid(db: Db) -> i64 needs { Sqlite } { Sqlite.rowid(db.raw) }
+
+pub fn Db.busy_timeout(db: Db, ms: i32) needs { Sqlite } fails { Error } {
+    check(Sqlite.timeout(db.raw, ms))?
+}

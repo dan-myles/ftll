@@ -1,0 +1,120 @@
+namespace ftll.store
+
+priv fn change(db: Db, row: LogRow, sql: str) needs { Sqlite } fails { Error } {
+    let args: Vec<Value> = [.Text(row.json.clone())]
+    if sql.contains("?2") { args.push(.Integer(row.at)) }
+    let _ = db.execute(sql, args)?
+}
+
+priv fn update_thread(db: Db, row: LogRow, fields: str, activity: bool) needs { Sqlite } fails { Error } {
+    let time = if activity { ", '$.updated_at', ?2" } else { "" }
+    let column = if activity { ", updated_at=?2" } else { "" }
+    let sql = "UPDATE threads SET json=json_set(json,$fields$time)$column WHERE id=?1->>'$.thread'"
+    change(db, row, sql)?
+    if Sqlite.changes(db.raw) != 1 { fail .Invalid }
+}
+
+priv fn project_event(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
+    let .Some(kind) = db.optional("SELECT ?1->>'$.event'", [.Text(row.json.clone())])? else { fail .Invalid }
+    match kind {
+        "project.added" => change(db, row, "INSERT INTO projects(id,path,json) VALUES(?1->>'$.project.id',?1->>'$.project.path',?1->'$.project')")?
+        "project.updated" => change(db, row, "UPDATE projects SET json=CASE WHEN ?1->>'$.project.sidebar.archived' AND ?1->>'$.project.sidebar.archived_at' IS NULL THEN json_set(?1->'$.project','$.sidebar.archived_at',coalesce(json->>'$.sidebar.archived_at',?2)) ELSE ?1->'$.project' END WHERE id=?1->>'$.project.id'")?
+        "project.trust_set" => change(db, row, "UPDATE projects SET json=json_set(json,'$.trust',?1->'$.trust') WHERE id=?1->>'$.project'")?
+        "runtime_mode.default_set" => change(db, row, "INSERT OR REPLACE INTO meta(key,value) VALUES('default_runtime_mode',?1->'$.mode')")?
+        "thread.created" | "thread.imported" => {
+            change(db, row, "INSERT INTO threads(id,project,updated_at,json) VALUES(?1->>'$.thread.id',?1->>'$.thread.project',?1->>'$.thread.updated_at',?1->'$.thread')")?
+            index_title(db, row, "$.thread.id")?
+            if kind == "thread.imported" {
+                change(db, row, "INSERT INTO runs SELECT value->>'$.id',value->>'$.thread',value->>'$.status',value FROM json_each(?1,'$.runs')")?
+                let items = db.strings("SELECT value FROM json_each(?1,'$.items')", [.Text(row.json.clone())])?
+                for item in items { save_item(db, item)? }
+            }
+        }
+        "thread.renamed" | "thread.titled" => {
+            let source = if kind == "thread.titled" { ",'$.sidebar.title_source','user'" } else { "" }
+            update_thread(db, row, "'$.title',?1->>'$.title','$.sidebar.title_revision',coalesce(json->>'$.sidebar.title_revision',0)+1$source", true)?
+            change(db, row, "UPDATE search_titles SET title=?1->>'$.title' WHERE thread=?1->>'$.thread'")?
+        }
+        "thread.placed" => {
+            update_thread(db, row, "'$.sidebar.shelf',?1->'$.place.shelf','$.sidebar.rank',?1->'$.place.rank','$.sidebar.placed_at',?2,'$.sidebar.placement_revision',coalesce(json->>'$.sidebar.placement_revision',0)+1", false)?
+            for table in ["search_titles", "search_docs"] {
+                change(db, row, "UPDATE $table SET archived=coalesce(?1->>'$.place.shelf.shelf','active')='archived' WHERE thread=?1->>'$.thread'")?
+            }
+        }
+        "threads.reordered" => change(db, row, "UPDATE threads SET json=json_set(json,'$.sidebar.rank',j.key,'$.sidebar.placement_revision',coalesce(json->>'$.sidebar.placement_revision',0)+1) FROM json_each(?1,'$.threads') j WHERE threads.id=j.value")?
+        "thread.deleted" => {
+            change(db, row, "DELETE FROM search WHERE rowid IN (SELECT id FROM search_docs WHERE thread=?1->>'$.thread')")?
+            change(db, row, "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread=?1->>'$.thread')")?
+            for table in ["search_docs","search_titles","thread_composer","items","runs"] {
+                change(db, row, "DELETE FROM $table WHERE thread=?1->>'$.thread'")?
+            }
+            change(db, row, "DELETE FROM threads WHERE id=?1->>'$.thread'")?
+        }
+        "thread.status_changed" => {
+            if db.integer("SELECT ?1->>'$.activity' IS NULL", [.Text(row.json.clone())])? == 1 {
+                update_thread(db, row, "'$.status',?1->'$.status','$.activity',NULL", true)?
+            } else {
+                update_thread(db, row, "'$.activity',CASE WHEN json->>'$.status'='running' THEN ?1->>'$.activity' ELSE json->>'$.activity' END", false)?
+            }
+        }
+        "thread.runtime_mode_set" => update_thread(db, row, "'$.runtime_mode',?1->'$.mode'", true)?
+        "thread.permissions_granted" => update_thread(db, row, "'$.grants',(SELECT json_group_array(json(value)) FROM (SELECT value FROM json_each(threads.json,'$.grants') UNION ALL SELECT value FROM json_each(?1,'$.grants')))", true)?
+        "thread.permission_revoked" => update_thread(db, row, "'$.grants',(SELECT json_group_array(json(value)) FROM json_each(threads.json,'$.grants') WHERE value!=?1->'$.grant')", true)?
+        "thread.pr_linked" | "thread.pr_updated" | "thread.pr_unlinked" => {
+            update_thread(db, row, "'$.pr',?1->'$.pr'", false)?
+            index_title(db, row, "$.thread")?
+        }
+        "thread.configured" => update_thread(db, row, "'$.model',?1->'$.model','$.variant',?1->'$.variant'", false)?
+        "thread.worktree_parked" => change(db, row, "UPDATE threads SET json=json_set(json,'$.workspace.parked',?1->'$.branch') WHERE id=?1->>'$.thread' AND json->>'$.workspace' IS NOT NULL")?
+        "item.upserted" => {
+            let .Some(item) = db.optional("SELECT ?1->'$.item'", [.Text(row.json.clone())])? else { fail .Invalid }
+            save_item(db, item)?
+            change(db, row, "DELETE FROM item_text WHERE item=?1->>'$.item.id'")?
+            change(db, row, "UPDATE usage_by_run SET usage=?1->'$.item.body.usage' WHERE run=?1->>'$.item.run' AND ?1->>'$.item.body.type'='usage'")?
+        }
+        "item.text_appended" => change(db, row, "INSERT INTO item_text(item,text) VALUES(?1->>'$.item',?1->>'$.text')")?
+        "run.started" => {
+            change(db, row, "INSERT INTO runs(id,thread,status,json) VALUES(?1->>'$.run.id',?1->>'$.run.thread',?1->>'$.run.status',?1->'$.run')")?
+            change(db, row, "INSERT INTO usage_by_run(run,model) SELECT ?1->>'$.run.id',json->>'$.model' FROM threads WHERE id=?1->>'$.run.thread'")?
+            change(db, row, "UPDATE threads SET updated_at=?2,json=json_set(json,'$.updated_at',?2,'$.status','running','$.activity',NULL) WHERE id=?1->>'$.run.thread'")?
+            wake(db, row, "$.run.thread")?
+        }
+        "run.finished" => {
+            change(db, row, "UPDATE runs SET status=?1->>'$.outcome.status', json=json_set(json,'$.status',?1->>'$.outcome.status','$.ended_at',?2) WHERE id=?1->>'$.run'")?
+            if Sqlite.changes(db.raw) != 1 { fail .Invalid }
+            change(db, row, "UPDATE usage_by_run SET ended=?2 WHERE run=?1->>'$.run'")?
+            update_thread(db, row, "'$.activity',NULL,'$.sidebar.unread',json('true'),'$.sidebar.finished',coalesce(json->>'$.sidebar.finished',0)+1,'$.status',CASE WHEN EXISTS(SELECT 1 FROM runs WHERE thread=?1->>'$.thread' AND status='running') THEN json->>'$.status' WHEN ?1->>'$.outcome.status'='completed' THEN 'idle' ELSE ?1->>'$.outcome.status' END", true)?
+            if db.integer("SELECT ?1->>'$.outcome.status'='failed'", [.Text(row.json.clone())])? == 1 { wake(db, row, "$.thread")? }
+        }
+        "thread.group_set" => update_thread(db, row, "'$.group',?1->'$.group'", false)?
+        "thread.issue_set" => update_thread(db, row, "'$.issue',?1->'$.issue'", false)?
+        "thread.resume_set" => update_thread(db, row, "'$.resume_at',?1->'$.resume'", false)?
+        "thread.slot_wait" => update_thread(db, row, "'$.sidebar.waiting_for_slot',?1->'$.waiting'", false)?
+        "thread.login_changed" => update_thread(db, row, "'$.login',?1->'$.login'", false)?
+        "thread.unread_set" => update_thread(db, row, "'$.sidebar.unread',?1->'$.unread'", false)?
+        "thread.usage" | "items.removed" | "queue.added" | "queue.returned" | "queue.updated" | "queue.removed" | "queue.waiting" | "queue.failed" | "queue.moved" | "thread.session_started" | "delivery.failed" | "delivery.discarded" | "delivery.retrying" | "delivery.cleared" | "item.withdrawn" => fold(db, row, kind)?
+        "transfer.progress" => ()
+        "thread.session_bound" | "thread.frozen" | "thread.thawed" | "thread.launched" => ()
+        _ => if row.shell || row.thread is .Some(_) { fail .Invalid }
+    }
+}
+
+priv fn wake(db: Db, row: LogRow, path: str) needs { Sqlite } fails { Error } {
+    change(db, row, "UPDATE threads SET json=json_set(json,'$.sidebar.shelf',json_object('shelf','active'),'$.sidebar.rank',NULL,'$.sidebar.placement_revision',coalesce(json->>'$.sidebar.placement_revision',0)+1) WHERE id=?1->>'$path' AND json->>'$.sidebar.shelf.shelf' IN ('settled','snoozed')")?
+}
+
+priv fn index_title(db: Db, row: LogRow, path: str) needs { Sqlite } fails { Error } {
+    change(db, row, "DELETE FROM search_titles WHERE thread=?1->>'$path'")?
+    change(db, row, "INSERT INTO search_titles(thread,title,branch,pr,archived) SELECT id,json->>'$.title',trim(CASE WHEN json->>'$.workspace.worktree' THEN replace(p,rtrim(p,replace(p,'/','')),'') ELSE '' END || ' ' || coalesce(json->>'$.pr.head','')),trim(coalesce('#'||(json->>'$.pr.number')||' '||(json->>'$.pr.title'),'')),coalesce(json->>'$.sidebar.shelf.shelf','active')='archived' FROM (SELECT id,json,rtrim(json->>'$.workspace.path','/') p FROM threads WHERE id=?1->>'$path')")?
+}
+
+priv fn save_item(db: Db, item: str) needs { Sqlite } fails { Error } {
+    let args: Vec<Value> = [.Text(item.clone())]
+    let _ = db.execute("INSERT INTO items(id,thread,run,ordinal,status,json) VALUES(?1->>'$.id',?1->>'$.thread',?1->>'$.run',?1->>'$.ordinal',?1->>'$.status',?1) ON CONFLICT(id) DO UPDATE SET status=excluded.status,json=excluded.json", args)?
+    let docs = db.query("INSERT INTO search_docs(thread,item,archived) SELECT id,?1->>'$.id',coalesce(json->>'$.sidebar.shelf.shelf','active')='archived' FROM threads WHERE id=?1->>'$.thread' AND ?1->>'$.status'!='running' AND ?1->>'$.body.type' IN ('user_message','assistant_message') AND trim(?1->>'$.body.text')!='' ON CONFLICT(thread,item) DO UPDATE SET thread=excluded.thread RETURNING id", args)?
+    if !docs.is_empty() {
+        let id = docs[0][0].integer()?
+        let _ = db.execute("DELETE FROM search WHERE rowid=?1", [.Integer(id)])?
+        let _ = db.execute("INSERT INTO search(rowid,text) VALUES(?1,?2->>'$.body.text')", [.Integer(id),.Text(item.clone())])?
+    }
+}

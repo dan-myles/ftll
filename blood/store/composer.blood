@@ -1,0 +1,52 @@
+namespace ftll.store
+
+priv fn compose(db: Db, row: LogRow, fields: str) needs { Sqlite } fails { Error } {
+    change(db, row, "UPDATE thread_composer SET json=json_set(json,$fields) WHERE thread=?1->>'$.thread'")?
+}
+
+priv fn queued(db: Db, row: LogRow, expression: str) needs { Sqlite } fails { Error } {
+    compose(db, row, "'$.queue',(SELECT json_group_array(json(CASE WHEN value->>'$.id'=?1->>'$.id' THEN $expression ELSE value END)) FROM json_each(thread_composer.json,'$.queue'))")?
+}
+
+priv fn discard(db: Db, row: LogRow, condition: str) needs { Sqlite } fails { Error } {
+    compose(db, row, "'$.undelivered',(SELECT json_group_array(json(CASE WHEN ($condition) AND value->>'$.state.state'!='discarded' THEN json_set(value,'$.state',json_object('state','discarded','maybe_received',json(CASE WHEN value->>'$.state.state'='refused' THEN 'false' ELSE 'true' END))) ELSE value END)) FROM json_each(thread_composer.json,'$.undelivered'))")?
+}
+
+priv fn fold(db: Db, row: LogRow, kind: str) needs { Sqlite } fails { Error } {
+    change(db, row, "INSERT OR IGNORE INTO thread_composer(thread,json) VALUES(?1->>'$.thread',json_object('queue',json_array(),'undelivered',json_array()))")?
+    match kind {
+        "thread.usage" => compose(db, row, "'$.usage',?1->'$.usage'")?
+        "queue.added" => compose(db, row, "'$.queue[#]',?1->'$.message'")?
+        "queue.returned" => compose(db, row, "'$.queue',(SELECT json_group_array(json(value)) FROM (SELECT ?1->'$.message' AS value UNION ALL SELECT value FROM json_each(thread_composer.json,'$.queue'))),'$.undelivered',(SELECT json_group_array(json(value)) FROM json_each(thread_composer.json,'$.undelivered') WHERE value->>'$.item' IS NOT ?1->>'$.message.item')")?
+        "queue.updated" => queued(db, row, "json_remove(json_set(value,'$.text',?1->>'$.text'),'$.error')")?
+        "queue.waiting" => queued(db, row, "json_remove(json_set(value,'$.waiting_for_slot',json('true')),'$.error')")?
+        "queue.failed" => queued(db, row, "json_set(value,'$.waiting_for_slot',json('false'),'$.error',?1->>'$.message')")?
+        "queue.removed" => compose(db, row, "'$.queue',(SELECT json_group_array(json(value)) FROM json_each(thread_composer.json,'$.queue') WHERE value->>'$.id'!=?1->>'$.id')")?
+        "queue.moved" => compose(db, row, "'$.queue',(WITH q AS (SELECT key,value,value->>'$.id'=?1->>'$.id' AS moving FROM json_each(thread_composer.json,'$.queue')) SELECT json_group_array(json(value)) FROM (SELECT value FROM q ORDER BY CASE WHEN moving THEN 2*(?1->>'$.to') ELSE 2*row_number() OVER(PARTITION BY moving ORDER BY key)-1 END))")?
+        "thread.session_started" => {
+            compose(db, row, "'$.session_from',?1->'$.ordinal'")?
+            discard(db, row, "1")?
+        }
+        "delivery.discarded" => {
+            discard(db, row, "value->>'$.item'=?1->>'$.item'")?
+            change(db, row, "UPDATE thread_composer SET json=json_set(json,'$.undelivered[#]',json_object('item',?1->>'$.item','error','','state',json_object('state','discarded','maybe_received',json(coalesce((SELECT value->'$.maybe_received' FROM json_each(thread_composer.json,'$.queue') WHERE value->>'$.item'=?1->>'$.item'),'false'))))) WHERE thread=?1->>'$.thread' AND EXISTS(SELECT 1 FROM json_each(thread_composer.json,'$.queue') WHERE value->>'$.item'=?1->>'$.item') AND NOT EXISTS(SELECT 1 FROM json_each(thread_composer.json,'$.undelivered') WHERE value->>'$.item'=?1->>'$.item')")?
+        }
+        "items.removed" => {
+            let rewound = "EXISTS(SELECT 1 FROM items WHERE items.id=value->>'$.item' AND ordinal>=?1->>'$.ordinal')"
+            compose(db, row, "'$.queue',(SELECT json_group_array(json(CASE WHEN $rewound THEN json_remove(value,'$.item','$.maybe_received') ELSE value END)) FROM json_each(thread_composer.json,'$.queue')),'$.undelivered',(SELECT json_group_array(json(value)) FROM json_each(thread_composer.json,'$.undelivered') WHERE NOT $rewound)")?
+            change(db, row, "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread=?1->>'$.thread' AND ordinal>=?1->>'$.ordinal')")?
+            change(db, row, "DELETE FROM items WHERE thread=?1->>'$.thread' AND ordinal>=?1->>'$.ordinal'")?
+        }
+        "delivery.failed" | "delivery.retrying" | "delivery.cleared" | "item.withdrawn" => {
+            compose(db, row, "'$.undelivered',(SELECT json_group_array(json(value)) FROM json_each(thread_composer.json,'$.undelivered') WHERE value->>'$.item'!=?1->>'$.item')")?
+            if kind == "delivery.failed" {
+                compose(db, row, "'$.undelivered[#]',json_object('item',?1->>'$.item','error',?1->>'$.error','state',json_object('state',CASE WHEN ?1->>'$.refused' THEN 'refused' ELSE 'unconfirmed' END))")?
+            }
+            if kind == "item.withdrawn" {
+                change(db, row, "DELETE FROM item_text WHERE item=?1->>'$.item'")?
+                change(db, row, "DELETE FROM items WHERE id=?1->>'$.item'")?
+            }
+        }
+        _ => fail .Invalid
+    }
+}
