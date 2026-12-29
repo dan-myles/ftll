@@ -35,7 +35,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
         .Account(.List) => {
             let accounts = state.accounts.clone()
             if state.login.done {
-                let id = "login-${accounts.len()}"
+                let id = "acc_login${accounts.len()}"
                 let label = if state.vault.label.is_empty() { state.login.provider.clone() } else { state.vault.label.clone() }
                 let active = for a in accounts { if a.integration == state.login.provider { break false } } else { true }
                 accounts.push(sample_account(id, state.login.provider, label, .Oauth, active))
@@ -64,7 +64,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
             values.rev += 1
             .Settings(.Values { values: move values })
         }
-        .Policy(_) | .StoreValue(_) | .RemoveSecret { .. } | .Account(_) => scripted_vault(request, state)?
+        .Policy(_) | .Account(_) => scripted_vault(request, state)?
         _ => scripted_setup(request, state)?
     }
 }
@@ -183,7 +183,6 @@ priv fn vault_scene(mut p: Preferences, name: str) -> bool {
 }
 
 priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> PreferenceReply fails { Unavailable } {
-    let editor = p.vault
     let missing = Unavailable { reason: "This entry changed. Refresh and try again." }
     match request {
         .Policy(.Policy { name }) | .Policy(.SetScope { name, .. }) => {
@@ -196,28 +195,43 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
             }
             .Policy(.Policy { name: name.clone(), revision: .Some(revision), scope: .Some(move scope), recent: [] })
         }
-        .StoreValue(value) if !editor.open || value.is_empty() => fail missing
-        .StoreValue(_) if editing_account(p) => {
+        .Account(.AddKey { key, .. }) | .Account(.AddEndpoint { key, .. }) if key.is_empty() => fail missing
+        .Account(.AddKey { integration, label, .. }) | .Account(.AddEndpoint { endpoint: ftll.protocol.credential.Endpoint { id: integration, name: label, .. }, .. }) => {
             let accounts = p.accounts.clone()
-            let active = for a in accounts { if a.integration == editor.name { break false } } else { true }
-            let id = "account-${accounts.len()}"
+            let active = for a in accounts { if a.integration == integration { break false } } else { true }
+            let id = "acc_new${accounts.len()}"
             for a in accounts { if a.id.value == id { fail missing } }
-            accounts.push(sample_account(id, editor.name, editor.label, .Key, active))
+            let account = sample_account(id, integration, label, .Key, active)
+            if request is .Account(.AddEndpoint { endpoint, .. }) { account.kind = .Endpoint; account.endpoint = .Some(endpoint.clone()) }
+            accounts.push(move account)
             .Accounts(move accounts)
         }
-        .StoreValue(_) => {
+        .Account(.Rename { id, .. }) | .Account(.SetMachines { id, .. }) => {
+            let accounts = p.accounts.clone()
+            for a in mut accounts {
+                if a.id != id { continue }
+                if request is .Account(.Rename { label, .. }) { a.label = label.clone() }
+                if request is .Account(.SetMachines { scope, .. }) { a.scope = scope.clone() }
+                return .Accounts(accounts.clone())
+            }
+            fail missing
+        }
+        .Policy(.Create { name, value, .. }) if !value.is_empty() => {
+            let secrets = p.secrets.clone()
+            for info in secrets { if info.name == name { fail missing } }
+            secrets.push(sample_secret(name, name, "Agent"))
+            .Secrets(move secrets)
+        }
+        .Policy(.Set { name, value, expect: .Some(version) }) if !value.is_empty() => {
             let secrets = p.secrets.clone()
             for i in 0..secrets.len() {
-                if secrets[i].name != editor.name { continue }
-                if editor.version != .Some(secrets[i].version) { fail missing }
+                if secrets[i].name != name || secrets[i].version != version { continue }
                 secrets[i].version += 1
                 return .Secrets(move secrets)
             }
-            if editor.version.is_some() { fail missing }
-            secrets.push(sample_secret(editor.name, editor.name, "Agent"))
-            .Secrets(move secrets)
+            fail missing
         }
-        .RemoveSecret(name, version) => {
+        .Policy(.Remove { name, expect: .Some(version) }) => {
             let secrets = p.secrets.clone()
             secrets.retain { info => info.name != name || info.version != version }
             if secrets.len() == p.secrets.len() { fail missing }

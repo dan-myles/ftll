@@ -11,6 +11,11 @@ pub struct VaultEditor {
     label: str = ""
     version: Option<u64> = .None
     removing: str = ""
+    endpoint: bool = false
+    address: str = ""
+    models: str = ""
+    managing: Option<ftll.protocol.credential.AccountId> = .None
+    machines: Vec<ftll.protocol.MachineId> = []
     access: Access = Access {}
     priv bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     priv ends: Vec<u64> = []
@@ -18,6 +23,13 @@ pub struct VaultEditor {
 
 pub enum VaultAction {
     Add
+    Endpoint
+    Address(str)
+    Models(str)
+    Manage(ftll.protocol.credential.AccountId)
+    Machine(ftll.protocol.MachineId)
+    Rename
+    ApplyScope
     Allowance
     Access(str)
     Scope(str, str)
@@ -40,7 +52,11 @@ priv fn clear_vault(mut editor: VaultEditor) {
 
 priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs { Client } {
     let reply = try Client.preferences(request, p)
-    match move request { .StoreValue(secret) => secret.zeroize(), _ => () }
+    match move request {
+        .Account(.AddKey { key, .. }) | .Account(.AddEndpoint { key, .. }) => key.zeroize()
+        .Policy(.Create { value, .. }) | .Policy(.Set { value, .. }) => value.zeroize()
+        _ => ()
+    }
     if reply is .Ok(.Secrets(_)) && p.vault.open && p.vault.version.is_none() {
         p.policies.insert(p.vault.name.clone(), p.vault.access.scope.clone())
     }
@@ -55,6 +71,40 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
 
 priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client } {
     match move event {
+        .Endpoint => {
+            clear_vault(mut p.vault)
+            p.vault.open = true
+            p.vault.endpoint = true
+            p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.credential.MAX_VALUE)
+        }
+        .Address(text) => p.vault.address = move text
+        .Models(text) => p.vault.models = move text
+        .Manage(id) => {
+            clear_vault(mut p.vault)
+            for a in p.accounts {
+                if a.id != id { continue }
+                p.vault.open = true
+                p.vault.managing = .Some(id.clone())
+                p.vault.label = a.label.clone()
+                if a.scope is .Machines { machines } { p.vault.machines = machines.clone() }
+                return
+            }
+        }
+        .Machine(id) => {
+            if p.vault.machines.contains(id) { p.vault.machines.retain { machine => machine != id } }
+            else { p.vault.machines.push(move id) }
+        }
+        .Rename => {
+            let .Some(id) = p.vault.managing.clone() else { return }
+            let label = p.vault.label.trim()
+            if label.is_empty() || label.len() > ftll.protocol.credential.MAX_LABEL { p.error = "Enter an account name."; return }
+            vault_reply(mut p, .Account(.Rename { id, label }))
+        }
+        .ApplyScope => {
+            let .Some(id) = p.vault.managing.clone() else { return }
+            let scope: ftll.protocol.credential.Scope = if p.vault.machines.is_empty() { .All } else { .Machines { machines: p.vault.machines.clone() } }
+            vault_reply(mut p, .Account(.SetMachines { id, scope }))
+        }
         .Access(name) => access_policy(mut p, name, false)
         .Scope(group, id) => {
             if group == "Machines" { toggle_scope(mut p.vault.access.scope.machines, id) }
@@ -147,7 +197,25 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 std.Malformed {} => { clear_vault(mut p.vault); p.error = "Invalid text."; return }
             }
             p.vault.bytes.zeroize()
-            vault_reply(mut p, .StoreValue(ftll.protocol.credential.Secret.new(move value)))
+            let name = p.vault.name.clone()
+            let secret = ftll.protocol.credential.Secret.new(move value)
+            let request: PreferenceRequest = if editing_account(p) {
+                let label = p.vault.label.trim()
+                if p.vault.endpoint {
+                    let models = [ftll.protocol.credential.EndpointModel { id: item.clone() } for item in std.text.split_whitespace(p.vault.models)]
+                    let endpoint = ftll.protocol.credential.Endpoint { id: name, name: label, base_url: p.vault.address.trim(), models }
+                    endpoint.validate() catch { ftll.protocol.credential.Invalid { message } => {
+                        secret.zeroize()
+                        p.vault.ends.clear()
+                        p.error = move message
+                        return
+                    } }
+                    .Account(.AddEndpoint { endpoint, key: move secret })
+                } else { .Account(.AddKey { integration: name, label, key: move secret }) }
+            } else if p.vault.version is .Some(version) {
+                .Policy(.Set { name, value: move secret, expect: .Some(version) })
+            } else { .Policy(.Create { name, value: move secret, scope: p.vault.access.scope.clone() }) }
+            vault_reply(mut p, move request)
         }
         .Cancel => { clear_vault(mut p.vault); p.error = "" }
         .Activate(id) => vault_reply(mut p, .Account(.Activate { id }))
@@ -156,7 +224,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             if editing_account(p) { vault_reply(mut p, .Account(.Remove { id: ftll.protocol.credential.AccountId { value: move name } })) }
             else {
                 let version = for info in p.secrets { if info.name == name { break info.version } } else { return }
-                vault_reply(mut p, .RemoveSecret(move name, version))
+                vault_reply(mut p, .Policy(.Remove { name: move name, expect: .Some(version) }))
             }
         }
     }
@@ -179,6 +247,25 @@ priv fn masked_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
 priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let editor = p.vault
     let account = editing_account(p)
+    if editor.managing.is_some() {
+        ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
+        v.describe_label("Account name")
+        ftll.design.button(mut v, t, "rename", "Rename", vault_msg(.Rename))
+        ftll.design.paragraph(mut v, t, "scope", "Choose which machines receive this account. An empty selection shares it with all machines.", t.ink2)
+        let shown = editor.machines.clone()
+        for target in p.targets {
+            if target is .Machine { machine } && !shown.contains(machine) { shown.push(machine.clone()) }
+        }
+        for machine in shown {
+            v.row(machine.value, ui.Box { align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "name", machine.value)
+                ftll.design.switch(mut v, t, "include", machine.value, editor.machines.contains(machine), vault_msg(.Machine(machine.clone())))
+            }
+        }
+        ftll.design.button(mut v, t, "assign", "Save machines", vault_msg(.ApplyScope))
+        ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+        return
+    }
     if editor.access.revision.is_some() {
         ftll.design.label(mut v, t, "name", editor.name, ftll.design.FONT_LABEL, t.ink)
         access_view(p, t, mut v)
@@ -193,6 +280,12 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         if account {
             ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
             v.describe_label("Account name")
+        }
+        if editor.endpoint {
+            ftll.design.field(mut v, t, "url", "Base URL", editor.address, |move url| vault_msg(.Address(move url)))
+            v.describe_label("Base URL")
+            ftll.design.field(mut v, t, "models", "Space-separated model IDs", editor.models, |move ids| vault_msg(.Models(move ids)))
+            v.describe_label("Model IDs")
         }
         let hint = if account { "API key" } else { "Secret value" }
         masked_field(editor, t, mut v, hint)
@@ -227,6 +320,7 @@ priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if account { ftll.design.button(mut v, t, "subscription", "Add a subscription", login_msg(.List)) }
     ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })
     if account {
+        ftll.design.button(mut v, t, "endpoint", "Custom endpoint", vault_msg(.Endpoint))
         if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", "New threads use ${p.first_model}. Change it in Chat.", t.ink2) }
         if !p.accounts.is_empty() { ftll.design.button(mut v, t, "allowance", "Refresh usage", vault_msg(.Allowance)) }
         if p.accounts.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No accounts yet.", t.ink2) }
@@ -237,6 +331,7 @@ priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 ftll.design.row(mut v, t, "account", a.label, ftll.design.Row { detail: "${a.integration} · $kind" })
                 if a.active == .Some(true) { ftll.design.label(mut v, t, "active", "Default", ftll.design.TEXT_UI, t.live) }
                 else { ftll.design.button(mut v, t, "use", "Make default", vault_msg(.Activate(a.id.clone()))) }
+                ftll.design.button(mut v, t, "manage", "Manage", vault_msg(.Manage(a.id.clone())))
                 remove_value(p.vault, t, mut v, a.id.value)
             }
             account_meters(p, a, t, mut v)

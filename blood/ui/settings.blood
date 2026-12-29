@@ -49,8 +49,6 @@ pub enum PreferenceRequest {
     Upgrade(str)
     Service(SettingsRequest)
     Policy(ftll.protocol.secret.Command)
-    StoreValue(ftll.protocol.credential.Secret)
-    RemoveSecret(str, u64)
     Account(ftll.protocol.credential.Command)
     Setup(ftll.protocol.setup.Command)
     StartLocal
