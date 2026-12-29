@@ -1,5 +1,45 @@
 # Desktop screens
 
+Edit your own area file and add files beside it. The shell already routes
+state, messages, commands, scenes and client responses. The six files are
+area_hub, area_git, area_side, area_construct, area_files and area_machines.
+Remove the empty state’s Copy derive when adding owned data.
+
+For example, register this in git_area_commands and handle the action in
+git_area_update. The shell dispatches the same command from the palette
+and its shortcut. Use a unique action ID and an unused key.
+
+```blood
+entries.push(CommandEntry {
+    id: "git.changes", title: "Show changes", command: .Area(.Git, 1),
+    chord: 'g', shift: true, shortcut: "⇧⌘G"
+})
+
+// In the GitMsg match
+.Command(1) => cmds.send(.Navigate(Route { area: .Git, place: .Panel, path: "changes" }))
+.Open(route) => app.git.path = route.path.clone()
+.Close(_) => app.git.path = ""
+```
+
+- Add your own actions to GitMsg. Send .Git(...) from ui.View<Msg>. Update
+  has access to Client and ui.WindowHost when needed. Return .None from
+  git_area_scene for names you do not own. A scene sets app.nav.panel
+  (or page or sheet) and seeds its own state with the same event fold.
+- For .Page the shell keeps the sidebar. A .Panel sits on the right or
+  overlays a narrow window. A .Sheet overlays both. Use .CloseArea(.Panel)
+  to dismiss. .WatchThread(id) returns to the transcript. The sidebar is
+  side_area_draw with .Sidebar. The shell reopens page and panel paths
+  in new windows. Keep paths free of sensitive or transient data.
+- The receive hook takes borrowed AreaInput. Use .Shell, .Sidebar, .Thread
+  and your area_apply hook for ordered thread events. A serial returned by
+  area_request(mut app, .Git, move command) identifies one protocol Command.
+  Handle .Reply(serial, reply) and .Failed(serial, reason) in git_area_receive.
+  Use area_blob for downloads, area_upload for uploads and area_follow for
+  a PlainRequest subscription. Keep the returned ID until area_unfollow.
+  The host drains these effects. Scripted scenes never contact a machine.
+- Keep prepare and window hooks cheap. Return true only when the next
+  frame must redraw. Route updates and GPU uploads run per window.
+
 The host owns one ui.app.Runner. Each window has a stable numeric ID. Each
 window owns an ftll.ui.App. Add a typed variant to ftll.ui.Msg for each
 screen action. The host wraps messages and timer effects with the window

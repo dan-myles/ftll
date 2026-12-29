@@ -1,0 +1,22 @@
+namespace ftll.ui
+
+@derive(Copy) pub struct SideArea {}
+
+pub enum SideMsg {
+    Open(Route)
+    Close(Place)
+    Command(u32)
+}
+
+priv fn side_area_update(mut _app: App, move _msg: SideMsg, mut _cmds: ui.Cmds<Msg>) {}
+
+priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+    legacy_navigation(app, mut v)
+}
+
+priv fn side_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
+priv fn side_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
+priv fn side_area_receive(mut _app: App, _input: AreaInput) {}
+priv fn side_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
+priv fn side_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
+priv fn side_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }

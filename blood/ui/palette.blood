@@ -2,6 +2,7 @@ namespace ftll.ui
 
 @derive(Copy, Eq)
 pub enum Command {
+    Area(Area, u32)
     New
     Model
     Effort
@@ -21,6 +22,9 @@ pub struct CommandEntry {
     id: str
     title: str
     command: Command
+    opt: bool = false
+    ctrl: bool = false
+    cmd: bool = true
     shift: bool = false
     chord: u32 = 0
     shortcut: str = ""
@@ -40,7 +44,8 @@ priv fn commands(app: App) -> Vec<CommandEntry> {
         CommandEntry { id: "thread.new", title: "New thread", command: .New, chord: 'n', shortcut: "⌘N" },
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
-    if !app.thread.value.is_empty() {
+    area_commands(app, mut entries)
+    if app.nav.page.is_none() && !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
         entries.push(CommandEntry { id: "composer.pickModel", title: "Choose a model", command: .Model, chord: 'm', shift: true, shortcut: "⇧⌘M" })
         entries.push(CommandEntry { id: "composer.pickEffort", title: "Choose an effort", command: .Effort, chord: 'e', shift: true, shortcut: "⇧⌘E" })
@@ -85,6 +90,7 @@ priv fn palette_search(mut app: App, query: str) {
 priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = root.child("shell").child("thread")
     match command {
+        .Area(area, code) => area_command(area, code)
         .New => .Reset
         .Model => .Picker(.Model)
         .Effort => .Picker(.Effort)

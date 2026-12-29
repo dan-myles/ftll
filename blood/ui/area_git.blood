@@ -1,0 +1,22 @@
+namespace ftll.ui
+
+@derive(Copy) pub struct GitArea {}
+
+pub enum GitMsg {
+    Open(Route)
+    Close(Place)
+    Command(u32)
+}
+
+priv fn git_area_update(mut _app: App, move _msg: GitMsg, mut _cmds: ui.Cmds<Msg>) {}
+
+priv fn git_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+    unavailable_area(app, mut v, "Git")
+}
+
+priv fn git_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
+priv fn git_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
+priv fn git_area_receive(mut _app: App, _input: AreaInput) {}
+priv fn git_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
+priv fn git_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
+priv fn git_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }

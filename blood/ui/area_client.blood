@@ -1,0 +1,50 @@
+namespace ftll.ui
+
+pub enum AreaOp {
+    Command(u64, ftll.protocol.Command)
+    Get(u64, ftll.protocol.BlobId)
+    Put(u64, Vec<u8>)
+    Follow(u64, ftll.protocol.PlainRequest)
+    Unfollow(u64)
+    Screen(str, bool)
+    Input(str, ftll.protocol.fleet.Input)
+}
+
+priv fn next_area(mut app: App, area: Area) -> u64 {
+    app.serial += 1
+    app.area_pending.insert(app.serial, area)
+    app.serial
+}
+
+pub fn area_request(mut app: App, area: Area, move command: ftll.protocol.Command) -> u64 {
+    let serial = next_area(mut app, area)
+    app.area_ops.push(.Command(serial, move command))
+    serial
+}
+
+pub fn area_blob(mut app: App, area: Area, id: ftll.protocol.BlobId) -> u64 {
+    let serial = next_area(mut app, area)
+    app.area_ops.push(.Get(serial, id.clone()))
+    serial
+}
+
+pub fn area_upload(mut app: App, area: Area, move bytes: Vec<u8>) -> u64 {
+    let serial = next_area(mut app, area)
+    app.area_ops.push(.Put(serial, move bytes))
+    serial
+}
+
+pub fn area_follow(mut app: App, area: Area, move request: ftll.protocol.PlainRequest) -> u64 {
+    app.serial += 1
+    let id = (app.window_id << 32) | app.serial
+    app.area_feeds.insert(id, area)
+    app.area_ops.push(.Follow(id, move request))
+    id
+}
+
+pub fn area_unfollow(mut app: App, id: u64) {
+    if app.area_feeds.remove(id).is_some() { app.area_ops.push(.Unfollow(id)) }
+}
+
+pub fn area_screen(mut app: App, lease: str, open: bool) { app.area_ops.push(.Screen(lease.clone(), open)) }
+pub fn area_input(mut app: App, lease: str, move input: ftll.protocol.fleet.Input) { app.area_ops.push(.Input(lease.clone(), move input)) }

@@ -1,0 +1,26 @@
+namespace ftll.ui
+
+@derive(Copy) pub struct FilesArea {}
+
+pub enum FilesMsg {
+    Open(Route)
+    Close(Place)
+    Command(u32)
+}
+
+priv fn files_area_update(mut _app: App, move _msg: FilesMsg, mut _cmds: ui.Cmds<Msg>) {}
+
+priv fn files_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+    unavailable_area(app, mut v, "Files")
+}
+
+priv fn files_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
+priv fn files_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
+priv fn files_area_receive(mut _app: App, _input: AreaInput) {}
+priv fn files_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
+priv fn files_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
+priv fn files_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
+
+priv fn files_inline(_app: App, mut _v: ui.View<Msg>) {}
+priv fn files_inline_height(_app: App) -> f32 { 0.0 }
+priv fn files_waiting(_app: App) -> bool { false }

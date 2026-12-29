@@ -9,7 +9,9 @@ priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: 
     v.describe_label(label)
 }
 
-priv fn navigation(app: App, mut v: ui.View<Msg>) {
+priv fn navigation(app: App, mut v: ui.View<Msg>) { side_area_draw(app, mut v, .Sidebar) }
+
+priv fn legacy_navigation(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let side = v.style(ui.Style { bg: .Some(t.palette.sidebar) })
     v.col("navigation", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR), h: .Fill, style: side }) { mut v =>
@@ -65,6 +67,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
         ftll.design.label(mut v, t, "name", app.status, ftll.design.TEXT_BAR_TITLE, t.ink)
         v.describe_heading()
+        if files_waiting(app) { ftll.design.mark(mut v, t, "waiting", .Waiting) }
         if app.run.is_some() {
             ftll.design.mark(mut v, t, "mark", .Running)
             ftll.design.label(mut v, t, "status", "Running", ftll.design.TEXT_UI_STRONG, t.live)
@@ -72,7 +75,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         v.spacer("fill", .Fill, .Hug)
         icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find))
         icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen))
-        icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", .Terminal(screen))
+        icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", if app.nav.panel.is_some() { .CloseArea(.Panel) } else { .Navigate(Route { area: .Git, place: .Panel }) })
         icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, "Commands", .Palette)
     }
     ftll.design.rule(mut v, t, "bar-rule")
@@ -131,36 +134,49 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     let room = ftll.design.room(v.width())
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
         if app.sidebar && room.sidebar { navigation(app, mut v) }
-        v.col("thread", ui.Box { h: .Fill }) { mut v =>
-            bar(app, mut v)
-            v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
-                if app.find.open { find_bar(app, mut v) }
-                transcript_view(app, mut v)
-                if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
-                    v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
-                        ftll.design.button(mut v, t, "copy", "Copy", .Copy)
-                        ftll.design.button(mut v, t, "quote", "Quote", .Quote)
-                    }
+        if app.nav.page is .Some(page) {
+            v.col("area-page", ui.Box { h: .Fill }) { mut v => area_draw(app, mut v, page) }
+        } else {
+            thread_view(app, mut v, screen)
+        }
+        if app.nav.panel is .Some(panel) && panel_width(app, v.width()) is .Some(width) {
+            ftll.design.side_pane(mut v, t, "area-panel", width) { mut v => area_draw(app, mut v, panel) }
+        }
+    }
+}
+
+priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
+    let t = app.theme
+    v.col("thread", ui.Box { h: .Fill }) { mut v =>
+        bar(app, mut v)
+        v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
+            if app.find.open { find_bar(app, mut v) }
+            transcript_view(app, mut v)
+            if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
+                v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "copy", "Copy", .Copy)
+                    ftll.design.button(mut v, t, "quote", "Quote", .Quote)
                 }
-                if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
-                queue_view(app, mut v)
-                composer(app, mut v)
             }
-            if !app.terminal_hidden && app.terminal is .Some(pane) {
-                let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
-                v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
-                    v.row("tabs", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
-                        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_TERMINAL, t.ink2)
-                        ftll.design.label(mut v, t, "title", app.terminal_title, ftll.design.TEXT_UI_STRONG, t.ink)
-                        v.spacer("fill", .Fill, .Hug)
-                        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Terminal(screen))
-                    }
-                    ftll.design.rule(mut v, t, "rule")
-                    ui.terminal.view_pane(pane, mut v)
-                    v.on_input { move event => terminal_input(pane, move event) }
+            if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+            files_inline(app, mut v)
+            queue_view(app, mut v)
+            composer(app, mut v)
+        }
+        if !app.terminal_hidden && app.terminal is .Some(pane) {
+            let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
+            v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
+                v.row("tabs", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
+                    ftll.design.icon(mut v, "icon", ftll.design.GLYPH_TERMINAL, t.ink2)
+                    ftll.design.label(mut v, t, "title", app.terminal_title, ftll.design.TEXT_UI_STRONG, t.ink)
+                    v.spacer("fill", .Fill, .Hug)
+                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Terminal(screen))
                 }
-                v.describe_pane_title("Terminal")
+                ftll.design.rule(mut v, t, "rule")
+                ui.terminal.view_pane(pane, mut v)
+                v.on_input { move event => terminal_input(pane, move event) }
             }
+            v.describe_pane_title("Terminal")
         }
     }
 }

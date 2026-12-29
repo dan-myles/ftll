@@ -94,6 +94,7 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
 }
 
 pub fn apply(mut app: App, event: ftll.protocol.Event) {
+    area_apply(mut app, event)
     let .Core(e) = event else { return }
     if ftll.protocol.ComposerState.changes(event) && event.thread() is .Some(id) && id == app.thread {
         let composer = std.mem.replace(mut app.composer, ftll.protocol.ComposerState {})

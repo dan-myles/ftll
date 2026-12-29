@@ -1,6 +1,19 @@
 namespace ftll.ui
 
 pub struct App {
+    window_id: u64 = 1
+    now_ms: i64 = 0
+    nav: Navigation = Navigation {}
+    area_ops: Vec<AreaOp> = []
+    area_pending: Map<u64, Area> = Map.new()
+    area_feeds: Map<u64, Area> = Map.new()
+    watch: Option<ftll.protocol.ThreadId> = .None
+    hub: HubArea = HubArea {}
+    git: GitArea = GitArea {}
+    side: SideArea = SideArea {}
+    construct: ConstructArea = ConstructArea {}
+    files: FilesArea = FilesArea {}
+    machines: MachinesArea = MachinesArea {}
     preferences: Preferences = Preferences {}
     thread: ftll.protocol.ThreadId = ftll.protocol.ThreadId { value: "" }
     run: Option<ftll.protocol.RunId> = .None
@@ -54,6 +67,15 @@ pub struct App {
 }
 
 pub enum Msg {
+    Navigate(Route)
+    CloseArea(Place)
+    WatchThread(ftll.protocol.ThreadId)
+    Hub(HubMsg)
+    Git(GitMsg)
+    Side(SideMsg)
+    Construct(ConstructMsg)
+    Files(FilesMsg)
+    Machines(MachinesMsg)
     Preferences(PreferenceAction)
     Start { point: Point, clicks: u32 }
     Extend { point: Point, x: f32, edge: f32 }
@@ -139,6 +161,15 @@ pub fn reset_thread(mut app: App) {
 
 pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
     match move msg {
+        .Navigate(route) => navigate(mut app, move route, mut cmds)
+        .CloseArea(place) => close_area(mut app, place, mut cmds)
+        .WatchThread(thread) => watch_thread(mut app, move thread, mut cmds)
+        .Hub(child) => hub_area_update(mut app, move child, mut cmds)
+        .Git(child) => git_area_update(mut app, move child, mut cmds)
+        .Side(child) => side_area_update(mut app, move child, mut cmds)
+        .Construct(child) => construct_area_update(mut app, move child, mut cmds)
+        .Files(child) => files_area_update(mut app, move child, mut cmds)
+        .Machines(child) => machines_area_update(mut app, move child, mut cmds)
         .Preferences(action) => preferences_update(mut app, move action, mut cmds)
         .Start { point, clicks } => {
             app.context = false
@@ -292,8 +323,8 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
 
 pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
     if preferences_draw(app, mut v) { return }
-    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .All)
-    if app.transcript.anchor != app.transcript.head {
+    if app.nav.page.is_none() && app.nav.sheet.is_none() { v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .All) }
+    if app.nav.page.is_none() && app.nav.sheet.is_none() && app.transcript.anchor != app.transcript.head {
         v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
     }
     if !app.demo {
@@ -303,7 +334,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             if !app.palette.open && app.review.is_none() {
                 for entry in commands(app) {
                     if entry.chord != 0 && entry.command != .Settings {
-                        v.key(.Char { ch: entry.chord }, ui.Mods { cmd: true, shift: entry.shift }, command_message(entry.command, root))
+                        v.key(.Char { ch: entry.chord }, ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl }, command_message(entry.command, root))
                     }
                 }
                 v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, command_message(.Terminal, root))
@@ -314,6 +345,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
                 }
             }
             shell_view(app, mut v)
+            area_overlay(app, mut v)
             if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
             else if app.palette.open { palette_view(app, mut v, root) }
             else if app.models.picker != .Closed { model_picker(app, mut v) }

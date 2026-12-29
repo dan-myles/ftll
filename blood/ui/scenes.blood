@@ -31,6 +31,7 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    if area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if name == "palette" || name == "palette-action" || name == "palette-no-command" {
         let .Some(app) = scene("markdown", dark) else { return .None }
