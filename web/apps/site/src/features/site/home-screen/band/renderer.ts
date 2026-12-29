@@ -1,3 +1,4 @@
+import { NEBULA_FRAGMENT, PRINT_FRAGMENT } from "./nebula.ts"
 import {
   ACROSS,
   AROUND,
@@ -17,8 +18,8 @@ import {
 } from "./shaders.ts"
 
 /*
- * Draws the band in raw WebGL2: skin, threads and motes into a multisampled
- * high-range image, then bloom, then the screen. It runs only while the page
+ * Draws the page in raw WebGL2: the nebula, then the band's skin, threads and
+ * motes into a multisampled high-range image, then bloom, then the screen. It runs only while the page
  * is visible, lowers its own resolution when a device can't keep up, and
  * holds one still frame for visitors who ask for reduced motion.
  */
@@ -36,6 +37,9 @@ const WAKE = 3.2
 /** Seconds into the motion that reduced motion's still frame is taken from. */
 const STILL = 14
 const LEVELS = 6
+/** The clouds' width in pixels, and how many frames each drawing of them lasts. */
+const CLOUDS = 720
+const CLOUD_FRAMES = 2
 
 type Locate = (name: string) => WebGLUniformLocation | null
 
@@ -150,6 +154,13 @@ const stage = (
   deep: boolean,
 ) => {
   const scene = target(gl, width, height, deep)
+  const small = Math.min(1, CLOUDS / Math.max(width, height))
+  const clouds = target(
+    gl,
+    Math.max(1, Math.round(width * small)),
+    Math.max(1, Math.round(height * small)),
+    deep,
+  )
   const levels: Target[] = []
   for (let i = 1; i <= LEVELS; i += 1) {
     levels.push(
@@ -202,8 +213,9 @@ const stage = (
     depth,
   )
   return {
+    clouds,
     free: () => {
-      for (const { buffer, texture } of [scene, ...levels]) {
+      for (const { buffer, texture } of [clouds, scene, ...levels]) {
         gl.deleteFramebuffer(buffer)
         gl.deleteTexture(texture)
       }
@@ -221,7 +233,7 @@ const run = (
   canvas: HTMLCanvasElement,
   gl: WebGL2RenderingContext,
   programs: Record<
-    "down" | "finish" | "mote" | "skin" | "thread" | "up",
+    "down" | "finish" | "mote" | "nebula" | "print" | "skin" | "thread" | "up",
     WebGLProgram
   >,
   onReady: () => void,
@@ -232,6 +244,8 @@ const run = (
   const down = pass(gl, programs.down)
   const up = pass(gl, programs.up)
   const finish = pass(gl, programs.finish)
+  const nebula = pass(gl, programs.nebula)
+  const print = pass(gl, programs.print)
   const mesh = grid(gl, programs.skin)
   const empty = gl.createVertexArray()
   const deep = gl.getExtension("EXT_color_buffer_float") !== null
@@ -242,10 +256,13 @@ const run = (
   let images: ReturnType<typeof stage> | null = null
   let quality = 1
   let slow = 0
+  let drawn = 0
   let time = 0
   let last = 0
   let frame = 0
   let ready = false
+
+  const running = () => !(document.hidden || reduce.matches)
 
   /** Half the view's width and height, in units of the loop's radius. */
   const view = () => {
@@ -309,11 +326,51 @@ const run = (
     gl.uniform2f(to.at("u_texel"), 1 / from.width, 1 / from.height)
   }
 
+  /** The nebula sits far behind the band, so the pointer moves it less. */
+  const drift = () =>
+    [
+      pointer.x * pointer.live * 0.035 + time * 0.0016,
+      pointer.y * pointer.live * 0.025,
+    ] as const
+
+  const paintClouds = (into: Target) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into.buffer)
+    gl.viewport(0, 0, into.width, into.height)
+    gl.useProgram(nebula.program)
+    gl.uniform1f(nebula.at("u_time"), time)
+    gl.uniform1f(nebula.at("u_aspect"), into.width / into.height)
+    gl.uniform2f(nebula.at("u_drift"), ...drift())
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  const printClouds = (from: Target, wake: number) => {
+    gl.useProgram(print.program)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, from.texture)
+    gl.uniform1i(print.at("u_image"), 0)
+    gl.uniform1f(print.at("u_time"), time)
+    gl.uniform1f(print.at("u_wake"), wake)
+    gl.uniform1f(
+      print.at("u_cell"),
+      Math.max(1, Math.round((canvas.width / canvas.clientWidth) * 1.5)),
+    )
+    gl.uniform2f(print.at("u_screen"), canvas.width, canvas.height)
+    gl.uniform2f(print.at("u_drift"), ...drift())
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
   const draw = () => {
     if (!images) {
       return
     }
-    const { levels, scene, smooth } = images
+    const { clouds, levels, scene, smooth } = images
+    gl.bindVertexArray(empty)
+    gl.disable(gl.BLEND)
+    gl.disable(gl.DEPTH_TEST)
+    if (drawn % CLOUD_FRAMES === 0 || !running()) {
+      paintClouds(clouds)
+    }
+    drawn += 1
     const eased = Math.min(1, time / WAKE)
     const wake = 1 - (1 - eased) ** 3
 
@@ -323,8 +380,8 @@ const run = (
     gl.depthMask(true)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.clear(gl.DEPTH_BUFFER_BIT)
+    printClouds(clouds, wake)
     gl.enable(gl.DEPTH_TEST)
-    gl.disable(gl.BLEND)
 
     enter(skin, wake)
     gl.bindVertexArray(mesh.vao)
@@ -392,8 +449,6 @@ const run = (
       onReady()
     }
   }
-
-  const running = () => !(document.hidden || reduce.matches)
 
   /** Drops the resolution a step when frames keep arriving late. */
   const pace = (dt: number) => {
@@ -494,6 +549,8 @@ export const mount = (canvas: HTMLCanvasElement, onReady: () => void) => {
     down: link(gl, SCREEN_VERTEX, DOWN_FRAGMENT),
     finish: link(gl, SCREEN_VERTEX, FINISH_FRAGMENT),
     mote: link(gl, MOTE_VERTEX, MOTE_FRAGMENT),
+    nebula: link(gl, SCREEN_VERTEX, NEBULA_FRAGMENT),
+    print: link(gl, SCREEN_VERTEX, PRINT_FRAGMENT),
     skin: link(gl, SKIN_VERTEX, SKIN_FRAGMENT),
     thread: link(gl, THREAD_VERTEX, THREAD_FRAGMENT),
     up: link(gl, SCREEN_VERTEX, UP_FRAGMENT),
