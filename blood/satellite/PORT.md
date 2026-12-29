@@ -54,7 +54,7 @@ The following files still need implementation or registration.
 | --- | --- |
 | src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for --no-opencode. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Missing combined listener and uplink, backend startup and remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
-| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. Missing backend supervision and full reconciliation |
+| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. Missing construction of that state at startup and full reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
 | src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
 | files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and artifact publication. |
@@ -71,4 +71,4 @@ restricted clients. Blood rejects the struct literal outside the package
 because restricted_pid, syncing, dirty and ids are private.
 
 needs ftll.link: Host needs the legacy JSON upgrade refusal supported by accept_client.
-needs ftll.store: make the stateless Sqlite extern service shareable for separate read handles on native threads. Only the main thread can provide it today.
+ftll.store.Sqlite supports separate read handles as of c1009a979. Offloading snapshots is still pending.

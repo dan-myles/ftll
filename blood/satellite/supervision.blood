@@ -11,16 +11,16 @@ priv fn server_config(program: str, loadout: Loadout, project_config: bool) -> f
 }
 
 priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
-    runtime: Vec<str>, ready: view std.sync.Channel<bool>, jobs: view std.sync.Sink<ReadJob>)
+    runtime: Vec<str>, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, jobs: view std.sync.Sink<ReadJob>)
     needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, ftll.backend.EventSink } {
-    let server = ftll.opencode.launch_server(config,runtime) catch { _ => { let _ = ready.send(false); return } }
+    let server = ftll.opencode.launch_server(config,runtime) catch { e => { let _ = ready.send(.Err(e)); return } }
     let client = server.api.clone()
     std.sync.Shared.with_mutex(shared) { mut state =>
         if config.project_config { state.normal = client.clone() }
         else { state.restricted = .Some(client.clone()) }
     }
-    if ready.send(true) is .Err(_) { ftll.opencode.stop(move server); return }
-    ftll.opencode.supervise(shared,config,runtime,move server) catch { _ => jobs.close() }
+    if ready.send(.Ok(())) is .Err(_) { ftll.opencode.stop(move server); return }
+    if (try ftll.opencode.supervise(shared,config,runtime,move server)).is_err() { jobs.close() }
 }
 
 pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move initial: ftll.opencode.State,
@@ -39,7 +39,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     let machines = std.sync.Shared.new_mutex(move equipment)
     defer std.sync.Shared.release_mutex(move machines)
     let runtime = ftll.opencode.inherited()
-    let ready = std.sync.Channel.new<bool>(2)
+    let ready = std.sync.Channel.new<Result<(),ftll.opencode.Error>>(2)
     defer std.sync.Channel.release(move ready)
     let jobs = listener.events()
     defer std.sync.Sink.release(move jobs)
@@ -58,7 +58,8 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
                 std.tasks.Task.cancel(move normal)
             }
             for _ in 0..2 {
-                if !(ready.recv_timeout(60000000000) is .Ok(true)) { fail ftll.opencode.Error.Startup }
+                let .Ok(started) = ready.recv_timeout(60000000000) else { fail ftll.opencode.Error.Startup }
+                started?
             }
             let (first,second) = std.sync.Shared.with_mutex(shared) { mut s => (s.normal.clone(),s.restricted.clone()) }
             let .Some(other) = second else { fail ftll.opencode.Error.Startup }

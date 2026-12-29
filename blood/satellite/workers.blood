@@ -60,7 +60,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
 }
 
 priv linear struct Worker {
-    backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>
+    backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
     equipment: std.sync.Shared<std.sync.Mutex<Equipment>>
     data: str
     env: std.sys.EnvMap
