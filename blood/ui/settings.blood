@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    vault: VaultEditor = VaultEditor {}
+    accounts: Vec<ftll.protocol.credential.Account> = []
+    secrets: Vec<ftll.protocol.secret.Info> = []
     setup: Onboarding = Onboarding {}
     open: bool = false
     page: ftll.protocol.settings.Page = .General
@@ -21,6 +24,9 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    StoreValue(ftll.protocol.credential.Secret)
+    RemoveSecret(str, u64)
+    Account(ftll.protocol.credential.Command)
     Setup(ftll.protocol.setup.Command)
     StartLocal
     Nearby
@@ -34,6 +40,8 @@ pub enum PreferenceRequest {
 }
 
 pub enum PreferenceReply {
+    Accounts(Vec<ftll.protocol.credential.Account>)
+    Secrets(Vec<ftll.protocol.secret.Info>)
     Setup(ftll.protocol.setup.Reply)
     Connected(str)
     Nearby(Vec<str>)
@@ -44,6 +52,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Vault(VaultAction)
     Onboard(SetupAction)
     Open
     Close
@@ -59,6 +68,7 @@ pub enum PreferenceAction {
 }
 
 pub fn Preferences.refresh_rows(mut p: Preferences) {
+    clear_vault(mut p.vault)
     p.menu = ""
     p.editing = ""
     p.draft = ""
@@ -117,10 +127,12 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let p = std.mem.replace(mut app.preferences, Preferences {})
     match move action {
+        .Vault(event) => vault_update(mut p, move event)
         .Onboard(event) => onboarding_update(mut p, move event)
         .Open => { p.open = true; let page = p.page; p.select(page) }
         .Close => {
-            if !p.menu.is_empty() { p.menu = "" }
+            if p.vault.open || !p.vault.removing.is_empty() { clear_vault(mut p.vault); p.error = "" }
+            else if !p.menu.is_empty() { p.menu = "" }
             else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }
             else if p.directory || p.searching { let page = p.page; p.select(page) }
             else { p.open = false }

@@ -16,6 +16,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
             values.rev += 1
             .Settings(.Values { values: move values })
         }
+        .StoreValue(_) | .RemoveSecret { .. } | .Account(_) => scripted_vault(request, state)?
         _ => scripted_setup(request, state)?
     }
 }
@@ -29,6 +30,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "forge" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "ftll" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "website" } })
+    if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
     if name == "settings-search" { p.searching = true; p.query = "worktree" }
     else if name == "settings-directory" { p.directory = true }
     else {
@@ -40,4 +42,91 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     p.refresh_rows()
     app.preferences = move p
     .Some(move app)
+}
+
+priv fn sample_account(id: str, provider: str, label: str, kind: ftll.protocol.credential.Kind, active: bool) -> ftll.protocol.credential.Account {
+    ftll.protocol.credential.Account { id: ftll.protocol.credential.AccountId { value: id.clone() }, integration: provider.clone(),
+        label: label.clone(), kind, active: .Some(active), version: 1, created_at: 0, updated_at: 0 }
+}
+
+priv fn sample_secret(name: str, label: str, owner: str) -> ftll.protocol.secret.Info {
+    ftll.protocol.secret.Info { scheme: "vault", name: name.clone(), version: 1, label: label.clone(),
+        owner: owner.clone(), created_ms: 0, updated_ms: 0, readable: .Ok }
+}
+
+priv fn vault_scene(mut p: Preferences, name: str) -> bool {
+    match name {
+        "settings-accounts" | "settings-accounts-empty" | "settings-accounts-key" => {
+            p.page = .Accounts
+            if name != "settings-accounts-empty" {
+                p.accounts = [
+                    sample_account("acc_work", "anthropic", "Work", .Key, true),
+                    sample_account("acc_pro", "openai", "ChatGPT Pro", .Oauth, false),
+                    sample_account("acc_chatgpt", "openai", "ChatGPT Plus", .Oauth, true),
+                    sample_account("acc_copilot", "github-copilot", "Work", .Oauth, true)
+                ]
+            }
+        }
+        "settings-secrets" | "settings-secrets-add" => {
+            p.page = .Secrets
+            p.secrets = [
+                sample_secret("local/webhook-signing", "Webhook signing key", "automations"),
+                sample_secret("provider/boat/api-key", "Boat API key", "boat"),
+                sample_secret("provider/slack/bot-token", "Slack bot token", "slack")
+            ]
+        }
+        _ => return false
+    }
+    p.refresh_rows()
+    if name == "settings-accounts-key" || name == "settings-secrets-add" {
+        provide { Scripted } { vault_update(mut p, .Add) }
+    }
+    true
+}
+
+priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> PreferenceReply fails { Unavailable } {
+    let editor = p.vault
+    let missing = Unavailable { reason: "This entry changed. Refresh and try again." }
+    match request {
+        .StoreValue(value) if !editor.open || value.is_empty() => fail missing
+        .StoreValue(_) if p.page == .Accounts => {
+            let accounts = p.accounts.clone()
+            let active = for a in accounts { if a.integration == editor.name { break false } } else { true }
+            let id = "account-${accounts.len()}"
+            for a in accounts { if a.id.value == id { fail missing } }
+            accounts.push(sample_account(id, editor.name, editor.label, .Key, active))
+            .Accounts(move accounts)
+        }
+        .StoreValue(_) => {
+            let secrets = p.secrets.clone()
+            for i in 0..secrets.len() {
+                if secrets[i].name != editor.name { continue }
+                if editor.version != .Some(secrets[i].version) { fail missing }
+                secrets[i].version += 1
+                return .Secrets(move secrets)
+            }
+            if editor.version.is_some() { fail missing }
+            secrets.push(sample_secret(editor.name, editor.name, "Agent"))
+            .Secrets(move secrets)
+        }
+        .RemoveSecret(name, version) => {
+            let secrets = p.secrets.clone()
+            secrets.retain { info => info.name != name || info.version != version }
+            if secrets.len() == p.secrets.len() { fail missing }
+            .Secrets(move secrets)
+        }
+        .Account(.Remove { id }) => {
+            let accounts = p.accounts.clone()
+            accounts.retain { a => a.id != id }
+            if accounts.len() == p.accounts.len() { fail missing }
+            .Accounts(move accounts)
+        }
+        .Account(.Activate { id, .. }) => {
+            let provider = for a in p.accounts { if a.id == id { break a.integration.clone() } } else { fail missing }
+            let accounts = p.accounts.clone()
+            for a in mut accounts { if a.integration == provider { a.active = .Some(a.id == id) } }
+            .Accounts(move accounts)
+        }
+        _ => fail missing
+    }
 }

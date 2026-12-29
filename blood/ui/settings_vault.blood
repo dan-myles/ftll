@@ -1,0 +1,177 @@
+namespace ftll.ui
+
+pub struct VaultEditor {
+    open: bool = false
+    name: str = ""
+    label: str = ""
+    version: Option<u64> = .None
+    removing: str = ""
+    priv bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv ends: Vec<u64> = []
+}
+
+pub enum VaultAction {
+    Add
+    Replace(str, u64)
+    Name(str)
+    Label(str)
+    Input(str)
+    Erase
+    Save
+    Remove(str)
+    Activate(ftll.protocol.credential.AccountId)
+    Cancel
+}
+
+priv fn clear_vault(mut editor: VaultEditor) {
+    editor.bytes.zeroize()
+    editor = VaultEditor {}
+}
+
+priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs { Client } {
+    let reply = try Client.preferences(request, p)
+    match move request { .StoreValue(secret) => secret.zeroize(), _ => () }
+    clear_vault(mut p.vault)
+    p.error = ""
+    match move reply {
+        .Ok(.Accounts(accounts)) if p.page == .Accounts => p.accounts = move accounts
+        .Ok(.Secrets(secrets)) if p.page == .Secrets => p.secrets = move secrets
+        _ => p.error = "Could not save the change. Check the name and try again."
+    }
+}
+
+priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client } {
+    match move event {
+        .Add => {
+            clear_vault(mut p.vault)
+            p.error = ""
+            p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
+            p.vault.open = true
+        }
+        .Replace(name, version) => {
+            clear_vault(mut p.vault)
+            p.error = ""
+            p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
+            p.vault.open = true
+            p.vault.name = move name
+            p.vault.version = .Some(version)
+        }
+        .Name(name) => { if p.vault.version.is_none() { p.vault.name = move name } }
+        .Label(label) => p.vault.label = move label
+        .Input(text) => {
+            defer text.zeroize()
+            if !p.vault.open || text.is_empty() { return }
+            let max = if p.page == .Accounts { ftll.protocol.credential.MAX_VALUE } else { ftll.protocol.config.MAX_SECRET }
+            if text.len() > max - p.vault.bytes.len() || text.contains("\n") || text.contains("\r") {
+                clear_vault(mut p.vault)
+                p.error = "Enter a single value within the size limit."
+                return
+            }
+            let start = p.vault.bytes.len()
+            for i in 0..text.len() { if text.is_char_boundary(i) { p.vault.ends.push(start + i) } }
+            p.vault.bytes.push_str(text)
+        }
+        .Erase => {
+            let index = p.vault.ends.pop() catch { std.NotFound {} => return }
+            p.vault.bytes.truncate_zeroize(index)
+        }
+        .Save => {
+            if !p.vault.open { return }
+            let valid = if p.page == .Accounts { ftll.protocol.credential.is_provider_id(p.vault.name) && !p.vault.label.trim().is_empty() }
+                else { p.page == .Secrets && (p.vault.version.is_some() || ftll.protocol.config.is_secret_name(p.vault.name)) }
+            if !valid || p.vault.bytes.is_empty() { p.error = "Complete the name and value."; return }
+            let value = p.vault.bytes.to_str() catch {
+                std.Malformed {} => { clear_vault(mut p.vault); p.error = "Invalid text."; return }
+            }
+            p.vault.bytes.zeroize()
+            vault_reply(mut p, .StoreValue(ftll.protocol.credential.Secret.new(move value)))
+        }
+        .Cancel => { clear_vault(mut p.vault); p.error = "" }
+        .Activate(id) => vault_reply(mut p, .Account(.Activate { id }))
+        .Remove(name) => {
+            if p.vault.removing != name { clear_vault(mut p.vault); p.vault.removing = move name; return }
+            if p.page == .Accounts { vault_reply(mut p, .Account(.Remove { id: ftll.protocol.credential.AccountId { value: move name } })) }
+            else {
+                let version = for info in p.secrets { if info.name == name { break info.version } } else { return }
+                vault_reply(mut p, .RemoveSecret(move name, version))
+            }
+        }
+    }
+}
+
+priv fn vault_msg(move action: VaultAction) -> Msg { .Preferences(.Vault(move action)) }
+
+priv fn masked_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let kind = std.mem.replace(mut e.kind, .Cancel)
+    match move kind {
+        .Text { text } => { let input = text.clone(); text.zeroize(); .Send(vault_msg(.Input(move input))) }
+        .Composing { text, .. } => { text.zeroize(); .Take }
+        .Key { key: .Backspace, .. } => .Send(vault_msg(.Erase))
+        .Key { key: .Space, .. } => .Send(vault_msg(.Input(" ")))
+        .Key { key: .Enter, repeat: false } => .Send(vault_msg(.Save))
+        _ => .Pass
+    }
+}
+
+priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let editor = p.vault
+    let account = p.page == .Accounts
+    ftll.design.card(mut v, t, "edit") { mut v =>
+        if editor.version.is_none() {
+            let hint = if account { "Provider ID" } else { "Secret name" }
+            ftll.design.field(mut v, t, "name", hint, editor.name, |move name| vault_msg(.Name(move name)))
+            v.describe_label(hint)
+        } else { ftll.design.label(mut v, t, "name", editor.name, ftll.design.FONT_LABEL, t.ink) }
+        if account {
+            ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
+            v.describe_label("Account name")
+        }
+        let hint = if account { "API key" } else { "Secret value" }
+        let dots = ""
+        for _ in 0..std.num.min(editor.ends.len(), ftll.protocol.settings.MAX_KEY) { dots.push("•") }
+        let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL,
+            radius: ftll.design.RADIUS_CONTROL, font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink), pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) })
+        v.button_box("masked", if dots.is_empty() { hint } else { dots }, .Fill, .Fixed(ftll.design.SIZE_FIELD), style, vault_msg(.Input("")))
+        v.on_input { move e => masked_input(move e) }
+        v.describe_label(hint)
+        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "save", "Save", vault_msg(.Save), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+        }
+    }
+}
+
+priv fn remove_value(editor: VaultEditor, t: ftll.design.Theme, mut v: ui.View<Msg>, name: str) {
+    let confirm = editor.removing == name
+    ftll.design.button(mut v, t, "remove", if confirm { "Confirm removal" } else { "Remove" }, vault_msg(.Remove(name.clone())),
+        ftll.design.Button { tone: if confirm { .Destructive } else { .Quiet } })
+    if confirm { ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel)) }
+}
+
+priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if p.vault.open { vault_form(p, t, mut v); return }
+    let account = p.page == .Accounts
+    ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })
+    if account {
+        if p.accounts.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No accounts yet.", t.ink2) }
+        for a in p.accounts {
+            ftll.design.rule(mut v, t, "rule-${a.id.value}")
+            v.row(a.id.value, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                let kind = match a.kind { .Oauth => "Subscription", .Key => "API key", .Endpoint => "Custom endpoint" }
+                ftll.design.row(mut v, t, "account", a.label, ftll.design.Row { detail: "${a.integration} · $kind" })
+                if a.active == .Some(true) { ftll.design.label(mut v, t, "active", "Default", ftll.design.TEXT_UI, t.live) }
+                else { ftll.design.button(mut v, t, "use", "Make default", vault_msg(.Activate(a.id.clone()))) }
+                remove_value(p.vault, t, mut v, a.id.value)
+            }
+        }
+    } else {
+        for info in p.secrets {
+            ftll.design.rule(mut v, t, "rule-${info.name}")
+            v.row(info.name, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.row(mut v, t, "name", info.label, ftll.design.Row { detail: "${info.owner} · ${info.scheme}" })
+                ftll.design.button(mut v, t, "replace", "Replace", vault_msg(.Replace(info.name.clone(), info.version)))
+                remove_value(p.vault, t, mut v, info.name)
+            }
+        }
+    }
+}

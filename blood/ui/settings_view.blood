@@ -99,6 +99,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
             }
         }
     }
+    if !results && (p.page == .Accounts || p.page == .Secrets) { vault_view(p, t, mut v); return }
     if p.rows.is_empty() {
         ftll.design.paragraph(mut v, t, "empty", if results { "No matching settings" } else { "This page is unavailable." }, t.ink2)
         return
@@ -169,7 +170,7 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
                     ftll.design.select(mut v, t, "list", d.title, labels, selected, p.menu == d.key, .Preferences(.Menu(d.key.clone())),
                         |i| .Preferences(.Set(d.key.clone(), .Some(.Str { value: options[i].value.clone() }))))
                 } else {
-                    let text = if p.editing == d.key { p.draft.clone() } else { value.as_str() ?? value.encode() }
+                    let text = if p.editing == d.key { p.draft.clone() } else if value is .Null { "" } else { value.as_str() ?? value.encode() }
                     let hint = match d.control { .Text { placeholder } => placeholder.clone(), .Secret => "Secret name", _ => d.title.clone() }
                     ftll.design.field(mut v, t, "value", hint, text, |move s| .Preferences(.Edit(d.key.clone(), move s)))
                     v.describe_label(d.title)
