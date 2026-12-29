@@ -72,7 +72,7 @@ pub fn read_memory(db: ftll.store.Db, project: str, path: str, revision: Option<
     (0, "")
 }
 
-priv fn memory_request(db: ftll.store.Db, command: ftll.protocol.hub.memory.Command, now: i64) -> ftll.protocol.hub.memory.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+pub fn memory_request(db: ftll.store.Db, command: ftll.protocol.hub.memory.Command, now: i64) -> ftll.protocol.hub.memory.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
     match command {
         .List { project } => memory_list(db, project, now)?
         .Read { project, path, revision } => {
