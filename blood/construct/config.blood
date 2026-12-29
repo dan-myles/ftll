@@ -135,6 +135,7 @@ pub fn run(config: Config, move subjects: Subjects) needs { std.tasks.Tasks, std
         }
     }
     let server = Listener.open(dir, ftll.link.Endpoint { host, port: std.sys.Net.local_port(socket)? }, config.name)?
+    server.config = .Some(config.clone())
     server.subjects = move subjects
     server.listen(db, socket)?
 }

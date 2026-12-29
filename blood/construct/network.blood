@@ -1,0 +1,44 @@
+namespace ftll.construct
+
+// Called on the database owner before admitting QUIC or registering a
+// relay route. Knowledge of a code hash never grants an application role.
+priv fn network_allowed(db: ftll.store.Db, listener: Listener, key: Vec<u8>, token: Option<str>, relay: bool) -> bool
+    needs { ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Clock } {
+    if key.len() != 32 { return false }
+    if relay && (listener.machine_key.id() ?? "") == std.enc.hex_str(key) { return true }
+    if (db.integer("SELECT count(*) FROM revoked_keys WHERE endpoint=?1",[.Blob(key.clone())]) ?? 1) != 0 { return false }
+    if !relay { return true }
+    if (db.integer("SELECT count(*) FROM devices WHERE endpoint=?1",[.Blob(key.clone())]) ?? 0) > 0 { return true }
+    let .Some(value) = token else { return false }
+    let .Some(hash) = ftll.link.decode_base32(value.trim()) else { return false }
+    if hash.len() != 32 { return false }
+    (db.integer("SELECT count(*) FROM pairing_codes WHERE hash=?1 AND used_at IS NULL AND expires>?2",[.Blob(hash),.Integer(now_ms())]) ?? 0) > 0
+}
+
+test "relay membership requires a known endpoint or an open pairing code, and revocation wins" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener = Listener.open(tmp.path(),ftll.link.Endpoint { host: "127.0.0.1",port: 0 },"home")?
+        let db = open(":memory:",Subjects.new())?
+        defer ftll.store.close(move db)
+        let owner = std.enc.hex_decode_vec(listener.machine_key.id()?)?
+        let peer = std.sys.Random.bytes(32)?
+        let other = std.sys.Random.bytes(32)?
+        assert network_allowed(db,listener,owner,.None,true)
+        assert !network_allowed(db,listener,peer,.None,true)
+        assert network_allowed(db,listener,peer,.None,false)
+        let now = now_ms()
+        let code = issue(db,.Owner,.Client,[],60,now,.None)?
+        let token = ftll.link.relay_token(code)?
+        assert network_allowed(db,listener,peer,.Some(token.clone()),true)
+        let hello = client("code:$code:${fresh(32)?}")
+        let _ = admit(db,hello,Peer { remote: true,secure: true,endpoint: .Some(peer.clone()) },"",now)?
+        assert network_allowed(db,listener,peer,.None,true)
+        assert !network_allowed(db,listener,other,.Some(token.clone()),true)
+        let _ = revoke(db,"phone",now)?
+        let next = issue(db,.Owner,.Client,[],60,now,.None)?
+        assert !network_allowed(db,listener,peer,.Some(ftll.link.relay_token(next)?),true)
+        assert !network_allowed(db,listener,peer,.None,false)
+    }
+}

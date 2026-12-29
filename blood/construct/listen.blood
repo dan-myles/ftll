@@ -5,6 +5,8 @@ pub shareable extern service Socket {
 }
 
 pub struct Listener {
+    pub config: Option<Config> = .None
+    pub machine_key: ftll.link.MachineKey
     pub identity: ftll.link.ServerIdentity
     pub endpoint: ftll.link.Endpoint
     pub name: str
@@ -26,7 +28,8 @@ pub fn Listener.open(dir: str, endpoint: ftll.link.Endpoint, name: str) -> Liste
             move token
         }
     }
-    Listener { subjects: Subjects.new(), dir: dir.clone(), identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
+    let machine_key = ftll.link.MachineKey.load_or_create("$dir/iroh.key")?
+    Listener { machine_key, subjects: Subjects.new(), dir: dir.clone(), identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
 }
 
 priv fn peek_byte(raw: i32) -> i32 needs { Socket } {
