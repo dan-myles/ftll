@@ -55,14 +55,22 @@ priv fn mac_work(dir: str, mut reviews: Map<u64, ReviewedMac>, move origin: ftll
     if !stop_session(stop, stopped) {
         return .Failed(move origin, "Could not close the current session. Restart FTLL.")
     }
+    let failure = "The change did not finish. Restart FTLL and check this Mac again."
+    if task == .Remove {
+        let result: Option<ftll.client.RemovalReceipt> = try ftll.client.remove_local(review.footprint)
+        let .Some(done) = move result else { return .Failed(move origin, failure) }
+        return .Removed(move origin, ftll.ui.MacRemoval {
+            services: move done.services, port: done.port, shim: move done.shim,
+            accounts: done.accounts, folders: move done.folders
+        })
+    }
     let ok = match task {
         .Role(true) => (try ftll.client.choose(dir, ftll.client.Choice { role: .Commander })).is_ok()
         .Role(false) => { let result: Option<()> = try ftll.client.stop_commander(review.footprint); result.is_some() }
-        .Remove => { let result: Option<()> = try ftll.client.remove_local(review.footprint); result.is_some() }
         _ => false
     }
-    if !ok { return .Failed(move origin, "The change did not finish. Restart FTLL and check this Mac again.") }
-    .Changed(move origin, task)
+    if !ok { return .Failed(move origin, failure) }
+    .RoleChanged(move origin)
 }
 
 priv fn stop_session(stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) -> bool {

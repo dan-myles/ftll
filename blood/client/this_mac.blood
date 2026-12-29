@@ -118,10 +118,27 @@ pub fn survey() -> Footprint needs { std.sys.Fs, std.sys.Process, std.sys.Env, f
     move found
 }
 
-priv fn stop(found: Footprint) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ftll.link.LinkError } {
+// Report completed operations only. The reviewed account list stays private
+// to the worker, even if it changes between review and completion.
+pub struct RemovalReceipt {
+    pub services: Vec<str> = []
+    pub port: Option<u16> = .None
+    pub shim: Option<str> = .None
+    pub accounts: u64 = 0
+    pub folders: Vec<str> = []
+}
+
+priv fn removed_shim(report: str, expected: str) -> bool {
+    let status = std.json.Cursor.new(report)
+    (status.opt_str("shim") ?? .None) == .Some(expected.clone()) && !(status.bool_or("installed", true) ?? true)
+}
+
+priv fn stop(found: Footprint) -> RemovalReceipt needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ftll.link.LinkError } {
+    let done = RemovalReceipt {}
     for label in found.services {
         if !label.starts_with("dev.ftll.") || label.contains("/") { fail .Protocol("Unexpected service name") }
-        let _ = execute(binary(), ["service", "uninstall", "--label", label.clone()])?
+        let report = execute(binary(), ["service", "uninstall", "--label", label.clone()])?
+        if report.starts_with("Uninstalled $label:") { done.services.push(label.clone()) }
     }
     if found.port is .Some(port) && listening(port) is .Some(pid) {
         let _ = execute("kill", ["-TERM", "$pid"])?
@@ -130,15 +147,17 @@ priv fn stop(found: Footprint) needs { std.sys.Process, std.sys.Fs, std.sys.Cloc
             if std.sys.Clock.now() >= until { fail .Protocol("FTLL did not stop within 30 seconds") }
             std.tasks.sleep(std.time.millis(100)) catch { _ => fail .Closed }
         }
+        done.port = .Some(port)
     }
+    move done
 }
 
 pub fn stop_commander(found: Footprint) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ftll.link.LinkError, std.sys.IoError } {
-    stop(found)?
+    let _ = stop(found)?
     choose(found.dir, Choice { role: .Client })?
 }
 
-pub fn remove_local(found: Footprint) needs {
+pub fn remove_local(found: Footprint) -> RemovalReceipt needs {
     std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.sys.Env, ftll.keychain.Security
 } fails { ftll.link.LinkError, std.sys.IoError, ftll.keychain.Error } {
     if root() != .Some(found.dir.clone()) || std.sys.Env.var("HOME") != .Some(found.home.clone()) {
@@ -158,10 +177,17 @@ pub fn remove_local(found: Footprint) needs {
             parent = std.path.parent(parent) catch { _ => fail .Protocol("Invalid folder") }
         }
     }
-    stop(found)?
-    if found.shim.is_some() { let _ = execute(binary(), ["path", "uninstall"])? }
-    let _ = ftll.keychain.open(found.dir).forget_all()?
-    for path in found.folders.keys_view() {
-        if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? }
+    let done = stop(found)?
+    if found.shim is .Some(shim) {
+        let report = execute(binary(), ["path", "uninstall", "--json"])?
+        if removed_shim(report, shim) { done.shim = .Some(shim.clone()) }
     }
+    done.accounts = ftll.keychain.open(found.dir).forget_all()?
+    for path in found.folders.keys_view() {
+        if !std.sys.Fs.exists(path)? { continue }
+        std.sys.Fs.remove_tree(path)?
+        done.folders.push(path.clone())
+    }
+    done.folders.sort()
+    move done
 }
