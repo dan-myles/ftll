@@ -1,0 +1,21 @@
+namespace ftll.files
+
+test "save through an internal link preserves the link and refuses stale edits" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("save")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        std.sys.write_text("$base/file", "before")?
+        std.os.symlink("file", "$base/link")?
+        let root = std.os.DirFd.open_dir_nofollow(base)?
+        defer root.close_quiet()
+        let hash = hash_hex(read_capped(root, "link", 6)?)
+        let overflow = read_capped(root, "link", 5) catch { Error.TooLarge => [], _ => ? }
+        assert overflow.is_empty()
+        assert save(root, "link", "after", hash)? == hash_hex("after")
+        assert std.sys.Fs.read_link("$base/link")? == "file"
+        let stale = save(root, "file", "stale", hash) catch { Error.Stale => "refused", _ => ? }
+        assert stale == "refused"
+        assert std.sys.Fs.read_text("$base/file")? == "after"
+    }
+}

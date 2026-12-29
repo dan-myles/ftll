@@ -1,0 +1,103 @@
+namespace ftll.files
+
+@derive(Copy)
+pub enum Error {
+    TooLarge,
+    Stale,
+}
+
+pub fn hash_hex(bytes: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+pub fn read_capped(root: std.os.DirFd, path: str, limit: u64) -> Vec<u8>
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let fd = open_target(t)?
+    defer std.os.close_quiet(move fd)
+    bounded(fd, limit)?
+}
+
+priv fn bounded(fd: std.os.Fd, limit: u64) -> Vec<u8>
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if limit > 33554432 || std.sys.stat_meta(fd.fstat()?).len > limit { fail .TooLarge }
+    let buf = Vec.filled<u8>(65536, 0)
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let room = std.num.min(65536, limit - bytes.len() + 1)
+        let n = fd.read(mut buf.items.slice_mut(0, room))?
+        if n == 0 { break }
+        if bytes.len() + n > limit { fail .TooLarge }
+        bytes.push_bytes(buf[0..n])
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+pub fn save(root: std.os.DirFd, path: str, text: str, base: str) -> str
+    needs { std.os.Libc, std.sys.Random } fails { Error, std.os.Errno } {
+    if text.len() > 1048576 { fail .TooLarge }
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let fd = open_target(t)?
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let old = bounded(fd, 4194304) catch { Error.TooLarge => fail .Stale, _ => ? }
+    if hash_hex(old) != base { fail .Stale }
+    let name = ".ftll-${std.enc.hex_str(std.sys.Random.bytes(16)?)}"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
+    let tmp = t.dir.open_at_bytes(name, flags, 384)?
+    errdefer { t.dir.unlink_at(name, 0) ?? () }
+    defer std.os.close_quiet(move tmp)
+    std.os.write_all(tmp, text)?
+    std.os.fchmod(tmp.borrow().raw_fd(), (std.sys.stat_mode(st) & 511).to_u32())?
+    std.os.sync(tmp)?
+    let current = t.dir.fstatat(t.leaf, std.os.AT_SYMLINK_NOFOLLOW)?
+    if std.sys.stat_meta(st) != std.sys.stat_meta(current) { fail .Stale }
+    t.dir.rename_at_bytes(name, t.dir, t.leaf)?
+    hash_hex(text)
+}
+
+pub fn image_mime(path: str) -> Option<str> {
+    let parts = path.split(".")
+    if parts.len() < 2 { return .None }
+    match std.text.ascii_lower_str(parts[parts.len() - 1]) {
+        "png" => .Some("image/png"),
+        "jpg" | "jpeg" => .Some("image/jpeg"),
+        "gif" => .Some("image/gif"),
+        "webp" => .Some("image/webp"),
+        "bmp" => .Some("image/bmp"),
+        "ico" => .Some("image/x-icon"),
+        _ => .None,
+    }
+}
+
+pub fn artifact(root: std.os.DirFd, path: str) -> Vec<u8> needs { std.os.Libc } fails { Error, std.os.Errno } {
+    read_capped(root, path, 33554432)?
+}
+
+pub linear struct MessageBudget {
+    priv remaining: u64 = 52428800,
+    priv count: u64 = 0,
+}
+
+pub fn MessageBudget.new() -> MessageBudget { MessageBudget {} }
+
+pub fn MessageBudget.charge(mut budget: MessageBudget, size: u64) fails { Error } {
+    if size > 20971520 || size > budget.remaining || budget.count >= 20 { fail .TooLarge }
+    budget.count += 1
+    budget.remaining -= size
+}
+
+pub fn attachment(mut budget: MessageBudget, root: std.os.DirFd, path: str) -> Vec<u8>
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if budget.count >= 20 { fail .TooLarge }
+    let bytes = read_capped(root, path, std.num.min(20971520, budget.remaining))?
+    budget.charge(bytes.len())?
+    bytes
+}
+
+pub fn MessageBudget.finish(move budget: MessageBudget) -> u64 {
+    let MessageBudget { remaining, count: _ } = budget
+    52428800 - remaining
+}
