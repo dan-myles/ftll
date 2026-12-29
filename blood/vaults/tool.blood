@@ -1,0 +1,121 @@
+namespace ftll.vaults
+
+pub bundle ToolHost = { ftll.store.Sqlite,ftll.secrets.Sodium,ftll.link.OpenSsl,std.sys.Clock,std.sys.Random,std.sys.Fs }
+
+@derive(std.Json)
+@std.Json(tag: "action",rename_all: "snake_case")
+priv enum Action {
+    List { after: str = "" }
+    Run { command: str,env: Map<str,str>,timeout: u64 = 60 }
+}
+
+priv fn spec(command: str, env: Map<str,str>, timeout: u64) -> ftll.protocol.BuildSpec fails { ftll.secrets.Error } {
+    if env.is_empty() || timeout == 0 || timeout > 600 { fail .InvalidValue }
+    let result = ftll.protocol.BuildSpec { command: command.clone(),timeout_secs: timeout }
+    let names = env.keys()
+    names.sort()
+    for name in names {
+        let .Some(value) = env.lookup(name) else { fail .InvalidValue }
+        if !value.starts_with("secret:") { fail .InvalidValue }
+        result.env.push(ftll.protocol.Pair { first: name.clone(),second: move value })
+    }
+    result.check() catch { _ => fail .InvalidValue }
+    move result
+}
+
+priv fn question(db: ftll.store.Db, thread: ftll.protocol.Thread, call: ftll.protocol.ToolCall, machine: str, spec: ftll.protocol.BuildSpec)
+    -> ftll.protocol.ToolQuestion needs { ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Clock } fails { ftll.store.Error,ftll.secrets.Error } {
+    let digest = ftll.link.sha256(std.json.encode(spec)) catch { _ => fail ftll.secrets.Error.Unavailable }
+    let id = "vault:${call.request.value}:${std.enc.hex_str(digest)}"
+    let names = ""
+    for pair in spec.env {
+        if !names.is_empty() { names.push(", ") }
+        names.push("${pair.first}=${pair.second}")
+    }
+    let text = "Run this command on $machine with $names?\n$ ${spec.command}"
+    if text.len() > ftll.protocol.MAX_QUESTION { fail ftll.secrets.Error.InvalidValue }
+    let now = std.sys.Clock.wall().ns/1000000
+    let q = ftll.protocol.ToolQuestion { id: ftll.protocol.QuestionId { value: id.clone() },thread: thread.id.clone(),machine: ftll.protocol.MachineId { value: machine.clone() },project: thread.project.clone(),text,options: ["Decline","Allow once"],asked_at: now }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let run: ftll.store.Value = if call.run is .Some(r) { .Text(r.value.clone()) } else { .Null }
+    if db.execute("INSERT OR IGNORE INTO questions(id,thread,json,run) VALUES(?1,?2,?3,?4)",[.Text(id.clone()),.Text(thread.id.value.clone()),.Text(std.json.encode(q)),move run])? == 1 {
+        let event = ftll.protocol.ToolEvent.Asked { question: q.clone() }
+        let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(event))])?
+    }
+    db.commit()?
+    move q
+}
+
+priv fn approved(db: ftll.store.Db, expected: ftll.protocol.ToolQuestion)
+    -> bool needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.store.Error } {
+    let until = std.sys.Clock.now()+300000000000
+    loop {
+        let .Some(raw) = db.optional("SELECT json FROM questions WHERE id=?1 AND thread=?2",[.Text(expected.id.value.clone()),.Text(expected.thread.value.clone())])? else { return false }
+        let q = std.json.decode<ftll.protocol.ToolQuestion>(raw) catch { _ => fail .Invalid }
+        if q.id != expected.id || q.thread != expected.thread || q.project != expected.project || q.machine != expected.machine || q.text != expected.text || q.options != expected.options { return false }
+        let now = std.sys.Clock.wall().ns/1000000
+        if q.asked_at > now || q.asked_at < now-300000 || std.sys.Clock.now() >= until {
+            let _ = db.execute("UPDATE questions SET answered=1,json=json_set(json,'$.answer','Expired','$.answered_at',?2) WHERE id=?1 AND answered=0",[.Text(q.id.value.clone()),.Integer(now)])?
+            return false
+        }
+        if q.answer is .Some(answer) { return answer == "Allow once" && q.answered_at.is_some() }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+priv fn execute(live: ftll.construct.Live, machine: str, id: str, thread: ftll.protocol.ThreadId, spec: ftll.protocol.BuildSpec, move env: ftll.protocol.secret.Environment)
+    -> ftll.protocol.ToolResult needs { std.sys.Clock } {
+    defer clear_environment(move env)
+    let json = std.json.encode(env.values)
+    defer json.zeroize()
+    let bytes = std.bytes.of_str("{\"id\":${std.json.encode(id)},\"request\":{\"kind\":\"command\",\"command\":\"build.secret_run\",\"thread\":${std.json.encode(thread)},\"line\":${std.json.encode(spec.command)},\"timeout_secs\":${spec.timeout_secs},\"env\":")
+    bytes.push_bytes(json)
+    bytes.push_bytes("}}")
+    let uncertain = ftll.protocol.ToolResult.error("The satellite did not confirm the result. The command may have run. Check before retrying.")
+    let .Ok(raw) = try live.request(machine,move bytes,(spec.timeout_secs+15).to_u32()*1000) else { return uncertain }
+    defer raw.zeroize()
+    let .Ok(reply) = try std.json.decode_bytes<ftll.protocol.BuildReply>(raw) else { return uncertain }
+    let .SecretOutput { code,output,truncated } = move reply else { return uncertain }
+    defer output.zeroize()
+    let values: Vec<str> = []
+    defer { for i in 0..values.len() { values[i].zeroize() } }
+    for name in env.values.keys_view() {
+        if env.values.get_view(name) is .Some(secret) { values.push(secret.expose().to_owned()) }
+    }
+    let safe = ftll.protocol.secret.scrub(output,values)
+    ftll.protocol.ToolResult.ok("{\"exit_code\":${std.json.encode(code)},\"output\":${std.json.encode(safe)},\"truncated\":${std.json.encode(truncated)}}")
+}
+
+priv fn perform(db: ftll.store.Db, dir: str, machine: str, call: ftll.protocol.ToolCall, live: ftll.construct.Live)
+    -> ftll.protocol.ToolResult needs { ToolHost } fails { ftll.store.Error,ftll.secrets.Error,ftll.construct.Rejected,std.sys.IoError } {
+    if call.tool != "secret" || call.request.value.is_empty() { fail ftll.secrets.Error.Denied }
+    let action = std.json.decode<Action>(call.arguments) catch { _ => fail ftll.secrets.Error.InvalidValue }
+    if action is .List { after } {
+        let who = agent(db,dir,machine,call.caller,machine,"list")?
+        let vault = ftll.secrets.open(dir)?
+        defer ftll.secrets.close(move vault)
+        return ftll.protocol.ToolResult.ok(visible(db,vault,who,after)?)
+    }
+    let .Run { command,env,timeout } = action else { fail ftll.secrets.Error.InvalidValue }
+    let job = spec(command,env,timeout)?
+    let owner = thread_on(db,dir,machine,call.caller)?
+    if owner.runtime_mode != .FullAccess {
+        let q = question(db,owner,call,machine,job)?
+        if !approved(db,q)? { return ftll.protocol.ToolResult.error("Approval declined or expired. Nothing ran.") }
+    }
+    if !live.online()?.contains(machine) { fail ftll.secrets.Error.Unavailable }
+    let current = thread_on(db,dir,machine,call.caller)?
+    if current.project != owner.project || current.runtime_mode != owner.runtime_mode { fail ftll.secrets.Error.Denied }
+    let who = agent(db,dir,machine,call.caller,machine,"run")?
+    let vault = ftll.secrets.open(dir)?
+    defer ftll.secrets.close(move vault)
+    let id = call.request.value
+    let values = dispatch(db,vault,who,"run/$id",env)?
+    execute(live,machine,id,call.caller,job,move values)
+}
+
+pub fn tool(db: ftll.store.Db, dir: str, machine: str, call: ftll.protocol.ToolCall, live: ftll.construct.Live)
+    -> ftll.protocol.ToolResult needs { ToolHost } {
+    perform(db,dir,machine,call,live) ?? ftll.protocol.ToolResult.error("Secret request unavailable, unauthorized or already attempted.")
+}

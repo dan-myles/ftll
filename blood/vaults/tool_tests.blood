@@ -1,0 +1,26 @@
+namespace ftll.vaults
+
+test "one-use approval binds command, variables, machine and expiration" {
+    provide { std.sys.Host,ftll.store.Sqlite,ftll.link.OpenSsl } {
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE questions(id TEXT PRIMARY KEY,thread TEXT,json TEXT,run TEXT,answered INTEGER DEFAULT 0);
+            CREATE TABLE events(at INTEGER,thread TEXT,shell INTEGER,json TEXT)")?
+        let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "one" },project: ftll.protocol.ProjectId { value: "project" },title: "one",backend: "test",status: .Idle,created_at: 1,updated_at: 1 }
+        let call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "test" },caller: thread.id.clone(),tool: "secret",arguments: "{}" }
+        let env: Map<str,str> = Map.new()
+        env.insert("TOKEN","secret:TEST")
+        let job = spec("run",env,60)?
+        let q = question(db,thread,call,"one",job)?
+        let changed = question(db,thread,call,"one",spec("changed",env,60)?)?
+        assert changed.id != q.id
+        let _ = db.execute("UPDATE questions SET answered=1,json=json_set(json,'$.answer','Allow once','$.answered_at',?1) WHERE id=?2",[.Integer(q.asked_at),.Text(q.id.value.clone())])?
+        assert approved(db,q)?
+        let other = question(db,thread,call,"other",job)?
+        assert !approved(db,other)?
+        db.batch("UPDATE questions SET json=json_set(json,'$.asked_at',0)")?
+        assert !approved(db,q)?
+        env.insert("TOKEN","literal")
+        assert (try spec("run",env,60)).is_err()
+    }
+}

@@ -3,9 +3,21 @@ namespace ftll.vaults
 pub fn agent(db: ftll.store.Db, dir: str, caller: str, thread: ftll.protocol.ThreadId, host: str, action: str)
     -> ftll.protocol.secret.Use needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random }
     fails { ftll.store.Error,ftll.construct.Rejected } {
+    let owner = thread_on(db,dir,caller,thread)?
+    let project = owner.project.clone()
+    let captain = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1",[.Text(thread.value.clone())])?
+    let kind = if captain == .Some("chief") { "commander" }
+        else if captain.is_some() { "captain" }
+        else if db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND pm=?2",[.Text(project.value.clone()),.Text(thread.value.clone())])? == 1 { "pm" }
+        else { "worker" }
+    ftll.protocol.secret.Use { at_: std.sys.Clock.wall().ns/1000000,machine: host.clone(),thread: .Some(thread.clone()),project: .Some(move project),kind,action: action.clone() }
+}
+
+priv fn thread_on(db: ftll.store.Db, dir: str, caller: str, thread: ftll.protocol.ThreadId)
+    -> ftll.protocol.Thread needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
     let denied = ftll.construct.Rejected { code: "forbidden",message: "Thread is not on this link" }
     let holder = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1",[.Text(thread.value.clone())])?
-    let found: Option<ftll.protocol.ProjectId> = .None
+    let found: Option<ftll.protocol.Thread> = .None
     for row in db.query("SELECT log,machine FROM mirrors",[])? {
         let log = row[0].text()?
         if holder is .Some(pin) && pin != log { continue }
@@ -15,15 +27,10 @@ pub fn agent(db: ftll.store.Db, dir: str, caller: str, thread: ftll.protocol.Thr
         if found.is_some() || row[1].text()? != caller { fail denied }
         let t = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail denied }
         if t.id != thread { fail denied }
-        found = .Some(t.project.clone())
+        found = .Some(move t)
     }
-    let .Some(project) = move found else { fail denied }
-    let captain = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1",[.Text(thread.value.clone())])?
-    let kind = if captain == .Some("chief") { "commander" }
-        else if captain.is_some() { "captain" }
-        else if db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND pm=?2",[.Text(project.value.clone()),.Text(thread.value.clone())])? == 1 { "pm" }
-        else { "worker" }
-    ftll.protocol.secret.Use { at_: std.sys.Clock.wall().ns/1000000,machine: host.clone(),thread: .Some(thread.clone()),project: .Some(move project),kind,action: action.clone() }
+    let .Some(owner) = move found else { fail denied }
+    move owner
 }
 
 @derive(std.Json)

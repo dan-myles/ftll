@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | secrets.rs | secrets.blood, commands.blood | previous helper host |
 | secrets/delivery.rs | delivery.blood, revisions.blood | recovery of interrupted cross-database writes and build integration |
-| secrets/tool.rs | agent.blood lists scoped names, checks the caller and resolves its role | run approval and tool routing |
+| secrets/tool.rs | agent.blood, tool.blood resolve thread identity, approve and dispatch once | tools registration, approval polls while pending |
 | loadout/seal.rs | seal.blood, migrate.blood | host startup registration |
 
 Register subject() alongside the config subject. Pass a Use resolved by the
