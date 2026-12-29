@@ -51,10 +51,10 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `lib.rs` | [config.blood](config.blood), [subjects.blood](subjects.blood) | Startup, lock and subject interface. Full task lifecycle remains. |
 | `listen.rs` | [listen.blood](listen.blood), [reach.blood](reach.blood), [config.blood](config.blood) | TCP, TLS, specific addresses and inherited loopback listener. |
 | `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |
-| `network.rs` | [network.blood](network.blood), [quic_host.blood](../link/quic_host.blood) | Concurrent QUIC sessions, lane streams, peer admission, network status and mDNS. Per-peer path reporting remains. |
+| `network.rs` | [network.blood](network.blood), [quic_host.blood](../link/quic_host.blood) | Concurrent QUIC sessions, lane streams, peer admission, network status and mDNS. machine.network reports authenticated QUIC peers and route changes. TCP links and separate LAN classification remain. |
 | `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic sweep while handling links. |
 | `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | [placement.blood](placement.blood) selects current checkouts by role, load and slots and pins models and layouts. Event decoration. Explicit home preference remains. |
-| `push.rs` | [push.blood](push.blood) | Generation checks, coalescing and retry helper. Feature owners still drive their own pushes. |
+| `push.rs` | [push.blood](push.blood) | Generation checks, coalescing and retry helper. A standalone probe exercised link-up and change dispatch. Feature owners still drive their own pushes. |
 | `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | [queue_view.blood](queue_view.blood) covers approvals, input, notices and offline alerts. Other subjects, presence and named time zones remain. |
 | `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | [queue_view.blood](queue_view.blood) covers approval, input and notice decisions. Other sources remain. |
 | `reach.rs` | [reach.blood](reach.blood) | Saved reach and live TCP, QUIC and relay rebind. A Rust client kept its session across both changes in direct and private relay modes. Switching relay providers may require reconnect. |
@@ -81,4 +81,4 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |
 | `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | Move tables and holder checks only. |
 | `update.rs` |  | Missing |
-| `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. Feature schedulers still run independently. |
+| `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. A standalone probe verified duplicate suppression and retry delay. Feature schedulers still run independently. |

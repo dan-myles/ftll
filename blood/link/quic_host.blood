@@ -31,6 +31,10 @@ priv linear struct Remote {
     paused: bool = false,
     ended: bool = false,
     offered: bool = false,
+    name: str = "",
+    role: ftll.protocol.Role = .Client,
+    relayed: Option<u64> = .None,
+    forwarded: bool = false,
 }
 
 pub linear struct QuicHost {
@@ -40,6 +44,9 @@ pub linear struct QuicHost {
     priv welcome: ftll.protocol.Welcome,
     priv next: u64,
     priv left: Vec<u64> = [],
+    priv forwards: Map<u16,str> = Map.new(),
+    priv changed: bool = false,
+    priv report_at: u64 = 0,
 }
 
 pub fn QuicHost.open(fd: view std.os.Fd, key: MachineKey, welcome: ftll.protocol.Welcome, first: u64, limits: HostLimits) -> QuicHost from { fd }
@@ -166,6 +173,8 @@ priv fn remote_handshake(mut peer: Remote, bridge: HostBridge, welcome: ftll.pro
             prepare(mut peer.handshake,.Refused(reason.clone()))?
             peer.admission = .Refuse
         } else {
+            peer.name = hello.name.clone()
+            peer.role = hello.role
             peer.limit = hello.max_frame
             publish(bridge,.Hello(peer.slot,move hello,peer.key.clone()))?
             peer.announced = true
@@ -271,12 +280,22 @@ pub fn QuicHost.tick(mut host: QuicHost,bridge: HostBridge)
     let pending: u64 = 0
     let i: u64 = 0
     while i < host.peers.len() {
+        let live = host.peers[i].admission == .Live
         if host.peers[i].ended || (try advance_remote(mut host.peers[i],bridge,host.welcome,host.limits,now)).is_err() {
+            if live { host.changed = true }
             if host.peers[i].announced { host.left.push(host.peers[i].slot) }
             let peer = host.peers.swap_remove(i) catch { _ => fail .Closed }
             dispose_remote(move peer)
         } else {
             if host.peers[i].admission != .Live { pending += 1 }
+            else if !live {
+                host.changed = true
+                let port = OpenSsl.peer_port(host.peers[i].handle)
+                if host.forwards.lookup(port) == .Some(std.enc.hex_str(host.peers[i].key)) {
+                    host.peers[i].forwarded = true
+                    host.peers[i].relayed = .Some(now)
+                }
+            }
             i += 1
         }
     }
@@ -314,4 +333,36 @@ pub fn QuicHost.upgrade(mut host: QuicHost,paths: Paths,addrs: Vec<std.sys.Socke
             queue_ws(mut host.peers[i].streams[0].output,0,path_offer(nonce,addrs),std.sys.Clock.now())
         }
     }
+}
+
+// The pump reports its local source port before forwarding the first packet.
+// Match both that port and the authenticated identity for display. Never
+// infer a caller's identity or permissions from the forwarding table.
+pub fn QuicHost.routes(mut host: QuicHost,paths: Paths,relay: ftll.protocol.machine.Route,url: Option<str>) -> Option<Vec<ftll.protocol.machine.LinkRoute>>
+    needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    while paths.forwards.try_recv() is .Ok(pair) { host.forwards.insert(pair.0,pair.1.clone()) }
+    while paths.change() is .Some(change) {
+        for i in 0..host.peers.len() {
+            if !host.peers[i].forwarded || std.enc.hex_str(host.peers[i].key) != change.peer { continue }
+            host.peers[i].relayed = if change.direct.is_some() { .None } else { .Some(now) }
+            host.changed = true
+        }
+    }
+    if !host.changed && now < host.report_at { return .None }
+    host.changed = false
+    host.report_at = std.u64.MAX
+    let links: Vec<ftll.protocol.machine.LinkRoute> = []
+    for peer in host.peers {
+        if peer.admission != .Live { continue }
+        let item = ftll.protocol.machine.LinkRoute { name: peer.name.clone(),role: peer.role,transport: "iroh",route: .Some(.Direct) }
+        if peer.relayed is .Some(at) {
+            item.route = .Some(relay)
+            item.relay = url.clone()
+            item.relayed_secs = .Some((now-at)/1000000000)
+            host.report_at = now+1000000000
+        }
+        links.push(move item)
+    }
+    .Some(move links)
 }

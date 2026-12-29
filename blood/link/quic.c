@@ -123,3 +123,11 @@ size_t ftll_ssl_refusal(SSL *s, unsigned char *out, size_t cap) {
     memcpy(out, info.reason, info.reason_len);
     return info.reason_len;
 }
+
+// Route display only. Authentication always uses the TLS peer key.
+unsigned short ftll_ssl_peer_port(SSL *s) {
+    BIO_ADDR *addr = BIO_ADDR_new();
+    unsigned short port = addr && SSL_get_peer_addr(s, addr) ? ntohs(BIO_ADDR_rawport(addr)) : 0;
+    BIO_ADDR_free(addr);
+    return port;
+}

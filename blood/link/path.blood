@@ -22,6 +22,7 @@ priv struct Candidates {
 pub struct Paths {
     priv udp: std.os.Fd,
     priv commands: std.sync.Channel<Candidates>,
+    priv forwards: std.sync.Channel<(u16,str)>,
     priv changes: std.sync.Channel<PathInfo>,
 }
 
@@ -30,13 +31,14 @@ pub fn Paths.open() -> Paths needs { std.sys.Net } fails { std.sys.IoError } {
     errdefer std.sys.Net.close_quiet(move udp)
     std.sys.Net.bind(udp,std.sys.SocketAddr.unspecified(0))?
     std.sys.Net.set_nonblocking(udp,true)?
-    Paths { udp, commands: std.sync.Channel.new<Candidates>(64), changes: std.sync.Channel.new<PathInfo>(128) }
+    Paths { udp, forwards: std.sync.Channel.new<(u16,str)>(128), commands: std.sync.Channel.new<Candidates>(64), changes: std.sync.Channel.new<PathInfo>(128) }
 }
 
 pub fn Paths.close(move paths: Paths) needs { std.sys.Net } {
     match paths {
-        Paths { udp,commands,changes } => {
+        Paths { udp,commands,changes,forwards } => {
             std.sys.Net.close_quiet(move udp)
+            forwards.release()
             commands.release()
             changes.release()
         },

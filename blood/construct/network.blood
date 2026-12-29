@@ -87,6 +87,11 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
             } else { info.relay_url.clone() ?? "" }
             ftll.link.RelayHint.Commander(url)
         } else if mode == "n0" { ftll.link.RelayHint.N0 } else { ftll.link.RelayHint.parse(if mode == "off" { "off" } else { "pub:$mode" }) catch { _ => fail bad_request() } }
+        let route: ftll.protocol.machine.Route = match mode {
+            "commander" => .RelayedCommander
+            "n0" => .RelayedN0
+            _ => .Relayed
+        }
         let updates = std.sync.Channel.new<RelayUpdate>(16)
         defer std.sync.Channel.release(move updates)
         let cancel = std.sync.WaitFlag.new()
@@ -141,6 +146,10 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
                 if drained { bridge.waker.wake() }
                 if !servers.is_empty() && servers[0].tick(bridge)? { busy_until = now+100000000 }
                 host.tick(bridge)?
+                if host.routes(paths,route,info.relay_url) is .Some(links) {
+                    info.links = links.clone()
+                    let _ = bridge.network.try_send(info.clone())
+                }
                 if !addrs.is_empty() { host.upgrade(paths,addrs)? }
                 // UDP wakes immediately. Keep short waits while forwarding
                 // relay packets or draining the broker, then back off at idle.

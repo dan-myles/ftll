@@ -388,6 +388,7 @@ priv struct Route {
     peer: str = "",
     seen: u64 = 0,
     punch: Punch = Punch {},
+    reported: bool = false,
 }
 
 priv fn route(mut routes: Vec<Route>, sender: str, now: u64) -> Option<u64> {
@@ -572,6 +573,10 @@ priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, capacity: u64, local: std.
                 routes.push(Route { peer: batch.sender.clone(),seen: now })
                 index
             },
+        }
+        if fixed.is_empty() && !routes[i].reported && mobility.is_some() {
+            let port = std.sys.Net.local_port(pool[i])?
+            routes[i].reported = paths.forwards.try_send((port,batch.sender.clone())).is_ok()
         }
         let pos: u64 = 0
         while pos < batch.bytes.len() {
