@@ -16,6 +16,7 @@ pub struct SideArea {
     edit: str = ""
     icon: Option<ftll.protocol.ProjectIcon> = .None
     color: Option<ftll.protocol.ProjectColor> = .None
+    restore_shelf: ftll.protocol.Shelf = .Active
     restores: Vec<SideRestore> = []
     filter: bool = false
     anchor: Option<ftll.protocol.ThreadId> = .None
@@ -24,6 +25,8 @@ pub struct SideArea {
     placing: Map<u64, ftll.protocol.ThreadId> = Map.new()
     opening: Option<u64> = .None
     filter_text: str = ""
+    searched: bool = false
+    reveal: Option<(ftll.protocol.ThreadId, ftll.protocol.TurnItemId)> = .None
     search: Option<u64> = .None
     hits: Vec<ftll.protocol.SearchHit> = []
     reading: Option<(ftll.protocol.ThreadId, u64)> = .None
@@ -65,6 +68,7 @@ pub enum SideMsg {
     Time
     Query(str)
     Search
+    Hit(u64)
     Fold(str)
     Hold(bool)
     Scroll(f32, f32)
@@ -141,6 +145,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             let id = snapshot.thread.id
             if id != app.thread || app.nav.page.is_some() { return }
             side_remember_tab(mut app.side, id)
+            side_reveal(mut app)
             if app.side.unread_intent == .Some(id.clone()) { return }
             let through = snapshot.thread.sidebar.finished
             if app.side.reading is .Some((last, seen)) && last == id && seen >= through { return }
@@ -171,6 +176,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                 } else { app.problem = "Expected a new thread" }
             }
             if app.side.search == .Some(serial) && reply is .Core(.SearchResults { hits, .. }) {
+                app.side.searched = true
                 app.side.hits = hits.clone()
                 app.side.search = .None
             }

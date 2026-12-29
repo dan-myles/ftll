@@ -119,7 +119,7 @@ priv fn side_import_view(app: App, mut v: ui.View<Msg>) {
     if d.page > 0 { side_option(mut v, t, "Previous page", .Preview(d.page - 1)) }
     if d.page + 1 < d.pages.len() { side_option(mut v, t, "Next page (${d.page + 2} of ${d.pages.len()})", .Preview(d.page + 1)) }
     if d.draft.is_empty() && d.quote.is_empty() && d.files.is_empty() && !app.conversations.contains(app.thread) {
-        ftll.design.switch(mut v, t, "include", "Attach to first draft", d.include, .Side(.Include))
+        side_toggle(mut v, t, "include", "Attach to first draft", d.include, .Side(.Include))
         ftll.design.paragraph(mut v, t, "explain", "The agent starts fresh. It sees the imported text only if you send the attachment.", t.ink2, ftll.design.TEXT_UI)
     } else { ftll.design.paragraph(mut v, t, "draft", "Your current draft will stay open.", t.ink2) }
     ftll.design.rule(mut v, t, "divider")

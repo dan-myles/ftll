@@ -8,6 +8,7 @@ priv fn side_page(mut side: SideArea, page: SidePage) {
     side.filter = false
     side.menu = .None
     side.list.selected.clear()
+    side.searched = false
     side.search = .None
     side.hits.clear()
     side.list.layout()
@@ -42,6 +43,7 @@ priv fn side_visit(mut app: App, i: u64, remember: bool, mut cmds: ui.Cmds<Msg>)
         app.side.back.push(app.thread.clone())
         app.side.forward.clear()
     }
+    app.side.reveal = .None
     app.side.opening = .None
     app.side.unread_intent = .None
     app.side.reading = .None
@@ -70,12 +72,20 @@ priv fn side_drop(mut app: App, y: f32, mut cmds: ui.Cmds<Msg>) {
     if row.entry is .Some(entry) && entry.slot != entry.root { return }
     let threads: Vec<ftll.protocol.ThreadId> = []
     let sizes: Vec<f32> = []
+    let last_root: Option<u64> = .None
     let from: u64 = 0
     for e in s.groups[g].rows {
+        let height = if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD }
+        if e.slot != e.root {
+            if last_root == .Some(e.root) && !sizes.is_empty() { sizes[sizes.len() - 1] += height }
+            continue
+        }
+        last_root = .None
         if e.slot == drag.slot { from = threads.len(); continue }
         let peer = s.rows[e.slot]
         if peer.deleted || peer.data.sidebar.shelf != row.data.sidebar.shelf || peer.data.project != row.data.project { continue }
-        sizes.push(if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD })
+        last_root = .Some(e.slot)
+        sizes.push(height)
         threads.push(peer.data.id.clone())
     }
     let offset = dy
@@ -143,9 +153,21 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.list.query = std.text.lower(text.trim())
             app.side.filter_text = move text
             app.side.list.scroll = 0.0
+            app.side.searched = false
             app.side.search = .None
             app.side.hits.clear()
             app.side.list.layout()
+        }
+        .Hit(n) => {
+            let .Some(hit) = app.side.hits.get_view(n) else { return }
+            let id = hit.thread.clone()
+            let item = hit.item.clone()
+            if app.side.list.index.lookup(id) is .Some(i) { side_visit(mut app, i, true, mut cmds) }
+            else { cmds.send(.WatchThread(id.clone())) }
+            if item is .Some(key) {
+                app.side.reveal = .Some((id.clone(), key.clone()))
+                if app.thread == id { side_reveal(mut app) }
+            }
         }
         .Search => {
             if app.side.list.query.trim().is_empty() { return }
@@ -311,6 +333,7 @@ priv fn side_organize(mut app: App, action: SideMsg) {
             }
         }
         if !app.side.restores.is_empty() {
+            app.side.restore_shelf = shelf
             app.side.menu = .Restore
             return
         }
@@ -327,8 +350,17 @@ priv fn side_organize(mut app: App, action: SideMsg) {
             }
         }
         let restores = std.mem.replace(mut app.side.restores, [])
+        let destination = ftll.protocol.Placement { shelf: app.side.restore_shelf }
+        app.side.undo.clear()
+        app.side.placing.clear()
         for target in restores {
-            let _ = area_request(mut app, .Side, .Core(.ThreadRestore { thread: target.thread.clone(), place: ftll.protocol.Placement {}, revision: target.revision }))
+            let _ = app.side.list.selected.remove(target.thread)
+            let _ = area_request(mut app, .Side, .Core(.ThreadRestore { thread: target.thread.clone(), place: destination, revision: target.revision }))
+        }
+        let others = app.side.list.selected.keys()
+        for id in others {
+            let serial = area_request(mut app, .Side, .Core(.ThreadShelve { thread: id.clone(), shelf: destination.shelf }))
+            app.side.placing.insert(serial, id.clone())
         }
         app.side.menu = .None
         app.side.list.selected.clear()
@@ -388,4 +420,15 @@ priv fn side_organize(mut app: App, action: SideMsg) {
     app.side.menu = .None
     app.side.list.selected.clear()
     app.side.list.release_order()
+}
+
+priv fn side_reveal(mut app: App) {
+    let .Some((id, item)) = app.side.reveal else { return }
+    if id != app.thread { return }
+    let row = app.items.lookup(item)
+    app.side.reveal = .None
+    if row is .Some(i) && i < app.transcript.messages.len() {
+        app.transcript.follow = false
+        app.transcript.scroll = app.transcript.heights.top(i)
+    } else { app.notice = .Some("The matching message isn’t in the loaded history") }
 }

@@ -119,7 +119,7 @@ priv fn side_publish_view(app: App, mut v: ui.View<Msg>, p: u64) {
         side_link(mut v, t, "account-$i", d.accounts[i], .Owner(i), ftll.design.GLYPH_FOLDER, if i == d.account { "✓" } else { "" })
     }
     ftll.design.field(mut v, t, "name", "Repository name", app.side.edit, { move text => .Side(.Edit(move text)) })
-    ftll.design.switch(mut v, t, "private", "Private repository", d.private, .Side(.Visibility))
+    side_toggle(mut v, t, "private", "Private repository", d.private, .Side(.Visibility))
     if side_publish_name(d, app.side.edit) is .Some(full) {
         ftll.design.paragraph(mut v, t, "review", full, t.ink)
         ftll.design.button(mut v, t, "publish", if d.private { "Publish privately" } else { "Publish publicly" }, .Side(.Publish(false)))

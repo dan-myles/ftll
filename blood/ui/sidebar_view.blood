@@ -123,7 +123,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
             if s.page == .Search { v.on_key(.Enter, ui.Mods {}, .Side(.Search)) }
             else {
                 side_link(mut v, t, "order", "Group by", .Time, "", if s.order == .Project { "Project" } else { "Time" })
-                ftll.design.switch(mut v, t, "working", "Working", s.working, .Side(.Working))
+                side_toggle(mut v, t, "working", "Working", s.working, .Side(.Working))
             }
         }
         if s.page == .Archive {
@@ -133,13 +133,16 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         }
     }
     if !s.selected.is_empty() && !s.held && app.side.menu == .None { side_link(mut v, t, "selection", "${s.selected.len()} selected", .Show(.Thread), "", "Actions") }
-    if app.side.hits.is_empty() { side_rows(app, mut v) }
+    if app.side.searched && app.side.hits.is_empty() {
+        ftll.design.label(mut v, t, "empty", "No matching threads", ftll.design.TEXT_UI, t.ink2)
+        v.spacer("empty-room", .Fill, .Fill)
+    } else if app.side.hits.is_empty() { side_rows(app, mut v) }
     else {
         v.scroll("search", ui.Box { h: .Fill }) { mut v =>
             for i in 0..app.side.hits.len() {
                 let hit = app.side.hits[i]
                 ftll.design.row(mut v, t, "hit-$i", hit.title, ftll.design.Row { detail: hit.snippet.clone() ?? "" })
-                v.on_click(.WatchThread(hit.thread.clone()))
+                v.on_click(.Side(.Hit(i)))
             }
         }
     }
@@ -148,4 +151,12 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         v.spacer("bottom-gap", .Hug, .Fixed(ftll.design.SPACE_X2))
     }
     if !app.side.undo.is_empty() && !s.held { side_link(mut v, t, "undo", "Thread moved", .Undo, "", "Undo") }
+}
+
+priv fn side_toggle(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, checked: bool, move msg: Msg) {
+    v.row(key, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_UI_STRONG, t.ink)
+        v.spacer("fill", .Fill, .Hug)
+        ftll.design.switch(mut v, t, "switch", title, checked, move msg)
+    }
 }

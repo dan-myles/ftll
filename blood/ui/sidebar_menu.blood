@@ -166,7 +166,22 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
 
 priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
     let menu = app.side.menu
-    if menu == .None { return }
+    if menu == .None {
+        if app.side.drag is .Some(drag) && (drag.delta <= -4.0 || drag.delta >= 4.0) {
+            let .Some(row) = app.side.list.rows.get_view(drag.slot) else { return }
+            if row.deleted { return }
+            let t = app.theme
+            let top = std.num.clamp(drag.y + drag.delta - ftll.design.SIZE_THREAD * 0.5, 0.0, std.num.max(0.0, v.height() - ftll.design.SIZE_THREAD))
+            let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.col("drag", ui.Box { h: .Fill, style: layer, pad: ui.Insets { top, left: ftll.design.SIZE_RAIL + ftll.design.SIZE_LIST_MARGIN } }) { mut v =>
+                let card = v.style(ui.Style { blocks_input: false, ..ftll.design.surface(t, .Float) })
+                v.row("ghost", ui.Box { w: .Fixed(ftll.design.SIZE_SIDEBAR - ftll.design.SIZE_LIST_MARGIN * 2.0), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: card }) { mut v =>
+                    side_title(mut v, t, row.data.title, true, 188.0)
+                }
+            }
+        }
+        return
+    }
     if menu == .Import {
         let t = app.theme
         let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })

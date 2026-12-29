@@ -68,7 +68,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     if v.begin_memo("$key-$age-${t.text_scale}", stamp) is .Some(memo) {
         let fill = if dragging { t.press } else if selected { t.select } else { t.row_ground }
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
-            fade_exit: !t.reduced_motion, transition: t.transition(ftll.design.GLIDE), clip_children: true,
+            fade_exit: !t.reduced_motion, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.GLIDE), clip_children: true,
             ..t.interactive(fill, .Rest) })
         v.row(key, ui.Box { h: .Fixed(h), align: .Center, style, pad: ui.Insets { right: ftll.design.SPACE_X3 } }) { mut v =>
             v.rect("selection", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(if selected { t.palette.copper } else { ui.Color.clear() }) }) })

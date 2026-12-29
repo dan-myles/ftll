@@ -12,11 +12,11 @@ from the reply. A disconnected or unsupported request goes to app.problem.
 | sidebar/projects.rs, threads.rs | sidebar_rows.blood | Partial. Status, pinned, unread, PR state, check state, click, selection and shelf-local drag. Missing rich hover previews. |
 | sidebar/orchestrators.rs, rail.rs | sidebar_view.blood | Partial. Uses the Hub subscription for swarms and captains. Destination pages depend on their owners. |
 | sidebar/actions.rs, menus.rs, toasts.rs | sidebar_actions.blood, sidebar_menu.blood, area_side.blood | Partial. Multi-select, grouping, shelves, read, fork, title, delete confirmation, revision-checked undo. Open in new window. Missing full toast lifecycle. |
-| sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch on Return. No hit highlighting or jump to item. |
+| sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch on Return. Jumps to a loaded matching item. Missing hit highlighting. |
 | sidebar/tabs.rs | sidebar_tabs.blood, chrome.blood | Partial. Closed-sidebar tabs, paging, open and close with neighbour selection, ⌘W. No trackpad horizontal scroll. |
 | sidebar/tests.rs, scenes/sidebar.rs, organize/scenes.rs, create/scenes.rs | sidebar_scenes.blood | Partial. Scripted snapshots only. |
 | organize/mod.rs, threads.rs, view.rs, when.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Group, pin, settle, snooze presets and typed durations and archive. Missing free-form civil times and saved view preferences. |
-| organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move. Missing checkout management, multi-machine transfer and project browser. |
+| organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move requests. Construct currently rejects moving between projects. Missing checkout management, multi-machine transfer and project browser. |
 | organize/import.rs | sidebar_import.blood | Local preview and paging, shortened warning, explicit import, preserves existing drafts. Optional conversation.txt attachment after confirmation. Cancels on shell replacement. |
 | create/mod.rs, view.rs | sidebar_create.blood, sidebar_menu.blood | Partial. Add a folder, create or clone on a known machine, refresh or cancel clones, select checkout, base branch or repository group. Missing GitHub browser and custom repository folder names. |
 | create/publish.rs | sidebar_publish.blood | Partial. Private by default, account and name review, branch, hook script preview and one-time approval. No persistent hook allowance. Command probes only, no external publish. |
@@ -26,5 +26,5 @@ Use the desktop with --scene sidebar, sidebar-menu, sidebar-rename,
 sidebar-confirm, sidebar-grouped, sidebar-groups, sidebar-working,
 sidebar-filter, sidebar-settled, sidebar-archived, sidebar-toast or
 sidebar-search. Additional scenes cover sidebar-create, sidebar-publish,
-sidebar-menu-before-forks, sidebar-side-chat, sidebar-tabs and import-conversation. Use --light for the light palette. The scripted client
+sidebar-menu-before-forks, sidebar-side-chat, sidebar-swarms, sidebar-tabs and import-conversation. Use --light for the light palette. The scripted client
 rejects live area commands. Pictures do not verify persistence across devices.
