@@ -1,0 +1,119 @@
+namespace ftll.opencode
+
+@derive(std.Json)
+priv struct Location { pub directory: str }
+
+@derive(std.Json)
+priv struct Model {
+    @std.Json(rename: "providerID")
+    pub provider: str,
+    pub id: str,
+    @std.Json(omit_empty)
+    pub variant: Option<str>,
+}
+
+@derive(std.Json)
+priv struct SessionBody {
+    pub location: Location,
+    pub permissions: Vec<Rule>,
+    @std.Json(omit_empty)
+    pub model: Option<Model>,
+}
+
+priv fn model_ref(name: str, variant: Option<str>) -> Model fails { Error } {
+    let split = name.find("/") catch { _ => fail .Invalid }
+    if split == 0 || split + 1 == name.len() { fail .Invalid }
+    Model { provider: name[0..split].clone(), id: name[split + 1..name.len()].clone(), variant: variant.clone() }
+}
+
+pub fn create_session(c: Client, directory: str, config: ftll.backend.SessionConfig) -> str
+    needs { Network } fails { Error } {
+    let body = SessionBody {
+        location: Location { directory: directory.clone() },
+        permissions: fixed_rules(),
+        model: .Some(model_ref(config.model ?? FALLBACK_MODEL, config.variant)?),
+    }
+    let created = call(c, .Post, "session", std.json.encode(body))?
+    let id = string(field(created, "data"), "id")
+    if !is_segment(id) { fail .Invalid }
+    confirm_rules(c, id, body.permissions)?
+    id
+}
+
+pub fn confirm_rules(c: Client, id: str, rules: Vec<Rule>) needs { Network } fails { Error } {
+    if !is_segment(id) { fail .Invalid }
+    let snapshot = call(c, .Get, "session/$id", "")?
+    let actual = field(field(snapshot, "data"), "permissions")
+    let expected = std.json.Value.parse(std.json.encode(rules)) catch { _ => fail .Invalid }
+    if actual != expected {
+        fail .Invalid
+    }
+}
+
+@derive(std.Json)
+priv struct FilePart { pub name: str, pub uri: str }
+
+@derive(std.Json)
+priv struct Skill { pub id: str }
+
+@derive(std.Json)
+priv struct PromptBody {
+    pub text: str,
+    pub id: str,
+    pub delivery: str = "steer",
+    @std.Json(omit_empty)
+    pub files: Vec<FilePart>,
+    @std.Json(omit_empty)
+    pub skills: Vec<Skill>,
+}
+
+priv fn file_uri(path: str) -> str fails { Error } {
+    let uri = std.bytes.Bytes.new()
+    uri.push_str("file://")
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if std.text.is_ascii_lower(b) || std.text.is_ascii_upper(b) || (b >= 48 && b <= 57)
+            || b == 47 || b == 45 || b == 95 || b == 46 || b == 126 {
+            uri.push_byte(b)
+        } else {
+            uri.push_byte(37)
+            uri.push_hex(b.to_u64(), 2, .Upper)
+        }
+    }
+    uri.to_str() catch { _ => fail .Invalid }
+}
+
+pub fn prompt_body(id: str, prompt: ftll.backend.Prompt) -> str fails { Error } {
+    let body = PromptBody { id: id.clone(), text: prompt.text.clone(), files: [], skills: [] }
+    for file in prompt.files {
+        match file {
+            .Bytes { name, mime, data } => {
+                let payload = std.enc.base64_str(data, .Standard)
+                body.files.push(FilePart { name: name.clone(), uri: "data:$mime;base64,$payload" })
+            },
+            .Path { path } => {
+                let name = ""
+                for part in path.split("/") {
+                    if !part.is_empty() { name = part.clone() }
+                }
+                body.files.push(FilePart { name, uri: file_uri(path)? })
+            },
+        }
+    }
+    for skill in prompt.skills { body.skills.push(Skill { id: skill.clone() }) }
+    std.json.encode(body)
+}
+
+pub fn send(c: Client, session: str, id: str, prompt: ftll.backend.Prompt)
+    needs { Network } fails { Error } {
+    if !is_segment(session) || !is_segment(id) { fail .Invalid }
+    if prompt.intent == .Start {
+        let active = call(c, .Get, "session/active", "")?
+        if (try field(active, "data").get(session)) is .Ok(_) { fail .Busy }
+    }
+    let body = prompt_body(id, prompt)?
+    let _ = call(c, .Post, "session/$session/prompt", body) catch {
+        Error.Http(status) if status == 409 => return,
+        e => fail e,
+    }
+}

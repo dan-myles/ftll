@@ -1,0 +1,61 @@
+namespace ftll.opencode
+
+pub struct ServerConfig {
+    pub program: str = "opencode",
+    pub home: str,
+    pub port: u16,
+    pub project_config: bool,
+}
+
+pub linear struct Server {
+    pub api: Client,
+    priv process: std.sys.IoChild,
+}
+
+pub fn stop(move server: Server) needs { std.sys.Process } {
+    let Server { api: _, process } = move server
+    std.sys.IoChild.abort(move process)
+}
+
+pub fn start(config: ServerConfig) -> Server
+    needs { Network, std.sys.Env, std.sys.Process, std.sys.Random } fails { Error } {
+    let home = config.home
+    if !home.starts_with("/") || home == "/" || config.port == 0 { fail .Invalid }
+    let password = std.enc.hex_str(std.sys.Random.bytes(32) catch { _ => fail .Entropy })
+    let cmd = std.sys.command(config.program)
+    cmd.args = ["serve", "--hostname", "127.0.0.1", "--port", "${config.port}"]
+    cmd.cwd = home.clone()
+    let env: Vec<str> = [
+        "HOME=$home", "XDG_DATA_HOME=$home/data", "XDG_STATE_HOME=$home/state",
+        "XDG_CONFIG_HOME=$home/config", "XDG_CACHE_HOME=$home/cache",
+        "OPENCODE_PASSWORD=$password",
+    ]
+    for key in ["PATH", "TMPDIR", "LANG", "USER", "SHELL"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    if !config.project_config {
+        env.push("OPENCODE_DISABLE_PROJECT_CONFIG=1")
+        env.push("OPENCODE_CONFIG_PROJECT_DISABLE=1")
+        env.push("OPENCODE_DB=$home/opencode-without-project-config.db")
+    }
+    cmd.env = .Some(move env)
+    let process = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true,
+    }) catch { _ => fail .Startup }
+    errdefer std.sys.IoChild.abort(move process)
+    let api = client(config.port, password)
+    let began = std.sys.Clock.now()
+    loop {
+        let ended = process.try_wait() catch { _ => fail .Startup }
+        if ended is .Some(_) { fail .Startup }
+        if std.sys.Clock.now() - began > 30000000000 { fail .Startup }
+        let _ = version(api) catch {
+            Error.Transport | Error.Http(503) => {
+                std.sys.Clock.sleep(std.time.millis(50))
+                continue
+            },
+            e => fail e,
+        }
+        return Server { api, process: move process }
+    }
+}

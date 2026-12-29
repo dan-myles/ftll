@@ -1,0 +1,56 @@
+namespace ftll.opencode
+
+@derive(std.Json, Eq)
+pub struct Rule {
+    pub action: str,
+    pub resource: str = "*",
+    pub effect: str,
+}
+
+pub fn fixed_rules() -> Vec<Rule> {
+    let rules = [Rule { action: "*", effect: "ask" }]
+    for action in [
+        "opencode_worktree_create", "opencode_session_rename", "opencode_session_move",
+        "opencode_session_interrupt", "opencode_artifact_create", "opencode_artifact_update",
+        "opencode_artifact_delete", "automation_*", "cd", "cancel", "classify",
+        "machine_unforward", "console_watch_*", "browser",
+    ] {
+        rules.push(Rule { action: action.clone(), effect: "deny" })
+    }
+    rules
+}
+
+pub fn candidate_rules() -> Vec<Rule> {
+    let rules = [Rule { action: "*", effect: "deny" }]
+    for action in ["read", "glob", "grep", "edit", "write", "apply_patch"] {
+        rules.push(Rule { action: action.clone(), effect: "ask" })
+    }
+    for resource in ["*.git", "*.git/*", "*.opencode/*", "*opencode.json", "*opencode.jsonc"] {
+        rules.push(Rule { action: "edit", resource: resource.clone(), effect: "deny" })
+    }
+    rules
+}
+
+pub fn permission_action(data: std.json.Value) -> (str, Option<str>) {
+    let action = string(data, "action")
+    let reason = field(data, "message").as_str()
+    let metadata = field(data, "metadata")
+    if action == "webfetch" && field(metadata, "method").as_str() is .Some(method) {
+        let verb = std.text.ascii_upper_str(method)
+        if verb != "GET" && verb != "HEAD" {
+            return ("webfetch_send", .Some(reason ?? "$method request"))
+        }
+    }
+    (action, reason)
+}
+
+test "a web request that may change something is named apart" {
+    for method in ["POST", "delete", "GET", "HEAD"] {
+        let data = std.json.Value.parse(r#"{"id":"per_f","sessionID":"root","action":"webfetch","resources":["https://api.example.com/x"],"metadata":{"method":"METHOD","url":"https://api.example.com/x"}}"#.replace("METHOD", method))?
+        let (action, reason) = permission_action(data)
+        if method == "POST" { assert reason == .Some("POST request") }
+        if method == "POST" || method == "delete" {
+            assert action == "webfetch_send"
+        } else { assert action == "webfetch" }
+    }
+}

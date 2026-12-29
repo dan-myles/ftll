@@ -1,0 +1,102 @@
+namespace ftll.opencode
+
+pub struct Snapshot {
+    pub id: str,
+    pub parent: Option<str>,
+    pub title: str,
+    pub active: bool,
+    pub history: Vec<std.json.Value>,
+    pub inbox: Vec<std.json.Value>,
+    pub permissions: Vec<std.json.Value>,
+    pub forms: Vec<std.json.Value>,
+}
+
+priv fn component(value: str) -> str {
+    let encoded = ""
+    std.enc.push_percent(mut encoded, value, .Component)
+    encoded
+}
+
+priv fn array(value: std.json.Value) -> Vec<std.json.Value> fails { Error } {
+    if !value.is_array() { fail .Invalid }
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() { out.push(value.at(i) catch { _ => fail .Invalid }) }
+    out
+}
+
+priv fn list(c: Client, path: str) -> Vec<std.json.Value> needs { Network } fails { Error } {
+    array(field(call(c, .Get, path, "")?, "data"))?
+}
+
+pub fn history(c: Client, session: str, stop_at: Option<str>) -> Vec<std.json.Value>
+    needs { Network } fails { Error } {
+    if !is_segment(session) { fail .Invalid }
+    let messages: Vec<std.json.Value> = []
+    let query = "order=desc"
+    let bytes: u64 = 0
+    for _ in 0..100 {
+        let page = call(c, .Get, "session/$session/message?limit=50&$query", "")?
+        bytes += page.encode().len()
+        if bytes > 128 * 1024 * 1024 { fail .Gap }
+        let rows = array(field(page, "data"))?
+        for message in rows {
+            messages.push(message.clone())
+            if stop_at is .Some(id) && string(message, "id") == id { return messages }
+        }
+        let cursor = string(field(page, "cursor"), "next")
+        if cursor.is_empty() { return messages }
+        query = "cursor=${component(cursor)}"
+    }
+    fail .Gap
+}
+
+pub fn session_tree(c: Client, root: str) -> Vec<str> needs { Network } fails { Error } {
+    if !is_segment(root) { fail .Invalid }
+    let ids: Vec<str> = [root.clone()]
+    let seen: Set<str> = Set.new()
+    let _ = seen.insert(root.clone())
+    let started = std.sys.Clock.now()
+    let at: u64 = 0
+    while at < ids.len() {
+        let parent = ids[at].clone()
+        let query = "limit=200"
+        loop {
+            if std.sys.Clock.now() - started > 30000000000 { fail .Gap }
+            let page = call(c, .Get, "session?parentID=$parent&$query", "")?
+            let children = array(field(page, "data"))?
+            for child in children {
+                let id = string(child, "id")
+                if !is_segment(id) || ids.len() >= 10000 || !seen.insert(id.clone()) { fail .Invalid }
+                ids.push(move id)
+            }
+            let cursor = string(field(page, "cursor"), "next")
+            if cursor.is_empty() || children.is_empty() { break }
+            query = "cursor=${component(cursor)}"
+        }
+        at += 1
+    }
+    ids
+}
+
+pub fn recover(c: Client, roots: Vec<str>) -> Vec<Snapshot> needs { Network } fails { Error } {
+    let snapshots: Vec<Snapshot> = []
+    let active = field(call(c, .Get, "session/active", "")?, "data")
+    if !active.is_object() { fail .Invalid }
+    for root in roots {
+        let ids = session_tree(c, root)?
+        for id in ids {
+            let path = "session/$id"
+            let info = field(call(c, .Get, path, "")?, "data")
+            if string(info, "id") != id { fail .Invalid }
+            snapshots.push(Snapshot {
+                id: id.clone(), parent: field(info, "parentID").as_str(), title: string(info, "title"),
+                active: active.get_view(id) is .Some(_),
+                history: history(c, id, .None)?,
+                inbox: list(c, "$path/inbox")?,
+                permissions: list(c, "$path/permission")?,
+                forms: list(c, "$path/form")?,
+            })
+        }
+    }
+    snapshots
+}

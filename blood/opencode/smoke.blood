@@ -1,0 +1,122 @@
+namespace ftll.opencode
+
+priv fn connected(c: Client) -> http.HttpStream needs { Network } fails { Error } {
+    let stream = subscribe(c)?
+    errdefer http.HttpStream.close(move stream)
+    let parser = http.SseParser.new()
+    let first = next_event(mut stream, mut parser)?
+    if string(first, "type") != "server.connected" { fail .Gap }
+    stream
+}
+
+@derive(Copy, Eq)
+priv enum Goal { Reply, Permission, Kill, Interrupt }
+
+priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str, text: str, goal: Goal)
+    needs { Network, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let parser = http.SseParser.new()
+    send(c, session, id, ftll.backend.prompt(text))?
+    let began = std.sys.Clock.now()
+    let answer = ""
+    let permitted = false
+    let stopped = false
+    while std.sys.Clock.now() - began < 90000000000 {
+        let event = next_event(mut stream, mut parser)?
+        let data = field(event, "data")
+        if string(data, "sessionID") != session { continue }
+        let kind = string(event, "type")
+        if kind == "session.text.delta" { answer.push(string(data, "delta")) }
+        if kind == "permission.asked" {
+            let (action, _) = permission_action(data)
+            let allow = goal == .Permission && action == "read" && !permitted
+            reply(c, session, string(data, "id"), allow)?
+            if allow { std.sys.Stdio.write_out("read permission answered once\n")? }
+        }
+        if kind == "permission.replied" { permitted = true }
+        if kind == "session.execution.started" {
+            if goal == .Kill { std.sys.Stdio.write_out("execution started\n")?; return }
+            if goal == .Interrupt && !stopped {
+                stopped = interrupt(c, session)?
+            }
+        }
+        if kind == "session.execution.interrupted" && stopped {
+            std.sys.Stdio.write_out("interruption confirmed\n")?
+            return
+        }
+        if kind == "session.execution.succeeded" {
+            if goal == .Permission && permitted && answer.contains("ORCHID") {
+                std.sys.Stdio.write_out("permission settled, streamed ORCHID from fixture\n")?
+                return
+            }
+            if goal == .Reply && answer.contains("READY") {
+                std.sys.Stdio.write_out("streamed READY\n")?
+                return
+            }
+            fail Error.Invalid
+        }
+        if kind == "session.execution.failed" { fail Error.Invalid }
+    }
+    fail Error.Gap
+}
+
+priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
+    needs { Network, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random }
+    fails { Error, std.sys.IoError } {
+    let server = start(config)?
+    defer stop(move server)
+    let c = server.api.clone()
+    std.sys.Stdio.write_out("OpenCode ${version(c)?} ready, $FALLBACK_MODEL\n")?
+    let stream = connected(c)?
+    defer http.HttpStream.close(move stream)
+    let session = create_session(c, config.home, ftll.backend.SessionConfig {
+        model: .Some(FALLBACK_MODEL), variant: .None,
+    })?
+    std.sys.Stdio.write_out("session created, permissions confirmed\n")?
+    run_until(c, mut stream, session, ids.next("msg")?, "Reply with only READY. Do not use tools.", .Reply)?
+    run_until(c, mut stream, session, ids.next("msg")?, "Use the read tool on ${config.home}/sample.txt and reply with only its contents.", .Permission)?
+    run_until(c, mut stream, session, ids.next("msg")?, "List the first 1000 integers in words.", .Interrupt)?
+    let last = ids.next("msg")?
+    run_until(c, mut stream, session, last, "Write 100 paragraphs about mountains.", .Kill)?
+    (session, last)
+}
+
+priv fn exercise(config: ServerConfig)
+    needs { Network, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs }
+    fails { Error, std.sys.IoError } {
+    std.sys.write_text("${config.home}/sample.txt", "ORCHID")?
+    let ids = Ids {}
+    let (session, last) = before_restart(config, mut ids)?
+    std.sys.Stdio.write_out("killed server mid-run\n")?
+    let replacement = start(config)?
+    defer stop(move replacement)
+    let c = replacement.api.clone()
+    let stream = connected(c)?
+    defer http.HttpStream.close(move stream)
+    let snapshots = recover(c, [session.clone()])?
+    let root = snapshots[0]
+    let found = false
+    for message in root.history {
+        if string(message, "id") == last { found = true }
+    }
+    if !found || root.active || !root.permissions.is_empty() || !root.forms.is_empty() { fail Error.Gap }
+    std.sys.Stdio.write_out("recovered session and interrupted prompt, no pending requests\n")?
+    run_until(c, mut stream, session, ids.next("msg")?, "Reply with only READY. Do not use tools.", .Reply)?
+}
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, http.TlsNone } {
+        let home = std.sys.Env.var("FTLL_SMOKE_HOME") ?? ""
+        if !home.contains("/ftll-o1-") || std.sys.Env.var("HOME") != .Some(home.clone()) { return 2 }
+        let port = std.num.parse_u64(std.sys.Env.var("FTLL_SMOKE_PORT") ?? "") ?? 0
+        if port < 10000 || port > 65535 { return 2 }
+        try {
+            exercise(ServerConfig { home, port: port.to_u16(), project_config: false })?
+            0
+        } catch {
+            Error.Http(status) => { std.sys.Stdio.eprintln("HTTP $status"); 1 },
+            Error.Startup => { std.sys.Stdio.eprintln("startup failed"); 1 },
+            Error.Invalid => { std.sys.Stdio.eprintln("invalid response or failed run"); 1 },
+            Error.Gap => { std.sys.Stdio.eprintln("stream gap"); 1 },
+            _ => { std.sys.Stdio.eprintln("smoke failed"); 1 },
+        }
+    }
+}

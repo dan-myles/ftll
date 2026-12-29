@@ -1,0 +1,50 @@
+namespace ftll.opencode
+
+pub fn subscribe(c: Client) -> http.HttpStream needs { Network } fails { Error } {
+    let req = request(c, .Get, "event")?.with_timeout(http.ClientTimeout {
+        connect_ms: 5000, headers_ms: 10000, idle_ms: 45000, total_ms: 0,
+    })
+    let stream = http.HttpStream.open(req, http.StreamConfig {
+        allow_http: true, allow_private_ips: true,
+    }) catch { _ => fail .Transport }
+    errdefer http.HttpStream.close(move stream)
+    if !stream.is_ok() { fail .Http(stream.status()) }
+    stream
+}
+
+pub fn next_event(mut stream: http.HttpStream, mut parser: http.SseParser) -> std.json.Value
+    needs { Network } fails { Error } {
+    let item = stream.next_sse(mut parser) catch { _ => fail .Gap }
+    let .Some(event) = item else { fail .Gap }
+    std.json.Value.parse(event.data) catch { _ => fail .Gap }
+}
+
+pub fn interrupt(c: Client, session: str) -> bool needs { Network } fails { Error } {
+    if !is_segment(session) { fail .Invalid }
+    let result = call(c, .Post, "session/$session/interrupt?resume=true", "")?
+    field(result, "interrupted").as_bool() ?? false
+}
+
+pub fn reply(c: Client, session: str, permission: str, allow: bool)
+    needs { Network } fails { Error } {
+    if !is_segment(session) || !is_segment(permission) { fail .Invalid }
+    let body = if allow { r#"{"decision":"once"}"# } else {
+        r#"{"decision":"reject","message":"The user declined this request. Do not retry it; continue without it, or ask the user how to proceed."}"#
+    }
+    let _ = call(c, .Post, "session/$session/permission/$permission/reply", body)?
+}
+
+@derive(Copy)
+pub struct Ids { priv last: u64 = 0 }
+
+pub fn Ids.next(mut ids: Ids, prefix: str) -> str needs { std.sys.Random, std.sys.Clock } fails { Error } {
+    let alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let now = (std.time.wall_ns() / 1000000).to_u64() * 4096
+    ids.last = if now > ids.last { now + 1 } else { ids.last + 1 }
+    let text = std.bytes.Bytes.new()
+    text.push_str("${prefix}_")
+    text.push_hex(ids.last & 0xffffffffffff, 12, .Lower)
+    let random = std.sys.Random.bytes(14) catch { _ => fail .Entropy }
+    for b in random { text.push_byte(alphabet.byte(b.to_u64() % 62)) }
+    text.to_str() catch { _ => fail .Invalid }
+}

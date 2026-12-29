@@ -1,0 +1,72 @@
+namespace ftll.opencode
+
+pub const OPENCODE_VERSION: str = "2.4.6"
+pub const FALLBACK_MODEL: str = "opencode/big-pickle"
+pub const RESPONSE_BYTES: u64 = 64 * 1024 * 1024
+
+pub struct Client {
+    priv port: u16,
+    priv authorization: str,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    Transport,
+    Http(u16),
+    Invalid,
+    Version,
+    Startup,
+    Entropy,
+    Busy,
+    Gap,
+}
+
+pub fn client(port: u16, password: str) -> Client {
+    let auth = std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard)
+    Client { port, authorization: "Basic $auth" }
+}
+
+pub fn is_segment(id: str) -> bool {
+    if id.is_empty() || id.len() > 256 || id == "." || id == ".." { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+            || c == '.' || c == '_' || c == '-' || c == ':' || c == '@') { return false }
+    }
+    true
+}
+
+priv fn request(c: Client, method: http.Method, path: str) -> http.ClientRequest fails { Error } {
+    http.ClientRequest.new(method, "http://127.0.0.1:${c.port}/api/$path")
+        .with_header("Authorization", c.authorization) catch { _ => fail .Invalid }
+}
+
+pub bundle Network = { std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, http.Tls }
+
+priv fn call(c: Client, method: http.Method, path: str, body: str) -> std.json.Value
+    needs { Network } fails { Error } {
+    let req = request(c, method, path)?
+        .with_timeout(http.ClientTimeout { connect_ms: 5000, total_ms: 30000 })
+    if !body.is_empty() { req = req.with_json_body(body) }
+    let s = http.HttpStream.open(req, http.StreamConfig {
+        allow_http: true, allow_private_ips: true, max_body_bytes: .Some(RESPONSE_BYTES),
+    }) catch { _ => fail .Transport }
+    defer http.HttpStream.close(move s)
+    if !s.is_ok() { fail .Http(s.status()) }
+    let bytes = s.read_all_bytes() catch { _ => fail .Transport }
+    if bytes.is_empty() { return .Null }
+    std.json.Value.parse_bytes(bytes) catch { _ => fail .Invalid }
+}
+
+priv fn field(obj: std.json.Value, key: str) -> std.json.Value {
+    obj.get(key) ?? std.json.Value.Null
+}
+
+priv fn string(obj: std.json.Value, key: str) -> str {
+    field(obj, key).as_str() ?? ""
+}
+
+pub fn version(c: Client) -> str needs { Network } fails { Error } {
+    let info = call(c, .Get, "info", "")?
+    if string(info, "version") != OPENCODE_VERSION { fail .Version }
+    OPENCODE_VERSION
+}
