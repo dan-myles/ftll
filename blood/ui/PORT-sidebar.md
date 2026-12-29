@@ -6,6 +6,12 @@ watch its thread. Only the selected transcript's snapshot can acknowledge
 its finished count. A shelf change offers Undo with the placement revision
 from the reply. A disconnected or unsupported request goes to app.problem.
 
+The sidebar and composer use the project's last successful explicit choice
+of project folder or fresh worktree. The device setting supplies the default
+until then. Known non-Git projects use the project folder. The window host
+saves and restores the choices in window.json. Choosing a machine or a group
+of repositories leaves the project's choice alone.
+
 | Rust source under native/crates/ftll-ui/src | Blood under blood/ui | Coverage |
 | --- | --- | --- |
 | sidebar/mod.rs, layout.rs, list.rs | sidebar.blood, sidebar_events.blood, sidebar_rows.blood | Partial. Stable indexed rows, project and time order, named groups, Working, Inbox, folds, held placement and visible range. Active ungrouped side chats follow a visible parent, with descendants shown at one depth. |

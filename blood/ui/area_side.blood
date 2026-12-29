@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct SideArea {
+    workspaces: Map<str, bool> = Map.new()
+    workspace_dirty: bool = false
+    workspace_request: Option<(u64, ftll.protocol.ProjectId, bool)> = .None
     civil: bool = false
     hover: Option<u64> = .None
     hover_generation: u64 = 0
@@ -215,6 +218,12 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.placing.remove(serial) is .Some(id) && reply is .Core(.Placed { before, revision, .. }) {
                 app.side.undo.push(SideUndo { thread: move id, before, revision })
             }
+            if app.side.workspace_request is .Some((request, project, worktree)) && request == serial {
+                if reply is .Core(.Thread { thread }) && thread.project == project {
+                    side_keep_workspace(mut app.side, thread.project, worktree)
+                }
+                app.side.workspace_request = .None
+            }
             if app.side.opening == .Some(serial) {
                 app.side.opening = .None
                 if reply is .Core(.Thread { thread }) {
@@ -241,6 +250,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.setup.pending == .Some(serial) { app.side.setup.pending = .None }
             let _ = app.side.placing.remove(serial)
             let _ = app.side.undo_requested.remove(serial)
+            if app.side.workspace_request is .Some((request, _, _)) && request == serial { app.side.workspace_request = .None }
             if app.side.opening == .Some(serial) { app.side.opening = .None }
             if app.side.search == .Some(serial) { app.side.search = .None }
             app.problem = reason.clone()

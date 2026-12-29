@@ -38,7 +38,7 @@ priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs
     if app.creating.is_some() { return }
     if app.project_id.value.is_empty() { app.problem = "Select a project first"; return }
     app.serial += 1
-    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone(), model: app.prompts.model.clone() }
+    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone(), model: app.prompts.model.clone(), workspace: side_default_workspace(app, app.project_id) }
     let context = RequestContext {
         thread: app.thread.clone(), window: app.transcript.host,
         running: false, serial: app.serial, ordinal: 0

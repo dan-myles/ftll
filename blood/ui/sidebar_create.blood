@@ -75,18 +75,34 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
     }
 }
 
+// Only the kind of workspace survives a restart. A saved worktree default
+// always creates a fresh checkout, never a second thread in the old path.
+priv fn side_default_workspace(app: App, project: ftll.protocol.ProjectId) -> ftll.protocol.WorkspaceChoice {
+    if app.side.list.project_index.lookup(project) is .Some(p) && app.side.list.projects[p].git == .Some(false) { return .Local }
+    let worktree = app.side.workspaces.lookup(project.value) ?? setup_worktree(app.preferences)
+    if worktree { .NewWorktree {} } else { .Local }
+}
+
+priv fn side_keep_workspace(mut side: SideArea, project: ftll.protocol.ProjectId, worktree: bool) {
+    let previous = side.workspaces.lookup(project.value)
+    if previous == .Some(worktree) || (previous.is_none() && side.workspaces.len() >= 512) { return }
+    side.workspaces.insert(project.value.clone(), worktree)
+    side.workspace_dirty = true
+}
+
 priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
     let t = app.theme
     let projects = app.side.list.projects
     ftll.design.paragraph(mut v,t,"help","A new thread in ${projects[owner].name}. Its agent, files and git live on that machine.",t.ink2)
     side_machines(app, mut v, .Some(owner))
+    let use_tree = side_default_workspace(app, projects[owner].id) is .NewWorktree
     if app.side.setup.pick_host {
         ftll.design.rule(mut v,t,"line")
         v.row("actions",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.button(mut v,t,"options","Workspace options",.Side(.WorkspaceOptions),ftll.design.Button { tone: .Quiet })
             v.spacer("gap",.Fill,.Hug)
             ftll.design.button(mut v,t,"cancel","Cancel",.Side(.Cancel),ftll.design.Button { tone: .Quiet })
-            ftll.design.button(mut v,t,"start","Start thread",.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
+            ftll.design.button(mut v,t,"start",if use_tree { "Start in new worktree" } else { "Start thread" },.Side(.Workspace(owner,use_tree)),ftll.design.Button { tone: .Primary, large: true })
         }
         return
     }
@@ -96,7 +112,7 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
         side_link(mut v, t, "member-$p", project.name, .Member(p), ftll.design.GLYPH_FOLDER, if app.side.setup.members.contains(p) { "✓" } else { "" })
     }
     if app.side.setup.members.is_empty() {
-        ftll.design.button(mut v,t,"start","Start thread",.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
+        ftll.design.button(mut v,t,"start","Start in project folder",.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
         if projects[owner].git != .Some(false) {
             ftll.design.field(mut v, t, "base", "Base branch (optional)", app.side.edit, { move text => .Side(.Edit(move text)) })
             side_option(mut v, t, "New worktree", .Workspace(owner, true))
@@ -105,7 +121,7 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
 }
 
 priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
-    if app.side.opening.is_some() || app.side.menu != .Workspace(owner) { return }
+    if app.side.opening.is_some() || app.side.menu != .Workspace(owner) || owner >= app.side.list.projects.len() { return }
     if app.side.setup.machine is .Some(id) {
         let issue = thread_host_issue(app,id)
         if !issue.is_empty() { app.problem = "$issue. Choose another machine or Automatic."; return }
@@ -132,7 +148,10 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
         workspace = .NewWorktree { base: if base.is_empty() { .None } else { .Some(base.clone()) } }
     }
     let on_: ftll.protocol.placement.Place = if app.side.setup.machine is .Some(id) { .Machine { machine: id.clone() } } else { .Auto }
-    let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: move project, workspace: move workspace, on_: move on_ }))
+    let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: project.clone(), workspace: move workspace, on_: move on_ }))
+    if !app.side.setup.pick_host && app.side.setup.members.is_empty() {
+        app.side.workspace_request = .Some((serial, move project, worktree))
+    }
     app.side.opening = .Some(serial)
     app.side.menu = .None
     app.side.list.release_order()
@@ -199,7 +218,8 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
             app.side.list.release_order()
             app.notice = .Some(note.clone() ?? "Added ${project.name}")
             if app.side.opening.is_none() {
-                let id = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.id.clone() }))
+                let workspace: ftll.protocol.WorkspaceChoice = if project.git == .Some(false) { .Local } else { side_default_workspace(app, project.id) }
+                let id = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.id.clone(), workspace: move workspace }))
                 app.side.opening = .Some(id)
             }
         }
