@@ -1,0 +1,95 @@
+namespace ftll.chief
+
+pub fn presence(db: ftll.store.Db, dir: str) -> Option<ftll.protocol.chief.Presence> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT c.project,c.paused,s.thread,s.machine,s.placing,s.id FROM chief c LEFT JOIN captains s ON s.id='chief'", [])?
+    if rows.is_empty() { return .None }
+    let row = rows[0]
+    let p = ftll.protocol.chief.Presence { state: .Starting, drive_revision: ftll.captain.summary(db, "chief")?.revision, audit_revision: db.integer("SELECT coalesce(max(id),0) FROM chief_audit", [])?.to_u64() }
+    if row[0] is .Text(id) { p.project = .Some(ftll.protocol.ProjectId { value: id.clone() }) }
+    if row[3] is .Text(m) { p.machine = .Some(ftll.protocol.MachineId { value: m.clone() }) }
+    if row[2] is .Text(t) {
+        p.thread = .Some(ftll.protocol.ThreadId { value: t.clone() })
+        p.state = .Idle
+        if ftll.captain.locate(db, dir, t)? is .Some(found) && found.running { p.state = .Working }
+    } else if row[5] is .Text(_) && row[4] is .Null { p.state = .NoHost }
+    if row[1].integer()? != 0 { p.state = .Paused }
+    .Some(move p)
+}
+
+pub fn today(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.chief.Today needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let usage = tokens(db, now)?
+    let fleet = ftll.construct.machines(db)?
+    let t = ftll.protocol.chief.Today { running: [], batches: 0, waiting_on_you: 0, issues: [], online: 0, offline: 0, budget: BUDGET.to_u64(), tokens: usage.spent.to_u64(), reserved: usage.held.to_u64(), paused: paused(db)? }
+    for m in fleet { if m.status == .Online { t.online += 1 } else { t.offline += 1 } }
+    let home = db.optional("SELECT project FROM chief WHERE project IS NOT NULL", [])? ?? ""
+    for log in db.strings("SELECT log FROM mirrors", [])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        for row in mirror.query("SELECT coalesce(json_extract(p.json,'$.name'),t.project),count(*) FROM threads t LEFT JOIN projects p ON p.id=t.project WHERE json_extract(t.json,'$.status')='running' AND t.project!=?1 GROUP BY 1", [.Text(home.clone())])? {
+            let name = row[0].text()?
+            let count = row[1].integer()?.to_u32()
+            let merged = false
+            for i in 0..t.running.len() {
+                if t.running[i].first == name { t.running[i].second += count; merged = true; break }
+            }
+            if !merged { t.running.push(ftll.protocol.Pair { first: name, second: count }) }
+        }
+    }
+    t.running.sort_by { a, b => if a.second == b.second { std.text.cmp(a.first, b.first) } else if a.second > b.second { .Less } else { .Greater } }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='swarm_batches'", [])? != 0 {
+        t.batches = db.integer("SELECT count(*) FROM swarm_batches WHERE state='running'", [])?.to_u32()
+    }
+    t.waiting_on_you = ftll.construct.queue_snapshot(db, dir, now)?.total
+    t.ideas_today = db.integer("SELECT count(*) FROM chief_ideas WHERE state='routed' AND routed BETWEEN unixepoch(?1/1000,'unixepoch','localtime','start of day','utc')*1000 AND ?1", [.Integer(now)])?.to_u32()
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issues'", [])? != 0 {
+        t.open_issues = db.integer("SELECT count(*) FROM issues WHERE status!='closed' AND merged_into IS NULL", [])?.to_u32()
+        for row in db.query("SELECT seq,priority,title FROM issues WHERE status!='closed' AND merged_into IS NULL ORDER BY priority,updated DESC LIMIT 5", [])? {
+            t.issues.push(ftll.protocol.Triple { first: row[0].integer()?.to_u64(), second: row[1].integer()?.to_u8(), third: row[2].text()? })
+        }
+        let counts = db.query("SELECT count(*) FILTER(WHERE route IN ('pending','assigned','queued') AND coalesce(enabled,1) AND a.id IS NULL),
+            count(*) FILTER(WHERE route='active'),count(*) FILTER(WHERE route='fixed'),count(*) FILTER(WHERE route='waiting' AND coalesce(enabled,1)),
+            count(*) FILTER(WHERE route='pending' AND coalesce(enabled,1) AND a.id IS NOT NULL) FROM issues i LEFT JOIN cleanup_settings s ON s.repo=i.repo
+            LEFT JOIN cleanup_activation a ON a.repo=i.repo AND a.approved=0 AND i.risk IS NULL WHERE route IS NOT NULL", [])?
+        let c = counts[0]
+        t.cleanup = ftll.protocol.feedback.CleanupCounts { queued: c[0].integer()?.to_u32(), fixing: c[1].integer()?.to_u32(), fixed: c[2].integer()?.to_u32(), needs_you: c[3].integer()?.to_u32(), activation: c[4].integer()?.to_u32() }
+    }
+    for row in db.query("SELECT id,thread,state,at,coalesce(deadline,at) FROM chief_errands ORDER BY settled IS NULL DESC,at DESC LIMIT 20", [])? {
+        let state: ftll.protocol.chief.ErrandState = match row[2].text()? {
+            "starting" | "sending" => .Starting
+            "running" | "stopping" => .Running
+            "finished" => .Finished
+            "partial" => .Partial
+            _ => .Failed
+        }
+        let item = ftll.protocol.chief.Errand { id: row[0].text()?, state, at_: row[3].integer()?, deadline: row[4].integer()? }
+        if row[1] is .Text(thread) { item.thread = .Some(ftll.protocol.ThreadId { value: thread.clone() }) }
+        t.errands.push(move item)
+    }
+    t
+}
+
+pub fn snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.chief.Chief needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let result = ftll.protocol.chief.Chief { state: .Off, today: today(db, dir, now)?, at_: now }
+    if presence(db, dir)? is .Some(p) {
+        result.state = p.state
+        result.machine = p.machine.clone()
+        result.project = p.project.clone()
+        result.thread = p.thread.clone()
+    }
+    for row in db.query("SELECT p.id,p.run,p.path,p.text,d.thread FROM chief_proposals p JOIN dream_runs d ON p.run=d.id WHERE p.decision IS NULL ORDER BY p.id LIMIT 25", [])? {
+        let proposal = ftll.protocol.chief.Proposal { id: row[0].integer()?.to_u64(), run: row[1].integer()?.to_u64(), path: row[2].text()?, text: row[3].text()? }
+        if row[4] is .Text(thread) { proposal.thread = .Some(ftll.protocol.ThreadId { value: thread.clone() }) }
+        result.proposals.push(move proposal)
+    }
+    result
+}
+
+pub fn activity(db: ftll.store.Db, limit: i64) -> Vec<ftll.protocol.chief.Activity> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let entries: Vec<ftll.protocol.chief.Activity> = []
+    for row in db.query("SELECT a.action,a.target,a.summary,a.reason,a.outcome,a.at,i.id FROM chief_audit a LEFT JOIN chief_ideas i ON i.audit=a.id AND i.state='routed' ORDER BY a.id DESC LIMIT ?1", [.Integer(limit)])? {
+        let item = ftll.protocol.chief.Activity { action: row[0].text()?, target: ftll.captain.optional(row[1]), summary: row[2].text()?, reason: row[3].text()?, outcome: row[4].text()?, at_: row[5].integer()? }
+        if row[6] is .Integer(n) { item.idea = .Some(n.to_u64()) }
+        entries.push(move item)
+    }
+    entries
+}

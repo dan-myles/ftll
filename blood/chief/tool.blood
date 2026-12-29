@@ -1,0 +1,97 @@
+namespace ftll.chief
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Choice { title: str, @std.Json(omit_empty) changes: str = "" }
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case", deny_unknown_fields)
+priv enum Action {
+    Today
+    Activity { limit: u32 = 20 }
+    Errand { brief: str, output: Option<str> = .None, minutes: u32 = 30, turns: u32 = 30 }
+    FollowUp { what: str, owner: Option<str> = .None, check_in_minutes: u32 = 60 }
+    FollowUps
+    CloseFollowUp { id: i64 }
+    Decide { question: str, options: Vec<Choice>, recommended: Option<u64> = .None, reason: Option<str> = .None }
+}
+
+priv fn change(db: ftll.store.Db, thread: str, request: str, action: Action, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.optional("SELECT outcome FROM captain_receipts WHERE request=?1", [.Text("chief/tool/$request")])? is .Some(saved) { return saved.clone() }
+    let result = match action {
+        .FollowUp { what, owner, check_in_minutes } => {
+            if what.trim().is_empty() { fail ftll.captain.reject("bad_request", "Give the follow-up a subject") }
+            let every = std.num.min(10080, std.num.max(5, check_in_minutes.to_i64())) * 60000
+            let _ = db.execute("INSERT INTO chief_followups(what,owner,check_at,state,at,every) VALUES(?1,?2,?3,'open',?4,?5)", [.Text(what.trim()), ftll.captain.nullable(owner), .Integer(now + every), .Integer(now), .Integer(every)])?
+            let id = db.rowid()
+            audit(db, Audit { request: request.clone(), action: "follow_up", outcome: "follow-up $id added" }, now)?
+            "{\"follow_up\":$id}"
+        }
+        .CloseFollowUp { id } => {
+            let _ = db.execute("UPDATE chief_followups SET state='closed' WHERE id=?1", [.Integer(id)])?
+            audit(db, Audit { request: request.clone(), action: "close_follow_up", outcome: "follow-up $id closed" }, now)?
+            "{\"closed\":$id}"
+        }
+        .Decide { question, options, recommended, .. } => {
+            if question.trim().is_empty() || question.trim().len() > 300 || options.len() < 2 || options.len() > 4 { fail ftll.captain.reject("bad_request", "Ask a question with two to four choices") }
+            let seen: Set<str> = Set.new()
+            let clean: Vec<Choice> = []
+            for option in options {
+                let title = option.title.trim()
+                if title.is_empty() || title.len() > 120 || option.changes.len() > 300 || !seen.insert(title.clone()) { fail ftll.captain.reject("bad_request", "Use distinct, short options") }
+                clean.push(Choice { title, changes: option.changes.trim() })
+            }
+            let index = ftll.store.Value.Null
+            if recommended is .Some(i) {
+                if i >= options.len() { fail ftll.captain.reject("bad_request", "Recommendation is outside the list") }
+                index = .Integer(i.to_i64())
+            }
+            let _ = db.execute("INSERT OR IGNORE INTO chief_choices(request,thread,question,options,recommended,state,at) VALUES(?1,?2,?3,?4,?5,'waiting',?6)", [.Text(request.clone()), .Text(thread.clone()), .Text(question.trim()), .Text(std.json.encode(clean)), index, .Integer(now)])?
+            let id = db.integer("SELECT id FROM chief_choices WHERE request=?1", [.Text(request.clone())])?
+            "{\"entry\":\"choice:$id\",\"wire\":\"Draw each option with entry=<this key> pick=<its index>, or patch it with ->.\"}"
+        }
+        _ => fail .Invalid
+    }
+    let _ = db.execute("INSERT INTO captain_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text("chief/tool/$request"), .Text(result.clone()), .Integer(now)])?
+    result
+}
+
+priv fn invoke(db: ftll.store.Db, dir: str, thread: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if !is_chief(db, thread)? { fail ftll.captain.reject("forbidden", "ftll_chief is Construct's own tool") }
+    let action = std.json.decode<Action>(args) catch { _ => fail ftll.captain.reject("bad_request", "Invalid chief action") }
+    match action {
+        .Today => ftll.protocol.ToolResult.json(today(db, dir, now)?)
+        .Activity { limit } => {
+            let entries = activity(db, std.num.min(100, std.num.max(1, limit.to_i64())))?
+            ftll.protocol.ToolResult.ok("{\"activity\":${std.json.encode(entries)}}")
+        }
+        .Errand { brief, output, minutes, turns } => {
+            let spec = ftll.protocol.chief.ErrandSpec { brief: brief.clone(), output: output.clone(), minutes, turns }
+            let id = start(db, dir, request, spec, now)?
+            ftll.protocol.ToolResult.ok("{\"id\":\"$id\",\"result\":\"errands/$id.md\"}")
+        }
+        .FollowUps => {
+            let list = db.optional("SELECT json_group_array(json_object('id',id,'what',what,'owner',owner,'check_at',check_at,'checks',checks)) FROM (SELECT * FROM chief_followups WHERE state='open' ORDER BY check_at LIMIT 100)", [])? ?? "[]"
+            ftll.protocol.ToolResult.ok("{\"follow_ups\":$list}")
+        }
+        _ => {
+            db.batch("BEGIN IMMEDIATE")?
+            errdefer db.rollback()
+            let result = change(db, thread, request, action, now)?
+            db.commit()?
+            ftll.protocol.ToolResult.ok(result)
+        }
+    }
+}
+
+pub fn tool_at(db: ftll.store.Db, dir: str, thread: str, _project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error } {
+    invoke(db, dir, thread, request, args, now) catch {
+        ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+}
+
+pub fn tool(db: ftll.store.Db, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, std.sys.Env, ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let dir = ftll.construct.default_data_dir() catch { _ => fail .Invalid }
+    tool_at(db, dir, thread, project, request, args, now)?
+}

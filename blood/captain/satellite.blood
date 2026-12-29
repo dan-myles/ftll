@@ -75,21 +75,25 @@ pub enum Delivery {
 // The owner changes its claim and queues the command in the same transaction.
 // Only the construct's outbox pump talks to a satellite.
 pub fn dispatch(db: ftll.store.Db, request: str, machine: str, command: ftll.protocol.CoreCommand, now: i64) -> Delivery needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
-    let encoded = std.json.encode(command)
+    match queue(db, request, machine, std.json.encode(command), now)? {
+        .Queued { .. } => .Pending
+        .Delivered(.Ok { reply }) => {
+            let result = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
+            .Reply(move result)
+        }
+        _ => .Failed
+    }
+}
+
+pub fn queue(db: ftll.store.Db, request: str, machine: str, encoded: str, now: i64) -> ftll.construct.State needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     for row in db.query("SELECT machine,command FROM outbox WHERE request=?1", [.Text(request.clone())])? {
         if row[0].text()? != machine || row[1].text()? != encoded { fail reject("conflict", "The request is bound to a different satellite command") }
-        match ftll.construct.outbox_state(db, request)? {
-            .Some(.Queued { .. }) => return .Pending
-            .Some(.Delivered(.Ok { reply })) => {
-                let result = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
-                return .Reply(move result)
-            }
-            _ => return .Failed
-        }
+        let .Some(state) = ftll.construct.outbox_state(db, request)? else { fail .Invalid }
+        return state.clone()
     }
     if ftll.construct.outbox_waiting(db, machine)? >= ftll.construct.MAX_QUEUED { fail reject("conflict", "Satellite queue full") }
     let expires = now + 86400000
-    let _ = db.execute("INSERT INTO outbox(request,machine,command,queued_at,expires_at) VALUES(?1,?2,?3,?4,?5)", [.Text(request.clone()), .Text(machine.clone()), .Text(encoded), .Integer(now), .Integer(expires)])?
+    let _ = db.execute("INSERT INTO outbox(request,machine,command,queued_at,expires_at) VALUES(?1,?2,?3,?4,?5)", [.Text(request.clone()), .Text(machine.clone()), .Text(encoded.clone()), .Integer(now), .Integer(expires)])?
     emit(db, now, "{\"event\":\"placement.queued\",\"request\":${std.json.encode(request)},\"machine\":${std.json.encode(machine)},\"expires_at\":$expires}")?
-    .Pending
+    .Queued { machine: machine.clone(), expires_at: expires }
 }

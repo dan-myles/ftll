@@ -1,0 +1,96 @@
+namespace ftll.chief
+
+pub const BUDGET: i64 = 2000000
+pub const RESERVE: i64 = 100000
+
+pub fn paused(db: ftll.store.Db) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT coalesce(pause_reason,'a person paused it') FROM chief WHERE paused=1", [])?
+}
+
+pub fn is_chief(db: ftll.store.Db, thread: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT count(*) FROM captain_sessions WHERE captain='chief' AND thread=?1", [.Text(thread.clone())])? == 1
+}
+
+pub struct Tokens { pub spent: i64, pub held: i64 }
+
+pub fn tokens(db: ftll.store.Db, now: i64) -> Tokens needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let day = now - now % 86400000
+    let spent = db.integer("SELECT coalesce(sum(tokens),0) FROM chief_usage WHERE at>=?1", [.Integer(day)])?
+    let held = db.integer("SELECT coalesce(sum(tokens),0) FROM chief_reservations WHERE released=0 AND at>=?1", [.Integer(now - 7200000)])?
+    Tokens { spent, held }
+}
+
+pub enum Launch { Threads(u32), Batch(u32) }
+
+pub fn reserve(db: ftll.store.Db, request: str, launch: Launch, running: u32, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.integer("SELECT count(*) FROM chief_reservations WHERE request=?1", [.Text(request.clone())])? != 0 { return }
+    if paused(db)?.is_some() { fail ftll.captain.reject("conflict", "Construct is paused") }
+    let count = match launch {
+        .Threads(n) => {
+            if n > 6 || running > 6 - n { fail ftll.captain.reject("conflict", "Construct can run six threads at once") }
+            n
+        }
+        .Batch(n) => {
+            if n > 20 { fail ftll.captain.reject("conflict", "Construct can launch at most 20 items in a batch") }
+            if db.integer("SELECT count(*) FROM swarm_batches b JOIN captain_sessions s ON b.by=s.thread WHERE s.captain='chief' AND b.state='running'", [])? >= 2 {
+                fail ftll.captain.reject("conflict", "Construct has two batches running")
+            }
+            n
+        }
+    }
+    let cost = count.to_i64() * RESERVE
+    let usage = tokens(db, now)?
+    if usage.spent > BUDGET - cost - usage.held { fail ftll.captain.reject("conflict", "That would pass today's token budget") }
+    let _ = db.execute("INSERT INTO chief_reservations(request,tokens,at) VALUES(?1,?2,?3)", [.Text(request.clone()), .Integer(cost), .Integer(now)])?
+}
+
+pub struct Audit {
+    pub request: str
+    pub action: str
+    pub target: Option<str> = .None
+    pub reason: str = "(no reason given)"
+    pub outcome: str
+}
+
+pub fn audit(db: ftll.store.Db, entry: Audit, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO chief_audit(action,target,summary,reason,outcome,request,at) VALUES(?1,?2,?1,?3,?4,?5,?6)", [.Text(entry.action.clone()), ftll.captain.nullable(entry.target), .Text(entry.reason.clone()), .Text(entry.outcome.clone()), .Text(entry.request.clone()), .Integer(now)])?
+    let _ = db.execute("DELETE FROM chief_audit WHERE at<?1", [.Integer(now - 7776000000)])?
+}
+
+priv fn control(db: ftll.store.Db, dir: str, request: str, pause: bool, until: Option<i64>, stop: bool, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.integer("SELECT EXISTS(SELECT 1 FROM chief_audit WHERE request=?1 AND action IN ('chief.pause','chief.resume'))", [.Text(request.clone())])? != 0 { return }
+    if until is .Some(at) && at <= now { fail ftll.captain.reject("bad_request", "Choose a future time to resume Construct") }
+    let timer: ftll.store.Value = if until is .Some(deadline) { .Integer(deadline) } else { .Null }
+    let _ = db.execute("UPDATE chief SET paused=?1,pause_reason=CASE WHEN ?1 THEN 'a person paused it' END,resume_at=?2,updated=?3 WHERE id=1", [.Integer(if pause { 1 } else { 0 }), timer, .Integer(now)])?
+    audit(db, Audit { request: request.clone(), action: if pause { "chief.pause" } else { "chief.resume" }, outcome: "done" }, now)?
+    if !stop { return }
+    for row in db.query("SELECT log,machine FROM mirrors", [])? {
+        let log = row[0].text()?
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        for run in mirror.query("SELECT id,thread FROM runs WHERE status='running'", [])? {
+            let thread = run[1].text()?
+            if ftll.captain.crew_of(db, thread)? != .Some("chief") && db.integer("SELECT count(*) FROM chief_errands WHERE settled IS NULL AND thread=?1", [.Text(thread.clone())])? == 0 { continue }
+            let cmd = ftll.protocol.CoreCommand.RunInterrupt { thread: ftll.protocol.ThreadId { value: thread.clone() }, run: ftll.protocol.RunId { value: run[0].text()? } }
+            let _ = ftll.captain.dispatch(db, "$request/stop/$thread", row[1].text()?, cmd, now)?
+        }
+    }
+}
+
+priv fn due(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT resume_at FROM chief WHERE paused=1 AND resume_at<=?1", [.Integer(now)])? {
+        let at = row[0].integer()?
+        let _ = db.execute("UPDATE chief SET paused=0,pause_reason=NULL,resume_at=NULL,updated=?1 WHERE paused=1 AND resume_at=?2", [.Integer(now), .Integer(at)])?
+        audit(db, Audit { request: "chief/resume/$at", action: "chief.resume", outcome: "The scheduled pause ended." }, now)?
+    }
+    if paused(db)?.is_some() || db.integer("SELECT count(*) FROM captains WHERE id='chief'", [])? == 0 { return }
+    for row in db.query("SELECT id,what,owner,checks FROM chief_followups WHERE state='open' AND check_at<=?1 ORDER BY check_at LIMIT 20", [.Integer(now)])? {
+        let id = row[0].integer()?
+        let checks = row[3].integer()? + 1
+        let owner = if row[2] is .Text(who) { " (waiting on $who)" } else { "" }
+        let what = row[1].text()?
+        let summary = if checks >= 3 { "Follow-up $id has stalled after $checks checks$owner: $what. Tell the user." } else { "Follow-up $id is due (check $checks)$owner: $what" }
+        let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,summary,detail,origin,at) VALUES('chief','automation_fired',?1,'close it with ftll_chief close_follow_up when it is done',?2,?3)", [.Text(summary), .Text("followup:$id:$checks"), .Integer(now)])?
+        let _ = db.execute("UPDATE chief_followups SET checks=?2,check_at=check_at+every,state=CASE WHEN ?2>=3 THEN 'stalled' ELSE 'open' END WHERE id=?1", [.Integer(id), .Integer(checks)])?
+    }
+}

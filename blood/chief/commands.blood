@@ -1,0 +1,100 @@
+namespace ftll.chief
+
+priv fn open_chief(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let _ = db.execute("INSERT OR IGNORE INTO chief(id,created,updated) VALUES(1,?1,?1)", [.Integer(now)])?
+    if paused(db)?.is_some() { return }
+    let made = db.optional("SELECT project FROM chief WHERE project IS NOT NULL", [])?
+    let project = made.clone() ?? ""
+    if made.is_none() {
+        let previous = db.optional("SELECT machine FROM outbox WHERE request='chief/project'", [])?
+        let host = if previous is .Some(m) { m.clone() } else { ftll.construct.home_machine(ftll.construct.machines(db)?, .None)? }
+        match ftll.captain.dispatch(db, "chief/project", host, .ScratchCreate {}, now)? {
+            .Pending => return
+            .Reply(.Thread { thread }) => {
+                project = thread.project.value.clone()
+                let _ = db.execute("UPDATE chief SET project=?1,updated=?2 WHERE id=1", [.Text(project.clone()), .Integer(now)])?
+                let _ = ftll.captain.dispatch(db, "chief/project-thread", host, .ThreadDelete { thread: thread.id.clone() }, now)?
+            }
+            _ => fail ftll.captain.reject("unreachable", "Construct could not create its scratch project")
+        }
+    }
+    if db.integer("SELECT count(*) FROM captains WHERE id='chief'", [])? == 0 {
+        let settings = ftll.protocol.hub.project.Settings { goal: .Some("Be the user's Chief of Staff across every project and machine."), coalesce_ms: .Some(600000), wakes_per_hour: .Some(20), rotate_turns: .Some(30), rotate_hours: .Some(12) }
+        ftll.captain.appoint(db, dir, .Create { captain: ftll.protocol.captain.CaptainId { value: "chief" }, project: ftll.protocol.ProjectId { value: project.clone() }, name: "Construct", settings }, now)?
+    }
+    if ftll.captain.read(db, "chief", ftll.protocol.captain.AGENTS, .None)?.revision == 0 {
+        let _ = ftll.captain.revise(db, ftll.captain.Change { id: "chief", path: ftll.protocol.captain.AGENTS, text: CHARTER, actor: .System, expected: .Some(0) }, now)?
+    }
+    if ftll.captain.read(db, "chief", "skills/canvas.md", .None)?.text != CANVAS {
+        let _ = ftll.captain.revise(db, ftll.captain.Change { id: "chief", path: "skills/canvas.md", text: CANVAS, actor: .System }, now)?
+    }
+}
+
+priv fn review(db: ftll.store.Db, request: str, proposal: u64, revision: Option<u64>, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT path,text,decision FROM chief_proposals WHERE id=?1", [.Integer(proposal.to_i64())])?
+    if rows.is_empty() { fail ftll.captain.reject("not_found", "Unknown proposal") }
+    let row = rows[0]
+    let decision = if revision.is_some() { "promoted" } else { "dismissed" }
+    if row[2] is .Text(previous) {
+        if previous != decision { fail ftll.captain.reject("conflict", "Already reviewed") }
+        return
+    }
+    let path = row[0].text()?
+    if path != ftll.protocol.chief.PROFILE && path != ftll.protocol.captain.AGENTS { fail ftll.captain.reject("bad_request", "Invalid proposal path") }
+    if revision.is_some() {
+        let _ = ftll.captain.revise(db, ftll.captain.Change { id: "chief", actor: .User, path: path.clone(), text: row[1].text()?, append: true, expected: revision }, now)?
+    }
+    let _ = db.execute("UPDATE chief_proposals SET decision=?2 WHERE id=?1", [.Integer(proposal.to_i64()), .Text(decision.clone())])?
+    audit(db, Audit { request: request.clone(), action: "chief.proposal", target: .Some(path), outcome: decision }, now)?
+}
+
+priv fn undo(db: ftll.store.Db, request: str, idea: u64, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT state,json_extract(lead,'$.captain'),json_extract(lead,'$.project') FROM chief_ideas WHERE id=?1", [.Integer(idea.to_i64())])?
+    if rows.is_empty() { fail ftll.captain.reject("not_found", "Unknown idea") }
+    let row = rows[0]
+    if row[0].text()? == "withdrawn" { return }
+    if row[0].text()? != "routed" { fail ftll.captain.reject("conflict", "This idea was not sent") }
+    let named = row[1] is .Text(_)
+    let table = if named { "captain_inbox" } else { "hub_inbox" }
+    let column = if named { "captain" } else { "project" }
+    let target = if named { row[1].text()? } else { row[2].text()? }
+    if db.execute("DELETE FROM $table WHERE origin=?1 AND wake IS NULL", [.Text("idea:$idea")])? == 0 {
+        let _ = db.execute("INSERT OR IGNORE INTO $table($column,kind,summary,detail,origin,at) VALUES(?1,'project_message',?2,'Stop planning this idea. Report any work already started.',?3,?4)", [.Text(target.clone()), .Text("The user withdrew idea $idea"), .Text("idea:withdraw:$idea"), .Integer(now)])?
+    }
+    let _ = db.execute("UPDATE chief_ideas SET state='withdrawn' WHERE id=?1", [.Integer(idea.to_i64())])?
+    audit(db, Audit { request: request.clone(), action: "chief.undo_idea", target: .Some(target), outcome: "withdrawn" }, now)?
+}
+
+pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    due(db, now)?
+    if db.integer("SELECT count(*) FROM chief WHERE project IS NULL", [])? != 0 { open_chief(db, dir, now)? }
+    db.commit()?
+    for id in db.strings("SELECT id FROM chief_errands WHERE settled IS NULL ORDER BY at", [])? {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        advance(db, dir, id, now)?
+        db.commit()?
+    }
+}
+
+pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.chief.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if cmd is .Activity { return std.json.encode(ftll.protocol.chief.Reply.Activity { entries: activity(db, 100)? }) }
+    if cmd is .Errand { spec } { return std.json.encode(ftll.protocol.chief.Reply.Errand { id: start(db, dir, request, spec, now)? }) }
+    if cmd.changes() {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        match cmd {
+            .Open => open_chief(db, dir, now)?
+            .Pause { stop_work } => control(db, dir, request, true, .None, stop_work, now)?
+            .PauseUntil { until, stop_work } => control(db, dir, request, true, .Some(until), stop_work, now)?
+            .Resume => control(db, dir, request, false, .None, false, now)?
+            .Review { proposal, revision } => review(db, request, proposal, revision, now)?
+            .UndoIdea { idea } => undo(db, request, idea, now)?
+            _ => fail .Invalid
+        }
+        db.commit()?
+    }
+    std.json.encode(ftll.protocol.chief.Reply.Chief { value: snapshot(db, dir, now)? })
+}
