@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    fleet: FleetPreferences = FleetPreferences {}
     connection: Connection = Connection {}
     services: SettingsServices = SettingsServices {}
     vault: VaultEditor = VaultEditor {}
@@ -26,6 +27,7 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    Hub(ftll.protocol.hub.Command)
     Reconnect
     Resend(ftll.protocol.RequestId, ftll.protocol.CoreCommand, ftll.protocol.placement.Delivery)
     Upgrade(str)
@@ -37,6 +39,9 @@ pub enum PreferenceRequest {
     StartLocal
     Nearby
     Pair(str)
+    ConfirmPair(str)
+    CancelPair(str)
+    Machine(ftll.protocol.machine.Command)
     Login
     Executor(ftll.protocol.executor.Command)
     Assign(ftll.protocol.config.Assignment)
@@ -46,6 +51,7 @@ pub enum PreferenceRequest {
 }
 
 pub enum PreferenceReply {
+    Hub(ftll.protocol.hub.Event)
     Queued(ftll.protocol.RequestId)
     Backup(ftll.protocol.backup.Status)
     Update(ftll.protocol.UpdateStatus)
@@ -54,6 +60,10 @@ pub enum PreferenceReply {
     Secrets(Vec<ftll.protocol.secret.Info>)
     Setup(ftll.protocol.setup.Reply)
     Connected(str)
+    Phrase(str)
+    Joining
+    Joined(str)
+    Diagnosis(ftll.protocol.machine.Diagnosis)
     Nearby(Vec<str>)
     Completed
     Project(str)
@@ -62,6 +72,9 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Diagnose(ftll.protocol.MachineId)
+    Swarm(ftll.protocol.hub.Command)
+    Duty(str, ftll.protocol.settings.Level, Option<bool>)
     Connection(ConnectionAction)
     Service(SettingsRequest)
     Tool(ToolEdit)
@@ -141,6 +154,14 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let p = std.mem.replace(mut app.preferences, Preferences {})
     match move action {
+        .Diagnose(machine) => diagnose(mut p, move machine)
+        .Swarm(command) => change_swarm(mut p, move command)
+        .Duty(key, level, on) => {
+            let previous = std.mem.replace(mut p.level, move level)
+            let value: Option<std.json.Value> = if on is .Some(enabled) { .Some(.Bool { value: enabled }) } else { .None }
+            p.submit(key, value)
+            p.level = move previous
+        }
         .Connection(event) => connection_update(mut p, move event, mut cmds)
         .Service(request) => service_request(mut p, move request)
         .Tool(edit) => tool_edit(mut p, move edit)

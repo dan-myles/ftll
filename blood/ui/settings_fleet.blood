@@ -1,0 +1,128 @@
+namespace ftll.ui
+
+pub struct FleetPreferences {
+    hosts: Map<str, ftll.protocol.fleet.Host> = Map.new()
+    diagnoses: Map<str, ftll.protocol.machine.Diagnosis> = Map.new()
+    running: Map<str, bool> = Map.new()
+    messages: Map<str, bool> = Map.new()
+}
+
+priv fn diagnose(mut p: Preferences, move id: ftll.protocol.MachineId) needs { Client } {
+    let request: PreferenceRequest = .Machine(.Diagnose { machine: .Some(id.clone()) })
+    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    if reply is .Diagnosis(report) && report.machine == id {
+        p.error = ""
+        p.fleet.diagnoses.insert(id.value.clone(), report.clone())
+    } else { p.error = "No report for this machine." }
+}
+
+priv fn change_swarm(mut p: Preferences, move command: ftll.protocol.hub.Command) needs { Client } {
+    let reply = Client.preferences(.Hub(move command), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    p.error = ""
+    match reply {
+        .Hub(.Enabled { project }) => p.fleet.running.insert(project.value.clone(), true)
+        .Hub(.Disabled { project }) => p.fleet.running.insert(project.value.clone(), false)
+        .Hub(.Configured { project, settings }) => {
+            if settings.accept_messages is .Some(allow) { p.fleet.messages.insert(project.value.clone(), allow) }
+        }
+        _ => p.error = "The project did not confirm the change."
+    }
+}
+
+priv fn swarms_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    for level in p.targets {
+        let .Project { project } = level else { continue }
+        let name = project.value
+        let enabled = p.fleet.running.lookup(name) ?? false
+        let allow = p.fleet.messages.lookup(name) ?? true
+        let command: ftll.protocol.hub.Command = if enabled { .Disable { project: project.clone() } } else { .Enable { project: project.clone() } }
+        ftll.design.rule(mut v, t, "rule-$name")
+        v.row(name, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: if enabled { "Running" } else { "Off" }, status: .Some(if enabled { .Running } else { .Idle }) })
+            ftll.design.label(mut v, t, "label", "Allow messages", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.switch(mut v, t, "messages", "Allow messages to $name", allow, .Preferences(.Swarm(.Configure {
+                project: project.clone(), settings: ftll.protocol.hub.project.Settings { accept_messages: .Some(!allow) }
+            })))
+            ftll.design.button(mut v, t, "toggle", if enabled { "Stop swarm" } else { "Start swarm" }, .Preferences(.Swarm(move command)))
+        }
+    }
+}
+
+priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES, ftll.protocol.fleet.THREE_D]
+    let titles = ["Runs threads", "Builds", "Devices", "3D"]
+    let duties = ftll.protocol.fleet.Duty.all()
+    v.row("head", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.spacer("machine", .Fill, .Hug)
+        for title in titles {
+            v.col(title, ui.Box { w: .Fixed(ftll.design.SIZE_HOME_SYMBOL), align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "label", title, ftll.design.TEXT_UI_STRONG, t.ink)
+            }
+        }
+    }
+    for level in p.targets {
+        if level is .Project { continue }
+        let title = match level { .Machine { machine } => machine.value.clone(), _ => "Defaults" }
+        ftll.design.rule(mut v, t, "before-$title")
+        v.row(title, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.col("name", ui.Box {}) { mut v => ftll.design.label(mut v, t, "name", title, ftll.design.FONT_BODY_STRONG, t.ink) }
+            for i in 0..keys.len() {
+                let key = keys[i]
+                let own = p.synced.get(key, level)
+                let origin = own.is_some()
+                let value = own ?? p.synced.get(key, .Global) ?? .Null
+                let enabled = value.as_bool() ?? (i == 0)
+                v.col(key, ui.Box { w: .Fixed(ftll.design.SIZE_HOME_SYMBOL), gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+                    let why = ""
+                    if p.fleet.hosts.get_view(title) is .Some(host) {
+                        for cap in host.capabilities {
+                            if cap.key == duties[i].name() && cap.state == .Unavailable { why = cap.reason.clone() ?? "Unavailable" }
+                        }
+                    }
+                    if !why.is_empty() { ftll.design.paragraph(mut v, t, "why", why, t.ink3, ftll.design.FONT_CAPTION) }
+                    else {
+                        ftll.design.switch(mut v, t, "enabled", "${titles[i]} · $title", enabled, .Preferences(.Duty(key.clone(), level.clone(), .Some(!enabled))))
+                        if origin {
+                            ftll.design.button(mut v, t, "inherit", "Use default", .Preferences(.Duty(key.clone(), level.clone(), .None)), ftll.design.Button { tone: .Quiet })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+    match p.page {
+        .Swarms => swarms_view(p, t, mut v)
+        .WorkerTools => tool_matrix(p, t, mut v)
+        .Diagnostics => {
+            for level in p.targets {
+                let .Machine { machine } = level else { continue }
+                v.col(machine.value, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    v.row("machine", ui.Box { align: .Center }) { mut v =>
+                        ftll.design.row(mut v, t, "name", machine.value)
+                        ftll.design.button(mut v, t, "check", "Run checks", .Preferences(.Diagnose(machine.clone())))
+                    }
+                    if p.fleet.diagnoses.get_view(machine.value) is .Some(report) {
+                        for i in 0..report.findings.len() {
+                            let finding = report.findings[i]
+                            let status: ftll.design.Status = match finding.verdict { .Ok => .Done, .Note => .Idle, .Fail => .Failed }
+                            ftll.design.row(mut v, t, "finding-$i", finding.sentence, ftll.design.Row { status: .Some(status) })
+                        }
+                    }
+                }
+                ftll.design.rule(mut v, t, "after-${machine.value}")
+            }
+        }
+        .ThisMac => {
+            if p.construct.is_empty() { ftll.design.paragraph(mut v, t, "unknown", "This Mac’s role is unavailable.", t.ink2) }
+            else {
+                ftll.design.row(mut v, t, "role", if p.local { "This Mac runs your construct" } else { "Client of ${p.construct}" }, ftll.design.Row { detail: p.construct.clone() })
+                ftll.design.button(mut v, t, "backups", "Backups", .Preferences(.Page(.Backups)))
+            }
+        }
+        _ => return false
+    }
+    true
+}

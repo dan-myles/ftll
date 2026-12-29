@@ -40,7 +40,18 @@ priv fn scripted_setup(request: PreferenceRequest, state: Preferences) -> Prefer
         .Nearby => .Nearby(["Iris", "orbit"])
         .Pair(name) => {
             if !state.setup.nearby.contains(name) { fail Unavailable { reason: "That construct is no longer nearby." } }
-            .Connected(name.clone())
+            .Phrase("harbor velvet orbit cinder maple quartz")
+        }
+        .ConfirmPair(name) if state.setup.pairing && state.setup.nearby.get_cloned(state.setup.selected) == .Some(name.clone()) => .Connected(name.clone())
+        .CancelPair(_) if state.setup.pairing => .Completed
+        .Machine(.Reach { reach: .Lan }) if state.setup.here => .Completed
+        .Machine(.DevicePair { role: .Satellite, .. }) if state.setup.here => .Joining
+        .Machine(.List) if state.setup.waiting => .Joined("forge")
+        .Machine(.Diagnose { machine: .Some(id) }) => {
+            .Diagnosis(ftll.protocol.machine.Diagnosis { machine: id.clone(), at_: 0, findings: [
+                ftll.protocol.machine.Finding { verdict: .Ok, sentence: "The data folder is writable." },
+                ftll.protocol.machine.Finding { verdict: .Ok, sentence: "OpenCode is running." }
+            ] })
         }
         .Setup(.State) => .Setup(.Progress { progress: ftll.protocol.setup.Progress { step: .Welcome, finished: false } })
         .Setup(.Save { progress }) => .Setup(.Progress { progress: progress.clone() })
@@ -76,10 +87,11 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             "ob-welcome-commander" => ob.here = true
             "ob-welcome-starting" => ob.busy = "Starting FTLL"
             "ob-commander" | "ob-commander-join" => { ob.step = .Commander; ob.here = name == "ob-commander" }
-            "ob-connect" | "ob-connect-refused" | "ob-connect-busy" | "ob-connecting" => {
+            "ob-connect" | "ob-connect-asking" | "ob-connect-refused" | "ob-connect-busy" | "ob-connecting" => {
                 ob.here = false
                 ob.pairing = true
                 ob.nearby = ["Iris", "orbit"]
+                if name == "ob-connect-asking" { ob.phrase = "harbor velvet orbit cinder maple quartz" }
                 if name == "ob-connect-refused" { app.preferences.error = "This Mac wasn’t approved." }
                 if name == "ob-connecting" || name == "ob-connect-busy" { ob.busy = "Connecting to Iris" }
             }
@@ -101,7 +113,11 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 if name == "ob-tools-installing" { ob.busy = "Installing Executor…" }
             }
             "ob-project" | "ob-project-chosen" => { ob.step = .Project; if name == "ob-project-chosen" { ob.repo = "dan-myles/ftll" } }
-            "ob-machines" => ob.step = .Machines
+            "ob-machines" | "ob-machines-pairing" | "ob-machines-joined" => {
+                ob.step = .Machines
+                ob.waiting = name == "ob-machines-pairing"
+                if name == "ob-machines-joined" { ob.joined = "forge" }
+            }
             "ob-done" | "ob-done-login" | "ob-done-installing" | "ob-paired" => {
                 ob.step = .Done
                 ob.here = name != "ob-paired"

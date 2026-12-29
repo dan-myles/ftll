@@ -2,6 +2,9 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Hub(.Enable { project, .. }) => .Hub(.Enabled { project: project.clone() })
+        .Hub(.Disable { project }) => .Hub(.Disabled { project: project.clone() })
+        .Hub(.Configure { project, settings }) => .Hub(.Configured { project: project.clone(), settings: settings.clone() })
         .Reconnect => .Connected(state.construct.clone())
         .Resend(id, .MessageSend { .. }, .WhenOnline { ttl }) if ttl > 0 => .Queued(id.clone())
         .Service(command) => scripted_service(command, state)?
@@ -34,6 +37,14 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "forge" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "ftll" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "website" } })
+    p.fleet.running.insert("ftll", true)
+    p.fleet.hosts.insert("Iris", ftll.protocol.fleet.Host {
+        roles: ftll.protocol.fleet.Roles { build: true, build_slots: 4, devices: true }, builds_running: 1, device_capacity: 2
+    })
+    p.fleet.hosts.insert("forge", ftll.protocol.fleet.Host {
+        roles: ftll.protocol.fleet.Roles { build: true, build_slots: 8, devices: false },
+        capabilities: [ftll.protocol.fleet.Capability { key: "devices", state: .Unavailable, reason: .Some("Requires macOS") }]
+    })
     if service_scene(mut p, name) { p.refresh_rows(); app.preferences = move p; return .Some(move app) }
     if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
     if name == "settings-search" { p.searching = true; p.query = "worktree" }

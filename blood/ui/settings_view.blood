@@ -54,6 +54,14 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
             v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>
                 v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
                     if p.directory { settings_directory(p, t, mut v) }
+                    else if p.page == .Keybindings && p.query.is_empty() {
+                        ftll.design.label(mut v, t, "keys", p.page.title(), ftll.design.BRAND_PAGE_TITLE, t.ink)
+                        for command in commands(app) {
+                            if command.shortcut.is_empty() { continue }
+                            ftll.design.row(mut v, t, command.id, command.title, ftll.design.Row { meta: command.shortcut.clone() })
+                            ftll.design.rule(mut v, t, "after-${command.id}")
+                        }
+                    }
                     else { settings_page(p, t, mut v) }
                 }
             }
@@ -103,7 +111,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
         }
     }
     if !results && (p.page == .Accounts || p.page == .Secrets) { vault_view(p, t, mut v); return }
-    let special = !results && service_view(p, t, mut v)
+    let special = !results && (fleet_view(p, t, mut v) || service_view(p, t, mut v))
     if special && p.rows.is_empty() { return }
     if p.rows.is_empty() {
         ftll.design.paragraph(mut v, t, "empty", if results { "No matching settings" } else { "This page is unavailable." }, t.ink2)

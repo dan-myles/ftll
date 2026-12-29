@@ -6,6 +6,9 @@ pub struct Onboarding {
     here: bool = false
     pairing: bool = false
     nearby: Vec<str> = []
+    phrase: str = ""
+    waiting: bool = false
+    joined: str = ""
     selected: u64 = 0
     report: Option<ftll.protocol.setup.Report> = .None
     found: Vec<ftll.protocol.setup.Found> = []
@@ -34,6 +37,7 @@ pub enum SetupAction {
     Manage(bool)
     Repo(str)
     Start
+    AddMachine
     Tour
 }
 
@@ -79,7 +83,15 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
     }
     if p.setup.pairing {
         let .Some(name) = p.setup.nearby.get_cloned(p.setup.selected) else { fail Unavailable { reason: "Choose a nearby construct." } }
-        let .Connected(machine) = setup_request(p, .Pair(move name))? else { fail Unavailable { reason: "Pairing was not confirmed." } }
+        if p.setup.phrase.is_empty() {
+            let .Phrase(words) = setup_request(p, .Pair(move name))? else { fail Unavailable { reason: "Could not request approval." } }
+            if std.text.split_whitespace(words).len() != 6 { fail Unavailable { reason: "Ask for a new pairing request." } }
+            p.setup.phrase = move words
+            return
+        }
+        p.setup.phrase.zeroize()
+        let .Connected(machine) = setup_request(p, .ConfirmPair(name.clone()))? else { fail Unavailable { reason: "Pairing was not confirmed." } }
+        if machine != name { fail Unavailable { reason: "The construct changed. Ask again." } }
         p.construct = move machine
         p.local = false
         p.setup.pairing = false
@@ -155,7 +167,13 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
             settle_step(mut p, "$name is the first project")?
         }
         .Machines => {
-            let text = "Only ${p.construct}, for now"
+            if p.setup.waiting && !skip {
+                let .Joined(machine) = setup_request(p, .Machine(.List))? else { fail Unavailable { reason: "Waiting for the machine to join." } }
+                p.setup.waiting = false
+                p.setup.joined = move machine
+                return
+            }
+            let text = if p.setup.joined.is_empty() { "Only ${p.construct}, for now" } else { "${p.setup.joined} joined" }
             settle_step(mut p, move text)?
         }
         .Done => {
@@ -182,7 +200,15 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
     match move action {
         .Begin => p.setup = Onboarding { open: true }
         .Role(here) => p.setup.here = here
-        .Nearby(i) => p.setup.selected = i
+        .Nearby(i) => { if p.setup.phrase.is_empty() && i < p.setup.nearby.len() { p.setup.selected = i } }
+        .AddMachine => {
+            if p.setup.step != .Machines || !p.setup.here || p.setup.waiting { return }
+            let result = try setup_request(p, .Machine(.Reach { reach: .Lan }))
+            if !(result is .Ok(.Completed)) { p.error = "Could not enable local network access."; return }
+            let pair = try setup_request(p, .Machine(.DevicePair { role: .Satellite }))
+            if pair is .Ok(.Joining) { p.setup.waiting = true }
+            else { p.error = "Could not create a pairing link." }
+        }
         .Manage(on) => p.setup.managed = on
         .Repo(text) => p.setup.repo = move text
         .Include(item) => {
@@ -194,6 +220,12 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Back => {
             p.setup.busy = ""
             if p.setup.tour is .Some(i) { p.setup.tour = if i > 0 { .Some(i - 1) } else { .None } }
+            else if !p.setup.phrase.is_empty() {
+                p.setup.phrase.zeroize()
+                if p.setup.nearby.get_cloned(p.setup.selected) is .Some(name) {
+                    let _ = setup_request(p, .CancelPair(move name)) catch { Unavailable { reason } => { p.error = move reason; return } }
+                }
+            }
             else if p.setup.pairing { p.setup.pairing = false }
             else if p.setup.step == .Welcome { if p.open { p.setup.open = false } }
             else if !p.setup.here && p.setup.step == .Done { p.setup.step = .Welcome }
