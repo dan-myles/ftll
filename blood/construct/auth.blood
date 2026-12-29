@@ -44,6 +44,12 @@ priv fn normalized(role: str, scopes: Vec<ftll.protocol.machine.Scope>, defaults
 }
 
 pub fn issue(db: ftll.store.Db, issuer: Caller, role: ftll.protocol.Role, scopes: Vec<ftll.protocol.machine.Scope>, ttl_secs: i64, now: i64, fleet: Option<str>) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    issue_expected(db, issuer, role, scopes, ttl_secs, now, fleet, .None)?
+}
+
+// An unused service code reserves its machine in device. Redemption replaces
+// that reservation with the device id. Relay admission needs the unmodified hash.
+priv fn issue_expected(db: ftll.store.Db, issuer: Caller, role: ftll.protocol.Role, scopes: Vec<ftll.protocol.machine.Scope>, ttl_secs: i64, now: i64, fleet: Option<str>, expected: Option<str>) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if ttl_secs < 1 || ttl_secs > 86400 { fail Rejected { code: "bad_request", message: "A pairing link lasts between 1 second and 1 day" } }
     let name = role_name(role)?
     if fleet.is_some() && role != .Satellite { fail bad_request() }
@@ -60,10 +66,15 @@ pub fn issue(db: ftll.store.Db, issuer: Caller, role: ftll.protocol.Role, scopes
     if db.integer("SELECT count(*) FROM pairing_codes WHERE used_at IS NULL AND expires>?1", [.Integer(now)])? >= MAX_OPEN_CODES {
         fail Rejected { code: "conflict", message: "Too many unused pairing codes" }
     }
+    let reservation: ftll.store.Value = .Null
+    if expected is .Some(machine) {
+        if role != .Satellite || device_name(machine)? != machine { fail bad_request() }
+        reservation = .Text("machine:$machine")
+    }
     let code = fresh(16)?
     let duties: ftll.store.Value = match fleet { .None => .Null, .Some(s) => .Text(s.clone()) }
-    let _ = db.execute("INSERT INTO pairing_codes(hash,role,scopes,created,expires,fleet) VALUES(?1,?2,?3,?4,?5,?6)",
-        [.Blob(secret_hash(code)?), .Text(name), .Text(std.text.join(grants, ",")), .Integer(now), .Integer(std.i64.saturating_add(now, ttl_secs * 1000)), move duties])?
+    let _ = db.execute("INSERT INTO pairing_codes(hash,role,scopes,created,expires,fleet,device) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        [.Blob(secret_hash(code)?), .Text(name), .Text(std.text.join(grants, ",")), .Integer(now), .Integer(std.i64.saturating_add(now, ttl_secs * 1000)), move duties, move reservation])?
     db.commit()?
     move code
 }
@@ -143,8 +154,8 @@ pub fn admit(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer, local: s
     let id = "dev_${fresh(5)?}"
     if code is .Some(c) {
         let digest = secret_hash(c)?
-        let n = db.execute("UPDATE pairing_codes SET used_at=?1,device=?2 WHERE hash=?3 AND used_at IS NULL AND expires>?1 AND role=?4",
-            [.Integer(now), .Text(id.clone()), .Blob(digest.clone()), .Text(role.clone())])?
+        let n = db.execute("UPDATE pairing_codes SET used_at=?1,device=?2 WHERE hash=?3 AND used_at IS NULL AND expires>?1 AND role=?4 AND (device IS NULL OR device=?5)",
+            [.Integer(now), .Text(id.clone()), .Blob(digest.clone()), .Text(role.clone()), .Text("machine:$name")])?
         if n != 1 { fail auth_error("Unknown, used, expired or wrong-role pairing code") }
         let _ = db.execute("INSERT INTO devices(id,name,role,scopes,status,token_hash,created,last_seen,endpoint,fleet)
             SELECT ?1,?2,role,scopes,'active',?3,?4,?4,?5,fleet FROM pairing_codes WHERE hash=?6",

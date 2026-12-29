@@ -1,0 +1,75 @@
+namespace ftll.construct
+
+@derive(Copy)
+priv enum ServiceAccess {
+    None
+    Ssh(u64)
+    Provision(u64)
+}
+
+// Only task_for creates Command work after caller.allow. A scheduled job
+// belongs to its registered subject. An uplink can never mint a pairing.
+priv fn service_access(task: Task) -> ServiceAccess {
+    if task.subject != "ssh" && task.subject != "provision" { return .None }
+    match task.work {
+        .Job { .. } => { if task.slot != 0 { return .None } }
+        .Command { json, .. } => {
+            if task.slot == 0 { return .None }
+            let .Ok(request) = try std.json.Value.parse(json) else { return .None }
+            defer wipe_json(move request)
+            let tag = field(request, "command") ?? ""
+            if (command_scope(tag, request) ?? "") != "admin" { return .None }
+            if task.subject == "ssh" && tag != "machine.ssh_add" && tag != "machine.ssh_remove" { return .None }
+            if task.subject == "provision" && !tag.starts_with("provision.") { return .None }
+        }
+        _ => return .None
+    }
+    if task.subject == "ssh" { .Ssh(task.slot) } else { .Provision(task.slot) }
+}
+
+priv fn service_denied() -> Rejected {
+    Rejected { code: "forbidden", message: "Service installation requires an authorized fleet job" }
+}
+
+pub fn Live.pair_satellite(live: Live, machine: str, ttl_secs: u64, fleet: Option<Vec<ftll.protocol.fleet.Duty>>) -> ftll.protocol.machine.Pairing needs { std.sys.Clock } fails { Rejected } {
+    let slot = match live.service { .Ssh(s) | .Provision(s) => s, .None => fail service_denied() }
+    if ttl_secs == 0 || ttl_secs > 86400 { fail bad_request() }
+    let command = ftll.protocol.machine.Command.DevicePair { role: .Satellite, ttl_secs: .Some(ttl_secs.to_u32()), fleet: fleet.clone() }
+    let bytes = exchange(live,.None,.Pair(slot),.None,.Some(machine.clone()),std.bytes.of_str(std.json.encode(command)),5000)?
+    defer bytes.zeroize()
+    std.json.decode_bytes<ftll.protocol.machine.Pairing>(bytes) catch { _ => fail bad_request() }
+}
+
+priv fn service_caller(db: ftll.store.Db, state: Broker, slot: u64) -> Caller needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if slot == 0 { return .Owner }
+    let .Some(session) = state.sessions.get_view(slot) else { fail service_denied() }
+    if session.satellite { fail service_denied() }
+    if session.caller is .Device { id, scopes } {
+        if !scopes.contains("admin") || db.integer("SELECT count(*) FROM devices WHERE id=?1 AND role='client' AND status='active' AND instr(',' || scopes || ',', ',admin,')>0", [.Text(id.clone())])? != 1 { fail service_denied() }
+    }
+    session.caller.clone()
+}
+
+priv fn dispatch_services(db: ftll.store.Db, listener: Listener, state: Broker, mut calls: Vec<LiveCall>) needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } {
+    let i = calls.len()
+    while i > 0 {
+        i -= 1
+        let .Pair(slot) = calls[i].io else { continue }
+        let .Some(call) = calls.try_remove(i) else { continue }
+        let LiveCall { machine, payload, answer, deadline, .. } = move call
+        defer payload.zeroize()
+        let result: Result<Vec<u8>, Rejected> = try {
+            if std.sys.Clock.now() >= deadline { fail offline() }
+            let .Some(name) = machine else { fail bad_request() }
+            let caller = service_caller(db, state, slot)?
+            let command = std.json.decode_bytes<ftll.protocol.machine.Command>(payload) catch { _ => fail bad_request() }
+            let pairing = device_pair(db, listener, caller, command, now_ms(), .Some(name.clone()))?
+            defer std.text.zeroize(mut pairing.link)
+            .Ok(std.bytes.of_str(std.json.encode(pairing)))
+        } catch {
+            Rejected { code, message } => .Err(Rejected { code, message })
+            _ => .Err(Rejected { code: "internal", message: "Could not issue a satellite pairing" })
+        }
+        finish_live(move answer, move result)
+    }
+}

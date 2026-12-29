@@ -11,11 +11,13 @@ pub struct Live {
     priv calls: std.sync.Sink<LiveCall>
     priv wake: std.sys.Waker
     priv tail: Option<TailRequest> = .None
+    priv service: ServiceAccess = .None
     priv origin: Option<(str,u64)> = .None
 }
 
 priv fn scoped_live(owner: LiveOwner, task: Task) -> Live {
     let live = Live { calls: owner.calls.sink(), wake: owner.wake.share() }
+    live.service = service_access(task)
     if task.work is .Uplink { machine, generation, .. } { live.origin = .Some((machine.clone(),generation)) }
     if task.work is .Uplink { tag: "executor.mcp", generation, .. } && !task.notice {
         live.tail = .Some(TailRequest { slot: task.slot, id: task.id, stamp: task.stamp, generation })

@@ -96,3 +96,20 @@ test "the transport bridge isolates TCP slots and preserves the authenticated en
         bridge.stop()
     }
 }
+
+test "service pairing preserves relay hash and reserves a single satellite name" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let code = issue_expected(db, .Owner, .Satellite, [], 60, 0, .Some("builds"), .Some("builder"))?
+        assert db.integer("SELECT count(*) FROM pairing_codes WHERE hash=?1", [.Blob(secret_hash(code)?)])? == 1
+        let peer = Peer { remote: true, secure: true }
+        let hello = ftll.protocol.Hello { protocol: 156, name: "other", role: .Satellite, auth: .Some("code:$code:${fresh(32)?}") }
+        assert refused(db, hello, peer)?
+        hello.name = "builder"
+        assert admit(db, hello, peer, "", 4)? is .Device { .. }
+        assert db.integer("SELECT count(*) FROM devices d JOIN pairing_codes p ON d.id=p.device WHERE d.name='builder' AND d.fleet='builds' AND p.used_at=4", [])? == 1
+        hello.auth = .Some("code:$code:${fresh(32)?}")
+        assert refused(db, hello, peer)?
+    }
+}

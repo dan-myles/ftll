@@ -55,46 +55,49 @@ priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, co
             }
             fail .Invalid
         }
-        .DevicePair { role, scopes, ttl_secs, host, transport, fleet } => {
-            let preferred = if listener.config is .Some(config) { config.transport.clone() } else { "tcp" }
-            let selected = transport.clone() ?? preferred.clone()
-            if selected != "tcp" && selected != "iroh" { fail bad_request() }
-            let address = if host is .Some(h) {
-                ftll.link.Endpoint.parse("$h:${listener.endpoint.port}") catch { _ => fail bad_request() }
-            } else { listener.endpoint.clone() }
-            let target: Option<ftll.link.IrohTarget> = .None
-            if selected == "iroh" {
-                target = .Some(pair_target(listener,address,host.is_some())?)
-            }
-            let ttl = (ttl_secs ?? 900).to_i64()
-            let roles: Option<str> = .None
-            if fleet is .Some(duties) {
-                let names: Vec<str> = []
-                for duty in duties {
-                    names.push(match duty { .Threads => "threads", .Builds => "builds", .Devices => "devices", .ThreeD => "3d" })
-                }
-                roles = .Some(std.text.join(names, ","))
-            }
-            let code = issue(db, caller, role, scopes, ttl, now, roles)?
-            let fingerprint = ftll.link.base32(listener.fingerprint)
-            let join = match move target {
-                .Some(t) => {
-                    fingerprint = t.id.clone()
-                    ftll.link.Join.Iroh(move t,move code)
-                }
-                .None => ftll.link.Join.Link(address, move code, listener.fingerprint.clone())
-            }
-            let grants: Vec<ftll.protocol.machine.Scope> = []
-            for name in normalized(role_name(role)?, scopes, scopes.is_empty())? {
-                if ftll.protocol.machine.Scope.parse(name) is .Some(scope) { grants.push(scope) }
-            }
-            let pairing = ftll.protocol.machine.Pairing {
-                link: join.link(), role, scopes: grants, expires: now + ttl * 1000,
-                fingerprint,
-                warning: if host.is_some() { .None } else { network_status(listener).warning }
-            }
-            std.json.encode(ftll.protocol.CoreReply.Pairing { pairing })
-        }
+        .DevicePair { .. } => std.json.encode(ftll.protocol.CoreReply.Pairing { pairing: device_pair(db, listener, caller, command, now, .None)? })
         _ => fail unsupported()
     }
+}
+
+priv fn device_pair(db: ftll.store.Db, listener: Listener, caller: Caller, command: ftll.protocol.machine.Command, now: i64, expected: Option<str>) -> ftll.protocol.machine.Pairing needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .DevicePair { role, scopes, ttl_secs, host, transport, fleet } = command else { fail bad_request() }
+    let preferred = if listener.config is .Some(config) { config.transport.clone() } else { "tcp" }
+    let selected = transport.clone() ?? preferred.clone()
+    if selected != "tcp" && selected != "iroh" { fail bad_request() }
+    let address = if host is .Some(h) {
+        ftll.link.Endpoint.parse("$h:${listener.endpoint.port}") catch { _ => fail bad_request() }
+    } else { listener.endpoint.clone() }
+    let target: Option<ftll.link.IrohTarget> = .None
+    if selected == "iroh" {
+        target = .Some(pair_target(listener,address,host.is_some())?)
+    }
+    let ttl = (ttl_secs ?? 900).to_i64()
+    let roles: Option<str> = .None
+    if fleet is .Some(duties) {
+        let names: Vec<str> = []
+        for duty in duties {
+            names.push(match duty { .Threads => "threads", .Builds => "builds", .Devices => "devices", .ThreeD => "3d" })
+        }
+        roles = .Some(std.text.join(names, ","))
+    }
+    let code = issue_expected(db, caller, role, scopes, ttl, now, roles, expected)?
+    let fingerprint = ftll.link.base32(listener.fingerprint)
+    let join = match move target {
+        .Some(t) => {
+            fingerprint = t.id.clone()
+            ftll.link.Join.Iroh(move t,move code)
+        }
+        .None => ftll.link.Join.Link(address, move code, listener.fingerprint.clone())
+    }
+    let grants: Vec<ftll.protocol.machine.Scope> = []
+    for name in normalized(role_name(role)?, scopes, scopes.is_empty())? {
+        if ftll.protocol.machine.Scope.parse(name) is .Some(scope) { grants.push(scope) }
+    }
+    let pairing = ftll.protocol.machine.Pairing {
+        link: join.link(), role, scopes: grants, expires: now + ttl * 1000,
+        fingerprint,
+        warning: if host.is_some() { .None } else { network_status(listener).warning }
+    }
+    move pairing
 }
