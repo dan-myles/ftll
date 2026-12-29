@@ -10,7 +10,8 @@ test "serde fleet Device" {
         r#"{"command":"device.held"}"#,
         r#"{"command":"device.setup","tool":"simlock"}"#,
     ] {
-        let message = std.json.decode<Device>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Device(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -21,7 +22,8 @@ test "serde fleet Command" {
         r#"{"command":"fleet.release","lease":"example"}"#,
         r#"{"command":"fleet.setup","machine":"sample","tool":"simlock"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Fleet(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -37,7 +39,8 @@ test "serde fleet Reply" {
         r#"{"reply":"device.set_up","steps":[]}"#,
         r#"{"reply":"device.watching","ticket":{"lane":1,"kind":"blob","route":"link"}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Fleet(_))
         assert(std.json.encode(message) == line)
     }
 }

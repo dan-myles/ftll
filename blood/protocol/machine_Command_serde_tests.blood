@@ -15,7 +15,8 @@ test "serde machine Command" {
         r#"{"command":"machine.ssh_remove","machine":"sample"}"#,
         r#"{"command":"machine.diagnose"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Machine(_))
         assert(std.json.encode(message) == line)
     }
 }

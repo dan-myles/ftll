@@ -27,11 +27,15 @@ test "loadouts refuse duplicate items, cycles, escaping files and permission ove
 }
 
 test "config commands sit flat and hide secret values" {
-    let set = std.json.decode<Command>(r#"{"command":"config.secret_set","name":"TOKEN","value":"example"}"#)?
+    let command = std.json.decode<ftll.protocol.Command>(r#"{"command":"config.secret_set","name":"TOKEN","value":"example"}"#)?
+    assert(!command.is_machine_command())
+    let .Config(set) = command else { assert(false); return }
     assert(set.changes())
     assert(!std.text.show(set).contains("example"))
     let bundle = std.json.decode<Bundle>(r#"{"rev":3,"hash":"h","items":[],"secrets":{"TOKEN":"example"}}"#)?
     assert(!std.text.show(bundle).contains("example"))
+    let reply = r#"{"reply":"config.changed","rev":4,"changed":true}"#
+    assert(std.json.encode(std.json.decode<ftll.protocol.Reply>(reply)?) == reply)
     let assigned = r#"{"event":"config.assigned","assignment":{"loadout":"base","scope":"machine","machine":"studio"},"rev":2}"#
-    assert(std.json.encode(std.json.decode<Event>(assigned)?) == assigned)
+    assert(std.json.encode(std.json.decode<ftll.protocol.Event>(assigned)?) == assigned)
 }

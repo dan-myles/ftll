@@ -6,7 +6,8 @@ test "serde swarm Command" {
         r#"{"command":"swarm.cancel","batch":"sample"}"#,
         r#"{"command":"swarm.report","batch":"sample"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Swarm(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -16,7 +17,8 @@ test "serde swarm Reply" {
     for line in [
         r#"{"reply":"swarm.report","batch":"sample","text":"example"}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Swarm(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -28,7 +30,8 @@ test "serde swarm Event" {
         r#"{"event":"swarm.canceled","batch":"sample"}"#,
         r#"{"event":"swarm.settled","batch":"sample","state":"running","rollup":{"queued":1,"running":1,"waiting":1,"done":1,"failed":1,"canceled":1}}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Swarm(_))
         assert(std.json.encode(message) == line)
     }
 }

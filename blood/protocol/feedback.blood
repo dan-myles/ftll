@@ -140,7 +140,7 @@ pub struct Stats {
     pub by_machine: Vec<ftll.protocol.Pair<str, u32>>,
     pub reports: u32,
     pub with_workaround: u32,
-    pub priorities: Vec<u32>,
+    pub priorities: Priorities,
     pub tags: Vec<ftll.protocol.Pair<str, u32>>,
 }
 
@@ -289,5 +289,34 @@ pub fn Command.validate(command: Command) fails { Invalid } {
         .Comment { body, .. } => check_text("comment", body, MAX_COMMENT)?,
         .Merge { seq, into } => { if seq == into { fail Invalid { message: "An issue cannot be merged into itself" } } },
         _ => {},
+    }
+}
+
+// The four positions are urgent, high, medium and low, in that order.
+@derive(Copy)
+pub struct Priorities { pub counts: [u32; 4] }
+
+impl std.Json for Priorities {
+    fn to_json(value: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "[")
+        for i in 0..4 {
+            if i > 0 { std.json.put(mut out, mut at, ",") }
+            std.Json.to_json(value.counts[i], mut out, mut at)
+        }
+        std.json.put(mut out, mut at, "]")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let counts: Vec<u32> = std.Json.from_json_at(bytes, mut at, depth)?
+        if counts.len() != 4 { fail std.json.Bad { at: at, expected: "four priorities", found: .OpenList } }
+        Priorities { counts: [counts[0], counts[1], counts[2], counts[3]] }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "four priorities", found: .Missing }
     }
 }

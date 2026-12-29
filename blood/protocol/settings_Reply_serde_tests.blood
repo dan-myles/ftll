@@ -7,7 +7,8 @@ test "serde settings Reply" {
         r#"{"reply":"settings.values","values":{"rev":1,"entries":[]}}"#,
         r#"{"reply":"settings.assignments","assignments":{}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Settings(_))
         assert(std.json.encode(message) == line)
     }
 }

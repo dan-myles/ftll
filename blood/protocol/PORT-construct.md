@@ -5,7 +5,7 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 
 | Rust | Blood | Coverage |
 | --- | --- | --- |
-| machine.rs | machine.blood, machine_uplink.blood, machine_tests.blood, machine_Uplink_serde_tests.blood | Machine events, credentials, devices, pairing, SSH progress and health. Commands, network, registration and uplink notices included. Fleet, SSH target validation and all 16 uplinks included. |
+| machine.rs | machine.blood, machine_uplink.blood, machine_tests.blood, machine_Uplink_serde_tests.blood | Events, pairing, SSH validation, network and fleet records, notices and all 16 uplinks. |
 | settings.rs | settings.blood, settings_schema.blood, settings_validation.blood, settings_tests.blood | All 54 definitions and 21 pages, search, commands, override chain and machine projection. Validation, device loading and usage replies included. |
 | provider.rs | provider.blood, provider_serde_tests.blood | Catalog, sign-in, validation and routing. Optional flags use None for false. Question conditions use the two-element Pair codec. |
 | config.rs | config.blood, config_validation.blood, config_helpers.blood, config_tests.blood, config_serde_tests.blood | Wire records, loadout validation, redaction and assignment ranks. Reference interpolation, route specs and pattern matching included. |
@@ -39,7 +39,7 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 
 The `*_serde_tests.blood` files contain 383 JSON examples from an external Rust program
 using the reference crate. Blood decodes each example and compares its encoded bytes
-with the original. The set includes 185 commands, 78 replies and 59 events. The other
+with the original. The set includes 185 commands, 78 replies and 59 events. Each goes through the shared top-level type and checks the subject. The other
 61 examples cover uplinks, notices, responses, credential pushes, device commands,
 Autopilot steps, Fleet inputs and Canvas updates.
 
@@ -51,4 +51,5 @@ on `Def.default_value`. Use `settings.defs()` and `Values.resolve` for lookup.
 For flags and counters that Rust omits when false or zero, construct the optional
 field as `None` for that default. The Blood derive writes explicit `Some(false)`
 and `Some(0)` as supplied. Credential values have redacted Show implementations.
-The Blood string storage does not guarantee Rust's zeroization on drop.
+Call `Secret.zeroize()` to wipe an owned value. Blood does not guarantee automatic
+wiping on drop.

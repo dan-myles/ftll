@@ -11,7 +11,8 @@ test "serde automation Command" {
         r#"{"command":"automation.rotate_secret","automation":"sample"}"#,
         r#"{"command":"automation.preview","schedule":{"kind":"once","date":"example","time":"example","timezone":"example"}}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Automation(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -22,7 +23,8 @@ test "serde automation Reply" {
         r#"{"reply":"automation.created","automation":"sample"}"#,
         r#"{"reply":"automation.preview","preview":{"words":"example","next":[]}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Automation(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -38,7 +40,8 @@ test "serde automation Event" {
         r#"{"event":"automation.fired","automation":"sample","key":"example","reason":"example"}"#,
         r#"{"event":"automation.settled","key":"example","state":"pending"}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Automation(_))
         assert(std.json.encode(message) == line)
     }
 }

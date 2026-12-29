@@ -14,7 +14,8 @@ test "serde hub memory Command" {
         r#"{"command":"memory.request_open","project":"sample","text":"example"}"#,
         r#"{"command":"memory.request_set","project":"sample","request":1,"open":true}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Memory(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -28,7 +29,8 @@ test "serde hub memory Reply" {
         r#"{"reply":"memory.diff","project":"sample","path":"example","revision":1,"patch":"example"}"#,
         r#"{"reply":"memory.written","project":"sample","path":"example","revision":1}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Memory(_))
         assert(std.json.encode(message) == line)
     }
 }

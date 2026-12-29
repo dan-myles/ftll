@@ -8,7 +8,8 @@ test "serde hub board Command" {
         r#"{"command":"board.review_changes","project":"sample","seq":1,"expected_round":1,"expected_ask":1,"expected_updated":1,"body":"example"}"#,
         r#"{"command":"board.post","project":"sample","post_kind":"note","body":"example"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Board(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -23,7 +24,8 @@ test "serde hub board Event" {
         r#"{"event":"board.review_granted","project":"sample","seq":1,"cap":1}"#,
         r#"{"event":"board.posted","project":"sample","post":1,"kind":"note","by":{"kind":"user"}}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Board(_))
         assert(std.json.encode(message) == line)
     }
 }

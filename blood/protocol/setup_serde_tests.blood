@@ -9,7 +9,8 @@ test "serde setup Command" {
         r#"{"command":"setup.import_scan","sources":[]}"#,
         r#"{"command":"setup.import_apply","sources":[],"items":[]}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Setup(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -22,7 +23,8 @@ test "serde setup Reply" {
         r#"{"reply":"setup.scan","scan":{"machine":"example","found":[]}}"#,
         r#"{"reply":"setup.imported","imported":{"loadout":"example","items":[]}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Setup(_))
         assert(std.json.encode(message) == line)
     }
 }

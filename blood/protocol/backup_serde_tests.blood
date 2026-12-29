@@ -6,7 +6,8 @@ test "serde backup Command" {
         r#"{"command":"backup.now"}"#,
         r#"{"command":"backup.export","name":"example"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Backup(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -17,7 +18,8 @@ test "serde backup Reply" {
         r#"{"reply":"backup.status","status":{"folder":"example","backups":[],"keep":1,"nightly":true,"running":false}}"#,
         r#"{"reply":"backup.exported","archive":{"name":"example","path":"example","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":1}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Backup(_))
         assert(std.json.encode(message) == line)
     }
 }

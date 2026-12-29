@@ -15,7 +15,8 @@ test "serde hub artifact Command" {
         r#"{"command":"artifact.open","project":"sample","slug":"example","version":1,"dark":true}"#,
         r#"{"command":"artifact.kv","project":"sample","slug":"example"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Artifact(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -31,7 +32,8 @@ test "serde hub artifact Reply" {
         r#"{"reply":"artifact.commented","project":"sample","slug":"example","comment":1}"#,
         r#"{"reply":"artifact.kv","project":"sample","slug":"example","revision":1,"entries":{}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Artifact(_))
         assert(std.json.encode(message) == line)
     }
 }

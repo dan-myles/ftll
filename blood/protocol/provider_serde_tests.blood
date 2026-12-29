@@ -9,7 +9,8 @@ test "serde provider Command" {
         r#"{"command":"provider.sign_in_cancel","provider":"example","attempt":"example"}"#,
         r#"{"command":"provider.account","provider":"example","account":"example","action":"activate"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Provider(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -21,7 +22,8 @@ test "serde provider Reply" {
         r#"{"reply":"provider.sign_in","sign_in":{"machine":"sample","provider":"example","attempt":"example","url":"example","instructions":"example","expires_at":1}}"#,
         r#"{"reply":"provider.sign_in_state","state":{"state":"pending"}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Provider(_))
         assert(std.json.encode(message) == line)
     }
 }

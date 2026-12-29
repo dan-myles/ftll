@@ -9,7 +9,8 @@ test "serde settings Command" {
         r#"{"command":"settings.mcp_assignments"}"#,
         r#"{"command":"settings.mcp_assign","server":"example","level":{"on":"global"},"on":true}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Settings(_))
         assert(std.json.encode(message) == line)
     }
 }

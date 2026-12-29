@@ -8,7 +8,8 @@ test "serde hub dream Command" {
         r#"{"command":"dream.configure","project":"sample","config":{"idle":true,"idle_minutes":1,"min_events":1,"nightly":true,"nightly_at":"example","cap_minutes":1}}"#,
         r#"{"command":"dream.revert","project":"sample","run":1}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Dream(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -20,7 +21,8 @@ test "serde hub dream Reply" {
         r#"{"reply":"dream.started","project":"sample","run":1}"#,
         r#"{"reply":"dream.reverted","project":"sample","run":1,"files":[]}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Dream(_))
         assert(std.json.encode(message) == line)
     }
 }

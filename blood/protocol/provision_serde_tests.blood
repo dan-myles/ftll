@@ -14,7 +14,8 @@ test "serde provision Command" {
         r#"{"command":"provision.delete","id":"example"}"#,
         r#"{"command":"provision.retry","id":"example"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Provision(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -26,7 +27,8 @@ test "serde provision Reply" {
         r#"{"reply":"provision.machine","machine":{"id":"example","provider":"example","name":"example","size":"example","duties":[],"provider_state":"example","health":"example","cost_micro_dollars":1,"created_at":1,"ready":true}}"#,
         r#"{"reply":"provision.disconnected","remaining":1,"message":"example"}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Provision(_))
         assert(std.json.encode(message) == line)
     }
 }

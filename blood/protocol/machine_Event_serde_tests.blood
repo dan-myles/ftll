@@ -9,7 +9,8 @@ test "serde machine Event" {
         r#"{"event":"machine.diverged","machine":"sample","diverged":{"mirrored":1,"reason":"example"}}"#,
         r#"{"event":"machine.remirrored","machine":"sample"}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Machine(_))
         assert(std.json.encode(message) == line)
     }
 }

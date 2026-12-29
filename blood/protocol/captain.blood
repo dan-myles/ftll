@@ -285,7 +285,7 @@ pub fn RunsOn.check(scope: RunsOn) fails { Invalid } {
 
 test "captain commands carry placement and paths stay in the drive" {
     let line = r#"{"command":"captain.create","captain":"c1","project":"p1","name":"Parity","settings":{},"runs_on":{"on":"machines","machines":["sat-2"]}}"#
-    assert(std.json.encode(std.json.decode<Command>(line)?) == line)
+    assert(std.json.encode(std.json.decode<ftll.protocol.Command>(line)?) == line)
     for path in ["AGENTS.md", "CREW.md", "skills/review.md", "reports/2026-12-11.md"] { check_path(path)? }
     for path in ["../x.md", "skills/../AGENTS.md", "skills/.md", "skills/a/b.md", "other/x.md", "README.md", "skills/x.txt", "/AGENTS.md"] {
         assert((try check_path(path)).is_err())

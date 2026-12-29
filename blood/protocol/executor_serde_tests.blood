@@ -6,7 +6,8 @@ test "serde executor Command" {
         r#"{"command":"executor.configure","mode":{"mode":"off"}}"#,
         r#"{"command":"executor.install"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Executor(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -16,7 +17,8 @@ test "serde executor Reply" {
     for line in [
         r#"{"reply":"executor.status","status":{"mode":{"mode":"off"},"state":"off","pinned":"example"}}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Executor(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -27,7 +29,8 @@ test "serde executor Event" {
         r#"{"event":"executor.configured","mode":{"mode":"off"}}"#,
         r#"{"event":"executor.installed","version":"example"}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Executor(_))
         assert(std.json.encode(message) == line)
     }
 }

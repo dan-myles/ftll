@@ -17,7 +17,8 @@ test "serde canvas Command" {
         r#"{"command":"canvas.clear","conversation":"sample"}"#,
         r#"{"command":"canvas.describe","conversation":"sample"}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Canvas(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -27,7 +28,8 @@ test "serde canvas Reply" {
     for line in [
         r#"{"reply":"canvas.described","revision":1,"text":"example"}"#,
     ] {
-        let message = std.json.decode<Reply>(line)?
+        let message = std.json.decode<ftll.protocol.Reply>(line)?
+        assert(message is .Canvas(_))
         assert(std.json.encode(message) == line)
     }
 }

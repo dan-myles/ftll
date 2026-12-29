@@ -10,7 +10,8 @@ test "serde hub Command" {
         r#"{"command":"hub.reset","project":"sample"}"#,
         r#"{"command":"hub.reorder","projects":[]}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Hub(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -27,7 +28,8 @@ test "serde hub Event" {
         r#"{"event":"hub.reset","project":"sample"}"#,
         r#"{"event":"hub.reordered","projects":[]}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Hub(_))
         assert(std.json.encode(message) == line)
     }
 }

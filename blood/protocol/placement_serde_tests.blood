@@ -8,7 +8,8 @@ test "serde placement Command" {
         r#"{"command":"placement.github_budget"}"#,
         r#"{"command":"placement.thread_create","project":"sample","title":null,"model":null,"workspace":{"mode":"local"},"on":{"on":"auto"}}"#,
     ] {
-        let message = std.json.decode<Command>(line)?
+        let message = std.json.decode<ftll.protocol.Command>(line)?
+        assert(message is .Placement(_))
         assert(std.json.encode(message) == line)
     }
 }
@@ -20,7 +21,8 @@ test "serde placement Event" {
         r#"{"event":"placement.delivered","request":"sample","machine":"sample"}"#,
         r#"{"event":"placement.expired","request":"sample","machine":"sample"}"#,
     ] {
-        let message = std.json.decode<Event>(line)?
+        let message = std.json.decode<ftll.protocol.Event>(line)?
+        assert(message is .Placement(_))
         assert(std.json.encode(message) == line)
     }
 }
