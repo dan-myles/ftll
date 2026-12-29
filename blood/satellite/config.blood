@@ -1,0 +1,106 @@
+namespace ftll.satellite
+
+pub const DEFAULT_PORT: u16 = 7420
+pub const LOCK: str = "ftlld.lock"
+pub const OPENCODE_PIDFILE: str = "opencode.pid"
+pub const OPENCODE_RESTRICTED_PIDFILE: str = "opencode-without-project-config.pid"
+pub const OPENCODE_HOME: str = "opencode"
+pub const MACHINE: str = "machine"
+pub const SATELLITE: str = "satellite"
+pub const BLOBS: str = "blobs"
+pub const WORKTREES: str = "worktrees"
+pub const SCRATCH: str = "scratch"
+pub const QUESTION_FILES: str = "question-files"
+
+@derive(Copy, Eq)
+pub enum Listen { Port(u16), Stdio, Uplink }
+
+pub struct Config {
+    pub listen: Listen = .Port(DEFAULT_PORT)
+    pub data_dir: str
+    pub machine: str = ""
+    pub opencode: Option<str> = .Some("opencode")
+    pub settle_after: Option<u64> = .Some(604800)
+    pub commander: Option<str> = .None
+    pub doctor: Option<str> = .None
+}
+
+pub fn default_data_dir() -> str needs { std.sys.Env } fails { ftll.protocol.RpcError } {
+    if std.sys.Env.var("FTLL_DATA_DIR") is .Some(path) { return move path }
+    for key in ["HOME","USERPROFILE"] {
+        if std.sys.Env.var(key) is .Some(home) { return std.path.join(home,".ftll") }
+    }
+    fail ftll.protocol.RpcError.bad_request("Set HOME or FTLL_DATA_DIR")
+}
+
+priv fn port_number(value: str) -> u16 fails { ftll.protocol.RpcError } {
+    let port: Option<u64> = try std.num.parse_u64(value)
+    if port is .Some(n) && n <= 65535 { return n.to_u16() }
+    fail ftll.protocol.RpcError.bad_request("Expected a port number")
+}
+
+pub fn Config.from_args(args: [str]) -> Config needs { std.sys.Env } fails { ftll.protocol.RpcError } {
+    let config = Config { data_dir: default_data_dir()?, machine: ftll.link.named() ?? "" }
+    if std.sys.Env.var("FTLL_PORT") is .Some(port) { config.listen = .Port(port_number(port)?) }
+    if std.sys.Env.var("FTLL_AUTO_SETTLE_DAYS") is .Some(value) {
+        let parsed: Option<u64> = try std.num.parse_u64(value)
+        let days = parsed ?? std.u64.MAX
+        if days > std.u64.MAX / 86400 { fail ftll.protocol.RpcError.bad_request("FTLL_AUTO_SETTLE_DAYS needs a number of days") }
+        config.settle_after = if days == 0 { .None } else { .Some(days*86400) }
+    }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--stdio" { config.listen = .Stdio; continue }
+        if flag == "--no-opencode" { config.opencode = .None; continue }
+        if i == args.len() { fail ftll.protocol.RpcError.bad_request("Expected a value for $flag") }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--port" => config.listen = .Port(port_number(value)?)
+            "--name" => {
+                config.machine = value.trim()
+                if config.machine.is_empty() { fail ftll.protocol.RpcError.bad_request("--name needs a name") }
+            }
+            "--data-dir" => config.data_dir = value.clone()
+            "--opencode-bin" => config.opencode = .Some(value.clone())
+            "--commander" => {
+                if value.is_empty() { fail ftll.protocol.RpcError.bad_request("--commander needs an address") }
+                config.commander = .Some(value.clone())
+            }
+            _ => fail ftll.protocol.RpcError.bad_request("Unknown argument $flag")
+        }
+    }
+    move config
+}
+
+pub fn Config.settle_machine(mut config: Config) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !config.machine.is_empty() { return }
+    let dir = config.data_dir
+    if ftll.link.Joined.load(dir)? is .Some(joined) && joined.role == .Satellite {
+        config.machine = joined.name.clone()
+        return
+    }
+    let file = std.path.join(dir,MACHINE)
+    let saved: Option<str> = { .Some(std.sys.Fs.read_text(file)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        e => fail e
+    }
+    config.machine = (saved ?? "").trim()
+    if !config.machine.is_empty() { return }
+    if std.sys.Fs.exists(std.path.join(dir,DATABASE))? {
+        let old = std.sys.Env.var("HOSTNAME") ?? ""
+        config.machine = if old.trim().is_empty() { "this-machine" } else { move old }
+    } else { config.machine = ftll.link.machine_name() }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_durable(file,"${config.machine}\n",.Stable)?
+}
+
+pub fn lock(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let fd = std.sys.Fs.open(std.path.join(dir,LOCK),.ReadWriteCreateNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.ExclusiveNonBlocking)?
+    move fd
+}

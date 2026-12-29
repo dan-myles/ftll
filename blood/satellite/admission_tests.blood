@@ -59,6 +59,14 @@ test "automatic reads stay hidden, stale approvals release updates and restart r
         assert db.pending_requests("t1")?.len() == 1
         assert holding_update(db,3600003)? == 1
         assert holding_update(db,3600004)? == 0
+        let id = ftll.protocol.ApprovalId { value: "write" }
+        let reply = prepare_answer(db,thread,id,.Decision(.Once))?
+        let rid = ftll.protocol.RequestId { value: "approval" }
+        let accepted = commit_answer(db,rid,reply,5)?
+        assert commit_answer(db,rid,reply,5)? == accepted
+        assert prepare_answer(db,thread,id,.Decision(.Once))?.settled
+        let conflict: Option<PendingAnswer> = try prepare_answer(db,thread,id,.Decision(.Reject))
+        assert conflict.is_none()
         let restored = outstanding(db,bindings(db)?[0])?
         assert restored.len() == 1 && restored[0].run == run
         assert restored[0].message.value == send.message && restored[0].prompt.replay
@@ -72,6 +80,6 @@ test "automatic reads stay hidden, stale approvals release updates and restart r
         let .Some(raw) = db.item(saved.id.value)? else { fail ftll.store.Error.Invalid }
         let item = std.json.decode<ftll.protocol.TurnItem>(raw)?
         assert item.body is .AssistantMessage { text: "first second", streaming: false }
-        assert db.pending_requests("t1")?.len() == 1
+        assert db.pending_requests("t1")?.is_empty()
     }
 }

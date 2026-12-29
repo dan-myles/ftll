@@ -1,0 +1,38 @@
+namespace ftll.satellite
+
+test "layout adoption checkpoints the log and preserves absolute workspace paths" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let root = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move root) ?? () }
+        let parent = root.path()
+        assert adopt(parent)? == .Nothing
+        let old = root.join(DATABASE)?
+        let log = {
+            let db = ftll.store.open(old,[satellite_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            db.log()?
+        }
+        std.sys.Fs.make_dir_all("$parent/blobs")?
+        std.sys.write_text("$parent/blobs/a","data")?
+        std.sys.Fs.make_dir_all("$parent/worktrees/p")?
+        std.sys.Fs.make_dir_all("$parent/scratch/t")?
+        {
+            let held = lock(parent)?
+            defer std.sys.Fs.close_quiet(move held)
+            let result: Option<Adopted> = try adopt(parent)
+            assert result.is_none()
+        }
+        assert adopt(parent)? == .Moved
+        assert !std.sys.Fs.exists(old)?
+        assert std.sys.Fs.read_text("$parent/satellite/blobs/a")? == "data"
+        assert std.sys.Fs.exists("$parent/worktrees/p")?
+        assert std.sys.Fs.exists("$parent/scratch/t")?
+        let db = ftll.store.connect("$parent/satellite/$DATABASE",false)?
+        defer ftll.store.close(move db)
+        assert db.log()? == log && db.last_seq()? == 2
+        std.sys.write_text(old,"other")?
+        assert adopt(parent)? == .Both
+        assert std.sys.Fs.read_text(old)? == "other"
+    }
+}

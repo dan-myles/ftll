@@ -17,6 +17,9 @@ typed data for transfer landing when needed.
 
 | Rust satellite | Blood |
 | --- | --- |
+| src/config.rs | config.blood parses satellite options, persists the machine name and locks the data directory. |
+| src/layout.rs | layout.blood and layout_tests.blood checkpoint and move the legacy database under both locks. |
+| src/approvals/files.rs | answer_files.blood and answer_files_tests.blood validate byte limits and save through pinned directories. |
 | src/store/schema.rs | schema.blood, schema_tests.blood |
 | src/store/mod.rs | store.blood handles transactions, receipts, bindings and slots. Missing relocation and clone completion. |
 | src/store/tests.rs | store_tests.blood exercises legacy search migration, receipts and restart. |
@@ -32,7 +35,7 @@ typed data for transfer landing when needed.
 | src/orchestrator.rs | orchestrator.blood, events.blood and recovery.blood. Missing worker loop, lost periods and independent runs. |
 | src/orchestrator/slots.rs | admission.blood reads the next durable ticket. Missing drain scheduling. |
 | src/orchestrator/composer.rs | admission.blood commits new messages. Missing retries, send now, queue commands and slash commands. |
-| src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. Missing response workers. |
+| src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. Missing worker scheduling. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. Missing dispatch and lifecycle. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
@@ -43,10 +46,20 @@ a user message and reply. Subscription.start read the resulting database.
 Both complete notifications matched the Rust JSON at sequence 7, including
 the import notice and session boundary.
 
-Missing all other core modules and live interoperability checks.
-needs ftll.link: a deadline on Link.next_frame that preserves partial frames
-and lets the dispatch worker service outbound events and heartbeat timers.
+The following files still need implementation or registration.
 
+| Rust satellite | Missing |
+| --- | --- |
+| src/lib.rs, src/server/mod.rs, src/uplink.rs | Host loop, registration, channel dispatch and shutdown |
+| src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
+| src/orchestrator/resume.rs, src/backends.rs | Backend supervision and reconciliation |
+| src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
+| src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
+| files, attachments, artifacts | File dispatch, writer locks, scheduling and publication |
+| git, repos | Git actions, PR and candidate workers, locks and transfer |
+| terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
+
+Missing live interoperability checks.
 needs ftll.opencode: a public State constructor taking normal and optional
 restricted clients. Blood rejects the struct literal outside the package
 because restricted_pid, syncing, dirty and ids are private.

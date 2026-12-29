@@ -1,0 +1,33 @@
+namespace ftll.satellite
+
+@derive(Copy, Eq)
+pub enum Adopted { Nothing, Moved, Both }
+
+pub fn adopt(parent: str) -> Adopted needs { std.sys.Fs, ftll.store.Sqlite } fails { std.sys.IoError, ftll.store.Error } {
+    let old = std.path.join(parent,DATABASE)
+    if !std.sys.Fs.exists(old)? { return .Nothing }
+    let dir = std.path.join(parent,SATELLITE)
+    let target = std.path.join(dir,DATABASE)
+    if std.sys.Fs.exists(target)? { return .Both }
+    let previous = lock(parent)?
+    defer std.sys.Fs.close_quiet(move previous)
+    let next = lock(dir)?
+    defer std.sys.Fs.close_quiet(move next)
+    if std.sys.Fs.exists(target)? { return .Both }
+    {
+        let db = ftll.store.connect(old,false)?
+        defer ftll.store.close(move db)
+        let rows = db.query("PRAGMA wal_checkpoint(TRUNCATE)",[])?
+        if rows.len() != 1 || rows[0][0].integer()? != 0 { fail ftll.store.Error.Invalid }
+    }
+    std.sys.Fs.rename(old,target)?
+    for suffix in ["-wal","-shm"] {
+        if std.sys.Fs.exists("$old$suffix")? { std.sys.Fs.rename("$old$suffix","$target$suffix")? }
+    }
+    for name in [BLOBS,OPENCODE_PIDFILE] {
+        let source = std.path.join(parent,name)
+        let destination = std.path.join(dir,name)
+        if std.sys.Fs.exists(source)? && !std.sys.Fs.exists(destination)? { std.sys.Fs.rename(source,destination)? }
+    }
+    .Moved
+}

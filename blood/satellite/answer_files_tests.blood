@@ -1,0 +1,33 @@
+namespace ftll.satellite
+
+priv fn file_answer(root: str, key: str, data: str) -> str needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError } {
+    let questions: Vec<ftll.protocol.Question> = [
+        ftll.protocol.Question { key: "why", header: "Why", question: "Why?", options: [], multiple: false, custom: true, required: true },
+        ftll.protocol.Question { key: "pick", header: "Pick", question: "Pick?", options: [], multiple: false, custom: false, required: true },
+    ]
+    let files: Map<str,Vec<ftll.protocol.Attachment>> = Map.new()
+    files.insert(key.clone(),[.Inline { name: "../../etc/passwd", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(data) } }])
+    let answers: Map<str,Vec<str>> = Map.new()
+    answers.insert("why",["see this"])
+    attach_answers(root,ftll.protocol.ThreadId { value: "t/../x" },ftll.protocol.ApprovalId { value: "r1" },questions,files,mut answers)?
+    let .Some(values) = answers.get_view("why") else { fail ftll.protocol.RpcError.internal("No answer") }
+    let label = "Attached file: "
+    if values.len() != 2 || !values[1].starts_with(label) { fail ftll.protocol.RpcError.internal("No file") }
+    values[1][label.len()..values[1].len()].clone()
+}
+
+test "answer bytes have stable confined paths and only custom questions accept them" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move root) ?? () }
+        let path = file_answer(root.path(),"why","one")?
+        assert path.starts_with(root.path()) && path.ends_with("/passwd") && !path.contains("/../")
+        assert file_answer(root.path(),"why","one")? == path
+        assert file_answer(root.path(),"why","two")? != path
+        assert std.sys.Fs.read_text(path)? == "one"
+        for key in ["pick","unknown"] {
+            let result: Option<str> = try file_answer(root.path(),key,"no")
+            assert result.is_none()
+        }
+    }
+}

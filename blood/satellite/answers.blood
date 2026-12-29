@@ -1,0 +1,100 @@
+namespace ftll.satellite
+
+pub enum Answer {
+    Decision(ftll.protocol.ApprovalDecision)
+    Answers(Option<Map<str,Vec<str>>>)
+}
+
+pub struct PendingAnswer {
+    priv thread: ftll.protocol.ThreadId
+    priv id: ftll.protocol.ApprovalId
+    priv session: ftll.backend.SessionId
+    priv answer: Answer
+    priv grants: Vec<ftll.protocol.PermissionGrant> = []
+    priv settled: bool = false
+}
+
+priv fn apply_answer(mut item: ftll.protocol.TurnItem, answer: Answer) fails { ftll.protocol.RpcError } {
+    match item.body {
+        .ApprovalRequest { approval, action, resources, kind, always, diff, reason, subagent, .. } => {
+            let .Decision(decision) = answer else { fail ftll.protocol.RpcError.bad_request("Expected an approval decision") }
+            item.body = .ApprovalRequest { approval: approval.clone(), action: action.clone(), resources: resources.clone(),
+                kind, always: always.clone(), diff: diff.clone(), reason: reason.clone(), subagent: subagent.clone(), decision: .Some(decision) }
+        }
+        .UserInputRequest { request, title, questions, subagent, .. } => {
+            let .Answers(values) = answer else { fail ftll.protocol.RpcError.bad_request("Expected a question response") }
+            item.body = .UserInputRequest { request: request.clone(), title: title.clone(), questions: questions.clone(),
+                subagent: subagent.clone(), answers: values.clone() }
+        }
+        _ => fail ftll.protocol.RpcError.bad_request("This item is not a request")
+    }
+    item.status = .Completed
+}
+
+priv fn same_answer(item: ftll.protocol.TurnItem, answer: Answer) -> bool fails { ftll.protocol.RpcError } {
+    if item.body is .ApprovalRequest { decision, .. } && answer is .Decision(value) { return decision == .Some(value) }
+    if item.body is .UserInputRequest { answers, .. } && answer is .Answers(values) {
+        if answers is .Some(old) { return values == .Some(normalize_answers(old)?) }
+        return values.is_none()
+    }
+    false
+}
+
+pub fn prepare_answer(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftll.protocol.ApprovalId, move answer: Answer)
+    -> PendingAnswer needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Some(raw) = db.request_item(thread.value,id.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such request in this thread" } }
+    let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])? else { fail ftll.store.Error.Invalid }
+    if answer is .Answers(.Some(values)) { answer = .Answers(.Some(normalize_answers(values)?)) }
+    let pending = PendingAnswer { thread: thread.clone(), id: id.clone(), session: ftll.backend.SessionId { value: move session }, answer: move answer }
+    if item.status == .Failed { fail ftll.protocol.RpcError { code: .Expired, message: "This request expired" } }
+    if item.status == .Completed {
+        if !same_answer(item,pending.answer)? { fail ftll.protocol.RpcError { code: .Conflict, message: "This request was already answered" } }
+        pending.settled = true
+        return move pending
+    }
+    if pending.answer is .Decision(.Always) {
+        let .ApprovalRequest { action, always, .. } = item.body else { fail ftll.protocol.RpcError.bad_request("Only approvals can always allow") }
+        if always.is_empty() { fail ftll.protocol.RpcError.bad_request("This request offers no always allow") }
+        for pattern in always { pending.grants.push(ftll.protocol.PermissionGrant { action: action.clone(), pattern: pattern.clone() }) }
+    }
+    apply_answer(mut item,pending.answer)?
+    move pending
+}
+
+pub fn PendingAnswer.send(pending: PendingAnswer) needs { ftll.backend.Backend } fails { ftll.backend.BackendError } {
+    if pending.settled { return }
+    match pending.answer {
+        .Decision(choice) => ftll.backend.Backend.answer_approval(pending.session,pending.id,choice)?
+        .Answers(answers) => ftll.backend.Backend.answer_question(pending.session,pending.id,answers)?
+    }
+}
+
+pub fn commit_answer(db: ftll.store.Db, request: ftll.protocol.RequestId, pending: PendingAnswer, now: i64) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        if pending.settled { return .Ok(.Core(.Accepted)) }
+        let raw = db.request_item(pending.thread.value,pending.id.value) catch { e => return .Err(.Store(e)) }
+        let .Some(json) = raw else { return .Err(conflict("The request was removed")) }
+        let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => return .Err(.Store(.Invalid)) }
+        let current = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(pending.thread.value.clone())]) catch { e => return .Err(.Store(e)) }
+        if current != .Some(pending.session.value.clone()) { return .Err(conflict("The session changed")) }
+        if item.status == .Running {
+            apply_answer(mut item,pending.answer) catch { e => return .Err(.Refused(e)) }
+            let _ = append_event(db,.ItemUpserted(move item),now) catch { e => return .Err(.Store(e)) }
+            refresh_status(db,pending.thread,now,false) catch { e => return .Err(.Store(e)) }
+        }
+        if !pending.grants.is_empty() {
+            let owner = db.thread(pending.thread.value) catch { e => return .Err(.Store(e)) }
+            let thread = std.json.decode<ftll.protocol.Thread>(owner ?? "") catch { _ => return .Err(.Store(.Invalid)) }
+            let add: Vec<ftll.protocol.PermissionGrant> = []
+            for grant in pending.grants {
+                if !thread.grants.contains(grant) && !add.contains(grant) { add.push(grant.clone()) }
+            }
+            if !add.is_empty() {
+                let _ = append_event(db,.ThreadPermissionsGranted { thread: pending.thread.clone(), grants: move add },now) catch { e => return .Err(.Store(e)) }
+            }
+        }
+        .Ok(.Core(.Accepted))
+    })?
+}
