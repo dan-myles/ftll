@@ -63,15 +63,15 @@ picture for each gallery file.
 
 - Today, fleet, calm and grains have different background grain spacing, curves
   and density. The host supplies elapsed time. The working layer and reduced
-  motion use State.working and State.reduced_motion. Spring transitions,
-  path-following anchors and frame scheduling remain incomplete.
+  motion use State.working and State.reduced_motion. Spring transitions and
+  frame scheduling remain incomplete.
 - Compare, decision and composed use different card widths, spacing, label
   alignment and stop controls. Confirm buttons sit with their blocks. The host
   still needs to place its separate confirmation row and conversation controls.
 - Dial, timeline, tree and slab labels use estimated widths. Dense marks can
   overlap. Slabs lack the Rust edge outlines. Narrow windows can clip cards.
-- Chart corners and label anchors are approximations. Each canvas recorder
-  accepts 256 strokes. Longer paths and dense series can lose their tail.
+- Chart corners and label anchors are approximations. After 256 strokes a block
+  uses the bounded mesh for long paths and series, with square scatter dots.
   Concave custom path fills use a triangle fan.
 - The gallery verifies compilation and standalone drawing. Full app parity,
   live client timing and the app's bindings are outstanding.

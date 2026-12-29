@@ -89,7 +89,21 @@ priv fn draw_path(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll
         if !fill.is_empty() && batch.len() < 24576 {
             batch.push(ui.engine.tri_solid(segment.root.x,segment.root.y,a.x,a.y,b.x,b.y,colour(t,fill),1.0,ui.engine.NO_CLIP,0))
         }
-        c.line(a,b,stroke(ink,weight))
+        segment_line(mut c,mut batch,a,b,ink,weight)
         left -= len
     }
+}
+
+// Continue long paths in the shared mesh once the UI recorder is full.
+priv fn segment_line(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,a: ui.canvas.Pt,b: ui.canvas.Pt,ink: ui.Color,weight: f32) {
+    if c.len() < ui.canvas.CTX_STROKES {
+        c.line(a,b,stroke(ink,weight))
+        return
+    }
+    let len = a.dist(b)
+    if len <= 0.0 || batch.len() >= 49152 { return }
+    let scale = weight.clamp(0.2,64.0)*0.5/len
+    let x = (a.y-b.y)*scale
+    let y = (b.x-a.x)*scale
+    face(mut batch,a.translate(x,y),b.translate(x,y),b.translate(-x,-y),a.translate(-x,-y),ink)
 }

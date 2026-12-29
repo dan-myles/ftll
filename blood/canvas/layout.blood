@@ -71,13 +71,38 @@ pub fn Geometry.along(g: Geometry, t: f32) -> ui.canvas.Pt {
     point(u*u*g.start.x+2.0*u*t*g.bend.x+t*t*g.end.x,u*u*g.start.y+2.0*u*t*g.bend.y+t*t*g.end.y)
 }
 
-priv fn resolve(n: ftll.protocol.canvas.Node, key: str, parent: Box, known: Map<str,Geometry>, live: Live, fallback: ui.canvas.Pt) -> ui.canvas.Pt {
+priv fn resolve(doc: ftll.protocol.canvas.Document,n: ftll.protocol.canvas.Node, key: str, parent: Box, known: Map<str,Geometry>, live: Live, fallback: ui.canvas.Pt) -> ui.canvas.Pt {
     match n.props.lookup(key) {
         .Some(.Pair(pair)) if pair.len() == 2 => point(parent.x+scalar(pair[0],parent.w,live,0.0),parent.y+scalar(pair[1],parent.h,live,0.0)),
         .Some(.Ref(r)) => {
             let .Some(g) = known.lookup(r.node.as_str()) else { return fallback }
             let p = match r.spot {
-                .Along(t) => g.along(t),
+                .Along(t) => {
+                    let at = g.along(t)
+                    if doc.node(r.node) is .Some(source) {
+                        if source.kind == "path" {
+                            if (try trace(source,g.rect)) is .Ok(path) {
+                                let left = t*path.length
+                                for segment in path.parts {
+                                    let len = segment.a.dist(segment.b)
+                                    at = segment.b
+                                    if left <= len && len > 0.0 {
+                                        at = lerp(segment.a,segment.b,left/len)
+                                        break
+                                    }
+                                    left -= len
+                                }
+                            }
+                        } else if source.kind == "graph" {
+                            let d = graph(source,g.rect)
+                            if !d.points.is_empty() {
+                                let i = ((d.points.len()-1).to_f32()*t.clamp(0.0,1.0)).round().to_u64()
+                                at = d.points[i]
+                            }
+                        }
+                    }
+                    at
+                },
                 .Pin(p) => {
                     let (fx,fy) = share(p)
                     point(g.rect.x+fx*g.rect.w,g.rect.y+fy*g.rect.h)
@@ -89,12 +114,12 @@ priv fn resolve(n: ftll.protocol.canvas.Node, key: str, parent: Box, known: Map<
     }
 }
 
-priv fn placed(n: ftll.protocol.canvas.Node, rect: Box, parent: Box, known: Map<str,Geometry>, live: Live) -> Geometry {
+priv fn placed(doc: ftll.protocol.canvas.Document,n: ftll.protocol.canvas.Node, rect: Box, parent: Box, known: Map<str,Geometry>, live: Live) -> Geometry {
     let strand = n.kind == "strand"
-    let a = resolve(n,"from",parent,known,live,point(rect.x,rect.y+rect.h*(if strand { 0.6 } else { 0.5 })))
-    let b = resolve(n,"to",parent,known,live,point(rect.x+rect.w,rect.y+rect.h*(if strand { 0.3 } else { 0.5 })))
+    let a = resolve(doc,n,"from",parent,known,live,point(rect.x,rect.y+rect.h*(if strand { 0.6 } else { 0.5 })))
+    let b = resolve(doc,n,"to",parent,known,live,point(rect.x+rect.w,rect.y+rect.h*(if strand { 0.3 } else { 0.5 })))
     let mid = a.mid(b)
-    let bend = resolve(n,"bend",parent,known,live,mid)
+    let bend = resolve(doc,n,"bend",parent,known,live,mid)
     Geometry { rect, start: a, end: b, bend: point(2.0*bend.x-mid.x,2.0*bend.y-mid.y), curved: strand,
         rim: n.kind == "dial" || (n.kind == "timeline" && n.props.contains("from")),
         from_deg: num(n,"from",live,-225.0), to_deg: num(n,"to",live,45.0) }
@@ -112,7 +137,7 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
         if n.id.parent().is_some() || !n.props.contains("at") { continue }
         let large = match n.kind { "timeline" | "dial" | "graph" | "slabs" | "rect" => true, _ => false }
         if !large || num(n,"h",live,work.h,work.h) < work.h*0.45 { continue }
-        let x = resolve(n,"at",work,known,live,point(work.x,work.y)).x-work.x
+        let x = resolve(doc,n,"at",work,known,live,point(work.x,work.y)).x-work.x
         let end = x+num(n,"w",live,work.w,work.w)
         if end < work.w*0.62 || x >= work.w*0.48 {
             side = true
@@ -132,13 +157,17 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
         let w = num(n,"w",live,b.width.to_f32(),parent.w).clamp(0.0,16384.0)
         let h = num(n,"h",live,b.height.to_f32(),parent.h).clamp(0.0,16384.0)
         let ground = match n.kind { "field" | "grains" | "strand" | "group" | "path" | "line" => true, _ => false }
+        if w == 0.0 && n.kind == "tag" {
+            w = (words(n,0,live).char_count().to_f32()*7.0+ftll.design.SPACE_X4).min(parent.w)
+            h = ftll.design.SIZE_CHIP
+        }
         if w == 0.0 { w = if ground { parent.w } else { parent.w.min(260.0) } }
         if h == 0.0 {
             h = if ground { parent.h } else { match n.kind {
                 "compare" | "option" => 192.0, "whatif" => 126.0, "text" | "tag" => gap, _ => 56.0,
             } }
         }
-        let at = resolve(n,"at",parent,known,live,point(parent.x,parent.y))
+        let at = resolve(doc,n,"at",parent,known,live,point(parent.x,parent.y))
         let mut_pin = token(n,"pin")
         let center = mut_pin.is_empty() && (match n.props.lookup("at") { .Some(.Ref(r)) => r.spot is .Along(_), _ => false })
         let (fx,fy) = share(if center { .C } else if mut_pin.is_empty() { .Tl } else { pin(mut_pin) })
@@ -174,7 +203,7 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
         if (!side || !n.props.contains("at")) && parent_id.is_none() && !ground && n.kind != "open" && n.kind != "say" && n.kind != "decide" {
             flow = flow.max(rect.y+rect.h+gap)
         }
-        let g = placed(n,rect,parent,known,live)
+        let g = placed(doc,n,rect,parent,known,live)
         if n.kind == "graph" {
             let d = graph(n,rect)
             for i in 0..d.points.len() {

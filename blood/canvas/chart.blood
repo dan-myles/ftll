@@ -60,10 +60,18 @@ priv fn draw_chart(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftl
     for mark in p.marks {
         match mark {
             .Rule { a,b,tone } => c.line(chart_at(r,p,a),chart_at(r,p,b),stroke(chart_ink(t,tone),1.0)),
-            .Dot { at,tone } => c.arc(chart_at(r,p,at),2.0,0.0,std.f32.TAU,stroke(chart_ink(t,tone),3.0)),
+            .Dot { at,tone } => {
+                let center = chart_at(r,p,at)
+                if c.len() < ui.canvas.CTX_STROKES {
+                    c.arc(center,2.0,0.0,std.f32.TAU,stroke(chart_ink(t,tone),3.0))
+                } else if batch.len() < 49152 {
+                    let side = ftll.design.SPACE_X1
+                    quad(mut batch,Box { x: center.x-side*0.5,y: center.y-side*0.5,w: side,h: side },chart_ink(t,tone))
+                }
+            },
             .Stroke { points,tone } => {
                 for i in 1..points.len() {
-                    c.line(chart_at(r,p,points[i-1]),chart_at(r,p,points[i]),stroke(chart_ink(t,tone),2.0))
+                    segment_line(mut c,mut batch,chart_at(r,p,points[i-1]),chart_at(r,p,points[i]),chart_ink(t,tone),2.0)
                 }
             },
             .Fill { path,tone,alpha } => {

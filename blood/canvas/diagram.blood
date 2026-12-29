@@ -119,6 +119,14 @@ priv fn annotations<M>(mut v: ui.View<M>, t: ftll.design.Theme, n: ftll.protocol
     }
     if n.kind != "dial" && n.kind != "timeline" { return }
     let dial = n.kind == "dial"
+    if dial && token(n,"readout") != "off" {
+        let value = num(n,"value",live,std.f32.NAN)
+        if value.is_finite() {
+            let r = g.rect
+            let p = point(r.x+r.w*0.5,r.y+r.h*0.5-ftll.design.SPACE_X2)
+            caption(mut v,t,"readout$id",p,"${format_num((100.0*value.clamp(0.0,1.0)).round())}%")
+        }
+    }
     let .Some(.List(events)) = n.props.lookup(if dial { "marks" } else { "events" }) else { return }
     for i in 0..std.num.min(events.len(),64) {
         let text = show_value(events[i],live)

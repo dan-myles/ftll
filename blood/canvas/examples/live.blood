@@ -5,7 +5,7 @@ namespace ftll.canvas.live
 @derive(std.Json)
 pub struct Sample { pub elapsed_ns: u64, pub item: ftll.protocol.StreamItem }
 
-@derive(std.Json)
+@derive(Copy,std.Json)
 priv struct Gaps { p50: Option<f64>,p99: Option<f64>,max: Option<f64> }
 
 @derive(std.Json)
