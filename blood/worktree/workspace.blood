@@ -97,7 +97,7 @@ pub fn remove_worktree(project: str, path: str, force: bool)
     let _ = listed(project, path)?
     let args: Vec<str> = ["worktree", "remove"]
     if force { args.push("--force") }
-    else if !read(path, ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])?.is_empty() { fail .Invalid }
+    else if !read(path, ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])?.is_empty() { fail .Failed(ftll.protocol.DIRTY_WORKTREE) }
     args.push("--")
     args.push(path.clone())
     let _ = git(project, args, 60, [])?
@@ -149,4 +149,8 @@ pub fn checkout_pr(project: str, parent: str, options: WorktreeRequest, pr: ftll
         }
     }
     tree
+}
+
+pub fn prune_missing(project: str) needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    let _ = git(project,["worktree","prune"],60,[])?
 }

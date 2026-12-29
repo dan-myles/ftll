@@ -16,6 +16,8 @@ pub enum Preparation {
     Search(FileRoot,ftll.protocol.FilesCommand)
     Git(GitQuery)
     WriteGit(GitJob)
+    Folder(FolderJob)
+    PublishFolder(RegisteredFolder)
     Restore(RestoreJob)
     ApplyRestore(RestoreWrite)
     Add(str)
@@ -41,6 +43,8 @@ pub enum Prepared {
     Catalog(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
     WroteGit(GitResult)
+    Initialized(ftll.protocol.Project)
+    Registered(RegisteredFolder)
     Pinned(RestoreWrite)
     Restored(RestoreWrite,ftll.protocol.TurnItemId)
     Project(ftll.protocol.Project)
@@ -89,9 +93,10 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let scope = ftll.protocol.FilesScope.Project(project.clone())
             .Search(file_root(db,scope)?,.Find { scope: move scope, query: query.clone(), limit })
         }
-        .Core(.GitAction { thread, .. } | .GitSwitch { thread, .. } | .GitBranchCreate { thread, .. }) |
+        .Core(.GitAction { thread, .. } | .GitSwitch { thread, .. } | .GitBranchCreate { thread, .. } | .GitWorktreeRemove { thread,.. }) |
         .Repo(.GitPull { thread }) => plan_git_write(db,call,thread)?
         .Repo(.GitRestorePlan { thread,.. } | .GitRestore { thread,.. } | .GitRestoreUndo { thread,.. }) => restore_job(db,call,thread)?
+        .Repo(.GitInit { project,.. } | .GitPublish { project,.. }) => folder_job(db,call,project)?
         .Repo(.GitHookPreview { hooks,index }) => {
             let read = GitRead.Hook(hooks.clone(),index)
             if hooks.thread is .Some(id) {
@@ -223,6 +228,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
             _ => fail move_conflict("Check the restored files. The saved versions remain at ${write.job.kept}")
         }
+        .Folder(_) | .PublishFolder(_) => fail unsupported_feature("Connect to the satellite to manage Git repositories")
         .WriteGit(job) => .WroteGit(write_git(data,job)?)
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
@@ -343,6 +349,11 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         }
         .Pinned(_) => fail ftll.store.Error.Invalid
         .Restored(write,notice) => finish_restore(db,call.request,write,notice,now)?
+        .Registered(_) => fail ftll.store.Error.Invalid
+        .Initialized(project) => {
+            upsert_git(db,project,now)?
+            transact(db,call.request,{ => .Ok(.Core(.Accepted)) })?
+        }
         .WroteGit(result) => save_git_result(db,call,result,now)?
         .Catalog(reply) | .Diagnosis(reply) | .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
         .Files(reply) => {

@@ -82,10 +82,8 @@ pub fn register_origin(dir: str, publication: Publication, repo: ftll.protocol.R
 pub fn confirm_publication(dir: str, publication: Publication, repo: ftll.protocol.RepoKey, confirmed: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
     let .Some(head) = publication.head else { fail .Invalid }
-    let hooks = publication.plan.hooks
-    let current = inspect(dir, hooks.project, hooks.thread, hooks.destination)?
-    if confirmed != head || current.hooks != hooks || origin_key(dir)? != .Some(repo.clone()) ||
-        revision(dir, "refs/heads/${publication.source}")? != head { fail .Invalid }
+    if confirmed != head { fail .Invalid }
+    verify_publication(dir,publication,repo)?
     let remote = "origin/${publication.branch}"
     reviewed_git(dir, publication.plan, publication.skip, ["update-ref", "refs/remotes/$remote", head.clone(), publication.old.clone()])?
     if publication.track {
@@ -102,4 +100,13 @@ pub fn check_origin(dir: str, expected: str) -> ftll.protocol.RepoKey
     if expected.starts_with("file://") && pushes != expected { fail .Invalid }
     if saved != expected || pushes.contains("\n") || ftll.protocol.RepoKey.remote(pushes) != .Some(key.clone()) { fail .Invalid }
     move key
+}
+
+pub fn verify_publication(dir: str, publication: Publication, repo: ftll.protocol.RepoKey)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let .Some(head) = publication.head else { fail .Invalid }
+    let hooks = publication.plan.hooks
+    let current = inspect(dir, hooks.project, hooks.thread, hooks.destination)?
+    if current.hooks != hooks || origin_key(dir)? != .Some(repo.clone()) ||
+        revision(dir, "refs/heads/${publication.source}")? != head { fail .Invalid }
 }

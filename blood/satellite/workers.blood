@@ -198,6 +198,16 @@ priv fn work_loop(worker: Worker)
             if worker.sender.send(.Done(.AccountsReported)).is_err() { return }
             continue
         }
+        if job is .Prepare(request,.Folder(plan)) {
+            let result = try handle_folder(worker,plan,.None)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
+        if job is .Prepare(request,.PublishFolder(ready)) {
+            let result = try handle_folder(worker,ready.job,.Some(ready.clone()))
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Prepare(request,.WriteGit(plan)) {
             let result = try prepare_git_write(worker,plan)
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }

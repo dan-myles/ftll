@@ -1,0 +1,106 @@
+namespace ftll.satellite
+
+pub struct FolderJob {
+    request: ftll.protocol.RequestId
+    project: ftll.protocol.Project
+    command: ftll.protocol.RepoCommand
+    remembered: Set<str> = Set.new()
+}
+
+pub struct RegisteredFolder {
+    job: FolderJob
+    repo: ftll.protocol.RepoKey
+    plan: ftll.worktree.Publication
+    hashes: Vec<str> = []
+}
+
+priv fn folder_job(db: ftll.store.Db, call: MachineCall, id: ftll.protocol.ProjectId) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Repo(command) = call.command else { fail ftll.store.Error.Invalid }
+    let job = FolderJob { project: project_record(db,id)?, request: call.request.clone(), command: command.clone() }
+    if command is .GitInit { remote: .Some(url), .. } && ftll.protocol.RepoKey.remote(url).is_none() {
+        fail ftll.protocol.RpcError.bad_request("Use an origin URL without embedded credentials")
+    }
+    for row in db.query("SELECT hash FROM push_hook_approvals WHERE project=?1",[.Text(id.value.clone())])? {
+        let _ = job.remembered.insert(row[0].text()?)
+    }
+    .Folder(move job)
+}
+
+priv fn upsert_git(db: ftll.store.Db, seen: ftll.protocol.Project, at: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let project = project_record(db,seen.id)?
+    if project.path != seen.path { fail move_conflict("The checkout moved during publication") }
+    if project.git == seen.git && project.repo == seen.repo && project.remote == seen.remote { return }
+    project.git = seen.git
+    project.remote = seen.remote.clone()
+    project.repo = seen.repo.clone()
+    let _ = append_event(db,.ProjectUpdated(move project),at)?
+}
+
+priv fn create_step(rpc: ConstructRpc, job: FolderJob, move step: ftll.protocol.CreateStep) -> ftll.protocol.RepoKey
+    needs { std.sys.Clock } fails { ftll.protocol.RpcError } {
+    rpc.request<ftll.protocol.RepoKey>(.Request(.RepoCreate { request: job.request.clone(), project: job.project.id.clone(), step: move step }),600000)?
+}
+
+priv fn folder_step(worker: Worker, job: FolderJob, registered: Option<RegisteredFolder>) -> Prepared
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc }
+    fails { ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    let project = job.project.clone()
+    let dir = resolve_project(project.path)?
+    if dir != project.path { fail move_conflict("The project directory moved") }
+    let held = writer_lock(worker.data,dir)?
+    defer std.os.close_quiet(move held)
+    if job.command is .GitInit { remote,.. } {
+        ftll.worktree.initialize(dir,remote)?
+        inspect_project(mut project,true)?
+        return .Initialized(move project)
+    }
+    let .GitPublish { name,approved_hooks,.. } = job.command else { fail ftll.worktree.Error.Invalid }
+    let .Some(rpc) = worker.rpc else { fail move_conflict("Connect to the Construct to publish") }
+    let requested = (name ?? "").trim()
+    let parts = dir.split("/")
+    let label = if requested.is_empty() { parts[parts.len()-1].clone() } else { requested.clone() }
+    if label.len() > ftll.protocol.MAX_PROJECT_NAME || label.split("/").len() > 2 { fail ftll.protocol.RpcError.bad_request("Name the repository") }
+    for part in label.split("/") {
+        if part.is_empty() || part.starts_with("-") || !ftll.protocol.is_plain(part) { fail ftll.protocol.RpcError.bad_request("Use name or owner/name") }
+    }
+    ftll.worktree.validate_workspace(dir,dir)?
+    if registered is .Some(ready) {
+        let key = ready.repo
+        let plan = ready.plan
+        if plan.head is .Some(head) {
+            ftll.worktree.verify_publication(dir,plan,key)?
+            let pushed = create_step(rpc,job,.Push { branch: plan.branch.clone(), commit: head.clone() })?
+            if pushed != key { fail move_conflict("The Construct did not confirm this repository") }
+            ftll.worktree.confirm_publication(dir,plan,key,head)?
+        }
+        return .WroteGit(GitResult { reply: .Repo(.Published { url: "https://${key.as_str()}" }), remember: ready.hashes.clone() })
+    }
+    let state = ftll.worktree.status(dir,false,0)
+    let .Some(branch) = state.branch else { fail move_conflict("Check out a branch before publishing") }
+    if state.upstream.is_some() && origin(dir).is_some() { fail move_conflict("This project is already published") }
+    let hashes: Vec<str> = []
+    if state.head.is_some() {
+        let plan = ftll.worktree.inspect(dir,project.id,.None,"origin/$branch")?
+        if !ftll.worktree.authorize(plan,approved_hooks,job.remembered)? { return .WroteGit(GitResult { reply: .Core(.PushHooks { hooks: plan.hooks.clone() }) }) }
+        if approved_hooks is .Some(a) && a.choice == .Always { hashes = plan.fingerprints.clone() }
+    }
+    let plan = ftll.worktree.prepare_publication(dir,project.id,.None,approved_hooks,job.remembered,.None)?
+    if plan.source != branch || plan.branch != branch { fail move_conflict("The branch changed during publication") }
+    let key = create_step(rpc,job,.Create { origin: plan.origin.clone() })?
+    ftll.worktree.register_origin(dir,plan,key)?
+    inspect_project(mut project,true)?
+    if project.repo != .Some(key.clone()) { fail move_conflict("The repository changed during publication") }
+    let next = job.clone()
+    next.project = move project
+    .Registered(RegisteredFolder { job: move next, repo: move key, plan: move plan, hashes: move hashes })
+}
+
+priv fn handle_folder(worker: Worker, job: FolderJob, registered: Option<RegisteredFolder>) -> Prepared
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    folder_step(worker,job,registered) catch {
+        ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        _ => fail move_conflict("Git could not update this repository. Check the origin and branch.")
+    }
+}

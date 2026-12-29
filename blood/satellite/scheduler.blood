@@ -235,6 +235,19 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             }
         }
         .Prepared(request,result) => {
+            if result is .Ok(.Registered(ready)) {
+                // A nested repos.send resolves its checkout by registered origin.
+                upsert_git(db,ready.job.project,now) catch {
+                    ftll.protocol.RpcError { code,message } => {
+                        run.active -= 1
+                        let outcome = refuse_call(db,request,ftll.protocol.RpcError { code,message: message.clone() })?
+                        return complete(mut run,listener,request,outcome)?
+                    }
+                    e => fail e
+                }
+                if queue.try_send(.Prepare(request.clone(),.PublishFolder(ready.clone()))) is .Err(_) { fail ftll.link.LinkError.Closed }
+                return
+            }
             if result is .Ok(.Pinned(write)) {
                 journal_restore(db,request,write,now)?
                 if queue.try_send(.Prepare(request.clone(),.ApplyRestore(write.clone()))) is .Err(_) { fail ftll.link.LinkError.Closed }

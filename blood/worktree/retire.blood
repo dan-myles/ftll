@@ -37,7 +37,7 @@ pub fn parkable(workspace: ftll.protocol.Workspace, projects: [str], mode: Retir
     for i in 0..members.len() {
         let dir = "${workspace.path}/${members[i].folder}"
         let _ = listed(projects[i], dir)?
-        if mode != .Force && !read(dir, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"])?.is_empty() { fail .Invalid }
+        if mode != .Force && !read(dir, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"])?.is_empty() { fail .Failed(ftll.protocol.DIRTY_WORKTREE) }
         if mode == .Automatic {
             let .Some(branch) = removable(dir)? else { fail .Invalid }
             branches.push(branch)

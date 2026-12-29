@@ -5,6 +5,7 @@ pub struct GitJob {
     project: ftll.protocol.Project
     thread: ftll.protocol.Thread
     command: ftll.protocol.Command
+    owners: Vec<str> = []
     remembered: Set<str> = Set.new()
 }
 
@@ -30,14 +31,26 @@ priv fn plan_git_write(db: ftll.store.Db, call: MachineCall, id: ftll.protocol.T
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     let thread = changing(db,id)?
     let project = project_record(db,thread.project)?
+    let owners: Vec<str> = []
+    let removing = call.command is .Core(.GitWorktreeRemove { .. })
+    if removing {
+        let .Some(workspace) = thread.workspace else { fail ftll.protocol.RpcError.bad_request("This thread works in its project's folder") }
+        if !workspace.worktree || workspace.path == project.path { fail ftll.protocol.RpcError.bad_request("Choose a linked worktree") }
+        if db.integer("SELECT EXISTS(SELECT 1 FROM threads WHERE id!=?1 AND json_extract(json,'$.workspace.path')=?2)",
+            [.Text(id.value.clone()),.Text(workspace.path.clone())])? != 0 { fail move_conflict("Another thread also uses this worktree") }
+        if !workspace.repositories.is_empty() {
+            ftll.protocol.check_layout(project.id,workspace.repositories) catch { e => fail ftll.protocol.RpcError.bad_request(e.message) }
+            for member in workspace.repositories { owners.push(project_record(db,member.project)?.path.clone()) }
+        }
+    }
     if thread.workspace is .Some(w) {
-        if !w.repositories.is_empty() { fail ftll.protocol.RpcError.bad_request("This action needs a single repository") }
+        if !removing && !w.repositories.is_empty() { fail ftll.protocol.RpcError.bad_request("This action needs a single repository") }
         if w.parked.is_some() { fail move_conflict("Restore the parked worktree first") }
     }
     if !(call.command is .Core(.GitAction { .. })) {
         checkout_free(db,thread)?
     }
-    let job = GitJob { request: call.request.clone(), project: move project, thread: move thread, command: call.command.clone() }
+    let job = GitJob { owners: move owners, request: call.request.clone(), project: move project, thread: move thread, command: call.command.clone() }
     for row in db.query("SELECT hash FROM push_hook_approvals WHERE project=?1",[.Text(job.project.id.value.clone())])? {
         let _ = job.remembered.insert(row[0].text()?)
     }
@@ -58,7 +71,7 @@ priv fn publish_step(rpc: ConstructRpc, job: GitJob, source: str, branch: str, c
     done.clone()
 }
 
-priv fn execute_git_job(dir: str, job: GitJob, managed: bool, link: view Option<ConstructRpc>, tip: Option<str>, mut done: ftll.protocol.GitActionDone) -> GitResult
+priv fn execute_git_job(data: str, dir: str, job: GitJob, managed: bool, link: view Option<ConstructRpc>, tip: Option<str>, mut done: ftll.protocol.GitActionDone) -> GitResult
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.os.Libc }
     fails { ftll.worktree.Error, std.sys.IoError, std.os.Errno, ftll.protocol.RpcError } {
     let hashes: Vec<str> = []
@@ -107,6 +120,18 @@ priv fn execute_git_job(dir: str, job: GitJob, managed: bool, link: view Option<
             }
             .Core(.GitActionDone { done: done.clone() })
         }
+        .Core(.GitWorktreeRemove { force, .. }) => {
+            let .Some(workspace) = job.thread.workspace else { fail ftll.worktree.Error.Invalid }
+            if !job.owners.is_empty() {
+                let mode: ftll.worktree.Retirement = if force { .Force } else { .Clean }
+                ftll.worktree.retire_group(std.path.join(data,WORKTREES),workspace,job.owners,mode)?
+            } else if std.sys.Fs.exists(dir)? {
+                ftll.worktree.remove_worktree(job.project.path,dir,force)?
+            } else {
+                ftll.worktree.prune_missing(job.project.path)?
+            }
+            .Core(.Accepted)
+        }
         .Core(.GitBranchCreate { name, from_, stay, .. }) => {
             ftll.worktree.branch_from(dir,name,from_,stay ?? false)?
             .Core(.Accepted)
@@ -152,7 +177,9 @@ priv fn write_connected(data: str, job: GitJob, link: view Option<ConstructRpc>)
         }
     }
     let stripes: Map<str,str> = Map.new()
-    for path in [common.clone(),project.clone(),dir.clone()] {
+    let folders: Vec<str> = [common.clone(),project.clone(),dir.clone()]
+    for path in job.owners { folders.push(resolve_project(path)?) }
+    for path in folders {
         let hash = ftll.files.hash_hex(std.bytes.of_str(path))
         stripes.insert(hash[0..2].clone(),path.clone())
     }
@@ -166,7 +193,9 @@ priv fn write_connected(data: str, job: GitJob, link: view Option<ConstructRpc>)
             locks.push_linear(move fd)
         }
     }
-    ftll.worktree.validate_workspace(project,dir) catch { _ => fail move_conflict("The checkout no longer belongs to this repository") }
+    if job.owners.is_empty() && !(job.command is .Core(.GitWorktreeRemove { .. })) {
+        ftll.worktree.validate_workspace(project,dir) catch { _ => fail move_conflict("The checkout no longer belongs to this repository") }
+    }
     let journal = std.path.join(data,"git-actions")
     let blocked = move_conflict("An earlier Git operation may already have changed this checkout. Review its status before trying again.")
     std.sys.Fs.make_dir_all(journal) catch { _ => fail blocked }
@@ -177,8 +206,9 @@ priv fn write_connected(data: str, job: GitJob, link: view Option<ConstructRpc>)
     let saved = begin_git(home,key,input) catch { _ => fail blocked }
     if saved is .Some(value) { return value.clone() }
     let done = ftll.protocol.GitActionDone {}
-    let result = execute_git_job(dir,job,managed,link,tip,mut done) catch {
+    let result = execute_git_job(data,dir,job,managed,link,tip,mut done) catch {
         ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        ftll.worktree.Error.Failed(reason) if reason == ftll.protocol.DIRTY_WORKTREE => fail move_conflict(reason.clone())
         ftll.worktree.Error.Failed(reason) if job.command is .Core(.GitSwitch { .. }) && (reason == ftll.protocol.DIRTY_SWITCH || reason.contains("would be overwritten")) => fail move_conflict(ftll.protocol.DIRTY_SWITCH.clone())
         _ => {
             if done.commit is .Some(oid) { fail move_conflict("Committed $oid, but the subsequent Git operation failed. Check the branch before retrying.") }
@@ -222,6 +252,12 @@ priv fn begin_git(home: std.os.DirFd, key: str, input: str) -> Option<GitResult>
 priv fn save_git_result(db: ftll.store.Db, call: MachineCall, result: GitResult, now: i64) -> str
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,call.request,{ =>
+        if call.command is .Repo(.GitPublish { project,.. }) {
+            for hash in result.remember {
+                let _ = db.execute("INSERT OR IGNORE INTO push_hook_approvals(project,hash) VALUES(?1,?2)",
+                    [.Text(project.value.clone()),.Text(hash.clone())]) catch { e => return .Err(.Store(e)) }
+            }
+        }
         if call.command is .Core(.GitAction { thread, .. }) {
             let current = thread_record(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
             for hash in result.remember {
