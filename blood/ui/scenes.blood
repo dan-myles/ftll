@@ -1,12 +1,60 @@
 namespace ftll.ui
 
 pub fn transcript_scene(dark: bool) -> App {
-    let app = App { theme: ftll.design.theme(dark), pitch: ftll.design.TEXT_REPLY.line_height, status: "Transcript" }
-    let lexer = syntax.start("blood")
+    let app = App { demo: true, theme: ftll.design.theme(dark), status: "Transcript" }
+    app.transcript.follow = false
+    let sample = "Select across *messages*, including `code` and café. [Read more](https://example.org/). A longer paragraph wraps at the edge of the window, keeping the original words together when copied. A second sentence checks the wrap after the first visual line and includes 日本語 and a family emoji 👨‍👩‍👧."
+    let code = "```blood\n"
+    for n in 0..500 { code.push("let number = $n  // sample\n") }
+    code.push("```")
     for i in 0..10000 {
-        if i % 3 == 0 { app.transcript.lines.push(prose("**Construct** · Message $i")) }
-        else if i % 3 == 1 { app.transcript.lines.push(prose("Select across *messages*, including `code` and café.")) }
-        else { app.transcript.code(mut lexer, "let number = $i") }
+        let message = if i % 997 == 0 && i > 0 { markdown(code) }
+            else if i % 11 == 0 { markdown("## Message $i\n$sample\n\n> A quote\n1. First step\n2. Second step\n```blood\nlet n = $i\n```") }
+            else if i % 7 == 0 { single(Line { text: "Ran   cargo check", detail: "Finished successfully", kind: .Command, passed: true }) }
+            else if i % 5 == 0 { markdown("| Step | State |\n| --- | --- |\n| $i | Done |") }
+            else if i % 3 == 0 { single(Line { text: "Message $i", kind: .User }) }
+            else { markdown("**Construct** · Message $i\n$sample") }
+        app.transcript.push(move message)
     }
     move app
+}
+
+priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool = false) {
+    let ordinal = app.items.len()
+    apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem {
+        thread: app.thread.clone(), id: ftll.protocol.TurnItemId { value: "i$ordinal" },
+        ordinal, status: if running { .Running } else { .Completed },
+        run: .Some(ftll.protocol.RunId { value: "r1" }), body
+    } }))
+}
+
+pub fn scene(name: str, dark: bool) -> Option<App> {
+    if name == "transcript" { return .Some(transcript_scene(dark)) }
+    let app = App {
+        thread: ftll.protocol.ThreadId { value: "t-stream" }, theme: ftll.design.theme(dark),
+        status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
+        recent: ["Event log in SQLite", "Split the protocol into modules"]
+    }
+    if name != "demo" && name != "streaming" && name != "terminal-prompt" && name != "terminal-tests" {
+        return .None
+    }
+    item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
+    app.transcript.push(single(Line { text: "OpenCode   18:00", kind: .Heading }))
+    item(mut app, .Reasoning { text: "Looking at the OpenCode backend's event pump.", streaming: false })
+    item(mut app, .CommandExecution { command: "rg -n Coalescer crates/", output: .Some("crates/ftll-opencode/src/coalesce.rs:12"), exit_code: .Some(0) })
+    item(mut app, .AssistantMessage { text: "Deltas are joined in **`ftll-opencode`** before they reach the daemon:", streaming: true }, true)
+    item(mut app, .AssistantMessage { text: "1.   `Coalescer::push` appends a delta to the one it holds when both are for the same item.", streaming: true }, true)
+    item(mut app, .AssistantMessage { text: "2.   Anything else releases the held delta first, so order is kept.", streaming: true }, true)
+    item(mut app, .AssistantMessage { text: "3.   The pump flushes every `33 ms`, about two frames at 60 Hz, so", streaming: true }, true)
+    app.transcript.push(single(Line { text: "Writing", kind: .Writing }))
+    if name.starts_with("terminal-") {
+        app.terminal_title = "zsh"
+        let pane = new_pane(dark)
+        feed(mut pane, "\u{1b}[32mdan@iris ~/Developer/ftll ftll/diff-view\u{1b}[0m\r\n$ ")
+        if name == "terminal-tests" {
+            feed(mut pane, "cargo test -p ftll-ui --test it scroll::\r\n\r\n\u{1b}[34m   Compiling ftll-ui v0.1.0\u{1b}[0m\r\n    Finished test profile in 2.18s\r\n     Running tests/it/main.rs\r\n\r\nrunning 8 tests\r\n\u{1b}[32mtest scroll::resize … ok\r\ntest scroll::anchor … ok\u{1b}[0m")
+        }
+        app.terminal = .Some(move pane)
+    }
+    .Some(move app)
 }

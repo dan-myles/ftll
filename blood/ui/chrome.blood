@@ -1,0 +1,139 @@
+namespace ftll.ui
+
+priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: str, label: str, move msg: Msg) {
+    v.col(key, ui.Box { w: .Fixed(ftll.design.SIZE_ROW), h: .Fixed(ftll.design.SIZE_ROW), align: .Center, justify: .Center }) { mut v =>
+        ftll.design.icon(mut v, "icon", glyph, t.ink2)
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+priv fn navigation(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let side = v.style(ui.Style { bg: .Some(t.palette.sidebar) })
+    v.col("navigation", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR), h: .Fill, style: side }) { mut v =>
+        v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            v.spacer("lights", .Fixed(ftll.design.SIZE_RAIL), .Hug)
+            icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, "Toggle sidebar", .Sidebar)
+            v.spacer("flex", .Fill, .Hug)
+            icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, "New thread", .Reset)
+        }
+        ftll.design.rule(mut v, t, "divider")
+        v.row("navigation-body", ui.Box { h: .Fill }) { mut v =>
+            let rail = v.style(ui.Style { bg: .Some(t.rail) })
+            v.col("rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X5, style: rail }) { mut v =>
+                ftll.design.icon(mut v, "code", ftll.design.GLYPH_RAIL_INBOX, t.ink2, ftll.design.ICON_RAIL)
+                ftll.design.icon(mut v, "swarms", ftll.design.GLYPH_RAIL_SWARMS, t.ink3, ftll.design.ICON_RAIL)
+                ftll.design.icon(mut v, "machines", ftll.design.GLYPH_RAIL_MACHINES, t.ink3, ftll.design.ICON_RAIL)
+                ftll.design.icon(mut v, "settings", ftll.design.GLYPH_RAIL_SETTINGS, t.ink3, ftll.design.ICON_RAIL)
+            }
+            v.col("projects", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
+                v.row("brand", ui.Box { align: .Center }) { mut v =>
+                    ftll.design.label(mut v, t, "brand", "FTLL", ftll.design.BRAND_TITLE, t.ink)
+                    v.spacer("fill", .Fill, .Hug)
+                    icon_button(mut v, t, "search", ftll.design.GLYPH_SEARCH, "Search", .Palette)
+                    ftll.design.icon(mut v, "filter", ftll.design.GLYPH_LIST_FILTER, t.ink2)
+                }
+                ftll.design.row(mut v, t, "new", "New thread", ftll.design.Row { glyph: ftll.design.GLYPH_SQUARE_PEN, meta: "⌘N" })
+                v.on_click(.Reset)
+                ftll.design.row(mut v, t, "inbox", "Inbox", ftll.design.Row { glyph: ftll.design.GLYPH_INBOX })
+                ftll.design.rule(mut v, t, "project-rule")
+                ftll.design.label(mut v, t, "section", "Projects", ftll.design.TEXT_SECTION, t.ink2)
+                ftll.design.row(mut v, t, "project", app.project, ftll.design.Row { glyph: ftll.design.GLYPH_FOLDER })
+                ftll.design.row(mut v, t, "selected", app.status, ftll.design.Row { selected: true, height: ftll.design.SIZE_THREAD })
+                for i in 0..app.recent.len() {
+                    ftll.design.row(mut v, t, "thread-$i", app.recent[i], ftll.design.Row { meta: app.age.clone() })
+                }
+                v.spacer("fill", .Fill, .Fill)
+                ftll.design.rule(mut v, t, "bottom")
+                ftll.design.label(mut v, t, "connection", "Scripted client", ftll.design.TEXT_UI, t.ink2)
+            }
+        }
+    }
+}
+
+priv fn bar(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
+        if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
+        ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
+        ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
+        ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
+        ftll.design.label(mut v, t, "name", app.status, ftll.design.TEXT_BAR_TITLE, t.ink)
+        v.describe_heading()
+        if app.run.is_some() {
+            ftll.design.mark(mut v, t, "mark", .Running)
+            ftll.design.label(mut v, t, "status", "Running", ftll.design.TEXT_UI_STRONG, t.live)
+        }
+        v.spacer("fill", .Fill, .Hug)
+        icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Search", .Palette)
+        icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal)
+        icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", .Terminal)
+        icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, "Commands", .Palette)
+    }
+    ftll.design.rule(mut v, t, "bar-rule")
+}
+
+priv fn composer(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
+    v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
+        for path in app.attachments { v.label(path) }
+        let input = v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
+        let hint = if app.run.is_some() { "Queue a follow-up…" } else { "Message Construct" }
+        v.field("draft", hint, app.draft, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_CONTROL_LG) }, |move text| .Edit(move text))
+        v.on_key(.Enter, ui.Mods {}, .Submit)
+        v.row("controls", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.icon(mut v, "attach", ftll.design.GLYPH_PLUS, t.ink2)
+            ftll.design.label(mut v, t, "model", app.model, ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.icon(mut v, "model-list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+            ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
+            ftll.design.label(mut v, t, "mode", "Ask before changes", ftll.design.TEXT_UI, t.ink)
+            v.spacer("fill", .Fill, .Hug)
+            if app.run.is_some() && app.draft.is_empty() {
+                icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop)
+            } else { icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit) }
+        }
+    }
+}
+
+pub fn shell_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let surface = v.style(ui.Style { bg: .Some(t.base) })
+    let room = ftll.design.room(v.width())
+    v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
+        if app.sidebar && room.sidebar { navigation(app, mut v) }
+        v.col("thread", ui.Box { h: .Fill }) { mut v =>
+            bar(app, mut v)
+            v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
+                if app.palette {
+                    ftll.design.field(mut v, t, "search", "Search commands", app.query, |move q| .Query(move q))
+                    for name in ["New thread", "Toggle sidebar", "Toggle terminal"] {
+                        if app.query.is_empty() || name.contains(app.query) {
+                            let msg: Msg = if name == "New thread" { .Reset } else if name == "Toggle sidebar" { .Sidebar } else { .Terminal }
+                            ftll.design.button(mut v, t, name, name, move msg)
+                        }
+                    }
+                }
+                transcript_view(app, mut v)
+                if app.context { ftll.design.button(mut v, t, "copy", "Copy", .Copy) }
+                if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+                composer(app, mut v)
+            }
+            if app.terminal is .Some(pane) {
+                let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
+                v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
+                    v.row("tabs", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
+                        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_TERMINAL, t.ink2)
+                        ftll.design.label(mut v, t, "title", app.terminal_title, ftll.design.TEXT_UI_STRONG, t.ink)
+                        v.spacer("fill", .Fill, .Hug)
+                        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Terminal)
+                    }
+                    ftll.design.rule(mut v, t, "rule")
+                    ui.terminal.view_pane(pane, mut v)
+                }
+                v.describe_pane_title("Terminal")
+            }
+        }
+    }
+}

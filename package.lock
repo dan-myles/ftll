@@ -212,6 +212,16 @@ Lock {
       path: "pkg/ui/authority"
     }
     LockedDep {
+      name: "ui.desktop"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:e4e07d8590da911b14f8192064170dc51ec9303924499fd6263daef58aa12a50"
+      path: "pkg/ui/desktop"
+      allow_ffi: true
+    }
+    LockedDep {
       name: "ui.doc"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -235,6 +245,18 @@ Lock {
       hash: "blake3:0cfcb6d2f1c6e4b2ae5d6670d687c077071ce1ff00c7b20812d2d4a5213d7b08"
       path: "pkg/ui/render_plan"
       deps: ["gpu"]
+    }
+    LockedDep {
+      name: "ui.terminal"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:f9a0c96f452e79f7337e856a084c16c34dee59261d97a7f3aeb3cb3e66b0af3d"
+      path: "pkg/ui/terminal"
+      deps: ["color", "http", "image", "pty", "ui", "ui.tokens", "vt"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+      allow_ffi: true
     }
     LockedDep {
       name: "ui.tokens"

@@ -10,14 +10,11 @@ priv fn ink(t: ftll.design.Theme, tone: syntax.Tone) -> ui.Color {
     }
 }
 
-priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
-    theme.font(if line.code { ftll.design.BRAND_CODE } else { ftll.design.TEXT_REPLY })
-}
-
 priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, lo: u64, hi: u64) {
     let a = std.num.clamp(lo, span.start, span.end)
     let b = std.num.clamp(hi, span.start, span.end)
-    let normal = ui.Style { font: font(theme, line), color: .Some(ink(theme, span.tone)) }
+    let color = if line.kind == .Writing { theme.live } else { ink(theme, span.tone) }
+    let normal = ui.Style { font: font(theme, line), color: .Some(color) }
     let st = v.style(normal)
     if a > span.start { v.label_styled(line.text[span.start..a], st) }
     if b > a {
@@ -27,29 +24,16 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
     if b < span.end { v.label_styled(line.text[b..span.end], st) }
 }
 
-priv fn hit(app: App, mut v: ui.View<Msg>, x: f32, y: f32) -> Point {
-    let count = app.transcript.lines.len()
-    if count == 0 { return Point {} }
-    let row = std.num.min(count - 1, (std.num.max(0.0, y + app.transcript.scroll) / app.pitch).to_u64())
-    let s = app.transcript.lines[row].text
-    let byte: u64 = 0
-    let left: f32 = 0.0
-    for ch in s.chars() {
-        let next = byte + if ch < 128 { 1 } else if ch < 2048 { 2 } else if ch < 65536 { 3 } else { 4 }
-        let right = v.measure_text(s[0..next], font(app.theme, app.transcript.lines[row]))
-        if x < (left + right) / 2.0 { break }
-        byte = next
-        left = right
-    }
-    Point { row, byte }
-}
-
-priv fn input(app: App, mut v: ui.View<Msg>, e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn input(t: Transcript, e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Middle, .. } => .Send(.Middle)
         .Down { button: .Right, .. } => .Send(.Context)
-        .Down => .Send(.Start(hit(app, mut v, e.x, e.y)))
-        .Move if app.transcript.dragging => .Send(.Extend(hit(app, mut v, e.x, e.y)))
+        .Down { clicks, .. } => .Send(.Start { point: hit(t, e.x, e.y), clicks })
+        .Move if t.dragging => {
+            let edge = e.y - std.num.clamp(e.y, 0.0, e.rect.h)
+            .Send(.Extend { point: hit(t, e.x, e.y), x: e.x, edge: std.num.clamp(edge, -ftll.design.SIZE_BAR, ftll.design.SIZE_BAR) })
+        }
+        .Up { button: .Left } => .Send(.Activate(hit(t, e.x, e.y)))
         .Up | .Cancel => .Send(.Release)
         .Wheel { dy, .. } => .Send(.Scroll { dy, height: e.rect.h })
         .Key { key: .Char { ch: 'a' }, .. } if e.mods.cmd => .Send(.All)
@@ -58,32 +42,80 @@ priv fn input(app: App, mut v: ui.View<Msg>, e: ui.InputEvent) -> ui.Reply<Msg> 
     }
 }
 
+priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u64, hi: u64, n: u64) {
+    let w = line.layout
+    let start = w.stops[w.starts[n]]
+    let end = w.stops[w.starts[n + 1]]
+    v.row_ix(n, ui.Box { h: .Fixed(w.font.line_height), align: .Center }) { mut v =>
+        if line.kind == .Thought || line.kind == .Quote {
+            ftll.design.icon(mut v, "chevron", ftll.design.GLYPH_CHEVRON_RIGHT, theme.ink3)
+            v.spacer("indent", .Fixed(ftll.design.SPACE_X3), .Hug)
+        } else if line.kind == .Writing {
+            ftll.design.mark(mut v, theme, "writing", .Running)
+        } else if w.left > 0.0 { v.spacer("left", .Fixed(w.left), .Hug) }
+        if line.spans.is_empty() {
+            run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, lo, hi)
+        } else {
+            for span in line.spans {
+                if span.start >= end { break }
+                if span.end > start {
+                    run(mut v, theme, line, syntax.Span { start: std.num.max(start, span.start), end: std.num.min(end, span.end), tone: span.tone }, lo, hi)
+                }
+            }
+        }
+        if line.kind == .Command && line.passed {
+            v.spacer("fill", .Fill, .Hug)
+            ftll.design.label(mut v, theme, "passed", "Passed", ftll.design.TEXT_CAPTION, theme.ok)
+        }
+    }
+}
+
+priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
+    let line = app.transcript.messages[i].blocks[k]
+    let w = line.layout
+    if w.starts.len() < 2 { return }
+    let (lo, hi) = bounds(app.transcript, i, k)
+    let theme = app.theme
+    let style = if line.kind == .Code || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+        else if line.kind == .User { ui.Style { bg: .Some(theme.bubble), radius: ftll.design.RADIUS_BUBBLE } }
+        else { ui.Style {} }
+    v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
+        if line.image is .Some(image) {
+            v.image("image", ui.Size.new(ftll.design.SIZE_EMPTY_SYMBOL, ftll.design.SIZE_EMPTY_SYMBOL), image)
+            v.describe_image(line.text)
+            return
+        }
+        let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
+        let count = (app.transcript.height / w.font.line_height).to_u64() + 2
+        v.spacer("before", .Hug, .Fixed(w.inset + first.to_f32() * w.font.line_height))
+        for n in first..std.num.min(w.starts.len() - 1, first + count) { wrapped(mut v, theme, line, lo, hi, n) }
+    }
+    v.describe_label(line.text)
+}
+
 pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
     let t = app.transcript
-    let first = (t.scroll / app.pitch).to_u64()
-    let count = t.lines.len()
-    let end = std.num.min(count, first + (v.height() / app.pitch).to_u64() + 2)
-    let at = ui.ListAt { first, end, count, anchor: first, top: first.to_f32() * app.pitch - t.scroll, sticky: .None }
-    v.col("viewport", ui.Box { h: .Fill }) { mut v =>
-        v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
-            for i in first..end {
-                v.row_ix(i, ui.Box { h: .Fixed(app.pitch) }) { mut v =>
-                    let line = t.lines[i]
-                    let (lo, hi) = bounds(t, i)
-                    if line.spans.is_empty() {
-                        run(mut v, app.theme, line, syntax.Span { start: 0, end: line.text.len(), tone: .Plain }, lo, hi)
-                    } else {
-                        for span in line.spans { run(mut v, app.theme, line, span, lo, hi) }
+    v.col("viewport", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if !t.messages.is_empty() && t.height > 0.0 {
+            let (first, start, top) = t.locate(t.scroll)
+            let limit = t.scroll + ui.engine.height_units(t.height)
+            let (last, finish, _) = t.locate(limit)
+            let at = ui.ListAt { first, end: last + 1, count: t.messages.len(), anchor: first, top: ui.engine.points(top - t.scroll), sticky: .None }
+            v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
+                for i in first..=last {
+                    let m = t.messages[i]
+                    let a = if i == first { start } else { 0 }
+                    let b = if i == last { finish + 1 } else { m.blocks.len() }
+                    v.col_ix(i, ui.Box {}) { mut v =>
+                        for k in a..b {
+                            let y = ui.engine.points(t.heights.top(i) + m.heights.top(k) - t.scroll)
+                            block_view(app, mut v, i, k, y)
+                        }
                     }
                 }
             }
         }
     }
-    let mask = ui.InputMask.all()
-    if ui.engine.mark_input_last(mut v, mask) {
-        if ui.engine.take_input_event(mut v, mask) is .Some(e) {
-            let reply = input(app, mut v, e)
-            ui.engine.record_input_reply(mut v, move reply)
-        }
-    }
+    v.on_input { move e => input(app.transcript, e) }
+    v.describe_pane_title("Transcript")
 }

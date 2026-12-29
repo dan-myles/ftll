@@ -1,0 +1,47 @@
+namespace ftll.ui
+
+pub fn hit(t: Transcript, x: f32, y: f32) -> Point {
+    if t.messages.is_empty() { return Point {} }
+    let (row, block, top) = t.locate(t.scroll + ui.engine.units(y))
+    let w = t.messages[row].blocks[block].layout
+    if w.starts.len() < 2 { return Point { row, block } }
+    let local = ui.engine.points(t.scroll - top) + y - w.inset
+    let line = std.num.min(w.starts.len() - 2, (std.num.max(0.0, local) / w.font.line_height).to_u64())
+    let lo = w.starts[line]
+    let hi = w.starts[line + 1]
+    let target = x - w.left + w.advances[lo]
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if target < (w.advances[mid] + w.advances[mid + 1]) / 2.0 { hi = mid }
+        else { lo = mid + 1 }
+    }
+    Point { row, block, byte: w.stops[lo] }
+}
+
+priv fn word_char(c: u8) -> bool {
+    c >= 128 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+}
+
+pub fn start_selection(mut t: Transcript, p: Point, clicks: u32) {
+    if t.messages.is_empty() { return }
+    t.anchor = p
+    t.head = p
+    t.dragging = true
+    let text = t.messages[p.row].blocks[p.block].text
+    if clicks >= 3 {
+        t.anchor.byte = 0
+        t.head.byte = text.len()
+    } else if clicks == 2 {
+        while t.anchor.byte > 0 && word_char(text.byte(t.anchor.byte - 1)) { t.anchor.byte -= 1 }
+        while t.head.byte < text.len() && word_char(text.byte(t.head.byte)) { t.head.byte += 1 }
+    }
+}
+
+pub fn toggle_detail(mut t: Transcript, p: Point) {
+    let expanded = !t.messages[p.row].blocks[p.block].expanded
+    let old = std.mem.replace(mut t.messages[p.row].blocks[p.block].text, "")
+    let next = std.mem.replace(mut t.messages[p.row].blocks[p.block].detail, move old)
+    t.messages[p.row].blocks[p.block].text = move next
+    t.messages[p.row].blocks[p.block].expanded = expanded
+    t.messages[p.row].blocks[p.block].layout = Wrap {}
+}

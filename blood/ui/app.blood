@@ -1,19 +1,37 @@
 namespace ftll.ui
 
 pub struct App {
+    thread: ftll.protocol.ThreadId = ftll.protocol.ThreadId { value: "" }
+    run: Option<ftll.protocol.RunId> = .None
+    notice: Option<str> = .None
+    items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
+    terminal_title: str = "Terminal"
+    terminal: Option<ui.terminal.PaneState> = .None
+    sidebar: bool = true
+    context: bool = false
+    palette: bool = false
+    query: str = ""
+    project: str = ""
+    model: str = ""
+    age: str = ""
+    recent: Vec<str> = []
+    demo: bool = false
     transcript: Transcript = Transcript {}
     draft: str = ""
+    attachments: Vec<str> = []
     clipboard: Option<str> = .None
     status: str = ""
     quit_until: u64 = 0
     second: bool = false
     theme: ftll.design.Theme
-    pitch: f32
+    url: Option<str> = .None
 }
 
 pub enum Msg {
-    Start(Point)
-    Extend(Point)
+    Start { point: Point, clicks: u32 }
+    Extend { point: Point, x: f32, edge: f32 }
+    Edge
+    Activate(Point)
     Release
     Scroll { dy: f32, height: f32 }
     All
@@ -21,31 +39,65 @@ pub enum Msg {
     Middle
     Context
     Edit(str)
+    Drop(str)
     Window
+    Submit
+    Stop
+    Terminal
+    Sidebar
+    Palette
+    Query(str)
+    Reset
     Quit
     ClearQuit
 }
 
-pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client } {
     match move msg {
-        .Start(p) => {
-            app.transcript.anchor = p
-            app.transcript.head = p
-            app.transcript.dragging = true
+        .Start { point, clicks } => {
+            app.context = false
+            start_selection(mut app.transcript, point, clicks)
         }
-        .Extend(p) => app.transcript.head = p
-        .Release => app.transcript.dragging = false
+        .Extend { point, x, edge } => {
+            if edge != 0.0 && app.transcript.edge == 0.0 { cmds.after(std.time.millis(16), .Edge) }
+            app.transcript.head = point
+            app.transcript.edge = edge
+            app.transcript.pointer_x = x
+        }
+        .Edge => {
+            let dy = app.transcript.edge
+            if dy != 0.0 && app.transcript.dragging {
+                app.transcript.scroll_by(dy)
+                let y = if dy > 0.0 { app.transcript.height } else { 0.0 }
+                app.transcript.head = hit(app.transcript, app.transcript.pointer_x, y)
+                cmds.after(std.time.millis(16), .Edge)
+            }
+        }
+        .Activate(p) => {
+            if p == app.transcript.anchor && p == app.transcript.head && !app.transcript.messages.is_empty() {
+                let line = app.transcript.messages[p.row].blocks[p.block]
+                for link in line.links {
+                    if p.byte >= link.start && p.byte < link.end { app.url = .Some(link.url.clone()) }
+                }
+                if !line.detail.is_empty() { toggle_detail(mut app.transcript, p) }
+            }
+            app.transcript.dragging = false
+            app.transcript.edge = 0.0
+        }
+        .Release => { app.transcript.dragging = false; app.transcript.edge = 0.0 }
         .Scroll { dy, height } => {
-            let max_y = std.num.max(0.0, app.transcript.lines.len().to_f32() * app.pitch - height)
-            app.transcript.scroll = std.num.clamp(app.transcript.scroll + dy, 0.0, max_y)
+            app.transcript.height = height
+            app.transcript.scroll_by(dy)
         }
         .All => app.transcript.select_all()
         .Copy => {
+            app.context = false
             let text = app.transcript.selected_text()
             if !text.is_empty() { app.clipboard = .Some(move text) }
         }
-        .Middle => app.status = "Middle click"
-        .Context => app.status = "Right click"
+        .Middle => { if app.demo { app.status = "Middle click" } else { app.terminal = .Some(new_pane(app.theme.dark)) } }
+        .Context => { if app.demo { app.status = "Right click" }; app.context = !app.context }
+        .Drop(path) => app.attachments.push(move path)
         .Edit(value) => app.draft = move value
         .Quit => {
             let now = std.perf.now_ns()
@@ -58,20 +110,59 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClearQuit => {
             if std.perf.now_ns() >= app.quit_until { app.quit_until = 0 }
         }
+        .Submit => {
+            if !app.draft.trim().is_empty() || !app.attachments.is_empty() {
+                let event = Client.submit(app.thread, app.items.len(), app.draft, app.attachments)
+                apply(mut app, event)
+                app.draft = ""
+                app.attachments.clear()
+            }
+        }
+        .Stop => {
+            if app.run is .Some(run) {
+                let event = Client.interrupt(app.thread, run)
+                apply(mut app, event)
+            }
+        }
+        .Sidebar => app.sidebar = !app.sidebar
+        .Palette => app.palette = !app.palette
+        .Query(text) => app.query = move text
+        .Reset => {
+            app.transcript = Transcript {}
+            app.items.clear()
+            app.status = "New thread"
+            app.run = .None
+            app.draft = ""
+            app.attachments.clear()
+        }
+        .Terminal => {
+            if app.terminal.is_some() { app.terminal = .None }
+            else { app.terminal = .Some(new_pane(app.theme.dark)) }
+        }
         .Window => app.second = !app.second
     }
 }
 
 pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
-    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Window)
+    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .All)
+    if app.transcript.anchor != app.transcript.head {
+        v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
+    }
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Reset)
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     v.key(.Hotkey { id: 1 }, ui.Mods {}, .Window)
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Sidebar)
+    v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, .Terminal)
+    if !app.demo { shell_view(app, mut v); return }
     let surface = v.style(ui.Style { bg: .Some(app.theme.base), pad: ui.Insets.all(ftll.design.SPACE_X4) })
     v.col("thread", ui.Box { h: .Fill, style: surface, gap: ftll.design.SPACE_X2 }) { mut v =>
         let title = v.style(ui.Style { font: app.theme.font(ftll.design.FONT_UI_STRONG), color: .Some(app.theme.ink) })
         v.label_styled(app.status, title)
         transcript_view(app, mut v)
+        if app.context { ftll.design.button(mut v, app.theme, "copy", "Copy", .Copy) }
         if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+        for path in app.attachments { v.label(path) }
         v.field("composer", "Message Construct", app.draft, ui.FieldSpec {}, |move value| .Edit(move value))
     }
 }

@@ -1,91 +1,108 @@
 namespace ftll.ui
 
-@derive(Copy)
-pub struct Point { row: u64 = 0, byte: u64 = 0 }
+@derive(Copy, Eq)
+pub struct Point { row: u64 = 0, block: u64 = 0, byte: u64 = 0 }
+
+@derive(Copy, Eq)
+pub enum Kind { Body, User, Thought, Command, Heading, Writing, Code, Quote, Image, Table }
+
+pub struct Link { start: u64, end: u64, url: str }
 
 pub struct Line {
     text: str
-    code: bool = false
+    image: Option<ui.ImageId> = .None
+    detail: str = ""
+    kind: Kind = .Body
+    passed: bool = false
     spans: Vec<syntax.Span> = []
+    links: Vec<Link> = []
+    expanded: bool = false
+    joined: bool = false
+    layout: Wrap = Wrap {}
+}
+
+pub struct Message {
+    blocks: Vec<Line> = []
+    heights: Heights = Heights {}
+    tail: str = ""
+    fenced: bool = false
+    lexer: syntax.Lexer = syntax.start("")
+    continuation: bool = false
 }
 
 pub struct Transcript {
-    lines: Vec<Line> = []
-    scroll: f32 = 0.0
+    messages: Vec<Message> = []
+    heights: Heights = Heights {}
+    scroll: i64 = 0
+    height: f32 = 0.0
+    width: f32 = 0.0
+    host: u64 = 0
+    follow: bool = true
     anchor: Point = Point {}
     head: Point = Point {}
     dragging: bool = false
+    edge: f32 = 0.0
+    pointer_x: f32 = 0.0
+}
+
+pub fn before(a: Point, b: Point) -> bool {
+    if a.row != b.row { return a.row < b.row }
+    if a.block != b.block { return a.block < b.block }
+    a.byte < b.byte
 }
 
 priv fn ordered(t: Transcript) -> (Point, Point) {
-    let a = t.anchor
-    let b = t.head
-    if a.row < b.row || (a.row == b.row && a.byte <= b.byte) { (a, b) } else { (b, a) }
+    if before(t.head, t.anchor) { (t.head, t.anchor) } else { (t.anchor, t.head) }
 }
 
-priv fn bounds(t: Transcript, i: u64) -> (u64, u64) {
+priv fn bounds(t: Transcript, i: u64, k: u64) -> (u64, u64) {
     let (a, b) = ordered(t)
-    if i < a.row || i > b.row { return (0, 0) }
-    let s = t.lines[i].text
-    let lo = if i == a.row { a.byte } else { 0 }
-    let hi = if i == b.row { b.byte } else { s.len() }
+    let s = t.messages[i].blocks[k].text
+    if i < a.row || i > b.row || (i == a.row && k < a.block) || (i == b.row && k > b.block) { return (0, 0) }
+    let lo = if i == a.row && k == a.block { a.byte } else { 0 }
+    let hi = if i == b.row && k == b.block { b.byte } else { s.len() }
     (s.floor_char_boundary(std.num.min(lo, s.len())), s.floor_char_boundary(std.num.min(hi, s.len())))
 }
 
 pub fn Transcript.selected_text(t: Transcript) -> str {
     let (a, b) = ordered(t)
     let result = ""
-    for i in a.row..std.num.min(b.row + 1, t.lines.len()) {
-        if i != a.row { result.push("\n") }
-        let (lo, hi) = bounds(t, i)
-        result.push(t.lines[i].text[lo..hi])
+    for i in a.row..std.num.min(b.row + 1, t.messages.len()) {
+        let first = if a.row == i { a.block } else { 0 }
+        let end = t.messages[i].blocks.len()
+        for k in first..(if b.row == i { std.num.min(b.block + 1, end) } else { end }) {
+            let (lo, hi) = bounds(t, i, k)
+            if i != a.row || k != first {
+                if k == 0 { result.push("\n\n") }
+                else if !t.messages[i].blocks[k].joined { result.push("\n") }
+            }
+            result.push(t.messages[i].blocks[k].text[lo..hi])
+        }
     }
     result
 }
 
 pub fn Transcript.select_all(mut t: Transcript) {
-    if t.lines.is_empty() { return }
-    let row = t.lines.len() - 1
+    if t.messages.is_empty() { return }
+    let row = t.messages.len() - 1
+    let block = t.messages[row].blocks.len() - 1
     t.anchor = Point {}
-    t.head = Point { row, byte: t.lines[row].text.len() }
+    t.head = Point { row, block, byte: t.messages[row].blocks[block].text.len() }
 }
 
-pub fn Transcript.code(mut t: Transcript, mut lexer: syntax.Lexer, move text: str) {
-    let spans: Vec<syntax.Span> = []
-    syntax.lex_line(mut lexer, text, mut spans)
-    t.lines.push(Line { code: true, text: move text, spans: move spans })
+pub fn Message.push(mut m: Message, move line: Line) {
+    m.heights.push(ui.engine.height_units(estimate(line)))
+    m.blocks.push(move line)
 }
 
-priv fn append_span(mut line: Line, bytes: [u8], tone: syntax.Tone) {
-    let start = line.text.len()
-    line.text.push(std.text.from_utf8_slice(bytes) ?? "�")
-    line.spans.push(syntax.Span { start, end: line.text.len(), tone })
+pub fn Transcript.push(mut t: Transcript, move message: Message) {
+    if message.blocks.is_empty() { message.push(Line { text: "" }) }
+    t.heights.push(message.heights.total())
+    t.messages.push(move message)
 }
 
-pub fn prose(source: str) -> Line {
-    let line = Line { text: "" }
-    let depth: u64 = 0
-    md.parse_events(source, .Gfm) { batch, mut inl =>
-        for event in batch.events {
-            match event {
-                .Para { text, .. } | .Heading { text, .. } => {
-                    inl.parse(text.slice(batch.text)) { part =>
-                        match part {
-                            .Open | .Link => depth += 1
-                            .Close | .EndLink => depth -= 1
-                            .Text { text: raw } => append_span(mut line, raw, if depth > 0 { .Keyword } else { .Plain })
-                            .Code { text: raw } => append_span(mut line, raw, .StringLit)
-                            .Autolink { text: raw, .. } => append_span(mut line, raw, .Function)
-                            .Html { text: raw } => append_span(mut line, raw, .Plain)
-                            .Break => append_span(mut line, " ", .Space)
-                            _ => ()
-                        }
-                    }
-                }
-                _ => ()
-            }
-        }
-    }
-    if line.spans.is_empty() { return Line { text: source.clone() } }
-    move line
+pub fn single(move line: Line) -> Message {
+    let m = Message {}
+    m.push(move line)
+    move m
 }

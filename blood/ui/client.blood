@@ -1,0 +1,90 @@
+namespace ftll.ui
+
+pub service Client {
+    fn submit(thread: ftll.protocol.ThreadId, ordinal: u64, text: str, paths: [str]) -> ftll.protocol.Event
+    fn interrupt(thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId) -> ftll.protocol.Event
+}
+
+pub layer Scripted: Client {
+    fn submit(thread: ftll.protocol.ThreadId, ordinal: u64, text: str, paths: [str]) -> ftll.protocol.Event {
+        let attachments = [ftll.protocol.AttachmentMeta { name: path.clone(), kind: .Path } for path in paths]
+        .Core(.ItemUpserted { item: ftll.protocol.TurnItem {
+            id: ftll.protocol.TurnItemId { value: "local-$ordinal" }, thread: thread.clone(), ordinal,
+            status: .Completed, body: .UserMessage { text: text.clone(), attachments: move attachments }
+        } })
+    }
+
+    fn interrupt(thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId) -> ftll.protocol.Event {
+        .Core(.RunFinished { thread: thread.clone(), run: run.clone(), outcome_: .Interrupted { reason: "Stopped" } })
+    }
+}
+
+pub fn apply(mut app: App, event: ftll.protocol.Event) {
+    let .Core(e) = event else { return }
+    match e {
+        .ThreadRenamed { thread, title } | .ThreadTitled { thread, title } => {
+            if thread == app.thread { app.status = title.clone() }
+        }
+        .ItemUpserted { item } => {
+            if item.thread == app.thread { upsert(mut app, item) }
+        }
+        .ItemTextAppended { thread, item, text } => {
+            if thread == app.thread {
+                if app.items.lookup(item) is .Some(row) { append_delta(mut app.transcript, row, text) }
+            }
+        }
+        .RunFinished { thread, run, .. } => {
+            if thread == app.thread && app.run == .Some(run.clone()) {
+                app.run = .None
+                app.notice = .Some(app.status.clone())
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
+    let message = match item.body {
+        .UserMessage { text, attachments } => {
+            let value = text.clone()
+            for file in attachments { value.push("  ${file.name}") }
+            single(Line { text: move value, kind: .User })
+        }
+        .AssistantMessage { text, .. } => markdown(text)
+        .Reasoning { text, .. } => single(Line { text: "Thought", detail: text.clone(), kind: .Thought })
+        .CommandExecution { command, output, exit_code } => single(Line {
+            text: "Ran   $command", detail: output.clone() ?? "", kind: .Command, passed: exit_code == .Some(0)
+        })
+        .FileChange { path, .. } => single(Line { text: path.clone(), kind: .Command })
+        .Tool { name, output, .. } => single(Line { text: name.clone(), detail: output.clone() ?? "", kind: .Command })
+        .Error { message } | .SystemNotice { message } => single(Line { text: message.clone() })
+        .ApprovalRequest { action, .. } => single(Line { text: action.clone() })
+        .UserInputRequest { title, .. } => single(Line { text: title.clone() })
+        .Compaction { reason, .. } => single(Line { text: reason.clone() })
+        .Subagent { description, .. } => single(Line { text: description.clone() })
+        .TodoList { todos } => single(Line { text: "${todos.len()} tasks" })
+        .Usage => return
+    }
+    if item.status is .Running { app.run = item.run.clone() }
+    if app.items.lookup(item.id) is .Some(row) {
+        app.transcript.heights.set(row, message.heights.total())
+        app.transcript.messages[row] = move message
+    } else {
+        app.items.insert(item.id.clone(), app.transcript.messages.len())
+        app.transcript.push(move message)
+    }
+}
+
+pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
+    if row >= transcript.messages.len() { return }
+    if transcript.messages[row].blocks[0].kind == .Thought {
+        transcript.messages[row].blocks[0].detail.push(text)
+        return
+    }
+    let old = transcript.heights.top(row + 1)
+    transcript.messages[row].append(text)
+    let size = transcript.messages[row].heights.total()
+    transcript.heights.set(row, size)
+    if transcript.follow { transcript.scroll = transcript.bottom() }
+    else if old <= transcript.scroll { transcript.scroll += transcript.heights.top(row + 1) - old }
+}

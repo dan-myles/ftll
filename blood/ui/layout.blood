@@ -1,0 +1,146 @@
+namespace ftll.ui
+
+pub struct Wrap {
+    width: f32 = 0.0
+    font: ui.Font = ui.Font {}
+    stops: Vec<u64> = []
+    advances: Vec<f32> = []
+    starts: Vec<u64> = []
+    inset: f32 = 0.0
+    left: f32 = 0.0
+    height: f32 = 0.0
+}
+
+priv fn estimate(line: Line) -> f32 {
+    match line.kind {
+        .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
+        .Image => ftll.design.SIZE_EMPTY_SYMBOL
+        .Command => ftll.design.SIZE_BAR
+        .Code => ftll.design.BRAND_CODE.line_height
+        _ => ftll.design.SIZE_ROW
+    }
+}
+
+priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
+    theme.font(match line.kind {
+        .Code | .Table | .Command => ftll.design.BRAND_CODE
+        .Heading | .Thought => ftll.design.FONT_LABEL
+        _ => ftll.design.TEXT_REPLY
+    })
+}
+
+priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs { ui.WindowHost } {
+    if line.layout.width == width && line.layout.font == f { return false }
+    let w = std.mem.replace(mut line.layout, Wrap {})
+    w.width = width
+    w.starts.clear()
+    let text = line.text
+    if w.font != f || w.stops.is_empty() {
+        w.font = f
+        w.stops.clear()
+        w.advances.clear()
+        let at: u64 = 0
+        w.stops.push(0)
+        while at < text.len() {
+            at = text.next_grapheme(at)
+            w.stops.push(at)
+        }
+        if !text.is_empty() {
+            let _ = ui.host_field_offsets(host, std.bytes.of_str(text), f.size_pt, f.face.to_u64(), w.stops, mut w.advances)
+        }
+        if w.advances.len() != w.stops.len() {
+            w.advances.clear()
+            for i in 0..w.stops.len() { w.advances.push(i.to_f32() * f.size_pt) }
+        }
+    }
+    let last = w.stops.len() - 1
+    let bubble = line.kind == .User
+    let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
+    w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
+        else if line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
+        else { 0.0 }
+    let limit = std.num.max(f.size_pt, width - if bubble { pad * 2.0 } else { w.left })
+    w.starts.push(0)
+    let lo: u64 = 0
+    while lo < last {
+        let hi = lo + 1
+        let space = lo
+        while hi < last && w.advances[hi + 1] - w.advances[lo] <= limit {
+            if text.byte(w.stops[hi]) == 32 { space = hi + 1 }
+            hi += 1
+        }
+        if hi < last && space > lo { hi = space }
+        w.starts.push(hi)
+        lo = hi
+    }
+    if last == 0 { w.starts.push(0) }
+    let content = (w.starts.len() - 1).to_f32() * f.line_height
+    w.height = std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 })
+    w.inset = (w.height - content) / 2.0
+    line.layout = move w
+    true
+}
+
+pub fn Transcript.bottom(t: Transcript) -> i64 {
+    std.num.max(0, t.heights.total() - ui.engine.height_units(t.height))
+}
+
+pub fn Transcript.scroll_by(mut t: Transcript, dy: f32) {
+    t.scroll = std.num.clamp(t.scroll + ui.engine.units(dy), 0, t.bottom())
+    t.follow = t.scroll == t.bottom()
+}
+
+pub fn Transcript.locate(t: Transcript, y: i64) -> (u64, u64, i64) {
+    let i = t.heights.seek(y)
+    let top = t.heights.top(i)
+    let k = t.messages[i].heights.seek(y - top)
+    (i, k, top + t.messages[i].heights.top(k))
+}
+
+pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
+    if t.messages.is_empty() || host == 0 { return false }
+    let changed = t.width != width || t.height != height || t.host != host
+    t.width = width
+    t.height = height
+    t.host = host
+    let old = t.scroll
+    let view = ui.engine.height_units(height)
+    let over = ui.engine.height_units(ftll.design.SIZE_THREAD_LOCATION)
+    let (anchor, block, top) = t.locate(t.scroll)
+    let within = t.scroll - top
+    let cursor = if t.follow { t.heights.total() - 1 } else { std.num.max(0, t.scroll - over) }
+    loop {
+        if cursor < 0 || cursor >= t.heights.total() { break }
+        let (i, k, y) = t.locate(cursor)
+        let f = font(theme, t.messages[i].blocks[k])
+        if shape(mut t.messages[i].blocks[k], host, width, f) {
+            changed = true
+            let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
+            t.messages[i].heights.set(k, size)
+            let sum = t.messages[i].heights.total()
+            t.heights.set(i, sum)
+        }
+        if t.follow {
+            if y <= t.bottom() - over { break }
+            cursor = y - 1
+        } else {
+            cursor = t.heights.top(i) + t.messages[i].heights.top(k + 1)
+            if cursor > t.heights.top(anchor) + t.messages[anchor].heights.top(block) + within + view + over { break }
+        }
+    }
+    let adjusted = t.heights.top(anchor) + t.messages[anchor].heights.top(block) + within
+    t.scroll = if t.follow { t.bottom() } else { std.num.clamp(adjusted, 0, t.bottom()) }
+    changed || old != t.scroll
+}
+
+pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
+    let sidebar = if !app.demo && app.sidebar && ftll.design.room(width).sidebar {
+        ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL
+    } else { 0.0 }
+    let margins = if app.demo { ftll.design.SPACE_X8 } else { ftll.design.SPACE_X12 * 2.0 }
+    let chrome = if app.demo { ftll.design.SPACE_X8 + ftll.design.SPACE_X4 + ftll.design.SIZE_THREAD + ftll.design.TEXT_UI.line_height }
+        else { ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_ROW }
+    let dock = if app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
+    layout(mut app.transcript, app.theme, host, std.num.max(ftll.design.SIZE_ROW, width - sidebar - margins),
+        std.num.max(ftll.design.SIZE_ROW, height - chrome - dock))
+}

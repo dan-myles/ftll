@@ -1,11 +1,59 @@
 Package {
     name: "ftll.desktop"
     entry: "ftll.desktop.main"
-    caps: [.Env, .Stdio]
+    caps: [.Env, .Stdio, .Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ftll.design", allow_ffi: true }
-        Dep { name: "ftll.ui", allow_ffi: true }
+        Dep { name: "ftll.ui", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
+    ffi: Ffi {
+        symbols: [
+            "objc_autoreleasePoolPush",
+            "objc_autoreleasePoolPop",
+            "sel_registerName",
+            "objc_getClass",
+            "NSApplication",
+            "NSString",
+            "NSArray",
+            "NSMutableArray",
+            "NSMenu",
+            "sharedApplication",
+            "stringWithUTF8String:",
+            "UTF8String",
+            "arrayWithObject:",
+            "array",
+            "addObject:",
+            "removeAllObjects",
+            "isKindOfClass:",
+            "performActionForItemAtIndex:",
+            "applicationDockMenu:",
+            "count",
+            "objectAtIndex:",
+            "delegate",
+            "windows",
+            "registerForDraggedTypes:",
+            "draggingPasteboard",
+            "propertyListForType:",
+            "mainMenu",
+            "itemAtIndex:",
+            "submenu",
+            "numberOfItems",
+            "setKeyEquivalent:",
+            "new",
+            "release",
+            "addItemWithTitle:action:keyEquivalent:",
+            "setTarget:",
+            "objc_setAssociatedObject",
+            "objc_getAssociatedObject",
+            "object_getClass",
+            "class_addMethod",
+            "ftll_enter",
+            "ftll_drop",
+            "ftll_dock",
+            "ftll_window",
+        ]
+    }
 }

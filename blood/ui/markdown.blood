@@ -1,0 +1,108 @@
+namespace ftll.ui
+
+priv fn append_span(mut line: Line, bytes: [u8], tone: syntax.Tone) {
+    let start = line.text.len()
+    line.text.push(std.text.from_utf8_slice(bytes) ?? "�")
+    line.spans.push(syntax.Span { start, end: line.text.len(), tone })
+}
+
+priv fn prose(source: str) -> Line {
+    let line = Line { text: "" }
+    if source.starts_with("> ") { line.kind = .Quote }
+    if source.starts_with("|") { line.kind = .Table }
+    if source.starts_with("#") { line.kind = .Heading }
+    if source.starts_with("![") { line.kind = .Image }
+    let prefix = source.find(". ") ?? source.len()
+    if prefix > 0 && prefix < source.len() && (std.num.parse_u64(source[0..prefix]) ?? std.u64.MAX) != std.u64.MAX {
+        append_span(mut line, source[0..prefix + 2], .Plain)
+    }
+    let depth: u64 = 0
+    let url = ""
+    let link_start: u64 = 0
+    md.parse_events(source, .Gfm) { batch, mut inl =>
+        for event in batch.events {
+            match event {
+                .Para { text, .. } | .Heading { text, .. } => {
+                    if text.start > 0 && line.text.is_empty() && text.start < source.len() && source.is_char_boundary(text.start) {
+                        append_span(mut line, source[0..text.start], .Plain)
+                    }
+                    inl.parse(text.slice(batch.text)) { part =>
+                        match part {
+                            .Open => depth += 1
+                            .Close => depth -= 1
+                            .Link { dest, safe, .. } => {
+                                link_start = line.text.len()
+                                if safe { url = std.text.from_utf8_slice(dest) ?? "" }
+                            }
+                            .EndLink => {
+                                if !url.is_empty() {
+                                    line.links.push(Link { start: link_start, end: line.text.len(), url: std.mem.replace(mut url, "") })
+                                }
+                            }
+                            .Text { text: raw } => append_span(mut line, raw, if !url.is_empty() { .Function } else if depth > 0 { .Keyword } else { .Plain })
+                            .Code { text: raw } => append_span(mut line, raw, .StringLit)
+                            .Autolink { text: raw, safe, .. } => {
+                                let start = line.text.len()
+                                append_span(mut line, raw, .Function)
+                                if safe { line.links.push(Link { start, end: line.text.len(), url: std.text.from_utf8_slice(raw) ?? "" }) }
+                            }
+                            .Html { text: raw } => append_span(mut line, raw, .Plain)
+                            .Break => append_span(mut line, " ", .Space)
+                            _ => ()
+                        }
+                    }
+                }
+                _ => ()
+            }
+        }
+    }
+    if line.spans.is_empty() { line.text = source.clone() }
+    move line
+}
+
+priv fn parse_tail(mut m: Message, complete: bool) -> Line {
+    if m.tail.starts_with("```") && !m.continuation {
+        if complete {
+            m.fenced = !m.fenced
+            if m.fenced { m.lexer = syntax.start(m.tail[3..m.tail.len()].trim()) }
+        }
+        return Line { text: "", kind: .Code }
+    }
+    if !m.fenced { return prose(m.tail) }
+    let line = Line { text: m.tail.clone(), kind: .Code }
+    let lexer = m.lexer
+    syntax.lex_line(mut lexer, line.text, mut line.spans)
+    if complete { m.lexer = lexer }
+    move line
+}
+
+priv fn commit_tail(mut m: Message, complete: bool) {
+    let line = parse_tail(mut m, complete)
+    line.joined = m.continuation
+    let last = m.blocks.len() - 1
+    m.heights.set(last, ui.engine.height_units(estimate(line)))
+    m.blocks[last] = move line
+}
+
+pub fn Message.append(mut m: Message, delta: str) {
+    if m.blocks.is_empty() { m.push(Line { text: "" }) }
+    let start: u64 = 0
+    for i in 0..delta.len() {
+        let newline = delta.byte(i) == 10
+        if !newline && (m.tail.len() + i - start < 4096 || !delta.is_char_boundary(i)) { continue }
+        m.tail.push(delta[start..i])
+        commit_tail(mut m, true)
+        m.tail = ""
+        m.continuation = !newline
+        m.push(Line { text: "" })
+        start = if newline { i + 1 } else { i }
+    }
+    m.tail.push(delta[start..delta.len()])
+    commit_tail(mut m, false)
+}
+
+pub fn markdown(source: str) -> Message {
+    let message = Message {}
+    message.append(source)
+    move message
+}

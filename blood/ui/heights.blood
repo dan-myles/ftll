@@ -1,0 +1,52 @@
+namespace ftll.ui
+
+pub struct Heights {
+    sums: Vec<i64> = []
+}
+
+priv fn step(i: u64) -> u64 { 1 << i.trailing_zeros() }
+
+pub fn Heights.top(h: Heights, row: u64) -> i64 {
+    let i = std.num.min(row, h.sums.len())
+    let y: i64 = 0
+    while i > 0 {
+        y += h.sums[i - 1]
+        i -= step(i)
+    }
+    y
+}
+
+pub fn Heights.total(h: Heights) -> i64 { h.top(h.sums.len()) }
+
+pub fn Heights.push(mut h: Heights, size: i64) {
+    let n = h.sums.len() + 1
+    let sum = h.total() - h.top(n - step(n)) + size
+    h.sums.push(sum)
+}
+
+pub fn Heights.set(mut h: Heights, row: u64, size: i64) {
+    let delta = size - (h.top(row + 1) - h.top(row))
+    if delta == 0 { return }
+    let i = row + 1
+    while i <= h.sums.len() {
+        h.sums[i - 1] += delta
+        i += step(i)
+    }
+}
+
+pub fn Heights.seek(h: Heights, y: i64) -> u64 {
+    let n = h.sums.len()
+    if n == 0 { return 0 }
+    let bit: u64 = 1
+    while bit <= n / 2 { bit *= 2 }
+    let i: u64 = 0
+    let rest = y
+    while bit > 0 {
+        if i + bit <= n && h.sums[i + bit - 1] <= rest {
+            i += bit
+            rest -= h.sums[i - 1]
+        }
+        bit /= 2
+    }
+    std.num.min(i, n - 1)
+}

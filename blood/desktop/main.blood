@@ -1,74 +1,99 @@
 namespace ftll.desktop
 
 priv fn shell(app: ftll.ui.App, mut sh: ui.app.Shell<u64, ftll.ui.Msg>) {
-    let spec = ui.app.WindowSpec.standard(1280.0, 800.0)
+    let spec = ui.app.WindowSpec.standard(1180.0, 760.0)
     sh.window_with(1, "FTLL", ui.app.WindowSpec { theme: if app.theme.dark { .Dark } else { .Light }, ..spec })
     if app.second { sh.window(2, "FTLL", 800.0, 600.0) }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { ftll.ui.Scripted, std.sys.Host, ui.WindowHost, Cocoa, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let args = std.os.args()
-        let start = std.perf.now_ns()
-        let snap = args.len() >= 2 && args[0] == "--snap"
-        if !args.contains("--transcript") {
-            std.sys.Stdio.eprintln("Only the --transcript demo is available")
+        let path = ""
+        let name = ""
+        let i: u64 = 0
+        while i < args.len() {
+            let flag = args[i]
+            if flag == "--scene" || flag == "--snap" {
+                i += 1
+                if i >= args.len() { return 2 }
+                if flag == "--scene" { name = args[i].clone() } else { path = args[i].clone() }
+            } else if flag == "--transcript" { name = "transcript" }
+            else if flag != "--selection" && flag != "--desktop-probe" && flag != "--light" && flag != "--dark" {
+                std.sys.Stdio.eprintln("Unsupported desktop option")
+                return 2
+            }
+            i += 1
+        }
+        let snap = !path.is_empty()
+        let .Some(app) = ftll.ui.scene(name, !args.contains("--light")) else {
+            std.sys.Stdio.eprintln("Live client unavailable. Choose --scene demo, streaming, transcript, terminal-prompt or terminal-tests")
             return 2
         }
-        let app = ftll.ui.transcript_scene(!args.contains("--light"))
+        if !app.demo && args.contains("--selection") { return 2 }
         if args.contains("--selection") {
             app.transcript.anchor = ftll.ui.Point { row: 2, byte: 8 }
             app.transcript.head = ftll.ui.Point { row: 0, byte: 4 }
             std.sys.Stdio.eprintln(app.transcript.selected_text())
         }
-        let profile = args.contains("--profile")
-        let frames: u64 = 0
-        let draws: u64 = 0
-        let elapsed: u64 = 0
-        let since: u64 = 0
-        let r = if snap { ui.app.Runner.open_headless<u64, ftll.ui.Msg>(.Scale1x) } else { ui.app.Runner.open<u64, ftll.ui.Msg>() }
+        let r = if snap { ui.app.Runner.open_headless<u64, ftll.ui.Msg>(.Retina2x) } else { ui.app.Runner.open<u64, ftll.ui.Msg>() }
         defer r.close()
         if snap { r.set_idle_wait_ms(0) }
         r.set_fonts(ftll.design.fonts("blood/design/assets"))
         let registered = false
-        while r.next(mut app, shell, |id, state, mut v| {
-            draws += 1
-            ftll.ui.draw(id, state, mut v)
-        }, ftll.ui.update) {
-            if profile {
-                let now = std.perf.now_ns()
-                if frames == 0 { std.sys.Stdio.eprintln("first turn ns: ${now - start}") }
-                else { elapsed += now - since }
-                if frames == 120 || frames == 240 || frames == 260 {
-                    std.sys.Stdio.eprintln("turns: $frames, total ns: $elapsed, draw calls: $draws")
-                    elapsed = 0
-                    draws = 0
-                }
-                if frames < 240 {
-                    since = std.perf.now_ns()
-                    if frames < 120 { app.transcript.scroll += app.pitch }
-                    else {
-                        let row = (app.transcript.scroll / app.pitch).to_u64()
-                        app.transcript.lines[row] = ftll.ui.prose("Streaming **reply** with `code` $frames")
-                    }
+        let windows: u64 = 0
+        let probe = args.contains("--desktop-probe")
+        while r.next(mut app, shell, ftll.ui.draw, |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds)) {
+            if r.window(1) is .Some(info) {
+                if ftll.ui.prepare(mut app, r.window_handle(1), info.w, info.h) {
                     r.invalidate(1)
-                } else { since = std.perf.now_ns() }
-                if frames < 260 {
-                    frames += 1
+                    r.wake_now()
                     continue
+                }
+            }
+            if std.mem.replace(mut app.url, .None) is .Some(url) {
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    ui.desktop.open_url(url) catch { _ => std.sys.Stdio.eprintln("Could not open link") }
                 }
             }
             if snap {
                 let saved = false
-                let _ = r.with_window(1) { mut w => saved = w.screenshot(args[1]) }
+                let _ = r.with_window(1) { mut w => saved = w.screenshot(path) }
                 if !saved { return 2 }
                 return 0
             }
+            for event in desktop_events(!registered, windows != r.open_count(), probe) {
+                if event == "new-window" { let _ = r.send(mut app, 1, .Window, |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds)) }
+                else if event.starts_with("/") { let _ = r.send(mut app, 1, .Drop(event.clone()), |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds)) }
+            }
+            windows = r.open_count()
             if !registered {
                 registered = r.with_window(1) { mut w =>
                     if !w.register_hotkey(1, 45, ui.Mods { cmd: true, opt: true, ctrl: true }) {
                         std.sys.Stdio.eprintln("Global shortcut unavailable")
                     }
+                }
+            }
+            if probe {
+                if !registered { return 2 }
+                ui.desktop.set_dock_badge(.Some("1")) catch { _ => { std.sys.Stdio.eprintln("Could not set Dock badge"); return 2 } }
+                if !app.second { return 2 }
+                if windows == 1 {
+                    ui.desktop.notify(ui.desktop.Notification { title: "FTLL", body: "Desktop integration check" }) catch {
+                        ui.desktop.Error.Unsupported => std.sys.Stdio.eprintln("Notifications require an app bundle")
+                        _ => std.sys.Stdio.eprintln("Notification rejected")
+                    }
+                    r.wake_now()
+                } else {
+                    std.sys.Stdio.eprintln("Open windows: ${r.open_count()}")
+                    if r.open_count() != 2 { return 2 }
+                    return 0
+                }
+            }
+            if std.mem.replace(mut app.notice, .None) is .Some(title) {
+                ui.desktop.set_dock_badge(.Some("1")) catch { _ => std.sys.Stdio.eprintln("Badge unavailable") }
+                ui.desktop.notify(ui.desktop.Notification { title, body: "Run finished" }) catch {
+                    _ => std.sys.Stdio.eprintln("Notification unavailable")
                 }
             }
             if std.mem.replace(mut app.clipboard, .None) is .Some(text) {

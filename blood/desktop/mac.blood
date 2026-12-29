@@ -1,0 +1,155 @@
+namespace ftll.desktop
+
+@derive(Copy)
+@repr(transparent)
+priv struct Object { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct Class { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct Selector { priv raw: u64 }
+
+pub extern service Cocoa {
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    fn sel_register(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    fn get_class(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    @objc_class("NSApplication") fn application() -> Class
+    @objc_class("NSString") fn string() -> Class
+    @objc_class("NSArray") fn array() -> Class
+    @objc_class("NSMutableArray") fn queue() -> Class
+    @objc_class("NSMenu") fn menu() -> Class
+    @objc("sharedApplication") fn shared(cls: Class) -> Object
+    @objc("stringWithUTF8String:") fn text(cls: Class, s: std.ffi.CStr) -> Object
+    @objc("UTF8String") fn bytes(obj: Object) -> std.ffi.CStr
+    @objc("arrayWithObject:") fn singleton(cls: Class, item: Object) -> Object
+    @objc("array") fn empty(cls: Class) -> Object
+    @objc("addObject:") fn push(obj: Object, item: Object)
+    @objc("removeAllObjects") fn clear(obj: Object)
+    @objc("isKindOfClass:") fn instance(obj: Object, cls: Class) -> u8
+    @objc("performActionForItemAtIndex:") fn activate(menu: Object, i: u64)
+    @objc("applicationDockMenu:") fn dock_menu(delegate: Object, app: Object) -> Object
+    @objc("count") fn count(obj: Object) -> u64
+    @objc("objectAtIndex:") fn get(obj: Object, i: u64) -> Object
+    @objc("delegate") fn delegate(obj: Object) -> Object
+    @objc("windows") fn windows(obj: Object) -> Object
+    @objc("registerForDraggedTypes:") fn register(obj: Object, types: Object)
+    @objc("draggingPasteboard") fn pasteboard(obj: Object) -> Object
+    @objc("propertyListForType:") fn property(obj: Object, kind: Object) -> Object
+    @objc("mainMenu") fn bar(obj: Object) -> Object
+    @objc("itemAtIndex:") fn item(obj: Object, i: u64) -> Object
+    @objc("submenu") fn submenu(obj: Object) -> Object
+    @objc("numberOfItems") fn size(obj: Object) -> u64
+    @objc("setKeyEquivalent:") fn shortcut(obj: Object, key: Object)
+    @objc("new") fn create(cls: Class) -> Object
+    @objc("release") fn release(obj: Object)
+    @objc("addItemWithTitle:action:keyEquivalent:") fn add(obj: Object, title: Object, action: Selector, key: Object) -> Object
+    @objc("setTarget:") fn target(obj: Object, target: Object)
+    fn attach(obj: Object, key: Selector, value: Object, policy: u64) = "objc_setAssociatedObject"
+    fn attached(obj: Object, key: Selector) -> Object = "objc_getAssociatedObject"
+    fn class_of(obj: Object) -> Class = "object_getClass"
+    fn method(cls: Class, sel: Selector, imp: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @c_symbol("ftll_enter") fn enter() -> std.ffi.CFn<fn(Object, Selector, Object) -> u64>
+    @c_symbol("ftll_drop") fn drop() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
+    @c_symbol("ftll_dock") fn dock() -> std.ffi.CFn<fn(Object, Selector, Object) -> Object>
+    @c_symbol("ftll_window") fn window() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+}
+
+priv fn app_object() -> Object needs { Cocoa } { Cocoa.shared(Cocoa.application()) }
+priv fn ns(s: std.ffi.CStr) -> Object needs { Cocoa } { Cocoa.text(Cocoa.string(), s) }
+priv fn queue() -> Object needs { Cocoa } {
+    Cocoa.attached(app_object(), Cocoa.sel_register(c"ftllEvents"))
+}
+
+@c_fn("ftll_enter")
+pub fn enter_files(_receiver: Object, _cmd: Selector, info: Object) -> u64 {
+    provide { Cocoa } {
+        let paths = Cocoa.property(Cocoa.pasteboard(info), ns(c"NSFilenamesPboardType"))
+        if paths.raw == 0 || Cocoa.instance(paths, Cocoa.array()) == 0 { 0 } else { 1 }
+    }
+}
+
+@c_fn("ftll_drop")
+pub fn drop_files(_receiver: Object, _cmd: Selector, info: Object) -> u8 {
+    provide { Cocoa } {
+        let paths = Cocoa.property(Cocoa.pasteboard(info), ns(c"NSFilenamesPboardType"))
+        if paths.raw == 0 || Cocoa.instance(paths, Cocoa.array()) == 0 { return 0 }
+        let pending = queue()
+        let count = Cocoa.count(paths)
+        if count == 0 || count > 256 { return 0 }
+        for i in 0..count {
+            if Cocoa.instance(Cocoa.get(paths, i), Cocoa.string()) == 0 { return 0 }
+        }
+        for i in 0..count { Cocoa.push(pending, Cocoa.get(paths, i)) }
+        1
+    }
+}
+
+@c_fn("ftll_dock")
+pub fn dock_menu(_receiver: Object, cmd: Selector, app: Object) -> Object {
+    provide { Cocoa } { Cocoa.attached(app, cmd) }
+}
+
+@c_fn("ftll_window")
+pub fn menu_window(_receiver: Object, _cmd: Selector, _sender: Object) {
+    provide { Cocoa } { Cocoa.push(queue(), ns(c"new-window")) }
+}
+
+priv fn install_menus() -> bool needs { Cocoa } {
+    let app = app_object()
+    let delegate = Cocoa.delegate(app)
+    let cls = Cocoa.class_of(delegate)
+    let dock = Cocoa.dock().raw()
+    let window = Cocoa.window().raw()
+    let selector = Cocoa.sel_register(c"applicationDockMenu:")
+    let action = Cocoa.sel_register(c"ftllNewWindow:")
+    if Cocoa.method(cls, selector, dock, c"@@:@") == 0 || Cocoa.method(cls, action, window, c"v@:@") == 0 { return false }
+    Cocoa.attach(app, Cocoa.sel_register(c"ftllEvents"), Cocoa.empty(Cocoa.queue()), 1)
+    let menu = Cocoa.create(Cocoa.menu())
+    defer Cocoa.release(menu)
+    let first = Cocoa.submenu(Cocoa.item(Cocoa.bar(app), 0))
+    if Cocoa.size(first) == 0 { return false }
+    Cocoa.shortcut(Cocoa.item(first, Cocoa.size(first) - 1), ns(c""))
+    for m in [first, menu] {
+        let item = Cocoa.add(m, ns(c"New window"), action, ns(c"n"))
+        Cocoa.target(item, delegate)
+    }
+    Cocoa.attach(app, selector, menu, 1)
+    let .Some(win) = Cocoa.get_class(c"UiWinDelegate") else { return false }
+    let enter = Cocoa.enter().raw()
+    let drop = Cocoa.drop().raw()
+    Cocoa.method(win, Cocoa.sel_register(c"draggingEntered:"), enter, c"Q@:@") != 0 &&
+        Cocoa.method(win, Cocoa.sel_register(c"performDragOperation:"), drop, c"B@:@") != 0
+}
+
+priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<str> needs { std.sys.Stdio, Cocoa } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    if first && !install_menus() { std.sys.Stdio.eprintln("AppKit integration unavailable") }
+    if changed {
+        let windows = Cocoa.windows(app_object())
+        let types = Cocoa.singleton(Cocoa.array(), ns(c"NSFilenamesPboardType"))
+        for i in 0..Cocoa.count(windows) {
+            let w = Cocoa.get(windows, i)
+            if Cocoa.get_class(c"UiWinDelegate") is .Some(cls) {
+                if Cocoa.instance(Cocoa.delegate(w), cls) != 0 { Cocoa.register(w, types) }
+            }
+        }
+    }
+    let pending = queue()
+    if pending.raw != 0 && first && probe {
+        let app = app_object()
+        Cocoa.activate(Cocoa.dock_menu(Cocoa.delegate(app), app), 0)
+    }
+    let events: Vec<str> = []
+    if pending.raw != 0 {
+        for i in 0..Cocoa.count(pending) {
+            events.push(Cocoa.bytes(Cocoa.get(pending, i)).to_str() ?? "")
+        }
+        Cocoa.clear(pending)
+    }
+    move events
+}

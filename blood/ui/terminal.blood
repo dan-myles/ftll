@@ -1,0 +1,10 @@
+namespace ftll.ui
+
+pub fn new_pane(dark: bool) -> ui.terminal.PaneState {
+    ui.terminal.PaneState.new(32, 75, if dark { .Dark } else { .Light })
+}
+
+pub fn feed(mut pane: ui.terminal.PaneState, data: [u8]) {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    pane.feed(data, std.perf.now_ns(), mut actions)
+}
