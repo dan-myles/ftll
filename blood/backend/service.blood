@@ -25,4 +25,5 @@ pub shareable service Backend {
     fn providers() -> Providers fails { BackendError }
     fn sign_in(step: SignInStep) -> SignInOutcome fails { BackendError }
     fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) -> () fails { BackendError }
+    fn set_context(session: SessionId, context: Option<ftll.protocol.hub.project.Context>) -> () fails { BackendError }
 }

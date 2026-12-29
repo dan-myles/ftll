@@ -1,0 +1,29 @@
+namespace ftll.opencode
+
+test "integrations models and credentials become providers" {
+    let integrations = array(std.json.Value.parse(r#"[{"id":"anthropic","name":"Anthropic","methods":[{"type":"key"},{"type":"env","names":["ANTHROPIC_API_KEY"]}],"connections":[{"type":"credential","id":"cred_1","label":"Work","method":"key"},{"type":"credential","id":"cred_2","label":"Home","method":"key","status":{"status":"needs_auth","message":"expired"}}]},{"id":"opencode","name":"OpenCode","methods":[{"type":"key","label":"API key (service account)"},{"id":"device","type":"oauth","label":"OpenCode account","form":[{"key":"server","hidden":true,"type":"string","default":"https://opencode.ai/console"}]}],"connections":[]},{"id":"github-copilot","name":"GitHub Copilot","methods":[{"id":"device","type":"oauth","label":"Login","form":[{"key":"deploymentType","required":true,"type":"string"}]}],"connections":[]}]"#)?)?
+    let models = array(std.json.Value.parse(r#"[{"id":"big-pickle","providerID":"opencode","name":"Big Pickle","enabled":true,"status":"active","cost":[{"input":0,"output":0}],"limit":{"context":200000,"output":32000}},{"id":"off","providerID":"opencode","name":"Off","enabled":false},{"id":"mine","providerID":"custom","name":"Mine"}]"#)?)?
+    let active: Set<str> = Set.new()
+    let _ = active.insert("cred_2")
+    let entries = catalog(integrations, models, active)
+    assert entries.len() == 4
+    assert entries[0].id == "anthropic" && entries[1].id == "custom"
+    assert entries[2].id == "opencode" && entries[3].id == "github-copilot"
+    assert entries[0].ready && entries[0].accounts.len() == 2
+    assert entries[0].accounts[1].active == .Some(true)
+    assert entries[0].accounts[1].problem == .Some("expired")
+    assert entries[2].models.len() == 1
+    assert entries[2].models[0].free == .Some(true)
+    assert entries[2].models[0].context == .Some(200000)
+    let oauth = entries[2].methods[1]
+    assert oauth.startable == .Some(true) && oauth.kind == .Oauth
+    assert oauth.label == "Sign in with OpenCode account"
+    assert !entries[3].ready
+    for m in entries[3].methods { assert m.startable != .Some(true) }
+    let denied = sign_state(std.json.Value.parse(r#"{"status":"failed","message":"denied"}"#)?)
+    assert denied is .Failed { message } && message == "denied"
+    assert !is_segment("../credential")
+    assert sign_in_label("Login with GitHub Copilot") == "Sign in with GitHub Copilot"
+    assert sign_in_label("OpenCode account") == "Sign in with OpenCode account"
+    assert sign_in_label("Sign in with ChatGPT") == "Sign in with ChatGPT"
+}

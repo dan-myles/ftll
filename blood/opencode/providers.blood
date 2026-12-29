@@ -1,0 +1,280 @@
+namespace ftll.opencode
+
+priv fn rows(data: std.json.Value, key: str) -> Vec<std.json.Value> {
+    array(field(data, key)) ?? []
+}
+
+priv fn yes(value: bool) -> Option<bool> {
+    if value { .Some(true) } else { .None }
+}
+
+priv fn sign_in_label(label: str) -> str {
+    let lower = std.text.ascii_lower_str(label)
+    if lower.starts_with("sign in") { return label.clone() }
+    for prefix in ["login with ", "log in with ", "login ", "log in "] {
+        if lower.starts_with(prefix) { return "Sign in with ${label[prefix.len()..label.len()]}" }
+    }
+    "Sign in with $label"
+}
+
+priv fn kind(name: str) -> Option<ftll.protocol.provider.MethodKind> {
+    match name {
+        "key" => .Some(.Key),
+        "oauth" => .Some(.Oauth),
+        "command" => .Some(.Command),
+        "env" => .Some(.Env),
+        "external" => .Some(.External),
+        _ => .None,
+    }
+}
+
+priv fn method(data: std.json.Value) -> Option<ftll.protocol.provider.Method> {
+    let k = kind(string(data, "type"))?
+    let id = field(data, "id").as_str()
+    let env: Vec<str> = []
+    for name in rows(data, "names") {
+        if name.as_str() is .Some(s) { env.push(move s) }
+    }
+    let label = field(data, "label").as_str() ?? match k {
+        .Key => "API key",
+        .Env => "Environment: ${std.text.join(env, ", ")}",
+        _ => "Sign in",
+    }
+    if k == .Oauth { label = sign_in_label(label) }
+    let questions: Vec<ftll.protocol.provider.MethodQuestion> = []
+    let startable = id is .Some(_) && (k == .Oauth || k == .Command)
+    for item in rows(data, "form") {
+        if field(item, "hidden").as_bool() == .Some(true) { continue }
+        let required = field(item, "required").as_bool() == .Some(true)
+        if required && item.get_view("default") is .None { startable = false }
+        let .Some(key) = field(item, "key").as_str() else { continue }
+        let options: Vec<ftll.protocol.provider.MethodOption> = []
+        for opt in rows(item, "options") {
+            let .Some(value) = field(opt, "value").as_str() else { continue }
+            options.push(ftll.protocol.provider.MethodOption {
+                label: field(opt, "label").as_str() ?? value.clone(), value,
+            })
+        }
+        let condition: Option<ftll.protocol.Pair<str, str>> = .None
+        let first = field(item, "when").at(0) ?? std.json.Value.Null
+        if field(first, "key").as_str() is .Some(other) && field(first, "value").as_str() is .Some(expected) {
+            condition = .Some(ftll.protocol.Pair { first: other, second: expected })
+        }
+        let title = string(item, "title")
+        questions.push(ftll.protocol.provider.MethodQuestion {
+            title: if title.is_empty() { key.clone() } else { title },
+            key, required: yes(required), options, placeholder: string(item, "placeholder"),
+            default_: field(item, "default").as_str(), when_: condition,
+        })
+    }
+    .Some(ftll.protocol.provider.Method { id, kind: k, label, env, questions, startable: yes(startable) })
+}
+
+priv fn provider_models(models: Vec<std.json.Value>) -> Map<str, Vec<ftll.protocol.provider.Model>> {
+    let grouped: Map<str, Vec<ftll.protocol.provider.Model>> = Map.new()
+    for model in models {
+        if field(model, "enabled").as_bool() == .Some(false) { continue }
+        let .Some(provider) = field(model, "providerID").as_str() else { continue }
+        let .Some(id) = field(model, "id").as_str() else { continue }
+        let costs = rows(model, "cost")
+        let free = !costs.is_empty()
+        for cost in costs {
+            if field(cost, "input").as_f64() != .Some(0.0) || field(cost, "output").as_f64() != .Some(0.0) {
+                free = false
+            }
+        }
+        let entries = grouped.remove(provider) ?? []
+        if entries.len() < ftll.protocol.provider.MAX_MODELS {
+            let status = field(model, "status").as_str()
+            entries.push(ftll.protocol.provider.Model {
+                name: field(model, "name").as_str() ?? id.clone(), id,
+                context: field(field(model, "limit"), "context").as_u64(),
+                status: if status == .Some("active") { .None } else { status },
+                free: yes(free),
+            })
+        }
+        grouped.insert(move provider, move entries)
+    }
+    grouped
+}
+
+priv fn catalog(integrations: Vec<std.json.Value>, models: Vec<std.json.Value>, active: Set<str>)
+    -> Vec<ftll.protocol.provider.Provider> {
+    let grouped = provider_models(models)
+    let result: Vec<ftll.protocol.provider.Provider> = []
+    for entry in integrations {
+        if result.len() >= ftll.protocol.provider.MAX_PROVIDERS { break }
+        let .Some(id) = field(entry, "id").as_str() else { continue }
+        let available = grouped.remove(id) ?? []
+        let ready = !available.is_empty()
+        let accounts: Vec<ftll.protocol.provider.Account> = []
+        for conn in rows(entry, "connections") {
+            let problem = field(field(conn, "status"), "message").as_str()
+            let source = string(conn, "type")
+            if source == "env" && problem is .None { ready = true }
+            if source != "credential" || accounts.len() >= ftll.protocol.provider.MAX_ACCOUNTS { continue }
+            let .Some(key) = field(conn, "id").as_str() else { continue }
+            if problem is .None { ready = true }
+            accounts.push(ftll.protocol.provider.Account {
+                label: field(conn, "label").as_str() ?? key.clone(),
+                kind: kind(string(conn, "method")) ?? .Key,
+                active: yes(active.contains(key)), problem, id: key,
+            })
+        }
+        if accounts.len() == 1 { accounts[0].active = .Some(true) }
+        let methods: Vec<ftll.protocol.provider.Method> = []
+        for m in rows(entry, "methods") {
+            if method(m) is .Some(parsed) { methods.push(move parsed) }
+        }
+        result.push(ftll.protocol.provider.Provider {
+            name: field(entry, "name").as_str() ?? id.clone(), id, ready, disabled: .None,
+            accounts, methods, models: available,
+        })
+    }
+    grouped.for_each { key, entries =>
+        result.push(ftll.protocol.provider.Provider {
+            id: key.clone(), name: key.clone(), ready: true, disabled: .None, models: entries.clone(),
+        })
+    }
+    result.sort_by { a, b =>
+        if a.ready != b.ready { if a.ready { .Less } else { .Greater } }
+        else { std.text.cmp(std.text.ascii_lower_str(a.name), std.text.ascii_lower_str(b.name)) }
+    }
+    result
+}
+
+pub fn providers(c: Client) -> ftll.backend.Providers needs { Network } fails { Error } {
+    let harness = "OpenCode ${version(c)?}"
+    let started = std.sys.Clock.now()
+    let integrations = list(c, "integration")?
+    while integrations.is_empty() && std.sys.Clock.now() - started < 10000000000 {
+        std.sys.Clock.sleep(std.time.millis(750))
+        integrations = list(c, "integration")?
+    }
+    let models = list(c, "model")?
+    let model = field(call(c, .Get, "model/default", "")?, "data")
+    let default_model: Option<str> = .None
+    if field(model, "providerID").as_str() is .Some(provider) && field(model, "id").as_str() is .Some(id) {
+        default_model = .Some("$provider/$id")
+    }
+    let active: Set<str> = Set.new()
+    for cred in list(c, "credential")? {
+        if field(cred, "active").as_bool() == .Some(true) { let _ = active.insert(string(cred, "id")) }
+    }
+    ftll.backend.Providers { harness, default_model, providers: catalog(integrations, models, active) }
+}
+
+priv fn sign_state(data: std.json.Value) -> ftll.protocol.provider.SignInState {
+    match string(data, "status") {
+        "complete" => .Complete,
+        "pending" => .Pending,
+        "failed" => .Failed { message: if string(data, "message") == "denied" {
+            "denied"
+        } else { "OpenCode says the sign-in failed" } },
+        _ => .Expired,
+    }
+}
+
+priv fn attempt_state(c: Client, provider: str, attempt: str, cancel: bool)
+    -> ftll.protocol.provider.SignInState needs { Network } fails { Error } {
+    if !is_segment(provider) || !is_segment(attempt) { fail .Invalid }
+    for flow in ["oauth", "command"] {
+        let path = "integration/$provider/connect/$flow/$attempt"
+        let response = call(c, if cancel { .Delete } else { .Get }, path, "") catch {
+            Error.Http(404) => continue,
+            e => fail e,
+        }
+        if cancel { return .Expired }
+        return sign_state(field(response, "data"))
+    }
+    .Expired
+}
+
+@derive(std.Json)
+priv struct Connect {
+    @std.Json(rename: "methodID")
+    pub method: str,
+    @std.Json(omit_empty)
+    pub answer: Map<str, str>,
+    @std.Json(omit_empty)
+    pub label: Option<str>,
+}
+
+pub fn sign_in(c: Client, step: ftll.backend.SignInStep) -> ftll.backend.SignInOutcome
+    needs { Network } fails { Error } {
+    match step {
+        .Start { provider, method: name, answers, label } => {
+            if !is_segment(provider) { fail .Invalid }
+            let path = "integration/$provider"
+            let entry = field(call(c, .Get, path, "")?, "data")
+            for m in rows(entry, "methods") {
+                let .Some(found) = method(m) else { continue }
+                if found.id != .Some(name.clone()) { continue }
+                if found.kind != .Command && found.kind != .Oauth { fail .Invalid }
+                for q in found.questions {
+                    if q.required != .Some(true) || q.default_ is .Some(_) { continue }
+                    if q.when_ is .Some(condition)
+                        && answers.lookup(condition.first) != .Some(condition.second.clone()) { continue }
+                    if (answers.lookup(q.key) ?? "").trim().is_empty() { fail .Invalid }
+                }
+                let command = found.kind == .Command
+                let flow = if command { "command" } else { "oauth" }
+                let body = Connect {
+                    method: name.clone(),
+                    answer: if command { Map.new() } else { answers.clone() },
+                    label: if command { .None } else { label.clone() },
+                }
+                let reply = call(c, .Post, "$path/connect/$flow", std.json.encode(body))?
+                let data = field(reply, "data")
+                let attempt = string(data, "attemptID")
+                let url = string(data, "url")
+                if !is_segment(attempt) || (!command && url.is_empty()) { fail .Invalid }
+                return .Started {
+                    attempt, url,
+                    instructions: if command { "OpenCode runs ${found.label} on this machine." }
+                        else { string(data, "instructions") },
+                    paste: string(data, "mode") == "code",
+                    expires_at: field(field(data, "time"), "expires").as_i64() ?? 0,
+                }
+            }
+            fail .Invalid
+        },
+        .Wait { provider, attempt, wait } => {
+            let start_time = std.sys.Clock.now()
+            loop {
+                let state = attempt_state(c, provider, attempt, false)?
+                if !(state is .Pending) || wait.ns <= 0
+                    || std.sys.Clock.now() - start_time + 750000000 > wait.ns.to_u64() {
+                    return .State(state)
+                }
+                std.sys.Clock.sleep(std.time.millis(750))
+            }
+        },
+        .Code { provider, attempt, code } => {
+            if !is_segment(provider) || !is_segment(attempt) { fail .Invalid }
+            let body: Map<str, str> = Map.new()
+            body.insert("code", code.trim())
+            let path = "integration/$provider/connect/oauth/$attempt/complete"
+            let _ = call(c, .Post, path, std.json.encode(body)) catch {
+                Error.Http(404) => return .State(.Expired),
+                e => fail e,
+            }
+            .State(attempt_state(c, provider, attempt, false)?)
+        },
+        .Cancel { provider, attempt } => .State(attempt_state(c, provider, attempt, true)?),
+    }
+}
+
+pub fn account(c: Client, provider: str, id: str, action: ftll.protocol.provider.AccountAction)
+    needs { Network } fails { Error } {
+    if !is_segment(provider) || !is_segment(id) { fail .Invalid }
+    match action {
+        .Activate => { let _ = call(c, .Post, "credential/$id/activate", "")? },
+        .SignOut => {
+            let _ = call(c, .Delete, "credential/$id", "") catch {
+                Error.Http(404) => return,
+                e => fail e,
+            }
+        },
+    }
+}

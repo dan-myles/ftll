@@ -10,6 +10,7 @@
 | src/sse.rs | events.blood | Blood HTTP stream parser. Library limits 1 MiB per line and 4 MiB per event |
 | src/composer.rs | composer.blood | Session creation, prompt IDs, skills and file attachments. Model settings, slash commands and rewind pending |
 | src/approvals.rs | approvals.blood, events.blood, recovery.blood | Rules, read-back, permission replies, child discovery. Form answers pending |
+| src/providers.rs | providers.blood, providers_tests.blood | Catalog, account actions, OAuth and command sign-in. Failure details limited to safe messages. |
 | src/requests.rs | approvals.blood | Web method classification. Request lifetimes pending |
 | src/pump.rs | events.blood, recovery.blood | Explicit stream and snapshot reads. Automatic reconnect and merge pending |
 
