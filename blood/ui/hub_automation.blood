@@ -247,7 +247,7 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.paragraph(mut v, t, "when", rule.words, t.ink2)
             if rule.next is .Some(next) { ftll.design.label(mut v, t, "next", next, ftll.design.TEXT_UI, t.ink2) }
             for fire in rule.fires {
-                ftll.design.row(mut v, t, fire.key, fire.reason, ftll.design.Row { detail: fire.message.clone(), meta: hub_age(app.now_ms, fire.at_) })
+                ftll.design.row(mut v, t, fire.key, fire.reason, ftll.design.Row { detail: fire.message.clone(), meta: hub_age(app.theme, app.now_ms, fire.at_) })
                 if fire.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
             }
             if rule.trigger is .Webhook {

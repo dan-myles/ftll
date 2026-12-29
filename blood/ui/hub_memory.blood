@@ -183,7 +183,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
                 v.col("history", ui.Box {}) { mut v =>
                     for rev in m.history {
                         ftll.design.row(mut v, t, "rev-${rev.revision}", if t.language == .Spanish { "Revisión ${rev.revision}" } else { "Revision ${rev.revision}" }, ftll.design.Row {
-                            detail: rev.note.clone(), meta: hub_age(app.now_ms, rev.at_)
+                            detail: rev.note.clone(), meta: hub_age(app.theme, app.now_ms, rev.at_)
                         })
                         v.on_click(.Hub(.Memory(.Compare(rev.revision))))
                     }
@@ -222,7 +222,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
                 if m.section == 0 && file.section != .Rules { continue }
                 if m.section == 1 && file.section != .Notes { continue }
                 if m.section == 2 && file.section != .Journal { continue }
-                ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: if t.language == .Spanish { "Revisión ${file.revision}" } else { "Revision ${file.revision}" }, meta: hub_age(app.now_ms, file.at_) })
+                ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: if t.language == .Spanish { "Revisión ${file.revision}" } else { "Revision ${file.revision}" }, meta: hub_age(app.theme, app.now_ms, file.at_) })
                 v.on_click(.Hub(.Memory(.Read(file.path.clone()))))
             }
         }

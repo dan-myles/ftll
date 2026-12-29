@@ -33,7 +33,7 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
             for b in a.builds { if b.state == .Running { running += 1 } }
             let label = if hosts == 1 { "1 host" } else { "$hosts hosts" }
             v.row("counts",ui.Box { align: .Center }) { mut v =>
-                ftll.design.label(mut v,t,"count","$label · $running running",ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"count",if t.language == .Spanish { "Equipos: $hosts · En curso: $running" } else { "$label · $running running" },ftll.design.TEXT_UI,t.ink2)
                 v.spacer("space",.Fill,.Hug)
                 if !app.thread.value.is_empty() || app.machines.thread_builds {
                     ftll.design.button(mut v,t,"thread",if app.machines.thread_builds { t.word("All threads") } else { t.word("Current thread only") },.Machines(.ThreadBuilds),ftll.design.Button { tone: .Quiet })

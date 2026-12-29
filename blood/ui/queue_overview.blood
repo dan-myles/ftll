@@ -41,11 +41,12 @@ priv fn brief_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, rows: 
     }
 }
 
-priv fn brief_since(at: i64, offset: i64) -> str {
+priv fn brief_since(t: ftll.design.Theme, at: i64, offset: i64) -> str {
     if at <= 0 || at > 9223372036854 { return "" }
     let ms = at + offset * 1000
     if ms <= 0 || ms > 9223372036854 { return "" }
     let iso = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+    if t.language == .Spanish { return "Desde el ${t.day(iso[0..10].clone())} · ${iso[11..16]}" }
     let month = std.num.parse_u64(iso[5..7]) ?? 1
     let day = std.num.parse_u64(iso[8..10]) ?? 1
     let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
@@ -63,7 +64,7 @@ priv fn overview_view(app: App, mut v: ui.View<Msg>) {
             if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "construct", mark, 112.0) }
             v.col("heading", ui.Box { gap: 6.0 }) { mut v =>
                 ftll.design.paragraph(mut v, t, "title", t.word("While you were away"), t.ink, ftll.design.FONT_DISPLAY)
-                if state.brief is .Some(b) && b.from_ > 0 { ftll.design.label(mut v, t, "since", brief_since(b.from_, app.zone_seconds), ftll.design.TEXT_UI, t.ink2) }
+                if state.brief is .Some(b) && b.from_ > 0 { ftll.design.label(mut v, t, "since", brief_since(t, b.from_, app.zone_seconds), ftll.design.TEXT_UI, t.ink2) }
             }
             if state.brief is .Some(brief) {
                 ftll.design.button(mut v, t, "read", t.word("Mark as read"), .Files(.Overview(.Dismiss(brief.to))))

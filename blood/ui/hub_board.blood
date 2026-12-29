@@ -567,7 +567,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
                     ftll.design.paragraph(mut v, t, "body", post.body, t.ink)
                     let facts = "${post.author} · #${post.channel}"
                     if post.task is .Some(seq) { facts.push(" · #$seq") }
-                    facts.push(" · ${hub_age(app.now_ms, post.at_)}")
+                    facts.push(" · ${hub_age(app.theme, app.now_ms, post.at_)}")
                     ftll.design.label(mut v, t, "author", facts, ftll.design.TEXT_UI, t.ink2)
                 }
                 if post.waiting == .Some(true) { ftll.design.mark(mut v, t, "waiting", .Waiting) }

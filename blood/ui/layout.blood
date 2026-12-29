@@ -47,6 +47,13 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
 }
 
 priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, prompt: bool = false) -> bool needs { ui.WindowHost } {
+    if line.kind == .Disclosure && line.columns > 0 && line.caption_language != theme.language {
+        let n = line.columns
+        line.text = if theme.language == .Spanish { if n == 1 { "Mostrar 1 línea más" } else { "Mostrar $n líneas más" } }
+            else if n == 1 { "Show 1 more line" } else { "Show $n more lines" }
+        line.caption_language = theme.language
+        line.layout = Wrap {}
+    }
     if line.kind == .Thought || line.call.is_some() { localize_activity(mut line, theme.language) }
     let f = base_font
     if line.kind == .Body {
@@ -213,11 +220,21 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         if cursor < low || cursor >= t.heights.total() { break }
         let (i, k, y) = t.locate(cursor)
         if history && i >= t.inherited { break }
-        if t.messages[i].stopped && k == 0 && t.messages[i].blocks[k].caption_language != theme.language {
-            let key = if t.messages[i].blocks[k].failed { "Turn failed" } else { "Turn interrupted" }
-            t.messages[i].blocks[k].text = theme.word(key)
-            t.messages[i].blocks[k].caption_language = theme.language
-            t.messages[i].blocks[k].layout = Wrap {}
+        if t.messages[i].blocks[k].caption_language != theme.language {
+            if k == 0 && t.messages[i].wake {
+                let fresh = t.messages[i].fresh_session
+                wake_caption(mut t.messages[i].blocks[k], fresh, theme)
+            } else if k == 0 && t.messages[i].delegation is .Some(card) {
+                let title = delegation_title(card, theme.language)
+                t.messages[i].blocks[k].text = move title
+                t.messages[i].blocks[k].caption_language = theme.language
+                t.messages[i].blocks[k].layout = Wrap {}
+            } else if k == 0 && t.messages[i].stopped {
+                let key = if t.messages[i].blocks[k].failed { "Turn failed" } else { "Turn interrupted" }
+                t.messages[i].blocks[k].text = theme.word(key)
+                t.messages[i].blocks[k].caption_language = theme.language
+                t.messages[i].blocks[k].layout = Wrap {}
+            }
         }
         let f = font(theme, t.messages[i].blocks[k])
         let prompt = construct && t.messages[i].blocks[k].kind == .User

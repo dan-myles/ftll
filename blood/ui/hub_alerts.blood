@@ -119,6 +119,26 @@ pub fn hub_clicked(app: App, id: str) -> Option<Msg> {
     .Some(.Hub(.Project(move project)))
 }
 
+// Preserve event summaries verbatim. Only the wake header belongs to FTLL.
+priv fn wake_caption(mut line: Line, fresh: bool, t: ftll.design.Theme) {
+    let old = line.caption_language
+    if old == t.language { return }
+    let next = if fresh { t.word("Fresh session. ") } else { "" }
+    if line.until > 2 {
+        let n = line.until - 2
+        next.push(if t.language == .Spanish { "Se activó por $n eventos" } else { "Woke for $n events" })
+    } else {
+        let prefix = if fresh { old.word("Fresh session. ") } else { "" }
+        prefix.push(old.word("Woke"))
+        if !line.text.starts_with(prefix) { return }
+        next.push(t.word("Woke"))
+        next.push(line.text[prefix.len()..])
+    }
+    line.text = move next
+    line.caption_language = t.language
+    line.layout = Wrap {}
+}
+
 priv fn hub_wake(text: str) -> Option<Message> {
     let .Some(wake) = ftll.protocol.hub.inbox.parse_wake(text) else { return .None }
     let title = if wake.rotation { "Fresh session. " } else { "" }
@@ -127,10 +147,11 @@ priv fn hub_wake(text: str) -> Option<Message> {
         title.push(if n == 0 { "Woke" } else { "Woke · ${wake.events[0]}" })
         let message = single(Line { kind: .Body, text: move title })
         message.wake = true
+        message.fresh_session = wake.rotation
         return .Some(move message)
     }
     title.push("Woke for $n events")
-    let message = Message { wake: true }
+    let message = Message { wake: true, fresh_session: wake.rotation }
     message.push(Line { kind: .Disclosure, text: move title, until: n + 2, expanded: true })
     for event in wake.events { message.push(Line { kind: .Body, text: event.clone() }) }
     message.push(Line { kind: .Raw, text: "" })

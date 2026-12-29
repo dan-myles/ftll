@@ -113,7 +113,7 @@ priv fn file_changes(item: ftll.protocol.TurnItem, diffs: Vec<ftll.protocol.File
         if index.lines.is_empty() { m.push(Line { text: diff.patch.clone(), kind: .Code }); continue }
         let fold = m.blocks.len() + 14
         for n in 0..index.lines.len() {
-            if n == 14 { m.push(Line { text: "Show ${index.lines.len()-14} more lines", kind: .Disclosure, expanded: true }) }
+            if n == 14 { m.push(Line { text: "Show ${index.lines.len()-14} more lines", columns: index.lines.len()-14, kind: .Disclosure, expanded: true }) }
             let row = index.lines[n]
             let old = if row.old == 0 { " " } else { "${row.old}" }
             let new = if row.new == 0 { " " } else { "${row.new}" }

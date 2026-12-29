@@ -42,7 +42,7 @@ priv fn artifact_header(app: App, mut v: ui.View<Msg>) {
             }
             about.push(" · $who")
         }
-        if r.at > 0 { about.push(" · ${hub_age(app.now_ms, r.at)}") }
+        if r.at > 0 { about.push(" · ${hub_age(app.theme, app.now_ms, r.at)}") }
         if !r.note.is_empty() { about.push(" · ${r.note}") }
         v.text_box("about", about, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
         v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>

@@ -183,13 +183,23 @@ priv struct HubEvent {
     at: i64
     title: str
     thread: Option<ftll.protocol.ThreadId>
+    caption: str = ""
+    activation: bool = false
+}
+
+priv fn event_caption(row: HubEvent, t: ftll.design.Theme) -> str {
+    if row.caption.is_empty() { return row.title.clone() }
+    if row.title.is_empty() { return t.word(row.caption) }
+    if row.caption == "Previous session" { return "${t.word(row.caption)} · ${row.title}" }
+    if row.activation { return "${t.word("Activation")} ${row.title} · ${t.word(row.caption)}" }
+    "${row.title} · ${t.word(row.caption)}"
 }
 
 priv fn activity_rows(cache: ActivityCache, hub: ftll.protocol.hub.project.Hub) -> Vec<HubEvent> {
     let rows: Vec<HubEvent> = []
     if cache.filter == 2 {
         for i in 0..hub.sessions.len() {
-            rows.push(HubEvent { at: 0, title: "Previous session · ${hub.sessions[i].value}", thread: .Some(hub.sessions[i].clone()) })
+            rows.push(HubEvent { at: 0, title: hub.sessions[i].value.clone(), caption: "Previous session", thread: .Some(hub.sessions[i].clone()) })
         }
         return rows
     }
@@ -199,7 +209,7 @@ priv fn activity_rows(cache: ActivityCache, hub: ftll.protocol.hub.project.Hub) 
             for summary in wake.summaries { rows.push(HubEvent { at: wake.at_, title: summary.clone(), thread: .Some(wake.thread.clone()) }) }
             if wake.summaries.is_empty() {
                 let state = match wake.state { .Sending => "Sending", .Sent => "Sent", .Done => "Handled", .Failed => "Failed" }
-                rows.push(HubEvent { at: wake.at_, title: "Wake #${wake.id} · $state", thread: .Some(wake.thread.clone()) })
+                rows.push(HubEvent { at: wake.at_, title: "#${wake.id}", caption: state, activation: true, thread: .Some(wake.thread.clone()) })
             }
         }
     }
@@ -209,11 +219,11 @@ priv fn activity_rows(cache: ActivityCache, hub: ftll.protocol.hub.project.Hub) 
         let .Some(id) = thread else { continue }
         let .Some(recent) = cache.threads.lookup(id) else { continue }
         if i == 0 && cache.filter == 0 {
-            for run in recent.runs { rows.push(HubEvent { at: run.started_at, title: "Orchestrator started a turn", thread: thread.clone() }) }
+            for run in recent.runs { rows.push(HubEvent { at: run.started_at, title: "", caption: "Orchestrator started a turn", thread: thread.clone() }) }
         }
         for tool in recent.tools {
             let outcome = match tool.status { .Running => "Running", .Completed => "Completed", .Failed => "Failed" }
-            rows.push(HubEvent { at: tool.at, title: "${tool.name} · $outcome", thread: thread.clone() })
+            rows.push(HubEvent { at: tool.at, title: tool.name.clone(), caption: outcome, thread: thread.clone() })
         }
     }
     rows.sort()
@@ -243,7 +253,7 @@ priv fn activity_list(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proj
         for i in start..stop {
             let row = a.rows[i]
             ftll.design.rule(mut v, t, "line-$i")
-            ftll.design.row(mut v, t, "event-$i", row.title, ftll.design.Row { meta: if row.at == 0 { "" } else { turn_time(row.at, app.zone_seconds) }, height: 44.0 })
+            ftll.design.row(mut v, t, "event-$i", event_caption(row, t), ftll.design.Row { meta: if row.at == 0 { "" } else { turn_time(row.at, app.zone_seconds) }, height: 44.0 })
             if row.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
         }
     }

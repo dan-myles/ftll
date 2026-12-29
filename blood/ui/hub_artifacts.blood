@@ -137,7 +137,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
                 let item = reader.list[i]
                 v.row("item-${item.slug}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row {
-                        detail: if t.language == .Spanish { "${item.kind.name()} · Versión ${item.version}" } else { "${item.kind.name()} · Version ${item.version}" }, meta: hub_age(app.now_ms, item.updated)
+                        detail: if t.language == .Spanish { "${item.kind.name()} · Versión ${item.version}" } else { "${item.kind.name()} · Version ${item.version}" }, meta: hub_age(app.theme, app.now_ms, item.updated)
                     })
                     v.on_click(.Hub(.Artifact(item.slug.clone())))
                     v.describe_click_label(if t.language == .Spanish { "Abrir ${item.title}" } else { "Open ${item.title}" })
@@ -160,7 +160,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
             let stop = std.num.min(start + 10, reader.list.len())
             for i in start..stop {
                 let item = reader.list[i]
-                let meta = if item.open_comments > 0 { t.count(item.open_comments.to_u64(), "comment", "comments") } else { hub_age(app.now_ms, item.updated) }
+                let meta = if item.open_comments > 0 { t.count(item.open_comments.to_u64(), "comment", "comments") } else { hub_age(app.theme, app.now_ms, item.updated) }
                 let glyph = match item.kind {
                     .Html => ftll.design.GLYPH_GLOBE
                     .CodeRef | .Json => ftll.design.GLYPH_TERMINAL

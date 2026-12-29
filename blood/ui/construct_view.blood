@@ -48,7 +48,7 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
                         for errand in today.errands {
                             let state = match errand.state { .Starting => t.word("Starting"), .Running => t.word("Running"), .Finished => t.word("Finished"), .Failed => t.word("Failed"), .Partial => t.word("Partial") }
                             ftll.design.row(mut v, t, "errand-${errand.id}", errand.id, ftll.design.Row { meta: state })
-                            if errand.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label("Open errand ${errand.id}") }
+                            if errand.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label(if t.language == .Spanish { "Abrir encargo ${errand.id}" } else { "Open errand ${errand.id}" }) }
                         }
                     }
                 } else if c.tab == 1 {

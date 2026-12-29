@@ -386,7 +386,7 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
         if r.cut { git_copy(mut v, t, "cut", t.word("The machine returned a partial diff")) }
         if r.tour is .Some(i) && i < r.stops.len() {
             let stop = r.stops[i]
-            git_copy(mut v, t, "guide", "${i + 1} of ${r.stops.len()} · ${stop.title}\n${stop.note}")
+            git_copy(mut v, t, "guide", if t.language == .Spanish { "${i + 1} de ${r.stops.len()} · ${stop.title}\n${stop.note}" } else { "${i + 1} of ${r.stops.len()} · ${stop.title}\n${stop.note}" })
             v.row("tour", git_bar()) { mut v =>
                 if i > 0 { git_button(mut v, t, "prev", t.word("Previous"), .Review(.Stop(i - 1))) }
                 git_button(mut v, t, "seen", if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") }, .Review(.Visit(i)))

@@ -11,15 +11,20 @@ priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: 
     ftll.design.button(mut v,t,key,label,.Machines(.Ask(MachineChange { action, title: title.clone(), detail: detail.clone(), command: move command })),ftll.design.Button { tone })
 }
 
-priv fn update_progress(progress: ftll.protocol.UpdateProgress) -> str {
+priv fn update_progress(t: ftll.design.Theme, progress: ftll.protocol.UpdateProgress) -> str {
     match progress {
-        .Queued => "Queued"
-        .Offline => "Offline"
-        .Waiting { threads, builds } => "Waiting for $threads threads and $builds builds"
-        .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
-        .AwaitingConsent => "Waiting for approval"
-        .Restarting => "Restarting"
-        .Current => "Up to date"
+        .Queued => t.word("Queued")
+        .Offline => t.word("Offline")
+        .Waiting { threads, builds } => {
+            let first = t.count(threads.to_u64(), "thread", "threads")
+            let second = t.count(builds.to_u64(), "build", "builds")
+            if t.language == .Spanish { "Esperando a que terminen · $first, $second" }
+            else { "Waiting for $first and $second" }
+        }
+        .Downloading { percent } => if percent is .Some(n) { "${t.word("Downloading")} $n%" } else { t.word("Downloading") }
+        .AwaitingConsent => t.word("Waiting for approval")
+        .Restarting => t.word("Restarting")
+        .Current => t.word("Up to date")
         .Failed { reason } => reason.clone()
     }
 }
@@ -47,8 +52,8 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 let help = if p.role == .Satellite { t.word("On the other machine, run ftll join with this link, then start its satellite.") } else { t.word("Open this link in FTLL on the other device.") }
                 if p.expires > app.now_ms {
                     let minutes = (p.expires-app.now_ms+59999)/60000
-                    help.push(" Works once, for the next $minutes min.")
-                } else { help.push(" This link expired. Open Options to create another.") }
+                    help.push(if t.language == .Spanish { " Válido una vez durante $minutes min." } else { " Works once, for the next $minutes min." })
+                } else { help.push(" ${t.word("This link expired. Open Options to create another.")}") }
                 ftll.design.paragraph(mut v,t,"help",help,t.ink2)
                 ftll.design.rule(mut v,t,"line")
                 v.row("footer",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -78,7 +83,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
             ftll.design.label(mut v,t,"name",t.word("Display name"),ftll.design.TEXT_UI_STRONG,t.ink)
             ftll.design.field(mut v, t, "label", t.word("Leave blank to use the host name"), s.edit) { move value => .Machines(.Edit(move value)) }
             for entry in f.machines {
-                if entry.machine.id.value == s.selected { ftll.design.paragraph(mut v,t,"host","The machine’s hostname stays ${entry.machine.name}.",t.ink2) }
+                if entry.machine.id.value == s.selected { ftll.design.paragraph(mut v,t,"host",if t.language == .Spanish { "El nombre del equipo en la red seguirá siendo ${entry.machine.name}." } else { "The machine’s hostname stays ${entry.machine.name}." },t.ink2) }
             }
             machine_submit(t,t.word("Rename"),mut v)
         }
@@ -173,7 +178,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 if status.fleet is .Some(plan) {
                     for i in 0..plan.participants.len() {
                         let m = plan.participants[i]
-                        let detail = update_progress(m.progress)
+                        let detail = update_progress(t, m.progress)
                         ftll.design.row(mut v, t, "participant-$i", m.name, ftll.design.Row { detail, meta: plan.version.clone(), danger: m.progress is .Failed })
                         machine_button(mut v, t, "log-$i", t.word("Update history"), .UpdateLog(plan.version.clone(), m.target.clone()))
                         if s.update_target == .Some(m.target.clone()) && s.transitions is .Some(entries) {
@@ -181,7 +186,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                             for j in 0..entries.len() {
                                 let event = entries[j]
                                 let ago = if app.now_ms >= event.at { if t.language == .Spanish { " · Hace ${(app.now_ms-event.at)/1000} s" } else { " · ${(app.now_ms-event.at)/1000} s ago" } } else { "" }
-                                ftll.design.row(mut v,t,"event-$i-$j",update_progress(event.progress),ftll.design.Row { meta: if t.language == .Spanish { "Intento ${event.attempt}$ago" } else { "Attempt ${event.attempt}$ago" } })
+                                ftll.design.row(mut v,t,"event-$i-$j",update_progress(t, event.progress),ftll.design.Row { meta: if t.language == .Spanish { "Intento ${event.attempt}$ago" } else { "Attempt ${event.attempt}$ago" } })
                             }
                         }
                         if m.progress is .Failed && f.admin {

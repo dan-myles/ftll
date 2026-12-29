@@ -72,7 +72,9 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
     if !s.threads_on.is_empty() { machine_threads(app,mut v); return }
     if app.nav.sheet is .Some(route) && route.path == "connect" { machine_connect(app,mut v); return }
     let title = if s.change is .Some(c) {
-        if c.quote.is_some() { if t.language == .Spanish { "¿Alquilar ${c.title}?" } else { "Rent ${c.title}?" } }
+        if c.command is .Machine(.SshAdd { value }) {
+            if t.language == .Spanish { "¿Añadir ${value.target} por SSH?" } else { "Add ${value.target} over SSH?" }
+        } else if c.quote.is_some() { if t.language == .Spanish { "¿Alquilar ${c.title}?" } else { "Rent ${c.title}?" } }
         else if c.command is .Provision(.Delete) { if t.language == .Spanish { "¿Eliminar ${c.title}?" } else { "Delete ${c.title}?" } }
         else { c.title.clone() }
     } else {
@@ -82,14 +84,17 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
                 if job.failure.is_some() {
                     let parts = job.target.split("@")
                     let host = if parts.len() == 2 { parts[1].clone() } else { job.target.clone() }
-                    "Couldn’t connect to $host"
+                    if t.language == .Spanish { "No se pudo conectar a $host" } else { "Couldn’t connect to $host" }
                 }
-                else if job.machine is .Some(id) { "${side_machine_name(app,.Some(id.clone()))} joined the fleet" }
-                else { "Adding ${s.edit}" }
+                else if job.machine is .Some(id) {
+                    let host = side_machine_name(app,.Some(id.clone()))
+                    if t.language == .Spanish { "$host se unió a la flota" } else { "$host joined the fleet" }
+                }
+                else if t.language == .Spanish { "Añadiendo ${s.edit}" } else { "Adding ${s.edit}" }
             } else { t.word("Add over SSH") }
         }
         else if s.page == .Rename && s.fleet is .Some(f) {
-            for entry in f.machines { if entry.machine.id.value == s.selected { break "Rename ${entry.machine.display_name()}" } } else { t.word("Rename machine") }
+            for entry in f.machines { if entry.machine.id.value == s.selected { break if t.language == .Spanish { "Cambiar el nombre de ${entry.machine.display_name()}" } else { "Rename ${entry.machine.display_name()}" } } } else { t.word("Rename machine") }
         } else { match s.page { .Pair => t.word("Pair a machine"), .Ssh => t.word("Add over SSH"), .Rename => t.word("Rename machine"), _ => t.word("Add a Boat machine") } }
     }
     v.col("review", ui.Box { gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
@@ -100,7 +105,12 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
         }
         if s.change is .Some(c) {
             v.scroll("body",ui.Box { max_h: std.num.max(82.0,v.height()-214.0) }) { mut v =>
-                let detail = if c.quote is .Some(quote) { quote.text(t) } else { t.word(c.detail) }
+                let detail = if c.quote is .Some(quote) { quote.text(t) }
+                    else if c.command is .Machine(.SshAdd { value }) && t.language == .Spanish {
+                        let source = if value.no_copy ?? false { "usará el ejecutable remoto de FTLL" } else { "copiará FTLL si hace falta" }
+                        let how = if value.install ?? false { "instalará el agente en segundo plano" } else { "iniciará el agente para esta conexión" }
+                        "FTLL se conectará con tu configuración de SSH, $source e $how."
+                    } else { t.word(c.detail) }
                 if c.command is .Provision(.Add) && s.fleet is .Some(f) && f.rent is .Some(r) {
                     let p = r.provider
                     detail.push(if t.language == .Spanish { " Quedan ${machine_cost(rental_remaining(p))} de ${machine_cost(p.guard.monthly_cap_micro_dollars)} este mes sin contar las reservas pendientes." } else { " ${machine_cost(rental_remaining(p))} left of ${machine_cost(p.guard.monthly_cap_micro_dollars)} this month before pending reservations." })
@@ -254,7 +264,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
                             if ev.kind is .Down { button: .Left, .. } { return .Send(.Machines(.Actions(m.id.value.clone(),ev.rect.x+ev.rect.w,ev.rect.y))) }
                             .Pass
                         }
-                        v.describe_click_label("Actions for ${m.display_name()}")
+                        v.describe_click_label(if t.language == .Spanish { "Acciones para ${m.display_name()}" } else { "Actions for ${m.display_name()}" })
                     }
                     if !s.overview {
                         if entry.host is .Some(h) { machine_roles(t, m, h, f.admin, mut v) }

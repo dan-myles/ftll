@@ -1,8 +1,20 @@
 namespace ftll.ui
 
-priv fn worker_label(host: ftll.protocol.fleet.Host, machine: ftll.protocol.machine.Machine, index: u64, enabled: bool) -> str {
+priv fn worker_label(t: ftll.design.Theme, host: ftll.protocol.fleet.Host, machine: ftll.protocol.machine.Machine, index: u64, enabled: bool) -> str {
     let roles = host.roles
     let runs = if machine.load is .Some(load) { load.running_threads } else { 0 }
+    if t.language == .Spanish {
+        if !enabled && (index != 0 || runs == 0) { return "No" }
+        if machine.status != .Online { return "Sí" }
+        if index == 0 {
+            if roles.thread_slots is .Some(n) && n > 0 { return "$runs de $n" }
+            return "$runs en curso"
+        }
+        if index == 1 && roles.build_slots > 0 { return "${host.builds_running}/${roles.build_slots} en uso" }
+        if index == 2 && host.device_capacity > 0 { return "${host.devices_leased}/${host.device_capacity} en uso" }
+        if index == 3 && roles.three_d_slots > 0 { return "${host.scenes_open}/${roles.three_d_slots} en uso" }
+        return "Sí"
+    }
     if !enabled && (index != 0 || runs == 0) { return "off" }
     if machine.status != .Online { return "on" }
     if index == 0 {
@@ -51,7 +63,7 @@ priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, inde
     let roles = host.roles
     let on = if p.remote.live || machine.status != .Online { match index { 0 => roles.threads, 1 => roles.build, 2 => roles.devices, _ => roles.three_d } }
         else { p.synced.resolve(key, .Some(machine.id.clone()), .None).value.as_bool() ?? false }
-    let figure = worker_label(host, machine, index, on)
+    let figure = worker_label(t, host, machine, index, on)
     v.row("state", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
         if p.fleet.admin {
             ftll.design.switch(mut v, t, "enabled", if t.language == .Spanish { "$title en $name" } else { "$title on $name" }, on, .Preferences(.Duty(key.clone(), level.clone(), .Some(!on))), .Compact)

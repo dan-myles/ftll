@@ -93,7 +93,7 @@ priv fn review_file_footer(app: App, mut v: ui.View<Msg>) {
     let path = reader.files[reader.file].path
     ftll.design.rule(mut v,t,"file-end")
     v.row("file-review",git_bar()) { mut v =>
-        v.text_box("path","${r.visited.len()} of ${r.stops.len()} reviewed · $path",.Fill,.Fixed(ftll.design.TEXT_UI.line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+        v.text_box("path",if t.language == .Spanish { "Revisados: ${r.visited.len()} de ${r.stops.len()} · $path" } else { "${r.visited.len()} of ${r.stops.len()} reviewed · $path" },.Fill,.Fixed(ftll.design.TEXT_UI.line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
         for i in 0..r.stops.len() {
             if r.stops[i].path == path {
                 git_button(mut v,t,"mark",if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") },.Review(.Visit(i)))

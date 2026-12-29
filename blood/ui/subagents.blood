@@ -3,7 +3,10 @@ namespace ftll.ui
 // Each card keeps the header and prompt first, then one block per child
 // item, then the result. A child update replaces its block in place.
 priv struct Delegation {
-    title: str
+    description: str
+    agent: str
+    state: str
+    elapsed: str = ""
     count: u64 = 0
 }
 
@@ -16,14 +19,13 @@ priv struct StepLocation {
 
 priv fn agent_card(item: ftll.protocol.TurnItem) -> Message {
     let .Subagent { agent, description, prompt, result, .. } = item.body else { return Message {} }
-    let name = if agent.is_empty() { "Subagent" } else { agent.clone() }
     let state = match item.status { .Running => "Working", .Failed => "Failed", .Completed => "Done" }
+    let card = Delegation { description: description.clone(), agent: agent.clone(), state }
     if item.status == .Completed && item.started_at is .Some(start) && item.ended_at is .Some(end) && end > start {
-        state.push(" in ${elapsed_work(end-start)}")
+        card.elapsed = elapsed_work(end-start)
     }
-    let title = "$description\n$name · $state"
-    let m = single(Line { text: title.clone(), kind: .Disclosure, until: 2, failed: item.status == .Failed })
-    m.delegation = .Some(Delegation { title })
+    let m = single(Line { text: delegation_title(card, .English), kind: .Disclosure, until: 2, failed: item.status == .Failed })
+    m.delegation = .Some(move card)
     m.push(Line { text: prompt.clone(), kind: .Quote, hidden: true })
     m.heights.set(1,0)
     m.push(Line { text: result.clone() ?? "", kind: .Body })
@@ -39,13 +41,20 @@ priv fn card_visibility(mut m: Message, block: u64, show: bool) {
     m.heights.set(block,h)
 }
 
+priv fn delegation_title(card: Delegation, language: ftll.design.Language) -> str {
+    let name = if card.agent.is_empty() { language.word("Subagent") } else { card.agent.clone() }
+    let text = "${card.description}\n$name · ${language.word(card.state)}"
+    if !card.elapsed.is_empty() {
+        text.push(if language == .Spanish { " en ${card.elapsed}" } else { " in ${card.elapsed}" })
+    }
+    if card.count > 0 { text.push(" · ${card.count} ${language.word(if card.count == 1 { "step" } else { "steps" })}") }
+    move text
+}
+
 priv fn card_title(mut m: Message, count: u64) {
     let .Some(card) = std.mem.replace(mut m.delegation, .None) else { return }
     card.count = count
-    let text = card.title.clone()
-    if count == 1 { text.push(" · 1 step") }
-    else if count > 1 { text.push(" · $count steps") }
-    m.blocks[0].text = move text
+    m.blocks[0].text = delegation_title(card, m.blocks[0].caption_language)
     m.blocks[0].layout = Wrap {}
     m.blocks[0].until = m.blocks.len() - 1
     m.delegation = .Some(move card)

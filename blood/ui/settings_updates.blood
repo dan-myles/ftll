@@ -124,16 +124,21 @@ priv fn review_command(mut p: Preferences, move cmd: ftll.protocol.UpdateCommand
     service_request(mut p, .Update(move cmd))
 }
 
-priv fn update_detail(progress: ftll.protocol.UpdateProgress, target: ftll.protocol.UpdateTarget, name: str) -> str {
+priv fn update_detail(t: ftll.design.Theme, progress: ftll.protocol.UpdateProgress, target: ftll.protocol.UpdateTarget, name: str) -> str {
     match progress {
-        .Queued => match target { .Construct => "Ready", .Satellite => "After $name", .Client => "After satellites" }
-        .Offline => "Offline"
-        .Waiting { threads, builds } => if builds == 0 { "Waiting for idle · $threads threads" } else { "Waiting for idle · $threads threads, $builds builds" }
-        .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
-        .AwaitingConsent => "Waiting for approval"
-        .Restarting => "Restarting"
-        .Current => "Current"
-        .Failed => "Failed"
+        .Queued => match target { .Construct => t.word("Ready"), .Satellite => if t.language == .Spanish { "Después de $name" } else { "After $name" }, .Client => t.word("After satellites") }
+        .Offline => t.word("Offline")
+        .Waiting { threads, builds } => {
+            let first = t.count(threads.to_u64(), "thread", "threads")
+            let second = t.count(builds.to_u64(), "build", "builds")
+            if t.language == .Spanish { "Esperando a que terminen · $first, $second" }
+            else { "Waiting for $first and $second" }
+        }
+        .Downloading { percent } => if percent is .Some(n) { "${t.word("Downloading")} $n%" } else { t.word("Downloading") }
+        .AwaitingConsent => t.word("Waiting for approval")
+        .Restarting => t.word("Restarting")
+        .Current => t.word("Current")
+        .Failed => t.word("Failed")
     }
 }
 
@@ -160,7 +165,7 @@ priv fn review_table(p: Preferences, status: ftll.protocol.UpdateStatus, fleet: 
             version = row.current.clone() ?? t.word("Unknown")
             if version != fleet.version { version = "$version → ${fleet.version}" }
             channel = if status.channel == "stable" { t.word("Stable") } else { status.channel.clone() }
-            state = update_detail(row.progress, row.target, p.construct)
+            state = update_detail(t, row.progress, row.target, p.construct)
             if row.progress is .Failed {
                 color = t.failure
                 if actions { retry = .Some(.Retry { target: row.target.clone(), version: fleet.version.clone(), attempt: row.attempt }) }
@@ -267,7 +272,7 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
                             if entries.is_empty() { ftll.design.paragraph(mut v, t, "empty", t.word("No log entries"), t.ink2) }
                             for j in 0..entries.len() {
                                 let entry = entries[j]
-                                let line = if entry.progress is .Failed { reason: why } { why.clone() } else { update_detail(entry.progress, member.target, p.construct) }
+                                let line = if entry.progress is .Failed { reason: why } { why.clone() } else { update_detail(t, entry.progress, member.target, p.construct) }
                                 ftll.design.paragraph(mut v, t, "entry-$j", "${backup_date(t, entry.at)} · #${entry.attempt} · $line", t.ink2, ftll.design.TEXT_CODE)
                             }
                         }

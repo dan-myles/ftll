@@ -637,7 +637,12 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                         app.machines.fleet = .Some(move f)
                     }
                     refresh_motion(mut app.machines)
-                    app.machines.receipt = if device.status == .Pending { "Denied the pairing request from ${device.name}." }
+                    app.machines.receipt = if app.theme.language == .Spanish {
+                        if device.status == .Pending { "Se rechazó la solicitud de emparejamiento de ${device.name}." }
+                        else if closed == 0 { "Se revocó el acceso de ${device.name}. No había enlaces abiertos." }
+                        else if closed == 1 { "Se revocó el acceso de ${device.name} y se cerró un enlace." }
+                        else { "Se revocó el acceso de ${device.name} y se cerraron $closed enlaces." }
+                    } else if device.status == .Pending { "Denied the pairing request from ${device.name}." }
                         else if closed == 0 { "Revoked access for ${device.name}. No links were open." }
                         else if closed == 1 { "Revoked access for ${device.name} and closed 1 link." }
                         else { "Revoked access for ${device.name} and closed $closed links." }

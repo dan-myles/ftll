@@ -481,7 +481,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                     detail.push(side_machine_name(app, task.machine))
                 }
                 ftll.design.row(mut v, t, "item-${task.key}", task.key, ftll.design.Row { detail, meta: t.word(task.state.name()) })
-                if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label("Open ${task.key}") }
+                if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label(if t.language == .Spanish { "Abrir ${task.key}" } else { "Open ${task.key}" }) }
                 if task.state == .Waiting && task.thread is .Some(thread) && questions.lookup(thread.value) is .Some(index) {
                     v.col("decision-${task.key}", ui.Box { gap: 8.0 }) { mut v =>
                         construct_pending(app, mut v, app.construct.session.state.queue[index])

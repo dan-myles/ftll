@@ -657,7 +657,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
                 let ink = if active { t.palette.live } else { t.ink3 }
                 v.rect("lamp",ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(ink) }) })
                 let state = if active { t.word("Live") } else { t.word("Loading…") }
-                if app.hub.reader.at > 0 { state.push(" · ${hub_age(app.now_ms,app.hub.reader.at)}") }
+                if app.hub.reader.at > 0 { state.push(" · ${hub_age(app.theme, app.now_ms,app.hub.reader.at)}") }
                 ftll.design.label(mut v,t,"state",state,ftll.design.TEXT_UI,t.ink2)
             }
             let revision = app.hub.reader.version

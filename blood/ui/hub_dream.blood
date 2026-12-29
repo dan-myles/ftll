@@ -152,7 +152,7 @@ priv fn dream_steps(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.
 
 priv fn dream_date(app: App, started: i64) -> str {
     let local = started / 1000 + app.zone_seconds
-    if local <= 0 || local > 9223372036 { return hub_age(app.now_ms, started) }
+    if local <= 0 || local > 9223372036 { return hub_age(app.theme, app.now_ms, started) }
     let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: local * 1000000000 })
     "${usage_date(stamp[0..10].clone(), app.theme)}, ${stamp[11..16]}"
 }

@@ -27,7 +27,7 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
                     }
                     v.on_click(.Navigate(Route { area: .Hub, path: "inbox" }))
                 }
-                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: if ticket.asked_at > 0 { hub_age(app.now_ms, ticket.asked_at) } else { "" },
+                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: if ticket.asked_at > 0 { hub_age(app.theme, app.now_ms, ticket.asked_at) } else { "" },
                     detail: if ticket.ask is .Questions(q) && q.len() == 1 { t.count(q[0].options.len(), "answer", "answers") } else { ticket.meta.clone() } })
                 v.on_click(.Hub(.Ticket(ticket.revision)))
                 count += 1
@@ -43,7 +43,7 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
                     for i in 0..std.num.min(rows.len(), 3) {
                         let event = rows[i]
                         ftll.design.rule(mut v, t, "line-$i")
-                        ftll.design.row(mut v, t, "event-$i", event.title, ftll.design.Row { meta: turn_time(event.at, app.zone_seconds), height: 44.0 })
+                        ftll.design.row(mut v, t, "event-$i", event_caption(event, t), ftll.design.Row { meta: turn_time(event.at, app.zone_seconds), height: 44.0 })
                         if event.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
                     }
                 }
