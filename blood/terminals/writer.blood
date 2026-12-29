@@ -1,0 +1,87 @@
+namespace ftll.terminals
+
+// Attach can require a redraw even when the size has not changed. Query
+// the controlling terminal each time since shell jobs change foreground group.
+pub shareable extern service JobControl {
+    priv fn foreground(fd: i32) -> i32 fails { std.os.Errno } = "tcgetpgrp"
+    priv fn signal_group(group: i32, signal: i32) -> i32 fails { std.os.Errno } = "killpg"
+}
+
+pub fn Session.redraw(session: Session) needs { JobControl } fails { std.os.Errno } {
+    let .Some(fd) = session.shell.wait_handle().as_raw_fd() else { fail std.os.Errno { code: std.os.ENOSYS } }
+    let group = JobControl.foreground(fd)?
+    if group > 1 { let _ = JobControl.signal_group(group, std.os.SIGWINCH)? }
+}
+
+pub linear struct Writer {
+    priv sink: std.sync.Sink<Vec<u8>>,
+    priv thread: std.sys.Thread<bool>,
+}
+
+priv fn write_input(fd: i32, move queue: std.sync.Channel<Vec<u8>>) -> bool needs { std.os.Libc } {
+    defer std.sys.close_raw(fd)
+    defer queue.release()
+    defer queue.close()
+    while (try queue.recv()) is .Ok(bytes) {
+        let offset: u64 = 0
+        while offset < bytes.len() {
+            if queue.is_closed() { return true }
+            let ready = std.os.term_poll(fd, std.os.POLLOUT, 100)
+            if ready == 0 || ready == -std.os.EINTR { continue }
+            if ready < 0 { return false }
+            let end = std.num.min(offset + 512, bytes.len())
+            let n = std.os.Libc.write(fd, bytes[offset..end]) catch {
+                std.os.Errno { code } => {
+                    if code == std.os.EINTR || code == std.os.EAGAIN { continue }
+                    return false
+                }
+            }
+            if n <= 0 { return false }
+            offset += n.to_u64()
+        }
+    }
+    true
+}
+
+// Duplicate with close-on-exec atomically. A slow terminal must never hold
+// up output draining or the scheduler thread that forwards lane input.
+pub fn Session.writer(session: Session) -> Writer
+    needs { std.sys.Threads, std.os.Libc } fails { std.os.Errno, std.sys.IoError } {
+    let .Some(master) = session.shell.wait_handle().as_raw_fd() else { fail std.os.Errno { code: std.os.ENOSYS } }
+    let dup_cloexec: i32 = if std.os.target() == .Linux { 1030 } else { 67 }
+    let fd = std.os.Libc.fcntl(master, dup_cloexec, 3)?
+    let queue = std.sync.Channel.new<Vec<u8>>(64)
+    let sink = queue.sink()
+    match std.sys.Thread.spawn((fd, move queue), { move job =>
+        let (raw, input) = move job
+        write_input(raw, move input)
+    }) {
+        .Ok(thread) => Writer { sink: move sink, thread: move thread },
+        .Err(error) => {
+            let (raw, input) = move error.arg
+            std.sys.close_raw(raw)
+            input.release()
+            sink.release()
+            fail error.error
+        },
+    }
+}
+
+// A full queue returns false. Keep the frame and withhold credit until retry.
+pub fn Writer.offer(writer: Writer, bytes: [u8]) -> bool fails { std.sys.IoError } {
+    if bytes.len() > ftll.protocol.MAX_TERMINAL_FRAME { fail std.sys.io(.Invalid, "terminal input") }
+    let data: Vec<u8> = []
+    data.push_bytes(bytes)
+    match writer.sink.try_send(move data) {
+        .Ok(_) => true,
+        .Err(.Full { .. }) => false,
+        .Err(.Closed { .. }) => fail std.sys.io(.Invalid, "terminal writer closed"),
+    }
+}
+
+pub fn Writer.close(move writer: Writer) -> bool {
+    let Writer { sink, thread } = move writer
+    sink.close()
+    sink.release()
+    thread.join()
+}
