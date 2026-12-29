@@ -137,7 +137,7 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
         else if summary.machines > 1 { "$runs threads are running across ${summary.machines} machines." }
         else { "$runs threads are running." }
     v.row("hero", ui.Box { min_h: 128.0, align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
-        if app.construct_mark is .Some(art) && v.width() >= 700.0 {
+        if app.home_mark is .Some(art) && app.hub.width >= 700.0 {
             ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL)
         }
         v.col("summary", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>

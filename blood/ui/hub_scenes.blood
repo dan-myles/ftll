@@ -47,6 +47,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         let other = hub.clone()
         other.project = move second
         other.workers[0].status = .Running
+        other.workers[0].thread = ftll.protocol.ThreadId { value: "frame-0" }
         for i in 3..12 {
             hub.workers.push(ftll.protocol.hub.project.Worker { thread: ftll.protocol.ThreadId { value: "worker-$i" }, title: "Review $i", status: .Idle })
         }
@@ -92,7 +93,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
                 let id = shell.threads[i].id.clone()
                 let recent = RecentTurns {}
                 recent.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "run-$i" }, thread: id.clone(), status: .Completed, started_at: 5200000 + i.to_i64() * 120000, ended_at: .Some(5420000 + i.to_i64() * 120000) })
-                recent.tools.push(ToolUse { id: ftll.protocol.TurnItemId { value: "item-$i" }, name: "Command", at: 5390000 })
+                recent.tools.push(ToolUse { id: ftll.protocol.TurnItemId { value: "item-$i" }, name: "Command", status: .Completed, at: 5390000 })
                 app.hub.activity.threads.insert(move id, move recent)
             }
             if name == "hub-activity-tools" { app.hub.activity.filter = 1 }
@@ -147,8 +148,10 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             for i in 0..counts.len() {
                 page.counts.push(ftll.protocol.Pair { first: ftll.protocol.hub.board.TaskStatus.all()[i], second: counts[i] })
             }
-            for label in ["board", "ui", "leases", "perf", "review", "posts"] {
-                page.labels.push(ftll.protocol.hub.board.LabelCount { label: label.clone(), count: 4120 })
+            let names = ["board", "ui", "leases", "perf", "review", "posts"]
+            let totals: Vec<u32> = [4120, 2031, 1206, 618, 342, 97]
+            for i in 0..names.len() {
+                page.labels.push(ftll.protocol.hub.board.LabelCount { label: names[i].clone(), count: totals[i] })
             }
         }
         if name == "board-new-post" || name == "board-posts" || name == "board-reply" {

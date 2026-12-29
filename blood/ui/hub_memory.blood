@@ -257,7 +257,7 @@ priv fn memory_tabs(app: App, mut v: ui.View<Msg>, section: u64) {
     let t = app.theme
     let labels = ["Rules", "Notes", "History", "Habits", "Dreams", "Files", "Your requests"]
     ftll.design.label(mut v, t, "heading", labels[section], ftll.design.BRAND_PAGE_TITLE, t.ink)
-    let per: u64 = if v.width() >= 540.0 { 7 } else { 4 }
+    let per: u64 = if app.hub.width >= 540.0 { 7 } else { 4 }
     for row in 0..((labels.len() + per - 1) / per) {
         let first = row * per
         let last = std.num.min(first + per, labels.len())

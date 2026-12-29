@@ -4,6 +4,8 @@ namespace ftll.ui
 priv struct ActivityCache {
     dirty: bool = true
     rows: Vec<HubEvent> = []
+    lanes: Vec<Vec<i64>> = []
+    lanes_dirty: bool = true
     threads: Map<ftll.protocol.ThreadId, RecentTurns> = Map.new()
     order: Vec<ftll.protocol.ThreadId> = []
     filter: u64 = 0
@@ -19,10 +21,14 @@ priv struct RecentTurns {
 priv struct ToolUse {
     id: ftll.protocol.TurnItemId
     name: str
+    status: ftll.protocol.ItemStatus
     at: i64
 }
 
 priv fn remember_tool(mut recent: RecentTurns, item: ftll.protocol.TurnItem) {
+    for i in 0..recent.tools.len() {
+        if recent.tools[i].id == item.id { recent.tools[i].status = item.status; return }
+    }
     let .Some(at) = item.started_at else { return }
     let name = match item.body {
         .Tool { name, .. } => if name.len() <= 128 { name.clone() } else { "Tool" }
@@ -30,9 +36,8 @@ priv fn remember_tool(mut recent: RecentTurns, item: ftll.protocol.TurnItem) {
         .FileChange { .. } => "File change"
         _ => return
     }
-    for tool in recent.tools { if tool.id == item.id { return } }
     if recent.tools.len() >= 50 { let _ = recent.tools.remove(0) catch { std.NotFound {} => return } }
-    recent.tools.push(ToolUse { id: item.id.clone(), name: move name, at })
+    recent.tools.push(ToolUse { id: item.id.clone(), name: move name, status: item.status, at })
 }
 
 priv fn remember_turns(mut cache: ActivityCache, snapshot: ftll.protocol.ThreadSnapshot) {
@@ -77,19 +82,36 @@ priv fn remember_event(mut cache: ActivityCache, event: ftll.protocol.Event, now
     cache.threads.insert(move id, move recent)
 }
 
-priv fn activity_lane(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, worker: ftll.protocol.hub.project.Worker) {
+// Index the visible lanes once per hub snapshot. A repaint only visits recent marks.
+priv fn activity_sources(hub: ftll.protocol.hub.project.Hub, now: i64) -> Vec<Vec<i64>> {
+    let lanes: Vec<Vec<i64>> = []
+    for i in 0..std.num.min(8, hub.workers.len()) {
+        let worker = hub.workers[i].thread
+        let times: Vec<i64> = []
+        for wake in hub.wakes {
+            if wake.at_ >= now - 900000 && wake.sources.contains(worker) { times.push(wake.at_) }
+        }
+        for entry in hub.pending {
+            if entry.at_ >= now - 900000 && entry.thread == .Some(worker.clone()) { times.push(entry.at_) }
+        }
+        times.sort()
+        times.reverse()
+        lanes.push(move times)
+    }
+    lanes
+}
+
+priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.protocol.hub.project.Worker) {
     let t = app.theme
     let now = app.now_ms
     let from = now - 900000
     let marks: Vec<u64> = []
     for _ in 0..60 { marks.push(0) }
-    for wake in hub.wakes {
-        if wake.at_ < from || wake.at_ > now || !wake.sources.contains(worker.thread) { continue }
-        marks[std.num.min(59, ((wake.at_ - from) / 15000).to_u64())] = 1
-    }
-    for entry in hub.pending {
-        if entry.at_ < from || entry.at_ > now || entry.thread != .Some(worker.thread.clone()) { continue }
-        marks[std.num.min(59, ((entry.at_ - from) / 15000).to_u64())] = 1
+    if index < app.hub.activity.lanes.len() {
+        for at in app.hub.activity.lanes[index] {
+            if at < from { break }
+            if at <= now { marks[std.num.min(59, ((at - from) / 15000).to_u64())] = 1 }
+        }
     }
     if app.hub.activity.threads.lookup(worker.thread) is .Some(recent) {
         for run in recent.runs {
@@ -105,7 +127,7 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proj
     v.row(worker.thread.value, ui.Box { gap: ftll.design.SPACE_X3, align: .Center, h: .Fixed(34.0) }) { mut v =>
         v.text_box("name", worker.title, .Fixed(154.0), .Fixed(18.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
         v.row("track", ui.Box { h: .Fixed(12.0) }) { mut v =>
-            let pad = if v.width() < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+            let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
             let unit = std.num.max(0.0, app.hub.width - pad * 2.0 - 154.0 - ftll.design.SPACE_X3) / 60.0
             let colors = [t.well, t.ink3, t.live, t.palette.chart_3, t.failure]
             let start: u64 = 0
@@ -126,7 +148,7 @@ priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.pro
     let t = app.theme
     v.col("chart", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
         ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.TEXT_UI_STRONG, t.ink)
-        for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, hub, hub.workers[i]) }
+        for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, i, hub.workers[i]) }
         v.row("legend", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.label(mut v, t, "live", "Running", ftll.design.TEXT_CAPTION, t.live)
             ftll.design.label(mut v, t, "done", "Finished", ftll.design.TEXT_CAPTION, t.palette.chart_3)
@@ -168,7 +190,10 @@ priv fn activity_rows(cache: ActivityCache, hub: ftll.protocol.hub.project.Hub) 
         if i == 0 && cache.filter == 0 {
             for run in recent.runs { rows.push(HubEvent { at: run.started_at, title: "Orchestrator started a turn", thread: thread.clone() }) }
         }
-        for tool in recent.tools { rows.push(HubEvent { at: tool.at, title: tool.name.clone(), thread: thread.clone() }) }
+        for tool in recent.tools {
+            let outcome = match tool.status { .Running => "Running", .Completed => "Completed", .Failed => "Failed" }
+            rows.push(HubEvent { at: tool.at, title: "${tool.name} · $outcome", thread: thread.clone() })
+        }
     }
     rows.sort()
     rows.reverse()

@@ -135,6 +135,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             app.hub.ticket = .None
             app.hub.activity.offset = 0
             app.hub.activity.workers = 0
+            app.hub.activity.lanes_dirty = true
             app.hub.activity.dirty = true
             app.hub.activity.filter = 0
             if app.hub.project.value.is_empty() || route.path == "home" {
@@ -269,6 +270,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             hub_notices(mut app, value)
             side_hubs(mut app.side, value)
             app.hub.home_dirty = true
+            app.hub.activity.lanes_dirty = true
             app.hub.activity.dirty = true
             app.hub.snapshot = value.clone()
             app.hub.studio.dirty = true
@@ -349,6 +351,13 @@ priv fn hub_area_apply(mut app: App, event: ftll.protocol.Event) {
 priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
     app.hub.width = std.num.max(width, 128.0)
     if app.hub.activity.dirty && app.nav.page is .Some(page) && page.area == .Hub && page.path == "history" {
+        if app.hub.activity.lanes_dirty {
+            let lanes: Vec<Vec<i64>> = for hub in app.hub.snapshot.hubs {
+                if hub.project == app.hub.project { break activity_sources(hub, app.now_ms) }
+            } else { [] }
+            app.hub.activity.lanes = move lanes
+            app.hub.activity.lanes_dirty = false
+        }
         let rows: Vec<HubEvent> = for hub in app.hub.snapshot.hubs {
             if hub.project == app.hub.project { break activity_rows(app.hub.activity, hub) }
         } else { [] }
@@ -376,12 +385,13 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         if !home && app.side.list.projects.len() > 1 {
             icon_button(mut v, t, "projects", ftll.design.GLYPH_CHEVRON_DOWN, "Choose project", .Hub(.Choose))
         }
-        if !home && v.width() >= 490.0 {
+        if !home && app.hub.width >= 490.0 {
             for hub in app.hub.snapshot.hubs {
                 if hub.project != app.hub.project { continue }
                 let (standing, word) = hub_standing(hub)
                 v.spacer("inset", .Fixed(ftll.design.SPACE_X3), .Hug)
                 ftll.design.mark(mut v, t, "status", standing)
+                v.spacer("gap", .Fixed(ftll.design.SPACE_X2), .Hug)
                 ftll.design.label(mut v, t, "standing", word, ftll.design.TEXT_UI, t.ink2)
             }
         }
@@ -407,7 +417,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         let labels = ["Overview", "Threads", "Memory", "Board", "Artifacts", "Automations", "Chat"]
         let current: u64 = if route.path == "dreams" { 2 } else { 0 }
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
-        let per_row: u64 = if v.width() >= 585.0 { 7 } else if v.width() >= 430.0 { 5 } else { 3 }
+        let per_row: u64 = if app.hub.width >= 585.0 { 7 } else if app.hub.width >= 430.0 { 5 } else { 3 }
         v.col("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
             for row in 0..((paths.len() + per_row - 1) / per_row) {
                 let start = row * per_row
@@ -433,7 +443,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         return
     }
     v.scroll("hub-${route.path}", ui.Box { h: .Fill }) { mut v =>
-        let pad = if v.width() < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+        let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
         v.col("content", ui.Box { gap: ftll.design.SPACE_X8, pad: ui.Insets.all(pad) }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
