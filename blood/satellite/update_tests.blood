@@ -45,25 +45,22 @@ test "a stale ready marker cannot certify a build that exits without registering
         let temp = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move temp) ?? () }
         let dir = temp.path()
-        // Keep platform executables at their signed paths. The restored
-        // script acknowledges that it has opened before the fixture is removed.
-        let previous = "#!/bin/sh\nprintf restored > \"$1\"\nexit 1\n"
-        let done = "$dir/restored"
-        let watch = UpdateWatch { exe: "$dir/ftll", ready: "$dir/update-ready", lock_path: "$dir/ftlld.lock", pid: std.sys.Process.pid(), args: [done.clone()] }
+        let previous = "#!/bin/sh\nexit 1\n"
+        let watch = UpdateWatch { exe: "$dir/ftll", ready: "$dir/update-ready", lock_path: "$dir/ftlld.lock", pid: std.sys.Process.pid(), args: [] }
+        std.sys.write_text(watch.exe,"#!/bin/sh\nexit 0\n")?
+        std.sys.write_text("${watch.exe}.prev",previous)?
         for path in [watch.exe.clone(),"${watch.exe}.prev"] {
-            std.sys.write_text(path,if path == watch.exe { "#!/bin/sh\nexit 0\n" } else { previous.clone() })?
             provide { std.mem.Arena } {
                 let name = std.ffi.CStr.from_str(path) catch { _ => fail UpdateFailure.InvalidBuild }
                 assert InstallMode.chmod(name,0o700) == 0
             }
         }
         std.sys.write_text(watch.ready,"${watch.pid}")?
-        watch.run()?
-        let until = std.sys.Clock.now()+60000000000
-        while (std.sys.Fs.read_text(done) ?? "") != "restored" {
-            if std.sys.Clock.now() >= until { fail UpdateFailure.Watchdog }
-            std.time.sleep(std.time.millis(10))
-        }
+        assert !registered_or_restored(watch)?
+        // Reap the restored build before its temporary directory goes away.
+        let child = launch_build(watch)?
+        defer std.sys.IoChild.abort(move child)
+        assert child.wait_within(60000000000)? == .Some(.Code { code: 1 })
         assert std.sys.Fs.read_text(watch.exe)? == previous
         assert !std.sys.Fs.exists(watch.ready)?
     }

@@ -56,6 +56,12 @@ priv fn came_back(move child: std.sys.IoChild, ready: str, limit: u64) -> bool
 
 pub fn UpdateWatch.run(watch: UpdateWatch) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
     fails { std.sys.IoError, UpdateFailure } {
+    if !registered_or_restored(watch)? && !disown(launch_build(watch)?) { fail .Watchdog }
+}
+
+// A rollback leaves the caller responsible for starting the restored build.
+priv fn registered_or_restored(watch: UpdateWatch) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, UpdateFailure } {
     if watch.pid < 2 { fail .Watchdog }
     let dir = std.path.parent(watch.ready) catch { _ => fail .Watchdog }
     let limit = std.num.parse_u64(std.sys.Env.var("FTLL_UPDATE_ROLLBACK_SECS") ?? "") ?? ftll.protocol.ROLLBACK_SECS
@@ -73,11 +79,11 @@ pub fn UpdateWatch.run(watch: UpdateWatch) needs { std.sys.Fs, std.sys.Env, std.
     }
     if std.sys.Fs.exists(watch.ready)? { std.sys.Fs.remove(watch.ready)? }
     if (try launch_build(watch)) is .Ok(child) {
-        if came_back(move child,watch.ready,limit) { return }
+        if came_back(move child,watch.ready,limit) { return true }
     }
     restore_build(dir,watch.exe)?
     std.sys.Fs.remove(watch.ready) ?? ()
-    if !disown(launch_build(watch)?) { fail .Watchdog }
+    false
 }
 
 priv fn parse_watch(args: [str]) -> Option<UpdateWatch> {
