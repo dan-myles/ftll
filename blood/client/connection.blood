@@ -23,6 +23,7 @@ pub enum Op {
     Follow(u64, ftll.protocol.PlainRequest)
     Unfollow(u64)
     OpenTerminal(Pane, ftll.protocol.TerminalSize, Option<ftll.protocol.TerminalOpen>)
+    DetachTerminal(Pane)
     WriteTerminal(Pane, Vec<u8>)
     ResizeTerminal(Pane, ftll.protocol.TerminalSize)
     ListTerminals(Origin)
@@ -373,7 +374,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
         }
         .Terminal(thread) => {
             if primary(state, thread).is_some() { return }
-            let .Some(terminal) = ftll.protocol.TerminalId.parse(request_id()?.value) else { fail .InvalidHandshake }
+            let terminal = new_terminal_id()?
             let pane = Pane { thread, terminal }
             let pty = Pty { primary: true, open: .Some(ftll.protocol.TerminalOpen {}) }
             attach(mut live, stream, pane, pty)?
@@ -385,6 +386,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             attach(mut live, stream, pane, pty)?
             state.shells.insert(move pane, move pty)
         }
+        .DetachTerminal(pane) => detach(mut state, mut live, pane)
         .WriteTerminal(pane, bytes) => queue_input(mut state, pane, bytes, out)?
         .Input(thread, bytes) => if primary(state, thread) is .Some(pane) { queue_input(mut state, pane, bytes, out)? }
         .ResizeTerminal(pane, size) => resize(mut state, mut live, stream, pane, size)?
@@ -430,8 +432,8 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
                 emit(out, .FeedStopped(handle, reason.message.clone()))?
             }
         } else if flight.purpose is .Command(origin, _) {
-            let .Some(pending) = state.pending.shift_remove(flight.id) else { return }
-            if reason.code == .Unreachable && offline_send(pending) is .Some(command) {
+            let saved = state.pending.shift_remove(flight.id)
+            if reason.code == .Unreachable && saved is .Some(pending) && offline_send(pending) is .Some(command) {
                 emit(out, .Unreachable(origin.clone(), flight.id.clone(), move command))?
             } else {
                 emit(out, .Failed(origin.clone(), reason.message.clone()))?
@@ -740,6 +742,17 @@ priv fn wait_retry(mut state: State, ops: std.sync.Channel<Op>, out: std.sync.Ch
             .Ok(.Sensitive(origin, command)) => {
                 erase_command(move command)
                 if out.send(.Failed(move origin, "Connect before submitting credentials")).is_err() { return false }
+            }
+            .Ok(.DetachTerminal(pane)) => {
+                let _ = state.shells.remove(pane)
+                // Drop work queued for this attachment before resuming.
+                for _ in 0..state.offline.len() {
+                    let .Some(op) = state.offline.pop_front() else { break }
+                    match op {
+                        .OpenTerminal(other, _, _) | .WriteTerminal(other, _) | .ResizeTerminal(other, _) if other == pane => ()
+                        _ => state.offline.push_back(move op)
+                    }
+                }
             }
             .Ok(.Reconnect) => break
             .Ok(.PauseConnecting) => if state.generation == 0 {

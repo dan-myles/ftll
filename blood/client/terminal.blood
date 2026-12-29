@@ -6,6 +6,11 @@ pub struct Pane {
     pub terminal: ftll.protocol.TerminalId
 }
 
+pub fn new_terminal_id() -> ftll.protocol.TerminalId needs { std.sys.Random } fails { ftll.link.LinkError } {
+    let id = std.Uuid.v4() catch { _ => fail .Protocol("Cannot generate a terminal ID") }
+    ftll.protocol.TerminalId.parse(id.text()) ?? fail .InvalidHandshake
+}
+
 priv struct Terminal {
     pane: Pane
     decoder: ftll.protocol.TerminalDecoder = ftll.protocol.TerminalDecoder.new()
@@ -75,7 +80,7 @@ priv fn detach(mut state: State, mut live: Session, pane: Pane) {
         if live.terminals.get_view(id) is .Some(t) && t.pane == pane {
             let _ = live.terminals.remove(id)
             live.lanes.reset(id)
-            live.outgoing.push(.LaneReset(id, "Terminal closed"))
+            live.outgoing.push(.LaneReset(id, "Terminal detached"))
         }
     }
 }

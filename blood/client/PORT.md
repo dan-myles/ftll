@@ -98,7 +98,9 @@ The link recovery test also checks the exact replayed command, rejection of
 a stale reply and cursor invalidation after changing logs.
 
 OpenTerminal, WriteTerminal and ResizeTerminal address Pane by thread and
-terminal ID. Attached reports the remote metadata. PaneOutput carries only
+terminal ID. Use new_terminal_id() for each new pane. DetachTerminal
+retires only the local attachment. Reopen with the same ID and no open
+options. CloseTerminal also stops the remote process. Attached reports the remote metadata. PaneOutput carries only
 that terminal’s frames. The desktop shortcut Terminal still uses one default
 pane per thread. Two simultaneous explicit terminals on the same Rust
 thread over QUIC each returned their own distinct marker.
