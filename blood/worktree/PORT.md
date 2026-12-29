@@ -6,7 +6,7 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | --- | --- |
 | git/mod.rs | run.blood and status.blood expose repository operations. Satellite core: dispatch and subscriptions. |
 | git/run.rs | run.blood launches Git with bounded output and deadlines. Missing descriptor-pinned cwd. |
-| git/ops.rs | status.blood, refs.blood, history.blood and changes.blood provide status, refs, commits, branch creation and switching, worktrees and tree diffs. Missing full comparison selection and blob fallback. |
+| git/ops.rs | status.blood, refs.blood, history.blood and changes.blood provide status, refs, commits, branch creation and switching, worktrees and tree diffs. comparison.blood compares branches, commits, turns and working trees, including grouped paths. Satellite core: supply checkpoint sets and store returned diff blobs. |
 | git/parse.rs | status.blood, refs.blood, diff.blood and history.blood parse Git output. |
 | git/checkpoint.rs | changes.blood captures a private index and history.blood pins a tree. Satellite core: checkpoints by event and run. |
 | git/selection.rs | selection.blood and changes.blood check literal paths and construct selected trees. Satellite core: validate selections against a current plan. |

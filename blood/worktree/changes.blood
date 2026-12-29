@@ -44,11 +44,16 @@ priv fn check_oid(id: str) fails { Error } {
 }
 
 pub fn diff(dir: str, before: str, after: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    compare_trees(dir, before, after, ftll.protocol.DIFF_MAX_BYTES, "")?
+}
+
+priv fn compare_trees(dir: str, before: str, after: str, cap: u64, folder: str) -> str
+    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
     check_oid(before)?
     check_oid(after)?
-    read(dir, ["-c", "diff.suppressBlankEmpty=false", "diff", "--find-renames", "--no-color",
-        "--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
-        before.clone(), after.clone(), "--"])?
+    execute(dir, ["-c", "diff.suppressBlankEmpty=false", "diff", "--find-renames", "--no-color",
+        "--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/$folder", "--dst-prefix=b/$folder",
+        before.clone(), after.clone(), "--"], 20, [], cap, false)?
 }
 
 pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {

@@ -1,0 +1,97 @@
+namespace ftll.worktree
+
+pub struct Target {
+    dir: str,
+    folder: str,
+}
+
+pub struct TurnTrees {
+    before: Vec<str>,
+    after: Vec<str>,
+    ended: bool,
+}
+
+priv fn parent_or_empty(dir: str, spec: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    let found: Option<str> = try revision(dir, spec)
+    if found is .Some(id) { return id.clone() }
+    read(dir, ["hash-object", "-t", "tree", "--stdin"])?.trim()
+}
+
+priv fn comparison(dir: str, kind: ftll.protocol.DiffKind, turn: Option<TurnTrees>, i: u64) -> (str, str, str, str)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    match kind {
+        .Turn { .. } => {
+            let .Some(pair) = turn else { fail .Invalid }
+            (pair.before[i].clone(), pair.after[i].clone(), "Start of turn", if pair.ended { "End of turn" } else { "Now" })
+        },
+        .Commit { sha } => {
+            check_oid(sha)?
+            let id = revision(dir, "$sha^{commit}")?
+            let parent = parent_or_empty(dir, "$id^1")?
+            (parent.clone(), id.clone(), prefix(parent, 7), prefix(id, 7))
+        },
+        .Branch => {
+            let .Some(base) = base_branch(dir) else { fail .Invalid }
+            let head = revision(dir, "HEAD^{commit}")?
+            let fork = read(dir, ["merge-base", "--end-of-options", base.clone(), head])?.trim()
+            (fork, capture(dir)?, base, "Working tree")
+        },
+        .Uncommitted => (parent_or_empty(dir, "HEAD^{commit}")?, capture(dir)?, "HEAD", "Working tree"),
+    }
+}
+
+priv fn append_patch(mut text: std.bytes.Bytes, patch: str, folder: str) fails { Error } {
+    if folder.is_empty() { text.push_str(patch); return }
+    let at: u64 = 0
+    while at < patch.len() {
+        let end = (patch.find_from("\n", at) ?? (patch.len() - 1)) + 1
+        let line = patch[at..end]
+        for key in ["rename from ", "rename to ", "copy from ", "copy to "] {
+            if line.len() > key.len() && line.starts_with(key) {
+                let cut = key.len() + if line.byte(key.len()) == 34 { 1 } else { 0 }
+                text.push_str(line[0..cut])
+                text.push_str(folder)
+                at += cut
+                break
+            }
+        }
+        text.push_str(patch[at..end])
+        if text.len() > ftll.protocol.DIFF_MAX_BYTES { fail .TooLarge }
+        at = end
+    }
+}
+
+// The caller resolves turn checkpoints under the workspace lock and persists any returned blob.
+pub fn compare(targets: [Target], kind: ftll.protocol.DiffKind, turn: Option<TurnTrees>, blobs: bool)
+    -> (ftll.protocol.Diff, Option<str>) needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if targets.is_empty() || targets.len() > ftll.protocol.MAX_REPOSITORIES { fail .Invalid }
+    if targets.len() > 1 && kind is .Commit { .. } { fail .Invalid }
+    if turn is .Some(pair) && (pair.before.len() != targets.len() || pair.after.len() != targets.len()) { fail .Invalid }
+    let text = std.bytes.Bytes.new()
+    let left = ""
+    let right = ""
+    for i in 0..targets.len() {
+        let target = targets[i]
+        let folder = ""
+        if targets.len() > 1 {
+            let name = target.folder
+            if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\n") ||
+                name.contains("\r") || name.contains("\"") || name.contains("\\") || name.contains("\0") { fail .Invalid }
+            folder = "$name/"
+        }
+        let (before, after, a, b) = comparison(target.dir, kind, turn, i)?
+        left = if i > 0 && a != left { "Base branches" } else { a }
+        right = b
+        let patch = compare_trees(target.dir, before, after, ftll.protocol.DIFF_MAX_BYTES - text.len(), folder)?
+        append_patch(mut text, patch, folder)?
+    }
+    let raw = text.into_str_lossy()
+    let result = ftll.protocol.Diff { kind: kind.clone(), from_: left, to: right, files: patches(raw)? }
+    if blobs && raw.len() > ftll.protocol.DIFF_INLINE_BYTES {
+        result.blob = ftll.protocol.BlobId.parse(std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(raw))))
+        for file in mut result.files { file.patch = .None }
+        return (result, .Some(raw))
+    }
+    (result, .None)
+}
