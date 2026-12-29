@@ -27,31 +27,35 @@ priv fn xml(s: str) -> str {
     s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
 }
 
-// Only undo a fallback FTLL wrote. Aqua is the launchd default and a
-// headless login accepts Background. Never register in both sessions.
-priv const AUTO_SESSION: str = "<!-- FTLL headless fallback -->\n\t<key>LimitLoadToSessionType</key>\n\t<string>Background</string>\n\t"
+// The same file must be eligible for a desktop login and a headless
+// user session. Bootstrap it in just one domain. The first load owns the label.
+priv const LEGACY_SESSION: str = "<!-- FTLL headless fallback -->\n\t<key>LimitLoadToSessionType</key>\n\t<string>Background</string>\n\t"
 priv const SESSION_KEY: str = "<key>LimitLoadToSessionType</key>"
+priv const BOTH_SESSIONS: str = "<array>\n\t\t<string>Aqua</string>\n\t\t<string>Background</string>\n\t</array>"
 
-priv fn explicit_background(text: str) -> bool {
-    let .Ok(at) = try text.find(SESSION_KEY) else { return false }
-    text[at+SESSION_KEY.len()..text.len()].trim().starts_with("<string>Background</string>")
+priv fn session_value(text: str) -> str fails { ServiceError } {
+    if text.contains(LEGACY_SESSION) { return BOTH_SESSIONS }
+    let .Ok(at) = try text.find(SESSION_KEY) else { return BOTH_SESSIONS }
+    let rest = text[at+SESSION_KEY.len()..text.len()].trim()
+    let end = if rest.starts_with("<array>") { "</array>" } else { "</string>" }
+    let .Ok(stop) = try rest.find(end) else { fail ServiceError { message: "Cannot read the launch agent session setting" } }
+    rest[0..stop+end.len()].clone()
 }
 
-priv fn agent_session(text: str, desktop: bool) -> (str,bool) {
-    let automatic = text.contains(AUTO_SESSION)
-    if !automatic && text.contains(SESSION_KEY) { return (text.clone(),explicit_background(text)) }
-    if desktop { return (text.replace(AUTO_SESSION,""),false) }
-    if automatic { return (text.clone(),true) }
-    (text.replace("<key>Label</key>","${AUTO_SESSION}<key>Label</key>"),true)
+priv fn agent_session(text: str, desktop: bool) -> (str,bool) fails { ServiceError } {
+    let value = session_value(text)?
+    let background = value.contains("<string>Background</string>") && (!desktop || !value.contains("<string>Aqua</string>"))
+    if text.contains(SESSION_KEY) && !text.contains(LEGACY_SESSION) { return (text.clone(),background) }
+    (text.replace(LEGACY_SESSION,"").replace("<key>Label</key>","${SESSION_KEY}\n\t$value\n\t<key>Label</key>"),background)
 }
 
-priv fn plist(spec: ServiceSpec) -> str {
+priv fn plist(spec: ServiceSpec, session: str = BOTH_SESSIONS) -> str {
     let text = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 "#
-    text.push("\t<key>Label</key>\n\t<string>${xml(spec.label)}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n")
+    text.push("\t${SESSION_KEY}\n\t$session\n\t<key>Label</key>\n\t<string>${xml(spec.label)}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n")
     for arg in spec.argv { text.push("\t\t<string>${xml(arg)}</string>\n") }
     text.push("\t</array>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n")
     let keys = spec.env.keys()
@@ -99,12 +103,19 @@ test "service ownership survives quoting on launchd and systemd" {
     env.insert("FTLL_SERVICE_LOG",log.clone())
     let spec = ServiceSpec { label: "dev.ftll.up", argv: argv.clone(), env: move env, data: data.clone(), log: log.clone() }
     let original = plist(spec)
-    let (headless, background) = agent_session(original,false)
-    assert background && headless.contains(AUTO_SESSION)
-    assert agent_session(headless,false) == (headless.clone(),true)
-    assert agent_session(headless,true) == (original.clone(),false)
-    let manual = headless.replace("<!-- FTLL headless fallback -->\n\t","")
-    assert agent_session(manual,true) == (manual.clone(),true)
+    let old = original.replace("${SESSION_KEY}\n\t${BOTH_SESSIONS}\n\t","")
+    let marked = old.replace("<key>Label</key>","${LEGACY_SESSION}<key>Label</key>")
+    for text in [original.clone(),old,marked] {
+        assert agent_session(text,false)? == (original.clone(),true)
+        assert agent_session(text,true)? == (original.clone(),false)
+    }
+    let manual = plist(spec,"<string>Background</string>")
+    assert agent_session(manual,true)? == (manual.clone(),true)
+    let aqua = plist(spec,"<string>Aqua</string>")
+    assert agent_session(aqua,false)? == (aqua.clone(),false)
+    let custom = plist(spec,"<array><string>Background</string></array>")
+    assert agent_session(custom,true)? == (custom.clone(),true)
+    assert plist(spec,session_value(custom)?) == custom
     let text = unit(spec)
     assert text.contains(r#"ExecStart="/a %%s/$$bin/ftll" "up" "--name" "a<&\"'$$HOME\\a""#)
     assert text.contains(r#"Environment="FTLL_DATA_DIR=/data 100%% & $HOME""#)

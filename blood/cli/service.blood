@@ -153,10 +153,7 @@ priv fn service_action(opts: ServiceOptions) -> u8 needs { ServiceHost } fails {
     let argv: Vec<str> = [binary.clone(),opts.role.clone()]
     for flag in opts.flags { argv.push(flag.clone()) }
     let service = ServiceSpec { label: label.clone(),data: root.clone(),log: log.clone(),argv: move argv,env: service_env(root,log) }
-    let text = if m.uid.is_empty() { unit(service) } else { plist(service) }
-    if !m.uid.is_empty() && !previous.contains(AUTO_SESSION) && explicit_background(previous) {
-        text = text.replace("<key>Label</key>","${SESSION_KEY}\n\t<string>Background</string>\n\t<key>Label</key>")
-    }
+    let text = if m.uid.is_empty() { unit(service) } else { plist(service,session_value(previous)?) }
     private_dir("$root/logs")?
     private_dir(std.path.parent(file) ?? ".")?
     stop_job(m,before)?

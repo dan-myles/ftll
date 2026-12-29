@@ -121,6 +121,9 @@ pub fn run_cli() -> u8
             let stop = std.sync.Channel.new<bool>(1)
             defer std.sync.Channel.release(move stop)
             let log = std.sys.Env.var_non_empty("FTLL_SERVICE_LOG")
+            if std.os.target() == .MacOs && log is .Some(path) {
+                heal_agent(path) catch { _ => std.sys.Stdio.eprintln("ftll: could not update launch agent login sessions. Check the service plist before restarting the Mac.") }
+            }
             scope {
                 let rotation = fork {
                     if log is .Some(path) { rotate_service_log(path,stop) }

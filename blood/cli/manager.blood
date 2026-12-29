@@ -115,11 +115,31 @@ priv fn start_job(m: Manager) needs { ServiceHost } fails { ServiceError } {
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(m.file,1048576) catch { _ => fail ServiceError { message: "Cannot read ${m.file}" } }
         let text = bytes.to_str() catch { _ => fail ServiceError { message: "Cannot read ${m.file}" } }
         let gui = manage("launchctl",["print-disabled","gui/${m.uid}"])?
-        let (next, background) = agent_session(text,gui.status is .Code { code: 0 })
+        let (next, background) = agent_session(text,gui.status is .Code { code: 0 })?
         if next != text {
             publish(m.file,next,0o600) catch { _ => fail ServiceError { message: "Cannot write ${m.file}" } }
         }
         let domain = if background { "user/${m.uid}" } else { "gui/${m.uid}" }
         let _ = checked("launchctl",["bootstrap",domain,m.file.clone()])?
     }
+}
+
+// The previous executable can still be in charge of the update. It may
+// have written Background or stripped the fallback just before starting us.
+// Repair only our own launchd file, without restarting this process.
+priv fn heal_agent(log: str) needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    let .Ok(parts) = try log.rsplit_once("/") else { return }
+    if !parts.after.ends_with(".log") { return }
+    let label = parts.after[0..parts.after.len()-4].clone()
+    if !valid_label(label) { return }
+    let m = manager(label)?
+    let text = std.sys.Fs.read_regular_bounded_nofollow(m.file,1048576)?.to_str() ?? ""
+    if !text.contains(LEGACY_SESSION) && text.contains(SESSION_KEY) { return }
+    let .Some(spec) = ftll.release.parse_plist(text) else { return }
+    if spec.log != .Some(log.clone()) || spec.data_dir != std.sys.Env.var("FTLL_DATA_DIR") || spec.argv.is_empty() { return }
+    if std.sys.Fs.resolve(spec.argv[0])? != std.sys.Fs.resolve(std.sys.Process.self_path()?)? { return }
+    let job = query_job(m)?
+    if job.pid != std.sys.Process.pid() || std.sys.Fs.resolve(job.source)? != std.sys.Fs.resolve(m.file)? { return }
+    let (next,_) = agent_session(text,false)?
+    if next != text { publish(m.file,next,0o600)? }
 }

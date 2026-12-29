@@ -16,9 +16,10 @@ each satellite with the corrected relay build. See the [login recovery notes](..
 - Gateway backups store vault references. Start Blood once with the matching
   vault after a restore before opening those URLs on Rust. Live registrations
   still work with either release.
-- On a Mac without a desktop, FTLL can start its service in Background.
-  The next managed restart with a desktop returns it to Aqua. An explicit
-  Background setting stays in effect. Check `ftll service status`.
+- Mac LaunchAgents now allow both Aqua and Background. An update repairs
+  the old marked Background fallback and the former desktop default.
+  FTLL leaves explicit session choices alone. If the old job is already
+  down, check [Mac login sessions](HEADLESS.md#mac-login-sessions).
 - Diagrams and formulas use native renderers. Unsupported input stays
   readable as source. [Syntax and size limits](../blood/figure/README.md)
   explain why a diagram may look different.

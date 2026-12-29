@@ -63,12 +63,24 @@ The client starts no `ftll up`, no OpenCode and no service, and listens on no po
 
 ## Mac login sessions
 
-Run `ftll service status` to see the launchd domain. A launch agent defaults
-to Aqua. Bootstrapping it in the user domain before login can fail with
-error 5 unless its session type is Background. FTLL marks that fallback
-only when no desktop is available. A later managed restart with a desktop
-returns the marked job to Aqua. It preserves a Background choice you made
-yourself. Do not bootstrap a second copy in a different domain.
+FTLL installs one per-user LaunchAgent for both Aqua and Background.
+It starts the job in the desktop domain when available, or in the user
+domain when you install over SSH without a desktop. Run `ftll service status`
+to see which domain owns it. A second bootstrap with the same label fails.
+
+A LaunchAgent needs a user session. After a reboot, a desktop login
+can load the agent. SSH can start a user session, but macOS may leave
+the job unloaded. If status says `not loaded`, run this as the service
+user, substituting the installed label.
+
+```sh
+launchctl bootstrap "user/$(id -u)" "$HOME/Library/LaunchAgents/dev.ftll.up.plist"
+```
+
+This does not guarantee startup before anyone logs in. FileVault can
+also require a local unlock before remote access is available.
+FTLL preserves an explicit session setting, including a restriction
+to Aqua or Background.
 
 For a machine with multiple installations, specify `--label` on local
 service updates. FTLL refuses to guess when more than one service exists.
