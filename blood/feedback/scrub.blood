@@ -16,7 +16,7 @@ priv struct Scrubber {
 priv fn scrubber() -> Scrubber needs { Vault } fails { ftll.construct.Rejected } {
     let known: Vec<str> = []
     for value in Vault.known()? {
-        if std.text.char_count(value.trim()) >= 6 { known.push(value.clone()) }
+        if !value.is_empty() { known.push(value.clone()) }
     }
     let shapes: Vec<regex.Matcher> = []
     for pattern in [

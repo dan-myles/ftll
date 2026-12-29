@@ -15,6 +15,8 @@ priv fn task(db: ftll.store.Db, seq: u64, project: str, automatic: bool, now: i6
     let _ = db.execute("INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,created,updated) VALUES(?1,?2,?3,?4,'todo',?5,?6,?7,?7)",
         [.Text(project.clone()),.Integer(n),.Text("Issue #$seq"),.Text(body),.Integer(if automatic { 3 } else { s.priority.to_i64() }),.Text(if automatic { "commander" } else { "user" }),.Integer(now)])?
     let _ = db.execute("INSERT INTO board_next VALUES(?,?) ON CONFLICT(project) DO UPDATE SET seq=excluded.seq",[.Text(project.clone()),.Integer(n+1)])?
+    let event = ftll.protocol.hub.board.Event.TaskCreated { project: ftll.protocol.ProjectId { value: project.clone() }, seq: n.to_u64(), by: if automatic { .System } else { .User } }
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?,NULL,0,?)",[.Integer(now),.Text(std.json.encode(event))])?
     let labels = s.tags.clone()
     labels.push("issue")
     for label in labels { let _ = db.execute("INSERT OR IGNORE INTO board_labels VALUES(?,?,?)",[.Text(project.clone()),.Integer(n),.Text(label.clone())])? }
@@ -37,6 +39,10 @@ priv fn change(db: ftll.store.Db, cmd: ftll.protocol.feedback.Command, actor: Op
     }
     let id = seq.to_i64()
     let .Some(owner) = db.optional("SELECT owner FROM issues WHERE seq=? AND merged_into IS NULL",[.Integer(id)])? else { fail refused("Unknown or merged issue") }
+    if actor is .Some(r) {
+        let local = Registry.repository(r.project)?
+        if db.integer("SELECT count(*) FROM issues WHERE seq=? AND (repo=? OR (repo IS NULL AND owner=?))",[.Integer(id),.Text(local),.Text(r.project.value.clone())])? == 0 { fail refused("No such issue in this repository") }
+    }
     if actor is .Some(r) && !(cmd is .Comment { .. }) {
         if r.project.value != owner || !Registry.may_triage(r.thread,owner) { fail refused("Only the project's authorized swarm can triage") }
     }

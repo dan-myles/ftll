@@ -1,0 +1,90 @@
+namespace ftll.feedback
+
+priv const ACTIVATE: str = "Activate cleanup"
+priv const OFF: str = "Turn off automatic cleanup"
+priv const MANUAL: str = "Keep for manual triage"
+priv const RETRY: str = "Try tomorrow"
+priv const SMALL: str = "Propose a small fix"
+priv const CLOSE: str = "Close without a fix"
+
+priv fn card(mut entry: ftll.protocol.QueueEntry, why: str, first: str, second: str) {
+    entry.decision_card = .Some(ftll.protocol.Decision {
+        question: entry.title.clone(), context: entry.detail.clone(), why_human: why.clone(), links: []
+        options: [
+            ftll.protocol.OptionChange { label: entry.options[0].clone(), consequence: first.clone() }
+            ftll.protocol.OptionChange { label: entry.options[1].clone(), consequence: second.clone() }
+        ]
+    })
+}
+
+pub fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<ftll.protocol.QueueEntry> = []
+    for row in db.query("SELECT a.id,a.at,a.name,count(*),min(i.owner) FROM cleanup_activation a JOIN issues i ON i.repo=a.repo LEFT JOIN cleanup_settings s ON s.repo=i.repo
+        WHERE NOT a.approved AND coalesce(s.enabled,1) AND i.route='pending' AND i.risk IS NULL AND i.status!='closed' GROUP BY a.id ORDER BY a.id LIMIT 50",[])? {
+        let entry = ftll.protocol.QueueEntry {
+            key: "cleanup:activate:${row[0].integer()?}", kind: .Notice, at: row[1].integer()?, project: .Some(ftll.protocol.ProjectId { value: row[4].text()? })
+            title: "Activate cleanup for ${row[2].text()?}?", detail: "${row[3].integer()?} eligible issues. Up to two starts per UTC day within the Construct budget."
+            options: [ACTIVATE,OFF], recommended: .Some(0)
+        }
+        card(mut entry,"You decide whether to start the project swarm.","Start cleanup for eligible issues in this repository. Each change requires review.","Leave the issues open and disable automatic cleanup.")
+        result.push(entry)
+    }
+    for row in db.query("SELECT seq,generation,updated,owner,decision,worker FROM issues i LEFT JOIN cleanup_settings s ON s.repo=i.repo
+        WHERE route='waiting' AND coalesce(enabled,1) AND status!='closed' ORDER BY priority,updated,seq LIMIT 50",[])? {
+        let n = row[0].integer()?
+        let reason = row[4].text()?
+        let choice = match reason { "budget" => RETRY, "blocked" => CLOSE, _ => SMALL }
+        let effect = match choice {
+            "Try tomorrow" => "Check both limits again after midnight UTC."
+            "Close without a fix" => "Close the issue without marking it fixed."
+            _ => "Ask for a narrow fix. Spending and architecture changes still need approval."
+        }
+        let detail = match reason {
+            "budget" => "The cleanup budget is full."
+            "blocked" => "The worker could not confirm a reviewed fix."
+            "architecture" => "The report may require a change to package boundaries."
+            "cost" => "The proposal may require spending."
+            _ => "The reporter flagged a decision outside the worker's authority."
+        }
+        let entry = ftll.protocol.QueueEntry {
+            key: "cleanup:$n:${row[1].integer()?}", kind: .Notice, at: row[2].integer()?, project: .Some(ftll.protocol.ProjectId { value: row[3].text()? })
+            title: "How should the swarm handle issue #$n?", detail, options: [MANUAL,choice.clone()], recommended: .Some(if choice == CLOSE { 0 } else { 1 })
+        }
+        if row[5] is .Text(t) { entry.thread = .Some(ftll.protocol.ThreadId { value: t.clone() }) }
+        card(mut entry,"You decide whether to continue cleanup.","Leave this issue open for manual triage.",effect)
+        result.push(entry)
+    }
+    result
+}
+
+pub fn answer(db: ftll.store.Db, key: str, response: ftll.protocol.QueueAnswer, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let entry = for item in entries(db)? { if item.key == key { break item.clone() } } else { fail refused("This decision is no longer open") }
+    let activation = key.starts_with("cleanup:activate:")
+    let choice = match response {
+        .Dismiss => if activation { OFF } else { MANUAL }
+        .Text { text } if entry.options.contains(text) => text.clone()
+        _ => fail refused("Choose one of the offered actions")
+    }
+    if (choice == ACTIVATE || choice == RETRY || choice == SMALL) && !ready(db)? { fail refused("Resume Construct first") }
+    if activation {
+        if choice == ACTIVATE {
+            let _ = db.execute("UPDATE cleanup_activation SET approved=1 WHERE 'cleanup:activate:'||id=?",[.Text(key.clone())])?
+        } else {
+            let _ = db.execute("INSERT OR REPLACE INTO cleanup_settings SELECT repo,0 FROM cleanup_activation WHERE 'cleanup:activate:'||id=?",[.Text(key.clone())])?
+            let _ = db.execute("DELETE FROM cleanup_activation WHERE 'cleanup:activate:'||id=?",[.Text(key.clone())])?
+        }
+    } else {
+        let due = if choice == RETRY { now-now%86400000+86400000 } else { now }
+        let route = if choice == SMALL || choice == RETRY { "pending" } else { "manual" }
+        let _ = db.execute("UPDATE issues SET route=CASE WHEN ?2='manual' OR task_seq IS NULL THEN ?2 WHEN batch IS NULL THEN 'assigned' WHEN worker IS NULL THEN 'queued' ELSE 'active' END,
+            due=?3,decision=NULL,risk=NULL,risk_context=NULL,risk_thread=NULL,status=?4,updated=?5 WHERE 'cleanup:'||seq||':'||generation=?1",
+            [.Text(key.clone()),.Text(route),.Integer(due),.Text(if choice == CLOSE { "closed" } else { "todo" }),.Integer(now)])?
+    }
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,state,at,done_at) VALUES(?1,?2,?3,'done',?4,?4)",[.Text(key.clone()),.Text(entry.title.clone()),.Text(std.json.encode(response)),.Integer(now)])?
+    let event = ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: response.clone() }
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?,NULL,0,?)",[.Integer(now),.Text(std.json.encode(event))])?
+    ftll.chief.audit(db,ftll.chief.Audit { request: key.clone(), action: "cleanup.answer", target: .Some(key.clone()), outcome: choice },now)?
+    db.commit()?
+}

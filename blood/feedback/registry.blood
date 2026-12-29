@@ -1,0 +1,124 @@
+namespace ftll.feedback
+
+priv fn project_at(dir: str, project: ftll.protocol.ProjectId) -> ftll.protocol.Project needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    ftll.captain.project(db,dir,project.value)?
+}
+
+priv fn located(dir: str, id: str) -> ftll.captain.Located needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    let .Some(found) = ftll.captain.locate(db,dir,id)? else { fail refused("No such thread") }
+    found.clone()
+}
+
+priv fn triage(dir: str, id: str, project: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    db.integer("SELECT EXISTS(SELECT 1 FROM hubs WHERE pm=?1 AND project=?2 AND enabled=1 AND json_extract(settings,'$$.triage_issues')=1 UNION ALL SELECT 1 FROM captains WHERE thread=?1 AND project=?2 AND archived=0 AND json_extract(settings,'$$.triage_issues')=1)",[.Text(id.clone()),.Text(project.clone())])? == 1
+}
+
+// The tools dispatcher supplies the thread it authenticated on the satellite link.
+// An owner command or a background job provides None.
+pub layer Mirrors(move dir: str, move caller: Option<ftll.protocol.ThreadId>): Registry needs { ftll.store.Sqlite, std.sys.Random } {
+    fn path() -> str { "$dir/commander.sqlite" }
+    fn repository(project: ftll.protocol.ProjectId) -> str fails { ftll.construct.Rejected } {
+        let p = project_at(dir,project) catch { _ => fail refused("Project unavailable") }
+        if p.repo is .Some(key) { return key.as_str().to_owned() }
+        "project:${project.value}"
+    }
+    fn reporter() -> ftll.protocol.feedback.Report fails { ftll.construct.Rejected } {
+        let .Some(id) = caller else { fail refused("Only a linked agent can report") }
+        let found = located(dir,id.value) catch { _ => fail refused("Unknown reporting thread") }
+        let t = found.thread
+        if t.id != id { fail refused("Reporting thread changed") }
+        let r = ftll.protocol.feedback.Report { thread: id.clone(), project: t.project.clone(), machine: ftll.protocol.MachineId { value: found.machine.clone() }, backend: t.backend.clone(), model: t.model.clone(), health: "unknown", workaround: false, at_: 0 }
+        if t.workspace is .Some(w) { r.checkout = .Some(ftll.protocol.feedback.Checkout { workspace: w.path.clone() }) }
+        r
+    }
+    fn may_triage(thread: ftll.protocol.ThreadId, project: str) -> bool {
+        caller == .Some(thread.clone()) && (triage(dir,thread.value,project) ?? false)
+    }
+}
+
+pub bundle Secrets = { ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Process }
+
+priv fn values(dir: str) -> Vec<str> needs { Secrets } fails { ftll.store.Error, ftll.secrets.Error, ftll.keychain.Error, std.sys.IoError } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    let vault = ftll.secrets.open(dir)?
+    defer ftll.secrets.close(move vault)
+    let result: Vec<str> = []
+    errdefer { for i in 0..result.len() { result[i].zeroize() } }
+    let configs = db.strings("SELECT name FROM config_secrets",[])?
+    if db.integer("SELECT count(*) FROM config_secrets WHERE length(sealed)>0",[])? != 0 { fail ftll.secrets.Error.Unavailable }
+    let seen: Set<str> = Set.new()
+    for row in db.query("SELECT name,reference FROM secret_refs",[])? {
+        let reference = std.json.decode<ftll.secrets.SecretRef>(row[1].text()?) catch { _ => fail ftll.secrets.Error.Unavailable }
+        if reference.name != row[0].text()? || reference.scheme != .Vault { fail ftll.secrets.Error.Unavailable }
+        let value = vault.resolve(reference)?
+        defer ftll.secrets.wipe(move value)
+        let raw = std.text.from_utf8_slice(value.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
+        let config = configs.contains(reference.name)
+        if config && reference.metadata.owner == "loadout" { let _ = seen.insert(reference.name.clone()) }
+        if config || std.text.char_count(raw.trim()) >= 6 { result.push(move raw) } else { raw.zeroize() }
+    }
+    if seen.len() != configs.len() { fail ftll.secrets.Error.Unavailable }
+    let accounts = db.query("SELECT id,sealed FROM credentials",[])?
+    if !accounts.is_empty() {
+        let key = ftll.vaults.load(ftll.keychain.open(dir),db.log()?,false)?
+        defer ftll.vaults.clear(move key)
+        for row in accounts {
+            let .Blob(bytes) = row[1] else { fail ftll.secrets.Error.Unavailable }
+            let value = key.open("credential:${row[0].text()?}",bytes)?
+            defer ftll.secrets.wipe(move value)
+            let raw = std.text.from_utf8_slice(value.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
+            defer raw.zeroize()
+            for leaf in db.strings("SELECT atom FROM json_tree(CASE WHEN json_valid(?1) THEN ?1 ELSE json_quote(?1) END) WHERE type='text'",[.Text(raw.clone())])? {
+                if std.text.char_count(leaf.trim()) >= 6 { result.push(leaf.clone()) }
+            }
+        }
+    }
+    move result
+}
+
+pub layer LocalVault(move dir: str): Vault needs { Secrets } {
+    fn known() -> Vec<str> fails { ftll.construct.Rejected } {
+        values(dir) catch { _ => fail refused("Cannot verify all report secrets. Unlock the vault and retry.") }
+    }
+}
+
+priv fn enqueue(db: ftll.store.Db, dir: str, spec: ftll.protocol.swarm.Launch, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let project = spec.project.value
+    let request = "cleanup/${spec.batch.value}"
+    let count = db.integer("SELECT count(*) FROM chief_reservations WHERE released=0 AND at>=?",[.Integer(now-7200000)])?
+    if count >= 6 { fail refused("Construct capacity reached") }
+    ftll.chief.reserve(db,request,.Threads(1),count.to_u32(),now)?
+    if db.integer("SELECT count(*) FROM hubs WHERE project=? AND enabled=1",[.Text(project.clone())])? == 0 {
+        if db.integer("SELECT count(*) FROM cleanup_activation a JOIN issues i ON a.repo=i.repo WHERE a.approved=1 AND i.batch=? AND i.owner=?",[.Text(spec.batch.value.clone()),.Text(project.clone())])? != 1 { fail refused("Cleanup activation required") }
+        let _ = db.execute("INSERT INTO hubs(project,updated) VALUES(?1,?2) ON CONFLICT(project) DO UPDATE SET enabled=1,updated=?2",[.Text(project.clone()),.Integer(now)])?
+        let _ = db.execute("INSERT OR IGNORE INTO cleanup_hubs(project) VALUES(?)",[.Text(project.clone())])?
+    }
+    let _ = ftll.swarm.launch(db,dir,spec,"cleanup",request,now)?
+    ftll.chief.audit(db,ftll.chief.Audit { request, action: "cleanup.launch", target: .Some(project.clone()), outcome: "queued" },now)?
+}
+
+pub layer Workers(move dir: str): Cleanup needs { ftll.store.Sqlite, std.sys.Random } {
+    fn eligible(project: ftll.protocol.ProjectId) -> bool {
+        let p: Option<ftll.protocol.Project> = try project_at(dir,project)
+        if p is .Some(repo) { return repo.trust == .Trusted && repo.git == .Some(true) && !repo.sidebar.archived && !repo.sidebar.scratch && repo.repo.is_some() }
+        false
+    }
+    fn queue(db: ftll.store.Db, launch: ftll.protocol.swarm.Launch, now: i64) fails { ftll.construct.Rejected } {
+        enqueue(db,dir,launch,now) catch {
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail refused("Cannot queue cleanup")
+            _ => ?
+        }
+    }
+    fn linked(worker: str) -> Option<ftll.protocol.ThreadPr> {
+        let found: Option<ftll.captain.Located> = try located(dir,worker)
+        if found is .Some(w) { return w.thread.pr.clone() }
+        .None
+    }
+}

@@ -1,0 +1,78 @@
+namespace ftll.feedback
+
+priv fn number(input: std.json.Value, key: str) -> u64 fails { ftll.construct.Rejected } {
+    let value = input.get(key) catch { _ => fail refused("Missing issue number") }
+    let digits = (value.as_str() ?? "").trim()
+    let n = value.as_u64() ?? 0
+    if digits.starts_with("#") { n = std.num.parse_u64(digits[1..digits.len()]) ?? 0 }
+    else if !digits.is_empty() { n = std.num.parse_u64(digits) ?? 0 }
+    if n == 0 || n > 9223372036854775807 { fail refused("Invalid issue number") }
+    n
+}
+
+@derive(std.Json)
+priv struct Hit {
+    issue: str, title: str, status: str, reports: i64, workaround: bool
+    @std.Json(rename: "match") score: f64
+}
+
+@derive(std.Json)
+priv struct Fixed { issue: str, title: str, pr: str }
+
+@derive(std.Json)
+priv struct Results { open: Vec<Hit> = [], fixed: Vec<Fixed> = [] }
+
+priv fn search(db: ftll.store.Db, query: str) -> Results needs { Registry, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    ftll.protocol.feedback.check_text("query",query,200) catch { e => fail refused(e.message) }
+    let caller = Registry.reporter()?
+    let repo = Registry.repository(caller.project)?
+    let wanted = terms(query)
+    let result = Results {}
+    if wanted.is_empty() { return result }
+    let sql = "WITH ranked AS (SELECT seq, (SELECT count(*) FROM json_each(?3) w WHERE instr(' '||words||' '||coalesce(cause,'')||' ',' '||w.value||' ')>0 OR w.value IN (SELECT value FROM json_each(tags))) AS score
+        FROM issues WHERE (repo=?1 OR (repo IS NULL AND owner=?2)) AND (status!='closed' OR fixed_pr IS NOT NULL) AND merged_into IS NULL)
+        SELECT i.seq,i.title,i.status,i.fixed_pr,r.score,(SELECT count(*) FROM issue_reports WHERE issue=i.seq),
+        (i.workaround IS NOT NULL OR EXISTS(SELECT 1 FROM issue_reports WHERE issue=i.seq AND workaround=1) OR EXISTS(SELECT 1 FROM issue_comments WHERE issue=i.seq AND workaround=1))
+        FROM ranked r JOIN issues i USING(seq) WHERE r.score>0 ORDER BY r.score DESC,i.seq DESC LIMIT 10"
+    for row in db.query(sql,[.Text(repo),.Text(caller.project.value.clone()),.Text(std.json.encode(wanted))])? {
+        let id = "#${row[0].integer()?}"
+        let title = row[1].text()?
+        if row[3] is .Text(pr) { result.fixed.push(Fixed { issue: id.clone(), title: title.clone(), pr: pr.clone() }) }
+        if row[2].text()? != "closed" {
+            let percent = (100*row[4].integer()? + wanted.len().to_i64()/2)/wanted.len().to_i64()
+            result.open.push(Hit { issue: id, title, status: row[2].text()?, reports: row[5].integer()?, workaround: row[6].integer()? != 0, score: percent.to_f64()/100.0 })
+        }
+    }
+    result
+}
+
+priv fn invoke(db: ftll.store.Db, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { Registry, Vault, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let input = std.json.Value.parse(args) catch { _ => fail refused("Invalid issue arguments") }
+    let action = (input.get("action") ?? .Null).as_str() ?? ""
+    if action == "search" {
+        let query = (input.get("query") ?? .Null).as_str() ?? ""
+        return ftll.protocol.ToolResult.json(search(db,query)?)
+    }
+    let result = if action == "report" {
+        let f = std.json.decode<Filed>(args) catch { _ => fail refused("Invalid issue report") }
+        file(db,request,f,now)?
+    } else {
+        let seq = number(input,"issue")?
+        let cmd: ftll.protocol.feedback.Command = match action {
+            "comment" | "workaround" => .Comment { seq, body: (input.get("body") ?? .Null).as_str() ?? "", workaround: action == "workaround" }
+            "merge" => .Merge { seq, into: number(input,"into")? }
+            "triage" => .Triage { seq, triage: std.json.decode<ftll.protocol.feedback.Triage>(args) catch { _ => fail refused("Invalid issue triage") } }
+            _ => fail refused("Unknown issue action")
+        }
+        mutate(db,request,cmd,true,now)?
+    }
+    if result is .Refused { message } { return ftll.protocol.ToolResult.error(message) }
+    ftll.protocol.ToolResult.json(result)
+}
+
+pub fn tool_at(db: ftll.store.Db, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { Registry, Vault, ftll.store.Sqlite } fails { ftll.store.Error } {
+    invoke(db,request,args,now) catch {
+        ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+}

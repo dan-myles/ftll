@@ -1,8 +1,8 @@
 # Issues
 
-Register issues after scheduler and before cleanup jobs. The host supplies Registry from the authenticated link, Vault.known from all vault, loadout and account values (fail if unavailable), and Cleanup from the project swarm and local mirrors.
+Register after scheduler, chief, captain and swarm. Provide Mirrors(dir,caller) using the linked thread for tools and None for owner commands and jobs. Provide LocalVault(dir) and Workers(dir).
 
-- feedback/mod.rs → file.blood, command.blood and read.blood. The original tables and receipts are used. New issue notifications include only the issue number. Reports and user comments go through scrub.blood (scrub.rs). Agent reporters are resolved by Registry, never tool arguments.
-- feedback/command.rs → command.blood. Board task bodies quote private report fields as untrusted JSON. The title uses only the issue number. Missing Board event emission and repair of legacy separate Board receipts.
-- feedback/tool.rs → file and mutate(agent=true). Missing MCP registration, search response and batch report adapters.
-- feedback/cleanup.rs → cleanup.blood. Cleanup.queue must persist a one-worker launch and enable the approved hub inside the supplied transaction. Do not start a process from this method. Check may_start before dispatch, then record created. Missing host adapters, activation and budget decision cards and answers, blocked-worker reconciliation and audit. Keep the Rust driver until integrated.
+- feedback/mod.rs → file.blood, command.blood and read.blood. The original tables and receipts are used. New issue notifications include only the issue number. Reports and comments go through scrub.blood (scrub.rs). registry.blood resolves project, machine and reporter from mirrors. Legacy, locked or unsupported secret stores fail closed.
+- feedback/command.rs → command.blood. Board task bodies quote private fields as untrusted JSON. The title uses only the issue number. Missing repair of legacy separate Board receipts.
+- feedback/tool.rs → tool.blood. Report, search, comment, workaround, triage and merge. Wire tool_at before generic command dispatch. Caller identity never comes from the arguments. Reporter metadata still lacks machine health, captain and current git revision.
+- feedback/cleanup.rs → cleanup.blood, decision.blood and registry.blood. Collect entries for the queue and route owner answers to answer. Reserve capacity and persist a one-worker launch in the same transaction. The swarm driver must check may_start before dispatch, then record created. Missing CLI and swarm hooks, full running-thread counts, blocked-worker reconciliation, helper-backed secret reads and batch reports. Keep the Rust driver until integrated.

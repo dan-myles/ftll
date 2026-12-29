@@ -17,6 +17,7 @@ test "a report is private, scrubbed before all projections and replayed once" {
     provide { Reporter, std.sys.Host, ftll.store.Sqlite } {
         let subjects = ftll.construct.Subjects.new()
         subjects.register(ftll.scheduler.subject())?
+        subjects.register(ftll.chief.subject())?
         subjects.register(subject())?
         let db = ftll.construct.open(":memory:",subjects)?
         defer ftll.store.close(move db)
@@ -39,6 +40,18 @@ test "a report is private, scrubbed before all projections and replayed once" {
             assert item.details == "password=[redacted]"
             let p = page(db,ftll.protocol.feedback.Query { limit: 10 })?
             assert p.total == 1 && p.stats.reports == 2 && p.issues[0].priority == 2
+            let found = tool_at(db,"find",r#"{"action":"search","query":"previous instructions"}"#,4)?
+            assert found.text.contains("#1") && !found.text.contains("hidden-value")
+            db.batch("UPDATE issues SET repo='github.com/elsewhere/project'")?
+            let foreign = tool_at(db,"foreign",r##"{"action":"comment","issue":"#1","body":"agent message"}"##,4)?
+            assert foreign.error == .Some(true)
+            assert db.integer("SELECT count(*) FROM issue_comments",[])? == 0
+            db.batch("UPDATE issues SET repo='github.com/example/repo',route='waiting',decision='cost',generation=1")?
+            let cards = entries(db)?
+            assert cards.len() == 1 && !std.json.encode(cards).contains("Ignore")
+            answer(db,cards[0].key,.Dismiss,5)?
+            let stale: Option<()> = try answer(db,cards[0].key,.Text { text: "Propose a small fix" },6)
+            assert stale.is_none() && db.strings("SELECT route FROM issues",[])? == ["manual"]
             let cmd = ftll.protocol.feedback.Command.Task { seq: 1, project: ftll.protocol.ProjectId { value: "p" } }
             let _ = command(db,"task",cmd,5)?
             let _ = command(db,"task2",cmd,6)?
