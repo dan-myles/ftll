@@ -2,14 +2,11 @@ namespace ftll.cli
 
 priv fn release_ports(move ports: std.sync.Sink<u16>) { std.sync.Sink.release(move ports) }
 
-priv layer Bound(move sender: std.sync.Sink<u16>, move role: str, move state: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Ready needs { std.sys.Stdio } {
+priv layer Bound(move sender: std.sync.Sink<u16>, move role: str): ftll.construct.Ready needs { std.sys.Stdio } {
     let ports: std.sync.Sink<u16> = move sender
     let command: str = move role
-    let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move state
-    defer ftll.tools.close(move tools)
     defer release_ports(move ports)
     fn bound(port: u16) {
-        ftll.tools.set_base(tools,"http://127.0.0.1:$port")
         std.sys.Stdio.write_out(std.bytes.of_str("ftll $command listening on 127.0.0.1:$port\n")) catch { _ => std.sys.Stdio.eprintln("Cannot print listening address") }
         let _ = ports.send(port)
     }
@@ -94,7 +91,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
             }
         }
         defer std.tasks.Task.cancel(move web)
-        provide { Startup(listeners.sink()), Fleet(environment,ssh.share()), Bound(ports.sink(),move role,tools.share()), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
+        provide { Startup(listeners.sink()), Fleet(environment,ssh.share()), Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
             Routes(config,environment,routes,ssh.share(),ftll.construct.updates(),ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),gateway.share(),tools.share()),
             Pages(config.data_dir,routes,environment,tools.share()) } {
             ftll.construct.run_with_fleet(config,move registry) catch {

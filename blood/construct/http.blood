@@ -15,10 +15,12 @@ pub enum Content { Html, Json, Text }
 pub struct HttpReply { pub status: u16, pub body: str, pub kind: Content = .Text }
 
 pub shareable service Pages default Pages.Closed {
+    fn advertise(endpoint: ftll.link.Endpoint)
     fn respond(live: Live, request: HttpRequest) -> HttpReply fails { Rejected }
 }
 
 pub layer Pages.Closed: Pages {
+    fn advertise(_endpoint: ftll.link.Endpoint) {}
     fn respond(_live: Live, _request: HttpRequest) -> HttpReply fails { Rejected } {
         HttpReply { status: 404, body: "Not found" }
     }

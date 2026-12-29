@@ -3,6 +3,7 @@ namespace ftll.construct
 priv struct Session {
     software: Option<str> = .None
     joined: u64 = 0
+    rtt_ms: Option<u32> = .None
     slot: u64
     caller: Caller
     route: Option<ftll.protocol.machine.Route> = .None

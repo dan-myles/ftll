@@ -111,7 +111,7 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Pages, std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
     let children = Vec.new_linear<SshChild>()
     defer Vec.drain_with(move children) { move child =>
@@ -128,6 +128,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
     let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: listener.home.clone().map { move id => id.value } }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
+    let advertised = listener.endpoint.host.clone()
     let drift = FleetDrift {}
     let stamp: u64 = 0
     // Charge a job until the worker returns. A timeout, cancellation or new
@@ -317,11 +318,18 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
             schedule_events(db,listener.subjects,jobs,mut running,mut charges,mut stamp)?
             schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)
             reload_listener(mut host, mut socket, mut listener, bridge)
+            if listener.endpoint.host != advertised {
+                advertised = listener.endpoint.host.clone()
+                Pages.advertise(listener.endpoint)
+            }
             let expired: Vec<(u64, u64)> = []
             for key in pending.keys_view() {
                 if pending.lookup(key) is .Some((_, end)) && (now >= end || !state.sessions.contains(key.0)) { expired.push(key) }
             }
             for key in expired { let _ = pending.remove(key) }
+        }
+        if now >= refresh || (!watchers.is_empty() && now >= sample) {
+            measure_links(mut state,mut listener,host,bridge)
         }
         let due = for call in state.calls { if call.mirror is .Some(m) && now >= m.until { break true } } else { false }
         if previous != state.revision || now >= refresh || state.pump || due {

@@ -219,6 +219,7 @@ priv fn capabilities(roles: ftll.protocol.fleet.Roles, found: Map<str, str>, too
 
 // Computing desired loadouts opens mirrors and resolves configuration. Keep
 // that work off the broker and allow only one lookup for all fleet viewers.
+@derive(Copy)
 priv struct FleetDrift { pending: Option<u64> = .None, due: u64 = 0 }
 
 priv fn check_loadouts(mut drift: FleetDrift,subjects: Subjects,state: Broker,jobs: std.sync.Channel<Task>,mut charges: Map<u64,str>,mut stamp: u64,now: u64) {

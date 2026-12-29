@@ -77,16 +77,19 @@ priv fn flow_peer(session: Session, viewer: Session, state: Broker, home: Option
 priv fn flow_sample(mut watch: FlowWatch, viewer: Session, state: Broker, listener: Listener, totals: Map<u64, FlowTotals>, now: u64) -> Vec<ftll.protocol.flows.LinkFlow> {
     let links: Vec<ftll.protocol.flows.LinkFlow> = []
     let next: Map<u64, FlowTotals> = Map.new()
-    let slots: Vec<u64> = []
-    for slot in state.sessions.keys_view() { if slot != viewer.slot { slots.push(slot) } }
-    slots.sort()
-    slots.push(viewer.slot)
-    for slot in slots {
+    let slots: Vec<(u64,u64)> = []
+    for slot in state.sessions.keys_view() {
+        if slot != viewer.slot && state.sessions.get_view(slot) is .Some(s) { slots.push((s.joined,slot)) }
+    }
+    slots.sort_by { a,b => if a.0 == b.0 { .Equal } else if a.0 < b.0 { .Less } else { .Greater } }
+    slots.push((viewer.joined,viewer.slot))
+    for (_,slot) in slots {
         let .Some(session) = state.sessions.get_view(slot) else { continue }
         let .Some(peer) = flow_peer(session, viewer, state, listener.home) else { continue }
         let pos = for i in 0..links.len() { if links[i].peer == peer { break i } } else { links.len() }
         if pos == links.len() { links.push(ftll.protocol.flows.LinkFlow { peer }) }
         links[pos].route = session.route
+        links[pos].rtt_ms = session.rtt_ms
         let current = totals.lookup(slot) ?? FlowTotals {}
         if watch.samples.get_view(slot) is .Some(before) {
             accumulate(mut links[pos].rates, before, current, now - watch.time)
@@ -162,4 +165,30 @@ priv struct FlowTotals {
     in_bytes: [u64; 6] = [0; 6]
     out_messages: [u64; 6] = [0; 6]
     in_messages: [u64; 6] = [0; 6]
+}
+
+// Measure once per sampling interval for all viewers. A retiring generation
+// must never overwrite the path of its replacement in the fleet snapshot.
+priv fn measure_links(mut state: Broker,mut listener: Listener,host: ftll.link.Host,bridge: ftll.link.HostBridge) {
+    let changed: Vec<(u64,ftll.link.SlotMetrics)> = []
+    for slot in state.sessions.keys_view() {
+        let .Some(s) = state.sessions.get_view(slot) else { continue }
+        if s.route == .Some(.Ssh) { continue }
+        let .Some(m) = host.slot_metrics(bridge,slot) else { continue }
+        if s.route != .Some(m.route) || s.rtt_ms != m.rtt_ms { changed.push((slot,m)) }
+    }
+    for (slot,m) in changed {
+        let .Some(s) = state.sessions.remove(slot) else { continue }
+        if s.route != .Some(m.route) && s.feed is .Some(feed) && state.feeds.links.lookup(feed.machine) == .Some(feed.cursor.generation) {
+            if listener.reports.remove(feed.machine) is .Some(report) {
+                report.route = .Some(m.route)
+                listener.reports.insert(feed.machine.clone(),move report)
+                state.fleet = .None
+                state.revision += 1
+            }
+        }
+        s.route = .Some(m.route)
+        s.rtt_ms = m.rtt_ms
+        state.sessions.insert(slot,move s)
+    }
 }

@@ -6,6 +6,10 @@ priv layer Pages(dir: str, registry: ftll.construct.Subjects, env: std.sys.EnvMa
     let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move state
     defer ftll.tools.close(move tools)
 
+    fn advertise(endpoint: ftll.link.Endpoint) {
+        ftll.tools.set_base(tools,"http://${endpoint.addr()}")
+    }
+
     fn respond(live: ftll.construct.Live, request: ftll.construct.HttpRequest) -> ftll.construct.HttpReply
         fails { ftll.construct.Rejected } {
         if !ftll.scheduler.nearby(request.peer) { return ftll.construct.HttpReply { status: 403, body: "Forbidden" } }
