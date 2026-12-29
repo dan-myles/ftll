@@ -74,9 +74,20 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
                     let author = row.author.clone() ?? ""
                     let status: Option<ftll.design.Status> = match row.checks { .Failing => .Some(.Failed), .Pending => .Some(.Running), _ => .None }
                     let draft = if row.state == .Draft { "draft · " } else { "" }
-                    ftll.design.row(mut v, t, "pr-${row.number}", row.title, ftll.design.Row {
-                        selected: r.number == row.number, detail: "#${row.number} · $author · $draft${row.head}", status, indent: ftll.design.SPACE_X2, meta: review_age(app.now_ms, row.updated)
-                    })
+                    let selected = r.number == row.number
+                    let style = if selected { ftll.design.selected_row(t) } else { t.interactive(t.row_ground, .Rest) }
+                    v.row("pr-${row.number}", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X2,
+                        pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), style: v.style(style) }) { mut v =>
+                        v.col("copy", ui.Box {}) { mut v =>
+                            let font = t.font(if selected { ftll.design.TEXT_UI_STRONG } else { ftll.design.TEXT_UI })
+                            v.text_box("title", row.title, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink) }))
+                            let caption = t.font(ftll.design.TEXT_CAPTION)
+                            v.text_box("detail", "#${row.number} · $author · $draft${row.head}", .Fill, .Fixed(caption.line_height),
+                                v.style(ui.Style { font: caption, color: .Some(t.ink3) }))
+                        }
+                        if status is .Some(mark) { ftll.design.mark(mut v, t, "checks", mark) }
+                        ftll.design.label(mut v, t, "age", review_age(app.now_ms, row.updated), ftll.design.TEXT_READING, t.ink3)
+                    }
                     v.on_click(.Git(.Review(.Select(row.number))))
                     ftll.design.rule(mut v, t, "edge-${row.number}")
                 }

@@ -69,7 +69,7 @@ priv fn git_action_scene(mut app: App, name: str) {
     ]
     w.trees = [ftll.protocol.WorktreeInfo { path: "ftll/feature", branch: .Some(w.current.clone()), ours: true, main: false }]
     app.git.workspace = move w
-    app.git.form.subject = "Deliver answers through the outbox"
+    app.git.form.message = git_document("Deliver answers through the outbox\n\n- The outbox returns an answer to deliver\n- The captain resumes when it arrives")
     match name {
         "git-plan" => {
             app.git.screen = .Plan
@@ -104,13 +104,13 @@ priv fn git_action_scene(mut app: App, name: str) {
             git_present(mut app, "comments")
         }
         "git-commit-changes" => {
-            app.git.form.subject = "Keep the active diff line in view"
+            app.git.form.message = git_document("Keep the active diff line in view")
             git_present(mut app, "commit")
         }
         "git-actions-sheet" | "git-pr-create" => {
             app.git.form.action = if name == "git-pr-create" { .CreatePr } else { .CommitPushPr }
-            app.git.form.title = if name == "git-pr-create" { "Keep the active diff line in view" } else { app.git.form.subject.clone() }
-            app.git.form.description = if name == "git-pr-create" { "Share a scroll anchor between the two panes." } else { "Answers reach the captain that asked, also after a restart." }
+            app.git.form.title = if name == "git-pr-create" { "Keep the active diff line in view" } else { "Deliver answers through the outbox" }
+            app.git.form.description = git_document(if name == "git-pr-create" { "Share a scroll anchor between the two panes." } else { "## Summary\nAnswers reach the captain that asked, also after a restart.\n\n## Testing\n- cargo test -p ftll-commander" })
             app.git.form.base = "main"
             git_present(mut app, "pr")
         }

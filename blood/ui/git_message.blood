@@ -1,0 +1,72 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum GitDocument { Commit, Pull }
+
+priv fn git_document(move text: str) -> PromptEditor {
+    PromptEditor { doc: ui.doc.Document.new(move text, ui.doc.HistoryLimit {}) }
+}
+
+// One editor keeps a whole paste, its selection and its undo history together.
+// Git inserts a blank separator between the subject and the optional body.
+priv fn commit_message(text: str) -> ftll.protocol.CommitMessage {
+    let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    let end = clean.find("\n") ?? clean.len()
+    let start = std.num.min(end + 1, clean.len())
+    if start < clean.len() && clean.byte(start) == 10 { start += 1 }
+    ftll.protocol.CommitMessage { subject: clean[0..end].trim().clone(), body: clean[start..clean.len()].clone() }
+}
+
+priv fn git_editor_height(f: GitForm, field: GitDocument) -> f32 {
+    if field == .Pull { return 136.0 }
+    if f.action.opens_pr() { return 112.0 }
+    if f.details || f.message.doc.text().contains("\n") { 124.0 } else { 40.0 }
+}
+
+priv fn git_prepare_editors(mut app: App, host: u64, width: f32) -> bool needs { ui.WindowHost } {
+    if host == 0 { return false }
+    let .Some(sheet) = app.nav.sheet else { return false }
+    if sheet.area != .Git || (sheet.path != "commit" && sheet.path != "pr") { return false }
+    let room = std.num.min(width, 566.0) - 56.0
+    let changed = false
+    if app.git.form.action.commits() {
+        let limit = git_editor_height(app.git.form, .Commit)
+        changed = draft_layout(mut app.git.form.message, app.theme, host, room, limit)
+    }
+    if sheet.path == "pr" {
+        let limit = git_editor_height(app.git.form, .Pull)
+        changed = draft_layout(mut app.git.form.description, app.theme, host, room, limit) || changed
+    }
+    changed
+}
+
+priv fn git_write(mut app: App, field: GitDocument, key: ui.Id, move event: ui.InputEvent, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let .Some(sheet) = app.nav.sheet else { return }
+    if sheet.area != .Git || (sheet.path != "commit" && sheet.path != "pr") || app.git.pending.is_some() || app.git.proposal.is_some() { return }
+    if event.kind is .Down { cmds.focus(key) }
+    if field == .Commit { editor_input(mut app.git.form.message, mut app.clipboard, app.transcript.host, move event) }
+    else { editor_input(mut app.git.form.description, mut app.clipboard, app.transcript.host, move event) }
+}
+
+priv fn git_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, f: GitForm, field: GitDocument) {
+    let e = if field == .Commit { f.message } else { f.description }
+    let hint = if field == .Commit { "Subject, then Return for a body" } else { "Description" }
+    let id = if field == .Commit { "message-editor" } else { "pr-editor" }
+    let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CONTROL,
+        border: .Some(if e.focused { t.line_strong } else { t.line }), border_w: 1.0 })
+    v.col(id, ui.Box { h: .Fixed(git_editor_height(f, field)), style }) { mut v =>
+        draft_paint(e, mut v, t, hint)
+        let clear = ui.Color.clear()
+        let input = v.style(ui.Style { bg: .Some(clear), pressed_bg: .Some(clear), hover_bg: .Some(clear),
+            color: .Some(clear), font: t.font(ftll.design.TEXT_REPLY) })
+        v.platform_field("edit", hint, e.doc.text(), e.selection, e.doc.rev(), true, ui.FieldSpec { style: input, h: .Fill })
+        let key = v.scope_id().child("edit")
+        v.on_input { move event =>
+            if event.mods.cmd && event.kind is .Key { key: .Enter, .. } { return .Pass }
+            match draft_reply(e, key, move event) {
+                .Send(.DraftInput(_, input_event)) => .Send(.Git(.Write(field, key, move input_event)))
+                _ => .Pass
+            }
+        }
+    }
+}

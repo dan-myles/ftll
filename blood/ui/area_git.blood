@@ -41,6 +41,7 @@ pub enum GitMsg {
     Show(GitScreen)
     Scope(ftll.protocol.DiffKind)
     Read(PatchMsg)
+    Write(GitDocument, ui.Id, ui.InputEvent)
     Edit(GitEdit)
     Review(ReviewMsg)
     Summary(str)
@@ -110,6 +111,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .SendComments => git_send_comments(mut app)
         .Read(_) if git_modal(app) => ()
         .Read(.Review) if app.git.screen == .Changes && !app.git.comments.is_empty() => git_present(mut app, "comments")
+        .Write(_, _, _) => ()
         .Edit(edit) => git_edit(mut app, move edit)
         .Review(action) => review_update(mut app, move action)
         .Open(route) if route.path.starts_with("turn/") => {
@@ -369,8 +371,8 @@ priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
     }
 }
 
-priv fn git_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
-    if git_modal(app) && width > ftll.design.SIZE_PANEL { return false }
+priv fn git_area_prepare(mut app: App, host: u64, width: f32, _height: f32) -> bool needs { ui.WindowHost } {
+    if git_modal(app) && (width > ftll.design.SIZE_PANEL || width == app.transcript.width) { return git_prepare_editors(mut app, host, width) }
     let review = app.git.screen == .Pulls
     let space = if review { width - review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) - ftll.design.SPACE_X8 - 1.0 } else if app.nav.page is .Some(page) && page.area == .Git { width } else { std.num.min(width, ftll.design.SIZE_PANEL) }
     let font = ftll.design.code_font(app.theme, .Plain)

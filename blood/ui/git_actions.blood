@@ -4,10 +4,9 @@ pub struct GitForm {
     action: ftll.protocol.GitAction = .Commit
     details: bool = false
     loading_files: bool = false
-    subject: str = ""
-    body: str = ""
+    message: PromptEditor = PromptEditor {}
     title: str = ""
-    description: str = ""
+    description: PromptEditor = PromptEditor {}
     base: str = ""
     draft: bool = false
     preview: Option<ftll.protocol.PushPreview> = .None
@@ -46,7 +45,7 @@ pub struct GitWorkspace {
 }
 
 @derive(Copy, Eq)
-pub enum GitField { Branch, From, Subject, Body, Title, Description, Base, Link }
+pub enum GitField { Branch, From, Title, Base, Link }
 
 pub enum GitEdit {
     Text(GitField, str)
@@ -100,12 +99,13 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
         if s.conflicted != 0 && action.commits() { app.git.error = "Resolve conflicts before committing"; return }
     }
     if action.commits() {
-        if form.loading_files || !(app.git.scope is .Uncommitted) || form.subject.trim().is_empty() {
+        let message = commit_message(form.message.doc.to_str())
+        if form.loading_files || !(app.git.scope is .Uncommitted) || message.subject.is_empty() {
             app.git.error = "Choose uncommitted changes and enter a subject"
             return
         }
         let selected: Vec<str> = []
-        detail.push("${form.subject}\n${form.body}\n\nInclude the current contents of these paths\n")
+        detail.push("${message.subject}\n\n${message.body}\n\nInclude the current contents of these paths\n")
         for file in app.git.reader.files {
             if form.excluded.contains(file.path) { continue }
             selected.push(file.path.clone())
@@ -117,7 +117,7 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
         }
         if selected.is_empty() { app.git.error = "Select files to commit"; return }
         paths = .Some(move selected)
-        commit = .Some(ftll.protocol.CommitMessage { subject: form.subject.trim().clone(), body: form.body.clone() })
+        commit = .Some(move message)
     }
     if action.pushes() {
         if action == .Push {
@@ -130,10 +130,10 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     if action.opens_pr() {
         if form.title.trim().is_empty() { app.git.error = "Enter a pull request title"; return }
         let base: Option<str> = if form.base.trim().is_empty() { .None } else { .Some(form.base.trim().clone()) }
-        pr = .Some(ftll.protocol.PrText { base: base.clone(), title: form.title.clone(), body: form.description.clone(), draft: form.draft })
+        pr = .Some(ftll.protocol.PrText { base: base.clone(), title: form.title.clone(), body: form.description.doc.to_str(), draft: form.draft })
         let target = base ?? "the default branch"
         let kind = if form.draft { "draft pull request" } else { "pull request" }
-        detail.push("Open a $kind into $target\n${form.title}\n${form.description}")
+        detail.push("Open a $kind into $target\n${form.title}\n${form.description.doc.text()}")
     }
     if form.hooks is .Some(h) {
         let .Some(decision) = choice else { return }
@@ -150,10 +150,7 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
 
 priv fn git_field(mut g: GitArea, field: GitField, move text: str) {
     match field {
-        .Subject => g.form.subject = move text
-        .Body => g.form.body = move text
         .Title => g.form.title = move text
-        .Description => g.form.description = move text
         .Base => g.form.base = move text
         .Branch => { g.workspace.branch = move text; g.workspace.cursor = 0 }
         .From => g.workspace.base = move text
@@ -308,8 +305,11 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Core(.Worktrees { worktrees }) => app.git.workspace.trees = worktrees.clone()
         .Core(.GitPushPreview { preview }) => app.git.form.preview = .Some(preview.clone())
         .Core(.GitMessage { message }) => {
-            if message.commit is .Some(c) { app.git.form.subject = c.subject.clone(); app.git.form.body = c.body.clone() }
-            if message.pr is .Some(p) { app.git.form.title = p.title.clone(); app.git.form.description = p.body.clone() }
+            if message.commit is .Some(c) {
+                let text = if c.body.is_empty() { c.subject.clone() } else { "${c.subject}\n\n${c.body}" }
+                app.git.form.message = git_document(move text)
+            }
+            if message.pr is .Some(p) { app.git.form.title = p.title.clone(); app.git.form.description = git_document(p.body.clone()) }
             if message.unwritten is .Some(reason) { app.git.error = reason.clone() }
         }
         .Core(.PushHooks { hooks }) if sent is .Some(.Core(.GitAction { .. })) => {

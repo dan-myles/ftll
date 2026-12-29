@@ -95,16 +95,27 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
     let f = app.git.form
     if f.action.commits() {
         ftll.design.label(mut v, t, "commit", "Commit message", ftll.design.TEXT_READ_STRONG, t.ink)
-        git_input(mut v, t, "subject", "Commit subject", f.subject, .Subject)
-        git_input(mut v, t, "body", "Description", f.body, .Body)
+        git_editor(mut v, t, f, .Commit)
     }
-    ftll.design.label(mut v, t, "title", "Title", ftll.design.TEXT_READ_STRONG, t.ink)
-    git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
-    ftll.design.label(mut v, t, "base-label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
-    git_input(mut v, t, "base", "Default branch", f.base, .Base)
-    ftll.design.label(mut v, t, "body-label", "Description", ftll.design.TEXT_READ_STRONG, t.ink)
-    let style = v.style(ui.Style { bg: .Some(t.well), border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(ftll.design.SPACE_X3), ..ftll.design.editor_style(t, f.description) })
-    v.field("description", "Description", f.description, ui.FieldSpec { style, h: .Fixed(if f.action.commits() { 48.0 } else { 96.0 }) }, |move text| .Git(.Edit(.Text(.Description, move text))))
+    if f.action.commits() {
+        v.row("pull", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.col("name", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v, t, "title", "Pull request", ftll.design.TEXT_READ_STRONG, t.ink)
+                git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
+            }
+            v.col("target", ui.Box { w: .Fixed(142.0), gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v, t, "label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
+                git_input(mut v, t, "base", "Default branch", f.base, .Base)
+            }
+        }
+    } else {
+        ftll.design.label(mut v, t, "title", "Title", ftll.design.TEXT_READ_STRONG, t.ink)
+        git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
+        ftll.design.label(mut v, t, "base-label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
+        git_input(mut v, t, "base", "Default branch", f.base, .Base)
+        ftll.design.label(mut v, t, "body-label", "Description", ftll.design.TEXT_READ_STRONG, t.ink)
+    }
+    git_editor(mut v, t, f, .Pull)
     sheet_switch(mut v, t, "draft", "Create as draft", f.draft, .Git(.Edit(.Draft)))
     if f.action.commits() {
         ftll.design.label(mut v, t, "files", "Files to commit", ftll.design.TEXT_READ_STRONG, t.ink)
