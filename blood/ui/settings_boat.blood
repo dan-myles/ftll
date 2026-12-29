@@ -49,20 +49,20 @@ priv fn boat_update(mut p: Preferences, move action: BoatAction) needs { Client 
 
 priv fn boat_key(p: Preferences, replacing: bool, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     v.row("title", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "heading", if replacing { "Replace Boat key" } else { "Connect Boat" }, ftll.design.TEXT_SHEET_TITLE, t.ink)
+        ftll.design.label(mut v, t, "heading", if replacing { t.word("Replace Boat key") } else { t.word("Connect Boat") }, ftll.design.TEXT_SHEET_TITLE, t.ink)
         v.spacer("gap", .Fill, .Hug)
-        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", vault_msg(.Cancel))
+        icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), vault_msg(.Cancel))
     }
-    let label = if replacing { "New API key" } else { "Boat API key" }
+    let label = if replacing { t.word("New API key") } else { t.word("Boat API key") }
     ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI_STRONG, t.ink)
     masked_field(p.vault, t, mut v, label)
-    ftll.design.paragraph(mut v, t, "info", if replacing { "FTLL checks the new key before replacing the current one." }
-        else { "Your construct keeps this key in its vault." }, t.ink2)
+    ftll.design.paragraph(mut v, t, "info", if replacing { t.word("FTLL checks the new key before replacing the current one.") }
+        else { t.word("Your construct keeps this key in its vault.") }, t.ink2)
     ftll.design.rule(mut v, t, "footer")
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         v.spacer("gap", .Fill, .Hug)
-        ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel), ftll.design.Button { tone: .Quiet })
-        ftll.design.button(mut v, t, "submit", if replacing { "Check and replace" } else { "Connect" }, vault_msg(.Save), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), vault_msg(.Cancel), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "submit", if replacing { t.word("Check and replace") } else { t.word("Connect") }, vault_msg(.Save), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
     }
 }
 
@@ -72,9 +72,9 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
     v.row("intro", ui.Box { align: .Center }) { mut v =>
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "heading", "Boat", ftll.design.BRAND_PAGE_TITLE, t.ink)
-            ftll.design.paragraph(mut v, t, "subtitle", "Rent build machines and run them as satellites.", t.ink2)
+            ftll.design.paragraph(mut v, t, "subtitle", t.word("Rent build machines and run them as satellites."), t.ink2)
         }
-        ftll.design.button(mut v, t, "done", "Done", .Preferences(.Boat(.Close)), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "done", t.word("Done"), .Preferences(.Boat(.Close)), ftll.design.Button { tone: .Quiet })
     }
     let total: u64 = 0
     let running: u64 = 0
@@ -88,21 +88,21 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
         machine_art(area, t, 3, ftll.design.SIZE_RAIL + ftll.design.SPACE_X2, true, mut v)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "title", "Boat", ftll.design.TEXT_FLEET_HEAD, t.ink)
-            let status = if !provider.connected { "No account connected" } else if total == 1 { "Connected · 1 machine" } else { "Connected · $total machines" }
+            let status = if !provider.connected { t.word("No account connected") } else if total == 1 { t.word("Connected · 1 machine") } else { "Connected · $total machines" }
             ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.ink2)
         }
-        if provider.connected { ftll.design.button(mut v, t, "disconnect", "Disconnect", .Preferences(.Boat(.Disconnect))) }
-        else { ftll.design.button(mut v, t, "connect", "Connect Boat", .Preferences(.Boat(.Key))) }
+        if provider.connected { ftll.design.button(mut v, t, "disconnect", t.word("Disconnect"), .Preferences(.Boat(.Disconnect))) }
+        else { ftll.design.button(mut v, t, "connect", t.word("Connect Boat"), .Preferences(.Boat(.Key))) }
     }
     if p.disconnecting {
-        ftll.design.paragraph(mut v, t, "caution", "Disconnect? The key leaves the vault and automation stops. Machines stay at Boat, running or stopped as they are.", t.failure)
+        ftll.design.paragraph(mut v, t, "caution", t.word("Disconnect? The key leaves the vault and automation stops. Machines stay at Boat, running or stopped as they are."), t.failure)
         v.row("confirm", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Boat(.Cancel)))
-            ftll.design.button(mut v, t, "disconnect", "Confirm disconnect", .Preferences(.Boat(.Confirm)), ftll.design.Button { tone: .Destructive })
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Boat(.Cancel)))
+            ftll.design.button(mut v, t, "disconnect", t.word("Confirm disconnect"), .Preferences(.Boat(.Confirm)), ftll.design.Button { tone: .Destructive })
         }
     }
     if provider.connected {
-        let labels = ["Month to date", "Active", "Stopped"]
+        let labels = [t.word("Month to date"), t.word("Active"), t.word("Stopped")]
         let values = [usage_cost(provider.spent_micro_dollars.to_f64()/1000000.0), "$running", "$stopped"]
         ftll.design.rule(mut v, t, "start")
         v.row("totals", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -115,30 +115,30 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
         }
         ftll.design.rule(mut v, t, "end")
         v.spacer("space", .Fill, .Fixed(ftll.design.SPACE_X2))
-        let host = if p.construct.is_empty() { "your construct" } else { p.construct.clone() }
+        let host = if p.construct.is_empty() { t.word("your construct") } else { p.construct.clone() }
         for i in 0..2 {
             ftll.design.rule(mut v, t, "before-$i")
             v.row("action-$i", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
                 ftll.design.icon(mut v, "icon", if i == 0 { ftll.design.GLYPH_LOCK } else { ftll.design.GLYPH_PANEL_RIGHT }, t.ink2)
                 if i == 0 {
-                    ftll.design.row(mut v, t, "key", "API key", ftll.design.Row { detail: "Stored on $host" })
-                    ftll.design.button(mut v, t, "replace", "Replace key", .Preferences(.Boat(.Key)))
+                    ftll.design.row(mut v, t, "key", t.word("API key"), ftll.design.Row { detail: "Stored on $host" })
+                    ftll.design.button(mut v, t, "replace", t.word("Replace key"), .Preferences(.Boat(.Key)))
                 } else {
-                    ftll.design.row(mut v, t, "machines", "Rented machines", ftll.design.Row { detail: "View active sessions and costs." })
-                    ftll.design.button(mut v, t, "manage", "Manage", .Preferences(.Machines("rent")))
+                    ftll.design.row(mut v, t, "machines", t.word("Rented machines"), ftll.design.Row { detail: t.word("View active sessions and costs.") })
+                    ftll.design.button(mut v, t, "manage", t.word("Manage"), .Preferences(.Machines("rent")))
                 }
             }
         }
     }
     if provider.vault is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", warning, t.ink2) }
     let expanded = p.menu == "boat-limits"
-    ftll.design.button(mut v, t, "limits", if expanded { "Hide limits and key scope" } else { "Limits and key scope" }, .Preferences(.Menu("boat-limits")), ftll.design.Button { tone: .Quiet })
+    ftll.design.button(mut v, t, "limits", if expanded { t.word("Hide limits and key scope") } else { t.word("Limits and key scope") }, .Preferences(.Menu("boat-limits")), ftll.design.Button { tone: .Quiet })
     if !expanded { return }
     if provider.scope is .Some(scope) { ftll.design.paragraph(mut v, t, "scope", scope, t.ink2) }
-    ftll.design.paragraph(mut v, t, "key-scope", "Use a scoped key with only sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. Satellites never see the key.", t.ink2)
-    ftll.design.row(mut v, t, "sizes", "Sizes", ftll.design.Row { meta: std.text.join(limits.sizes, ", ") })
-    ftll.design.row(mut v, t, "ttl", "Auto-stop", ftll.design.Row { meta: "${limits.ttl_default_secs / 60} minutes · maximum ${limits.ttl_max_secs / 60}" })
-    ftll.design.row(mut v, t, "extend", "Auto-extend", ftll.design.Row { meta: if limits.auto_extend { "On" } else { "Off" } })
-    ftll.design.row(mut v, t, "max", "Running at once", ftll.design.Row { meta: "${limits.max_running}" })
-    ftll.design.row(mut v, t, "spend", "Monthly cap", ftll.design.Row { meta: usage_cost(limits.monthly_cap_micro_dollars.to_f64()/1000000.0) })
+    ftll.design.paragraph(mut v, t, "key-scope", t.word("Use a scoped key with only sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. Satellites never see the key."), t.ink2)
+    ftll.design.row(mut v, t, "sizes", t.word("Sizes"), ftll.design.Row { meta: std.text.join(limits.sizes, ", ") })
+    ftll.design.row(mut v, t, "ttl", t.word("Auto-stop"), ftll.design.Row { meta: "${limits.ttl_default_secs / 60} minutes · maximum ${limits.ttl_max_secs / 60}" })
+    ftll.design.row(mut v, t, "extend", t.word("Auto-extend"), ftll.design.Row { meta: if limits.auto_extend { t.word("On") } else { t.word("Off") } })
+    ftll.design.row(mut v, t, "max", t.word("Running at once"), ftll.design.Row { meta: "${limits.max_running}" })
+    ftll.design.row(mut v, t, "spend", t.word("Monthly cap"), ftll.design.Row { meta: usage_cost(limits.monthly_cap_micro_dollars.to_f64()/1000000.0) })
 }

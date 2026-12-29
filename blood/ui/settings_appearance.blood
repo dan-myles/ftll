@@ -126,7 +126,7 @@ priv fn appearance_help(d: ftll.protocol.settings.Def) -> str {
 }
 
 priv fn backdrop_choices(value: std.json.Value, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let labels = ["Match theme", "Space", "Pillars of Creation", "Sounion at sunset", "Lookout", "None"]
+    let labels = [t.word("Match theme"), t.word("Space"), t.word("Pillars of Creation"), t.word("Sounion at sunset"), "Lookout", t.word("None")]
     let names = ["default", "rise", "pillars", "sounion", "lookout", "none"]
     v.col("pictures", ui.Box {}) { mut v =>
         for i in 0..names.len() {

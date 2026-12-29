@@ -61,22 +61,22 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
 }
 
 priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    if !p.fleet.loaded { ftll.design.paragraph(mut v, t, "waiting", "Waiting for the Construct", t.ink2); return }
-    if p.fleet.machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines yet", t.ink2) }
+    if !p.fleet.loaded { ftll.design.paragraph(mut v, t, "waiting", t.word("Waiting for the Construct"), t.ink2); return }
+    if p.fleet.machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", t.word("No machines yet"), t.ink2) }
     for machine in p.fleet.machines {
         let level = ftll.protocol.settings.Level.Machine { machine: machine.id.clone() }
         let selected = p.level == level
         let online = machine.status == .Online
         let name = machine.display_name()
         let detail = "${machine.os} · ${machine.arch} · ${machine.software}"
-        let status = if online { "Online" } else { "Offline" }
+        let status = if online { t.word("Online") } else { t.word("Offline") }
         if online && machine.load is .Some(load) { status = "${load.running_threads} threads" }
         ftll.design.rule(mut v, t, "line-${machine.id.value}")
         v.row("machine-${machine.id.value}", ui.Box { align: .Center, min_h: ftll.design.SIZE_RAIL, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail, meta: status, status: .Some(if online { .Online } else { .Idle }) })
             if p.fleet.admin {
                 let target: ftll.protocol.settings.Level = if selected { .Global } else { level.clone() }
-                ftll.design.button(mut v, t, "manage", if selected { "Done" } else { "Manage" }, .Preferences(.Target(move target)))
+                ftll.design.button(mut v, t, "manage", if selected { t.word("Done") } else { t.word("Manage") }, .Preferences(.Target(move target)))
                 v.describe_click_label(if selected { "Done managing $name" } else { "Manage $name" })
             }
         }
@@ -108,12 +108,12 @@ priv fn notification_pause(p: Preferences, now: i64, t: ftll.design.Theme, mut v
     let until = p.paused ?? 0
     let active = until > now
     let detail = if active { "Paused, ${(until - now + 59999) / 60000} minutes left. The Inbox still keeps everything." }
-        else { "Hold every notification for a while. The Inbox still keeps everything." }
+        else { t.word("Hold every notification for a while. The Inbox still keeps everything.") }
     v.row("pause", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.row(mut v, t, "title", "Pause notifications", ftll.design.Row { detail })
+        ftll.design.row(mut v, t, "title", t.word("Pause notifications"), ftll.design.Row { detail })
         ftll.design.button(mut v, t, "hour", "1 hour", .Preferences(.Pause(60)))
         ftll.design.button(mut v, t, "four", "4 hours", .Preferences(.Pause(240)))
         ftll.design.button(mut v, t, "day", "1 day", .Preferences(.Pause(1440)))
-        if active { ftll.design.button(mut v, t, "resume", "Resume", .Preferences(.Pause(0)), ftll.design.Button { tone: .Primary }) }
+        if active { ftll.design.button(mut v, t, "resume", t.word("Resume"), .Preferences(.Pause(0)), ftll.design.Button { tone: .Primary }) }
     }
 }

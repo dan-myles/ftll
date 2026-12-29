@@ -90,27 +90,27 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
 
 priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let form = p.services.form
-    if !form.open { ftll.design.button(mut v, t, "add", "Add MCP server", .Preferences(.Tool(.Add))) }
+    if !form.open { ftll.design.button(mut v, t, "add", t.word("Add MCP server"), .Preferences(.Tool(.Add))) }
     for entry in p.services.servers {
         let name = entry.server.name
         let detail = match entry.server.transport {
-            .Remote { .. } => "Remote server"
-            .Local { .. } => "Local command"
+            .Remote { .. } => t.word("Remote server")
+            .Local { .. } => t.word("Local command")
             .Executor => "Executor"
         }
         ftll.design.rule(mut v, t, "rule-$name")
         v.col(name, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             v.row("server", ui.Box { align: .Center }) { mut v =>
                 ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail })
-                ftll.design.button(mut v, t, "manage", "Manage", .Preferences(.Tool(.Manage(name.clone()))))
+                ftll.design.button(mut v, t, "manage", t.word("Manage"), .Preferences(.Tool(.Manage(name.clone()))))
             }
             if form.manage == name {
                 v.row("inspect", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     if !(entry.server.transport is .Executor) {
-                        ftll.design.button(mut v, t, "edit", "Edit", .Preferences(.Tool(.Edit)))
-                        ftll.design.button(mut v, t, "executor", "Add to Executor", .Preferences(.Service(.Inspect(.ToExecutor { name: name.clone() }))))
+                        ftll.design.button(mut v, t, "edit", t.word("Edit"), .Preferences(.Tool(.Edit)))
+                        ftll.design.button(mut v, t, "executor", t.word("Add to Executor"), .Preferences(.Service(.Inspect(.ToExecutor { name: name.clone() }))))
                     }
-                    ftll.design.button(mut v, t, "test", "Test server", .Preferences(.Service(.Inspect(.Test { name: name.clone() }))))
+                    ftll.design.button(mut v, t, "test", t.word("Test server"), .Preferences(.Service(.Inspect(.Test { name: name.clone() }))))
                 }
                 if !form.report.is_empty() { ftll.design.paragraph(mut v, t, "report", form.report, t.ink2) }
                 if !entry.used_by.is_empty() { ftll.design.paragraph(mut v, t, "usage", std.text.join(entry.used_by, ", "), t.ink2) }
@@ -126,8 +126,8 @@ priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                     }
                 }
                 v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "remove", if form.removing { "Confirm removal" } else { "Remove server" }, .Preferences(.Tool(.Remove)), ftll.design.Button { tone: .Destructive })
-                    ftll.design.button(mut v, t, "done", "Done", .Preferences(.Tool(.Cancel)))
+                    ftll.design.button(mut v, t, "remove", if form.removing { t.word("Confirm removal") } else { t.word("Remove server") }, .Preferences(.Tool(.Remove)), ftll.design.Button { tone: .Destructive })
+                    ftll.design.button(mut v, t, "done", t.word("Done"), .Preferences(.Tool(.Cancel)))
                 }
             }
         }
@@ -137,13 +137,13 @@ priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
 priv fn tool_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let form = p.services.form
     ftll.design.card(mut v, t, "form") { mut v =>
-        ftll.design.label(mut v, t, "heading", if form.revision.is_some() { "Edit MCP server" } else { "Add MCP server" }, ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.label(mut v, t, "heading", if form.revision.is_some() { t.word("Edit MCP server") } else { t.word("Add MCP server") }, ftll.design.FONT_BODY_STRONG, t.ink)
         if form.revision.is_some() { ftll.design.label(mut v, t, "name", form.name, ftll.design.FONT_LABEL, t.ink) }
-        else { ftll.design.field(mut v, t, "name", "Server name", form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
-        ftll.design.field(mut v, t, "target", "Server URL or command", form.target, |move text| .Preferences(.Tool(.Target(move text))))
+        else { ftll.design.field(mut v, t, "name", t.word("Server name"), form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
+        ftll.design.field(mut v, t, "target", t.word("Server URL or command"), form.target, |move text| .Preferences(.Tool(.Target(move text))))
         v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
         if form.revision.is_none() {
-            ftll.design.label(mut v, t, "assign", "Use on these machines", ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.label(mut v, t, "assign", t.word("Use on these machines"), ftll.design.FONT_BODY_STRONG, t.ink)
             for level in p.targets {
                 let .Machine { machine } = level else { continue }
                 v.row(machine.value, ui.Box { align: .Center }) { mut v =>
@@ -153,8 +153,8 @@ priv fn tool_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             }
         }
         v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "save", if form.revision.is_some() { "Save" } else { "Add server" }, .Preferences(.Tool(.Save)))
-            ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Tool(.Cancel)))
+            ftll.design.button(mut v, t, "save", if form.revision.is_some() { t.word("Save") } else { t.word("Add server") }, .Preferences(.Tool(.Save)))
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Tool(.Cancel)))
         }
     }
 }

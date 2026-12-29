@@ -145,7 +145,7 @@ priv fn account_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
             if p.vault.importing || p.vault.endpoint || p.login.listing {
                 ftll.design.button(mut v, t, "key", if es { "Pegar clave" } else { "Paste a key" }, vault_msg(.Add), ftll.design.Button { tone: .Quiet })
             }
-            if !p.vault.endpoint { ftll.design.button(mut v, t, "endpoint", "Custom endpoint", vault_msg(.Endpoint), ftll.design.Button { tone: .Quiet }) }
+            if !p.vault.endpoint { ftll.design.button(mut v, t, "endpoint", t.word("Custom endpoint"), vault_msg(.Endpoint), ftll.design.Button { tone: .Quiet }) }
             if !p.vault.importing { ftll.design.button(mut v, t, "import", if es { "Importar" } else { "Import" }, vault_msg(.Import), ftll.design.Button { tone: .Quiet }) }
         }
     }

@@ -6,7 +6,7 @@ priv fn health_line(t: ftll.design.Theme, mut v: ui.View<Msg>, title: str, text:
 }
 
 priv fn host_reading(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, devices: bool) {
-    let title = if devices { "Device mirror" } else { "Build host" }
+    let title = if devices { t.word("Device mirror") } else { t.word("Build host") }
     let key = if devices { "devices" } else { "builds" }
     let ready = ""
     for m in p.fleet.machines {
@@ -30,7 +30,7 @@ priv fn host_reading(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, 
         if state != .Available { health_line(t, mut v, title, "$name · Unavailable", .Offline); return }
         if ready.is_empty() { ready = name.clone() }
     }
-    if ready.is_empty() { health_line(t, mut v, title, "No host online", .Idle) }
+    if ready.is_empty() { health_line(t, mut v, title, t.word("No host online"), .Idle) }
     else { health_line(t, mut v, title, "$ready · Ready", .Done) }
 }
 
@@ -69,38 +69,38 @@ priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v:
     }
     v.row("header", ui.Box { align: .Center }) { mut v =>
         v.col("title", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.label(mut v, t, "heading", "Diagnostics", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.label(mut v, t, "heading", t.word("Diagnostics"), ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
-            ftll.design.paragraph(mut v, t, "about", "Health checks on each machine.", t.ink2)
+            ftll.design.paragraph(mut v, t, "about", t.word("Health checks on each machine."), t.ink2)
         }
-        ftll.design.button(mut v, t, "check", if checking { "Checking…" } else { "Run checks" }, .Preferences(.Health(.All)),
+        ftll.design.button(mut v, t, "check", if checking { t.word("Checking…") } else { t.word("Run checks") }, .Preferences(.Health(.All)),
             ftll.design.Button { tone: .Primary, look: if checking || online == 0 { .Disabled } else { .Rest } })
     }
     v.col("readings", ui.Box {}) { mut v =>
         let c = p.connection
         let live = c.phase is .Connected || c.phase is .Back
         let route = match c.route {
-            .Local => "This Mac", .Lan => "LAN", .Direct => "Direct", .Ssh => "SSH",
-            .Relayed | .RelayedCommander | .RelayedN0 => "Relay"
+            .Local => t.word("This Mac"), .Lan => "LAN", .Direct => t.word("Direct"), .Ssh => "SSH",
+            .Relayed | .RelayedCommander | .RelayedN0 => t.word("Relay")
         }
         if c.round_trip is .Some(ms) { route.push(" · $ms ms") }
-        if live { health_line(t, mut v, "Construct connection", route, .Online) }
-        else if c.phase is .Connecting || c.phase is .Reconnecting { health_line(t, mut v, "Construct connection", "Connecting…", .Running) }
-        else { health_line(t, mut v, "Construct connection", "Disconnected", .Failed) }
-        if !failed.is_empty() { health_line(t, mut v, "Store integrity", "Failed on $failed", .Failed) }
-        else if checking { health_line(t, mut v, "Store integrity", "Checking…", .Running) }
-        else if online == 0 || verified != online { health_line(t, mut v, "Store integrity", "Not verified", .Idle) }
-        else { health_line(t, mut v, "Store integrity", "Passed", .Done) }
-        if online == 0 { health_line(t, mut v, "Agent sessions", "No machines online", .Idle) }
-        else if !loaded { health_line(t, mut v, "Agent sessions", "Waiting for load", .Idle) }
-        else { health_line(t, mut v, "Agent sessions", "$active active", .Done) }
+        if live { health_line(t, mut v, t.word("Construct connection"), route, .Online) }
+        else if c.phase is .Connecting || c.phase is .Reconnecting { health_line(t, mut v, t.word("Construct connection"), t.word("Connecting…"), .Running) }
+        else { health_line(t, mut v, t.word("Construct connection"), t.word("Disconnected"), .Failed) }
+        if !failed.is_empty() { health_line(t, mut v, t.word("Store integrity"), "Failed on $failed", .Failed) }
+        else if checking { health_line(t, mut v, t.word("Store integrity"), t.word("Checking…"), .Running) }
+        else if online == 0 || verified != online { health_line(t, mut v, t.word("Store integrity"), t.word("Not verified"), .Idle) }
+        else { health_line(t, mut v, t.word("Store integrity"), t.word("Passed"), .Done) }
+        if online == 0 { health_line(t, mut v, t.word("Agent sessions"), t.word("No machines online"), .Idle) }
+        else if !loaded { health_line(t, mut v, t.word("Agent sessions"), t.word("Waiting for load"), .Idle) }
+        else { health_line(t, mut v, t.word("Agent sessions"), "$active active", .Done) }
         host_reading(p, t, mut v, false)
         host_reading(p, t, mut v, true)
     }
     v.col("doctor", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X4),
         style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CARD }) }) { mut v =>
-        let age = if checking { "Checking…" } else if online == 0 { "No machines online" }
-            else if latest <= 0 || now < latest { "No recent check" } else if now - latest < 60000 { "Just now" }
+        let age = if checking { t.word("Checking…") } else if online == 0 { t.word("No machines online") }
+            else if latest <= 0 || now < latest { t.word("No recent check") } else if now - latest < 60000 { t.word("Just now") }
             else if now - latest < 3600000 { "${(now - latest) / 60000} min ago" } else { backup_date(latest) }
         ftll.design.label(mut v, t, "time", "ftll doctor   ·   $age", ftll.design.TEXT_CODE, t.ink)
         if online > 0 && !checking {
@@ -111,14 +111,14 @@ priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v:
     }
     ftll.design.rule(mut v, t, "before-report")
     v.row("details", ui.Box { align: .Center }) { mut v =>
-        ftll.design.row(mut v, t, "report", "Diagnostic report", ftll.design.Row { detail: "Review the report before sharing it.", height: ftll.design.SIZE_ROW_TWO })
-        ftll.design.button(mut v, t, "toggle", if checks.expanded { "Hide report" } else { "View report" }, .Preferences(.Health(.Toggle)))
+        ftll.design.row(mut v, t, "report", t.word("Diagnostic report"), ftll.design.Row { detail: t.word("Review the report before sharing it."), height: ftll.design.SIZE_ROW_TWO })
+        ftll.design.button(mut v, t, "toggle", if checks.expanded { t.word("Hide report") } else { t.word("View report") }, .Preferences(.Health(.Toggle)))
     }
     if checks.expanded {
         health_report(p, t, mut v)
         ftll.design.rule(mut v, t, "before-export")
-        ftll.design.label(mut v, t, "telemetry", "Usage data", ftll.design.TEXT_READ_STRONG, t.ink)
-        ftll.design.label(mut v, t, "default", "Local export is off by default", ftll.design.TEXT_UI_STRONG, t.ink)
-        ftll.design.paragraph(mut v, t, "notice", "FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the construct disables local export too.", t.ink2)
+        ftll.design.label(mut v, t, "telemetry", t.word("Usage data"), ftll.design.TEXT_READ_STRONG, t.ink)
+        ftll.design.label(mut v, t, "default", t.word("Local export is off by default"), ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "notice", t.word("FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the construct disables local export too."), t.ink2)
     }
 }

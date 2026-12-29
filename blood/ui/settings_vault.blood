@@ -426,12 +426,12 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             if a.last_used_at is .Some(at) { ftll.design.paragraph(mut v, t, "used", "Last used ${backup_date(at)}", t.ink2) }
             if a.expires_at is .Some(at) { ftll.design.paragraph(mut v, t, "expires", "Expires ${backup_date(at)}", t.ink2) }
             account_meters(p, a, t, mut v)
-            if a.active != .Some(true) { ftll.design.button(mut v, t, "activate", "Make active", vault_msg(.Activate(id.clone()))) }
+            if a.active != .Some(true) { ftll.design.button(mut v, t, "activate", t.word("Make active"), vault_msg(.Activate(id.clone()))) }
         }
-        ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
-        v.describe_label("Account name")
-        ftll.design.button(mut v, t, "rename", "Rename", vault_msg(.Rename))
-        ftll.design.paragraph(mut v, t, "scope", "Choose which machines receive this account. An empty selection shares it with all machines.", t.ink2)
+        ftll.design.field(mut v, t, "label", t.word("Account name"), editor.label, |move label| vault_msg(.Label(move label)))
+        v.describe_label(t.word("Account name"))
+        ftll.design.button(mut v, t, "rename", t.word("Rename"), vault_msg(.Rename))
+        ftll.design.paragraph(mut v, t, "scope", t.word("Choose which machines receive this account. An empty selection shares it with all machines."), t.ink2)
         let shown = editor.machines.clone()
         for target in p.targets {
             if target is .Machine { machine } && !shown.contains(machine) { shown.push(machine.clone()) }
@@ -442,9 +442,9 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 ftll.design.switch(mut v, t, "include", machine.value, editor.machines.contains(machine), vault_msg(.Machine(machine.clone())))
             }
         }
-        ftll.design.button(mut v, t, "assign", "Save machines", vault_msg(.ApplyScope))
+        ftll.design.button(mut v, t, "assign", t.word("Save machines"), vault_msg(.ApplyScope))
         remove_value(editor, t, mut v, id.value)
-        if editor.removing.is_empty() { ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel)) }
+        if editor.removing.is_empty() { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), vault_msg(.Cancel)) }
         return
     }
     if !account {
@@ -468,10 +468,10 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         ftll.design.field(mut v, t, "label", label, editor.label, |move label| vault_msg(.Label(move label)))
         v.describe_label(label)
         if editor.endpoint {
-            ftll.design.field(mut v, t, "url", "Base URL", editor.address, |move url| vault_msg(.Address(move url)))
-            v.describe_label("Base URL")
-            ftll.design.field(mut v, t, "models", "Space-separated model IDs", editor.models, |move ids| vault_msg(.Models(move ids)))
-            v.describe_label("Model IDs")
+            ftll.design.field(mut v, t, "url", t.word("Base URL"), editor.address, |move url| vault_msg(.Address(move url)))
+            v.describe_label(t.word("Base URL"))
+            ftll.design.field(mut v, t, "models", t.word("Space-separated model IDs"), editor.models, |move ids| vault_msg(.Models(move ids)))
+            v.describe_label(t.word("Model IDs"))
         }
         let key = if es { "Clave API" } else { "API key" }
         ftll.design.label(mut v, t, "key", key, ftll.design.TEXT_UI, t.ink2)
@@ -490,9 +490,9 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
 
 priv fn remove_value(editor: VaultEditor, t: ftll.design.Theme, mut v: ui.View<Msg>, name: str) {
     let confirm = editor.removing == name
-    ftll.design.button(mut v, t, "remove", if confirm { "Confirm removal" } else { "Remove" }, vault_msg(.Remove(name.clone())),
+    ftll.design.button(mut v, t, "remove", if confirm { t.word("Confirm removal") } else { t.word("Remove") }, vault_msg(.Remove(name.clone())),
         ftll.design.Button { tone: if confirm { .Destructive } else { .Quiet } })
-    if confirm { ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel)) }
+    if confirm { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), vault_msg(.Cancel)) }
 }
 
 priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
@@ -504,29 +504,29 @@ priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
 priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if !store_controls(p, t, mut v) { return }
     if p.blocked.is_empty() && p.previous_host.is_empty() {
-        ftll.design.button(mut v, t, "add", "Add secret", vault_msg(.Add), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "add", t.word("Add secret"), vault_msg(.Add), ftll.design.Button { tone: .Primary })
     }
     for info in p.secrets {
         ftll.design.rule(mut v, t, "rule-${info.name}")
         v.row(info.name, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             let state = match info.readable { .Ok => "", .Elsewhere => " · In another vault", .Missing => " · Missing", .Blocked { .. } => " · Unavailable" }
-            let about = if info.revision.is_some() { "Agent secret" } else { info.label.clone() }
+            let about = if info.revision.is_some() { t.word("Agent secret") } else { info.label.clone() }
             ftll.design.row(mut v, t, "name", info.name, ftll.design.Row { detail: "$about · Version ${info.version}$state" })
             if info.revision.is_some() && ftll.protocol.config.is_secret_name(info.name) {
-                ftll.design.button(mut v, t, "access", "Access", vault_msg(.Access(info.name.clone())))
+                ftll.design.button(mut v, t, "access", t.word("Access"), vault_msg(.Access(info.name.clone())))
             }
             if p.store_locked && (!p.external_store || info.revision.is_none()) {
-                ftll.design.label(mut v, t, "locked", "Vault locked", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "locked", t.word("Vault locked"), ftll.design.TEXT_UI, t.ink2)
             } else {
-                ftll.design.button(mut v, t, "replace", "Replace…", vault_msg(.Replace(info.name.clone(), info.version)))
+                ftll.design.button(mut v, t, "replace", t.word("Replace…"), vault_msg(.Replace(info.name.clone(), info.version)))
                 remove_value(p.vault, t, mut v, info.name)
             }
         }
     }
     v.row("history", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.field(mut v, t, "name", "Name of a removed secret", p.vault.history, |move s| .Preferences(.Store(.History(move s))))
-        v.describe_label("Secret name")
-        ftll.design.button(mut v, t, "view", "View history", vault_msg(.Access(p.vault.history.clone())))
+        ftll.design.field(mut v, t, "name", t.word("Name of a removed secret"), p.vault.history, |move s| .Preferences(.Store(.History(move s))))
+        v.describe_label(t.word("Secret name"))
+        ftll.design.button(mut v, t, "view", t.word("View history"), vault_msg(.Access(p.vault.history.clone())))
     }
 }
 
@@ -536,14 +536,14 @@ priv fn account_meters(p: Preferences, account: ftll.protocol.credential.Account
         for i in 0..report.meters.len() {
             let meter = report.meters[i]
             let title = match meter.window {
-                .Rolling => "Rolling", .Weekly => "Weekly", .Monthly => "Monthly", .Budget => "Budget", .Requests => "Requests", .Tokens => "Tokens"
+                .Rolling => t.word("Rolling"), .Weekly => t.word("Weekly"), .Monthly => t.word("Monthly"), .Budget => t.word("Budget"), .Requests => t.word("Requests"), .Tokens => "Tokens"
             }
             v.row("usage-${account.id.value}-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_UI, t.ink2)
                 match meter.reading {
                     .Allowance { percent, limited } => {
                         ftll.design.meter(mut v, t, "used", percent.to_f32() / 100.0, if limited { t.failure } else { t.live }, t.line)
-                        ftll.design.label(mut v, t, "percent", if limited { "Limit reached" } else { "$percent%" }, ftll.design.TEXT_UI, t.ink)
+                        ftll.design.label(mut v, t, "percent", if limited { t.word("Limit reached") } else { "$percent%" }, ftll.design.TEXT_UI, t.ink)
                     }
                     .Spend { usd_micros } => ftll.design.label(mut v, t, "spent", "USD ${usd_micros.to_f64() / 1000000.0}", ftll.design.TEXT_UI, t.ink)
                 }

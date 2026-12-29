@@ -58,7 +58,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
             v.row("title", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center }) { mut v =>
                 ftll.design.label(mut v, t, "label", settings_word(t, "Settings"), ftll.design.TEXT_BAR_TITLE, t.ink)
                 v.spacer("space", .Fill, .Hug)
-                icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close settings", .Preferences(.Close))
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close settings"), .Preferences(.Close))
             }
             ftll.design.rule(mut v, t, "title-rule")
             v.row("pages", ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -82,7 +82,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
             }
             ftll.design.rule(mut v, t, "tabs-rule")
             let sheet = preference_sheet(p)
-            if p.remember.pending.is_some() || p.remote.saving || p.host.saving || (!p.login.listing && (p.host.sensitive_id != 0 || p.host.submission.is_some())) { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
+            if p.remember.pending.is_some() || p.remote.saving || p.host.saving || (!p.login.listing && (p.host.sensitive_id != 0 || p.host.submission.is_some())) { ftll.design.label(mut v, t, "saving", t.word("Saving changes…"), ftll.design.TEXT_UI, t.ink2) }
             if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                 let enter = !app.headless && !t.reduced_motion
@@ -140,24 +140,24 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
         v.describe_heading()
     }
     if p.page == .Providers {
-        ftll.design.paragraph(mut v, t, "about", "Configure OpenCode on each machine.", t.ink2)
-        if git_recoverable(app) { ftll.design.button(mut v, t, "draft", "Back to draft", .Git(.BackToDraft)) }
+        ftll.design.paragraph(mut v, t, "about", t.word("Configure OpenCode on each machine."), t.ink2)
+        if git_recoverable(app) { ftll.design.button(mut v, t, "draft", t.word("Back to draft"), .Git(.BackToDraft)) }
         providers_view(p, t, mut v)
         return
     }
     if p.page == .General { general_view(app, t, mut v); return }
     if p.page != .Diagnostics {
         let about = match p.page {
-            .Secrets => if !p.previous_host.is_empty() { "The vault still trusts the machine that ran your construct." }
-                else if p.vault.open || p.store.is_empty() { "Managed by your construct." }
-                else { "Your construct keeps references to secrets. Values stay in the vault." }
+            .Secrets => if !p.previous_host.is_empty() { t.word("The vault still trusts the machine that ran your construct.") }
+                else if p.vault.open || p.store.is_empty() { t.word("Managed by your construct.") }
+                else { t.word("Your construct keeps references to secrets. Values stay in the vault.") }
             .SourceControl => if t.language == .Spanish { "Ramas que FTLL crea para tu trabajo." } else { "Branches FTLL creates for your work." }
             .Worktrees => if t.language == .Spanish { "Elige dónde trabajan los hilos nuevos." } else { "Choose where new threads work." }
             .Diffs => if t.language == .Spanish { "Elige cómo comparar los archivos modificados." } else { "Choose how to compare changed files." }
-            .Appearance => "Display preferences on this Mac."
-            .Notifications => "The Inbox keeps every decision."
-            .WorkerTools => "Set fleet defaults, then adjust what each machine can run."
-            .Machines => if p.fleet.admin { "Choose a machine to manage its roles and limits." } else { "Machines connected to your Construct." }
+            .Appearance => t.word("Display preferences on this Mac.")
+            .Notifications => t.word("The Inbox keeps every decision.")
+            .WorkerTools => t.word("Set fleet defaults, then adjust what each machine can run.")
+            .Machines => if p.fleet.admin { t.word("Choose a machine to manage its roles and limits.") } else { t.word("Machines connected to your Construct.") }
             _ => p.page.about()
         }
         ftll.design.paragraph(mut v, t, "about", about, t.ink2)
@@ -170,7 +170,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
     let special = (fleet_view(p, app.hub.snapshot, t, mut v) || service_view(p, t, mut v))
     if special && (p.rows.is_empty() || p.page == .Machines) { return }
     if p.rows.is_empty() {
-        ftll.design.paragraph(mut v, t, "empty", "This page is unavailable.", t.ink2)
+        ftll.design.paragraph(mut v, t, "empty", t.word("This page is unavailable."), t.ink2)
         return
     }
     let levels: Vec<ftll.protocol.settings.Level> = []
@@ -218,7 +218,7 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
             ftll.design.paragraph(mut v, t, "help", settings_word(t, appearance_help(d)), t.ink2, ftll.design.FONT_UI)
         }
         if changed {
-            ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
             v.describe_click_label("Reset ${d.title}")
         }
         if d.control is .Backdrop {
@@ -239,13 +239,13 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
                         |i| .Preferences(.Set(d.key.clone(), .Some(.Str { value: options[i].value.clone() }))))
                 } else {
                     let text = if p.editing == d.key { p.draft.clone() } else if value is .Null { "" } else { value.as_str() ?? value.encode() }
-                    let hint = match d.control { .Text { placeholder } => placeholder.clone(), .Secret => "Secret name", _ => d.title.clone() }
+                    let hint = match d.control { .Text { placeholder } => placeholder.clone(), .Secret => t.word("Secret name"), _ => d.title.clone() }
                     ftll.design.field(mut v, t, "value", hint, text, |move s| .Preferences(.Edit(d.key.clone(), move s)))
                     v.describe_label(d.title)
                     v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
                     if d.control is .Model { model_choices(p, d, t, mut v) }
                     if d.key.starts_with("slack.") { slack_picker(p, d.key, value, t, mut v) }
-                    if p.editing == d.key { ftll.design.button(mut v, t, "save", "Save", .Preferences(.Save(d.key.clone()))) }
+                    if p.editing == d.key { ftll.design.button(mut v, t, "save", t.word("Save"), .Preferences(.Save(d.key.clone()))) }
                 }
             }
         }

@@ -62,42 +62,42 @@ priv fn check_invitation(mut p: Preferences, machines: Vec<ftll.protocol.machine
 priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32, headless: bool) -> str {
     let ob = p.setup
     if ob.waiting {
-        setup_copy(t, mut v, form_width, "Pair a machine.", "To run threads on another Mac, copy this command and run it in Terminal on that Mac.")
+        setup_copy(t, mut v, form_width, t.word("Pair a machine."), t.word("To run threads on another Mac, copy this command and run it in Terminal on that Mac."))
         v.row("command", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
             ftll.design.label(mut v, t, "link", "ftll join 'ftll://…#••••••'", ftll.design.TEXT_CODE, t.ink)
             v.spacer("space", .Fill, .Hug)
             if ob.invitation.is_some() {
                 v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Preferences(.CopyInvitation))
-                ftll.design.button(mut v, t, "copy", "Copy command", .Preferences(.CopyInvitation), ftll.design.Button { hint: "⌘C" })
+                ftll.design.button(mut v, t, "copy", t.word("Copy command"), .Preferences(.CopyInvitation), ftll.design.Button { hint: "⌘C" })
             }
         }
-        ftll.design.paragraph(mut v, t, "expiry", "The link works once. Use it before it expires.", t.ink2)
+        ftll.design.paragraph(mut v, t, "expiry", t.word("The link works once. Use it before it expires."), t.ink2)
         // Do not cache a second copy of the invitation or expose it in scenes.
         if !headless && p.remote.live && p.local && ob.invitation is .Some(invite) {
-            ftll.design.button(mut v, t, "toggle-code", if ob.show_code { "Hide QR code" } else { "Show QR code" }, setup_msg(.ShowCode))
+            ftll.design.button(mut v, t, "toggle-code", if ob.show_code { t.word("Hide QR code") } else { t.word("Show QR code") }, setup_msg(.ShowCode))
             if ob.show_code {
                 if ftll.design.pairing_code(invite.link.expose()) is .Some(code) {
                     ftll.design.qr(mut v, t, "code", code)
-                } else { ftll.design.paragraph(mut v, t, "long", "This link is too long for a QR code. Copy the command instead.", t.ink2) }
+                } else { ftll.design.paragraph(mut v, t, "long", t.word("This link is too long for a QR code. Copy the command instead."), t.ink2) }
             }
         }
     } else if !ob.joined.is_empty() {
-        setup_copy(t, mut v, form_width, "Your fleet is online.", "This Mac runs your construct and coordinates the other machines. Each new machine needs its own link.")
+        setup_copy(t, mut v, form_width, t.word("Your fleet is online."), t.word("This Mac runs your construct and coordinates the other machines. Each new machine needs its own link."))
         ftll.design.paragraph(mut v, t, "joined", "${ob.joined} joined", t.ink)
-        if ob.lan { ftll.design.button(mut v, t, "again", "Create link", setup_msg(.AddMachine)) }
+        if ob.lan { ftll.design.button(mut v, t, "again", t.word("Create link"), setup_msg(.AddMachine)) }
     } else {
-        if ob.lan { setup_copy(t, mut v, form_width, "Ready for another machine.", "Use a pairing link to run threads on another computer.") }
-        else { setup_copy(t, mut v, form_width, "Allow nearby machines.", "Only this Mac can reach your construct. Enable local network access to pair another machine.") }
+        if ob.lan { setup_copy(t, mut v, form_width, t.word("Ready for another machine."), t.word("Use a pairing link to run threads on another computer.")) }
+        else { setup_copy(t, mut v, form_width, t.word("Allow nearby machines."), t.word("Only this Mac can reach your construct. Enable local network access to pair another machine.")) }
         v.row("network", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
-            ftll.design.row(mut v, t, "label", "Local network", ftll.design.Row { detail: if ob.lan { "Nearby machines can ask to join." } else { "This Mac only" } })
-            if ob.fixed.is_empty() { ftll.design.switch(mut v, t, "reach", "Local network", ob.lan, setup_msg(.Reach(!ob.lan))) }
+            ftll.design.row(mut v, t, "label", t.word("Local network"), ftll.design.Row { detail: if ob.lan { t.word("Nearby machines can ask to join.") } else { t.word("This Mac only") } })
+            if ob.fixed.is_empty() { ftll.design.switch(mut v, t, "reach", t.word("Local network"), ob.lan, setup_msg(.Reach(!ob.lan))) }
         }
         if !ob.fixed.is_empty() { ftll.design.paragraph(mut v, t, "fixed", ob.fixed, t.ink2) }
-        return if ob.lan { "Create link" } else if ob.fixed.is_empty() { "Enable access" } else { "Continue" }
+        return if ob.lan { t.word("Create link") } else if ob.fixed.is_empty() { t.word("Enable access") } else { t.word("Continue") }
     }
     let count = ob.online
     ftll.design.row(mut v, t, "online", if count == 1 { "1 machine connected" } else { "$count machines connected" }, ftll.design.Row { status: .Some(if count > 0 { .Online } else { .Offline }) })
-    if ob.waiting && ob.invitation.is_none() { "Check again" }
-    else if !ob.joined.is_empty() && !ob.waiting { "Open fleet map" }
-    else { "Done" }
+    if ob.waiting && ob.invitation.is_none() { t.word("Check again") }
+    else if !ob.joined.is_empty() && !ob.waiting { t.word("Open fleet map") }
+    else { t.word("Done") }
 }

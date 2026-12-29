@@ -127,43 +127,43 @@ priv fn mac_line(t: ftll.design.Theme, mut v: ui.View<Msg>, label: str, value: s
 
 priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if p.mac.removed {
-        ftll.design.paragraph(mut v, t, "removed", "FTLL data was removed from this Mac. Quit the app to finish.", t.ink)
-        ftll.design.button(mut v, t, "quit", "Quit FTLL", .Quit)
+        ftll.design.paragraph(mut v, t, "removed", t.word("FTLL data was removed from this Mac. Quit the app to finish."), t.ink)
+        ftll.design.button(mut v, t, "quit", t.word("Quit FTLL"), .Quit)
         return
     }
     if p.host.installing || p.host.installed {
-        ftll.design.label(mut v, t, "cli-status", if p.host.installing { "Installing the ftll command…" } else { "The ftll command is installed." },
+        ftll.design.label(mut v, t, "cli-status", if p.host.installing { t.word("Installing the ftll command…") } else { t.word("The ftll command is installed.") },
             ftll.design.TEXT_UI, if p.host.installing { t.ink2 } else { t.live })
         v.describe_live_polite()
     }
     let .Some(survey) = p.mac.survey else {
-        ftll.design.label(mut v, t, "title", "This Mac", ftll.design.BRAND_PAGE_TITLE, t.ink)
-        if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "loading", "Checking this Mac…", t.ink2) }
-        else if !p.host.installing { ftll.design.button(mut v, t, "refresh", "Check this Mac", mac_msg(.Refresh)) }
+        ftll.design.label(mut v, t, "title", t.word("This Mac"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+        if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "loading", t.word("Checking this Mac…"), t.ink2) }
+        else if !p.host.installing { ftll.design.button(mut v, t, "refresh", t.word("Check this Mac"), mac_msg(.Refresh)) }
         return
     }
     let local = survey.local == .Some(true)
     v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         v.col("identity", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.label(mut v, t, "title", "This Mac", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.label(mut v, t, "title", t.word("This Mac"), ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
             ftll.design.paragraph(mut v, t, "device", survey.device, t.ink2)
         }
-        if p.mac.review.is_none() { ftll.design.button(mut v, t, "change", "Change role", mac_msg(.Change)) }
+        if p.mac.review.is_none() { ftll.design.button(mut v, t, "change", t.word("Change role"), mac_msg(.Change)) }
     }
-    if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "busy", "Waiting for this Mac…", t.ink2) }
+    if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "busy", t.word("Waiting for this Mac…"), t.ink2) }
     v.col("identity", ui.Box { gap: ftll.design.SPACE_X6, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X6) }) { mut v =>
         ftll.design.rule(mut v, t, "before")
         v.row("role", ui.Box { align: .Center, gap: ftll.design.SPACE_X5, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
             ftll.design.icon(mut v, "mac", ftll.design.GLYPH_LAPTOP, t.ink2, ftll.design.SIZE_SWARM_AGENT)
-            let title = if local { "This Mac runs your construct" } else if p.construct.is_empty() { "Not connected" } else { "Connected to your construct on ${p.construct}" }
-            let detail = if local { "Your projects, threads and accounts live here." } else { "This Mac is a viewer. Your construct assigns work to the machines in your fleet." }
+            let title = if local { t.word("This Mac runs your construct") } else if p.construct.is_empty() { t.word("Not connected") } else { "Connected to your construct on ${p.construct}" }
+            let detail = if local { t.word("Your projects, threads and accounts live here.") } else { t.word("This Mac is a viewer. Your construct assigns work to the machines in your fleet.") }
             v.col("summary", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                 ftll.design.label(mut v, t, "role", title, ftll.design.TEXT_DEVICE_TITLE, t.ink)
                 ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.TEXT_UI)
             }
             if p.connection.phase is .Connected || p.connection.phase is .Back {
-                let route = match p.connection.route { .Local => "This Mac", .Lan => "LAN", .Direct => "Direct", .Ssh => "SSH", _ => "Relay" }
+                let route = match p.connection.route { .Local => t.word("This Mac"), .Lan => "LAN", .Direct => t.word("Direct"), .Ssh => "SSH", _ => t.word("Relay") }
                 let link = if p.connection.round_trip is .Some(ms) { "$route · $ms ms" } else { route }
                 ftll.design.label(mut v, t, "link", link, ftll.design.TEXT_CODE, t.live)
             }
@@ -171,22 +171,22 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         ftll.design.rule(mut v, t, "after")
     }
     v.row("stored", ui.Box { align: .Center, min_h: ftll.design.SIZE_ROW_TWO }) { mut v =>
-        ftll.design.label(mut v, t, "title", "Stored on this Mac", ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.label(mut v, t, "title", t.word("Stored on this Mac"), ftll.design.FONT_BODY_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "show", "Show in Finder", mac_msg(.Reveal), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "show", t.word("Show in Finder"), mac_msg(.Reveal), ftll.design.Button { tone: .Quiet })
     }
     v.col("storage", ui.Box {}) { mut v =>
         let paths = survey.folders.keys()
         paths.sort()
         for i in 0..paths.len() {
             let path = paths[i]
-            let label = if path.contains("Application Support") || path.contains(".config/") { "Preferences" } else if local { "Construct data" } else { "Pairing data" }
+            let label = if path.contains("Application Support") || path.contains(".config/") { t.word("Preferences") } else if local { t.word("Construct data") } else { t.word("Pairing data") }
             mac_line(t, mut v, label, path, mac_size(survey.folders.lookup(path) ?? 0), i)
         }
-        mac_line(t, mut v, "Keychain", "The macOS Keychain", "${survey.accounts} items")
-        mac_line(t, mut v, "Login service", if survey.services.is_empty() { "Off" } else { std.text.join(survey.services, ", ") })
-        if survey.shim is .Some(path) { mac_line(t, mut v, "Command line", path) }
-        if survey.port is .Some(port) { mac_line(t, mut v, "Local port", "$port") }
+        mac_line(t, mut v, t.word("Keychain"), t.word("The macOS Keychain"), "${survey.accounts} items")
+        mac_line(t, mut v, t.word("Login service"), if survey.services.is_empty() { t.word("Off") } else { std.text.join(survey.services, ", ") })
+        if survey.shim is .Some(path) { mac_line(t, mut v, t.word("Command line"), path) }
+        if survey.port is .Some(port) { mac_line(t, mut v, t.word("Local port"), "$port") }
         ftll.design.rule(mut v, t, "end")
     }
     if p.mac.review is .Some(task) {
@@ -194,27 +194,27 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         return
     }
     v.row("remove", ui.Box { align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.row(mut v, t, "label", "Remove FTLL from this Mac", ftll.design.Row {
-            detail: if local { "Stop the Construct and delete its local data." } else { "Delete local data and disconnect from your construct. Your threads will keep running." } })
-        ftll.design.button(mut v, t, "review", "Remove FTLL…", mac_msg(.Remove))
+        ftll.design.row(mut v, t, "label", t.word("Remove FTLL from this Mac"), ftll.design.Row {
+            detail: if local { t.word("Stop the Construct and delete its local data.") } else { t.word("Delete local data and disconnect from your construct. Your threads will keep running.") } })
+        ftll.design.button(mut v, t, "review", t.word("Remove FTLL…"), mac_msg(.Remove))
     }
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        if local { ftll.design.button(mut v, t, "backups", "Backups", .Preferences(.Page(.Backups))) }
-        if survey.shim.is_none() && !p.host.installing && !p.host.installed && p.host.active { ftll.design.button(mut v, t, "cli", "Install the command line tool", .Preferences(.InstallCli)) }
-        ftll.design.button(mut v, t, "refresh", "Refresh", mac_msg(.Refresh))
+        if local { ftll.design.button(mut v, t, "backups", t.word("Backups"), .Preferences(.Page(.Backups))) }
+        if survey.shim.is_none() && !p.host.installing && !p.host.installed && p.host.active { ftll.design.button(mut v, t, "cli", t.word("Install the command line tool"), .Preferences(.InstallCli)) }
+        ftll.design.button(mut v, t, "refresh", t.word("Refresh"), mac_msg(.Refresh))
     }
 }
 
 priv fn mac_confirmation(p: Preferences, survey: MacSurvey, task: MacTask, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let remove = task == .Remove
-    let label = if remove { "Remove FTLL" } else { "Change role" }
-    let detail = if remove { "This deletes the listed folders and FTLL Keychain items and removes the login service and command line tool. This can’t be undone." }
-        else if task == .Role(false) { "Stop your construct and its login service. The data stays on this Mac. You’ll need to connect to another construct." }
-        else { "Disconnect from the current construct and run one on this Mac." }
+    let label = if remove { t.word("Remove FTLL") } else { t.word("Change role") }
+    let detail = if remove { t.word("This deletes the listed folders and FTLL Keychain items and removes the login service and command line tool. This can’t be undone.") }
+        else if task == .Role(false) { t.word("Stop your construct and its login service. The data stays on this Mac. You’ll need to connect to another construct.") }
+        else { t.word("Disconnect from the current construct and run one on this Mac.") }
     ftll.design.paragraph(mut v, t, "warning", detail, if remove { t.failure } else { t.ink })
     if survey.local == .Some(true) || p.local {
-        let backup = if p.services.backup is .Some(status) && status.last() is .Some(entry) { entry.name.clone() } else { "No backup confirmed" }
-        ftll.design.row(mut v, t, "backup", "Last backup", ftll.design.Row { meta: backup })
+        let backup = if p.services.backup is .Some(status) && status.last() is .Some(entry) { entry.name.clone() } else { t.word("No backup confirmed") }
+        ftll.design.row(mut v, t, "backup", t.word("Last backup"), ftll.design.Row { meta: backup })
     }
     if remove && (survey.local != .Some(false) || p.local) {
         let prompt = "Type ${p.construct} to confirm"
@@ -223,7 +223,7 @@ priv fn mac_confirmation(p: Preferences, survey: MacSurvey, task: MacTask, t: ft
     }
     if p.mac.busy.is_none() {
         v.row("confirm", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.button(mut v, t, "cancel", "Cancel", mac_msg(.Cancel))
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), mac_msg(.Cancel))
             if !remove || mac_can_remove(p, survey) {
                 ftll.design.button(mut v, t, "confirm", label, mac_msg(.Confirm(p.mac.serial)), ftll.design.Button { tone: if remove { .Destructive } else { .Primary } })
             }

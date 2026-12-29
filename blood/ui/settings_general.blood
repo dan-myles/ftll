@@ -27,7 +27,7 @@ priv fn general_view(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     for d in p.rows {
         ftll.design.rule(mut v, t, "rule-${d.key}")
         let row = d.clone()
-        if d.key == "editor.default" { row.about = "Use this editor when it’s available." }
+        if d.key == "editor.default" { row.about = t.word("Use this editor when it’s available.") }
         setting_row(p, row, t, mut v)
     }
     v.spacer("gap", .Fill, .Fixed(ftll.design.SPACE_X5))

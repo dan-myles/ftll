@@ -141,7 +141,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
         let model = s.models[i]
         ftll.design.rule(mut v, t, "rule-$i")
         v.row("model-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            let name = model.model.clone() ?? "OpenCode default"
+            let name = model.model.clone() ?? t.word("OpenCode default")
             let output = usage_total(model.usage.output, model.usage.reasoning)
             let detail = if es { "${usage_count(model.usage.input)} de entrada · ${usage_count(output)} de salida · ${usage_count(model.usage.cache_read)} leídos de caché · ${usage_count(model.usage.cache_write)} escritos en caché" }
                 else { "${usage_count(model.usage.input)} in · ${usage_count(output)} out · ${usage_count(model.usage.cache_read)} cache read · ${usage_count(model.usage.cache_write)} cache write" }
@@ -159,18 +159,18 @@ priv fn app_update_view(connection: Connection, t: ftll.design.Theme, mut v: ui.
     if connection.phase is .Upgrade { version,host: false,installing } {
         v.row("app-ready", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.row(mut v, t, "app-version", "FTLL $version for this Mac",
-                ftll.design.Row { detail: if installing { "Installing…" } else { "Restart FTLL to finish updating." } })
-            if !installing { ftll.design.button(mut v, t, "restart", "Restart to update", link_msg(.Upgrade)) }
+                ftll.design.Row { detail: if installing { t.word("Installing…") } else { t.word("Restart FTLL to finish updating.") } })
+            if !installing { ftll.design.button(mut v, t, "restart", t.word("Restart to update"), link_msg(.Upgrade)) }
         }
     } else if connection.updating {
-        ftll.design.paragraph(mut v, t, "app-busy", "Downloading and verifying the app…", t.ink2)
+        ftll.design.paragraph(mut v, t, "app-busy", t.word("Downloading and verifying the app…"), t.ink2)
     } else if connection.offer is .Some(offer) && (connection.phase is .Connected || connection.phase is .Back) {
         v.row("app", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.row(mut v, t, "app-version", "FTLL ${offer.version} for this Mac",
-                ftll.design.Row { detail: "Choose Download to keep working until you’re ready to restart." })
-            ftll.design.button(mut v, t, "app-download", "Download", link_msg(.MatchApp(false)))
+                ftll.design.Row { detail: t.word("Choose Download to keep working until you’re ready to restart.") })
+            ftll.design.button(mut v, t, "app-download", t.word("Download"), link_msg(.MatchApp(false)))
             if offer.build.is_some() {
-                ftll.design.button(mut v, t, "app-restart", "Restart to update", link_msg(.MatchApp(true)))
+                ftll.design.button(mut v, t, "app-restart", t.word("Restart to update"), link_msg(.MatchApp(true)))
             }
         }
     }
@@ -178,8 +178,8 @@ priv fn app_update_view(connection: Connection, t: ftll.design.Theme, mut v: ui.
 
 priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let line = match status.phase {
-        .Idle => if status.available.is_some() { "Update available" } else if status.checked.is_some() { "Up to date" } else { "Not checked yet" }
-        .Checking => "Checking for updates"
+        .Idle => if status.available.is_some() { t.word("Update available") } else if status.checked.is_some() { t.word("Up to date") } else { t.word("Not checked yet") }
+        .Checking => t.word("Checking for updates")
         .Downloading { version } => "Downloading $version"
         .Waiting { running, builds, .. } => "Waiting for $running turns and $builds builds"
         .Ready { version } => "Ready to install $version"
@@ -189,9 +189,9 @@ priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, m
     v.row("construct", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.row(mut v, t, "status", "Construct ${status.current}", ftll.design.Row { detail: line.clone() })
         if status.phase is .Ready && status.unsupported.is_none() {
-            ftll.design.button(mut v, t, "now", "Update now", .Preferences(.Service(.Update(.Now))))
+            ftll.design.button(mut v, t, "now", t.word("Update now"), .Preferences(.Service(.Update(.Now))))
         } else if status.phase is .Idle || status.phase is .Failed {
-            ftll.design.button(mut v, t, "check", "Check now", .Preferences(.Service(.Update(.Check))))
+            ftll.design.button(mut v, t, "check", t.word("Check now"), .Preferences(.Service(.Update(.Check))))
         }
     }
     if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.ink2) }
@@ -199,11 +199,11 @@ priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, m
         ftll.design.label(mut v, t, "version", release.version, ftll.design.FONT_BODY_STRONG, t.ink)
         ftll.design.paragraph(mut v, t, "notes", release.notes, t.ink2)
     }
-    ftll.design.button(mut v, t, "review", if status.fleet.is_some() { "Review update" } else { "View all machines" }, .Preferences(.ReviewUpdates))
+    ftll.design.button(mut v, t, "review", if status.fleet.is_some() { t.word("Review update") } else { t.word("View all machines") }, .Preferences(.ReviewUpdates))
     for machine in status.machines {
         ftll.design.row(mut v, t, machine.machine.value, machine.name, ftll.design.Row {
             meta: machine.version.clone() ?? "", status: .Some(if machine.online { .Online } else { .Offline }),
-            detail: machine.error.clone() ?? if machine.updating { "Updating" } else { "" }
+            detail: machine.error.clone() ?? if machine.updating { t.word("Updating") } else { "" }
         })
     }
 }

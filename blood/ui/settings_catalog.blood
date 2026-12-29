@@ -156,7 +156,7 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
         ftll.design.label(mut v, t, "name", d.title, ftll.design.FONT_BODY_STRONG, t.ink)
         ftll.design.paragraph(mut v, t, "help", d.about, t.ink2)
         if d.control is .Repositories && !(p.level is .Project) {
-            ftll.design.paragraph(mut v, t, "choose", "Choose a project above to edit its repositories.", t.ink3)
+            ftll.design.paragraph(mut v, t, "choose", t.word("Choose a project above to edit its repositories."), t.ink3)
         } else if p.catalog.key != d.key {
             for i in 0..value.len() {
                 if value.at_view(i) is .Some(item) {
@@ -165,9 +165,9 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
                 }
             }
             v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "edit", if d.control is .Models && value.len() == 0 { "Add model" } else { "Edit" }, .Preferences(.Catalog(.Open(d.key.clone()))))
+                ftll.design.button(mut v, t, "edit", if d.control is .Models && value.len() == 0 { t.word("Add model") } else { t.word("Edit") }, .Preferences(.Catalog(.Open(d.key.clone()))))
                 v.describe_label("Edit ${d.title}")
-                if changed { ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(d.key.clone(), .None))) }
+                if changed { ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None))) }
             }
         } else {
             let keys = columns(d.key)
@@ -175,8 +175,8 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
                 v.col("entry-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                     for j in 0..keys.len() {
                         let label = match keys[j] {
-                            "cache_read" => "Cache read", "cache_write" => "Cache write", "model" => "Model", "input" => "Input", "output" => "Output",
-                            "project" => "Project", "folder" => "Folder", "provider" => "Provider", "id" => "Model ID", _ => "Display name"
+                            "cache_read" => t.word("Cache read"), "cache_write" => t.word("Cache write"), "model" => t.word("Model"), "input" => t.word("Input"), "output" => t.word("Output"),
+                            "project" => t.word("Project"), "folder" => t.word("Folder"), "provider" => t.word("Provider"), "id" => t.word("Model ID"), _ => t.word("Display name")
                         }
                         v.row(keys[j], ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                             ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI, t.ink2)
@@ -186,16 +186,16 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
                         }
                     }
                     v.row("order", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                        if i > 0 { ftll.design.button(mut v, t, "up", "Move up", .Preferences(.Catalog(.Shift(i, i - 1)))) }
-                        if i + 1 < p.catalog.rows.len() { ftll.design.button(mut v, t, "down", "Move down", .Preferences(.Catalog(.Shift(i, i + 1)))) }
-                        ftll.design.button(mut v, t, "remove", "Remove", .Preferences(.Catalog(.Remove(i))))
+                        if i > 0 { ftll.design.button(mut v, t, "up", t.word("Move up"), .Preferences(.Catalog(.Shift(i, i - 1)))) }
+                        if i + 1 < p.catalog.rows.len() { ftll.design.button(mut v, t, "down", t.word("Move down"), .Preferences(.Catalog(.Shift(i, i + 1)))) }
+                        ftll.design.button(mut v, t, "remove", t.word("Remove"), .Preferences(.Catalog(.Remove(i))))
                     }
                 }
             }
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "add", "Add", .Preferences(.Catalog(.Add)))
-                ftll.design.button(mut v, t, "save", "Save", .Preferences(.Catalog(.Save)), ftll.design.Button { tone: .Primary })
-                ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Catalog(.Cancel)))
+                ftll.design.button(mut v, t, "add", t.word("Add"), .Preferences(.Catalog(.Add)))
+                ftll.design.button(mut v, t, "save", t.word("Save"), .Preferences(.Catalog(.Save)), ftll.design.Button { tone: .Primary })
+                ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Catalog(.Cancel)))
             }
         }
     }
@@ -203,10 +203,10 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
 
 priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if p.menu != d.key {
-        ftll.design.button(mut v, t, "discover", "Choose a model", .Preferences(.Catalog(.Discover(d.key.clone()))))
+        ftll.design.button(mut v, t, "discover", t.word("Choose a model"), .Preferences(.Catalog(.Discover(d.key.clone()))))
         return
     }
-    ftll.design.button(mut v, t, "hide", "Close models", .Preferences(.Menu(d.key.clone())))
+    ftll.design.button(mut v, t, "hide", t.word("Close models"), .Preferences(.Menu(d.key.clone())))
     let query = if p.editing == d.key { std.text.lower(p.draft.trim()) } else { "" }
     let found: u64 = 0
     let items = if p.page == .Providers {
@@ -223,10 +223,10 @@ priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
             ftll.design.button(mut v, t, id, title, .Preferences(.Set(d.key.clone(), .Some(.Str { value: id.clone() }))))
             v.describe_click_label("Use $title from ${provider.name}")
             found += 1
-            if found == 12 { ftll.design.paragraph(mut v, t, "refine", "Type to filter the catalog.", t.ink2); return }
+            if found == 12 { ftll.design.paragraph(mut v, t, "refine", t.word("Type to filter the catalog."), t.ink2); return }
         }
     }
-    if found == 0 && !items.is_empty() { ftll.design.paragraph(mut v, t, "none", "No matching models.", t.ink2) }
+    if found == 0 && !items.is_empty() { ftll.design.paragraph(mut v, t, "none", t.word("No matching models."), t.ink2) }
 }
 
 priv fn choose_repository(p: Preferences, index: u64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
@@ -239,6 +239,6 @@ priv fn choose_repository(p: Preferences, index: u64, t: ftll.design.Theme, mut 
         }
     }
     let key = "repository-$index"
-    ftll.design.select(mut v, t, "projects", "Choose project", values, selected, p.menu == key, .Preferences(.Menu(key)),
+    ftll.design.select(mut v, t, "projects", t.word("Choose project"), values, selected, p.menu == key, .Preferences(.Menu(key)),
         |i| .Preferences(.Catalog(.Change(index, 0, values[i].clone()))))
 }

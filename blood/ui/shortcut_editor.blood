@@ -129,17 +129,17 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
     let e = app.shortcuts
     let disabled = e.saving || !app.keymap.error.is_empty()
     v.row("heading",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.label(mut v,t,"keys","Keybindings",ftll.design.BRAND_PAGE_TITLE,t.ink)
+        ftll.design.label(mut v,t,"keys",t.word("Keybindings"),ftll.design.BRAND_PAGE_TITLE,t.ink)
         v.spacer("gap",.Fill,.Hug)
-        if e.saving { ftll.design.label(mut v,t,"saving","Saving…",ftll.design.TEXT_UI,t.ink2) }
+        if e.saving { ftll.design.label(mut v,t,"saving",t.word("Saving…"),ftll.design.TEXT_UI,t.ink2) }
         else if !disabled && !app.keymap.rules.is_empty() {
-            if e.confirm { ftll.design.button(mut v,t,"cancel","Cancel",.Shortcut(.Cancel)) }
-            ftll.design.button(mut v,t,"clear",if e.confirm { "Clear all custom shortcuts" } else { "Reset all" },.Shortcut(.Clear))
+            if e.confirm { ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.Shortcut(.Cancel)) }
+            ftll.design.button(mut v,t,"clear",if e.confirm { t.word("Clear all custom shortcuts") } else { t.word("Reset all") },.Shortcut(.Clear))
         }
     }
     if !app.keymap.error.is_empty() { ftll.design.paragraph(mut v,t,"invalid",app.keymap.error,t.failure) }
-    ftll.design.field(mut v,t,"filter","Search commands or shortcuts",e.filter,|move q| .Shortcut(.Filter(move q)))
-    ftll.design.label(mut v,t,"help","Choose a shortcut, then press new keys. Delete unbinds it. Esc cancels.",ftll.design.TEXT_UI,t.ink2)
+    ftll.design.field(mut v,t,"filter",t.word("Search commands or shortcuts"),e.filter,|move q| .Shortcut(.Filter(move q)))
+    ftll.design.label(mut v,t,"help",t.word("Choose a shortcut, then press new keys. Delete unbinds it. Esc cancels."),ftll.design.TEXT_UI,t.ink2)
     let entries = command_titles(app)
     let _ = bindings(app,mut entries)
     let conflicts = shortcut_conflicts(app,mut entries)
@@ -148,11 +148,11 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
         if !query.is_empty() && !std.text.lower("${entry.title} ${entry.id} ${entry.shortcut}").contains(query) { continue }
         let id = entry.id
         let changed = for rule in app.keymap.rules { if rule.id == id { break true } } else { false }
-        let label = if e.recording == id { "Press keys…" } else if entry.shortcut.is_empty() { "Not bound" } else { entry.shortcut.clone() }
+        let label = if e.recording == id { t.word("Press keys…") } else if entry.shortcut.is_empty() { t.word("Not bound") } else { entry.shortcut.clone() }
         v.row(id,ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v,t,"name",entry.title,ftll.design.TEXT_UI,t.ink)
             v.spacer("gap",.Fill,.Hug)
-            if changed && !disabled { ftll.design.button(mut v,t,"reset","Reset",.Shortcut(.Reset(id.clone())),ftll.design.Button { tone: .Quiet }) }
+            if changed && !disabled { ftll.design.button(mut v,t,"reset",t.word("Reset"),.Shortcut(.Reset(id.clone())),ftll.design.Button { tone: .Quiet }) }
             let field = v.scope_id().child("key")
             let style = v.style(ui.Style { bg: .Some(t.well), font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink), radius: ftll.design.RADIUS_CONTROL })
             v.button_box("key",label,.Fixed(135.0),.Fixed(ftll.design.SIZE_FIELD),style,.Shortcut(.Record(id.clone(),field)))
@@ -162,7 +162,7 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
             v.row("conflict-$id",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v,t,"note","Also assigned to $other",ftll.design.TEXT_UI,t.failure)
                 v.spacer("gap",.Fill,.Hug)
-                ftll.design.button(mut v,t,"other","Unbind the other",.Shortcut(.Unbind(other.clone())))
+                ftll.design.button(mut v,t,"other",t.word("Unbind the other"),.Shortcut(.Unbind(other.clone())))
             }
         }
         ftll.design.rule(mut v,t,"after-$id")

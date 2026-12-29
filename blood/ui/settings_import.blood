@@ -27,11 +27,11 @@ priv fn local_result(mut p: Preferences, machine: ftll.protocol.MachineId, crede
 }
 
 priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    ftll.design.paragraph(mut v, t, "intro", "Choose a machine to look for existing agent accounts.", t.ink2)
+    ftll.design.paragraph(mut v, t, "intro", t.word("Choose a machine to look for existing agent accounts."), t.ink2)
     let machines: Vec<ftll.protocol.MachineId> = []
     for level in p.targets { if level is .Machine { machine } { machines.push(machine.clone()) } }
     if p.setup.open && p.setup.report is .Some(report) && !machines.contains(report.machine) { machines.push(report.machine.clone()) }
-    if machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines available.", t.ink2) }
+    if machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", t.word("No machines available."), t.ink2) }
     if !machines.is_empty() && p.vault.source.is_none() { v.key(.Enter, ui.Mods {}, vault_msg(.Inspect(machines[0].clone()))) }
     for machine in machines {
         ftll.design.button(mut v, t, "from-${machine.value}", machine.value, vault_msg(.Inspect(machine.clone())))
@@ -44,9 +44,9 @@ priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         }
     }
     if !p.vault.picked.is_empty() {
-        ftll.design.paragraph(mut v, t, "scope", "Imported accounts will be available on all machines.", t.ink2)
+        ftll.design.paragraph(mut v, t, "scope", t.word("Imported accounts will be available on all machines."), t.ink2)
         v.key(.Enter, ui.Mods { cmd: true }, vault_msg(.ConfirmImport))
-        ftll.design.button(mut v, t, "import", "Import selected accounts", vault_msg(.ConfirmImport), ftll.design.Button { tone: .Primary, hint: "⌘↵" })
+        ftll.design.button(mut v, t, "import", t.word("Import selected accounts"), vault_msg(.ConfirmImport), ftll.design.Button { tone: .Primary, hint: "⌘↵" })
     }
-    ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), vault_msg(.Cancel))
 }

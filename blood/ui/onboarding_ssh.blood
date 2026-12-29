@@ -32,16 +32,16 @@ priv fn setup_ssh_view(app: App, mut v: ui.View<Msg>) {
                 if s.change is .Some(review) && review.command is .Machine(.SshAdd { .. }) {
                     ftll.design.heading(mut v, t, "title", review.title)
                     ftll.design.paragraph(mut v, t, "detail", review.detail, t.ink2)
-                    ftll.design.button(mut v, t, "cancel", "Cancel", .Machines(.Cancel))
+                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Machines(.Cancel))
                     ftll.design.button(mut v, t, "confirm", review.action, .Machines(.Confirm), ftll.design.Button { tone: .Primary })
                     return
                 }
                 if s.fleet is .Some(fleet) {
-                    if !fleet.admin { ftll.design.paragraph(mut v, t, "access", "An administrator can add machines.", t.ink2) }
+                    if !fleet.admin { ftll.design.paragraph(mut v, t, "access", t.word("An administrator can add machines."), t.ink2) }
                     else if s.page == .Ssh { machine_actions(app, fleet, mut v) }
-                } else if s.error.is_empty() { ftll.design.paragraph(mut v, t, "loading", "Reading machines…", t.ink2) }
+                } else if s.error.is_empty() { ftll.design.paragraph(mut v, t, "loading", t.word("Reading machines…"), t.ink2) }
                 if !s.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", s.receipt, t.ink) }
-                ftll.design.button(mut v, t, "back", "Back to setup", .Preferences(.SetupSsh(false)))
+                ftll.design.button(mut v, t, "back", t.word("Back to setup"), .Preferences(.SetupSsh(false)))
             }
         }
     }

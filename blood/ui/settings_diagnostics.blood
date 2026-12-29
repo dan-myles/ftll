@@ -107,13 +107,13 @@ priv fn health_report(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
             v.row("machine", ui.Box { align: .Center }) { mut v =>
                 ftll.design.row(mut v, t, "name", m.display_name(), ftll.design.Row { status: .Some(if online { .Online } else { .Offline }) })
                 if online {
-                    let text = if checks.fixing.contains(id) { "Installing OpenCode…" } else if busy { "Checking…" } else { "Run checks" }
+                    let text = if checks.fixing.contains(id) { t.word("Installing OpenCode…") } else if busy { t.word("Checking…") } else { t.word("Run checks") }
                     ftll.design.button(mut v, t, "check", text, .Preferences(.Health(.Check(m.id.clone()))), ftll.design.Button { look: if busy { .Disabled } else { .Rest } })
                 }
             }
             if checks.errors.lookup(id) is .Some(error) { ftll.design.paragraph(mut v, t, "error", error, t.failure); return }
             let .Some(report) = checks.reports.get_view(id) else { return }
-            if !online { ftll.design.paragraph(mut v, t, "previous", "Last checked while online", t.ink2) }
+            if !online { ftll.design.paragraph(mut v, t, "previous", t.word("Last checked while online"), t.ink2) }
             for i in 0..report.findings.len() {
                 let finding = report.findings[i]
                 let status: ftll.design.Status = match finding.verdict { .Ok => .Done, .Note => .Idle, .Fail => .Failed }

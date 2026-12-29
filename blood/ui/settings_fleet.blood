@@ -42,13 +42,13 @@ priv fn swarms_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftl
         let command: ftll.protocol.hub.Command = if enabled { .Disable { project: project.clone() } } else { .Enable { project: project.clone() } }
         ftll.design.rule(mut v, t, "rule-$name")
         v.row(name, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: if enabled { "Running" } else { "Off" }, status: .Some(if enabled { .Running } else { .Idle }) })
-            ftll.design.label(mut v, t, "label", "Allow messages", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: if enabled { t.word("Running") } else { t.word("Off") }, status: .Some(if enabled { .Running } else { .Idle }) })
+            ftll.design.label(mut v, t, "label", t.word("Allow messages"), ftll.design.TEXT_UI, t.ink2)
             ftll.design.switch(mut v, t, "messages", "Allow messages to $name", allow, .Preferences(.Swarm(.Configure {
                 project: project.clone(), settings: ftll.protocol.hub.project.Settings { accept_messages: .Some(!allow) }
             })))
-            if enabled { ftll.design.button(mut v, t, "open", "Open", .Hub(.Project(project.clone()))) }
-            ftll.design.button(mut v, t, "toggle", if enabled { "Stop swarm" } else { "Start swarm" }, .Preferences(.Swarm(move command)))
+            if enabled { ftll.design.button(mut v, t, "open", t.word("Open"), .Hub(.Project(project.clone()))) }
+            ftll.design.button(mut v, t, "toggle", if enabled { t.word("Stop swarm") } else { t.word("Start swarm") }, .Preferences(.Swarm(move command)))
         }
     }
 }
@@ -59,17 +59,17 @@ priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll
             machine_rows(p, t, mut v)
             if !p.fleet.admin { return true }
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "pair", "Pair a machine", .Preferences(.Machines("pair")))
-                ftll.design.button(mut v, t, "ssh", "Add over SSH", .Preferences(.Machines("ssh")))
+                ftll.design.button(mut v, t, "pair", t.word("Pair a machine"), .Preferences(.Machines("pair")))
+                ftll.design.button(mut v, t, "ssh", t.word("Add over SSH"), .Preferences(.Machines("ssh")))
                 ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open)))
             }
             if p.fleet.network is .Some(network) {
-                ftll.design.label(mut v, t, "reach", "Who can connect", ftll.design.FONT_BODY_STRONG, t.ink)
+                ftll.design.label(mut v, t, "reach", t.word("Who can connect"), ftll.design.FONT_BODY_STRONG, t.ink)
                 if network.reach_fixed is .Some(reason) { ftll.design.paragraph(mut v, t, "fixed", reason, t.ink2) }
                 else if network.reach is .Some(reach) {
                     v.row("lan", ui.Box { align: .Center }) { mut v =>
-                        ftll.design.row(mut v, t, "name", "Allow local network connections")
-                        ftll.design.switch(mut v, t, "reach", "Allow local network connections", reach == .Lan,
+                        ftll.design.row(mut v, t, "name", t.word("Allow local network connections"))
+                        ftll.design.switch(mut v, t, "reach", t.word("Allow local network connections"), reach == .Lan,
                             .Preferences(.Reach(if reach == .Lan { .ThisMachine } else { .Lan })))
                     }
                 }

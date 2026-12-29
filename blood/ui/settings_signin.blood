@@ -180,7 +180,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
 priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let form = p.login
     if form.provider.is_empty() {
-        ftll.design.label(mut v, t, "heading", "Add a subscription", ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.label(mut v, t, "heading", t.word("Add a subscription"), ftll.design.FONT_BODY_STRONG, t.ink)
         let offered = false
         for provider in p.providers {
             if !form.only.is_empty() && form.only != provider.id { continue }
@@ -190,64 +190,64 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 offered = true
                 v.row("${provider.id}-$id", ui.Box { align: .Center }) { mut v =>
                     ftll.design.row(mut v, t, "name", provider.name, ftll.design.Row { detail: method.label.clone() })
-                    ftll.design.button(mut v, t, "choose", "Sign in", login_msg(.Choose(provider.id.clone(), id.clone())))
+                    ftll.design.button(mut v, t, "choose", t.word("Sign in"), login_msg(.Choose(provider.id.clone(), id.clone())))
                     v.describe_label("Sign in to ${provider.name}")
                 }
             }
         }
         if !offered {
             let loading = p.remote.live && p.remote.latest.lookup("providers") is .Some(id) && p.remote.pending.get_view(id).is_some()
-            ftll.design.paragraph(mut v, t, "methods", if loading { "Checking sign-in methods…" } else { "No sign-in methods available on the construct." }, t.ink2)
+            ftll.design.paragraph(mut v, t, "methods", if loading { t.word("Checking sign-in methods…") } else { t.word("No sign-in methods available on the construct.") }, t.ink2)
         }
     } else {
-        let title = if form.wait is .Some(flow) && flow.paste == .Some(true) { "Paste the sign-in response" }
-            else if form.done { "Signed in" } else if !form.result.is_empty() { "Sign-in failed" } else { "Sign in to ${form.provider}" }
+        let title = if form.wait is .Some(flow) && flow.paste == .Some(true) { t.word("Paste the sign-in response") }
+            else if form.done { t.word("Signed in") } else if !form.result.is_empty() { t.word("Sign-in failed") } else { "Sign in to ${form.provider}" }
         ftll.design.label(mut v, t, "provider", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
         v.describe_heading()
         if form.wait is .Some(flow) {
             let provider = for item in p.providers { if item.id == form.provider { break item.name.clone() } } else { form.provider.clone() }
             ftll.design.label(mut v, t, "service", provider, ftll.design.FONT_SUBHEAD, t.ink)
-            let instruction = if flow.paste == .Some(true) { "Sign in, then paste the code the page shows." } else { "Finish signing in on ${flow.machine.value}." }
+            let instruction = if flow.paste == .Some(true) { t.word("Sign in, then paste the code the page shows.") } else { "Finish signing in on ${flow.machine.value}." }
             ftll.design.paragraph(mut v, t, "status", instruction, t.ink2)
             if p.remote.live && !flow.url.is_empty() && p.local && (p.fleet.home.is_none() || p.fleet.home == .Some(flow.machine.clone())) {
-                ftll.design.button(mut v, t, "browser", "Open sign-in page", .Preferences(.BrowserLogin))
+                ftll.design.button(mut v, t, "browser", t.word("Open sign-in page"), .Preferences(.BrowserLogin))
             } else if p.remote.live && !flow.url.is_empty() {
-                ftll.design.button(mut v, t, "link", "Copy sign-in link", .Preferences(.CopyLogin(false)))
+                ftll.design.button(mut v, t, "link", t.word("Copy sign-in link"), .Preferences(.CopyLogin(false)))
             }
             if p.remote.live && flow.code.is_some() {
-                ftll.design.button(mut v, t, "challenge", "Copy device code", .Preferences(.CopyLogin(true)))
+                ftll.design.button(mut v, t, "challenge", t.word("Copy device code"), .Preferences(.CopyLogin(true)))
             }
-            if form.busy { ftll.design.paragraph(mut v, t, "waiting", "Waiting for sign-in", t.ink2) }
+            if form.busy { ftll.design.paragraph(mut v, t, "waiting", t.word("Waiting for sign-in"), t.ink2) }
             else if flow.paste == .Some(true) {
-                ftll.design.label(mut v, t, "prompt", "Response", ftll.design.TEXT_UI_STRONG, t.ink)
-                masked_field(p.vault, t, mut v, "Response from the browser")
-                ftll.design.paragraph(mut v, t, "once", "This response is used once to finish signing in.", t.ink2)
+                ftll.design.label(mut v, t, "prompt", t.word("Response"), ftll.design.TEXT_UI_STRONG, t.ink)
+                masked_field(p.vault, t, mut v, t.word("Response from the browser"))
+                ftll.design.paragraph(mut v, t, "once", t.word("This response is used once to finish signing in."), t.ink2)
                 v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
                     v.spacer("space", .Fill, .Hug)
-                    ftll.design.button(mut v, t, "cancel", "Cancel", login_msg(.Cancel))
-                    ftll.design.button(mut v, t, "submit", "Finish sign-in", vault_msg(.Save), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), login_msg(.Cancel))
+                    ftll.design.button(mut v, t, "submit", t.word("Finish sign-in"), vault_msg(.Save), ftll.design.Button { tone: .Primary })
                 }
                 return
             }
             else {
                 v.key(.Enter, ui.Mods {}, login_msg(.Wait))
-                ftll.design.button(mut v, t, "wait", "Check sign-in", login_msg(.Wait))
+                ftll.design.button(mut v, t, "wait", t.word("Check sign-in"), login_msg(.Wait))
             }
         } else if form.busy {
-            ftll.design.paragraph(mut v, t, "starting", "Requesting sign-in details…", t.ink2)
+            ftll.design.paragraph(mut v, t, "starting", t.word("Requesting sign-in details…"), t.ink2)
         } else if !form.result.is_empty() {
             ftll.design.paragraph(mut v, t, "result", form.result, if form.done { t.live } else { t.failure })
-            if !form.done { ftll.design.button(mut v, t, "retry", "Try again", login_msg(if form.questions.is_empty() { .Start } else { .Restart })) }
+            if !form.done { ftll.design.button(mut v, t, "retry", t.word("Try again"), login_msg(if form.questions.is_empty() { .Start } else { .Restart })) }
         } else if form.index < form.questions.len() {
             question_view(p, t, mut v)
         } else {
-            if !form.questions.is_empty() { ftll.design.button(mut v, t, "restart", "Change answers", login_msg(.Restart)) }
+            if !form.questions.is_empty() { ftll.design.button(mut v, t, "restart", t.word("Change answers"), login_msg(.Restart)) }
             v.key(.Enter, ui.Mods {}, login_msg(.Start))
-            ftll.design.field(mut v, t, "name", "Account name", p.vault.label, |move s| vault_msg(.Label(move s)))
-            v.describe_label("Account name")
-            ftll.design.button(mut v, t, "start", "Sign in", login_msg(.Start))
+            ftll.design.field(mut v, t, "name", t.word("Account name"), p.vault.label, |move s| vault_msg(.Label(move s)))
+            v.describe_label(t.word("Account name"))
+            ftll.design.button(mut v, t, "start", t.word("Sign in"), login_msg(.Start))
         }
     }
     if form.done { v.key(.Enter, ui.Mods {}, login_msg(.Cancel)) }
-    ftll.design.button(mut v, t, "cancel", if form.done { "Done" } else { "Cancel" }, login_msg(.Cancel))
+    ftll.design.button(mut v, t, "cancel", if form.done { t.word("Done") } else { t.word("Cancel") }, login_msg(.Cancel))
 }

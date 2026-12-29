@@ -64,7 +64,7 @@ priv fn question_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
     ftll.design.paragraph(mut v, t, "question", q.title, t.ink)
     if q.options.is_empty() {
         masked_field(p.vault, t, mut v, if q.placeholder.is_empty() { q.title.clone() } else { q.placeholder.clone() })
-        ftll.design.button(mut v, t, "next", "Continue", login_msg(.Answer(index, .None)))
+        ftll.design.button(mut v, t, "next", t.word("Continue"), login_msg(.Answer(index, .None)))
     } else {
         for i in 0..q.options.len() {
             let option = q.options[i]
@@ -73,5 +73,5 @@ priv fn question_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
                 ftll.design.Button { tone: if preferred { .Primary } else { .Quiet } })
         }
     }
-    if index > 0 { ftll.design.button(mut v, t, "restart", "Start over", login_msg(.Restart)) }
+    if index > 0 { ftll.design.button(mut v, t, "restart", t.word("Start over"), login_msg(.Restart)) }
 }

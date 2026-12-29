@@ -60,7 +60,7 @@ priv fn import_entry(item: ftll.protocol.setup.Found, kept: bool, t: ftll.design
                     let hint = if missing { "Algunos no tienen valor aquí. Asígnalo después en Ajustes." } else { "Se guarda cifrado en el constructo y nunca se muestra." }
                     "Parece un secreto: $names. $hint"
                 } else {
-                    let hint = if missing { "Some have no value here. Set them later in Settings." } else { "Stored encrypted on the construct, never shown." }
+                    let hint = if missing { t.word("Some have no value here. Set them later in Settings.") } else { t.word("Stored encrypted on the construct, never shown.") }
                     "Looks like a secret: $names. $hint"
                 }
                 ftll.design.paragraph(mut v, t, "secrets", text, t.ink3, ftll.design.TEXT_UI)
@@ -137,7 +137,7 @@ priv fn import_count(t: ftll.design.Theme, count: u64) -> str {
 priv fn copying_import(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
     let es = t.language == .Spanish
     if es { setup_copy(t, mut v, form_width, "Copiando tu configuración…", "FTLL está importando los elementos que elegiste.") }
-    else { setup_copy(t, mut v, form_width, "Copying your setup…", "FTLL is importing the items you selected.") }
+    else { setup_copy(t, mut v, form_width, t.word("Copying your setup…"), t.word("FTLL is importing the items you selected.")) }
     let count = import_count(t, ob.chosen.len())
     setup_running(ob, t, mut v, if es { "Copiando $count" } else { "Copying $count" })
     let selected = import_selection(ob)
@@ -153,7 +153,7 @@ priv fn copying_import(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>
 priv fn import_receipt(ob: Onboarding, receipt: ftll.protocol.setup.Imported, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
     let es = t.language == .Spanish
     if es { setup_copy(t, mut v, form_width, "Tu configuración está lista.", "Puedes revisar las reglas y herramientas importadas en Ajustes.") }
-    else { setup_copy(t, mut v, form_width, "Your setup is ready.", "Review imported rules and tools in Settings at any time.") }
+    else { setup_copy(t, mut v, form_width, t.word("Your setup is ready."), t.word("Review imported rules and tools in Settings at any time.")) }
     let kinds = ["rule:", "mcp:", "agent:", "skill:"]
     let labels = if es { ["Reglas de proyecto", "Servidores MCP", "Agentes", "Habilidades"] } else { ["Project rules", "MCP servers", "Agents", "Skills"] }
     v.col("summary", ui.Box {}) { mut v =>
@@ -170,13 +170,13 @@ priv fn import_receipt(ob: Onboarding, receipt: ftll.protocol.setup.Imported, t:
     ftll.design.paragraph(mut v, t, "loadout", loadout, t.ink2, ftll.design.TEXT_UI)
     if receipt.items.len() < ob.chosen.len() {
         let text = if es { "Algunos elementos ya no estaban disponibles. Vuelve a buscar para ver qué cambió." }
-            else { "Some selected items were no longer available. Scan again to check what changed." }
+            else { t.word("Some selected items were no longer available. Scan again to check what changed.") }
         ftll.design.paragraph(mut v, t, "changed", text, t.ink2, ftll.design.TEXT_UI)
     }
     let count = receipt.stored.len()
     if count > 0 {
         let text = if es { if count == 1 { "Tu constructo cifró 1 secreto." } else { "Tu constructo cifró $count secretos." } }
-            else if count == 1 { "Your construct encrypted 1 secret." } else { "Your construct encrypted $count secrets." }
+            else if count == 1 { t.word("Your construct encrypted 1 secret.") } else { "Your construct encrypted $count secrets." }
         ftll.design.paragraph(mut v, t, "encrypted", text, t.ink2, ftll.design.TEXT_UI)
     }
     if !receipt.unset.is_empty() {

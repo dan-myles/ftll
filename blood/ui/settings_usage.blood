@@ -34,7 +34,7 @@ priv fn usage_metrics(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme,
         cost += entry.cost
     }
     let labels = if t.language == .Spanish { ["Ejecuciones", "Tokens de entrada", "Tokens de salida", "Coste estimado de la API"] }
-        else { ["Runs", "Input tokens", "Output tokens", "Estimated API cost"] }
+        else { [t.word("Runs"), t.word("Input tokens"), t.word("Output tokens"), t.word("Estimated API cost")] }
     let values = ["$runs", usage_count(input), usage_count(output), usage_cost(cost)]
     ftll.design.rule(mut v, t, "start")
     let columns: u64 = if v.width() < ftll.design.SIZE_MEASURE { 2 } else { 4 }
@@ -174,7 +174,7 @@ priv fn usage_by_provider(models: Vec<ftll.protocol.Spending>, t: ftll.design.Th
                 "anthropic" => "Anthropic"
                 "openai" => "OpenAI"
                 "opencode" => "OpenCode"
-                "" => "OpenCode default"
+                "" => t.word("OpenCode default")
                 _ => id.clone()
             }
             index.insert(id.clone(), i)
@@ -189,7 +189,7 @@ priv fn usage_by_provider(models: Vec<ftll.protocol.Spending>, t: ftll.design.Th
     v.col("providers", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
         for i in 0..groups.len()+1 {
             let cells = if t.language == .Spanish { ["Proveedor", "Ejecuciones", "Entrada", "Salida", "Estimación"] }
-                else { ["Provider", "Runs", "Input", "Output", "Estimate"] }
+                else { [t.word("Provider"), t.word("Runs"), t.word("Input"), t.word("Output"), t.word("Estimate")] }
             if i > 0 {
                 let row = groups[i-1]
                 cells = [row.name.clone(), usage_count(row.runs), usage_count(row.input), usage_count(row.output), usage_cost(row.cost)]
@@ -272,7 +272,7 @@ priv fn usage_chart(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Ms
         if hovered == bars.child(day.date) { detail = usage_day(day, es) }
     }
     let zone = if es { "Las ejecuciones cuentan el día que terminan en la zona horaria del constructo." }
-        else { "Runs count on the day they finish in your construct’s time zone." }
+        else { t.word("Runs count on the day they finish in your construct’s time zone.") }
     v.row("legend", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         let title = if es { "Tokens por día" } else { "Tokens per day" }
         ftll.design.label(mut v, t, "tokens", if detail.is_empty() { title } else { detail }, ftll.design.FONT_BODY_STRONG, t.ink)

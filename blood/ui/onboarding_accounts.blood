@@ -9,14 +9,14 @@ priv fn setup_accounts(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui
     }
     if p.accounts.is_empty() {
         if es { setup_copy(t, mut v, width, "Añade una suscripción.", "Añade las cuentas que quieras usar. Tú eliges qué cuenta usa cada hilo.") }
-        else { setup_copy(t, mut v, width, "Add a subscription.", "Add the accounts you want to use. You choose which account each thread uses.") }
+        else { setup_copy(t, mut v, width, t.word("Add a subscription."), t.word("Add the accounts you want to use. You choose which account each thread uses.")) }
     } else if p.setup.more_accounts {
         if es { setup_copy(t, mut v, width, "Añade otra cuenta.", "Añade otra cuenta a tu constructo. Puedes cambiar de cuenta cuando quieras.") }
-        else { setup_copy(t, mut v, width, "Add another account.", "Add another account to your construct. You can switch accounts when you choose.") }
+        else { setup_copy(t, mut v, width, t.word("Add another account."), t.word("Add another account to your construct. You can switch accounts when you choose.")) }
     } else {
         let subscriptions = p.accounts.all { a => a.kind == .Oauth }
         if es { setup_copy(t, mut v, width, if subscriptions { "Tus suscripciones." } else { "Tus cuentas." }, "Tú eliges qué cuenta usar. Si alcanzas un límite, cambia de cuenta o espera a que se restablezca.") }
-        else { setup_copy(t, mut v, width, if subscriptions { "Your subscriptions." } else { "Your accounts." }, "You choose which account to use. If you reach a limit, switch accounts or wait for it to reset.") }
+        else { setup_copy(t, mut v, width, if subscriptions { t.word("Your subscriptions.") } else { t.word("Your accounts.") }, t.word("You choose which account to use. If you reach a limit, switch accounts or wait for it to reset.")) }
     }
     first_model_line(p, t, mut v)
     v.col("accounts", ui.Box {}) { mut v =>

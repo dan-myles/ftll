@@ -51,7 +51,7 @@ priv fn provider_row(p: Preferences, item: ftll.protocol.provider.Provider, enab
     let key = "provider-${item.id}"
     let open = p.menu == key
     let title = if item.name.is_empty() { item.id.clone() } else { item.name.clone() }
-    let detail = if !enabled { "Turned off" } else if item.models.len() == 1 { "1 model" } else { "${item.models.len()} models" }
+    let detail = if !enabled { t.word("Turned off") } else if item.models.len() == 1 { "1 model" } else { "${item.models.len()} models" }
     ftll.design.rule(mut v, t, "before-$key")
     v.row(key, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.row(mut v, t, "name", title, ftll.design.Row { detail: detail.clone(), glyph: if item.models.is_empty() { "" } else if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT } })
@@ -59,7 +59,7 @@ priv fn provider_row(p: Preferences, item: ftll.protocol.provider.Provider, enab
             v.on_click(.Preferences(.Menu(key.clone())))
             v.describe_click_label("$title · $detail")
         }
-        ftll.design.button(mut v, t, "add", "Add account", .Preferences(.Catalog(.Account(item.id.clone()))), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "add", t.word("Add account"), .Preferences(.Catalog(.Account(item.id.clone()))), ftll.design.Button { tone: .Quiet })
         v.describe_click_label("Add account for $title")
         ftll.design.switch(mut v, t, "enabled", "Enable $title", enabled, .Preferences(.Catalog(.Enable(item.id.clone(), !enabled, p.synced.rev))))
     }
@@ -78,25 +78,25 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
     if p.browser.catalog is .Some(catalog) { name = catalog.machine.value.clone() }
     else if provider_machine(p) is .Some(id) { name = id.value.clone() }
     for machine in p.fleet.machines { if machine.id.value == name { name = machine.display_name(); break } }
-    let about = if project { "Switches apply to this project. Choose a machine or Everywhere to set models." }
-        else if p.level is .Global { "Showing models on $name. Changes apply everywhere." } else { "Available models depend on this machine." }
+    let about = if project { t.word("Switches apply to this project. Choose a machine or Everywhere to set models.") }
+        else if p.level is .Global { "Showing models on $name. Changes apply everywhere." } else { t.word("Available models depend on this machine.") }
     let selected = for i in 0..p.targets.len() { if p.targets[i] == p.level { break i } } else { 0 }
     let labels = [target_name(level) for level in p.targets]
     ftll.design.rule(mut v, t, "scope-rule")
     v.row("scope", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center }) { mut v =>
-        ftll.design.row(mut v, t, "label", if project { "Project" } else { "Machine" }, ftll.design.Row { detail: about })
+        ftll.design.row(mut v, t, "label", if project { t.word("Project") } else { t.word("Machine") }, ftll.design.Row { detail: about })
         v.col("input", ui.Box { w: .Fixed(ftll.design.SIZE_MENU) }) { mut v =>
-            ftll.design.select(mut v, t, "target", "Settings scope", labels, .Some(selected), p.menu == "provider-scope",
+            ftll.design.select(mut v, t, "target", t.word("Settings scope"), labels, .Some(selected), p.menu == "provider-scope",
                 .Preferences(.Menu("provider-scope")), |i| .Preferences(.Target(p.targets[i].clone())))
         }
     }
     if !project && ftll.protocol.settings.def("models.text") is .Some(d) {
-        d.about = "Used for short text tasks."
+        d.about = t.word("Used for short text tasks.")
         ftll.design.rule(mut v, t, "model-rule")
         if p.menu == d.key || p.editing == d.key { setting_row(p, d, t, mut v) }
         else {
             let value = p.synced.get(d.key, p.level) ?? p.synced.get(d.key, .Global) ?? .Null
-            let label = value.as_str() ?? "Automatic"
+            let label = value.as_str() ?? t.word("Automatic")
             v.row("model", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center }) { mut v =>
                 ftll.design.row(mut v, t, "title", d.title, ftll.design.Row { detail: d.about.clone() })
                 ftll.design.button(mut v, t, "choose", label, .Preferences(.Catalog(.Discover(d.key.clone()))))
@@ -106,16 +106,16 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
     }
     let harness = if p.browser.loading { "Asking OpenCode on $name…" } else { "OpenCode on $name hasn’t answered." }
     if p.browser.catalog is .Some(catalog) {
-        let server = if catalog.server is .Managed { "run by FTLL" } else { "external server" }
+        let server = if catalog.server is .Managed { t.word("run by FTLL") } else { t.word("external server") }
         harness = "${catalog.harness} on $name, $server."
         let off = disabled_providers(p)
         v.row("providers.disabled", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "title", "Model providers", ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.label(mut v, t, "title", t.word("Model providers"), ftll.design.FONT_BODY_STRONG, t.ink)
             v.describe_heading()
             v.spacer("space", .Fill, .Hug)
             if p.synced.get("providers.disabled", p.level).is_some() {
-                ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set("providers.disabled", .None)), ftll.design.Button { tone: .Quiet })
-                v.describe_click_label("Reset disabled providers")
+                ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set("providers.disabled", .None)), ftll.design.Button { tone: .Quiet })
+                v.describe_click_label(t.word("Reset disabled providers"))
             }
         }
         let other: u64 = 0
@@ -124,18 +124,18 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
             if enabled && !item.ready && item.accounts.is_empty() { other += 1; continue }
             provider_row(p, item, enabled, t, mut v)
         }
-        if other == catalog.providers.len() { ftll.design.paragraph(mut v, t, "empty", "No provider yet. Add an account below.", t.ink2) }
+        if other == catalog.providers.len() { ftll.design.paragraph(mut v, t, "empty", t.word("No provider yet. Add an account below."), t.ink2) }
     } else if ftll.protocol.settings.def("providers.disabled") is .Some(d) { setting_row(p, d, t, mut v) }
     if !project && ftll.protocol.settings.def("models.custom") is .Some(d) {
         ftll.design.rule(mut v, t, "custom-rule")
-        d.about = "Add a model identifier for a connected provider."
+        d.about = t.word("Add a model identifier for a connected provider.")
         setting_row(p, d, t, mut v)
     }
     if p.browser.catalog is .Some(catalog) { available_providers(p, catalog, t, mut v) }
     ftll.design.rule(mut v, t, "harness-rule")
     v.row("harness", ui.Box { align: .Center }) { mut v =>
-        ftll.design.row(mut v, t, "name", "Agent harness", ftll.design.Row { detail: harness })
-        ftll.design.button(mut v, t, "refresh", "Refresh", .Preferences(.Catalog(.Refresh)), ftll.design.Button { look: if p.browser.loading { .Busy } else { .Rest } })
+        ftll.design.row(mut v, t, "name", t.word("Agent harness"), ftll.design.Row { detail: harness })
+        ftll.design.button(mut v, t, "refresh", t.word("Refresh"), .Preferences(.Catalog(.Refresh)), ftll.design.Button { look: if p.browser.loading { .Busy } else { .Rest } })
     }
     for d in p.rows {
         if d.section != "OpenCode" || !d.levels.allows(p.level) { continue }
