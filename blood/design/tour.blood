@@ -1,0 +1,181 @@
+namespace ftll.design
+
+@derive(Copy, Eq) pub enum Tour { Commander, Setup, Direct, Swarm, Chief, Routing, Builds, Issues, Devices, Scenes, Review, Autopilot, Dreams, Sharing, Brief }
+
+priv fn tour_page(page: str) -> Option<Tour> {
+    match page {
+        "tour/commander" => .Some(.Commander)
+        "tour/setup" => .Some(.Setup)
+        "tour/direct" => .Some(.Direct)
+        "tour/swarm" => .Some(.Swarm)
+        "tour/chief" => .Some(.Chief)
+        "tour/routing" => .Some(.Routing)
+        "tour/builds" => .Some(.Builds)
+        "tour/issues" => .Some(.Issues)
+        "tour/devices" => .Some(.Devices)
+        "tour/scenes" => .Some(.Scenes)
+        "tour/review" => .Some(.Review)
+        "tour/autopilot" => .Some(.Autopilot)
+        "tour/dreams" => .Some(.Dreams)
+        "tour/sharing" => .Some(.Sharing)
+        "tour/brief" => .Some(.Brief)
+        _ => .None
+    }
+}
+
+pub fn Tour.link(page: Tour) -> str {
+    match page {
+        .Commander => "fleet"
+        .Setup => "shared"
+        .Direct => "direct"
+        .Swarm => "swarms"
+        .Chief => "chief"
+        .Routing => "routing"
+        .Sharing => "maya"
+        _ => ""
+    }
+}
+
+pub fn Tour.assets(page: Tour) -> Vec<str> {
+    match page {
+        .Commander => ["brand/construct", "onboarding/particle-mac", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm", "onboarding/particle-terminal"]
+        .Setup => ["brand/construct", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm"]
+        .Direct => ["onboarding/particle-mac", "brand/construct", "onboarding/particle-server"]
+        .Swarm => ["onboarding/particle-mac", "brand/construct", "onboarding/particle-terminal", "onboarding/ios", "providers/claude", "providers/antigravity"]
+        .Routing => ["brand/construct", "onboarding/chat", "onboarding/mcp", "onboarding/website", "onboarding/ios", "onboarding/api"]
+        .Builds => ["onboarding/particle-server"]
+        .Devices => ["onboarding/floating"]
+        .Scenes => ["onboarding/beacon-6", "onboarding/beacon-1", "onboarding/beacon-2", "onboarding/beacon-3", "onboarding/beacon-4", "onboarding/beacon-5"]
+        .Dreams => ["brand/construct"]
+        .Sharing => ["brand/construct", "brand/maya"]
+        .Brief => ["onboarding/particle-mac", "onboarding/particle-server"]
+        .Chief => ["onboarding/particle-mac", "brand/construct", "onboarding/particle-terminal", "onboarding/ios", "providers/claude", "providers/antigravity"]
+        _ => []
+    }
+}
+
+priv fn device(image: Art, x: f32, y: f32, size: f32, title: str, detail: str = "") -> Node {
+    Node { x, y, size, image, title: title.clone(), detail: detail.clone(), signal: detail == "Construct" }
+}
+
+priv fn example_nodes(page: Tour, mac: str, a: [Art]) -> Vec<Node> {
+    match page {
+        .Commander => [
+            device(a[0],362.0,293.0,254.0,"Iris","Construct"), device(a[1],752.0,293.0,64.0,mac,"Viewer"),
+            device(a[2],116.0,650.0,46.0,"forge"), device(a[3],280.0,650.0,46.0,"studio"),
+            device(a[4],444.0,650.0,46.0,"boat-1"), device(a[5],608.0,650.0,46.0,"atlas")]
+        .Setup => [device(a[0],135.0,245.0,82.0,"Iris","Construct"), device(a[1],752.0,240.0,66.0,"forge"),
+            device(a[2],752.0,449.0,66.0,"studio"), device(a[3],752.0,658.0,66.0,"boat-1")]
+        .Direct => [device(a[0],157.0,413.0,88.0,mac,"Viewer"), device(a[1],450.0,412.0,200.0,"Iris","Construct"),
+            device(a[2],744.0,413.0,76.0,"forge","Build host")]
+        .Swarm | .Chief => [device(a[0],147.0,191.0,68.0,"You"), device(a[1],455.0,174.0,148.0,"Iris","Construct"),
+            device(a[2],244.0,444.0,64.0,"Desktop swarm","Orchestrator"), device(a[3],666.0,444.0,52.0,"iOS swarm","Orchestrator"),
+            device(a[4],156.0,683.0,38.0,"Open PR",if page == .Chief { "GitHub login" } else { "Running" }),
+            device(a[5],578.0,683.0,38.0,"Build iOS","Running")]
+        .Routing => [device(a[0],455.0,383.0,172.0,"Iris","Construct"), device(a[1],260.0,149.0,56.0,"Chat"),
+            device(a[2],650.0,149.0,56.0,"FTLL MCP"), device(a[3],190.0,676.0,56.0,"Website swarm","Update pricing"),
+            device(a[4],455.0,679.0,50.0,"iOS swarm","Add offline mode"), device(a[5],720.0,676.0,56.0,"API swarm","Retry failed webhooks")]
+        .Devices => [device(a[0],456.0,452.0,865.0,"")]
+        .Dreams => [device(a[0],455.0,375.0,674.0,"Nightly dream","14 inputs · 3 revisions · 2 proposals")]
+        .Sharing => [device(a[0],211.0,293.0,205.0,"Iris","Construct"),device(a[1],698.0,293.0,205.0,"Maya’s Construct","Shared with you")]
+        _ => []
+    }
+}
+
+priv fn tour_lines<M>(mut v: ui.View<M>, t: Theme, title: str, lines: [str], notes: [str]) {
+    heading(mut v, t, "title", title)
+    for i in 0..lines.len() {
+        rule(mut v, t, "rule-$i")
+        row(mut v, t, "line-$i", lines[i], Row { meta: notes[i].clone() })
+    }
+}
+
+priv fn example_card<M>(mut v: ui.View<M>, t: Theme, page: Tour, a: [Art], w: f32) {
+    match page {
+        .Setup => tour_lines(mut v, t, "Iris", ["Skills","MCP servers","Subscriptions"], ["pr-review · pr-create","Paper · GitHub","Claude · Codex"])
+        .Builds => {
+            artwork(mut v, "host", a[0], CODE_KEY)
+            tour_lines(mut v, t, "forge", ["Build host · 2 slots","Desktop · macOS arm64","Linux · x86_64"], ["Online","02:14","Passed 01:48"])
+            paragraph(mut v, t, "output", "$$ cargo build --release\nCompiling ftll-ui v0.1.0\nCompiling ftll-desktop v0.1.0\nLinking ftll-desktop…", t.ink2, BRAND_CODE)
+        }
+        .Issues => {
+            heading(mut v, t, "issue", "Agent issues", "ftll")
+            paragraph(mut v, t, "summary", "A change in one package invalidates the whole workspace cache.", t.ink2, BRAND_BODY)
+            tour_lines(mut v, t, "CI rebuilds every package", ["Issue filed","Build swarm started a task","Isolated the package cache","Reran the build","Build time"], ["10:12 AM","10:13 AM","10:19 AM","10:23 AM","18m 04s → 3m 12s"])
+        }
+        .Scenes => {
+            artwork(mut v, "last", a[0], w)
+            heading(mut v, t, "take", "Lighthouse / Take 6 of 6")
+            v.row("takes", ui.Box { gap: SPACE_X1 }) { mut v =>
+                for i in 0..6 { artwork(mut v, "take-$i", a[(i+1)%6], (w - SPACE_X1 * 5.0)/6.0) }
+            }
+        }
+        .Review => {
+            heading(mut v, t, "title", "Keep the active line in view", "#92")
+            row(mut v, t, "checks", "All checks passed", Row { status: .Some(.Done), meta: "8 / 8" })
+            heading(mut v, t, "file", "git/panel.rs", "+2  -1")
+            paragraph(mut v, t, "before", "-     view.left.scroll_to(top);", t.failure, BRAND_CODE)
+            paragraph(mut v, t, "after", "+     let anchor = top.min(line);\n+     view.scroll_to(anchor);", t.live, BRAND_CODE)
+            row(mut v, t, "note", "One comment on line 127", Row { meta: "ana · 4m" })
+        }
+        .Autopilot => {
+            heading(mut v, t, "title", "Fix the reconnect loop", "#128")
+            tour_lines(mut v, t, "Autopilot is working", ["Fixed the failing test","Addressed two review comments","Rebased onto main","Running checks again","Ready for your review"], ["10:12 AM","10:16 AM","10:18 AM","7 of 8","Auto-merge off"])
+        }
+        .Sharing => {
+            heading(mut v, t, "viewer", "You")
+            paragraph(mut v, t, "ask", "Is the new build ready to try?", t.ink)
+            heading(mut v, t, "owner", "Maya’s Construct")
+            paragraph(mut v, t, "answer", "Yes. The Mac build passed all 28 checks. I can send you the link.", t.ink)
+        }
+        .Brief => {
+            heading(mut v, t, "title", "While you were away", "Since yesterday at 5:30 PM")
+            state(mut v, t, "decision", .Waiting, "Needs your call")
+            paragraph(mut v, t, "question", "Should offline drafts sync when users reconnect?", t.ink, BRAND_TITLE)
+            paragraph(mut v, t, "context", "Drafts now survive a restart, even without a connection.", t.ink2)
+            row(mut v, t, "local", "Keep drafts on this device", Row { selected: true, detail: "Drafts stay private on the device. Lose it and the drafts are gone." })
+            row(mut v, t, "sync", "Sync across devices", Row { detail: "Users can switch devices, but the server gets a copy of every draft." })
+            paragraph(mut v, t, "recommend", "I recommend keeping drafts on the device.", t.ink)
+            paragraph(mut v, t, "reason", "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.", t.ink2)
+        }
+        _ => ()
+    }
+}
+
+pub fn tour_picture<M>(mut v: ui.View<M>, t: Theme, key: str, page: Tour, size: ui.Size, mac: str, assets: [Art], strand: Option<Art>) -> bool {
+    if assets.len() < page.assets().len() { return false }
+    let scale = std.num.min(size.w/DIAGRAM_WIDTH, size.h/DIAGRAM_HEIGHT)
+    let box = ui.Size.new(scale * DIAGRAM_WIDTH, scale * DIAGRAM_HEIGHT)
+    let stack = v.open_stack(key, ui.Box { w: ui.Sizing.fixed(box.w), h: ui.Sizing.fixed(box.h) })
+    defer v.end(move stack)
+    let nodes = example_nodes(page, mac, assets)
+    if !nodes.is_empty() { topology(mut v, t, "art", box, strand, nodes) }
+    if page == .Direct || page == .Chief || page == .Swarm {
+        let note = if page == .Direct { "Direct · 32 ms       Direct · 8 ms       Relay fallback" } else if page == .Chief { "Inbox · 1 decision      GitHub sign-in" } else { "Prepare a release" }
+        v.col("note", ui.Box { align: .Center, pad: ui.Insets { top: if page == .Direct { 560.0*scale } else { 64.0*scale } } }) { mut v =>
+            label(mut v, t, "info", note, BRAND_CODE, if page == .Chief { t.signal } else { t.live })
+        }
+        if page != .Direct {
+            for i in 0..2 {
+                let x: f32 = if i == 0 { 332.0 } else { 754.0 }
+                v.col_ix(i, ui.Box { pad: ui.Insets { left: (x-78.0)*scale, top: 664.0*scale } }) { mut v =>
+                    v.col("task", ui.Box { w: ui.Sizing.fixed(156.0*scale), align: .Center }) { mut v =>
+                        icon(mut v, "icon", if i == 0 { GLYPH_OPENAI } else { GLYPH_OPENCODE }, t.ink, 38.0*scale)
+                        label(mut v, t, "name", if i == 0 { "Run tests" } else { "Check UI" }, CONNECTION_DIAGRAM_NAME, t.ink)
+                        label(mut v, t, "status", "Running", CONNECTION_DIAGRAM_DETAIL, t.ink2)
+                    }
+                }
+            }
+        }
+    } else if nodes.is_empty() || page == .Sharing || page == .Setup {
+        let width = std.num.min(box.w, if page == .Setup { 340.0*scale } else { SIZE_MEASURE_MIN*scale })
+        let left = if page == .Setup { 94.0*scale } else { (box.w-width)*0.5 }
+        let top = if page == .Sharing { 490.0*scale } else if page == .Setup { 320.0*scale } else { 0.0 }
+        v.col("frame", ui.Box { h: .Fill, justify: if top > 0.0 { .Start } else { .Center }, pad: ui.Insets { left, top } }) { mut v =>
+            v.col("example", ui.Box { w: ui.Sizing.fixed(width), gap: SPACE_X3, pad: ui.Insets.all(SPACE_X4), style: v.style(surface(t, .Pane, RADIUS_CARD)) }) { mut v =>
+                example_card(mut v, t, page, assets, width - SPACE_X8)
+            }
+        }
+    }
+    true
+}

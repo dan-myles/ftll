@@ -94,9 +94,16 @@ pub fn fonts(root: str) -> ui.app.FontSet {
     fs.add(32, "$root/fonts/GeistMono-500.ttf")
     fs.add(33, "$root/fonts/Geist-520.ttf")
     fs.add(34, "$root/fonts/GeistMono-600.ttf")
+    fs.add(35, "$root/fonts/Geist-300.ttf")
     fs.add(60, "$root/fonts/GeistPixel-Variable.ttf")
     fs.add(61, "$root/fonts/SpaceGrotesk-Variable.ttf")
     fs.add(62, "$root/fonts/JetBrainsMono-Variable.ttf")
     fs.add(63, "$root/fonts/Icons.ttf")
     move fs
 }
+
+pub const SETUP_HEADING: ui.Font = ui.Font { size_pt: 44.0, line_height: 48.0, trim_line_height: false, face: 35, explicit_face: true, letter_spacing: -1.54 }
+
+pub const SETUP_GREETING: ui.Font = ui.Font { size_pt: 56.0, line_height: 60.0, trim_line_height: false, face: 35, explicit_face: true, letter_spacing: -2.52 }
+
+pub const TOUR_TITLE: ui.Font = ui.Font { size_pt: 40.0, line_height: 44.0, trim_line_height: false, face: 35, explicit_face: true, letter_spacing: -1.2 }

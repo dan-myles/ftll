@@ -5,6 +5,7 @@ priv struct Gallery {
     t: Theme
     sidebar: Theme
     art: Vec<Art> = []
+    strand: Option<Art> = .None
     code: Option<Qr> = .None
     page: str
     checked: bool = true
@@ -125,6 +126,10 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
         else if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
         else if g.page == "gallery/busy" || g.page == "backdrop/photo" { busy_gallery(mut v, g) }
         else if g.page.starts_with("transcript/markdown/") || g.page.starts_with("transcript/running/") || g.page == "kit/text-input/states" || g.page == "kit/button/variants" || g.page == "kit/diff/unified" || g.page == "kit/markdown/document" || g.page == "kit/code/rust" { document_gallery(mut v, g) }
+        else if tour_page(g.page) is .Some(tour) {
+            let size = ui.Size.new(v.width(), v.height())
+            let _ = tour_picture(mut v, setup_theme(g.t), "tour", tour, size, "MacBook Pro", g.art, g.strand)
+        }
         else if g.page == "gallery/network" || g.page == "gallery/connect" { diagram_gallery(mut v, g) }
         else if g.page == "gallery/chrome" || g.page == "gallery/glass" || g.page == "gallery/cover" { materials_gallery(mut v, g) }
         else if g.page.starts_with("gallery/") { additional_gallery(mut v, g) }

@@ -21,6 +21,17 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         g.art.push(art)
     }
     let names = artwork_names(g.page)
+    if tour_page(g.page) is .Some(tour) {
+        names = tour.assets()
+        let link = tour.link()
+        if !link.is_empty() {
+            let .Ok(data) = try std.sys.Fs.read("$root/links/$link.webp") else { return false }
+            let .Some(animation) = flow(move data) else { return false }
+            if !animation.advance() { return false }
+            g.strand = upload(mut sh, animation.frame)
+            if g.strand is .None { return false }
+        }
+    }
     if g.page == "gallery/network" || g.page == "gallery/connect" {
         let link = if g.page == "gallery/network" { "radial" } else { "fleet" }
         let .Ok(bytes) = try std.sys.Fs.read("$root/links/$link.webp") else { return false }

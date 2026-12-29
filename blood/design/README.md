@@ -221,3 +221,19 @@ clock at 12 frames per second. The frame index starts at zero. Omit it to take t
 regular reference picture. Launch ends at frame 20 and the field reveal at 17.
 The gallery queues at most one prepared image and replaces a single window image.
 Finite examples return to the ordinary event loop when finished.
+
+## Setup tour
+
+Use `Tour.assets()` for the ordered PNG names relative to the asset root, without
+extensions. Supply the uploaded images in that order. If `page.link()` is nonempty,
+pass the current image from `links/<name>.webp` as the strand. The tour examples
+are illustrations independent of the connected machines.
+
+```blood
+let page = ftll.design.Tour.Direct
+let drawn = ftll.design.tour_picture(mut v, ftll.design.setup_theme(t), "example",
+    page, size, machine_name, pictures, strand)
+```
+
+Use `SETUP_HEADING`, `SETUP_GREETING` and `TOUR_TITLE` for the lightweight headings.
+The gallery includes all 15 illustrations under `tour/` at 910 by 900.
