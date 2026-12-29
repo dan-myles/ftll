@@ -6,7 +6,7 @@ pub struct HubArea {
     reader: Reader = Reader {}
     studio: StudioPage = StudioPage {}
     generation: u64 = 0
-    list: SideList = SideList {}
+    home_dirty: bool = true
     home: HomeSummary = HomeSummary {}
     feed: u64 = 0
     snapshot: ftll.protocol.hub.project.Hubs = ftll.protocol.hub.project.Hubs { hubs: [] }
@@ -95,18 +95,17 @@ priv fn hub_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
 
 priv fn hub_area_receive(mut app: App, input: AreaInput) {
     match input {
-        .Shell(shell) => {
-            app.hub.list.load(shell)
-            app.hub.home = home_summary(app.hub.list)
+        .Shell(_) => {
+            app.hub.home_dirty = true
+            app.hub.studio.dirty = true
             if app.hub.feed == 0 {
                 let id = area_follow(mut app, .Hub, .SubscribeHub)
                 app.hub.feed = id
             }
         }
-        .Sidebar(record) => {
-            app.hub.list.record(record)
+        .Sidebar(_) => {
+            app.hub.home_dirty = true
             app.hub.studio.dirty = true
-            app.hub.home = home_summary(app.hub.list)
         }
         .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed { app.hub.snapshot = value.clone(); app.hub.studio.dirty = true }
         .Feed(id, .Plain(.Board { value })) => if id == app.hub.board.feed && value.view.project == app.project_id {
@@ -136,7 +135,14 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
 }
 
 priv fn hub_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
-priv fn hub_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
+priv fn hub_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
+    if app.hub.home_dirty && app.nav.page is .Some(route) && route.path == "home" {
+        app.hub.home = home_summary(app.side.list)
+        app.hub.home_dirty = false
+        return true
+    }
+    false
+}
 priv fn hub_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
 
 priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {

@@ -103,7 +103,7 @@ priv struct StudioSwarm {
 priv fn studio_data(app: App, page: StudioPage, topic: str) -> str {
     if topic == "theme" { return std.json.encode(if app.theme.dark { "dark" } else { "light" }) }
     if topic == "store" { return page.store.clone() }
-    let list = app.hub.list
+    let list = app.side.list
     if topic == "threads" {
         let rows: Vec<StudioThread> = []
         for row in list.rows {
@@ -143,7 +143,9 @@ pub fn hub_document(app: App) -> StudioDocument {
     let page = app.hub.studio
     let dark = ftll.design.css_tokens(ftll.design.theme(true)).replace(":root", ":root[data-theme=dark]")
     let light = ftll.design.css_tokens(ftll.design.theme(false)).replace(":root", ":root[data-theme=light]")
-    let html = "<meta charset=\"utf-8\"><style>$dark\n$light</style><script>"
+    let sheet = ftll.visual.SHEET
+    let fonts = "@font-face {font-family:'Space Grotesk';src:url('ftll-studio://studio/font/sans');font-weight:300 700} @font-face {font-family:'JetBrains Mono';src:url('ftll-studio://studio/font/mono');font-weight:100 800}"
+    let html = "<meta charset=\"utf-8\"><style>$dark\n$light\n$fonts\n$sheet</style><script>"
     for topic in page.topics {
         let value = studio_data(app, page, topic)
         if value.is_empty() { continue }

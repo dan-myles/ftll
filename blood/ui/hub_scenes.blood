@@ -24,8 +24,9 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         if i < 3 { hub.workers.push(ftll.protocol.hub.project.Worker { thread: id.clone(), title: names[i].clone(), status: statuses[i] }) }
         app.recent.push(names[i].clone())
     }
-    app.hub.list.load(shell)
-    app.hub.home = home_summary(app.hub.list)
+    app.side.loaded = true
+    app.side.list.load(shell)
+    app.hub.home = home_summary(app.side.list)
     if extra.contains(name) {
         let path = match name { "hub-activity" => "history", "hub-usage" => "usage", "dreaming" => "dreams", _ => "memory" }
         app.nav.page = .Some(Route { area: .Hub, path: move path })
