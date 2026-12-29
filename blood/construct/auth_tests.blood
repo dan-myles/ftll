@@ -5,7 +5,7 @@ priv fn client(auth: str) -> ftll.protocol.Hello {
 }
 
 test "pairing is single use, lost answers replay, and revocation blocks reconnect" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
         let db = open(":memory:", Subjects.new())?
         defer ftll.store.close(move db)
         let peer = Peer { remote: true, secure: true }
@@ -23,12 +23,12 @@ test "pairing is single use, lost answers replay, and revocation blocks reconnec
     }
 }
 
-priv fn refused(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+priv fn refused(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer) -> bool needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error } {
     try { let _ = admit(db, hello, peer, "", 3)?; false } catch { Rejected { .. } => true, _ => ? }
 }
 
 test "pending devices have no access until approval and remote plaintext is refused" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
         let db = open(":memory:", Subjects.new())?
         defer ftll.store.close(move db)
         let token = fresh(32)?
@@ -43,7 +43,7 @@ test "pending devices have no access until approval and remote plaintext is refu
 }
 
 test "satellite registration uses the paired identity even when hello omits its machine" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
         let db = open(":memory:", Subjects.new())?
         defer ftll.store.close(move db)
         let code = issue(db, .Owner, .Satellite, [], 60, 0, .None)?
@@ -56,5 +56,19 @@ test "satellite registration uses the paired identity even when hello omits its 
             _ => ?
         }
         assert denied
+    }
+}
+
+test "credential hashing preserves the reference domain separator and compares the entire digest" {
+    provide { ftll.link.OpenSsl } {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str("ftll-secret-v1")
+        bytes.push_byte(0)
+        bytes.push_str("fixture")
+        let expected = ftll.link.sha256(bytes)?
+        let hash = secret_hash("fixture")?
+        assert hash.len() == 32 && ftll.link.constant_time_equal(hash, expected)
+        expected[31] = expected[31] ^ 1
+        assert !ftll.link.constant_time_equal(hash, expected)
     }
 }
