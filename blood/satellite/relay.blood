@@ -198,7 +198,19 @@ priv fn run_relay(move relay: Relay) -> bool
     loop {
         slot += 1
         let start = std.sys.Clock.now()
-        let result: Option<()> = try relay_session(relay,mut poll,slot)
+        let result: Option<()> = try {
+            relay_session(relay,mut poll,slot) catch {
+                ftll.link.LinkError.Refused(reason) => {
+                    if reason.code == .Auth {
+                        std.sys.Fs.write_durable("${relay.data}/accounts-revoked","1",.Stable) ?? ()
+                        std.sync.Shared.with_mutex(relay.calls) { mut calls => calls.revoked = true }
+                        return false
+                    }
+                    fail ftll.link.LinkError.Refused(reason.clone())
+                }
+                _ => ?
+            }
+        }
         if relay.results.is_closed() || result.is_some() { return true }
         if relay.target.is_none() { return false }
         if relay.jobs.send(.Left(slot)) is .Err(_) { return false }

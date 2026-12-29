@@ -7,6 +7,7 @@ priv linear struct Outgoing {
 }
 
 priv linear struct Calls {
+    revoked: bool = false
     slot: u64 = 0
     incoming: Map<u64,u64> = Map.new()
     lanes: Vec<LaneJob>

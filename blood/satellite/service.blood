@@ -83,9 +83,19 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
 // Run from the process entry thread. It is the sole database writer. The
 // socket poller and blocking command workers wake it by sending channel jobs.
 pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, listener: Listener, db: ftll.store.Db, move state: Orchestrator)
-    needs { ftll.keychain.Security, ftll.release.Verify, InstallMode, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
+    needs { ftll.backend.Backend, ftll.keychain.Security, ftll.release.Verify, InstallMode, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
         ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl, MachineServices }
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError } {
+    // A previous process may have stopped after the refusal but before
+    // OpenCode confirmed deletion. Finish that work before accepting calls.
+    if std.sys.Fs.exists("$data/accounts-revoked")? {
+        if !forget_revoked(equipment,backend.is_some()) { fail ftll.link.LinkError.Closed }
+    }
+    defer {
+        if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) {
+            let _ = forget_revoked(equipment,backend.is_some())
+        }
+    }
     let queue = std.sync.Channel.new<Work>(256)
     defer std.sync.Channel.release(move queue)
     let workers = start_workers(backend,equipment,data,20,queue,listener,state.max_mode)?
@@ -104,6 +114,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
     loop {
         let job = listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
+        if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) { fail ftll.link.LinkError.Closed }
         if job is .Read(.Command(slot,id,call)) && call.command is .Update(action) && (action is .Apply { .. } || action is .Release { .. }) {
             start_update(mut run,listener,queue,data,slot,id,call,action)?
             continue

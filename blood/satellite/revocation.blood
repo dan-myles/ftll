@@ -1,0 +1,22 @@
+namespace ftll.satellite
+
+// Called with all command workers stopped. An old Apply must not race the
+// cleanup and recreate credentials after the construct revoked this link.
+priv fn forget_revoked(equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, agents: bool) -> bool
+    needs { ftll.backend.Backend, ftll.keychain.Security, std.sys.Fs, std.sys.Random, std.sys.Process, std.os.Libc } {
+    std.sync.Shared.with_mutex(equipment) { mut state =>
+        state.loadout.wanted = Map.new()
+        state.loadout.running = Map.new()
+        let cleared: Option<()> = try state.loadout.providers([])
+        let deleted: Option<()> = try state.keys.delete(PASSWORD_ACCOUNT)
+        if !agents { return cleared.is_some() && deleted.is_some() }
+        let call = MachineCall { peer: .Commander, request: ftll.protocol.RequestId { value: "revoked" }, command: .Credentials(.ForgetAll) }
+        let forgotten = try state.credentials.handle(call,state.loadout)
+        if forgotten.is_err() || cleared.is_none() || deleted.is_none() { return false }
+        std.sys.Fs.remove("${state.data}/accounts-revoked") catch {
+            std.sys.IoError { kind: .NotFound, .. } => return true
+            std.sys.IoError { .. } => return false
+        }
+        true
+    }
+}
