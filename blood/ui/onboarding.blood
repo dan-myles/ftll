@@ -40,6 +40,8 @@ pub struct Onboarding {
     chosen: Vec<str> = []
     imported: Option<ftll.protocol.setup.Imported> = .None
     managed: bool = true
+    executor: Option<SetupExecutor> = .None
+    installing_tools: bool = false
     repo: str = ""
     project: str = ""
     map_after_setup: bool = false
@@ -427,6 +429,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             }
             p.setup.scanning = false
             p.setup.checking = false
+            p.setup.installing_tools = false
             p.setup.fixing = .None
             p.setup.map_after_setup = false
             p.setup.tour_after_login = false

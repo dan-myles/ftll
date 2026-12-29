@@ -10,6 +10,8 @@ pub enum SetupWait {
     Accounts
     Scan
     Apply
+    InspectExecutor
+    CheckExecutor
     Configure
     Install
     Assign
@@ -28,6 +30,7 @@ priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait:
         p.setup.notes.clear()
         p.setup.imported = .None
     }
+    p.setup.installing_tools = wait is .Configure || wait is .Install || wait is .Assign
     p.setup.checking = wait is .Doctor
     p.setup.fixing = if command is .Setup(.Fix { fix, .. }) { .Some(fix) } else { .None }
     if p.setup.checking {
@@ -94,6 +97,10 @@ priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress, 
             ask_setup(mut p, .Account(.List), .Accounts, "Reading accounts")
         }
         .Import => ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Reading Claude Code, OpenCode, Codex and Cursor")
+        .Tools => {
+            p.setup.executor = .None
+            ask_setup(mut p, .Executor(.Status), .InspectExecutor, "Checking Executor")
+        }
         .Machines => ask_setup(mut p, .Machine(.Network), .Network, "Checking network access")
         .Done => p.setup.login = true
         _ => ()
@@ -140,7 +147,10 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
         }
         .Tools => {
             if skip || !p.setup.managed { save_setup(mut p, "Tools stay per machine") }
-            else { ask_setup(mut p, .Executor(.Configure { mode: .Managed }), .Configure, "Configuring Executor") }
+            else {
+                let review = p.setup.executor.is_none() || (p.setup.executor is .Some(service) && service.enabled && service.state != .NotInstalled && service.state != .Running)
+                ask_setup(mut p, .Executor(.Status), if review { .InspectExecutor } else { .CheckExecutor }, "Checking Executor")
+            }
         }
         .Project => {
             if p.host.saving { return }
@@ -173,6 +183,7 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         enter_setup(mut p, progress)
         return
     }
+    p.setup.installing_tools = false
     p.setup.checking = false
     p.setup.fixing = .None
     p.setup.scanning = false
@@ -197,12 +208,8 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
             p.setup.scanned = true
         }
         .Setup(.Imported { imported }) if wait is .Apply => p.setup.imported = .Some(imported.clone())
-        .Executor(.Status { status }) if wait is .Configure && status.mode is .Managed =>
-            ask_setup(mut p, .Executor(.Install), .Install, "Installing Executor")
-        .Executor(.Status { status }) if wait is .Install && status.state == .Unreachable =>
-            p.error = status.detail.clone() ?? "Executor is installed but is not responding."
-        .Executor(.Status { status }) if wait is .Install && status.mode is .Managed && status.version.is_some() && status.state != .Off && status.state != .NotInstalled =>
-            ask_setup(mut p, .Config(.Assign { assignment: ftll.protocol.config.Assignment { loadout: "executor", scope: .Global } }), .Assign, "Assigning Executor")
+        .Executor(.Status { status }) if wait is .InspectExecutor || wait is .CheckExecutor || wait is .Configure || wait is .Install =>
+            executor_status(mut p, wait, status)
         .Config(.Changed { .. }) if wait is .Assign => save_setup(mut p, "Executor holds your tools")
         .Core(.Project { project }) if wait is .Project => {
             p.setup.repo = if project.repo is .Some(key) { key.short() } else { project.name.clone() }

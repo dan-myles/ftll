@@ -273,10 +273,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 }
             }
             .Tools => {
-                setup_copy(t, mut v, form_width, t.word("Set up Executor."), t.word("Executor gives agents one place to use the tools you connect."))
-                setup_choice(t, mut v, "managed", t.word("Let FTLL manage it"), t.word("Install and run Executor on the construct."), ob.managed, .Manage(true))
-                setup_choice(t, mut v, "off", t.word("Leave it off"), t.word("Keep tools on each machine."), !ob.managed, .Manage(false))
-                if ob.managed { primary = t.word("Install Executor") }
+                primary = setup_tools(p, t, mut v, form_width)
+                if ob.installing_tools && !ob.busy.is_empty() { return }
             }
             .Project => {
                 primary = setup_repository(p, t, mut v, form_width)
@@ -294,9 +292,9 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                     setup_running(ob, t, mut v, if es { "Registrando el servicio…" } else { "Registering service…" })
                     return
                 } else if ob.login {
-                    setup_copy(t, mut v, form_width, t.word("Start FTLL at login?"), t.word("Keep the construct available when you sign in to this Mac."))
-                    ftll.design.switch(mut v, t, "login", t.word("Start FTLL at login"), ob.start, setup_msg(.Start))
-                    skip = t.word("Later")
+                    setup_login(p, t, mut v, form_width)
+                    if t.language == .Spanish { primary = "Continuar"; skip = "Más tarde" }
+                    else { skip = "Later" }
                 } else {
                     if ob.here {
                         setup_copy(t, mut v, form_width, t.word("FTLL is ready."), "")
@@ -311,7 +309,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
     if p.vault.open || p.login.listing { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        let es = (ob.step == .Import || ob.step == .Accounts) && t.language == .Spanish
+        let es = (ob.step == .Import || ob.step == .Accounts || ob.step == .Tools || ob.login) && t.language == .Spanish
         if ob.scanning { ftll.design.button(mut v, t, "skip", if es { "Omitir" } else { "Skip" }, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
         if ob.copying { ftll.design.button(mut v, t, "stop", if es { "Dejar de esperar" } else { "Stop waiting" }, setup_msg(.StopWaiting)); return }
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
@@ -330,7 +328,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             if !skip.is_empty() { ftll.design.button(mut v, t, "skip", skip, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
             if (ob.step == .Done && !ob.login && ob.tour.is_none()) || (ob.step == .Machines && (ob.waiting || !ob.joined.is_empty())) { ftll.design.button(mut v, t, "tour", t.word("Take the tour"), setup_msg(.Tour)) }
         }
-        if ob.step == .Import && ob.imported.is_none() { return }
+        if (ob.step == .Import && ob.imported.is_none()) || (ob.step == .Done && ob.login) { return }
         if (ob.step != .Welcome || ob.pairing) && !(ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none()) { ftll.design.button(mut v, t, "back", if es { "Atrás" } else { "Back" }, setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
     }
     if ob.step == .Machines && !ob.waiting && ob.joined.is_empty() && ob.busy.is_empty() {

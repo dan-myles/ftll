@@ -1,0 +1,122 @@
+namespace ftll.ui
+
+// Only retain the information shown in setup. A configured service can have
+// its own URL and credential reference, neither of which belongs on this page.
+pub struct SetupExecutor {
+    state: ftll.protocol.executor.State
+    managed: bool
+    enabled: bool
+    pinned: str
+}
+
+priv fn setup_executor(status: ftll.protocol.executor.Status) -> SetupExecutor {
+    SetupExecutor { state: status.state, managed: status.mode is .Managed, enabled: !(status.mode is .Off), pinned: status.pinned.clone() }
+}
+
+priv fn executor_running(ob: Onboarding) -> bool {
+    ob.executor is .Some(service) && service.enabled && service.state == .Running
+}
+
+priv fn executor_status(mut p: Preferences, wait: SetupWait, status: ftll.protocol.executor.Status) {
+    if p.setup.step != .Tools { return }
+    let previously_running = executor_running(p.setup)
+    let known = p.setup.executor.is_some()
+    p.setup.executor = .Some(setup_executor(status))
+    // Reading status when the page opens must never start installation.
+    if wait is .InspectExecutor || !p.setup.managed {
+        if status.state == .Unreachable || status.state == .Starting { p.error = status.detail.clone() ?? "Executor is not ready. Check again." }
+        return
+    }
+    if executor_running(p.setup) {
+        ask_setup(mut p, .Config(.Assign { assignment: ftll.protocol.config.Assignment { loadout: "executor", scope: .Global } }), .Assign, "Assigning Executor")
+    } else if status.state == .Unreachable {
+        p.error = status.detail.clone() ?? "Executor is installed but is not responding."
+    } else if !known || previously_running {
+        p.error = "Review the current Executor status before installing."
+    } else if wait is .CheckExecutor && status.mode is .Off {
+        ask_setup(mut p, .Executor(.Configure { mode: .Managed }), .Configure, "Configuring Executor")
+    } else if !(status.mode is .Managed) {
+        p.error = "The configured Executor is not running. Check the service and try again."
+    } else if status.state == .NotInstalled && (wait is .CheckExecutor || wait is .Configure) {
+        ask_setup(mut p, .Executor(.Install), .Install, "Installing Executor")
+    } else if status.state == .Starting {
+        p.error = "Executor is starting. Check again when it is ready."
+    } else { p.error = "Executor did not confirm startup. Try again." }
+}
+
+priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) -> str {
+    let es = t.language == .Spanish
+    let ob = p.setup
+    let name = p.construct
+    if ob.installing_tools && !ob.busy.is_empty() {
+        if es { setup_copy(t, mut v, width, "Instalando Executor…", "Tu constructo iniciará el servicio al terminar la instalación.") }
+        else { setup_copy(t, mut v, width, "Installing Executor…", "Your construct will start the service when the installation finishes.") }
+        let stage: u64 = if executor_running(ob) { 3 } else if ob.executor is .Some(service) && service.managed {
+            if service.state == .NotInstalled { 1 } else { 2 }
+        } else { 0 }
+        let detail = match stage {
+            1 => if es { "Instalando dependencias" } else { "Installing dependencies" }
+            2 => if es { "Iniciando Executor" } else { "Starting Executor" }
+            3 => if es { "Compartiendo las herramientas con tu flota" } else { "Sharing the tools with your fleet" }
+            _ => if es { "Configurando Executor" } else { "Configuring Executor" }
+        }
+        v.col("install", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.progress(mut v, t, "progress", width, stage.to_f32() / 4.0, ob.work_tick)
+            v.row("status", ui.Box { align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "label", detail, ftll.design.TEXT_FIGURE, t.ink2)
+                v.spacer("gap", .Fill, .Hug)
+                ftll.design.label(mut v, t, "elapsed", "${std.num.min(ob.work_tick / 8, 999)} s", ftll.design.TEXT_FIGURE, t.ink3)
+            }
+        }
+        return ""
+    }
+    if es { setup_copy(t, mut v, width, "Configura Executor.", "Executor permite que los agentes usen las herramientas conectadas. Las claves se quedan en $name.") }
+    else { setup_copy(t, mut v, width, "Set up Executor.", "Executor makes connected tools available to agents. Keys stay on $name.") }
+    v.col("options", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        setup_choice(t, mut v, "managed", if es { "Dejar que FTLL lo gestione" } else { "Let FTLL manage it" },
+            if es { "Instalar e iniciar Executor aquí." } else { "Install and start Executor here." }, ob.managed, .Manage(true))
+        setup_choice(t, mut v, "off", if es { "Dejarlo desactivado" } else { "Leave it off" },
+            if es { "Mantén los servidores MCP en cada equipo. Puedes activar Executor más tarde." } else { "Keep MCP servers per machine. You can enable Executor later." }, !ob.managed, .Manage(false))
+    }
+    if ob.managed {
+        if executor_running(ob) {
+            agent_line(t, mut v, "running", .Online, if es { "Executor está en marcha en $name" } else { "Executor is running on $name" }, "")
+        } else if p.remote.live && (ob.executor.is_none() || (ob.executor is .Some(s) && s.enabled && s.state != .NotInstalled)) {
+            return if es { "Comprobar de nuevo" } else { "Check again" }
+        } else {
+            let folder = ob.folder ?? "~/.ftll"
+            let pinned = if ob.executor is .Some(service) { service.pinned.clone() } else { ftll.protocol.executor.PINNED }
+            ftll.design.card(mut v, t, "command") { mut v =>
+                ftll.design.label(mut v, t, "install", "npm i executor@$pinned", ftll.design.TEXT_CODE, t.ink)
+                let detail = if es { "En $folder/commander/executor, unos 480 MB en disco. Todo queda en la carpeta de FTLL." }
+                    else { "Into $folder/commander/executor, about 480 MB on disk, nothing outside FTLL’s folder." }
+                ftll.design.paragraph(mut v, t, "storage", detail, t.ink3, ftll.design.TEXT_UI)
+            }
+            return if es { "Instalar y continuar" } else { "Install and continue" }
+        }
+    }
+    if es { "Continuar" } else { "Continue" }
+}
+
+priv fn setup_login(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
+    let es = t.language == .Spanish
+    if es { setup_copy(t, mut v, width, "¿Iniciar FTLL al iniciar sesión?", "Inicia tu constructo cuando accedas a este Mac.") }
+    else { setup_copy(t, mut v, width, "Start FTLL at login?", "Start your construct when you sign in to this Mac.") }
+    let title = if es { "Iniciar al iniciar sesión" } else { "Start at login" }
+    v.col("login", ui.Box {}) { mut v =>
+        ftll.design.rule(mut v, t, "before")
+        v.row("choice", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
+            v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_BODY, t.ink)
+                ftll.design.paragraph(mut v, t, "detail", if es { "Mantén ${p.construct} disponible tras reiniciar." } else { "Keep ${p.construct} available after a restart." }, t.ink2, ftll.design.TEXT_UI)
+            }
+            ftll.design.switch(mut v, t, "start", title, p.setup.start, setup_msg(.Start))
+        }
+        ftll.design.rule(mut v, t, "after")
+    }
+    let detail = if p.setup.start {
+        if es { "Añade el agente ~/Library/LaunchAgents/dev.ftll.up.plist, que ejecuta ftll up al iniciar sesión y lo reinicia si se detiene. Usa ftll service uninstall para eliminarlo." }
+        else { "Adds the launch agent ~/Library/LaunchAgents/dev.ftll.up.plist, which runs ftll up when you log in and restarts it if it stops. ftll service uninstall removes it." }
+    } else if es { "FTLL se inicia al abrir esta app y se detiene al cerrar sesión." } else { "FTLL starts when you open this app and stops when you log out." }
+    ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.TEXT_UI)
+}

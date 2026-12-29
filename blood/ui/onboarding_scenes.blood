@@ -144,7 +144,8 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             }
             "ob-tools" | "ob-tools-installing" => {
                 ob.step = .Tools
-                if name == "ob-tools-installing" { ob.busy = "Installing Executor…" }
+                ob.executor = .Some(SetupExecutor { state: .NotInstalled, enabled: true, managed: true, pinned: ftll.protocol.executor.PINNED })
+                if name == "ob-tools-installing" { ob.busy = "Installing Executor…"; ob.installing_tools = true }
             }
             "ob-project" | "ob-project-chosen" => { ob.step = .Project; if name == "ob-project-chosen" { ob.repo = "dan-myles/ftll"; ob.project = "ftll"; app.preferences.device.put("worktrees.new_threads", .Global, .Some(.Str { value: "worktree" })) } }
             "ob-machines-lan" | "ob-machines" | "ob-machines-pairing" | "ob-machines-joined" => {

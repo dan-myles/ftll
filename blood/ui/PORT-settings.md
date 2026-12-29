@@ -34,7 +34,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive models retain an Edit price row. |
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover puts exact counts in the chart heading. The heading tooltip explains the Construct time zone. Spanish labels cover the chart, periods, prices and project limits. Validation errors remain in English. |
 | settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
-| onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
+| onboarding/mod.rs | onboarding, onboarding_remote, onboarding_tools | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. Tools reads Executor status on entry and checks again before configuring, installing or assigning. A service that is still starting requires another check. Setup explains the login agent and how to remove it. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
 | onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Animated strands and artwork changes differ. |
 | onboarding/view/accounts.rs | onboarding_accounts, onboarding_view, settings_accounts, settings_vault | Inline subscription methods, additional accounts, usage, free models, API keys, endpoint and machine import. First endpoint confirmation, browser handoff and provider selection differ. Remote sign-in needs an end-to-end check. |
@@ -64,6 +64,8 @@ A temporary scripted exercise skipped an outstanding scan and delivered its repl
 A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted. A project limits check delivered the previous project’s response after switching projects. Only the selected project’s reply populated the meters.
 
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
+
+A scripted Tools exercise checked status on entry, no installation during inspection, a second read on Continue, reuse of an already running service, a stale running status, managed installation, stopped or unreachable startup and opting out. It only inspected queued commands. No installer or login item ran.
 
 A scripted agent exercise checked that a timeout requests a check, a missing agent requests installation and an unresponsive installation requests restart. It intercepted all commands. A repeated Return while busy did nothing, a completed report stopped the timer, and a report that arrived after Run in background was ignored.
 
@@ -140,7 +142,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-done-both | 6.58 | 5.95 | Summary facts, login and tour actions |
 | ob-done-free | 6.42 | 5.78 | Summary facts, login and tour actions |
 | ob-done-installing | 5.72 | 5.11 | Summary facts, login and tour actions |
-| ob-done-login | 7.16 | 6.55 | Summary facts, login and tour actions |
+| ob-done-login | 6.85 | 6.25 | Summary facts, login and tour actions |
 | ob-done-one | 6.74 | 6.11 | Summary facts, login and tour actions |
 | ob-import | 7.96 | 7.81 | Secret hint wraps, title width and art texture |
 | ob-import-copying | 5.99 | 5.82 | Missing Hide, status glyphs differ |
@@ -154,8 +156,8 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-paired | 5.93 | 5.72 | Topology scale, background, title bar and copy |
 | ob-project | 4.69 | 4.43 | Repository field, workspace selector and copy |
 | ob-project-chosen | 4.07 | 3.85 | Repository field, workspace selector and copy |
-| ob-tools | 9.17 | 9.28 | Executor explanations and progress |
-| ob-tools-installing | 6.21 | 5.8 | Executor explanations and progress |
+| ob-tools | 8.24 | 8.06 | Selection marker, panel background and Hide action |
+| ob-tools-installing | 5.33 | 5.05 | Selection marker, panel background and Hide action |
 | ob-tour-autopilot | 8.35 | 8.38 | Illustration position, notes, type and navigation |
 | ob-tour-brief | 6.95 | 7.46 | Illustration position, notes, type and navigation |
 | ob-tour-builds | 7.02 | 7.71 | Illustration position, notes, type and navigation |
