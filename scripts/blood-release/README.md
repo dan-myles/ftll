@@ -207,14 +207,33 @@ For a nightly, the stable check must also ignore the candidate.
 
 ## Rollback limits
 
-The successful run creates another thread in Blood, stops it and restores the
-previous Rust executable. It checks that Rust sees both threads and the
-original pairing. This covers a short round trip. It does not establish that
-a day of account changes, active agent sessions, builds, rentals or pending
-approvals can be reversed. A binary swap cannot undo a database migration or
-external work. The test checks the account ID and sealed bytes. It never uses a real credential.
 Keep a consistent pre-upgrade backup of each stopped machine before a cutover.
-Restoring it would discard subsequent local changes.
+Restoring it discards subsequent local changes. Swapping executables cannot
+undo migrations or external work. Finish active turns, builds and approvals
+first. These checks used a disposable file vault and an authenticated local
+model. They do not cover live OAuth refresh, rentals or the macOS Keychain.
+
+**Before going back**, run the corrected Blood build on each satellite and
+let Accounts finish syncing. Earlier Blood builds stored a temporary relay
+token under the provider account ID. Rust could treat it as a refreshed key
+and break the login. The corrected build replaces that entry in both OpenCode
+stores. If an earlier rollback already broke a login, replace the key in
+Accounts. Rust ignores providers supplied only through
+`OPENCODE_CONFIG_CONTENT`. Use Accounts for those endpoints.
+
+Copy any unsent prompt you need in Rust. Blood recovered a saved draft,
+quote and accepted file mention after the round trip. The Rust desktop
+does not read Blood's local prompt journal.
+
+On copies of stopped Blood homes, the signed Rust nightly `71cd4f7` read
+all 53 transcript items in 14 threads unchanged. The PM added a task on
+Rust and another after returning to Blood. A captain kept its nine completed
+batch items, including reviews. Artifact content matched. Replaying the
+webhook did not repeat the batch. A one-time schedule fired once on Rust
+and stayed complete on Blood. On a second paired home, both builds continued
+a moved thread with its earlier context and local edit. Rust undid a
+two-repository restore made by Blood. Blood saw both recovered edits with
+the original Git heads and indexes.
 
 The live catalog can return directly to Rust. Before exporting a Rust-only
 catalog offline, open it once in Blood to seal the gateway tokens. A restored
@@ -265,6 +284,12 @@ case also cuts off an active turn. The first send after reconnecting must
 work without polling for a new account receipt, and a second send must
 produce another answer. Use `--case normal`, `--case slow` or
 `--case interrupted` to isolate a failure.
+
+Run `python3 -B scripts/blood-release/restart.py RUST BLOOD --rollback`
+with the verified Rust CLI and the Blood candidate. It sends on a pinned
+thread through Rust, Blood, Rust and Blood again. It also sends on an
+ordinary thread after rollback and re-upgrade. The local model rejects an
+incorrect key, so merely finding the account cannot pass the check.
 
 On a Mac with a graphical session, `python3 -B scripts/blood-release/window.py
 /path/to/FTLL.app` opens the signed installation on a temporary fleet with

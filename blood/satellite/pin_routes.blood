@@ -192,6 +192,13 @@ priv fn install_routes(mut state: Credentials, routes: Map<str,PinRoute>, rows: 
     }
 }
 
+// Rust treats a different value at the current account version as a
+// provider refresh. Use a separate ID outside the generated hex accounts.
+// Keep the managed format so Rust also removes the restricted server's copy.
+priv fn relay_id(account: ftll.protocol.credential.AccountId) -> ftll.protocol.credential.AccountId {
+    ftll.protocol.credential.AccountId { value: "acc_relay${route_tag(account.value)}" }
+}
+
 // Give the ordinary custom provider its own loopback credential as well.
 // A credential left in OpenCode by an interrupted apply cannot authenticate
 // after restart. Install the replacement before deleting the old copy.
@@ -213,7 +220,8 @@ priv fn relay_account(rows: Vec<ftll.backend.StoredCredential>, wanted: ftll.pro
         }
     }
     let .Ok(token) = try ftll.link.new_token() else { return failure.clone() }
-    let base = wanted.id.local(wanted.version)
+    let relay = relay_id(wanted.id)
+    let base = relay.local(0)
     let local = base.clone()
     let names: Set<str> = Set.new()
     for row in rows { let _ = names.insert(row.id.clone()) }
@@ -222,7 +230,7 @@ priv fn relay_account(rows: Vec<ftll.backend.StoredCredential>, wanted: ftll.pro
     if !change_account(.Create { id: local.clone(), integration: wanted.integration.clone(), label: wanted.label.clone(),
             value: ftll.protocol.credential.Value.key(token), activate: wanted.active == .Some(true) }) {
         for row in rows {
-            if ftll.protocol.credential.AccountId.parse_local(row.id) is .Some(parsed) && parsed.first == wanted.id {
+            if ftll.protocol.credential.AccountId.parse_local(row.id) is .Some(parsed) && (parsed.first == wanted.id || parsed.first == relay) {
                 let _ = keep.insert(row.id.clone())
             }
         }

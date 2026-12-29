@@ -22,6 +22,9 @@ from rehearse import connect, limit_processes, login_opencode, request, wait_for
 
 class Endpoint(Model):
     def do_POST(self):
+        if self.path == "/v1/chat/completions" and self.headers.get("Authorization") != "Bearer " + self.server.key:
+            self.send_error(401)
+            return
         try:
             super().do_POST()
         except (BrokenPipeError, ConnectionResetError):
@@ -85,7 +88,7 @@ def check_threads(child, phase, maximum):
         raise RuntimeError(f"Unexpected {phase} thread count")
 
 
-def exercise(stack, before, after, case, pinned, count_threads=False):
+def exercise(stack, before, after, case, pinned, count_threads=False, rollback=False):
     home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
     data = home / "data/commander"
     satellite = data.parent / "satellite"
@@ -93,6 +96,7 @@ def exercise(stack, before, after, case, pinned, count_threads=False):
     server.visible, server.files, server.release = False, {}, {"tag_name": "none"}
     server.started, server.finish = threading.Event(), threading.Event()
     server.interrupted = case == "interrupted"
+    server.key = secrets.token_hex(32)
     api = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     stack.callback(server.shutdown)
@@ -131,8 +135,8 @@ def exercise(stack, before, after, case, pinned, count_threads=False):
         n = next(numbers)
         return request(client, stream, n, f"restart-{n}", command=command, **args)
 
-    def send():
-        return call("message.send", thread=thread, text="Return ORCHID", attachments=[], delivery="queue")["run"]
+    def send(target):
+        return call("message.send", thread=target, text="Return ORCHID", attachments=[], delivery="queue")["run"]
 
     def expect(run, outcome):
         uri = (satellite / "ftlld.sqlite").as_uri() + "?mode=ro"
@@ -160,7 +164,7 @@ def exercise(stack, before, after, case, pinned, count_threads=False):
     wire["wait_for_mirror"](client, stream, 8, "project", project)
     call("project.trust.set", project=project, trust="trusted")
     call("account.add_endpoint", endpoint=dict(id="local", name="Disposable", base_url=api + "/v1",
-         models=[dict(id="local")]), key=secrets.token_hex(32))
+         models=[dict(id="local")]), key=server.key)
     wait_for("initial delivery", lambda: any(row["machine"] == machine and row["state"] == "applied"
              for account in call("account.list")["accounts"] for row in account.get("machines", [])))
     thread = call("thread.create", project=project, title="Restart", model="local/local",
@@ -172,7 +176,7 @@ def exercise(stack, before, after, case, pinned, count_threads=False):
         call("thread.login_set", thread=thread, revision=logins["current"]["revision"], selection={"pin": pin})
     if count_threads:
         check_threads(child, "idle", 96)
-    first = send()
+    first = send(thread)
     if not server.started.wait(90):
         raise TimeoutError("No model request")
     if count_threads:
@@ -192,13 +196,30 @@ def exercise(stack, before, after, case, pinned, count_threads=False):
     wire["wait_for_mirror"](client, stream, 11, "project", project)
     # No account poll here. A receipt from the previous process may still
     # say applied. The first new turn must wait for fresh delivery itself.
-    second = send()
+    second = send(thread)
     expect(first, "interrupted" if server.interrupted else "completed")
     expect(second, "completed")
-    expect(send(), "completed")
+    expect(send(thread), "completed")
     if pinned and call("thread.logins", thread=thread)["current"]["pin"] != pin:
         raise RuntimeError("Lost the pinned login")
     print(case, "preserved the thread and answered twice after restart", flush=True)
+    if rollback:
+        # Rust must use the provider key, even after Blood installed a local
+        # relay credential for the same endpoint. Exercise both login paths.
+        ordinary = call("thread.create", project=project, title="Ordinary", model="local/local",
+                        workspace={"mode": "local"})["thread"]["id"]
+        for binary in [before, after]:
+            wire["stop"](child)
+            client, stream, current, child = start(binary)
+            if current != machine:
+                raise RuntimeError("Home machine changed during rollback")
+            wire["wait_for_mirror"](client, stream, 11, "thread", thread)
+            wire["wait_for_mirror"](client, stream, 12, "thread", ordinary)
+            expect(send(thread), "completed")
+            expect(send(ordinary), "completed")
+            if call("thread.logins", thread=thread)["current"]["pin"] != pin:
+                raise RuntimeError("Lost the pinned login during rollback")
+        print("Pinned and ordinary threads answered after rollback and re-upgrade", flush=True)
 
 
 if __name__ == "__main__":
@@ -206,11 +227,16 @@ if __name__ == "__main__":
     parser.add_argument("before", type=Path)
     parser.add_argument("after", nargs="?", type=Path)
     parser.add_argument("--pinned", action="store_true")
+    parser.add_argument("--rollback", action="store_true", help="run Rust, Blood, Rust, Blood with a pinned login")
     parser.add_argument("--case", choices=["normal", "slow", "interrupted"])
     parser.add_argument("--check-threads", action="store_true",
                         help="exercise a small Blood carrier budget and check idle and busy thread counts")
     parser.add_argument("--nproc", type=int, help="explicit process limit for a tighter --check-threads run")
     args = parser.parse_args()
+    if args.rollback:
+        if not args.after or args.case not in (None, "normal") or args.check_threads:
+            parser.error("--rollback needs Rust and Blood executables and runs only the normal case without thread counts")
+        args.case, args.pinned = "normal", True
     if args.nproc is not None and not args.check_threads:
         parser.error("--nproc requires --check-threads")
     if args.check_threads:
@@ -219,5 +245,6 @@ if __name__ == "__main__":
     for case in [args.case] if args.case else ["normal", "slow", "interrupted"]:
         signal.alarm(360)
         with ExitStack() as stack:
-            exercise(stack, args.before.resolve(), (args.after or args.before).resolve(), case, args.pinned, args.check_threads)
+            exercise(stack, args.before.resolve(), (args.after or args.before).resolve(), case, args.pinned,
+                     args.check_threads, args.rollback)
         signal.alarm(0)
