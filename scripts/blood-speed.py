@@ -54,6 +54,7 @@ def delta(before, after):
 
 
 def window_sample(stack, desktop, env):
+    started = time.monotonic_ns()
     child = subprocess.Popen([desktop], env=env, stdin=subprocess.DEVNULL,
                              start_new_session=True, stdout=subprocess.DEVNULL,
                              stderr=subprocess.PIPE, text=True)
@@ -89,6 +90,8 @@ def window_sample(stack, desktop, env):
 
     threading.Thread(target=read_draws, daemon=True).start()
     rendered(0)
+    elapsed = (time.monotonic_ns() - started) / 1e6
+    record("blood", "populated window", wall_ms=elapsed, **usage(child))
 
     def first_word():
         with changed:
@@ -510,6 +513,8 @@ def main():
                 if args.only in (None, "scenes"):
                     for scene in ["demo", "sidebar", "board", "git-diff-large"]:
                         snap(side, bins[side] / "ftll-desktop", scene)
+                    if side == "blood":
+                        snap(side, bins[side] / "ftll-desktop", "git-diff-50k")
                 if args.only in (None, "profile") and side == "blood":
                     profile(release / "profile")
                 if args.only in (None, "edit"):
