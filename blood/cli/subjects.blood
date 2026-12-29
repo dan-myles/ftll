@@ -4,14 +4,14 @@ priv fn subjects() -> ftll.construct.Subjects fails { ftll.construct.Rejected } 
     let all = ftll.construct.Subjects.new()
     all.register(ftll.accounts.subject())?
     all.register(ftll.autopilot.subject())?
-    all.register(ftll.builds.subject())?
+    ftll.builds.register(mut all)?
     all.register(ftll.captain.subject())?
     all.register(ftll.chief.subject())?
     all.register(ftll.feedback.subject())?
     all.register(ftll.loadouts.catalog_subject())?
     all.register(ftll.loadouts.executor_subject())?
     all.register(ftll.loadouts.subject())?
-    all.register(ftll.provision.subject())?
+    ftll.provision.register(mut all)?
     all.register(ftll.repos.forge_edits_subject())?
     all.register(ftll.repos.github_publications_subject())?
     all.register(ftll.repos.subject())?
@@ -35,8 +35,18 @@ test "all construct migrations can share one registry and reopen it" {
         let path = "${tmp.path()}/commander.sqlite"
         let registry = subjects()?
         let db = ftll.construct.open(path,registry)?
+        // Reproduce the early Blood versions that blocked rollback to Rust.
+        let seeded = try db.batch(r#"DELETE FROM schema_versions WHERE subject IN
+            ('build_tails_owner','build_tails','provision_poll_owner','provision_poll');
+            UPDATE schema_versions SET version=2 WHERE subject='build';
+            UPDATE schema_versions SET version=4 WHERE subject='provision';
+            UPDATE provision_poll SET generation=7,due=800,delay=30;"#)
         ftll.store.close(move db)
+        seeded?
         let reopened = ftll.construct.open(path,registry)?
-        ftll.store.close(move reopened)
+        defer ftll.store.close(move reopened)
+        assert reopened.integer("SELECT version FROM schema_versions WHERE subject='build'",[])? == 1
+        assert reopened.integer("SELECT version FROM schema_versions WHERE subject='provision'",[])? == 3
+        assert reopened.integer("SELECT due FROM provision_poll WHERE generation=7 AND delay=30",[])? == 800
     }
 }

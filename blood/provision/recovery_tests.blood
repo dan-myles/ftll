@@ -32,6 +32,7 @@ test "a reopened provision job adopts the labelled machine and refuses to cancel
             let db = ftll.store.connect(file,true)?
             defer ftll.store.close(move db)
             for step in subject().steps { db.batch(step)? }
+            for step in poll_subject().steps { db.batch(step)? }
         }
         provide { LocalRuntime(file.clone(),1706743800000),LocalVault(tmp.path().clone()),VaultKeys,Registered,LostReply } {
             let _ = handle(.Command { request: "connect",device: .None,json: r#"{"kind":"command","command":"provision.connect","provider":"boat","key":"synthetic"}"# })?

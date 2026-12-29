@@ -17,6 +17,7 @@ test "pending requests reserve spend and a lost create can be adopted only once"
         let db = ftll.store.connect(":memory:", true)?
         defer ftll.store.close(move db)
         for step in subject().steps { db.batch(step)? }
+        for step in poll_subject().steps { db.batch(step)? }
         let guard = defaults()
         guard.monthly_cap_micro_dollars = 18000
         set_guard(db, guard)?

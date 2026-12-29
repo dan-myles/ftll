@@ -28,8 +28,7 @@ provider client or live service install in this package.
 An ambiguous create keeps its reservation after cancellation until the machine
 is found. After the provider's 24-hour idempotency window it needs manual
 reconciliation. A persisted pairing interrupted by a crash can require Retry.
-Detailed
-failure reporting, and fleet integration remain. A failed drain may leave a
+Detailed failure reporting and fleet integration remain. A failed drain may leave a
 machine cordoned. Verify old vault references before cutover. Use `contribute`
 for the admin fleet snapshot.
 
@@ -47,3 +46,7 @@ wakes the job. A late wake checks overdue provider deadlines before setup.
 Bind Transport.setting_up to setting_up on the ledger and the current clock.
 Detached setup checks it every second between requests. The SQLite mock
 injects lost replies, slow or stuck starts, and failures by operation.
+
+Use `ftll.provision.register` to keep the shared schema at Rust version 3.
+The separate `provision_poll` subject takes ownership of the original Blood
+table in place only when the old version and exact table definition match.

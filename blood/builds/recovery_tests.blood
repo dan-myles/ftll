@@ -33,6 +33,7 @@ test "reopen a placed build without freeing its slot or resubmitting the command
             let db = ftll.store.connect(path,true)?
             defer ftll.store.close(move db)
             for step in subject().steps { db.batch(step)? }
+            for step in tails_subject().steps { db.batch(step)? }
             let first = submit(db,item,1)?
             item.request = "two"
             assert submit(db,item,2)?.id == first.id

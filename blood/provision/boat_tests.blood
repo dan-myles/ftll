@@ -44,6 +44,7 @@ test "provider key rotation keeps values out of the ledger and disconnect revoke
         let db = ftll.store.connect(":memory:",true)?
         defer ftll.store.close(move db)
         for step in subject().steps { db.batch(step)? }
+        for step in poll_subject().steps { db.batch(step)? }
         provide { LocalVault(dir.path().clone()), VaultKeys } {
             connect(db,ftll.protocol.credential.Secret.new("synthetic-first"),1)?
             let .Some(initial) = connection(db)? else { fail refuse("No key.") }

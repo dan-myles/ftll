@@ -26,5 +26,10 @@ between recording dispatch and sending can leave an unstarted build waiting
 for its lost deadline. A local ftll up with a second satellite took a queued build, selected the
 second host, transferred a dirty checkout and returned both output lines,
 Ninja progress and the artifact digest. The test seeded the queue with submit.
-Artifact placement through the agent tool, live lane reconnection and full
-tool output parity still need checks.
+A test caller invoked the artifact tool and received the expected 17 bytes
+on the source machine. Full agent dispatch and live lane reconnection still
+need checks.
+
+Use `ftll.builds.register` to keep the shared schema at Rust version 1.
+The separate `build_tails` subject takes ownership of the original Blood
+table in place only when the old version and exact table definition match.

@@ -62,6 +62,7 @@ test "a lost reply, delayed start and missed stop deadline recover without anoth
         let db = ftll.store.connect(":memory:",true)?
         defer ftll.store.close(move db)
         for step in subject().steps { db.batch(step)? }
+        for step in poll_subject().steps { db.batch(step)? }
         set_guard(db,defaults())?
         db.batch("UPDATE provision_providers SET secret='fixture'")?
         let now: i64 = 1706743800000
