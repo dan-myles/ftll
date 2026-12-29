@@ -7,10 +7,10 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
 | settings/navigation.rs | settings_view, settings_directory, settings_search | Responsive tabs, two or four columns, translated search, Return to open a match and directory handoff. History and focus restoration differ. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
-| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. Shortcut editing, app version and some translations missing. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
+| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. The shared shortcut_editor records, removes, filters and resets shortcuts. App version and some translations are missing. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
 | settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. Permissions, time format and delivery preview differ. |
 | settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
-| settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider filtering and account method selection differ. |
+| settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider search matches names and IDs, with eight results and Return on a single match. Subscription methods are rechecked on the Construct. The provider sheet and custom model layout differ. |
 | settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
 | settings/view/projects.rs | settings_projects, settings_diff, settings_catalog | Project and machine override rows, branch example, GitHub request budget, workspace default, archive cleanup stepper, repository layout and unified or split patch preview. Narrow previews clip, expanded rows do not auto-scroll and project inheritance depends on the machine. |
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. One-use credentials via settings_sensitive. Live subscription completion unverified. |
@@ -67,6 +67,8 @@ A temporary scripted exercise checked helper selection, an invalid command, Veri
 
 A native runner using the desktop page scope opened search with Command-F, typed worktree, found five results and opened Worktrees with Return. Typing idioma in the directory reached General. Return on an unmatched query stayed in search. The Boat key field took keyboard input and Escape wiped it without closing the account. The combined temporary runner needed a larger stack to construct the nested Boat fixture. The standard desktop rendered that fixture on the default stack.
 
+A native window exercised provider filtering at 1180 by 1100 and after scrolling at 1180 by 760. Northstar stayed on Providers, a mixed-case Copilot match opened its sign-in methods, and a partial Mistral match opened its key sheet. The field needs to be visible to receive focus. No authentication was attempted.
+
 A temporary Settings exercise changed and reset a project branch prefix, set a machine cleanup interval, rejected 366 days, changed the diff layout and ignored a superseded GitHub budget reply.
 
 In a separate native import window, Tab and Space selected all seven items, cleared the list, selected the four Claude Code entries and excluded one. Return showed a receipt for the remaining selection.
@@ -89,7 +91,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | boat-settings-replace | 6.43 | 7.45 | Empty masked field, panel corners and shadow |
 | es-settings | 7.21 | 8.26 | Sidebar translation, storage rows and control style |
 | hill-settings | 7.85 | 8.82 | Sidebar fixture, spacing and storage rows |
-| keybindings | 7.04 | 8.59 | Command roster and shortcut display |
+| keybindings | 7.7 | 10.27 | Command roster and shortcut display |
 | motion-boat-settings | 7.29 | 8.45 | Confirmation and timing |
 | state-settings-empty | 4.62 | 5.97 | Search field, empty state and sidebar |
 | client-upgrade | 5.89 | 6.63 | Banner and pairing layout, status copy |
@@ -170,7 +172,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | offline | 8.42 | 9.68 | Thread fixtures and queue controls |
 | settings-account-usage | 10.64 | 11.44 | Account state, row actions, sheet geometry |
 | settings-accounts | 10.47 | 11.25 | Account state, row actions, sheet geometry |
-| settings-accounts-codex | 11.57 | 14.7 | Account state, row actions, sheet geometry |
+| settings-accounts-codex | 11.16 | 14.07 | Account state, row actions, sheet geometry |
 | settings-accounts-empty | 6.37 | 7.36 | Account state, row actions, sheet geometry |
 | settings-accounts-key | 11.69 | 15.81 | Account state, row actions, sheet geometry |
 | settings-appearance | 7.62 | 8.78 | Sidebar, tabs, type, controls and section spacing |
@@ -182,7 +184,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-diffs-split | 5.75 | 6.83 | Sidebar, tabs, type, controls and section spacing |
 | settings-directory | 7.55 | 7.66 | Sidebar, tabs, type, controls and section spacing |
 | settings-general | 6.71 | 7.78 | Sidebar, tabs, type, controls and section spacing |
-| settings-keybindings | 6.97 | 8.69 | Sidebar, tabs, type, controls and section spacing |
+| settings-keybindings | 7.02 | 9.74 | Sidebar, tabs, type, controls and section spacing |
 | settings-machines | 7.27 | 8.48 | Machine list, network and role controls |
 | settings-machines-fixed | 8.24 | 9.46 | Machine list, network and role controls |
 | settings-notifications | 10.57 | 11.51 | Sidebar, tabs, type, controls and section spacing |

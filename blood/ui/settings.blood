@@ -336,7 +336,11 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Reach(reach) => load_network(mut p, .Some(reach))
         .CopyInvitation | .CopyLogin(_) | .BrowserLogin => ()
         .LoginFlow(event) => login_update(mut p, move event)
-        .Catalog(event) => catalog_update(mut p, move event)
+        .Catalog(event) => {
+            let clearing = event is .Filter("") && p.page == .Providers
+            catalog_update(mut p, move event)
+            if clearing { cmds.focus(settings_content(.Providers).child("providers-filter").child("query")) }
+        }
         .Health(event) => health_action(mut p, move event)
         .Swarm(command) => change_swarm(mut p, move command)
         .ThreadCapacity(id) => {

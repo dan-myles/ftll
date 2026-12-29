@@ -488,11 +488,17 @@ priv fn health_scene(mut p: Preferences, now: i64) {
 priv fn sample_model_catalog() -> ftll.protocol.provider.Catalog {
     let catalog = sample_providers()
     catalog.providers.clear()
+    catalog.harness = "OpenCode 2.4.6"
     for (id, name) in [("anthropic", "Anthropic"), ("opencode", "OpenCode"), ("xai", "xAI")] {
         let names: Vec<str> = if id == "anthropic" { ["claude-sonnet-4-5", "claude-opus-4-5"] } else if id == "opencode" { ["big-pickle", "gpt-5"] } else { [] }
         let models = [ftll.protocol.provider.Model { id: model.clone(), name: model.clone(), context: .None, status: .None, free: .None } for model in names]
         catalog.providers.push(ftll.protocol.provider.Provider { id: id.clone(), name: name.clone(), models, ready: id != "xai", disabled: .Some(id == "xai") })
     }
+    for provider in sample_providers().providers {
+        if provider.id == "opencode" { catalog.providers[1].methods = provider.methods.clone() }
+        else { catalog.providers.push(provider.clone()) }
+    }
+    catalog.providers.push(ftll.protocol.provider.Provider { id: "mistral", name: "Mistral", ready: false, disabled: .None })
     move catalog
 }
 

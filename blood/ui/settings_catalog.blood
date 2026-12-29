@@ -8,6 +8,7 @@ pub struct CatalogEdit {
 }
 
 pub enum CatalogAction {
+    Filter(str)
     Refresh
     Enable(str, bool, u64)
     Account(str)
@@ -52,14 +53,25 @@ priv fn add_entry(mut form: CatalogEdit) {
 priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { Client } {
     p.error = ""
     match move action {
+        .Filter(text) => {
+            if p.page == .Providers && p.open && !p.searching { p.browser.filter = move text }
+        }
         .Refresh => refresh_providers(mut p)
         .Enable(id, enabled, revision) => toggle_provider(mut p, id, enabled, revision)
         .Account(id) => {
             if p.page != .Providers || !p.open || p.searching { return }
             let .Some(catalog) = p.browser.catalog else { return }
-            let name = for item in catalog.providers { if item.id == id { break item.name.clone() } } else { return }
+            let index = for i in 0..catalog.providers.len() { if catalog.providers[i].id == id { break i } } else { return }
+            let name = catalog.providers[index].name.clone()
+            let login = provider_method(catalog.providers[index]).is_some()
             p.select(.Accounts)
             load_service(mut p)
+            if login {
+                // Recheck available methods with the Construct before asking for answers.
+                login_update(mut p, .List)
+                if p.login.listing { p.login.only = move id }
+                return
+            }
             vault_update(mut p, .Add)
             vault_update(mut p, .Name(move id))
             vault_update(mut p, .Label(move name))

@@ -3,6 +3,7 @@ namespace ftll.ui
 // The account sign-in picker always reads the home catalog. Keep machine
 // browsing separate so it cannot replace the methods behind an open login.
 pub struct ProviderBrowser {
+    filter: str = ""
     catalog: Option<ftll.protocol.provider.Catalog> = .None
     loading: bool = false
 }
@@ -124,22 +125,13 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
             provider_row(p, item, enabled, t, mut v)
         }
         if other == catalog.providers.len() { ftll.design.paragraph(mut v, t, "empty", "No provider yet. Add an account below.", t.ink2) }
-        if other > 0 {
-            ftll.design.button(mut v, t, "more", if p.menu == "other-providers" { "Hide providers" } else { "Add a provider" }, .Preferences(.Menu("other-providers")))
-            if p.menu == "other-providers" {
-                for item in catalog.providers {
-                    if !item.ready && item.accounts.is_empty() && !off.contains(item.id) {
-                        ftll.design.button(mut v, t, "add-${item.id}", item.name, .Preferences(.Catalog(.Account(item.id.clone()))))
-                    }
-                }
-            }
-        }
     } else if ftll.protocol.settings.def("providers.disabled") is .Some(d) { setting_row(p, d, t, mut v) }
     if !project && ftll.protocol.settings.def("models.custom") is .Some(d) {
         ftll.design.rule(mut v, t, "custom-rule")
         d.about = "Add a model identifier for a connected provider."
         setting_row(p, d, t, mut v)
     }
+    if p.browser.catalog is .Some(catalog) { available_providers(p, catalog, t, mut v) }
     ftll.design.rule(mut v, t, "harness-rule")
     v.row("harness", ui.Box { align: .Center }) { mut v =>
         ftll.design.row(mut v, t, "name", "Agent harness", ftll.design.Row { detail: harness })
@@ -149,5 +141,63 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         if d.section != "OpenCode" || !d.levels.allows(p.level) { continue }
         ftll.design.rule(mut v, t, "rule-${d.key}")
         setting_row(p, d, t, mut v)
+    }
+}
+
+priv fn provider_method(item: ftll.protocol.provider.Provider) -> Option<str> {
+    for method in item.methods {
+        if method.kind == .Oauth && method.id.is_some() && method.startable != .Some(false) && method.questions.len() <= ftll.protocol.credential.MAX_ANSWERS {
+            return .Some(method.label.clone())
+        }
+    }
+    .None
+}
+
+priv fn matching_providers(p: Preferences, catalog: ftll.protocol.provider.Catalog) -> Vec<u64> {
+    let off = disabled_providers(p)
+    let filter = std.text.lower(p.browser.filter.trim())
+    let matches: Vec<u64> = []
+    for i in 0..catalog.providers.len() {
+        let item = catalog.providers[i]
+        if item.ready || !item.accounts.is_empty() || off.contains(item.id) { continue }
+        if filter.is_empty() || std.text.lower(item.name).contains(filter) || std.text.lower(item.id).contains(filter) { matches.push(i) }
+    }
+    move matches
+}
+
+priv fn available_providers(p: Preferences, catalog: ftll.protocol.provider.Catalog, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let matches = matching_providers(p, catalog)
+    let hint = if es { "Buscar un proveedor" } else { "Find a provider" }
+    ftll.design.label(mut v, t, "add-provider", if es { "Añadir un proveedor" } else { "Add a provider" }, ftll.design.FONT_BODY_STRONG, t.ink)
+    v.describe_heading()
+    v.row("providers-filter", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+        ftll.design.field(mut v, t, "query", hint, p.browser.filter, |move text| .Preferences(.Catalog(.Filter(move text))))
+        v.describe_label(hint)
+        if matches.len() == 1 {
+            v.on_key(.Enter, ui.Mods {}, .Preferences(.Catalog(.Account(catalog.providers[matches[0]].id.clone()))))
+        }
+        if !p.browser.filter.is_empty() {
+            ftll.design.button(mut v, t, "clear", if es { "Borrar" } else { "Clear" }, .Preferences(.Catalog(.Filter(""))), ftll.design.Button { tone: .Quiet })
+            v.describe_click_label(if es { "Borrar búsqueda de proveedores" } else { "Clear provider search" })
+        }
+    }
+    for i in 0..std.num.min(matches.len(), 8) {
+        let item = catalog.providers[matches[i]]
+        let how = provider_method(item) ?? if es { "Con una clave de API" } else { "With an API key" }
+        v.row("add-${item.id}", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_STEP }) { mut v =>
+            ftll.design.label(mut v, t, "name", item.name, ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.label(mut v, t, "method", how, ftll.design.TEXT_UI, t.ink3)
+            v.spacer("gap", .Fill, .Hug)
+            ftll.design.button(mut v, t, "add", if es { "Añadir cuenta" } else { "Add account" }, .Preferences(.Catalog(.Account(item.id.clone()))))
+            v.describe_click_label(if es { "Añadir cuenta de ${item.name}" } else { "Add account for ${item.name}" })
+        }
+    }
+    if matches.is_empty() && !p.browser.filter.trim().is_empty() {
+        ftll.design.label(mut v, t, "providers-empty", if es { "Sin coincidencias" } else { "No matches" }, ftll.design.TEXT_UI, t.ink2)
+        v.describe_live_polite()
+    } else if matches.len() > 8 {
+        let more = matches.len() - 8
+        ftll.design.label(mut v, t, "providers-more", if es { "$more más. Escribe para buscar" } else { "$more more. Type to find one." }, ftll.design.TEXT_UI, t.ink2)
     }
 }
