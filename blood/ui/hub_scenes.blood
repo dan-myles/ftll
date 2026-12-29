@@ -253,7 +253,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "hub-artifacts-studio" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
-        app.hub.reader = Reader { title: "Build monitor", slug: "release-report", version: 2, kind: .Html,
+        app.hub.reader = Reader { title: "Build monitor", slug: "release-report", version: 2, kind: .Html, pinned: true, at: app.now_ms-1080000,
             text: r#"<meta name="ftll-data" content="swarm threads"><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script><h1>Build monitor</h1>"# }
         studio_open(mut app)
         app.hub.studio.monitor = true
@@ -332,7 +332,7 @@ priv fn automation_fixture(mut app: App, name: str) {
 priv fn artifact_fixture(mut app: App, name: str) {
     if name == "hub-artifacts-empty" { return }
     if name == "hub-artifacts-image" {
-        app.hub.reader = Reader { title: "Visual render flow", slug: "login-shot", version: 1, kind: .Image }
+        app.hub.reader = Reader { title: "Visual render flow", slug: "login-shot", version: 1, at: app.now_ms-540000, actor: .Some(.Worker), kind: .Image }
         return
     }
     if name == "hub-artifacts-code" {
@@ -359,6 +359,9 @@ priv fn artifact_fixture(mut app: App, name: str) {
         return
     }
     app.hub.reader = Reader { title: "Login page plan", slug: "login-plan", version: 3,
+        actor: .Some(.Worker), at: app.now_ms-240000, note: "rate limits per account", pinned: true,
+        tasks: [ftll.protocol.hub.board.TaskRef { seq: 12, title: "Write the login plan", status: .Todo },
+                ftll.protocol.hub.board.TaskRef { seq: 14, title: "Rate limits per account", status: .InReview }],
         text: "# Login page plan\n\nWe ship the login page first, then the session API. The page posts to `/api/session` and keeps the old `/signin` URL working.\n\n## Steps\n\n- Build the form with the design tokens; no new components.\n- Rate-limit failed sign-ins: five a minute for each address.\n- Keep the remember-me box off by default.\n\n## Open questions\n\nPasskeys can wait for the second version. Magic links stay out: they need an email provider." }
     reader_document(mut app.hub.reader)
     app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 1, version: 2, actor: .User, at_: 5280000,
@@ -382,9 +385,10 @@ priv fn artifact_fixture(mut app: App, name: str) {
         let slugs = ["login-plan", "release-report", "login-shot", "bench", "scroll-anchor"]
         let kinds: Vec<ftll.protocol.hub.artifact.Kind> = [.Markdown, .Html, .Image, .Json, .CodeRef]
         let versions: Vec<u64> = [3, 2, 1, 4, 1]
+        let minutes: Vec<i64> = [4, 18, 9, 35, 60]
         for i in 0..titles.len() {
             app.hub.reader.list.push(ftll.protocol.hub.artifact.Artifact { slug: slugs[i].clone(), title: titles[i].clone(),
-                kind: kinds[i], version: versions[i], size: 0, actor: .User, created: 0, updated: app.now_ms - (i.to_i64() + 1) * 60000 })
+                kind: kinds[i], version: versions[i], size: 0, actor: .User, created: 0, updated: app.now_ms - minutes[i] * 60000, open_comments: if i == 0 { 3 } else { 0 } })
         }
     }
     if name == "hub-artifacts-share" || name == "hub-artifacts-shared" {
@@ -401,10 +405,10 @@ pub fn sample_artifact(mut app: App, move pixels: image.Image) {
 priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme) {
     let heights: Vec<f32> = [22.0,45.0,31.0,50.0,38.0,56.0,44.0,63.0,58.0,72.0,55.0,82.0,68.0,90.0,78.0]
     v.col("monitor", ui.Box { pad: ui.Insets.all(12.0), gap: 14.0, h: .Fixed(286.0) }) { mut v =>
-        v.row("bars", ui.Box { h: .Fixed(164.0), gap: 10.0 }) { mut v =>
+        v.row("bars", ui.Box { h: .Fixed(152.0), gap: 10.0 }) { mut v =>
             for i in 0..heights.len() {
                 v.col("bar-$i", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: 3.0 }) { mut v =>
-                    let h = heights[i] * 1.61
+                    let h = heights[i] * 1.46
                     v.rect("failed", ui.Box { h: .Fixed(h * 0.26), style: v.style(ui.Style { bg: .Some(t.palette.chart_3) }) })
                     v.rect("passed", ui.Box { h: .Fixed(h * 0.74), style: v.style(ui.Style { bg: .Some(t.palette.live) }) })
                 }
@@ -420,7 +424,7 @@ priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme) {
             for (label, value) in [("Runs","128"), ("Passed","124"), ("Failed","4")] {
                 v.col(label, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI, t.ink2)
-                    ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_TITLE, t.ink)
+                    ftll.design.label(mut v, t, "value", value, ftll.design.FONT_DISPLAY, t.ink)
                 }
             }
         }

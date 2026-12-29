@@ -70,6 +70,7 @@ pub enum HubMsg {
     Artifact(str)
     Libraries(u64)
     Studio(bool)
+    StudioSources(u64)
     Publish
     Wake
     ResetAlert(ftll.protocol.ProjectId, i64)
@@ -268,6 +269,9 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             artifact_request(mut app, move cmd)
         }
         .Libraries(generation) => studio_consent(mut app, generation)
+        .StudioSources(generation) => {
+            if generation == app.hub.generation { app.hub.studio.sources = !app.hub.studio.sources }
+        }
         .Studio(open) => {
             if open { studio_open(mut app) }
             else { app.hub.studio = StudioPage {}; app.hub.generation += 1 }
@@ -626,34 +630,47 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if route.path == "artifacts" && !app.hub.studio.slug.is_empty() {
         v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
         let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X6 }
-        v.col("studio-header", ui.Box { pad: ui.Insets.all(pad), gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("studio-header", ui.Box { pad: ui.Insets.xy(pad, ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
             v.row("title", ui.Box { align: .Center }) { mut v =>
-                ftll.design.label(mut v, t, "name", app.hub.reader.title, ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.label(mut v, t, "name", app.hub.reader.title, ftll.design.FONT_HEADING, t.ink)
                 v.spacer("space", .Fill, .Hug)
-                ftll.design.button(mut v, t, "close", t.word("Close Studio"), .Hub(.Studio(false)))
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close Studio"), .Hub(.Studio(false)))
             }
-            ftll.design.label(mut v, t, "revision", if t.language == .Spanish { "Revisión ${app.hub.reader.version}" } else { "Revision ${app.hub.reader.version}" }, ftll.design.TEXT_UI, t.ink2)
+            v.row("status", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                let active = app.hub.studio.ready || app.hub.studio.monitor
+                let ink = if active { t.palette.live } else { t.ink3 }
+                v.rect("lamp",ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(ink) }) })
+                let state = if active { t.word("Live") } else { t.word("Loading…") }
+                if app.hub.reader.at > 0 { state.push(" · ${hub_age(app.now_ms,app.hub.reader.at)}") }
+                ftll.design.label(mut v,t,"state",state,ftll.design.TEXT_UI,t.ink2)
+            }
+            let revision = app.hub.reader.version
+            let latest = std.num.max(revision, app.hub.reader.latest)
+            v.row("history", ui.Box { h: .Fixed(ftll.design.SIZE_ITEM), align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+                ftll.design.label(mut v, t, "revision", if t.language == .Spanish { "Revisión $revision de $latest" } else { "Revision $revision of $latest" }, ftll.design.TEXT_CAPTION, t.ink2)
+                if app.hub.reader.pinned { ftll.design.label(mut v, t, "pin", t.word("Pinned"), ftll.design.FONT_META_SMALL, t.ink2) }
+            }
             ftll.design.rule(mut v, t, "line")
         }
         if app.hub.studio.monitor {
             v.col("example", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-                v.col("frame", ui.Box { style: v.style(ui.Style { bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+                v.col("frame", ui.Box { max_w: ftll.design.SIZE_MEASURE + ftll.design.SPACE_X2, style: v.style(ui.Style { bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
                     sample_monitor(mut v, t)
                 }
             }
         } else { v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height }) }
-        v.col("permissions", ui.Box { pad: ui.Insets.all(pad), gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("permissions", ui.Box { pad: ui.Insets.xy(pad,ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
             if !app.hub.studio.missing.is_empty() {
                 let names = std.text.join(app.hub.studio.missing, ", ")
                 ftll.design.label(mut v, t, "libraries", t.word("Allow external libraries?"), ftll.design.TEXT_UI_STRONG, t.ink)
-                ftll.design.paragraph(mut v, t, "consent", if t.language == .Spanish { "Los artefactos de este Mac podrán cargar scripts de $names. Estos scripts pueden leer los datos compartidos con cada artefacto." } else { "Artifacts on this Mac will be able to load scripts from $names. These scripts can read data shared with each artifact." }, t.ink2)
+                ftll.design.paragraph(mut v, t, "consent", if t.language == .Spanish { "Los artefactos de este Mac podrán cargar scripts de $names. Estos scripts pueden leer los datos compartidos con cada artefacto." } else { "Artifacts on this Mac will be able to load scripts from $names. These scripts can read data shared with each artifact." }, t.ink2, ftll.design.TEXT_UI)
                 if app.hub.library_error { ftll.design.paragraph(mut v, t, "failed", t.word("Couldn’t save this permission. Libraries are still blocked."), t.failure) }
                 if !app.hub.library_request.is_empty() { ftll.design.label(mut v, t, "saving", t.word("Saving permission…"), ftll.design.TEXT_UI, t.ink2) }
                 else if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", t.word("Allow on this Mac"), .Hub(.Libraries(app.hub.generation))) }
             }
             if !app.hub.studio.topics.is_empty() {
                 ftll.design.rule(mut v, t, "line")
-                ftll.design.heading(mut v, t, "topics", t.word("Shared with this page"), std.text.join(app.hub.studio.topics, " · "))
+                studio_sources(app, mut v)
             }
         }
         return
@@ -662,8 +679,10 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
         let inset = ui.Insets.all(pad)
         let overview = route.path == "overview" && !app.hub.manage
-        if overview { inset.top = ftll.design.SPACE_X3 }
-        v.col("content", ui.Box { gap: if overview { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
+        let reading = route.path == "artifacts" && !app.hub.reader.slug.is_empty()
+        if overview || reading { inset.top = ftll.design.SPACE_X3 }
+        if reading && app.hub.width >= 600.0 { inset.left = ftll.design.SPACE_X6; inset.right = ftll.design.SPACE_X6 }
+        v.col("content", ui.Box { gap: if reading { ftll.design.SPACE_X4 } else if overview { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem.text(t), ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
             match route.path {

@@ -54,6 +54,17 @@ Twenty-two names duplicate an earlier reference pair in both themes.
   Nested side chat renders, but the picture cannot establish whether live
   navigation through multiple ancestors works.
 
+### Artifact follow-up
+
+After the inventory, all 11 artifact scenes rendered in both themes. Studio
+improved from 13.70 and 15.29 to 6.33 and 7.41. The picker improved from
+11.87 and 12.76 to 7.28 and 9.20. Expanded and shared readers, the share
+sheet, image, JSON and default document still exceeded 10 in at least
+one theme. The sidebar, comment editor, selection highlights and sharing
+controls differ. The scripted Studio shows the example chart without a
+live document, so it cannot authorize external scripts. Live documents
+keep the device-level consent prompt and the library host names.
+
 ### Timed scenes
 
 After the inventory, `motion-side` measured 9.17 and 8.46 at its initial

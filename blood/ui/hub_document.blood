@@ -55,13 +55,18 @@ priv fn artifact_markdown(mut v: ui.View<Msg>, t: ftll.design.Theme, message: Me
     let end = std.num.min(message.blocks.len(), start + 80)
     for i in start..end {
         let block = message.blocks[i]
+        if block.kind == .Heading && i > start { v.spacer("section-$i",.Hug,.Fixed(ftll.design.SPACE_X4)) }
         if block.kind == .Rule { ftll.design.rule(mut v, t, "rule-$i"); continue }
         if styled_text(block.kind) && !block.spans.is_empty() && !block.text.contains("\n") && block.kind != .Table {
             let runs: Vec<ftll.design.RichRun> = []
             for span in block.spans {
                 runs.push(ftll.design.RichRun { text: block.text[span.start..span.end].clone(), role: rich_role(block, span.tone) })
             }
-            ftll.design.prose(mut v, t, "body-$i", std.num.max(100.0, width - 64.0), runs)
+            if block.marker > 0 {
+                v.col("list-$i", ui.Box { pad: ui.Insets { left: ftll.design.SPACE_X4 } }) { mut v =>
+                    ftll.design.prose(mut v, t, "body", std.num.max(100.0, width - 80.0), runs)
+                }
+            } else { ftll.design.prose(mut v, t, "body-$i", std.num.max(100.0, width - 64.0), runs) }
             continue
         }
         let font = match block.kind {

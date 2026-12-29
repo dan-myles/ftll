@@ -12,6 +12,7 @@ priv struct StudioPage {
     missing: Vec<str> = []
     topics: Vec<str> = []
     monitor: bool = false
+    sources: bool = false
     height: f32 = 420.0
     revision: u64 = 0
     read: u64 = 0

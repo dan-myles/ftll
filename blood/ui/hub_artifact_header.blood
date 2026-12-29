@@ -1,0 +1,121 @@
+namespace ftll.ui
+
+priv fn artifact_kind(t: ftll.design.Theme, kind: ftll.protocol.hub.artifact.Kind) -> str {
+    match kind {
+        .Markdown => "Markdown"
+        .Html => "HTML"
+        .Json => "JSON"
+        .Image => t.word("Image")
+        .CodeRef => t.word("Code")
+        .FileRef => t.word("File")
+    }
+}
+
+priv fn artifact_header(app: App, mut v: ui.View<Msg>) {
+    let r = app.hub.reader
+    let t = app.theme
+    let es = t.language == .Spanish
+    let quiet = ftll.design.Button { tone: .Quiet }
+    v.col("header", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+            v.row("choose", ui.Box { w: .Fill, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+                let role = t.font(ftll.design.FONT_HEADING)
+                v.text_box("title", r.title, .Fixed(std.num.min(v.measure_text(r.title, role)+2.0, std.num.max(60.0,app.hub.width-220.0))), .Fixed(role.line_height), v.style(ui.Style { font: role, color: .Some(t.ink) }))
+                ftll.design.icon(mut v,"arrow",if r.picking { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, t.ink3)
+            }
+            v.on_click(.Hub(.Reader(.Picker)))
+            v.describe_click_label(t.word("Choose artifact"))
+            icon_button(mut v,t,"back",ftll.design.GLYPH_FOLDER,t.word("All artifacts"),.Navigate(Route { area: .Hub, path: "artifacts" }))
+            if r.kind == .Html && !r.text.is_empty() {
+                icon_button(mut v,t,"studio",ftll.design.GLYPH_EXTERNAL_LINK,t.word("Open Studio"),.Hub(.Studio(true)))
+            }
+            icon_button(mut v,t,"pin",ftll.design.GLYPH_PIN,if r.pinned { t.word("Unpin") } else { t.word("Pin") },.Hub(.Reader(.Pin(r.slug.clone(), !r.pinned))))
+            icon_button(mut v,t,"archive",ftll.design.GLYPH_ARCHIVE,if r.archived { t.word("Restore") } else { t.word("Archive") },.Hub(.Reader(.Archive(r.slug.clone(), !r.archived))))
+            icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,if r.expanded { t.word("Restore") } else { t.word("Expand") },.Hub(.Reader(.Expand)))
+        }
+        let about = artifact_kind(t,r.kind)
+        if r.actor is .Some(actor) {
+            let who = match actor {
+                .User => t.word("You")
+                .Worker => if es { "un agente" } else { "an agent" }
+                _ => actor.as_str()
+            }
+            about.push(" · $who")
+        }
+        if r.at > 0 { about.push(" · ${hub_age(app.now_ms, r.at)}") }
+        if !r.note.is_empty() { about.push(" · ${r.note}") }
+        v.text_box("about", about, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+        v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+            let n = std.num.max(r.latest,r.version)
+            if r.version > 1 {
+                icon_button(mut v,t,"previous",ftll.design.GLYPH_CHEVRON_LEFT,t.word("Previous"),.Hub(.Reader(.Version(r.version-1))))
+            }
+            let revision = if es { "Revisión ${r.version} de $n" } else { "Revision ${r.version} of $n" }
+            ftll.design.label(mut v,t,"versions",revision,ftll.design.TEXT_CAPTION,t.ink2)
+            v.on_click(.Hub(.Reader(.Versions)))
+            v.describe_click_label(t.word("Versions"))
+            ftll.design.button(mut v,t,"share",t.word("Share"),.Hub(.Reader(.Share(.Check))),quiet)
+            if r.pinned && app.hub.width > 480.0 { ftll.design.label(mut v,t,"pinned",t.word("Pinned"),ftll.design.FONT_META_SMALL,t.ink2) }
+            v.spacer("fill",.Fill,.Hug)
+            icon_button(mut v,t,"tags",ftll.design.GLYPH_PENCIL,if r.tagging { t.word("Cancel") } else { t.word("Tags") },.Hub(.Reader(.EditTags)))
+            if !r.text.is_empty() {
+                icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,t.word("Copy"),.Hub(.Reader(.Copy)))
+                icon_button(mut v,t,"source",ftll.design.GLYPH_FILE_TEXT,if r.source { t.word("Preview") } else { t.word("Select text") },.Hub(.Reader(.Source)))
+            }
+        }
+        if !r.tasks.is_empty() {
+            let per: u64 = if app.hub.width < 520.0 { 1 } else { 2 }
+            for row in 0..((r.tasks.len()+per-1)/per) {
+                v.row_ix(row, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    if row == 0 { ftll.design.label(mut v, t, "tasks", t.word("Tasks"), ftll.design.TEXT_CAPTION, t.ink2) }
+                    for i in (row*per)..std.num.min(r.tasks.len(),(row+1)*per) {
+                        let task = r.tasks[i]
+                        let label = "#${task.seq} ${task.title}"
+                        let role = t.font(ftll.design.TEXT_CAPTION)
+                        let width = std.num.max(70.0,(app.hub.width-120.0)/per.to_f32())
+                        v.text_box("task-${task.seq}",label,.Fixed(std.num.min(width,v.measure_text(label,role)+2.0)),.Fixed(role.line_height),v.style(ui.Style { font: role, color: .Some(t.ink) }))
+                        v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
+                        v.describe_click_label("$label · ${t.word(task.status.words())}")
+                    }
+                }
+            }
+        }
+    }
+    ftll.design.rule(mut v,t,"header-rule")
+}
+
+priv fn studio_sources(app: App, mut v: ui.View<Msg>) {
+    let page = app.hub.studio
+    let t = app.theme
+    let es = t.language == .Spanish
+    let labels: Vec<str> = []
+    for topic in page.topics {
+        labels.push(match topic {
+            "swarm" => if es { "Resumen del enjambre" } else { "Swarm overview" }
+            "threads" => if es { "Actividad de conversaciones" } else { "Thread activity" }
+            "store" => if es { "Almacenamiento del artefacto" } else { "Artifact storage" }
+            _ => t.word("Theme")
+        })
+    }
+    v.row("sources", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        ftll.design.icon(mut v, "lock", ftll.design.GLYPH_LOCK, t.ink2)
+        v.col("labels",ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v,t,"title",t.word("Shared with this page"),ftll.design.TEXT_UI_STRONG,t.ink)
+            ftll.design.paragraph(mut v,t,"names",std.text.join(labels, " · "),t.ink2,ftll.design.TEXT_UI)
+        }
+        let label = if page.sources { if es { "Ocultar fuentes" } else { "Hide sources" } }
+            else { if es { "Ver fuentes" } else { "View sources" } }
+        ftll.design.button(mut v,t,"toggle",label,.Hub(.StudioSources(app.hub.generation)))
+    }
+    if page.sources {
+        for topic in page.topics {
+            let detail = match topic {
+                "swarm" => if es { "Proyecto, estado y recuentos del enjambre." } else { "Project, swarm state, and counts of threads, tasks, artifacts and comments." }
+                "threads" => if es { "Identificador, título, estado y hora de actualización de hasta 100 conversaciones." } else { "IDs, titles, status and update times for up to 100 recent project threads." }
+                "store" => if es { "Datos guardados por este artefacto." } else { "Data saved by this artifact." }
+                _ => if es { "Tema claro u oscuro." } else { "Light or dark appearance." }
+            }
+            ftll.design.paragraph(mut v,t,topic,detail,t.ink2,ftll.design.TEXT_UI)
+        }
+    }
+}
