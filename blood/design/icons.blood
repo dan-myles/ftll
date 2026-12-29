@@ -83,3 +83,9 @@ pub fn Status.glyph(state: Status) -> str {
         .Idle => ""
     }
 }
+pub const GLYPH_GITHUBCOPILOT: str = ""
+pub const GLYPH_ITALIC_F: str = ""
+pub const GLYPH_OPENAI: str = ""
+pub const GLYPH_OPENCODE: str = ""
+pub const GLYPH_POE: str = ""
+pub const GLYPH_STREAKS: str = ""

@@ -7,6 +7,7 @@ priv struct Gallery {
     art: Vec<Art> = []
     page: str
     checked: bool = true
+    tick: u64 = 12
     selected: u64 = 0
     value: str = ""
 }
@@ -14,8 +15,8 @@ priv struct Gallery {
 priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui.Cmds<Event> {
     match move msg {
         .Toggle => g.checked = !g.checked
-        .Select(i) => g.selected = i
-        .Edit(value) => g.value = move value
+        .Select(i) => { g.selected = i; if g.page.starts_with("dock/question/") { g.value = "" } }
+        .Edit(value) => { g.value = move value; if g.page.starts_with("dock/question/") { g.selected = 2 } }
         .Action => g.checked = !g.checked
     }
     move cmds
@@ -62,7 +63,8 @@ priv fn pane(mut v: ui.View<Event>, g: Gallery) {
     let meta = match state { .Waiting => "2m", .Running => "now", .Offline => "offline", .Failed => "14m", _ => "3h" }
     v.col("pane", ui.Box { w: ui.Sizing.fixed(SIZE_SIDEBAR - SPACE_X4) }) { mut v =>
         row(mut v, g.t, "project", "ftll", Row { meta: "9" })
-        row(mut v, g.t, "target", title, Row { meta: meta.clone(), status: .Some(state), indent: if state == .Offline { SIZE_LIST_MARGIN } else { SIZE_CHIP }, selected: p[2] == "selected", look: look_for(g.page) })
+        if p[2] == "renaming" { field(mut v, g.t, "rename", title, g.value, { move text => Event.Edit(move text) }, .Focus) }
+        else { row(mut v, g.t, "target", title, Row { meta: meta.clone(), status: .Some(state), indent: if state == .Offline { SIZE_LIST_MARGIN } else { SIZE_CHIP }, selected: p[2] == "selected", look: if p[2] == "dragging" { .Pressed } else { look_for(g.page) } }) }
         row(mut v, g.t, "other", "Event log in SQLite", Row { meta: "1h", indent: SIZE_CHIP, status: .Some(.Done) })
     }
 }
@@ -84,7 +86,7 @@ priv fn controls(mut v: ui.View<Event>, g: Gallery) {
         }
     } else if g.page.starts_with("control/tabs/") {
         let names: Vec<str> = ["Diff", "Terminal", "Files", "Plan"]
-        tabs(mut v, g.t, "tabs", names, g.selected) { i => Event.Select(i) }
+        tabs_at(mut v, g.t, "tabs", names, g.selected, look_for(g.page)) { i => Event.Select(i) }
     } else {
         let raised = g.page == "control/switch/states" || g.page == "control/segmented/rest"
         let st = if raised { v.style(ui.Style { bg: .Some(g.t.raised), border_w: 1.0, border: .Some(g.t.line), pad: ui.Insets.all(SPACE_X4) }) } else { ui.StyleId.none() }
@@ -112,10 +114,13 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
         else { g.t.base }
     let style = v.style(ui.Style { bg: .Some(background) })
     v.col("root", ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
-        if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
+        if g.page.starts_with("logo/") && !g.page.ends_with("-icon") { logo_gallery(mut v, g) }
+        else if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
         else if g.page == "gallery/busy" || g.page == "backdrop/photo" { busy_gallery(mut v, g) }
         else if g.page.starts_with("float/") || g.page.starts_with("kit/") { layer(mut v, g) }
+        else if g.page.starts_with("dock/question/") || g.page.starts_with("board/lane/") || g.page.starts_with("fleet/decision/") || g.page.starts_with("empty/") { decision_gallery(mut v, g) }
         else if g.page.starts_with("dock/") || g.page.starts_with("board/") || g.page.starts_with("transcript/") || g.page.starts_with("fleet/") { cards(mut v, g) }
+        else if g.page.starts_with("pixel/") || g.page.starts_with("dither/") || g.page.starts_with("control/state/") || g.page == "control/key-cap/rest" || g.page == "pane/count/rest" { samples(mut v, g) }
         else { controls(mut v, g) }
     }
 }
@@ -158,6 +163,8 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     let selected: u64 = if page.ends_with("/middle") { 2 } else if page.ends_with("/last") { 3 } else if page == "control/segmented/rest" { 1 } else { 0 }
     let value = if page == "float/palette/open" { "out" } else if page == "float/palette/filtered" { "sqlx" }
         else if page == "float/palette/empty" { "rollback attic" } else if page.ends_with("/invalid") { "relay one" } else if page.ends_with("/empty") { "" } else { "relay-1" }
+    if page.starts_with("dock/question/") { value = ""; if page.ends_with("waiting") { selected = 2 } }
+    if page.ends_with("/renaming") { value = "Right panel: diff tab" }
     if page.starts_with("transcript/user-message/") {
         value = if page.ends_with("queued") { "Then run the construct tests and open the pull request." } else { "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through." }
     }
@@ -174,7 +181,9 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     if !prepare_art(mut sh, mut g) { std.sys.Stdio.eprintln("Cannot load gallery artwork"); return 6 }
     let scene = ui.Scene.open<Event>(256, w, h)
     if bench { measure(mut sh, mut scene, mut g); return 0 }
-    if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }
+    if path.is_empty() && g.page.starts_with("dither/") && g.page.ends_with("/live") {
+        live_gallery(mut sh, mut scene, mut g)
+    } else if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }
     else if !snap(mut sh, mut scene, g, path, draw) { std.sys.Stdio.eprintln("Could not save $path"); return 5 }
     0
 }
@@ -339,5 +348,20 @@ priv fn cards(mut v: ui.View<Event>, g: Gallery) {
                 }
             }
         }
+    }
+}
+
+priv fn live_gallery(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery) needs { ui.WindowHost, std.sys.Clock } {
+    let events = Vec.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let start = std.sys.Clock.now()
+    let period = (1000000000.0 / MOTION_LIVE_FPS).to_u64()
+    while sh.is_open() {
+        let elapsed = std.sys.Clock.now() - start
+        let frame = elapsed / period
+        if frame != g.tick { g.tick = frame; scene.invalidate() }
+        let kind = scene.step_host_with(g, mut sh, draw)
+        if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+        let delay = (period - elapsed % period + 999999) / 1000000
+        if !sh.poll_inputs_with(delay, mut events, mut scene, mut g, ui.OutlineText {}, draw, update) { break }
     }
 }

@@ -1,0 +1,193 @@
+namespace ftll.design
+
+priv fn landscapes(page: str) -> Vec<Landscape> {
+    match page {
+        "dither/glyphs/rest" => [Landscape { width: 620, height: 240, seed: 2.0, fade: 0.55, glyphs: true }]
+        "dither/field/rest" => [Landscape { width: 620, height: 200 }]
+        "dither/clip/rounded" => [Landscape { width: 520, height: 160, seed: 3.0, glyphs: true }]
+        "dither/specimen" => [Landscape { width: 1120, height: 260, seed: 2.0, fade: 0.55, glyphs: true }, Landscape { width: 1120, height: 150 }]
+        "dither/texture/full" | "dither/texture/quiet" | "dither/texture/off" => [Landscape { width: 560, height: 140 }]
+        "empty/state/needs-you" | "screen/empty" => [Landscape { width: 860, height: 140 }]
+        _ => []
+    }
+}
+
+priv fn caption(mut v: ui.View<Event>, t: Theme, title: str) {
+    label(mut v, t, title, title, TEXT_FIGURE, t.ink3)
+}
+
+priv fn progress_sample(mut v: ui.View<Event>, g: Gallery, width: f32) {
+    v.col("progress", ui.Box { w: ui.Sizing.fixed(width), gap: SPACE_X2 }) { mut v =>
+        progress(mut v, g.t, "bar", width, 0.64, g.tick)
+        v.row("legend", ui.Box {}) { mut v =>
+            label(mut v, g.t, "amount", "31 of 48 MB", TEXT_FIGURE, g.t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            caption(mut v, g.t, "6 s left")
+        }
+    }
+}
+
+priv fn mark_sample(mut v: ui.View<Event>, g: Gallery, sheet: bool) {
+    v.row("print", ui.Box { w: .Hug, gap: SPACE_X10, align: .Center }) { mut v =>
+        v.col("large", ui.Box { w: ui.Sizing.fixed(SIZE_MACHINE), gap: SPACE_X3 }) { mut v =>
+            caption(mut v, g.t, if sheet { "Mark: resolved" } else { "Mark: resolved, 6 pt pixels" })
+            pixel_mark(mut v, g.t, "large", 6.0)
+        }
+        v.col("small", ui.Box { w: .Hug, gap: SPACE_X3 }) { mut v =>
+            caption(mut v, g.t, if sheet { "Mark: rects" } else { "Mark: rects, 1.5 pt" })
+            artwork(mut v, "small", g.art[g.art.len() - 1], CHROME_WIDTH)
+        }
+        if sheet {
+            v.col("machine", ui.Box { w: ui.Sizing.fixed(240.0), gap: SPACE_X2 }) { mut v =>
+                caption(mut v, g.t, "Bars: machine load")
+                load_meter(mut v, g.t, "bars", LOAD_FORGE)
+            }
+            progress_sample(mut v, g, 260.0)
+            thinking(mut v, g.t, "dots", g.tick)
+        }
+    }
+}
+
+priv fn machine_sample(mut v: ui.View<Event>, t: Theme, i: u64) {
+    match i {
+        0 => machine_tile(mut v, t, "iris", "Iris", "construct", .Online, "CPU 38%     MEM 9G     4 threads", LOAD_IRIS)
+        1 => machine_tile(mut v, t, "forge", "forge", "linux, 32 cores", .Online, "CPU 91%     MEM 44G     7 threads", LOAD_FORGE)
+        2 => machine_tile(mut v, t, "relay", "relay-1", "linux, vps", .Online, "CPU 12%     MEM 3G     3 threads", LOAD_RELAY)
+        _ => machine_tile(mut v, t, "attic", "attic", "linux", .Offline, "Last seen Tuesday 21:40, 2 queued", [])
+    }
+}
+
+priv fn samples(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    let sheet = g.page == "dither/specimen"
+    let w: f32 = match g.page {
+        "pane/count/rest" => 244.0
+        "pixel/label/decode" | "pixel/label/sentence-case" => SIZE_GREETING
+        "dither/specimen" => 1120.0
+        "dither/bars/machines" => SIZE_PALETTE
+        "dither/texture/full" | "dither/texture/quiet" | "dither/texture/off" => SIZE_MEASURE_MIN
+        "dither/clip/rounded" => 520.0
+        _ => 0.0
+    }
+    v.col("sample", ui.Box { w: if w > 0.0 { ui.Sizing.fixed(w) } else { .Hug }, gap: if sheet { SPACE_X8 } else { SPACE_X3 } }) { mut v =>
+        match g.page {
+            "pane/count/rest" => {
+                v.row("nav", ui.Box { align: .Center }) { mut v =>
+                    row(mut v, t, "needs", "Needs you")
+                    label(mut v, t, "count", "3", TEXT_FIGURE, t.signal)
+                }
+            }
+            "control/key-cap/rest" => {
+                v.row("keys", ui.Box { w: .Hug, gap: SPACE_X2 }) { mut v =>
+                    let names: [str; 4] = ["esc", "↵", "⌘↵", "⌘2"]
+                    for name in names { key_cap(mut v, t, name, name) }
+                }
+            }
+            "control/state/running" => state(mut v, t, "status", .Running, "Running")
+            "control/state/waiting" => state(mut v, t, "status", .Waiting, "Waiting on you")
+            "control/state/failed" => state(mut v, t, "status", .Failed, "Failed")
+            "control/state/done" => state(mut v, t, "status", .Done, "Done")
+            "pixel/label/decode" => {
+                for i in 0..(DECODE_STEPS + 1) {
+                    v.row_ix(i, ui.Box { gap: SPACE_X4 }) { mut v =>
+                        caption(mut v, t, "step $i")
+                        state(mut v, t, "state", .Waiting, "Waiting on you", i)
+                    }
+                }
+            }
+            "pixel/label/sentence-case" => {
+                label(mut v, t, "wait", "Waiting on you", TEXT_FIGURE, t.signal)
+                label(mut v, t, "name", "Machines", TEXT_FIGURE, t.ink2)
+                caption(mut v, t, "The Construct")
+                label(mut v, t, "figures", "Figures    31 of 48 MB  6 s left  CPU 38%", TEXT_FIGURE, t.ink2)
+            }
+            "pixel/cursor/rest" => {
+                card(mut v, t, "query") { mut v =>
+                    v.row("input", ui.Box { w: .Hug, align: .Center }) { mut v =>
+                        label(mut v, t, "query", "out", TEXT_READ, t.ink)
+                        v.rect("cursor", ui.Box { w: ui.Sizing.fixed(SIZE_CURSOR), h: ui.Sizing.fixed(SIZE_GLYPH), style: v.style(ui.Style { bg: .Some(t.ink) }) })
+                    }
+                }
+            }
+            "pixel/plan/rest" => {
+                v.row("plan", ui.Box { w: .Hug, gap: SPACE_X3, align: .Center }) { mut v =>
+                    plan_bar(mut v, t, "plan", [.Done, .Done, .Done, .Waiting, .Running, .Failed, .Idle, .Idle])
+                    label(mut v, t, "meta", "3 of 8 merged, 1 waits on you", TEXT_UI, t.ink2)
+                }
+            }
+            "pixel/brand/mark" => artwork(mut v, "mark", g.art[0], CHROME_WIDTH)
+            "pixel/ticks/rest" => {
+                let names: [str; 3] = ["First", "Second", "Third"]
+                v.row("items", ui.Box { w: .Hug, gap: SPACE_X8 }) { mut v =>
+                    for i in 0..3 {
+                        let style = surface(t, .Flat, RADIUS_CARD)
+                        v.stack("item-$i", ui.Box { w: ui.Sizing.fixed(SIZE_MENU), h: ui.Sizing.fixed(64.0) }) { mut v =>
+                        v.row_ix(i, ui.Box { w: ui.Sizing.fixed(SIZE_MENU), min_h: 64.0, style: v.style(style), align: .Center, justify: .Center }) { mut v =>
+                            label(mut v, t, "title", names[i], TEXT_UI_STRONG, t.ink)
+                        }
+                            if g.selected == i { ticks(mut v, "focus", t.ink2) }
+                        }
+                        v.on_click(.Select(i))
+                    }
+                }
+            }
+            "dither/glyphs/rest" | "dither/field/rest" | "dither/specimen" => {
+                caption(mut v, t, if sheet { "Glyphs: onboarding landscape" } else if g.page.ends_with("field/rest") { "Field: empty states and card bands" } else { "Glyphs: the onboarding landscape" })
+                artwork(mut v, "landscape", g.art[0], if sheet { w } else { 620.0 })
+                if sheet {
+                    mark_sample(mut v, g, true)
+                    caption(mut v, t, "Field: empty states, card bands")
+                    artwork(mut v, "field", g.art[1], w)
+                    marks(mut v, t)
+                }
+            }
+            "dither/mark/rest" => mark_sample(mut v, g, false)
+            "dither/progress/live" => {
+                caption(mut v, t, "Progress: stepping at 12 fps")
+                progress_sample(mut v, g, 420.0)
+            }
+            "dither/thinking/live" => {
+                caption(mut v, t, "Thinking: stepping at 12 fps")
+                running(mut v, t, "busy", "Writing", g.tick)
+            }
+            "dither/bars/machines" => {
+                for i in 0..2 {
+                    v.row_ix(i, ui.Box { gap: SPACE_X3 }) { mut v =>
+                        machine_sample(mut v, t, i * 2)
+                        machine_sample(mut v, t, i * 2 + 1)
+                    }
+                }
+            }
+            _ => {
+                let clip = g.page == "dither/clip/rounded"
+                let opacity: f32 = if g.page.ends_with("off") { 0.0 } else if g.page.ends_with("quiet") { QUIET } else { 1.0 }
+                let style = ui.Style { clip_children: true, ..surface(t, .Flat, RADIUS_STAGE) }
+                v.col("panel", ui.Box { style: v.style(style) }) { mut v =>
+                    artwork(mut v, "band", g.art[0], w, opacity)
+                    v.col("copy", ui.Box { pad: ui.Insets.all(SPACE_X6), gap: SPACE_X2 }) { mut v =>
+                        caption(mut v, t, if clip { "Rounded clip" } else { "Texture" })
+                        if !clip { label(mut v, t, "title", "One field", TEXT_DEVICE_TITLE, t.ink) }
+                        v.text_box("body", if clip { "The band's pixels stop at the card's 20 pt corners, as Rune clips its own fills." } else { "Full, Quiet at 45%, or Off: a flat well in its place." }, .Fill, .Hug, v.style(ui.Style { font: t.font(TEXT_READ), color: .Some(t.ink2) }))
+                        if !clip { button(mut v, t, "settings", "Open Settings", .Action) }
+                    }
+                }
+                if !clip { machine_sample(mut v, t, 0) }
+            }
+        }
+    }
+}
+
+priv const LOAD_IRIS: [f32; 24] = [
+    0.22, 0.3, 0.26, 0.41, 0.38, 0.33, 0.35, 0.52, 0.47, 0.4, 0.31, 0.29, 0.36, 0.44, 0.39, 0.42, 0.38, 0.35,
+    0.33, 0.37, 0.41, 0.36, 0.4, 0.38,
+]
+
+priv const LOAD_FORGE: [f32; 24] = [
+    0.55, 0.61, 0.72, 0.68, 0.8, 0.77, 0.85, 0.9, 0.88, 0.71, 0.66, 0.74, 0.83, 0.92, 0.95, 0.9, 0.86, 0.88,
+    0.91, 0.93, 0.89, 0.9, 0.92, 0.91,
+]
+
+priv const LOAD_RELAY: [f32; 24] = [
+    0.08, 0.1, 0.06, 0.12, 0.2, 0.15, 0.1, 0.08, 0.11, 0.14, 0.09, 0.07, 0.1, 0.18, 0.22, 0.16, 0.12, 0.1,
+    0.09, 0.11, 0.13, 0.12, 0.1, 0.12,
+]

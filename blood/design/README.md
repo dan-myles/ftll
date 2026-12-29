@@ -127,3 +127,22 @@ For the chrome wordmark call `chrome_horizon(mut pixels, t, phase)` before uploa
 `sand(grains, seconds)` takes the bytes of `brand/sand.bin`. For the dither field use
 `landscape_print(t, Landscape { width, height, glyphs: true })`. These return CPU images.
 Only advance the phase or tick while motion is visible. Reuse the final image at rest.
+
+## Decisions and status
+
+```blood
+ftll.design.key_cap(mut v, t, "shortcut", "⌘K")
+ftll.design.state(mut v, t, "label", .Waiting, "Waiting on you", step)
+ftll.design.running(mut v, t, "running", "Writing", tick)
+ftll.design.heading(mut v, t, "section", "Answered today", "2")
+ftll.design.question(mut v, t, "question", title, choices, selected, value,
+    { move text => Msg.Edit(move text) }, { i => Msg.Pick(i) }, Msg.Submit)
+ftll.design.decision_row(mut v, t, "request", request, command, focused) { mut v => actions(mut v) }
+ftll.design.lane(mut v, t, "lane", name, count, target, Msg.Add) { mut v => cards(mut v) }
+ftll.design.empty_state(mut v, t, "empty", art, width, copy, Msg.Open)
+```
+
+Use `Choice { title, detail }` for options and `Empty { section, title, detail, action, hint }`
+for empty states. The last child of a focused stack can be `ticks(mut v, "focus", t.ink2)`.
+Advance `step` through `DECODE_STEPS` at `MOTION_LIVE_FPS`. Omit it for a settled label.
+For monochrome provider marks pass the result of `provider_glyph(id)` to `icon`.

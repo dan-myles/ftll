@@ -13,6 +13,11 @@ priv fn artwork_names(page: str) -> Vec<str> {
 
 priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let root = "blood/design/assets"
+    for spec in landscapes(g.page) {
+        let .Some(pixels) = landscape_print(g.t, spec) else { return false }
+        let .Some(art) = upload(mut sh, pixels) else { return false }
+        g.art.push(art)
+    }
     let names = artwork_names(g.page)
     if g.page.starts_with("brand/") && names.is_empty() && g.page != "brand/type" {
         let seconds: f32 = match g.page { "brand/wind" => 0.1, "brand/storm" => 0.4, "brand/swirl" => 0.65, "brand/coalesce" => 0.95, _ => BRAND_LAUNCH_SECONDS }
@@ -21,6 +26,7 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         g.art.push(field)
         names.push("brand/wordmark")
     }
+    if g.page == "pixel/brand/mark" || g.page == "dither/mark/rest" || g.page == "dither/specimen" { names.push("brand/wordmark-small") }
     if g.page == "backdrop/photo" || g.page == "gallery/busy" {
         names.push(if g.t.dark { "backdrop/pillars" } else { "backdrop/sounion-sunset" })
         names.push("brand/wordmark-small")

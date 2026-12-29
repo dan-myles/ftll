@@ -1,0 +1,111 @@
+namespace ftll.design
+
+pub fn paragraph<M>(mut v: ui.View<M>, t: Theme, key: str, text: str, ink: ui.Color, font: ui.Font = TEXT_READ) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: t.font(font), color: .Some(ink) }))
+}
+
+pub fn heading<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, detail: str = "") {
+    v.row(key, ui.Box { gap: SPACE_X3, align: .Center, min_h: SIZE_BAR }) { mut v =>
+        label(mut v, t, "name", title, TEXT_UI_STRONG, t.ink)
+        if !detail.is_empty() { label(mut v, t, "count", detail, TEXT_FIGURE, t.ink3) }
+    }
+}
+
+pub fn ticks<M>(mut v: ui.View<M>, key: str, ink: ui.Color) {
+    v.col(key, ui.Box.fill()) { mut v =>
+        for y in 0..2 {
+            if y == 1 { v.spacer("height", .Hug, .Fill) }
+            v.row_ix(y, ui.Box {}) { mut v =>
+                for x in 0..2 {
+                    if x == 1 { v.spacer("width", .Fill, .Hug) }
+                    v.canvas_static("corner-$x", ui.Size.new(SIZE_TICK, SIZE_TICK)) { mut ctx =>
+                        let offset = SIZE_TICK - SIZE_TICK_STROKE
+                        dot(mut ctx, x.to_f32() * offset, 0.0, SIZE_TICK_STROKE, SIZE_TICK, ink)
+                        dot(mut ctx, 0.0, y.to_f32() * offset, SIZE_TICK, SIZE_TICK_STROKE, ink)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct Choice { pub title: str, pub detail: str = "" }
+
+pub fn question<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, title: str, choices: [Choice], selected: Option<u64>,
+    value: str, edit: |move str| -> M, pick: |u64| -> M, move submit: M) {
+    let group = v.open_col(key, ui.Box { pad: ui.Insets.all(SPACE_X5), gap: SPACE_X3, style: v.style(surface(t, .Flat, RADIUS_CARD)) })
+    defer v.end(move group)
+    label(mut v, t, "state", t.word("Waiting on you"), TEXT_UI, t.signal)
+    label(mut v, t, "title", title, TEXT_READ_STRONG, t.ink)
+    for i in 0..choices.len() {
+        let active = selected == .Some(i)
+        v.stack("option-$i", ui.Box {}) { mut v =>
+            let style = t.interactive(if active { t.select } else { ui.Color.clear() }, .Rest)
+            style.border = .Some(t.line)
+            style.border_w = 1.0
+            v.row("choice", ui.Box { gap: SPACE_X3, align: .Center, pad: ui.Insets.all(SPACE_X3), style: v.style(style) }) { mut v =>
+                key_cap(mut v, t, "index", "${i+1}")
+                v.col("copy", ui.Box { gap: SPACE_X1 }) { mut v =>
+                    label(mut v, t, "title", choices[i].title, TEXT_UI_STRONG, t.ink)
+                    if !choices[i].detail.is_empty() { paragraph(mut v, t, "detail", choices[i].detail, t.ink2, TEXT_UI) }
+                }
+            }
+            if active { ticks(mut v, "focus", t.signal) }
+        }
+        v.on_click(pick(i))
+        v.describe_radio(active)
+    }
+    field(mut v, t, "answer", t.word("Or answer in your own words"), value, edit)
+    if selected is .Some(_) || !value.is_empty() {
+        v.row("actions", ui.Box { justify: .End }) { mut v =>
+            button(mut v, t, "submit", t.word("Answer"), submit.clone(), Button { tone: .Primary, hint: "↵" })
+        }
+    }
+}
+
+pub fn decision_row<M>(mut v: ui.View<M>, t: Theme, key: str, request: Request, command: str, focused: bool, actions: |mut ui.View<M>| -> ()) {
+    let group = v.open_stack(key, ui.Box {})
+    defer v.end(move group)
+    let style = v.style(ui.Style { bg: .Some(if focused { t.raised.mix_srgb(t.signal, 0.045) } else { t.raised }) })
+    let body = v.open_row("body", ui.Box { gap: SPACE_X3, pad: ui.Insets.all(SPACE_X4), style })
+    mark(mut v, t, "state", .Waiting)
+    v.col("content", ui.Box { gap: SPACE_X2 }) { mut v =>
+        v.row("origin", ui.Box { gap: SPACE_X2, align: .Center }) { mut v =>
+            label(mut v, t, "name", request.title, TEXT_UI_STRONG, t.ink)
+            label(mut v, t, "meta", request.meta, TEXT_CAPTION, t.ink3)
+        }
+        paragraph(mut v, t, "detail", request.detail, t.ink)
+        if !command.is_empty() {
+            v.text_box("command", command, .Hug, .Hug, v.style(ui.Style { font: t.font(TEXT_CODE), color: .Some(t.ink2), bg: .Some(t.well), pad: ui.Insets.all(SPACE_X2) }))
+        }
+    }
+    v.row("actions", ui.Box { w: .Hug, gap: SPACE_X2 }, actions)
+    v.end(move body)
+    if focused { ticks(mut v, "focus", t.signal) }
+}
+
+pub fn lane<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, count: u64, target: bool, move add: M, cards: |mut ui.View<M>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(if target { t.hover } else { ui.Color.clear() }), animate: !t.reduced_motion, transition: t.transition(SNAP) })
+    let group = v.open_col(key, ui.Box { gap: SPACE_X2, pad: ui.Insets.all(SPACE_X2), style })
+    defer v.end(move group)
+    let head = v.open_row("lane", ui.Box { align: .Center })
+    heading(mut v, t, "heading", title, "$count")
+    button(mut v, t, "add", "", move add, Button { tone: .Quiet, glyph: GLYPH_PLUS })
+    v.describe_click_label(t.word("Add"))
+    v.end(move head)
+    cards(mut v)
+}
+
+pub struct Empty { pub section: str, pub title: str, pub detail: str, pub action: str, pub hint: str = "" }
+
+pub fn empty_state<M>(mut v: ui.View<M>, t: Theme, key: str, band: Art, width: f32, copy: Empty, move msg: M) {
+    let group = v.open_col(key, ui.Box { w: ui.Sizing.fixed(width), style: v.style(surface(t, .Flat, RADIUS_CARD)) })
+    defer v.end(move group)
+    artwork(mut v, "band", band, width)
+    let body = v.open_col("content", ui.Box { gap: SPACE_X3, pad: ui.Insets.all(SPACE_X8), max_w: SIZE_PROSE })
+    defer v.end(move body)
+    label(mut v, t, "section", copy.section, TEXT_CAPTION, t.ink3)
+    paragraph(mut v, t, "title", copy.title, t.ink, TEXT_EMPTY_HEAD)
+    paragraph(mut v, t, "detail", copy.detail, t.ink2)
+    button(mut v, t, "action", copy.action, move msg, Button { hint: copy.hint.clone() })
+}

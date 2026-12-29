@@ -1,0 +1,83 @@
+namespace ftll.design
+
+priv fn logo_text(mut v: ui.View<Event>, t: Theme, lower: bool, height: f32) {
+    let size = height / 0.7
+    let role = ui.Font { face: if lower { 17 } else { 16 }, explicit_face: true, size_pt: size, line_height: size,
+        letter_spacing: size * (if lower { -0.05 } else { -0.02 }) }
+    label(mut v, t, "word", if lower { "ftll" } else { "FTLL" }, role, t.ink)
+}
+
+priv fn trail(mut v: ui.View<Event>, ink: ui.Color, px: f32, before: bool) {
+    let cols: u64 = if before { 4 } else { 11 }
+    v.canvas_static("trail", ui.Size.new(px * cols.to_f32(), px * 9.0)) { mut ctx =>
+        for x in 0..cols {
+            let u = (x + 1).to_f32() / (cols + 1).to_f32()
+            for y in 7..9 {
+                if bayer(x, y) < (if before { u } else { 1.0 - u }) {
+                    dot(mut ctx, x.to_f32() * px, y.to_f32() * px, px, px, ink)
+                }
+            }
+        }
+    }
+}
+
+priv fn study(mut v: ui.View<Event>, t: Theme, name: str, h: f32, tile: bool) {
+    let cap = h * 0.72
+    let px = if tile { h * 1.1 / 41.0 } else { h / 9.0 }
+    v.row("lockup", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        if name == "pixel" || name == "pixel-trail" {
+            pixel_mark(mut v, t, "pixels", px)
+            if name == "pixel-trail" { trail(mut v, t.ink2, px, false) }
+        } else if name == "pixel-f" && tile {
+            let pitch = h * 1.15 / 10.0
+            trail(mut v, t.ink, pitch, true)
+            v.canvas_static("f", ui.Size.new(9.0 * pitch, 9.0 * pitch)) { mut ctx =>
+                dot(mut ctx, 0.0, 0.0, pitch * 2.0, pitch * 9.0, t.ink)
+                dot(mut ctx, pitch * 2.0, 0.0, pitch * 4.0, pitch * 2.0, t.ink)
+                dot(mut ctx, pitch * 2.0, pitch * 3.0, pitch * 3.0, pitch * 2.0, t.ink)
+            }
+        } else {
+            let graphic = name == "italic-f" || name == "streaks" || name == "tile"
+            if graphic {
+                if name == "tile" && !tile {
+                    v.row("tile", ui.Box { w: ui.Sizing.fixed(h), h: ui.Sizing.fixed(h), align: .Center, justify: .Center,
+                        style: v.style(ui.Style { bg: .Some(t.ink), radius: h * 0.24 }) }) { mut v =>
+                        icon(mut v, "f", GLYPH_ITALIC_F, t.base, h * 0.7)
+                    }
+                } else { icon(mut v, "symbol", if name == "streaks" { GLYPH_STREAKS } else { GLYPH_ITALIC_F }, t.ink, h) }
+                if !tile { v.spacer("gap", ui.Sizing.fixed(h * 0.4), .Hug) }
+            }
+            if !graphic || !tile {
+                if name == "wordmark" || name == "lower" || name == "italic-f" {
+                    let lower = name == "lower"
+                    logo_text(mut v, t, lower, if tile { h * (if lower { 0.4 } else { 0.34 }) } else if lower { cap * 1.05 } else { cap })
+                } else { pixel_mark(mut v, t, "letters", cap / 9.0) }
+            }
+        }
+    }
+}
+
+priv fn logo_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    let name = g.page.split("/")[1]
+    let index: u64 = match name { "wordmark" => 1, "lower" => 2, "italic-f" => 3, "streaks" => 4, "tile" => 5, "pixel" => 6, "pixel-trail" => 7, _ => 8 }
+    let tag = if index == 8 { "  winner" } else if index == 4 || index == 5 { "  finalist" } else { "" }
+    let dark = theme(true)
+    v.row("studies", ui.Box.fill()) { mut v =>
+        v.col("slot", ui.Box { w: ui.Sizing.fixed(256.0), h: .Fill, pad: ui.Insets.xy(SPACE_X4, SPACE_X8), gap: SPACE_X3, style: v.style(ui.Style { bg: .Some(t.panel) }) }) { mut v =>
+            study(mut v, t, name, 18.0, false)
+            row(mut v, t, "new", "New thread", Row { glyph: GLYPH_SQUARE_PEN, indent: 0.0 })
+            row(mut v, t, "search", "Search", Row { glyph: GLYPH_SEARCH, indent: 0.0 })
+        }
+        v.col("app", ui.Box { w: ui.Sizing.fixed(320.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let style = v.style(ui.Style { radius: SIZE_MENU * LOGO_ICON_RADIUS, bg: .Some(dark.base), border: .Some(dark.line_strong), border_w: 1.0 })
+            v.col("tile", ui.Box { w: ui.Sizing.fixed(SIZE_MENU), h: ui.Sizing.fixed(SIZE_MENU), align: .Center, justify: .Center, style }) { mut v =>
+                study(mut v, dark, name, SIZE_MENU * 0.56, true)
+            }
+        }
+        v.stack("hero", ui.Box.fill()) { mut v =>
+            v.col("tag", ui.Box { pad: ui.Insets.all(SPACE_X4) }) { mut v => caption(mut v, t, "$index  $name$tag") }
+            v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => study(mut v, t, name, 56.0, false) }
+        }
+    }
+}

@@ -1,0 +1,86 @@
+namespace ftll.design
+
+priv fn decision_sample(mut v: ui.View<Event>, g: Gallery, i: u64, focus: bool) {
+    let request = match i {
+        0 => Request { title: "Parity", meta: "captain in ftll, 2 min ago", detail: "PR 41 is green on macOS. The Linux check is still queued behind forge. Merge now or wait?" }
+        1 => Request { title: "Outbox answers reach the captain", meta: "thread on forge, 2 min ago", detail: "Wants to run a command outside the worktree." }
+        _ => Request { title: "Popover rims", meta: "thread on relay-1, 6 min ago", detail: "Wants to edit 3 files in ~/.cargo/git/checkouts/rune." }
+    }
+    let command = if i == 1 { "cargo sqlx migrate run --database-url sqlite://$$HOME/.ftll/commander.db" } else { "" }
+    let busy = g.page.ends_with("/answering")
+    decision_row(mut v, g.t, "ask-$i", request, command, focus) { mut v =>
+        button(mut v, g.t, "yes", if i == 0 { "Merge now" } else { "Allow once" }, .Select(i),
+            Button { tone: if focus { .Primary } else { .Secondary }, hint: if focus && !busy { "↵" } else { "" }, look: if busy { .Busy } else { .Rest } })
+        button(mut v, g.t, "no", if i == 0 { "Wait for Linux" } else { "Deny" }, .Select(i),
+            Button { tone: if i == 0 { .Secondary } else { .Quiet }, look: if busy { .Disabled } else { .Rest } })
+    }
+    v.on_click(.Select(i))
+}
+
+priv fn table(mut v: ui.View<Event>, g: Gallery) {
+    v.col("decisions", ui.Box {}) { mut v =>
+        for i in 0..3 {
+            if i > 0 { rule(mut v, g.t, "line-$i") }
+            decision_sample(mut v, g, i, g.selected == i)
+        }
+    }
+}
+
+priv fn records(mut v: ui.View<Event>, t: Theme) {
+    heading(mut v, t, "answered", "Answered today", "2")
+    tool_line(mut v, t, "parity", .Done, "Parity", "Merged PR 41", "2 min ago")
+    rule(mut v, t, "split")
+    tool_line(mut v, t, "popover", .Done, "Popover rims", "Allowed once", "6 min ago")
+}
+
+priv fn empty_sample(mut v: ui.View<Event>, g: Gallery) {
+    empty_state(mut v, g.t, "empty", g.art[0], 860.0, Empty { section: "Needs you", title: "Nothing is waiting on you", detail:
+        "14 threads are running on 3 machines. When one of them needs a decision it lands here and in the sidebar, and nowhere else.", action: "Open Fleet", hint: "⌘1" }, .Action)
+}
+
+priv fn decision_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let width: f32 = if g.page.starts_with("fleet/") { 900.0 } else if g.page.starts_with("board/") { SIZE_MEASURE_MIN }
+        else if g.page.ends_with("needs-you") { 860.0 } else { SIZE_MEASURE }
+    v.col("decisions", ui.Box { w: ui.Sizing.fixed(width) }) { mut v =>
+        match g.page {
+            "empty/state/needs-you" => empty_sample(mut v, g)
+            "empty/state/threads" => {
+                v.col("line", ui.Box { gap: SPACE_X3 }) { mut v =>
+                    label(mut v, g.t, "name", "No threads in ftll yet", FONT_HEADING, g.t.ink)
+                    paragraph(mut v, g.t, "description", "A thread is one agent working in its own worktree on one of your machines.", g.t.ink2)
+                    button(mut v, g.t, "new", "New thread", .Action, Button { tone: .Primary, hint: "⌘N" })
+                }
+            }
+            "board/lane/drop-target" => {
+                v.row("lanes", ui.Box { gap: SPACE_X3 }) { mut v =>
+                    lane(mut v, g.t, "backlog", "Backlog", 2, !g.checked, .Toggle) { mut v =>
+                        board_card(mut v, g.t, "task", .Idle, "Settings", "unassigned", "#50")
+                    }
+                    lane(mut v, g.t, "working", "In flight", 1, g.checked, .Toggle) { mut v =>
+                        board_card(mut v, g.t, "task", .Running, "Terminal over the protocol", "Parity on relay-1", "#46")
+                    }
+                }
+            }
+            "fleet/decision/table" => table(mut v, g)
+            "fleet/decision/answered" => records(mut v, g.t)
+            "fleet/decision/rest" => decision_sample(mut v, g, 2, false)
+            "fleet/decision/focused" | "fleet/decision/answering" => decision_sample(mut v, g, 0, true)
+            _ => {
+                let options: Vec<Choice> = [
+                    Choice { title: "Split into two commits", detail: "The effect change first, the migration second." },
+                    Choice { title: "One commit", detail: "Smaller history, harder to revert the migration alone." }
+                ]
+                let title = "How should the change land?"
+                if g.page.ends_with("answered") || !g.checked {
+                    let answer = if g.value.is_empty() { options[std.num.min(g.selected, 1)].title.clone() } else { g.value.clone() }
+                    card(mut v, g.t, "answer") { mut v =>
+                        row(mut v, g.t, "result", title, Row { status: .Some(.Done), detail: "You chose $answer" })
+                    }
+                } else {
+                    question(mut v, g.t, "question", title, options, if g.selected < 2 { .Some(g.selected) } else { .None },
+                        g.value, { move text => Event.Edit(move text) }, { i => Event.Select(i) }, .Toggle)
+                }
+            }
+        }
+    }
+}

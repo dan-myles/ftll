@@ -155,3 +155,15 @@ pub fn chrome_horizon(mut source: image.Image, t: Theme, phase: u64) {
 priv fn chrome_ink(bytes: [u8], j: u64) -> bool {
     bytes[j + 3] != 0 && !(bytes[j] == 54 && bytes[j + 1] == 58 && bytes[j + 2] == 66 && bytes[j + 3] == 255)
 }
+
+pub fn provider_glyph(id: str) -> Option<str> {
+    match id {
+        "openai" | "codex" => .Some(GLYPH_OPENAI)
+        "github-copilot" => .Some(GLYPH_GITHUBCOPILOT)
+        "poe" => .Some(GLYPH_POE)
+        "opencode" => .Some(GLYPH_OPENCODE)
+        _ => .None
+    }
+}
+
+pub const CHROME_WIDTH: f32 = 60.0
