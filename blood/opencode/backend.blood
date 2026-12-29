@@ -145,25 +145,28 @@ priv fn release_state(move state: std.sync.Shared<std.sync.Mutex<State>>) {
 
 priv struct Route { pub api: Client, pub id: str, pub restricted: bool }
 
-priv fn normal_client(shared: view std.sync.Shared<std.sync.Mutex<State>>) -> Client fails { ftll.backend.BackendError } {
-    let client: Option<Client> = std.sync.Shared.with_mutex(shared) { mut state =>
-        if state.deferred { .None } else { .Some(state.normal.clone()) }
+priv fn session_client(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool) -> Client fails { ftll.backend.BackendError } {
+    let (unavailable, api) = std.sync.Shared.with_mutex(shared) { mut state =>
+        let client: Option<Client> = if restricted { state.restricted.clone() } else { .Some(state.normal.clone()) }
+        (state.deferred || (restricted && state.dirty), move client)
     }
-    let .Some(api) = client else { fail .NotRunning("OpenCode") }
-    api
+    if unavailable { fail .NotRunning("OpenCode") }
+    let .Some(client) = api else {
+        fail .Unsupported { backend: "opencode", feature: "Running without project configuration requires the OpenCode server managed by FTLL. Choose Run by FTLL in Settings and restart FTLL on this machine." }
+    }
+    client
+}
+
+priv fn normal_client(shared: view std.sync.Shared<std.sync.Mutex<State>>) -> Client fails { ftll.backend.BackendError } {
+    session_client(shared,false)?
 }
 
 priv fn route(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId)
     -> Route fails { ftll.backend.BackendError } {
-    if (std.sync.Shared.with_mutex(shared) { mut s => s.deferred }) { fail .NotRunning("OpenCode") }
     let restricted = session.value.starts_with(RESTRICTED)
     let id = if restricted { session.value[RESTRICTED.len()..session.value.len()].clone() } else { session.value.clone() }
     if !is_segment(id) { fail .UnknownSession(session.clone()) }
-    let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
-        if restricted { if s.dirty { .None } else { s.restricted.clone() } } else { .Some(s.normal.clone()) }
-    }
-    let .Some(client) = api else { fail .NotRunning("restricted OpenCode") }
-    Route { api: client, id, restricted }
+    Route { api: session_client(shared,restricted)?, id, restricted }
 }
 
 // Two ten-second subscription attempts and the maximum five-second backoff.
@@ -290,10 +293,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn start_session(request: ftll.backend.StartSession) -> ftll.backend.SessionId fails { ftll.backend.BackendError } {
-        let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
-            if s.deferred { .None } else if request.project_config { .Some(s.normal.clone()) } else if s.dirty { .None } else { s.restricted.clone() }
-        }
-        let .Some(c) = api else { fail .NotRunning("restricted OpenCode") }
+        let c = session_client(shared,!request.project_config)?
         let id = create_session(c, request.directory, request.config) catch { e => fail backend_error(e) }
         if !request.project_config { refresh(c, id, request.directory, home) catch { e => fail backend_error(e) } }
         let session = ftll.backend.SessionId { value: if request.project_config { id } else { "$RESTRICTED$id" } }
@@ -624,10 +624,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn import_session(request: ftll.backend.ImportSession) -> ftll.backend.ImportedSession fails { ftll.backend.BackendError } {
-        let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
-            if s.deferred { .None } else if request.project_config { .Some(s.normal.clone()) } else if s.dirty { .None } else { s.restricted.clone() }
-        }
-        let .Some(c) = api else { fail .NotRunning("restricted OpenCode") }
+        let c = session_client(shared,!request.project_config)?
         let result = transfer(c, request) catch { e => fail backend_error(e) }
         std.sync.Shared.with_mutex(shared) { mut s => s.know(result.session, .None) }
         result
