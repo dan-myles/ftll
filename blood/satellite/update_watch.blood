@@ -79,3 +79,31 @@ pub fn UpdateWatch.run(watch: UpdateWatch) needs { std.sys.Fs, std.sys.Env, std.
     std.sys.Fs.remove(watch.ready) ?? ()
     if !disown(launch_build(watch)?) { fail .Watchdog }
 }
+
+priv fn parse_watch(args: [str]) -> Option<UpdateWatch> {
+    let watch = UpdateWatch { exe: "", ready: "", lock_path: "", pid: 0, args: [] }
+    let i: u64 = 0
+    while i < args.len {
+        let name = args[i]
+        i += 1
+        if name == "--" { break }
+        if i == args.len { return .None }
+        match name {
+            "--exe" => watch.exe = args[i].clone()
+            "--ready" => watch.ready = args[i].clone()
+            "--lock" => watch.lock_path = args[i].clone()
+            "--pid" => watch.pid = std.num.parse_u32(args[i]) ?? 0
+            _ => return .None
+        }
+        i += 1
+    }
+    if watch.pid < 2 || watch.exe.is_empty() || watch.ready.is_empty() || watch.lock_path.is_empty() { return .None }
+    for j in i..args.len { watch.args.push(args[j].clone()) }
+    .Some(move watch)
+}
+
+pub fn update_watch(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let .Some(watch) = parse_watch(args) else { return 2 }
+    let result: Option<()> = try watch.run()
+    if result.is_some() { 0 } else { 1 }
+}

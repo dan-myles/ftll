@@ -1,0 +1,165 @@
+namespace ftll.satellite
+
+priv fn executor_session(message: std.json.Value, mut found: Option<str>) -> bool {
+    if !(message.get_view("method") is .Some(method) && method.as_str() == .Some("tools/call")) { return true }
+    let .Some(params) = message.get_view("params") else { return false }
+    let .Some(meta) = params.get_view("_meta") else { return false }
+    let .Some(value) = meta.get_view("ai.opencode/sessionID") else { return false }
+    let .Some(session) = value.as_str() else { return false }
+    if session.is_empty() || (found is .Some(other) && other != session) { return false }
+    found = .Some(session.clone())
+    true
+}
+
+priv fn executor_owner(data: str, session: str) -> ftll.protocol.ThreadId
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let db = ftll.store.connect("$data/$DATABASE",false)?
+    defer ftll.store.close(move db)
+    db.batch("PRAGMA query_only=ON")?
+    db.begin()?
+    errdefer db.rollback()
+    let (thread,_) = tool_owner(db,session)?
+    if !pr_marks(db,thread,"candidate/")?.is_empty() { fail ftll.protocol.RpcError.bad_request("Candidate sessions cannot use Executor") }
+    db.commit()?
+    move thread
+}
+
+priv fn executor_forward(rpc: ConstructRpc, data: str, move request: ftll.protocol.executor.McpRequest)
+    -> ftll.protocol.executor.McpResponse needs { ftll.store.Sqlite, std.sys.Clock } {
+    if (try request.validate()).is_err() { return ftll.protocol.executor.McpResponse.error(400,.Null,"Invalid MCP request") }
+    let body = if request.body.is_empty() { std.json.Value.Null } else {
+        let .Ok(parsed) = try std.json.Value.parse(request.body) else { return ftll.protocol.executor.McpResponse.error(400,.Null,"Invalid JSON") }
+        move parsed
+    }
+    let id = body.get("id") ?? .Null
+    let session: Option<str> = .None
+    let allowed = if body.is_array() {
+        for i in 0..body.len() {
+            if body.at_view(i) is .Some(item) && !executor_session(item,mut session) { break false }
+        } else { true }
+    } else { executor_session(body,mut session) }
+    if !allowed { return ftll.protocol.executor.McpResponse.error(200,id,"Every tool call must name the same FTLL session.") }
+    if session is .Some(name) {
+        let resolved: Option<ftll.protocol.ThreadId> = try executor_owner(data,name)
+        let .Some(owner) = resolved else {
+            return ftll.protocol.executor.McpResponse.error(200,id,"This session cannot use Executor.")
+        }
+        request.caller = .Some(move owner)
+    }
+    let .Ok(.Core(.ExecutorMcp { response })) = try rpc.call(.Request(.ExecutorMcp { value: move request }),1260000) else {
+        return ftll.protocol.executor.McpResponse.error(502,id,"The Construct did not confirm the result. Check whether the call ran before trying again.")
+    }
+    move response
+}
+
+priv fn executor_field(rx: [u8], head: http.RequestHead, name: str) -> Option<str> {
+    let .Ok(span) = try http.header(rx,head,name) else { return .None }
+    let start = span.off.to_u64()
+    let end = start+span.len.to_u64()
+    if end > rx.len { return .None }
+    try std.text.from_utf8_slice(rx[start..end])
+}
+
+priv fn executor_request(rx: [u8], req: http.WireRequest, token: str) -> Result<ftll.protocol.executor.McpRequest,u16>
+    needs { ftll.link.OpenSsl } {
+    if http.path(rx,req.head) != "/mcp" { return .Err(404) }
+    let auth = executor_field(rx,req.head,"authorization") ?? ""
+    if token.is_empty() || !ftll.link.constant_time_equal(std.bytes.of_str(auth),std.bytes.of_str("Bearer $token")) { return .Err(401) }
+    let method = http.method_name(req.head.method)
+    if method != "GET" && method != "POST" && method != "DELETE" { return .Err(405) }
+    let start = req.body.off.to_u64()
+    let end = start+req.body.len.to_u64()
+    if end > rx.len || end-start > ftll.protocol.executor.MAX_REQUEST { return .Err(413) }
+    let .Ok(body) = try std.text.from_utf8_slice(rx[start..end]) else { return .Err(400) }
+    let request = ftll.protocol.executor.McpRequest { method, body }
+    for name in ftll.protocol.executor.REQUEST_HEADERS {
+        if executor_field(rx,req.head,name) is .Some(value) {
+            request.headers.push(ftll.protocol.Pair { first: name.clone(), second: value.clone() })
+        }
+    }
+    .Ok(move request)
+}
+
+priv fn executor_write(mut socket: http.Socket, bytes: [u8]) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let written: Option<()> = try socket.write_all(bytes,lane_limit())
+    written.is_some()
+}
+
+priv fn executor_reply(mut socket: http.Socket, rpc: ConstructRpc, slot: u64, reply: ftll.protocol.executor.McpResponse)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let status = if reply.status >= 200 && reply.status <= 599 { reply.status } else { 502 }
+    let head = "HTTP/1.1 $status MCP\r\nConnection: close\r\n"
+    for pair in reply.headers {
+        if pair.second.len() > 4096 || pair.second.contains("\r") || pair.second.contains("\n") { continue }
+        for name in ftll.protocol.executor.RESPONSE_HEADERS {
+            if pair.first.eq_ignore_ascii_case(name) { head.push("$name: ${pair.second}\r\n") }
+        }
+    }
+    if reply.stream is .Some(ticket) {
+        let id = ticket.lane.value
+        if ticket.kind != .Tail || (try lane_call(rpc,slot,.Accept(ticket),lane_limit())).is_err() {
+            let _ = executor_write(mut socket,std.bytes.of_str("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"))
+            return
+        }
+        defer { let _ = lane_call(rpc,slot,.Reset(id),lane_limit()) ?? .End }
+        head.push("\r\n")
+        if !executor_write(mut socket,std.bytes.of_str(head)) { return }
+        let deadline = std.sys.Clock.now()+1260000000000
+        let total: u64 = 0
+        loop {
+            let .Ok(.Data(chunk)) = try lane_call(rpc,slot,.Receive(id),deadline) else { return }
+            total += chunk.len()
+            if total > ftll.protocol.executor.MAX_RESPONSE || !executor_write(mut socket,chunk) { return }
+        }
+    }
+    head.push("Content-Length: ${reply.body.len()}\r\n\r\n")
+    if executor_write(mut socket,std.bytes.of_str(head)) { let _ = executor_write(mut socket,std.bytes.of_str(reply.body)) }
+}
+
+pub fn executor_connection(move fd: std.os.Fd, endpoint: ftll.mcp.Endpoint, rpc: ConstructRpc, data: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    let .Ok(socket) = try http.Socket.from_fd(move fd) else { return }
+    defer socket.close()
+    let rx = std.bytes.Bytes.new()
+    defer rx.zeroize()
+    let deadline = std.sys.Clock.now()+10000000000
+    let scan: u64 = 0
+    loop {
+        if (socket.read(mut rx,16384,deadline) ?? 0) == 0 { return }
+        let result: Result<ftll.protocol.executor.McpRequest,u16> = match http.next_request(rx.view_of(),mut scan,ftll.protocol.executor.MAX_REQUEST) {
+            .More => continue
+            .Refused { status, .. } => .Err(status)
+            .Whole { req } => executor_request(rx.view_of(),req,endpoint.token)
+        }
+        let slot = current_slot(rpc)
+        let reply = match result {
+            .Err(status) => ftll.protocol.executor.McpResponse { status }
+            .Ok(request) => executor_forward(rpc,data,request.clone())
+        }
+        executor_reply(mut socket,rpc,slot,reply)
+        return
+    }
+}
+
+test "executor requires loopback authorization and never forwards its bearer or a caller header" {
+    provide { ftll.link.OpenSsl } {
+        let token = "fixture"
+        let rx = std.bytes.of_str("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nX-Caller: attacker\r\nMcp-Session-Id: session\r\nContent-Length: 2\r\n\r\n{}")
+        let scan: u64 = 0
+        let .Whole { req } = http.next_request(rx,mut scan,1024) else { fail ftll.store.Error.Invalid }
+        assert executor_request(rx,req,"other") is .Err(401)
+        let .Ok(request) = executor_request(rx,req,token) else { fail ftll.store.Error.Invalid }
+        assert request.caller.is_none() && request.body == "{}" && request.headers.len() == 1
+        assert request.headers[0].first == "mcp-session-id" && request.headers[0].second == "session"
+    }
+}
+
+test "executor refuses a batch that substitutes arguments for harness metadata or mixes sessions" {
+    let session: Option<str> = .None
+    let first = std.json.Value.parse(r#"{"method":"tools/call","params":{"_meta":{"ai.opencode/sessionID":"one"}}}"#)?
+    let other = std.json.Value.parse(r#"{"method":"tools/call","params":{"_meta":{"ai.opencode/sessionID":"two"}}}"#)?
+    let spoof = std.json.Value.parse(r#"{"method":"tools/call","params":{"arguments":{"ai.opencode/sessionID":"one"}}}"#)?
+    assert executor_session(first,mut session) && session == .Some("one")
+    assert !executor_session(other,mut session) && !executor_session(spoof,mut session)
+}
