@@ -1,0 +1,41 @@
+namespace ftll.ui
+
+priv fn project_ticket(app: App, row: Ticket) -> bool {
+    if row.project is .Some(id) { return id == app.hub.project }
+    let .Some(thread) = row.thread else { return false }
+    let .Some(i) = app.side.list.index.lookup(thread) else { return false }
+    app.side.list.rows[i].data.project == app.hub.project
+}
+
+priv fn hub_inbox(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let inbox = app.files.inbox
+    v.row("header", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "title", "Inbox", ftll.design.BRAND_PAGE_TITLE, t.ink)
+        v.spacer("fill", .Fill, .Hug)
+        ftll.design.button(mut v, t, "all", "All projects", .Navigate(Route { area: .Files, path: "inbox" }))
+    }
+    if !inbox.notice.is_empty() { decision_notice(mut v, t, inbox, true) }
+    if app.hub.ticket is .Some(revision) && decision_index(inbox, revision) is .Some(i) && project_ticket(app, inbox.rows[i]) {
+        ftll.design.button(mut v, t, "back", "Back to project inbox", .Hub(.SelectTicket(.None)))
+        v.key(.Escape, ui.Mods {}, .Hub(.SelectTicket(.None)))
+        ticket_view(app, mut v, inbox.rows[i], true)
+        return
+    }
+    v.col("tickets", ui.Box {}) { mut v =>
+        let count: u64 = 0
+        for row in inbox.rows {
+            if !project_ticket(app, row) { continue }
+            count += 1
+            ftll.design.rule(mut v, t, "line-${row.revision}")
+            ftll.design.row(mut v, t, "request-${row.revision}", row.title, ftll.design.Row {
+                detail: request_origin(app.side.list, row), status: .Some(.Waiting), height: 64.0
+            })
+            v.on_click(.Hub(.SelectTicket(.Some(row.revision))))
+            v.describe_click_label("Answer ${row.title}")
+        }
+        if count == 0 {
+            ftll.design.label(mut v, t, "quiet", if app.files.loaded { "All caught up" } else { "Loading inbox…" }, ftll.design.FONT_BODY, t.ink2)
+        }
+    }
+}

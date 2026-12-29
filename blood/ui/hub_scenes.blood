@@ -1,8 +1,9 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
+    let board_scene = name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
     let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
-    if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
+    if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
     app.hub.project = app.project_id.clone()
@@ -70,6 +71,8 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             thread: .Some(shell.threads[1].id.clone()), started: 5700000, cap_at: 6900000, summary: .Some("Reviewing recent project activity") })
     }
     app.hub.snapshot.hubs.push(move hub)
+    let hubs = app.hub.snapshot.clone()
+    side_hubs(mut app.side, hubs)
     if name == "dream-settings" { dream_update(mut app, .Edit) }
     if name == "hub-settings" {
         app.nav.page = .Some(Route { area: .Hub, path: "overview" })
@@ -93,11 +96,11 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             text: r#"<meta name="ftll-data" content="threads swarm"><h1>Project board</h1><p id="summary"></p><script>ftll.on('threads', rows => document.querySelector('p').textContent = rows.map(t => t.title).join(' · '))</script>"# }
         studio_open(mut app)
     }
-    if name == "board" || name == "board-empty" {
+    if board_scene {
         app.nav.page = .Some(Route { area: .Hub, path: "board" })
         app.hub.board.query = ftll.protocol.hub.board.BoardView.tasks(project, 50)
         let page = ftll.protocol.hub.board.BoardPage { view: app.hub.board.query.clone(), total: 0 }
-        if name == "board" {
+        if name != "board-empty" {
             page.total = 10412
             let titles = ["Wake the swarm when a lease runs out", "Snapshot the Board tab in both themes", "Retry a renewal the link dropped", "Load Board tasks a page at a time", "Label facets count under the other filters", "Resume a blocked worker", "Finish the review"]
             let states: Vec<ftll.protocol.hub.board.TaskStatus> = [.Todo, .Todo, .InProgress, .InReview, .InReview, .Todo, .Done]
@@ -115,7 +118,20 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
                 page.labels.push(ftll.protocol.hub.board.LabelCount { label: label.clone(), count: 4120 })
             }
         }
+        if name == "board-new-post" || name == "board-posts" || name == "board-reply" {
+            page.view.tab = .Posts
+            page.total = 1
+            page.channels = ["board", "review"]
+            page.posts.push(ftll.protocol.hub.board.Post { id: 44, channel: "board", kind: .Question, author: "Orchestrator", body: "Should I start the next review round?", at_: 5570000, task: .Some(10402) })
+        }
+        if name == "board-task" {
+            page.view.open = .Some(10402)
+            page.detail = .Some(ftll.protocol.hub.board.TaskDetail { task: page.tasks[3].clone(), body: "Read a page at a time and preserve filters.", creator: "You" })
+        }
+        app.hub.board.query = page.view.clone()
         app.hub.board.page = .Some(move page)
+        if name == "board-new-post" || name == "board-new-task" { board_update(mut app, .Compose(.None)) }
+        if name == "board-reply" { board_update(mut app, .Compose(.Some(44))) }
     }
     .Some(move app)
 }

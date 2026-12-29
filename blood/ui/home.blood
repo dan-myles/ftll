@@ -72,6 +72,7 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
             let thread = list.rows[slot].data
             let detail = thread.project.value.clone()
             if list.project_index.lookup(thread.project) is .Some(i) { detail = list.projects[i].name.clone() }
+            if thread.machine is .Some(machine) { detail.push(" · ${machine.value}") }
             if thread.status is .NeedsApproval { detail.push(" · Waits for approval") }
             if thread.status is .NeedsInput { detail.push(" · Waits for input") }
             ftll.design.rule(mut v, t, "line-$slot")
@@ -87,6 +88,14 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
 
 priv fn home_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    if !app.side.loaded && (app.connection == "Connecting" || app.connection == "Disconnected") {
+        ftll.design.label(mut v, t, "state", if app.connection == "Connecting" { "Connecting to the Construct…" } else { "The Construct is offline" }, ftll.design.BRAND_PAGE_TITLE, t.ink)
+        if app.connection == "Disconnected" {
+            ftll.design.button(mut v, t, "retry", "Try again", .Preferences(.Connection(.Retry)))
+        }
+        ftll.design.button(mut v, t, "settings", "Machine settings", .Preferences(.Connection(.Settings(.Machines))))
+        return
+    }
     let summary = app.hub.home
     let n = if app.files.loaded { app.files.inbox.rows.len() } else { summary.waiting.count }
     let runs = summary.running.count
