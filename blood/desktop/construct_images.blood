@@ -1,18 +1,33 @@
 namespace ftll.desktop
 
-priv fn pictures(jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) {
+priv fn pictures(jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) needs { PngWriter } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
-        if ready.send(ftll.ui.render_picture(job)).is_err() { break }
+        if job.source is .Export(path, bytes) {
+            let problem = if save_png(path, bytes) { "" } else { "Could not save this PNG." }
+            let result = ftll.ui.PictureResult { window_id: job.window_id, serial: job.serial, target: .Export, problem, pixels: .None }
+            if ready.send(move result).is_err() { break }
+        } else if ready.send(ftll.ui.render_picture(job)).is_err() { break }
     }
 }
 
-priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.PictureJob>, mut window: ui.Window) needs { ui.WindowHost } {
+priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.PictureJob>, mut window: ui.Window) needs { ui.WindowHost, ui.desktop.Host } {
     let work = std.mem.replace(mut app.construct.pictures, [])
     for job in move work {
         if app.headless {
             ftll.ui.picture_result(mut app, ftll.ui.render_picture(job), mut window)
         } else {
+            if job.source is .Export(path, _) && path.is_empty() {
+                let options = ui.desktop.SaveFileOptions { title: .Some("Save PNG"), default_name: .Some("Visual.png"), allowed_extensions: ["png"] }
+                match try ui.desktop.save_file(options) {
+                    .Ok(.Some(selected)) => {
+                        let .Export(_, bytes) = std.mem.replace(mut job.source, .Export("", [])) else { continue }
+                        job.source = .Export(move selected, move bytes)
+                    }
+                    .Ok(.None) => continue
+                    .Err(_) => { app.problem = "Could not open the save dialog."; continue }
+                }
+            }
             match move jobs.try_send(move job) {
                 .Ok(_) => ()
                 .Err(.Full { item }) => app.construct.pictures.push(move item)
@@ -28,4 +43,30 @@ priv fn lighthouse(mut app: ftll.ui.App) -> bool needs { std.sys.Fs } {
         ftll.ui.sample_take(mut app, take.n, move bytes)
     }
     true
+}
+
+// Only a path from the native save panel reaches the writer. Validate the
+// remote render before atomically replacing the chosen file.
+priv fn save_png(path: str, bytes: [u8]) -> bool needs { PngWriter } {
+    if path.is_empty() || (try image.png_decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 }, .Libpng)).is_err() { return false }
+    let pool = PngWriter.pool()
+    defer PngWriter.drain(pool)
+    provide { std.mem.Arena } {
+        let .Ok(name) = try std.ffi.CStr.from_str(path) else { return false }
+        let data = PngWriter.png_bytes(PngWriter.data_class(), PngWriter.sel_register(c"dataWithBytes:length:"), bytes, bytes.len())
+        PngWriter.write_file(data, PngWriter.text(PngWriter.string(), name), 1) != 0
+    }
+}
+
+// This worker uses immutable Foundation objects in its own autorelease
+// pool. Window and application selectors stay on the main thread.
+pub shareable extern service PngWriter {
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    fn sel_register(name: std.ffi.CStr) -> Selector = "sel_registerName"
+    @objc_class("NSString") fn string() -> Class
+    @objc("stringWithUTF8String:") fn text(cls: Class, s: std.ffi.CStr) -> Object
+    @objc_class("NSData") fn data_class() -> Class
+    fn png_bytes(obj: Class, sel: Selector, @ptr bytes: [u8], count: u64) -> Object = "objc_msgSend"
+    @objc("writeToFile:atomically:") fn write_file(obj: Object, path: Object, atomic: u8) -> u8
 }

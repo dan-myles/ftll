@@ -17,6 +17,7 @@ pub struct AgentVisual {
 pub struct Visuals {
     thread: str = ""
     has_scene: bool = false
+    saving: u64 = 0
     last_open: Option<u64> = .None
     rows: Map<u64,AgentVisual> = Map.new()
     requests: Map<u64,u64> = Map.new()
@@ -25,7 +26,7 @@ pub struct Visuals {
     next: u64 = 0
 }
 
-@derive(Copy) pub enum VisualMsg { Retry(u64), Source(u64), Copy(u64), Open(u64), Expand(u64) }
+@derive(Copy) pub enum VisualMsg { Save(u64), Retry(u64), Source(u64), Copy(u64), Open(u64), Expand(u64) }
 
 priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem, live: bool = false) {
     if item.thread != app.thread { return }
@@ -65,9 +66,16 @@ priv fn visual_source(source: ftll.protocol.VisualSource) -> str {
 }
 
 priv fn visual_update(mut app: App, action: VisualMsg) {
-    let row = match action { .Retry(i) | .Source(i) | .Copy(i) | .Open(i) | .Expand(i) => i }
+    let row = match action { .Save(i) | .Retry(i) | .Source(i) | .Copy(i) | .Open(i) | .Expand(i) => i }
     let .Some(entry) = app.construct.visuals.rows.remove(row) else { return }
     match action {
+        .Save(_) => {
+            if app.construct.visuals.saving == 0 {
+                app.construct.visuals.saving = area_request(mut app, .Construct, .Visual(.Render {
+                    source: entry.source.clone(), dark: app.theme.dark, width: std.num.max(entry.width, ftll.protocol.MIN_VISUAL_WIDTH)
+                }))
+            }
+        }
         .Source(_) => entry.source_open = !entry.source_open
         .Expand(_) => entry.expanded = !entry.expanded
         .Copy(_) => app.clipboard = .Some(visual_source(entry.source))
@@ -85,6 +93,16 @@ priv fn visual_update(mut app: App, action: VisualMsg) {
 }
 
 priv fn visual_receive(mut app: App, serial: u64, input: AreaInput) -> bool {
+    if serial != 0 && serial == app.construct.visuals.saving {
+        app.construct.visuals.saving = 0
+        match input {
+            .Reply(_, .Visual(.Rendered { blob, .. })) => app.construct.visuals.saving = area_blob(mut app, .Construct, blob)
+            .Bytes(_, bytes) => { let _ = schedule_picture(mut app, .Export, .Export("", bytes.clone())) }
+            .Failed(_, reason) => app.problem = reason.clone()
+            _ => app.problem = "Could not retrieve this visual as a PNG."
+        }
+        return true
+    }
     let .Some(row) = app.construct.visuals.requests.remove(serial) else { return false }
     let .Some(entry) = app.construct.visuals.rows.remove(row) else { return true }
     if input is .Reply(_, .Visual(.Link { url, .. })) { app.url = .Some(url.clone()) }
@@ -159,6 +177,9 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
             ftll.design.button(mut v, t, "source", if entry.source_open { "Preview" } else { "Source" }, .Construct(.Visual(.Source(row))))
             if entry.source_open { ftll.design.button(mut v, t, "copy", "Copy", .Construct(.Visual(.Copy(row)))) }
             else if entry.art is .Some(art) && app.transcript.width * art.aspect > 720.0 { ftll.design.button(mut v, t, "expand", if entry.expanded { "Collapse" } else { "Expand" }, .Construct(.Visual(.Expand(row)))) }
+            if app.construct.visuals.saving == 0 {
+                icon_button(mut v, t, "save", ftll.design.GLYPH_DOWNLOAD, "Save PNG", .Construct(.Visual(.Save(row))))
+            }
             ftll.design.button(mut v, t, "open", "Open", .Construct(.Visual(.Open(row))))
         }
         if entry.source_open {

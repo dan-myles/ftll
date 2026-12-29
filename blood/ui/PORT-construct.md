@@ -15,7 +15,7 @@ shell routes these to Construct pages `construct`, `swarms` and
 | captains/swarm and children | swarm_batches, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
 | details/mod, keys, scenes | construct_details | Fork position, change history and linked task navigation. |
-| visual/mod, chart, scenes | construct_visual and viewport | Diagram fallback, save and connected HTML fixture comparisons. |
+| visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. The desktop writer checks the PNG and uses an atomic replacement. |
 | three_d/mod, view, scenes | construct_stage | Verify reopening and orbit with a live renderer. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
 
 The desktop image worker builds the canvas background, lays out charts and decodes visual and

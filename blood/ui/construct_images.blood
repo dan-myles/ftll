@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub enum PictureSource {
+    Export(str, Vec<u8>)
     Ground(ftll.design.Theme, u32, u32, ui.Rect)
     Chart(str, u32)
     Visual(Vec<u8>)
@@ -9,6 +10,7 @@ pub enum PictureSource {
 
 @derive(Copy)
 pub enum PictureTarget {
+    Export
     Ground
     Artifact
     Visual(u64)
@@ -35,6 +37,7 @@ pub struct PictureResult {
 pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
+        .Export => { result.problem = "Saving requires a desktop window."; .None }
         .Chart(spec, width) => {
             match try ftll.chart.checked(spec) {
                 .Ok(value) => match try ftll.chart.layout(value, width.to_f64()) {
@@ -68,6 +71,10 @@ priv fn schedule_picture(mut app: App, target: PictureTarget, move source: Pictu
 
 pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
     match result.target {
+        .Export => {
+            if result.problem.is_empty() { app.notice = .Some("Saved PNG") }
+            else { app.problem = result.problem.clone() }
+        }
         .Ground if app.construct.ground_serial == result.serial => {
             if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
             app.construct.session.state.backdrop = .None

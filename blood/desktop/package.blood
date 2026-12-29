@@ -24,6 +24,8 @@ Package {
             "objc_autoreleasePoolPop",
             "sel_registerName",
             "objc_getClass",
+            "NSData",
+            "writeToFile:atomically:",
             "NSSpeechSynthesizer",
             "startSpeakingString:",
             "rate",
