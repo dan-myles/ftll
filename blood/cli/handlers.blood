@@ -1,6 +1,6 @@
 namespace ftll.cli
 
-priv bundle Workers = { ftll.construct.UpdateHost, std.sys.Threads, ftll.release.Verify, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
+priv bundle Workers = { ftll.repos.GitHubTransport, ftll.construct.UpdateHost, std.sys.Threads, ftll.release.Verify, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
     ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,

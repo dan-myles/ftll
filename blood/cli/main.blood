@@ -1,141 +1,154 @@
 namespace ftll.cli
 
+pub bundle NativeServices = {
+    std.os.Libc, ftll.gateway.Https, ftll.otlp.Metrics, pty.PtySys, ftll.terminals.JobControl,
+    ftll.construct.BundleCrypto, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode,
+    ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium,
+    ftll.vaults.Aes, ftll.slack.Tls, ftll.visual.Typography
+}
+
+pub bundle RuntimeHost = { std.sys.Host, NativeServices, std.tasks.PoolTasks, std.sys.Threads.Live }
+
 pub fn main() -> u8 {
-    provide { ftll.otlp.Metrics, std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ftll.terminals.JobControl, ftll.construct.BundleCrypto, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.gateway.Https, ftll.slack.Tls, ftll.visual.Typography } {
-        let args = std.os.args()
-        if args.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
-        let rest = args[1..]
-        match args[0] {
-            "--help" | "-h" | "help" => print_line(USAGE)
-            "--version" | "-V" | "version" => print_line("ftll ${ftll.link.VERSION}")
-            "tools" => tools(rest)
-            "path" => path_command(rest)
-            "service" => service_command(rest)
-            "doctor" => doctor_command(rest)
-            "trace" => trace(rest)
-            "backup" | "backups" | "export" | "import" => transfer_command(args[0],rest)
-            "providers" | "provider" | "machines" if !rest.is_empty() && rest[0] == "boat" => {
-                let provider = args[0] != "machines"
-                let usage = if provider { BOAT_PROVIDERS } else { BOAT_MACHINES }
-                boat(parse("boat",rest)?,provider) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
-                    e => problem(e)
-                }
+    provide { RuntimeHost, ftll.repos.GitHubApi } { run_cli() }
+}
+
+pub fn run_cli() -> u8
+    needs { NativeServices, ftll.repos.GitHubTransport, std.tasks.Tasks, std.sys.Threads, std.sys.Env, std.sys.Clock,
+        std.sys.Process, std.sys.Random, std.sys.Fs, std.sys.Poll, std.sys.Dns, std.sys.Net, std.sys.Stdio, std.sys.Tty, std.sys.TlsRoots } {
+    let args = std.os.args()
+    if args.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
+    let rest = args[1..]
+    match args[0] {
+        "--help" | "-h" | "help" => print_line(USAGE)
+        "--version" | "-V" | "version" => print_line("ftll ${ftll.link.VERSION}")
+        "tools" => tools(rest)
+        "path" => path_command(rest)
+        "service" => service_command(rest)
+        "doctor" => doctor_command(rest)
+        "trace" => trace(rest)
+        "backup" | "backups" | "export" | "import" => transfer_command(args[0],rest)
+        "providers" | "provider" | "machines" if !rest.is_empty() && rest[0] == "boat" => {
+            let provider = args[0] != "machines"
+            let usage = if provider { BOAT_PROVIDERS } else { BOAT_MACHINES }
+            boat(parse("boat",rest)?,provider) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
+                e => problem(e)
             }
-            "providers" | "provider" => {
-                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(PROVIDERS_USAGE) }
-                providers(parse("providers",rest)?) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $PROVIDERS_USAGE"); 2 }
-                    e => problem(e)
-                }
-            }
-            "settings" | "secret" | "secrets" => {
-                let prefs = args[0] == "settings"
-                let usage = if prefs { SETTINGS_USAGE } else { SECRET_USAGE }
-                if prefs && !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(usage) }
-                try {
-                    let opts = parse(if prefs { "settings" } else { "secret" },rest)?
-                    if prefs { settings(opts)? } else { secrets(opts)? }
-                } catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
-                    e => problem(e)
-                }
-            }
-            "accounts" | "account" => {
-                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(ACCOUNTS_USAGE) }
-                accounts(parse("accounts",rest)?) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ACCOUNTS_USAGE"); 2 }
-                    e => problem(e)
-                }
-            }
-            "devices" | "machines" => {
-                let device = args[0] == "devices"
-                if !device && !rest.is_empty() && rest[0] == "role" {
-                    return machine_role(parse("role",rest)?) catch {
-                        Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ROLE_USAGE"); 2 }
-                        e => problem(e)
-                    }
-                }
-                let usage = if device { DEVICES_USAGE } else { MACHINES_USAGE }
-                fleet(parse(args[0],rest)?,device) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
-                    e => problem(e)
-                }
-            }
-            "loadout" | "loadouts" => {
-                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(LOADOUT_USAGE) }
-                loadouts(parse("loadout",rest)?) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $LOADOUT_USAGE"); 2 }
-                    e => problem(e)
-                }
-            }
-            "mcp" if !rest.is_empty() && rest[0] == "serve" => {
-                mcp_serve(parse("serve",rest[1..])?) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $SERVE_USAGE"); 2 }
-                }
-            }
-            "mcp" => {
-                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line("$MCP_USAGE\n$SERVE_USAGE") }
-                catalog(parse("mcp",rest)?) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $MCP_USAGE"); 2 }
-                    e => problem(e)
-                }
-            }
-            "call" => {
-                call(parse("call",rest)?) catch {
-                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir D]"); 2 }
-                    e => problem(e)
-                }
-            }
-            "pair" | "join" => {
-                let joining = args[0] == "join"
-                let options = trust_args(rest,joining) catch {
-                    e => {
-                        let usage = if joining { JOIN_USAGE } else { PAIR_USAGE }
-                        std.sys.Stdio.eprintln("ftll: ${e.message}\nusage: $usage")
-                        return 2
-                    }
-                }
-                if joining { join(options) catch { e => return problem(e) } }
-                else { pair(options) catch { e => return problem(e) } }
-                0
-            }
-            "update" => update_command(rest)
-            "update-handover" => watch_construct(rest)
-            "update-watch" => ftll.satellite.update_watch(rest)
-            "satellite" | "construct" | "commander" | "up" => {
-                let stop = std.sync.Channel.new<bool>(1)
-                defer std.sync.Channel.release(move stop)
-                let log = std.sys.Env.var_non_empty("FTLL_SERVICE_LOG")
-                scope {
-                    let rotation = fork {
-                        if log is .Some(path) { rotate_service_log(path,stop) }
-                    }
-                    defer std.tasks.Task.cancel(move rotation)
-                    defer stop.close()
-                    if args[0] == "satellite" {
-                        if rest.len() == 1 && rest[0] == "--watchdog" { return ftll.satellite.standalone(rest) }
-                        let config = ftll.satellite.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
-                        let runtime = agent_environment(mut config)
-                        provide { std.sys.Env.Fixed(move runtime) } { return ftll.satellite.run_config(move config) }
-                    }
-                    let gate = ftll.satellite.home_update()
-                    defer ftll.satellite.close_home(move gate)
-                    let start = launch_identity()
-                    let env = std.sys.Env.snapshot()
-                    if args[0] == "up" {
-                        let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
-                        provide { SelfUpdate(start,up.construct,env,gate.share()) } {
-                            return serve(gate,up.construct,.Some(up.satellite.clone()))
-                        }
-                    }
-                    let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
-                    provide { SelfUpdate(start,config,env,gate.share()) } {
-                        return serve(gate,config,.None)
-                    }
-                }
-            }
-            _ => { std.sys.Stdio.eprintln("ftll: unknown command ${args[0]}\n$USAGE"); 2 }
         }
+        "providers" | "provider" => {
+            if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(PROVIDERS_USAGE) }
+            providers(parse("providers",rest)?) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $PROVIDERS_USAGE"); 2 }
+                e => problem(e)
+            }
+        }
+        "settings" | "secret" | "secrets" => {
+            let prefs = args[0] == "settings"
+            let usage = if prefs { SETTINGS_USAGE } else { SECRET_USAGE }
+            if prefs && !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(usage) }
+            try {
+                let opts = parse(if prefs { "settings" } else { "secret" },rest)?
+                if prefs { settings(opts)? } else { secrets(opts)? }
+            } catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
+                e => problem(e)
+            }
+        }
+        "accounts" | "account" => {
+            if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(ACCOUNTS_USAGE) }
+            accounts(parse("accounts",rest)?) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ACCOUNTS_USAGE"); 2 }
+                e => problem(e)
+            }
+        }
+        "devices" | "machines" => {
+            let device = args[0] == "devices"
+            if !device && !rest.is_empty() && rest[0] == "role" {
+                return machine_role(parse("role",rest)?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ROLE_USAGE"); 2 }
+                    e => problem(e)
+                }
+            }
+            let usage = if device { DEVICES_USAGE } else { MACHINES_USAGE }
+            fleet(parse(args[0],rest)?,device) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
+                e => problem(e)
+            }
+        }
+        "loadout" | "loadouts" => {
+            if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(LOADOUT_USAGE) }
+            loadouts(parse("loadout",rest)?) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $LOADOUT_USAGE"); 2 }
+                e => problem(e)
+            }
+        }
+        "mcp" if !rest.is_empty() && rest[0] == "serve" => {
+            mcp_serve(parse("serve",rest[1..])?) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $SERVE_USAGE"); 2 }
+            }
+        }
+        "mcp" => {
+            if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line("$MCP_USAGE\n$SERVE_USAGE") }
+            catalog(parse("mcp",rest)?) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $MCP_USAGE"); 2 }
+                e => problem(e)
+            }
+        }
+        "call" => {
+            call(parse("call",rest)?) catch {
+                Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir D]"); 2 }
+                e => problem(e)
+            }
+        }
+        "pair" | "join" => {
+            let joining = args[0] == "join"
+            let options = trust_args(rest,joining) catch {
+                e => {
+                    let usage = if joining { JOIN_USAGE } else { PAIR_USAGE }
+                    std.sys.Stdio.eprintln("ftll: ${e.message}\nusage: $usage")
+                    return 2
+                }
+            }
+            if joining { join(options) catch { e => return problem(e) } }
+            else { pair(options) catch { e => return problem(e) } }
+            0
+        }
+        "update" => update_command(rest)
+        "update-handover" => watch_construct(rest)
+        "update-watch" => ftll.satellite.update_watch(rest)
+        "satellite" | "construct" | "commander" | "up" => {
+            let stop = std.sync.Channel.new<bool>(1)
+            defer std.sync.Channel.release(move stop)
+            let log = std.sys.Env.var_non_empty("FTLL_SERVICE_LOG")
+            scope {
+                let rotation = fork {
+                    if log is .Some(path) { rotate_service_log(path,stop) }
+                }
+                defer std.tasks.Task.cancel(move rotation)
+                defer stop.close()
+                if args[0] == "satellite" {
+                    if rest.len() == 1 && rest[0] == "--watchdog" { return ftll.satellite.standalone(rest) }
+                    let config = ftll.satellite.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
+                    let runtime = agent_environment(mut config)
+                    provide { std.sys.Env.Fixed(move runtime) } { return ftll.satellite.run_config(move config) }
+                }
+                let gate = ftll.satellite.home_update()
+                defer ftll.satellite.close_home(move gate)
+                let start = launch_identity()
+                let env = std.sys.Env.snapshot()
+                if args[0] == "up" {
+                    let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
+                    provide { SelfUpdate(start,up.construct,env,gate.share()) } {
+                        return serve(gate,up.construct,.Some(up.satellite.clone()))
+                    }
+                }
+                let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
+                provide { SelfUpdate(start,config,env,gate.share()) } {
+                    return serve(gate,config,.None)
+                }
+            }
+        }
+        _ => { std.sys.Stdio.eprintln("ftll: unknown command ${args[0]}\n$USAGE"); 2 }
     }
 }

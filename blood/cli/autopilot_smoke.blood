@@ -1,0 +1,30 @@
+namespace ftll.cli.autopilot_smoke
+
+pub fn main() -> u8 {
+    provide { ftll.cli.RuntimeHost, LocalForge } {
+        let args = std.os.args()
+        if !(args.len() == 2 && args[0] == "satellite" && args[1] == "--watchdog") && (args.is_empty() || args[0] != "up") { return 2 }
+        ftll.cli.run_cli()
+    }
+}
+
+priv fn refused() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "unsupported", message: "Unexpected local forge request" }
+}
+
+priv layer LocalForge: ftll.repos.GitHubTransport needs { std.sys.Process, std.sys.Clock } {
+    fn send(_state: view std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>, _user: ftll.repos.GitHubAccount,
+        method: str, path: str, body: str, _diff: bool, _etag: Option<str>, _modified: Option<str>) -> ftll.repos.Response fails { ftll.construct.Rejected } {
+        if method == "GET" && path.starts_with("/repos/example/project/compare/") {
+            return ftll.repos.Response { status: 200, body: r#"{"ahead_by":1,"behind_by":0}"# }
+        }
+        if method == "GET" && path.starts_with("/notifications?") { return ftll.repos.Response { status: 200, body: "[]" } }
+        if method != "POST" || path != "/graphql" { fail refused() }
+        let cmd = std.sys.command("forge")
+        cmd.args = [body.clone()]
+        cmd.timeout_ns = 10000000000
+        let out = std.sys.run_bytes(cmd,65536) catch { _ => fail refused() }
+        if out.timed_out || out.truncated || out.status != (.Code { code: 0 }) { fail refused() }
+        ftll.repos.Response { status: 200, body: std.text.from_utf8_lossy(out.stdout) }
+    }
+}

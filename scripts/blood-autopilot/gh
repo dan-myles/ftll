@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$*" = "auth token --hostname github.com" ] || exit 1
+printf '%s\n' 'local-smoke-account'

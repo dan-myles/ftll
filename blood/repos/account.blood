@@ -2,7 +2,7 @@ namespace ftll.repos
 
 priv const BASE: str = "https://api.github.com"
 
-pub bundle Host = { ftll.gateway.Network,ftll.secrets.Sodium,ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Random }
+pub bundle Host = { GitHubTransport, ftll.gateway.Network,ftll.secrets.Sodium,ftll.store.Sqlite,ftll.link.OpenSsl,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Random }
 
 pub struct GitHubAccount {
     priv token: str
@@ -98,7 +98,7 @@ priv fn numeric(value: Option<str>) -> u64 {
 }
 
 pub layer Http(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, user: GitHubAccount): AccountHttp
-    needs { ftll.gateway.Network } {
+    needs { GitHubTransport, std.sys.Clock } {
     fn scope() -> Vec<u8> { user.scope.clone() }
     fn base() -> str { BASE }
     fn database() -> str { "$dir/github.sqlite" }
@@ -114,6 +114,16 @@ pub layer Http(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, u
         }
     }
     fn send(method: str, path: str, body: str, diff: bool, etag: Option<str>, modified: Option<str>) -> Response fails { ftll.construct.Rejected } {
+        GitHubTransport.send(state,user,method,path,body,diff,etag,modified)?
+    }
+}
+
+pub shareable service GitHubTransport {
+    fn send(state: view std.sync.Shared<std.sync.Mutex<Session>>, user: GitHubAccount, method: str, path: str, body: str, diff: bool, etag: Option<str>, modified: Option<str>) -> Response fails { ftll.construct.Rejected }
+}
+
+pub layer GitHubApi: GitHubTransport needs { ftll.gateway.Network } {
+    fn send(state: view std.sync.Shared<std.sync.Mutex<Session>>, user: GitHubAccount, method: str, path: str, body: str, diff: bool, etag: Option<str>, modified: Option<str>) -> Response fails { ftll.construct.Rejected } {
         if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") || path.contains("#") { fail reject("Invalid GitHub path.") }
         let verb: http.Method = match method {
             "GET" => .Get

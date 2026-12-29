@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fixture PR goes green when the local bare branch advances."""
+"""GraphQL stand-in for example/project. Only create a PR in the managed case."""
 import json
 import sys
 from pathlib import Path
@@ -8,9 +8,47 @@ root = Path(__file__).resolve().parent
 head = (root / "local.git/refs/heads/fix").read_text().strip()
 base = (root / "base").read_text().strip()
 red = (root / "red").read_text().strip()
-graph = (root / "graph").read_text().replace("a"*40, head).replace("b"*40, base)
-reply = json.loads(graph.replace("SUCCESS", "FAILURE" if red == head else "SUCCESS"))
-repo = reply["data"]["repository"]
-if sys.argv[1] == "batch":
-    repo["p7"] = repo.pop("pullRequest")
-print(json.dumps(reply))
+created = root / "created"
+request = json.loads(sys.argv[1])
+query, args = request["query"], request["variables"]
+pr = dict(number=7, url="https://github.com/example/project/pull/7", title="Repair garden",
+          isDraft=False, headRefName="fix", baseRefName="main", isCrossRepository=False)
+
+if query.startswith("mutation"):
+    assert (root / "mode").read_text() == "create" and "CreatePullRequestInput" in query
+    assert args["input"] == dict(repositoryId="garden", headRefName="fix", baseRefName="main",
+                                 title=pr["title"], body="Fix herbs", draft=False)
+    assert head == red
+    with created.open("x") as receipt:
+        receipt.write(head)
+    print(json.dumps(dict(data=dict(createPullRequest=dict(pullRequest=pr)))))
+    sys.exit()
+
+assert query.startswith("query") and args["owner"] == "example" and args["repo"] == "project"
+if "pullRequests(" in query:
+    assert args["branch"] == "fix" and args["ref"] == "refs/heads/fix"
+    repo = dict(id="garden", ref=dict(target=dict(oid=head)),
+                pullRequests=dict(nodes=[pr] if created.exists() else []))
+else:
+    assert (root / "mode").read_text() != "create" or created.exists()
+    state = "FAILURE" if red == head else "SUCCESS"
+    check = dict(name="test", status="COMPLETED", conclusion=state, checkSuite=dict(app=dict(slug="ci")))
+    page = dict(hasNextPage=False, hasPreviousPage=False)
+    rollup = dict(state=state, contexts=dict(pageInfo=page, nodes=[check]))
+    policy = dict(requiresStatusChecks=True, requiresApprovingReviews=True,
+                  requiredStatusChecks=[dict(context="test", app=dict(slug="ci"))])
+    empty = dict(pageInfo=page, nodes=[])
+    pr.update(id="pr", state="OPEN", headRefOid=head, baseRefOid=base, mergeable="MERGEABLE",
+              mergeStateStatus="CLEAN", reviewDecision="APPROVED", viewerCanMergeAsAdmin=False,
+              author=dict(login="me"), headRef=dict(branchProtectionRule=None),
+              baseRef=dict(branchProtectionRule=policy), files=dict(pageInfo=page, nodes=[dict(path="file.rs")]),
+              reviewThreads=empty, reviews=empty, comments=empty,
+              commits=dict(nodes=[dict(commit=dict(oid=head, statusCheckRollup=rollup))]))
+    repo = dict(defaultBranchRef=dict(name="main"))
+    if query.startswith("query Watch"):
+        assert "p7:" in query
+        repo["p7"] = pr
+    else:
+        assert args["number"] == 7
+        repo["pullRequest"] = pr
+print(json.dumps(dict(data=dict(viewer=dict(login="me"), repository=repo))))

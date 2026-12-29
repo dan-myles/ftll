@@ -13,9 +13,13 @@ args = sys.argv[1:]
 if "fetch" in args or ("ls-remote" in args and "--get-url" not in args):
     args = [local if a == "https://github.com/example/project.git" else a for a in args]
 if "push" in args:
-    assert "origin" in args and "--force-with-lease" in " ".join(args)
-    args[args.index("origin")] = local
     mode = (root / "mode").read_text().strip()
+    assert root / "data/commander/repos" in Path.cwd().resolve().parents
+    args = [local if a in ("origin", "https://github.com/example/project.git") else a for a in args]
+    assert local in args
+    if mode == "create" and not (root / "created").exists():
+        os.execv("/usr/bin/git", ["git", *args])
+    assert "--force-with-lease" in " ".join(args)
     with (root / "pushes").open("a") as log:
         print(mode, args[-1], file=log)
     if mode == "before":

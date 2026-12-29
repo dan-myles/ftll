@@ -1,6 +1,6 @@
 """Run with python3 scripts/blood-autopilot-smoke.py from a Blood checkout.
 
-Build a temporary CLI replacing only Autopilot's AccountHttp transport.
+Build the separate smoke entry point with its local GitHub transport.
 OpenCode and GitHub are stand-ins. Every Git push targets a local bare repo.
 """
 import json
@@ -23,34 +23,19 @@ WIRE = runpy.run_path(str(SCRIPTS / "blood-linux-smoke.py"))
 
 
 def build(dest):
-    source = dest / "source"
-    shutil.copytree(ROOT / "blood", source / "blood")
-    for name in ("workspace.blood", "package.lock"):
-        shutil.copy(ROOT / name, source)
-    carry = source / "blood/autopilot/carry.blood"
-    text = carry.read_text()
-    start = text.index("    let user = ftll.repos.session_account")
-    end = text.index("    provide { ftll.repos.Routed", start)
-    text = text[:start] + text[end:]
-    assert text.count("ftll.repos.Http(state,dir,user)") == 1
-    carry.write_text(text.replace("ftll.repos.Http(state,dir,user)", "Fake(dir.clone())")
-                     + "\n" + (FIX / "account.blood.in").read_text())
     binary = dest / "fixture"
-    subprocess.run(["blood", "build", "ftll.cli.main", "--dev", "-o", binary],
-                   cwd=source, env=dict(os.environ, BLOOD_JOBS="3"), check=True)
+    subprocess.run(["blood", "build", "ftll.cli.autopilot_smoke.main", "--dev", "-o", binary],
+                   cwd=ROOT, env=dict(os.environ, BLOOD_JOBS="3"), check=True)
     return binary
 
 
 def setup(root, mode):
     home = root / "home"
     home.mkdir()
-    for name in ("agent", "git", "forge"):
+    for name in ("agent", "git", "forge", "gh"):
         shutil.copy(FIX / name, root)
-    graph = (ROOT / "blood/autopilot/work_tests.blood").read_text()
-    start = graph.index('{"data":{"viewer":{"login":"me"}')
-    (root / "graph").write_text(graph[start:graph.index('"#', start)])
     (root / "mode").write_text(mode)
-    env = dict(HOME=str(home), FTLL_DATA_DIR=str(root / "data"), FTLL_KEYCHAIN="file",
+    env = dict(FTLL_CONFIG_DIR=str(home / "config"), HOME=str(home), FTLL_DATA_DIR=str(root / "data"), FTLL_KEYCHAIN="file",
                PATH=f"{root}:/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=str(home)+"/",
                GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1")
     project = root / "data/satellite/repos/github.com/example/project"
@@ -121,8 +106,13 @@ def up(root, binary, env):
             with client, stream:
                 request = WIRE["request"]
                 request(client, stream, 1, "fleet", kind="subscribe_fleet")
+                deadline = time.monotonic() + 60
                 while True:
-                    kind, payload = WIRE["receive"](client, stream)
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("The satellite did not report the fixture backend")
+                    kind, payload = WIRE["receive"](client, stream, include_ping=True)
+                    if kind == 7:
+                        continue
                     assert kind == 5
                     machines = json.loads(payload)["item"]["machines"]
                     online = [row for row in machines if row["machine"]["status"] == "online"
@@ -139,7 +129,7 @@ def up(root, binary, env):
                 pass
 
 
-def prepare(root, project, binary, env):
+def prepare(root, project, binary, env, mode):
     with up(root, binary, env) as (_, client, stream, machine):
         request = WIRE["request"]
         added = request(client, stream, 2, "add", command="placement.project_add",
@@ -151,6 +141,13 @@ def prepare(root, project, binary, env):
                           title="Fixture", model="opencode/big-pickle", workspace={"mode": "local"})
         thread = created["thread"]["id"]
         WIRE["wait_for_mirror"](client, stream, 6, "thread", thread)
+        if mode == "create":
+            opened = request(client, stream, 7, "open", command="git.action", thread=thread,
+                             action="create_pr", commit=None,
+                             pr=dict(base="main", title="Repair garden", body="Fix herbs", draft=False))
+            assert opened["done"]["pr"]["number"] == 7
+            assert (root / "created").read_text() == (root / "red").read_text()
+            return thread
     # Offline seed of a linked PR on the synthetic checkout in both projections.
     mirrors = list((root / "data/commander/mirrors").glob("*.sqlite"))
     assert len(mirrors) == 1
@@ -178,10 +175,10 @@ def settled(root):
 
 def scenario(root, mode, binary):
     project, env = setup(root, mode)
-    thread = prepare(root, project, binary, env)
+    thread = prepare(root, project, binary, env, mode)
     with up(root, binary, env) as (child, client, stream, _):
         WIRE["request"](client, stream, 2, "enable", command="autopilot.on", thread=thread)
-        if mode == "normal":
+        if mode in ("normal", "create"):
             status = settled(root)
             assert status["state"] == "ready", status["summary"]
             assert status["spent"] == 250 and status["turns"] == 1
@@ -219,14 +216,18 @@ def scenario(root, mode, binary):
     if mode in ("before", "human"):
         expected = (root / ("red" if mode == "before" else "human")).read_text()
     assert tip == expected
-    print(mode, status["summary"], "one turn, one push attempt", flush=True)
+    if mode in ("create", "normal"):
+        assert tip != (root / "red").read_text()
+        assert subprocess.check_output(["/usr/bin/git", "show", "fix:file.rs"],
+                                       cwd=root / "local.git", env=env) == b"fixed\n"
+    print(mode, status["summary"], "one turn, one repair push attempt", flush=True)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ftll-local-") as directory:
         dest = Path(directory).resolve()
         binary = build(dest)
-        for mode in ("normal", "before", "after", "human", "turn", "failed"):
+        for mode in ("create", "normal", "before", "after", "human", "turn", "failed"):
             folder = dest / mode
             folder.mkdir()
             scenario(folder, mode, binary)
