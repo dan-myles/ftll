@@ -1,0 +1,66 @@
+namespace ftll.tools
+
+priv struct CachedRender { key: str, json: str }
+
+priv fn draw_render(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,dir: str,key: str,source: ftll.protocol.VisualSource,width: u32,dark: bool,now: i64) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
+    defer ftll.store.close(move db)
+    let blobs = ftll.construct.blobs(dir)
+    let cached = std.sync.Shared.with_mutex(state) { mut s =>
+        for item in s.rendered { if item.key==key { break Option.Some(item.json.clone()) } } else { Option.None }
+    }
+    if cached is .Some(json) && (try std.json.decode<ftll.protocol.VisualReply>(json)) is .Ok(.Rendered { blob,.. }) {
+        let touched = db.execute("UPDATE visual_renders SET used_at=max(used_at,?2) WHERE blob=?1",[.Text(blob.as_str().to_owned()),.Integer(now)]) catch { _ => fail invalid("Could not refresh the visual.") }
+        if touched==1 && blobs.has(blob) { return json.clone() }
+    }
+    let png = render_source(state,source,width,dark)?
+    let result = save_render(db,blobs,png,now) catch { _ => fail invalid("Could not store the visual.") }
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.rendered.retain { entry => entry.key!=key }
+        if s.rendered.len()>=512 { let _ = s.rendered.try_remove(0) }
+        s.rendered.push(CachedRender { key: key.clone(),json: result.clone() })
+    }
+    move result
+}
+
+priv fn cached_render(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,dir: str,source: ftll.protocol.VisualSource,width: u32,dark: bool,now: i64) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let input = "${ftll.visual.style_version()}/$width/$dark/${std.json.encode(source)}"
+    let hash = ftll.link.sha256(std.bytes.of_str(input)) catch { _ => fail invalid("Cannot identify this visual.") }
+    let key = "visual:${std.enc.hex_str(hash)}"
+    let replies = std.sync.Channel.new<Result<str,ftll.construct.Rejected>>(1)
+    defer std.sync.Channel.close_drain(move replies) { move reply => let _ = move reply }
+    match claim(state,key,key,replies) {
+        .Deny => fail invalid("Too many requests for this visual.")
+        .Join => match replies.recv_timeout(60000000000) {
+            .Ok(.Ok(json)) => json
+            .Ok(.Err(error)) => fail error
+            .Err(_) => fail invalid("The visual is still rendering.")
+        }
+        .Start => {
+            let result = try draw_render(state,dir,key,source,width,dark,now)
+            complete(state,key,result)
+            match move result { .Ok(json) => json, .Err(error) => fail error }
+        }
+    }
+}
+
+// Renders are disposable. A skill or artifact may own the same bytes.
+priv fn collect_renders(db: ftll.store.Db,blobs: ftll.blobs.Blobs,now: i64)
+    needs { ftll.store.Sqlite,std.sys.Fs } fails { ftll.store.Error } {
+    let before = now-604800000
+    let old = db.strings("SELECT blob FROM visual_renders WHERE used_at<?1 ORDER BY used_at LIMIT 1024",[.Integer(before)])?
+    for text in old {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        let args: Vec<ftll.store.Value> = [.Text(text.clone())]
+        let removed = db.execute("DELETE FROM visual_renders WHERE blob=?1 AND used_at<?2",[.Text(text.clone()),.Integer(before)])?
+        if removed==1 && ftll.protocol.BlobId.parse(text) is .Some(blob) && blobs.has(blob) {
+            if db.integer("SELECT EXISTS(SELECT 1 FROM artifact_versions WHERE blob=?1)",args)?==0 && !ftll.loadouts.names_blob(db,blob)? {
+                if (try std.sys.Fs.remove(blobs.path(blob))).is_err() { db.rollback(); continue }
+            }
+        }
+        db.commit()?
+    }
+}

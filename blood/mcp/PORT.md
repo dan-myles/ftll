@@ -9,4 +9,4 @@
 The satellite host uses ftll.satellite.agent_tool to map session metadata to a live session before forwarding a call.
 The outside transport authenticates the device before calling answer with Outside.
 Each HTTP connection closes after one request. Malformed JSON gets a generic parse error.
-The CLI, outside listener, forwarding and satellite Baku execution remain host integrations.
+The CLI lists the outside catalog. The satellite starts the loopback server and forwards calls through mcp_host. Baku execution and the outside listener need host verification.

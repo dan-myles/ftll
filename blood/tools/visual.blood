@@ -1,7 +1,7 @@
 namespace ftll.tools
 
 pub fn visual_subject() -> ftll.construct.Subject {
-    ftll.construct.Subject { name: "visual",steps: ["CREATE TABLE visual_renders (blob TEXT PRIMARY KEY, used_at INTEGER NOT NULL);"],commands: ["visual.render","visual.open","artifact.preview","artifact.open","artifact.share"],events: [],jobs: [] }
+    ftll.construct.Subject { name: "visual",steps: ["CREATE TABLE visual_renders (blob TEXT PRIMARY KEY, used_at INTEGER NOT NULL);"],commands: ["visual.render","visual.open","artifact.preview","artifact.open","artifact.share"],events: [],jobs: ["visual_cleanup"] }
 }
 
 priv fn source_of(text: str) -> ftll.protocol.VisualSource fails { ftll.construct.Rejected } {
@@ -51,8 +51,11 @@ priv fn clean_source(source: ftll.protocol.VisualSource,theme: ftll.visual.Theme
 
 priv fn save_render(db: ftll.store.Db,blobs: ftll.blobs.Blobs,png: ftll.visual.Png,now: i64) -> str
     needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
     let blob = blobs.store(png.bytes) catch { _ => fail invalid("Could not store the visual") }
     let _ = db.execute("INSERT OR REPLACE INTO visual_renders(blob,used_at) VALUES(?1,?2)",[.Text("${blob.as_str()}"),.Integer(now)])?
+    db.commit()?
     std.json.encode(ftll.protocol.VisualReply.Rendered { blob,width: png.width,height: png.height,scale: 2.0,cut: if png.cut { .Some(true) } else { .None } })
 }
 
@@ -128,14 +131,20 @@ pub fn serve_visual(dir: str,work: ftll.construct.Work,state: view std.sync.Shar
         provide { ArtifactRenderer(state) } { return ftll.construct.serve_artifact(pages,dir,base,work)? }
     }
     let now = std.time.wall_ns()/1000000
-    match visual_input(work)? {
-        .Open { source,dark } => open_visual(state,source,dark,now)?
-        .Render { source,dark,width,.. } => {
-            let png = render_source(state,source,width,dark)?
+    if work is .Job { name: "visual_cleanup" } {
+        let due = std.sync.Shared.with_mutex(state) { mut s =>
+            if s.collected==0 || now<s.collected || now-s.collected>=21600000 { s.collected = now; true } else { false }
+        }
+        if due {
             let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
             defer ftll.store.close(move db)
-            save_render(db,ftll.construct.blobs(dir),png,now) catch { _ => fail invalid("Could not store the visual.") }
+            collect_renders(db,ftll.construct.blobs(dir),now) catch { _ => fail invalid("Could not clean up visual renders.") }
         }
+        return ""
+    }
+    match visual_input(work)? {
+        .Open { source,dark } => open_visual(state,source,dark,now)?
+        .Render { source,dark,width,.. } => cached_render(state,dir,source,width,dark,now)?
     }
 }
 

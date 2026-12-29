@@ -13,6 +13,8 @@ pub linear struct Runtime {
     priv artifacts: std.sync.Shared<std.sync.Mutex<ftll.construct.ArtifactPages>>
     priv pages: Vec<Page> = []
     priv renderer: Option<std.sync.Sink<ftll.visual.Job>>
+    priv rendered: Vec<CachedRender> = []
+    priv collected: i64 = 0
     priv checked: i64
     priv slots: Vec<Slot>
 }

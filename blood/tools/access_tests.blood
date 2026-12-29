@@ -325,3 +325,24 @@ test "visual links serve only sanitized documents and expire after ten minutes" 
         assert page(state,token,expires).is_none()
     }
 }
+
+test "expired renders never delete an artifact with the same content" {
+    provide { std.sys.Host,ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let blobs = ftll.construct.blobs(tmp.path())
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(visual_subject())?
+        subjects.register(ftll.loadouts.subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let shared = blobs.store(std.bytes.of_str("shared"))?
+        let stale = blobs.store(std.bytes.of_str("stale"))?
+        let fresh = blobs.store(std.bytes.of_str("fresh"))?
+        let _ = db.execute("INSERT INTO artifact_versions(project,slug,version,title,kind,blob,size,mime,note,actor,at) VALUES('p','demo',1,'Demo','image',?1,6,'image/png','','user',1)",[.Text(shared.as_str().to_owned())])?
+        let _ = db.execute("INSERT INTO visual_renders VALUES(?1,1),(?2,1),(?3,2)",[.Text(shared.as_str().to_owned()),.Text(stale.as_str().to_owned()),.Text(fresh.as_str().to_owned())])?
+        collect_renders(db,blobs,604800002)?
+        assert blobs.has(shared) && !blobs.has(stale) && blobs.has(fresh)
+        assert db.integer("SELECT count(*) FROM visual_renders",[])?==1
+    }
+}
