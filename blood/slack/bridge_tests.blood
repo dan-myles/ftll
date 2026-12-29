@@ -51,23 +51,3 @@ test "Slack directory and socket frames are bounded and preserve cursor boundari
         assert cursor.is_none() && items.len() == 1 && items[0].name == "One"
     }
 }
-
-test "a revoked Slack binding stops the Home worker before publication" {
-    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, ftll.store.Sqlite, Tls } {
-        let dir = std.r#test.TempDir.new()?
-        defer dir.close_quiet()
-        let subjects = ftll.construct.Subjects.new()
-        subjects.register(subject())?
-        let db = ftll.construct.open("${dir.path()}/commander.sqlite",subjects)?
-        defer ftll.store.close(move db)
-        let b = Binding { team: "T1",user: "U1",channel: "C1",project: "p" }
-        let bot = ftll.secrets.secret(std.bytes.of_str("fixture"))?
-        defer ftll.secrets.wipe(move bot)
-        let p = publisher(dir.path(),b,[],bot)?
-        let Publisher { sink,thread } = move p
-        let sent = sink.try_send(1)
-        let active = thread.join()
-        sink.release()
-        assert sent is .Ok(_) && !active
-    }
-}

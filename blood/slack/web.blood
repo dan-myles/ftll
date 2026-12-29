@@ -13,7 +13,7 @@ pub shareable extern service Tls {
 }
 
 pub bundle Network = { Tls, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random }
-pub bundle Host = { Network, std.sys.Threads, ftll.store.Sqlite, ftll.secrets.Sodium, std.sys.Fs, std.sys.Env }
+pub bundle Host = { Network, ftll.store.Sqlite, ftll.secrets.Sodium, std.sys.Fs, std.sys.Env }
 
 priv linear struct Connection { fd: std.os.Fd, ssl: std.ffi.MutPtr<u8> }
 

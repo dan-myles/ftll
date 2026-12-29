@@ -88,3 +88,21 @@ pub fn serve(live: ftll.construct.Live, work: ftll.construct.Work) -> str
         }
     }
 }
+
+pub fn serve_job(state: view std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>, config: ftll.construct.Config,
+    work: ftll.construct.Work, link: view ftll.construct.Live) -> str
+    needs { ftll.repos.Host, std.sys.Clock } fails { ftll.construct.Rejected } {
+    if !(work is .Job { name: "autopilot" }) { fail conflict("Expected an Autopilot job") }
+    let dir = config.data_dir
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail conflict("Cannot open the project registry") }
+    defer ftll.store.close(move db)
+    let pending = db.integer("SELECT EXISTS(SELECT 1 FROM autopilot WHERE active=1) OR EXISTS(SELECT 1 FROM autopilot_work) OR EXISTS(SELECT 1 FROM autopilot_delivery WHERE due IS NOT NULL)",[]) catch {
+        _ => fail conflict("Cannot read Autopilot work")
+    }
+    if pending == 0 { return "" }
+    let user = ftll.repos.account(dir)?
+    defer ftll.repos.release(move user)
+    provide { ftll.repos.Routed(state,config,db,link), ftll.repos.Http(state,dir,user), ftll.repos.CachedGitHub } {
+        serve(link,work)?
+    }
+}
