@@ -42,7 +42,10 @@ fn linked_update(mut app: App, move msg: LinkedMsg) {
             review_confirm(mut app, .Core(.ThreadCreate { project, title: .Some(move title), workspace: .PullRequest { number } }))
             app.git.lookup.creating = app.git.pending
         }
-        .Refresh => git_send(mut app, .Core(.GitPrRefresh { thread }))
+        .Refresh => {
+            linked_details(mut app)
+            git_send(mut app, .Core(.GitPrRefresh { thread }))
+        }
         action => {
             let .Some(pr) = app.git.workspace.linked else { return }
             let label = "#${pr.number} · ${pr.title}"
@@ -138,6 +141,10 @@ fn linked_changed(mut g: GitArea, move next: Option<ftll.protocol.ThreadPr>) {
         g.reviews.pilot_draft = .None
         if g.proposal is .Some(p) && p.command is .Autopilot { g.proposal = .None }
     }
+    if g.workspace.linked != next {
+        g.workspace.linked_view = .None
+        g.workspace.linked_request = .None
+    }
     g.workspace.linked = move next
 }
 
@@ -182,6 +189,58 @@ priv fn forge_title(forge: ftll.protocol.Forge) -> str {
     if forge is .GlabSignedOut || forge is .GlabMissing { "Connect GitLab" } else { "Connect GitHub" }
 }
 
+// Read details independently of panel actions and the Autopilot subscription.
+// Opening the review route fetches the current head again before any merge.
+fn linked_details(mut app: App) {
+    if app.git.screen != .Linked || !(app.nav.panel is .Some(p) && p.area == .Git) || app.git.workspace.linked_request.is_some() { return }
+    let .Some(pr) = app.git.workspace.linked else { return }
+    if !pr.url.starts_with("https://github.com/") || app.project_id.value.is_empty() { return }
+    let number = pr.number
+    let project = app.project_id.clone()
+    let id = area_request(mut app,.Git,.Pulls(.Plain(.View { project, number })))
+    app.git.workspace.linked_request = .Some(id)
+}
+
+priv fn linked_summary(mut v: ui.View<Msg>, t: ftll.design.Theme, page: ftll.protocol.PullsView) {
+    if !page.body.trim().is_empty() {
+        ftll.design.label(mut v,t,"summary",t.word("Summary"),ftll.design.TEXT_UI_STRONG,t.ink)
+        let text = ""
+        for ch in page.body.trim().chars() {
+            if text.len() >= 300 { text.push("…"); break }
+            std.text.push_char(mut text,ch)
+        }
+        ftll.design.paragraph(mut v,t,"description",text,t.ink2,ftll.design.TEXT_UI)
+    }
+    let n = page.files.len()
+    if n == 0 { return }
+    let route = Route { area: .Git, path: "files-pr/${page.row.number}" }
+    let title = if t.language == .Spanish { "Archivos modificados: $n" } else if n == 1 { "1 file changed" } else { "$n files changed" }
+    linked_row(mut v,t,"files-summary",title,"+${page.row.additions}  −${page.row.deletions}")
+    v.on_click(.Navigate(route.clone()))
+    for i in 0..std.num.min(4,n) {
+        let f = page.files[i]
+        let name = if (try std.text.rsplit_once(f.path,"/")) is .Ok(parts) { parts.after.clone() } else { f.path.clone() }
+        linked_row(mut v,t,"file-$i",name,"+${f.additions}  −${f.deletions}",.Some(ftll.design.GLYPH_FILE_TEXT))
+        v.on_click(.Navigate(route.clone()))
+        v.describe_click_label(f.path)
+    }
+    ftll.design.rule(mut v,t,"files-end")
+}
+
+fn linked_card(app: App, mut v: ui.View<Msg>) {
+    if app.git.thread != app.thread.value || app.nav.page.is_some() || app.git.screen != .Linked { return }
+    let .Some(p) = app.git.workspace.linked_view else { return }
+    let .Some(pr) = app.git.workspace.linked else { return }
+    if pr.number != p.row.number || pr.url != p.url || !pr.state.is_open() { return }
+    let t = app.theme
+    ftll.design.card(mut v,t,"linked-pr") { mut v =>
+        let ready = if review_ready(p) { t.word("Ready to merge") } else { t.word(review_state(pr.state)) }
+        linked_row(mut v,t,"title","#${pr.number}  ${pr.title}",ready,.Some(ftll.design.GLYPH_GIT_PULL_REQUEST))
+    }
+    v.on_click(.Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
+    v.describe_click_label(pr.title)
+}
+
 fn linked_panel(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
@@ -204,6 +263,7 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
             icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, t.word("Copy branch"), .Git(.Linked(.Copy)))
         }
         ftll.design.rule(mut v, t, "top")
+        if !linked_pilot_active(app) && w.linked_view is .Some(page) { linked_summary(mut v,t,page) }
         let checks = match pr.checks { .Pending => t.word("Running"), .Failing => t.word("Failing"), .Passing => t.word("Passing"), .None => t.word("None") }
         let icon: Option<str> = match pr.checks {
             .Pending => .Some(ftll.design.GLYPH_CLOCK)
@@ -257,10 +317,18 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
                 pilot_view(app, mut v)
             } else { git_button(mut v, t, "pilot", "Autopilot", .Review(.Pilot(.Refresh))) }
         }
+        if linked_pilot_active(app) && w.linked_view is .Some(page) { linked_summary(mut v,t,page) }
     }
     ftll.design.rule(mut v, t, "footer")
     v.row("refresh", git_bar()) { mut v =>
         v.spacer("fill", .Fill, .Hug)
         git_button(mut v, t, "refresh", t.word("Refresh"), .Linked(.Refresh))
+        if pr.url.starts_with("https://github.com/") {
+            let ready = w.linked_view is .Some(page) && review_ready(page)
+            let title = if ready { t.word("Merge…") } else { t.word("Overview") }
+            let path = if ready { "merge-pr/${pr.number}" } else { "pulls/${pr.number}" }
+            ftll.design.button(mut v,t,"review",title,.Navigate(Route { area: .Git, path }),
+                ftll.design.Button { tone: if ready { .Primary } else { .Quiet } })
+        }
     }
 }

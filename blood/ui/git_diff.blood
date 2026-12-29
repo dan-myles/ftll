@@ -126,6 +126,8 @@ pub struct PatchReader {
     left: bool = false
     dragging: bool = false
     finding: bool = false
+    matches: Vec<(u64,u64)> = []
+    counted: bool = false
     comparison: str = ""
     query: str = ""
     note: PromptEditor = PromptEditor {}
@@ -177,6 +179,41 @@ fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
     r.anchor = .Some(i)
     r.left = r.index.lines[i].kind == .Remove
     r.scroll = std.num.max(0.0, (r.top(r.row(i)).to_f32() - 3.0) * pitch)
+}
+
+// Cache matching rows on edits. Above the budget keep the incremental
+// next/previous scan, so typing cannot index a very large diff on every key.
+fn PatchReader.find_rows(mut r: PatchReader) {
+    r.matches.clear()
+    r.counted = false
+    let q = std.text.lower(r.query.trim())
+    if q.is_empty() { return }
+    let bytes: u64 = 0
+    for f in r.files {
+        if f.patch is .Some(s) { bytes += s.len() }
+        if bytes > 512000 { return }
+    }
+    for file in 0..r.files.len() {
+        let .Some(s) = r.files[file].patch else { continue }
+        let index = if file == r.file { r.index } else { patch_index(s) }
+        for i in 0..index.lines.len() {
+            let line = index.lines[i]
+            if std.text.lower(s[line.start..line.end]).contains(q) { r.matches.push((file,i)) }
+        }
+    }
+    r.counted = true
+}
+
+fn patch_position(r: PatchReader) -> u64 {
+    let lo: u64 = 0
+    let hi = r.matches.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let (file,line) = r.matches[mid]
+        if file == r.file && line == r.cursor { return mid + 1 }
+        if file < r.file || (file == r.file && line < r.cursor) { lo = mid + 1 } else { hi = mid }
+    }
+    0
 }
 
 @derive(Copy, Eq) pub enum PatchTarget { Change, Search }

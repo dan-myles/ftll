@@ -13,6 +13,7 @@ pub struct ReviewSearch {
 
 pub struct Reviews {
     description: Message = Message {}
+    open_merge: Option<str> = .None
     notes: Vec<GitComment> = []
     me: Option<str> = .None
     working: bool = false
@@ -608,6 +609,7 @@ priv fn review_jump(mut g: GitArea, pitch: f32, reply: bool = false) {
 
 priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     let number = page.row.number
+    let open_merge = std.mem.replace(mut app.git.reviews.open_merge,.None)
     let checking = std.mem.replace(mut app.git.reviews.verifying, .None)
     if number != app.git.reviews.number { app.git.error = .Local("Unexpected pull request number"); return }
     let same = app.git.reviews.page is .Some(old) && old.head_oid == page.head_oid && old.row.head == page.row.head && old.row.base == page.row.base
@@ -638,6 +640,11 @@ priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     }
     app.git.reviews.description = markdown(page.body)
     app.git.reviews.page = .Some(page.clone())
+    if open_merge == .Some(page.url.clone()) && review_ready(page) && app.git.workspace.linked is .Some(link) &&
+        link.number == number && link.url == page.url && link.base == page.row.base && link.head == page.row.head {
+        app.git.reviews.merge = true
+        app.git.reviews.method = .Squash
+    }
     if checking is .Some(act) {
         let missing = act is .LineReply { parent, .. } && !page.inline.any(|c| c.id == parent)
         if !same || missing || !page.row.state.is_open() || (act is .Merge && !review_ready(page)) {

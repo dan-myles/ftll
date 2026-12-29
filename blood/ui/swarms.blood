@@ -57,6 +57,7 @@ pub enum SwarmMsg {
     Project(str)
     Save
     Wake(ftll.protocol.captain.CaptainId)
+    WakeProject(ftll.protocol.ProjectId)
     Archive(ftll.protocol.captain.CaptainId, bool)
     Pause(ftll.protocol.ProjectId, bool, u64)
 }
@@ -214,6 +215,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             } else { .Create { captain, project, name, settings, runs_on, repositories: app.construct.swarm.extra_repos.clone() } }
             app.construct.swarm.creating_id = area_request(mut app, .Construct, .Captain(move command))
         }
+        .WakeProject(project) => { let _ = area_request(mut app,.Construct,.Hub(.Wake { project })) }
         .Wake(captain) => { let _ = area_request(mut app, .Construct, .Captain(.Wake { captain })) }
         .Archive(captain, archived) => {
             let op: ftll.protocol.captain.Command = if archived { .Restore { captain } } else { .Archive { captain } }

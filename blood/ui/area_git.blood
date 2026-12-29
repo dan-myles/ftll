@@ -244,7 +244,9 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Open(route) if !route.path.is_empty() && route.path != "changes" => {
             if app.git.reviews.issues { app.git.reviews = Reviews {} }
             app.git.screen = .Pulls
-            let prefix = if route.path.starts_with("files-pr/") { "files-pr/" } else if route.path.starts_with("pilot-pr/") { "pilot-pr/" } else { "pulls/" }
+            let prefix = if route.path.starts_with("files-pr/") { "files-pr/" }
+                else if route.path.starts_with("pilot-pr/") { "pilot-pr/" }
+                else if route.path.starts_with("merge-pr/") { "merge-pr/" } else { "pulls/" }
             app.git.opening_tab = match prefix { "files-pr/" => .Some(.Files), "pilot-pr/" => .Some(.Autopilot), _ => .None }
             let value = std.text.strip_prefix(route.path, prefix) ?? route.path.clone()
             let number = std.num.parse_u64(value) ?? 0
@@ -252,6 +254,9 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             else {
                 let saved = std.mem.replace(mut app.git.reviews.saved, [])
                 app.git.reviews = Reviews { saved: move saved }
+                if prefix == "merge-pr/" && app.git.workspace.linked is .Some(pr) && pr.number == number {
+                    app.git.reviews.open_merge = .Some(pr.url.clone())
+                }
                 review_read(mut app, number)
             }
         }
@@ -268,7 +273,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             app.git.error = .None
             let thread = app.thread.clone()
             let project = app.project_id.clone()
-            if screen == .Linked { app.git.result = .None; app.git.created = .None; pilot_panel(mut app) }
+            if screen == .Linked { app.git.result = .None; app.git.created = .None; pilot_panel(mut app); linked_details(mut app) }
             if (screen == .Menu || screen == .Linked) && app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
             if screen == .Branches {
                 git_present(mut app, "branches")
@@ -302,7 +307,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if g.actions_open {
         v.stack("actions", ui.Box { h: .Fill }) { mut v =>
             git_panel(app, mut v, place)
-            git_actions_menu(mut v, t, g.workspace.forge)
+            git_actions_menu(mut v, t, g)
         }
     } else { git_panel(app, mut v, place) }
 }
@@ -397,6 +402,17 @@ priv fn git_area_scene(name: str, dark: bool) -> Option<App> {
 priv fn git_area_receive(mut app: App, input: AreaInput) {
     git_bind(mut app)
     match input {
+        .Reply(id, reply) if app.git.workspace.linked_request == .Some(id) => {
+            app.git.workspace.linked_request = .None
+            if reply is .Pulls(.View { view_ }) && app.git.workspace.linked is .Some(pr) &&
+                view_.row.number == pr.number && view_.url == pr.url && view_.row.head == pr.head && view_.row.base == pr.base {
+                app.git.workspace.linked_view = .Some(view_.clone())
+            }
+        }
+        .Failed(id, _) if app.git.workspace.linked_request == .Some(id) => {
+            app.git.workspace.linked_request = .None
+            app.git.workspace.linked_view = .None
+        }
         .Reply(id, reply) if app.git.retiring == .Some(id) => {
             app.git.retiring = .None
             if !(reply is .Core(.Accepted)) { app.problem = .Local("Could not confirm removal of the empty thread") }
@@ -618,6 +634,7 @@ priv fn pilot_relink(mut app: App) {
         app.git.reviews.pilot = .None
     }
     if app.git.fleet == 0 { pilot_panel(mut app) }
+    if app.git.workspace.linked_view.is_none() { linked_details(mut app) }
 }
 
 priv fn git_area_prepare(mut app: App, host: u64, width: f32, _height: f32) -> bool needs { ui.WindowHost } {

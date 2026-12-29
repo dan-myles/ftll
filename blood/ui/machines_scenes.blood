@@ -80,6 +80,27 @@ priv fn machine_sample(name: str, dark: bool) -> Option<App> {
         f.machines[1].history = [0,0,1,2,1,2,4,3,2,1,0,0,1,2,2,3,4,4,3,2,2,1,1,0]
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "sat" }, role: .Satellite, status: .Active, name: "studio", created: 0 })
     }
+    if name == "machines" || name == "fleet-machines" || name == "machines-list" {
+        for i in 0..f.machines.len() {
+            let .Some(host) = std.mem.replace(mut f.machines[i].host,.None) else { continue }
+            let id = f.machines[i].machine.name
+            host.roles.threads = id != "studio" || name == "machines-list"
+            if id == "Iris" || (name == "machines-list" && id == "studio") {
+                host.roles.three_d = true
+                host.roles.three_d_slots = 2
+            }
+            if name == "machines-list" {
+                let limit: u32 = match id { "Iris" => 4, "studio" => 6, _ => 2 }
+                let running: u32 = match id { "Iris" => 1, "forge" => 2, _ => 0 }
+                host.roles.thread_slots = .Some(limit)
+                host.roles.build = id == "forge" || id == "boat-1"
+                host.roles.devices = id == "forge"
+                f.machines[i].machine.load = .Some(ftll.protocol.machine.Load { running_runs: running, running_threads: running })
+            }
+            if host.roles.build { host.builds_running = 1 }
+            f.machines[i].host = .Some(move host)
+        }
+    }
     if name == "fleet-machines" { app.preferences.local = true }
     if name == "machines-actions" {
         app.machines.selected = ""
@@ -157,6 +178,7 @@ priv fn machine_sample(name: str, dark: bool) -> Option<App> {
     if name == "fleet-thread-builds" {
         app.machines.page = .Builds
         app.machines.thread_builds = true
+        activity.builds[1].progress = .Some(ftll.protocol.fleet.BuildProgress { completed: 124, total: 138 })
         activity.builds[4].thread = app.thread.clone()
         activity.builds[1].thread = app.thread.clone()
     }

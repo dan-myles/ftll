@@ -42,7 +42,10 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
     if review_single(app) {
         v.row("progress", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             ftll.design.paragraph(mut v,t,"path",if t.language == .Spanish { "${i+1} de ${r.stops.len()} / ${stop.path}" } else { "${i+1} of ${r.stops.len()} / ${stop.path}" },t.ink,ftll.design.TEXT_UI_STRONG)
-            git_copy(mut v,t,"head",short)
+            if i + 1 < r.stops.len() {
+                ftll.design.button(mut v,t,"step-next",t.word("Next file"),.Git(.Review(.GuideStep(i+1))),
+                    ftll.design.Button { tone: .Quiet, glyph: ftll.design.GLYPH_CHEVRON_RIGHT })
+            } else { git_copy(mut v,t,"head",short) }
         }
     } else {
         v.row("progress", ui.Box { align: .Center }) { mut v =>

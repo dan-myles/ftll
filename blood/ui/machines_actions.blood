@@ -241,6 +241,7 @@ priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, ho
             let on = if t.language == .Spanish { "Sí" } else { "On" }
             let value = if !enabled[i] { if t.language == .Spanish { "No" } else { "Off" } } else if m.status != .Online { on.clone() } else {
                 match i {
+                    0 => if r.thread_slots is .Some(limit) && m.load is .Some(load) { "${load.running_threads}/$limit" } else { on.clone() }
                     1 => "${host.builds_running}/${r.build_slots}"
                     2 => "${host.devices_leased}/${host.device_capacity}"
                     3 => "${host.scenes_open}/${r.three_d_slots}"
@@ -249,7 +250,11 @@ priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, ho
             }
             v.col_ix(i, ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(if narrow { 3.0 } else { ftll.design.SPACE_X2 },ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0 }) }) { mut v =>
                 ftll.design.label(mut v, t, "name", if t.language == .Spanish { compact[i] } else { names[i] }, ftll.design.TEXT_CAPTION, t.ink2)
-                ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_FIGURE, if enabled[i] && m.status == .Online { t.live } else { t.ink3 })
+                v.row("capacity", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+                    let state: ftll.design.Lamp = if !enabled[i] { .Off } else if m.status == .Online && (i == 0 || (i == 1 && host.builds_running > 0) || (i == 2 && host.devices_leased > 0) || (i == 3 && host.scenes_open > 0)) { .Live } else { .On }
+                    ftll.design.lamp(mut v,t,"role",state,6.0)
+                    ftll.design.label(mut v,t,"value",value,ftll.design.TEXT_FIGURE,if enabled[i] { t.ink } else { t.ink3 })
+                }
             }
             if admin {
                 let action = if enabled[i] { t.word("Turn off") } else { t.word("Turn on") }

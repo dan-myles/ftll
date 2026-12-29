@@ -38,7 +38,7 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
     if page.tab == 1 && panel > 0.0 && !page.batch.is_empty() {
         for batch in app.construct.hubs.batches {
             if batch.id.value == page.batch && batch.of(project, owner) {
-                batch_workspace(app, mut v, batch, goal, crew)
+                batch_workspace(app, mut v, batch, goal, crew, lead, paused, revision, archived, repos)
                 return
             }
         }

@@ -58,6 +58,8 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     if name == "git-diff-find" {
         app.git.reader.finding = true
         app.git.reader.query = "answer"
+        app.git.reader.find_rows()
+        app.git.reader.step(false, .Search, 20.0)
         app.git.reader.step(false, .Search, 20.0)
     }
     git_action_scene(mut app, name)
@@ -71,7 +73,7 @@ priv fn git_action_scene(mut app: App, name: str) {
     let tree = name == "git-worktree-question" || name == "git-worktree-dirty" || name == "git-worktree-bar" || name == "git-actions-sheet"
     w.status = .Some(ftll.protocol.GitStatus {
         workspace: "ftll/feature", worktree: tree, repo: true, branch: .Some(w.current.clone()), upstream: .Some("origin/${w.current}"),
-        remote: if name == "git-committed" { .Some("origin") } else { .None }, ahead: 2, behind: 0, staged: 0, unstaged: app.git.reader.files.len().to_u32(), untracked: 0, conflicted: 0, at: app.now_ms
+        remote: if name == "git-committed" || name.starts_with("git-actions-") { .Some("origin") } else { .None }, ahead: if name == "git-actions-no-gh" { 0 } else { 2 }, behind: 0, staged: 0, unstaged: app.git.reader.files.len().to_u32(), untracked: 0, conflicted: 0, at: app.now_ms
     })
     w.refs = [
         ftll.protocol.GitRef { name: w.current.clone(), current: true, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 2, behind: 0 }) },

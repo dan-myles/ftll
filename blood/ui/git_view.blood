@@ -56,7 +56,7 @@ priv fn selected_patch(r: PatchReader, excerpt: bool = false) -> str {
 
 fn patch_update(mut app: App, move msg: PatchMsg) {
     let pitch = ftll.design.code_font(app.theme, .Plain).line_height
-    if msg is .Start || msg is .Step || msg is .Search || msg is .File || msg is .NextFile {
+    if msg is .Start || msg is .Step || msg is .Query || msg is .Search || msg is .File || msg is .NextFile {
         if !app.git.reader.note.doc.text().is_empty() || !app.git.reader.note.marked.is_empty() {
             app.git.error = .Local("Finish or cancel the current comment first.")
             return
@@ -135,7 +135,16 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Step(back) => r.step(back, .Change, pitch)
         .Search(back) => r.step(back, .Search, pitch)
         .Find => r.finding = !r.finding
-        .Query(text) => r.query = move text
+        .Query(text) => {
+            r.query = move text
+            r.find_rows()
+            if !r.matches.is_empty() {
+                let (file,line) = r.matches[0]
+                if r.file != file { r.select_file(file) }
+                r.jump(line,pitch)
+                r.navigating = true
+            }
+        }
         .CancelNote => { r.note = PromptEditor {}; r.parent = .None; r.anchor = .None; r.dragging = false }
         .Layout(value) => if value != r.split { patch_switch_layout(mut r, pitch) }
         .Split => patch_switch_layout(mut r, pitch)
@@ -317,6 +326,12 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
         v.row("find", git_bar()) { mut v =>
             ftll.design.field(mut v, t, "query", t.word("Find in changes"), r.query, |move q| .Git(.Read(.Query(move q))))
             v.on_key(.Enter, ui.Mods {}, .Git(.Read(.Search(false))))
+            if r.counted {
+                let n = r.matches.len()
+                let i = patch_position(r)
+                let label = if t.language == .Spanish { "$i de $n" } else { "$i of $n" }
+                ftll.design.label(mut v,t,"position",label,ftll.design.TEXT_CAPTION,t.ink2)
+            }
             git_button(mut v, t, "previous", "↑", .Read(.Search(true)))
             git_button(mut v, t, "next", "↓", .Read(.Search(false)))
             git_button(mut v, t, "close", "×", .Read(.Find))

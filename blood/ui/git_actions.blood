@@ -64,6 +64,8 @@ pub struct GitWorkspace {
     status: Option<ftll.protocol.GitStatus> = .None
     forge: ftll.protocol.Forge = .Unknown
     forge_request: Option<u64> = .None
+    linked_request: Option<u64> = .None
+    linked_view: Option<ftll.protocol.PullsView> = .None
     forge_error: str = ""
     refs: Vec<ftll.protocol.GitRef> = []
     truncated: bool = false

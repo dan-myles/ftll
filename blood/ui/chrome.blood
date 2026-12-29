@@ -457,6 +457,7 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
             }
             selection_actions(app,mut v,false)
         } }
+        if !welcome { linked_card(app,mut v) }
         running_script(app, mut v)
         queue_view(app, mut v)
         transport(app, mut v)

@@ -155,11 +155,18 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
     sheet_switch(mut v, t, "draft", t.word("Create as draft"), f.draft, .Git(.Edit(.Draft)))
 }
 
-priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme, forge: ftll.protocol.Forge) {
+priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme, g: GitArea) {
+    let forge = g.workspace.forge
+    let reason = if g.workspace.status is .Some(s) && s.repo && s.checkouts.is_empty() {
+        if s.remote.is_none() { t.word("This repository has no remote to push to.") }
+        else if s.behind > 0 { t.word("The branch is behind its upstream. Pull first.") }
+        else if !(g.push_due ?? (if s.upstream.is_some() { s.ahead > 0 } else { (s.ahead_of_base ?? 1) > 0 })) { t.word("There are no commits to push.") }
+        else { "" }
+    } else { "" }
     let create = if forge.why().is_some() { "${t.word(forge_title(forge))}…" } else { t.word("Create pull request…") }
     let entries: Vec<ui.kit.MenuEntry> = [
         .Action { id: "commit", label: t.word("Commit changes…") },
-        .Action { id: "push", label: t.word("Push branch…") },
+        .Action { id: "push", label: t.word("Push branch…"), disabled: !reason.is_empty() },
         .Action { id: "pr", label: create },
         .Separator,
         .Action { id: "pulls", label: if t.language == .Spanish { "Trabajar en una PR" } else { "Work on a pull request" } },
@@ -168,13 +175,14 @@ priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme, forge: ftll.
         .Action { id: "tree", label: t.word("Open worktree") },
         .Action { id: "more", label: t.word("More Git actions…") },
     ]
+    if !reason.is_empty() { entries.insert(2,.SectionHeader { label: reason.clone() }) ?? () }
     v.stack("overlay", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Git(.Actions(false)))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Git(.Actions(false)))
         v.col("place", ui.Box { align: .End, pad: ui.Insets { top: ftll.design.SPACE_X1, right: ftll.design.SPACE_X3 } }) { mut v =>
             ftll.design.menu_panel(mut v, t, "git", ui.kit.MenuState { open: true }, entries, false) { i =>
-                .Git(match i {
+                .Git(match if i > 2 && !reason.is_empty() { i - 1 } else { i } {
                     0 => .Edit(.Begin(.Commit))
                     1 => .Edit(.Begin(.Push))
                     2 => .Edit(.Begin(.CreatePr))

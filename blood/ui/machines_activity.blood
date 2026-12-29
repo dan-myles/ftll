@@ -147,7 +147,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
                 else { ftll.design.paragraph(mut v,t,"output",s.log,t.ink2,ftll.design.TEXT_CODE) }
             }
             if s.thread_panel && b.progress is .Some(p) && p.total > 0 {
-                let status = if t.language == .Spanish { "${p.completed} de ${p.total} completos" } else { "${p.completed} of ${p.total} complete" }
+                let status = if t.language == .Spanish { "${p.completed} de ${p.total} objetivos completados" } else { "${p.completed} of ${p.total} targets complete" }
                 ftll.design.label(mut v,t,"progress-count",status,ftll.design.TEXT_FIGURE,t.palette.live)
             }
             if !s.thread_panel && b.log_len > s.offset { machine_button(mut v, t, "more", t.word("Load more output"), .Log(b.id.clone())) }

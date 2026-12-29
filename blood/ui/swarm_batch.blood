@@ -1,24 +1,25 @@
 namespace ftll.ui
 
 priv fn batch_workspace(app: App, mut v: ui.View<Msg>, b: ftll.protocol.swarm.Batch, goal: Option<str>,
-    crew: Vec<ftll.protocol.hub.project.Worker>) {
+    crew: Vec<ftll.protocol.hub.project.Worker>, lead: Option<ftll.protocol.ThreadId>, paused: bool,
+    revision: u64, archived: bool, repos: u64) {
     let t = app.theme.clone()
     t.reduced_motion = true
     let width = (app.construct.size.w * 0.33).min(290.0)
     v.row("batch", ui.Box { h: .Fill }) { mut v =>
         v.scroll("summary", ui.Box { w: .Fixed(width), h: .Fill, gap: 18.0, pad: ui.Insets.all(22.0),
             style: v.style(ui.Style { bg: .Some(t.panel) }) }) { mut v =>
-            if goal is .Some(text) && !text.is_empty() {
-                ftll.design.label(mut v,t,"goal",t.word("Goal"),ftll.design.TEXT_UI,t.ink2)
-                ftll.design.paragraph(mut v,t,"description",text,t.ink,ftll.design.TEXT_TITLE)
+            ftll.design.heading(mut v,t,"list",t.word("Batches"))
+            for other in app.construct.hubs.batches {
+                if !other.of(b.project,b.owner) { continue }
+                ftll.design.row(mut v,t,other.id.value,other.title,ftll.design.Row { detail: batch_progress(t, other.rollup()), selected: other.id == b.id })
+                v.on_click(.Construct(.Swarm(.Batch(if other.id == b.id { "" } else { other.id.value.clone() }))))
+                v.describe_click_label(other.title)
             }
-            let running: u64 = 0
-            let waiting: u64 = 0
-            for worker in crew {
-                if worker.status == .Running { running += 1 }
-                if worker.status == .NeedsInput || worker.status == .NeedsApproval { waiting += 1 }
+            if !(b.owner is .Named) && !paused && !archived {
+                ftll.design.button(mut v,t,"wake-project",t.word("Wake now"),.Construct(.Swarm(.WakeProject(b.project.clone()))))
             }
-            ftll.design.label(mut v,t,"crew", if t.language == .Spanish { "$running en curso · $waiting en espera" } else { "$running running · $waiting waiting" },ftll.design.TEXT_UI,t.ink2)
+            swarm_overview(app,mut v,b.project,b.owner,lead,crew,goal,paused,revision,archived,repos)
             let counts: Map<str,u64> = Map.new()
             let machines: Vec<ftll.protocol.MachineId> = []
             for item in b.items {
@@ -36,13 +37,6 @@ priv fn batch_workspace(app: App, mut v: ui.View<Msg>, b: ftll.protocol.swarm.Ba
                         ftll.design.Row { meta: t.count(count, "thread", "threads") })
                     ftll.design.rule(mut v,t,"edge-${id.value}")
                 }
-            }
-            ftll.design.heading(mut v,t,"list",t.word("Batches"))
-            for other in app.construct.hubs.batches {
-                if !other.of(b.project,b.owner) { continue }
-                ftll.design.row(mut v,t,other.id.value,other.title,ftll.design.Row { detail: batch_progress(t, other.rollup()), selected: other.id == b.id })
-                v.on_click(.Construct(.Swarm(.Batch(if other.id == b.id { "" } else { other.id.value.clone() }))))
-                v.describe_click_label(other.title)
             }
         }
         v.col("detail",ui.Box { h: .Fill }) { mut v =>

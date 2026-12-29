@@ -187,13 +187,15 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     v.row("hero", ui.Box { align: .Center, gap: ftll.design.SPACE_X4, min_h: if s.overview { 112.0 } else { 154.0 } }) { mut v =>
         machine_art(s, t, 0, if s.overview { 68.0 } else { 90.0 }, true, mut v)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            let total = t.count(f.machines.len(), "machine", "machines")
+            let counts = if t.language == .Spanish { "$total, $online en línea" } else { "$total, $online online" }
             if app.preferences.local {
                 ftll.design.paragraph(mut v,t,"title",t.word("This Mac runs your Construct"),t.ink,ftll.design.BRAND_PAGE_TITLE)
                 ftll.design.label(mut v,t,"purpose",t.word("Your construct runs threads here."),ftll.design.TEXT_UI,t.ink2)
-                ftll.design.label(mut v,t,"summary",if t.language == .Spanish { "${t.count(f.machines.len(), "machine", "machines")}, $online en línea" } else { "${f.machines.len()} machines, $online online" },ftll.design.TEXT_CAPTION,t.ink2)
+                ftll.design.label(mut v,t,"summary",counts,ftll.design.TEXT_CAPTION,t.ink2)
             } else {
                 ftll.design.paragraph(mut v,t,"title",if t.language == .Spanish { "Conectado a tu constructo en ${f.commander}" } else { "Connected to your construct on ${f.commander}" },t.ink,ftll.design.BRAND_PAGE_TITLE)
-                ftll.design.label(mut v,t,"summary",if t.language == .Spanish { "Constructo · $online en línea" } else { "Construct · $online online" },ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"summary",counts,ftll.design.TEXT_UI,t.ink2)
             }
         }
         if s.overview && f.admin { machine_button(mut v,t,"pair",t.word("Pair a machine"),.Page(.Pair)) }
@@ -316,8 +318,22 @@ priv fn machine_health(app: App, entry: ftll.protocol.machine.FleetMachine, mut 
     if m.status == .Offline {
         let age = if m.last_seen > 0 && app.now_ms >= m.last_seen { if t.language == .Spanish { "Última conexión hace ${(app.now_ms-m.last_seen)/60000} min. " } else { "Last seen ${(app.now_ms-m.last_seen)/60000} min ago. " } } else { "" }
         ftll.design.paragraph(mut v, t, "offline", if t.language == .Spanish { "${age}Comprueba el agente y su conexión de red." } else { "${age}Check the agent and its network connection." }, t.ink3, ftll.design.TEXT_UI)
-    } else if m.load is .Some(load) {
-        ftll.design.label(mut v, t, "runs", if t.language == .Spanish { "${load.running_runs} en ejecución" } else { "${load.running_runs} running" }, ftll.design.TEXT_FIGURE, t.ink2)
+    } else if m.route.is_some() || m.load.is_some() {
+        v.row("load",ui.Box { align: .Center }) { mut v =>
+            if m.route is .Some(route) {
+                let path = if route == .Lan { "LAN" } else { t.word(route.name()) }
+                if app.machines.flows is .Some(flows) && flows.link(.Machine(m.id.clone())) is .Some(link) && link.rtt_ms is .Some(ms) { path.push(" · $ms ms") }
+                ftll.design.label(mut v,t,"route",path,ftll.design.TEXT_CAPTION,t.ink2)
+            }
+            v.spacer("space",.Fill,.Hug)
+            if m.load is .Some(load) {
+                let n = load.running_threads
+                let busy = if entry.host is .Some(h) && h.roles.thread_slots is .Some(limit) {
+                    if t.language == .Spanish { "$n de $limit en curso" } else { "$n of $limit busy" }
+                } else if t.language == .Spanish { "$n en ejecución" } else { "$n running" }
+                ftll.design.label(mut v,t,"threads",busy,ftll.design.TEXT_FIGURE,t.ink2)
+            }
+        }
     }
     if m.diverged is .Some(d) { ftll.design.paragraph(mut v, t, "diverged", d.reason, t.failure) }
     if entry.config is .Some(c) && !c.in_sync {

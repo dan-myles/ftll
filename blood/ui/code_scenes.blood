@@ -146,6 +146,15 @@ priv fn code_scene(mut app: App, name: str) -> bool {
     code_checkout(mut app, mut s, name != "code-idle" && name != "code-pr" && name != "code-move")
     if name == "code-pr" {
         app.git.screen = .Linked
+        let .Some(pr) = s.thread.pr else { return false }
+        app.git.workspace.linked_view = .Some(ftll.protocol.PullsView {
+            row: ftll.protocol.PullsRow { number: pr.number, title: pr.title.clone(), state: pr.state, head: pr.head.clone(), base: pr.base.clone(),
+                updated: SAMPLE_TIME, checks: pr.checks, review: pr.review, additions: 14, deletions: 3 },
+            url: pr.url.clone(), body: "Send the first text delta of each run immediately. Keep batching later deltas every 33 ms to cap redraws.",
+            head_oid: "sample", mergeable: .Clean, files: [
+                ftll.protocol.PullsFile { path: "native/crates/ftll-opencode/src/coalesce.rs", change: .Modified, additions: 11, deletions: 2 },
+                ftll.protocol.PullsFile { path: "native/crates/ftll-opencode/src/session.rs", change: .Modified, additions: 3, deletions: 1 }
+            ] })
         app.git.workspace.forge = .Ready { login: .Some("you") }
         app.nav.panel = .Some(Route { area: .Git, place: .Panel })
     }
