@@ -5,7 +5,8 @@ and a `handle(work: ftll.construct.Work) -> str fails { ftll.construct.Rejected 
 with the services your package needs. The CLI composition layer registers each
 descriptor once with `subjects.register(your_package.subject())?` on a
 `ftll.construct.Subjects.new()`. Its layer for `ftll.construct.Handlers` switches
-on the subject name and calls that package's handle function. Reject unknown
+on the subject name and calls that package's handle function. Its signature is
+`fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected }`. Reject unknown
 names. This keeps construct independent of the feature packages.
 
 - Use the Rust migration subject name and ordered SQL steps verbatim. For a
@@ -68,3 +69,14 @@ that peer. Release the waker and close the host on shutdown.
 - A disconnect can race a completion. Do not infer that a command did not
   run from a missing reply. Event handlers and background jobs follow the
   same transaction rules and must tolerate replay after restart.
+
+## Live satellite calls
+
+The listener supplies a borrowed `Live` to handler workers. Direct dispatch,
+publish and standalone jobs receive None. A worker with `std.sys.Clock` can
+call `live.online()?` for a sorted list of active machine names. To send an
+encoded ClientRequest, use `live.request(machine, move payload, timeout_ms)?`.
+The returned bytes contain a Reply. Use `defer bytes.zeroize()` for sensitive
+replies. The worker owns any additional decoded copies. The broker never
+writes these requests to the outbox or retries them on a replacement link.
+A timeout does not establish whether a satellite applied the command.

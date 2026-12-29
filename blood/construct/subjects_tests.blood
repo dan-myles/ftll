@@ -11,7 +11,7 @@ test "a duplicate command cannot replace its handler or register any other route
 }
 
 priv layer Inspect: Handlers {
-    fn handle(subject: str, work: Work) -> str fails { Rejected } {
+    fn handle(subject: str, work: Work, _live: Option<view Live>) -> str fails { Rejected } {
         if work is .Command { request, device: .Some(client), .. } {
             return "$subject/$request/$client"
         }

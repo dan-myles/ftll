@@ -21,7 +21,7 @@ pub struct Rejected {
 }
 
 pub shareable service Handlers default Handlers.Unavailable {
-    fn handle(subject: str, work: Work) -> str fails { Rejected }
+    fn handle(subject: str, work: Work, _live: Option<view Live>) -> str fails { Rejected }
 }
 
 pub struct Subjects {
@@ -70,7 +70,7 @@ pub fn Subjects.all(subjects: Subjects) -> [Subject] {
 }
 
 pub layer Handlers.Unavailable: Handlers {
-    fn handle(_subject: str, _work: Work) -> str fails { Rejected } {
+    fn handle(_subject: str, _work: Work, _live: Option<view Live>) -> str fails { Rejected } {
         fail unsupported()
     }
 }
@@ -83,21 +83,21 @@ pub fn Subjects.dispatch(subjects: Subjects, caller: Caller, id: str, request: s
         .Owner => .None
         .Device { id: client, .. } => .Some(client.clone())
     }
-    Handlers.handle(subject, .Command { request: id.clone(), device, json: request.encode() })?
+    Handlers.handle(subject, .Command { request: id.clone(), device, json: request.encode() }, .None)?
 }
 
 pub fn Subjects.publish(subjects: Subjects, log: str, record: ftll.protocol.EventRecord) needs { Handlers } fails { Rejected } {
     let json = std.json.encode(record.event)
     let event = std.json.Value.parse(json) catch { _ => fail bad_request() }
     for subject in subjects.listeners(field(event, "event")?) {
-        let _ = Handlers.handle(subject, .Event { log: log.clone(), seq: record.seq.value, json: json.clone() })?
+        let _ = Handlers.handle(subject, .Event { log: log.clone(), seq: record.seq.value, json: json.clone() }, .None)?
     }
 }
 
 pub fn Subjects.run_job(subjects: Subjects, subject: str, job: str) needs { Handlers } fails { Rejected } {
     for entry in subjects.entries {
         if entry.name == subject && entry.jobs.contains(job) {
-            let _ = Handlers.handle(subject, .Job { name: job.clone() })?
+            let _ = Handlers.handle(subject, .Job { name: job.clone() }, .None)?
             return
         }
     }

@@ -31,12 +31,12 @@ priv struct Done {
     frame: ftll.link.Frame
 }
 
-priv fn handler(jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
+priv fn handler(live: Live, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
     loop {
         let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         defer erase_task(move task)
         let frame = try {
-            let text = Handlers.handle(task.subject, task.work)?
+            let text = Handlers.handle(task.subject, task.work, .Some(live))?
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }
@@ -94,7 +94,9 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+    let waiting: Vec<Waiting> = []
+    defer Vec.drain_with(move waiting) { move waiter => reject_waiter(move waiter) }
     let transport = Transport {}
     let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
     let sweep = std.sys.Clock.now() + 30000000000
@@ -121,6 +123,7 @@ priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link
                 .Drained(_) => .Tick
             }
             defer erase_input(move input)
+            if live_reply(db, mut waiting, state, slot, input) { continue }
             if input is .Left { let _ = transport.endpoints.remove(slot) }
             if input is .Frame(.Cancel(id)) { let _ = pending.remove((slot, id)) }
             if input is .Frame(.Request(id, timeout, bytes)) {
@@ -208,6 +211,7 @@ priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link
             }
             if now >= refresh { refresh = now + 1000000000 }
         }
+        dispatch_live(db, live, mut waiting, mut state, mut host, mut transport)
         flush_bridge(mut transport, bridge)
     }
 }
@@ -221,16 +225,26 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
     let bridge = ftll.link.HostBridge.new(wake)
     defer ftll.link.HostBridge.release(move bridge)
     let jobs = std.sync.Channel.new<Task>(1024)
-    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.close_drain(move jobs) { move task => erase_task(move task) }
     let results = std.sync.Channel.new<Done>(1024)
-    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.close_drain(move results) { move done => erase_input(.Frame(move done.frame)) }
+    let live = Live { calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
+    defer shutdown_live(move live)
     scope {
         let task = fork {
-            std.tasks.for_n_bounded(HANDLER_LIMIT, HANDLER_LIMIT) { _ => handler(jobs, results, wake) }
+            std.tasks.for_n_bounded(HANDLER_LIMIT, HANDLER_LIMIT) { _ => handler(live, jobs, results, wake) }
         }
         defer std.tasks.Task.cancel(move task)
-        defer { jobs.close(); results.close() }
+        defer {
+            live.calls.close()
+            jobs.close()
+            results.close()
+            loop {
+                let .Ok(call) = live.calls.try_recv() else { break }
+                refuse_live(move call)
+            }
+        }
         let current = listener.clone()
-        drive(mut host, mut socket, bridge, welcome, mut current, db, jobs, results)?
+        drive(live, mut host, mut socket, bridge, welcome, mut current, db, jobs, results)?
     }
 }
