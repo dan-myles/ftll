@@ -73,7 +73,7 @@ priv fn load_remote_page(mut p: Preferences) {
         .Secrets => p.remote.queue(.Secret(.Overview), .Secrets)
         .Machines => p.remote.queue(.Machine(.Network), .Network(.None))
         .Updates => { if !p.services.pending_update { p.remote.queue(.Update(.Status), .Update) } }
-        .Backups => p.remote.queue(.Backup(.List), .Backup(""))
+        .Backups => { if !p.services.copies.taking { p.remote.queue(.Backup(.List), .Backup("")) } }
         .Usage => { let days = p.services.days; p.remote.queue(.Settings(.Usage { days }), .Usage(days)) }
         .Tools => {
             p.remote.queue(.Config(.McpList), .Servers)
@@ -170,6 +170,11 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .Backup(name) {
+        if name.is_empty() { app.preferences.services.copies.taking = false }
+        else if app.preferences.services.copies.exporting == name { app.preferences.services.copies.exporting = "" }
+        else { return }
+    }
     if asked is .Update || asked is .UpdateLogs { app.preferences.services.pending_update = false }
     if asked is .Write || asked is .FirstWrite { app.preferences.remote.saving = false }
     if asked is .SaveServer { app.preferences.remote.server_pending = false }
@@ -290,7 +295,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             } else { p.error = "Unexpected usage period." }
         }
         .Backup(.Status { status }) if asked is .Backup(name) && name.is_empty() => p.services.backup = .Some(status.clone())
-        .Backup(.Exported { archive }) if asked is .Backup(name) && !name.is_empty() && name == archive.name => p.services.archive = .Some(archive.clone())
+        .Backup(.Exported { archive }) if asked is .Backup(name) && !name.is_empty() && name == archive.name && p.fleet.loaded && p.fleet.admin => p.services.archive = .Some(archive.clone())
         .Release(.Logs { entries }) if asked is .UpdateLogs => {
             if asked is .UpdateLogs(version, target) && p.services.review is .Some(review) && review.version == version && review.selected == .Some(target.clone()) {
                 service_result(mut p, .UpdateLogs(entries.clone()), "")

@@ -178,6 +178,8 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
         }
         "settings-backups" | "settings-backups-first" => {
             p.page = .Backups
+            p.fleet.admin = true
+            p.fleet.loaded = true
             let status = sample_backups()
             if name == "settings-backups-first" { status.backups.clear() }
             p.synced.put("backups.keep", .Global, .Some(std.json.Value.from_i64(14)))

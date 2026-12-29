@@ -1,0 +1,182 @@
+namespace ftll.ui
+
+pub struct BackupPanel {
+    more: bool = false
+    storage: bool = false
+    taking: bool = false
+    exporting: str = ""
+    saving: bool = false
+    saved: bool = false
+}
+
+pub enum BackupAction { More, Storage, Save(ftll.protocol.BlobId) }
+
+priv fn can_export(p: Preferences, name: str) -> bool {
+    if !p.open || p.page != .Backups || !p.fleet.loaded || !p.fleet.admin || name.is_empty() ||
+        p.services.copies.saving || !p.services.copies.exporting.is_empty() { return false }
+    let .Some(status) = p.services.backup else { return false }
+    for item in status.backups { if item.name == name { return true } }
+    false
+}
+
+priv fn same_archive(p: Preferences, archive: ftll.protocol.backup.Archive) -> bool {
+    let .Some(current) = p.services.archive else { return false }
+    current.name == archive.name && current.blob == archive.blob && current.bytes == archive.bytes && current.path == archive.path
+}
+
+// Recheck after the native Save panel closes. The window can switch
+// Construct, lose admin access or receive another archive meanwhile.
+pub fn backup_current(app: App, archive: ftll.protocol.backup.Archive) -> bool {
+    let p = app.preferences
+    p.host.active && p.remote.live && p.open && p.page == .Backups && !p.searching && !p.directory &&
+        p.fleet.loaded && p.fleet.admin && p.services.copies.saving && same_archive(p, archive)
+}
+
+priv fn backup_action(mut p: Preferences, move action: BackupAction) {
+    if !p.open || p.page != .Backups || p.searching || p.directory { return }
+    match action {
+        .More => p.services.copies.more = !p.services.copies.more
+        .Storage => p.services.copies.storage = !p.services.copies.storage
+        .Save(blob) => {
+            let .Some(archive) = p.services.archive else { return }
+            if !p.fleet.loaded || !p.fleet.admin || p.services.copies.saving || archive.blob != blob { return }
+            if !p.host.active || !p.remote.live { p.error = "Reconnect to save this backup."; return }
+            p.error = ""
+            p.services.copies.saving = true
+            p.services.copies.saved = false
+            p.host.ask(.SaveBackup(archive.clone()), .SaveBackup(archive.clone()))
+        }
+    }
+}
+
+priv fn backup_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes bytes" }
+    if bytes < 1048576 { return "${bytes/1024} KB" }
+    let unit: u64 = if bytes < 1073741824 { 1048576 } else { 1073741824 }
+    let suffix = if unit == 1048576 { "MB" } else { "GB" }
+    let value = (bytes/unit)*10 + ((bytes%unit)*10 + unit/2)/unit
+    "${value/10}.${value%10} $suffix"
+}
+
+priv fn backup_date(ms: i64) -> str {
+    if ms < 0 || ms > 9223372036854 { return "Unknown date" }
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+    "${date[0..10]} at ${date[11..16]} UTC"
+}
+
+priv fn backup_now(mut v: ui.View<Msg>, t: ftll.design.Theme, running: bool) {
+    if running { ftll.design.label(mut v, t, "running", "Backing up…", ftll.design.TEXT_UI, t.live) }
+    else { ftll.design.button(mut v, t, "now", "Back up now", .Preferences(.Service(.Backup(.Now)))) }
+}
+
+priv fn backup_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let copies = p.services.copies
+    let host = if p.construct.is_empty() { "your Construct" } else { p.construct.clone() }
+    let running = copies.taking || (p.services.backup is .Some(status) && status.running)
+    let first = !running && (p.services.backup is .Some(status) && status.backups.is_empty())
+    v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("heading", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", t.word("Backups"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            ftll.design.paragraph(mut v, t, "about", if first { "Copies stay on the machine running your construct." } else { "Stored on $host with your projects and settings." }, t.ink2)
+        }
+        if !first { backup_now(mut v, t, running) }
+    }
+    v.spacer("before", .Hug, .Fixed(ftll.design.SPACE_X3))
+    for d in p.rows {
+        ftll.design.rule(mut v, t, "before-${d.key}")
+        if d.key != "backups.keep" { setting_row(p, d, t, mut v); continue }
+        let keep = p.synced.resolve(d.key, .None, .None).value.as_i64() ?? 7
+        v.row("retention", ui.Box { min_h: ftll.design.SIZE_SWARM_AGENT, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.row(mut v, t, "label", d.title, ftll.design.Row { detail: if first { "Maximum number of local copies." } else { "Remove older copies after this many backups." } })
+            ftll.design.button(mut v, t, "keep", if keep == 1 { "1 backup" } else { "$keep backups" }, .Preferences(.Menu(d.key.clone())))
+            v.describe_click_label("Keep $keep backups")
+        }
+        if p.menu == d.key {
+            v.row("choices", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                v.spacer("space", .Fill, .Hug)
+                for count in [7i64, 14i64, 30i64] {
+                    ftll.design.button(mut v, t, "keep-$count", "$count", .Preferences(.Set(d.key.clone(), .Some(std.json.Value.from_i64(count)))))
+                    v.describe_click_label("Keep $count backups")
+                }
+            }
+            setting_row(p, d, t, mut v)
+        }
+    }
+    let .Some(status) = p.services.backup else { return }
+    if status.error is .Some(error) { ftll.design.paragraph(mut v, t, "failure", "The last backup failed. $error", t.failure) }
+    if status.progress is .Some(progress) && progress.total > 0 && running {
+        ftll.design.meter(mut v, t, "progress", progress.completed.to_f32() / progress.total.to_f32(), t.live, t.line)
+    }
+    if p.fleet.loaded && p.fleet.admin && p.services.archive is .Some(archive) {
+        ftll.design.label(mut v, t, "exported", "Exported on the Construct", ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "path", archive.path, t.ink2)
+        ftll.design.paragraph(mut v, t, "private", "Keep this file private. Only this Construct can restore it.", t.ink2)
+        if copies.saving || copies.saved {
+            ftll.design.label(mut v, t, "saved", if copies.saved { "Saved to this Mac" } else { "Saving…" }, ftll.design.TEXT_UI, t.ink)
+        } else { ftll.design.button(mut v, t, "save", "Save to this Mac", .Preferences(.Backup(.Save(archive.blob.clone())))) }
+    }
+    if first {
+        ftll.design.rule(mut v, t, "first-line")
+        v.row("first", ui.Box { align: .Center, min_h: ftll.design.SIZE_RAIL }) { mut v =>
+            ftll.design.row(mut v, t, "empty", "No backups yet", ftll.design.Row { detail: "Create the first copy on $host now." })
+            backup_now(mut v, t, false)
+        }
+    }
+    if status.backups.is_empty() { return }
+    v.row("recent", ui.Box { min_h: ftll.design.SIZE_SWARM_AGENT, align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "title", "Recent backups", ftll.design.FONT_BODY_STRONG, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        if status.backups.len() > 3 { ftll.design.button(mut v, t, "more", if copies.more { "Show less" } else { "Show all" }, .Preferences(.Backup(.More)), ftll.design.Button { tone: .Quiet }) }
+    }
+    for i in 0..status.backups.len() {
+        if !copies.more && i >= 3 { break }
+        let entry = status.backups[i]
+        let reason = match entry.reason { .Nightly => "Automatic", .Manual => "Manual", .BeforeRestore => "Before a restore" }
+        ftll.design.rule(mut v, t, "rule-$i")
+        v.row("backup-$i", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, min_h: ftll.design.SIZE_THREAD_TWO }) { mut v =>
+            ftll.design.lamp(mut v, t, "lamp", .Live, ftll.design.SPACE_X2)
+            ftll.design.row(mut v, t, "name", backup_date(entry.at_), ftll.design.Row { detail: "${backup_size(entry.bytes)} · $reason" })
+            if copies.exporting == entry.name { ftll.design.label(mut v, t, "exporting", "Exporting…", ftll.design.TEXT_UI, t.ink2) }
+            else if p.fleet.loaded && p.fleet.admin && copies.exporting.is_empty() && !copies.saving {
+                ftll.design.button(mut v, t, "export", "Export", .Preferences(.Service(.Backup(.Export { name: entry.name.clone() }))))
+                v.describe_click_label("Export ${entry.name}")
+            }
+        }
+    }
+    ftll.design.button(mut v, t, "storage", "Storage and restore", .Preferences(.Backup(.Storage)), ftll.design.Button { tone: .Quiet })
+    if copies.storage {
+        ftll.design.paragraph(mut v, t, "folder", status.folder, t.ink2)
+        ftll.design.paragraph(mut v, t, "command", "On the Construct, run ftll backup restore NAME or ftll backup restore FILE.", t.ink2)
+    }
+}
+
+test "a backup save is bound to the reviewed archive and current admin access" {
+    provide { Scripted } {
+        let app = App { theme: ftll.design.theme(true) }
+        app.preferences = Preferences { open: true, page: .Backups }
+        load_service(mut app.preferences)
+        let .Some(status) = app.preferences.services.backup else { assert false; return }
+        let name = status.backups[0].name.clone()
+        assert !can_export(app.preferences, name)
+        app.preferences.fleet.loaded = true
+        app.preferences.fleet.admin = true
+        service_request(mut app.preferences, .Backup(.Export { name }))
+        let .Some(archive) = app.preferences.services.archive.clone() else { assert false; return }
+        app.preferences.remote.live = true
+        app.preferences.host.active = true
+        backup_action(mut app.preferences, .Save(archive.blob.clone()))
+        assert backup_current(app, archive)
+        assert !can_export(app.preferences, archive.name)
+        app.preferences.fleet.admin = false
+        assert !backup_current(app, archive)
+        app.preferences.fleet.admin = true
+        let other = archive.clone()
+        other.bytes += 1
+        assert !backup_current(app, other)
+        for effect in take_preferences(mut app) {
+            if effect.request is .SaveBackup { preference_result(mut app, effect.serial, .Cancelled) }
+        }
+        assert !backup_current(app, archive) && !app.preferences.services.copies.saved
+    }
+}

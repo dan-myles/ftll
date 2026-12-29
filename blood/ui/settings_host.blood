@@ -13,6 +13,7 @@ impl Show for PreferenceEffect {
 }
 
 pub enum PreferenceWait {
+    SaveBackup(ftll.protocol.backup.Archive)
     PauseConnecting(u64)
     ForgetConstruct(str, u64)
     Mac(MacTask)
@@ -91,6 +92,7 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
     }
     if wait is .Write { p.host.saving = false }
     if wait is .Install { p.host.installing = false }
+    if wait is .SaveBackup { p.services.copies.saving = false }
     if wait is .PauseConnecting || wait is .ForgetConstruct {
         let generation = match wait { .PauseConnecting(x) | .ForgetConstruct(_, x) => x, _ => return .None }
         if p.connection.generation != generation { return .None }
@@ -114,6 +116,12 @@ pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
 pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply) {
     let .Some(wait) = awaited(mut app.preferences, serial) else {
         if move reply is .Phrase(words) { words.zeroize() }
+        return
+    }
+    if wait is .SaveBackup(archive) {
+        if reply is .Cancelled { return }
+        if reply is .Completed && same_archive(app.preferences, archive) { app.preferences.services.copies.saved = true }
+        else { app.preferences.error = "Could not confirm that this backup was saved." }
         return
     }
     if wait is .Mac(task) {

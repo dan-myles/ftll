@@ -16,7 +16,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. One-use credentials via settings_sensitive. Live subscription completion unverified. |
 | settings/accounts_view.rs | settings_vault | Rows, per-machine application state and version-matched meters. Expiry and reset times missing. |
 | settings/accounts_view/sheets.rs | settings_view, settings_vault, settings_signin | Key, subscription, custom endpoint, machine and import sheets. Keyboard focus containment and geometry differ. |
-| settings/backups.rs | settings_services | Status, list, manual backup, matched export receipt and restore commands. Polls running jobs while open. Local download missing. |
+| settings/backups.rs | settings_backups, settings_services | Schedule, recent copies and history, manual backup, matched admin export, SaveBackup with permission recheck and restore commands. Polls running jobs. UTC dates, desktop save unverified. |
 | settings/diagnostics.rs | settings_fleet | Explicit checks and verdicts. Fix actions missing. |
 | settings/diagnostics/summary.rs | settings_summary | Connection, database findings and capacity. Live session readings and copy missing. |
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. Later machine application events and delayed catalog refresh missing. |
@@ -147,8 +147,8 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-accounts-empty | 7.01 | 8.04 | Account state, row actions, sheet geometry |
 | settings-accounts-key | 12.08 | 16.43 | Account state, row actions, sheet geometry |
 | settings-appearance | 7.62 | 8.78 | Sidebar, tabs, type, controls and section spacing |
-| settings-backups | 8.95 | 10.0 | Dates, retention rows and export controls |
-| settings-backups-first | 7.9 | 9.13 | Dates, retention rows and export controls |
+| settings-backups | 7.87 | 8.96 | Dates, retention rows and export controls |
+| settings-backups-first | 6.62 | 7.83 | Dates, retention rows and export controls |
 | settings-chat | 7.23 | 8.35 | Sidebar, tabs, type, controls and section spacing |
 | settings-diagnostics | 8.07 | 9.75 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs | 7.06 | 8.16 | Sidebar, tabs, type, controls and section spacing |

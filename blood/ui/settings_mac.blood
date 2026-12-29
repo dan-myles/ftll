@@ -62,7 +62,7 @@ priv fn mac_result(mut p: Preferences, serial: u64, task: MacTask, move reply: P
     if reply is .Survey(survey) && task == .Survey {
         let local = survey.local == .Some(true)
         p.mac = MacReview { serial, survey: .Some(survey.clone()) }
-        if local && p.remote.live { p.remote.queue(.Backup(.List), .Backup("")) }
+        if local && p.remote.live && !p.services.copies.taking { p.remote.queue(.Backup(.List), .Backup("")) }
         return
     }
     if !(reply is .Completed) || task == .Survey { p.error = "This Mac did not confirm the change."; return }
