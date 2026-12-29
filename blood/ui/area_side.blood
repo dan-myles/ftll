@@ -24,6 +24,7 @@ pub struct SideArea {
     menu_y: f32 = 218.0
     unread_intent: Option<ftll.protocol.ThreadId> = .None
     menu: SideMenu = .None
+    title: ui.TextField = ui.TextField {}
     edit: str = ""
     icon: Option<ftll.protocol.ProjectIcon> = .None
     color: Option<ftll.protocol.ProjectColor> = .None
@@ -100,6 +101,8 @@ pub enum SideMsg {
     Cancel
     Menu(u64, f32, f32)
     NewWindow
+    Swarm(ftll.protocol.ProjectId)
+    Title(ui.FieldChange)
     RenameCurrent
     Regenerate
     Copy(bool)

@@ -25,6 +25,10 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
             }
             hub_alert(mut v, t, hub)
             hub_workers(app, mut v, hub, false)
+            if hub.pm is .Some(pm) && pm == app.thread {
+                ftll.design.row(mut v, t, "model", "Model", ftll.design.Row { meta: app.models.id.clone() })
+                v.on_click(.Picker(.Model))
+            }
             let rows = app.hub.activity.rows
             if !rows.is_empty() {
                 v.col("recent", ui.Box {}) { mut v =>

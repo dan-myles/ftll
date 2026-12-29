@@ -19,7 +19,7 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
         side_choice(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
     }
     if only {
-        side_choice(mut v, t, "Rename…", .Show(.InlineRename), "F2")
+        side_choice(mut v, t, "Rename…", .Show(.Rename), "F2")
         if row.sidebar.can.predates_forks {
             side_choice(mut v, t, "Copy link", .Copy(true))
             ftll.design.rule(mut v, t, "rule")
@@ -117,6 +117,10 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 let project = s.projects[p]
                 side_option(mut v, t, "New thread", .New(p, false))
                 if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
+                let enabled = for hub in app.hub.snapshot.hubs { if hub.project == project.id { break hub.enabled } } else { false }
+                if app.connection == "Connected" {
+                    side_option(mut v, t, if enabled { "Open this project's swarm" } else { "Start a swarm for this project" }, .Swarm(project.id.clone()))
+                }
                 side_option(mut v, t, "Attach checkout", .Show(.Attach(p)))
                 side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
                 if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, "Publish to GitHub", .Show(.Publish(p))) }
@@ -204,7 +208,11 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 if menu is .EditProject { ftll.design.label(mut v, t, "name", "Display name", ftll.design.TEXT_UI_STRONG, t.ink) }
                 if menu == .Clone { ftll.design.label(mut v, t, "repo", "Repository URL", ftll.design.TEXT_UI_STRONG, t.ink) }
                 let hint = match menu { .Clone => "Repository URL", .Add | .Attach => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
-                ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) })
+                if menu == .Rename {
+                    let style = v.style(ui.Style { bg: .Some(t.well), pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
+                        radius: ftll.design.RADIUS_CONTROL, border: .Some(t.line), border_w: 1.0, ..ftll.design.editor_style(t, app.side.title.value) })
+                    v.text_field("edit", hint, app.side.title, ui.FieldSpec { style, h: .Fixed(ftll.design.SIZE_FIELD) }, |move change| .Side(.Title(move change)))
+                } else { ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) }) }
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
                 if menu == .Clone {
                     ftll.design.label(mut v, t, "machine", "Machine", ftll.design.TEXT_UI_STRONG, t.ink)
@@ -280,11 +288,11 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
-    let width = if menu == .Thread { 256.0 } else { ftll.design.SIZE_MENU }
+    let width = if menu == .Thread || menu is .Project { 256.0 } else { ftll.design.SIZE_MENU }
     let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
     let rows: f32 = match menu {
         .Thread => 14.0
-        .Project => 9.0
+        .Project => 10.0
         .Import | .Publish => 16.0
         .Move | .New => app.side.list.projects.len().to_f32() + 2.0
         .Archive | .Restore | .Confirm => app.side.list.selected.len().to_f32() + 4.0

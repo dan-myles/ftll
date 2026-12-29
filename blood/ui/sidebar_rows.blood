@@ -71,8 +71,8 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     if row.deleted { v.spacer("removed-${e.slot}", .Fill, .Fixed(h)); return }
     if app.side.menu == .InlineRename && s.selected.contains(thread.id) && s.selected.len() == 1 {
         let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.ink2), border_w: 1.0, radius: ftll.design.RADIUS_CHOICE,
-            pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), ..ftll.design.editor_style(t, app.side.edit) })
-        v.field("rename-${thread.id.value}", "Thread title", app.side.edit, ui.FieldSpec { style, h: .Fixed(h) }, |move text| .Side(.Edit(move text)))
+            pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), ..ftll.design.editor_style(t, app.side.title.value) })
+        v.text_field("rename-${thread.id.value}", "Thread title", app.side.title, ui.FieldSpec { style, h: .Fixed(h) }, |move change| .Side(.Title(move change)))
         v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
         v.on_key(.Escape, ui.Mods {}, .Side(.Cancel))
         return

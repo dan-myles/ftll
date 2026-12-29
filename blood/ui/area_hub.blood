@@ -37,6 +37,7 @@ pub enum HubMsg {
     RevealWake(u64, u64)
     Draft(DraftOwner, u64, ui.Id, DraftEdit)
     Retry
+    Start(ftll.protocol.ProjectId)
     Initialize(ftll.protocol.ProjectId)
     Activity(u64, u64)
     Workers(u64)
@@ -101,6 +102,12 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             .Artifact => if app.hub.reader.request == 0 {
                 hub_edit(mut app.hub.reader.editor, generation, key, move action, mut app.clipboard, mut cmds)
             }
+        }
+        .Start(project) => {
+            if app.connection != "Connected" || !app.side.list.project_index.contains(project) { return }
+            let enabled = for hub in app.hub.snapshot.hubs { if hub.project == project { break hub.enabled } } else { false }
+            if !enabled { let _ = area_request(mut app, .Hub, .Hub(.Enable { project: project.clone() })) }
+            cmds.send(.Hub(.Project(move project)))
         }
         .Initialize(project) => {
             let .Some(i) = app.side.list.project_index.lookup(project) else { return }
@@ -270,6 +277,12 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 app.hub.project = app.project_id.clone()
                 app.hub.name = app.project.clone()
             }
+            if code == 12 { cmds.send(.Hub(.Start(app.hub.project.clone()))); return }
+            if code == 13 {
+                let _ = area_request(mut app, .Hub, .Hub(.Disable { project: app.hub.project.clone() }))
+                return
+            }
+            if code == 14 { dream_update(mut app, .Start); return }
             if code == 11 {
                 cmds.send(.Navigate(Route { area: .Construct, path: "swarms-batch/${app.hub.project.value}" }))
                 return
@@ -307,13 +320,20 @@ priv fn hub_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     let inside = app.nav.page is .Some(page) && page.area == .Hub && page.path != "home"
     if !inside && app.project_id.value.is_empty() { return }
     let names = ["Project memory", "Project artifacts", "Swarm activity", "Swarm usage", "Swarm dreams", "Project inbox"]
-    let ids = ["memory", "artifacts", "history", "usage", "dream", "inbox"]
+    let ids = ["memory", "artifacts", "history", "usage", "dreams", "inbox"]
     for i in 0..names.len() {
         entries.push(CommandEntry { id: "swarm.${ids[i]}", title: names[i].clone(), command: .Area(.Hub, i.to_u32() + 3) })
+    }
+    let project = if inside { app.hub.project } else { app.project_id }
+    let enabled = for hub in app.hub.snapshot.hubs { if hub.project == project { break hub.enabled } } else { false }
+    if !enabled && !project.value.is_empty() && app.connection == "Connected" {
+        entries.push(CommandEntry { id: "swarm.start", title: "Start a swarm for this project", command: .Area(.Hub, 12) })
     }
     if inside && app.connection == "Connected" {
         for hub in app.hub.snapshot.hubs {
             if hub.project != app.hub.project || !hub.enabled { continue }
+            entries.push(CommandEntry { id: "swarm.stop", title: "Stop the swarm", command: .Area(.Hub, 13) })
+            entries.push(CommandEntry { id: "swarm.dream", title: "Dream now", command: .Area(.Hub, 14) })
             entries.push(CommandEntry { id: "swarm.batch", title: "Start a batch", command: .Area(.Hub, 11) })
             if hub.paused { entries.push(CommandEntry { id: "swarm.resume", title: "Resume the swarm", command: .Area(.Hub, 10) }) }
             else { entries.push(CommandEntry { id: "swarm.wake", title: "Wake the swarm", command: .Area(.Hub, 9) }) }

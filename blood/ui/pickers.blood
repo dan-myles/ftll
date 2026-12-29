@@ -85,9 +85,17 @@ priv fn select_model(mut app: App, i: u64) needs { Client } {
         let .Some(at) = active_model(app.models) else { return }
         if index > 0 { variant = .Some(app.models.available[at].variants[index - 1].clone()) }
     } else { return }
-    let command: ftll.protocol.CoreCommand = .ThreadConfigure { thread: app.thread.clone(), model: .Some(move model), variant: move variant }
+    let swarm: Option<ftll.protocol.ProjectId> = if app.models.picker == .Model {
+        for hub in app.hub.snapshot.hubs {
+            if hub.enabled && hub.pm is .Some(pm) && pm == app.thread { break .Some(hub.project.clone()) }
+        } else { .None }
+    } else { .None }
+    let command: ftll.protocol.CoreCommand = .ThreadConfigure { thread: app.thread.clone(), model: .Some(model.clone()), variant: move variant }
     app.models.picker = .Closed
-    let _ = request(mut app, move command)
+    if request(mut app, move command) && swarm is .Some(project) {
+        let settings = ftll.protocol.hub.project.Settings { model: .Some(move model) }
+        let _ = area_request(mut app, .Hub, .Hub(.Configure { project, settings }))
+    }
 }
 
 priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {

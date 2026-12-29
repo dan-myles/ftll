@@ -160,11 +160,18 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.list.selected.clear()
             app.side.list.release_order()
         }
+        .Swarm(project) => {
+            app.side.menu = .None
+            cmds.send(.Hub(.Start(move project)))
+        }
+        .Title(change) => if app.side.menu == .Rename || app.side.menu == .InlineRename {
+            let _ = app.side.title.apply_change(change)
+        }
         .RenameCurrent => {
             let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
             side_pick(mut app.side.list, i, .None, false, false)
-            app.side.edit = app.side.list.rows[i].data.title.clone()
-            app.side.menu = .Rename
+            app.sidebar = true
+            cmds.send(.Side(.Show(.InlineRename)))
         }
         .Command(code) => {
             app.sidebar = true
@@ -346,10 +353,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 app.side.color = .None
             }
             if (menu == .Rename || menu == .InlineRename) && app.side.list.selected.len() == 1 && app.side.list.index.lookup(app.side.list.selected.keys_view()[0]) is .Some(i) {
-                app.side.edit = app.side.list.rows[i].data.title.clone()
+                app.side.title = ui.TextField { value: app.side.list.rows[i].data.title.clone() }
+                app.side.title.select_all()
                 if menu == .InlineRename {
                     let id = app.side.list.rows[i].data.id.value
                     cmds.focus(ui.key("page").child("layers").child("shell").child("navigation").child("navigation-body").child("projects").child("threads").child("viewport").child("content").child("rename-$id"))
+                } else {
+                    cmds.focus(ui.key("page").child("layers").child("import").child("center").child("sheet").child("options").child("edit"))
                 }
             }
         }
@@ -440,8 +450,8 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
 }
 
 priv fn side_organize(mut app: App, action: SideMsg) {
-    let name = app.side.edit.trim()
     let menu = app.side.menu
+    let name = if menu == .Rename || menu == .InlineRename { app.side.title.value.trim() } else { app.side.edit.trim() }
     if action is .Shelve(shelf) {
         app.side.restores.clear()
         for id in app.side.list.selected.keys_view() {

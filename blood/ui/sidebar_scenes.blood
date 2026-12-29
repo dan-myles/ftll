@@ -100,7 +100,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         match name {
             "new-project" => { app.side.menu = .Create; app.side.edit = "Weather station" }
             "archive-thread" => app.side.menu = .Archive
-            "rename-thread" => { app.side.menu = .Rename; app.side.edit = "Keep the diff cursor in view" }
+            "rename-thread" => { app.side.menu = .Rename; app.side.title.set("Keep the diff cursor in view"); app.side.title.select_all() }
             "snooze-custom" | "snooze-custom-refused" => {
                 app.side.menu = .Snooze
                 app.side.edit = if name == "snooze-custom" { "tomorrow 9am" } else { "yesterday-ish" }
@@ -177,7 +177,8 @@ priv fn side_list_scene(name: str, dark: bool) -> Option<App> {
     if app.side.menu != .None {
         let slot: u64 = if name == "sidebar-confirm" { 4 } else if name == "sidebar-rename" { 7 } else { 5 }
         app.side.list.selected.insert(app.side.list.rows[slot].data.id.clone(), true)
-        app.side.edit = app.side.list.rows[slot].data.title.clone()
+        app.side.title.set(app.side.list.rows[slot].data.title)
+        app.side.title.select_all()
     }
     if name == "sidebar-preview" { app.side.preview = .Some((1, 310.0)) }
     if name == "sidebar-transfer" {

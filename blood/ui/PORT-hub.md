@@ -5,7 +5,7 @@ Paths in the first column are relative to `native/crates/ftll-ui/src`. Complete 
 | Rust | Blood | Coverage and remaining gaps |
 | --- | --- | --- |
 | home.rs | home.blood | Home has no connection pause control. Retry, machine setup, the first-contact deadline, project and thread creation, activity and queue links are available. |
-| hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood, settings_fleet.blood | Start and stop are available from project controls and Settings. The command palette lacks direct start and stop actions. |
+| hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood, settings_fleet.blood | Project menus start or open a swarm. Settings and the palette start and stop it. Dream now starts a run. The active orchestrator’s model picker updates both the thread and swarm. |
 | hub/scenes.rs | hub_scenes.blood | Complete for named Home and hub reference scenes, including split chat. Visual parity has not been verified across every state. |
 | hub/board | hub_board.blood, hub_board_keys.blood, hub_editor.blood | Complete. Includes paging, sorting, filtering, linked tasks and artifacts, review, drag with stale checks, keyboard moves, drafts and replies. Review feedback is tied to the task, round, request and task timestamp seen when typing began. |
 | hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_libraries.blood, hub_bridge.blood | Quoting across Markdown markup may require selecting the source or entering the quote manually. |
