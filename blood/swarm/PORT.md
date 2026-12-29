@@ -4,6 +4,8 @@ Register subject() alongside captain and chief. Use handle(work) with the defaul
 
 - mod.rs maps to subject.blood, batch.blood and settle.blood. Launch validation, recent snapshots, cancellation and reports.
 - plan.rs maps to schedule.blood, plan.blood and settle.blood. Capacity includes starting, running and waiting items. A sent create stays in swarm_sent until its reply has been recorded, including after cancellation. The construct outbox carries satellite requests.
-- tool.rs maps to tool.blood. Route verified callers through tool_at.
+- tool.rs maps to tool.blood. Route verified threads through tool_at and authorized paired clients through outside_tool_at.
 
-Recovery test closes and reopens a real database with two outstanding creates, cancels, replays and retires a late reply. A second run retries a transport failure under the same request and checks that an attached repository worker cannot inherit crew access. Live satellite verification remains. The construct owns the outbox pump and mirrors.
+Recovery test closes and reopens a real database with two outstanding creates, cancels, replays and retires a late reply. A second run retries a transport failure under the same request and checks that an attached repository worker cannot inherit crew access. The construct owns the outbox pump and mirrors.
+
+Checked with a real local satellite and a scripted OpenCode server using MCP. Killed ftll up after two worker prompts in a three-item batch with a parallel limit of two. The third item stayed queued while the first two recovered. All three settled and the captain received one batch_settled event. This used one machine.
