@@ -38,6 +38,13 @@ pub fn worker(r: std.sync.Channel<Job>,sans: [u8],mono: [u8]) needs { Typography
 }
 
 pub fn render(r: std.sync.Channel<Job>,clean: Clean,theme: Theme,width: u64) -> Png fails { Error } {
+    let producer = r.sink()
+    defer std.sync.Sink.release(move producer)
+    render_on(producer,clean,theme,width)?
+}
+
+// Borrow the producer so a handler can reuse it across requests.
+pub fn render_on(r: std.sync.Sink<Job>,clean: Clean,theme: Theme,width: u64) -> Png fails { Error } {
     let until = std.perf.now_ns()+10000000000
     let output = std.sync.Channel.new<Result<Png,Error>>(1)
     defer std.sync.Channel.release(move output)

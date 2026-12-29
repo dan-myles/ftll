@@ -33,6 +33,9 @@ Browser export keeps allowed styles. The native renderer only applies the
 subset above. Animated rasters are static.
 Width, height, pixels, element count, bytes and depth are bounded. Use
 style_version for the Blood cache. Call renderer(), fork worker with the two
-font buffers, and submit through render. The channel queues 16 jobs and a
+font buffers, and submit through render. A handler can instead keep a sink
+from the channel and call render_on with it outside the runtime lock. The
+handler owns the sink and releases it once at shutdown.
+The channel queues 16 jobs and a
 caller waits at most ten seconds. A timed-out native call finishes on its
 worker. Close the channel before joining workers, then release it.

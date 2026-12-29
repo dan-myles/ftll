@@ -12,12 +12,14 @@ pub fn main() fails { NotFound, std.sys.IoError, std.Malformed, ftll.visual.Erro
             let worker = fork { ftll.visual.worker(pool,sans,mono) }
             defer std.tasks.Task.join_ok(move worker)
             defer pool.close()
+            let producer = pool.sink()
+            defer std.sync.Sink.release(move producer)
             for path in args {
                 let input = std.sys.Fs.read_text(path)?
                 for theme in [ftll.visual.Theme.Dark, ftll.visual.Theme.Light] {
                     let clean = if path.ends_with(".json") { ftll.visual.chart_html(ftll.chart.checked(input)?,680,theme)? }
                         else { ftll.visual.sanitize(input)? }
-                    let png = ftll.visual.render(pool,clean,theme,680)?
+                    let png = ftll.visual.render_on(producer,clean,theme,680)?
                     let mode = if theme == .Dark { "dark" } else { "light" }
                     let name = path.rsplit_once("/")?.after
                     std.sys.write_text(".snaps/$name-$mode.html",ftll.visual.browser_page(name,clean,theme))?
