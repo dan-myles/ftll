@@ -33,10 +33,10 @@ priv fn document(db: ftll.store.Db, dir: str, rev: Revision) -> (ftll.protocol.h
         fail board_invalid("Choose a Markdown, HTML or JSON version.")
     }
     let path = blobs(dir).path(version.blob)
-    let info = std.sys.Fs.lstat(path) catch { _ => fail artifact_error() }
-    if info.kind != .File || info.len != version.size || version.size > version.kind.max_size() { fail artifact_error() }
-    let text = std.sys.Fs.read_text(path) catch { _ => fail artifact_error() }
-    if ftll.blobs.hex(page_hash(std.bytes.of_str(text))?) != version.blob.as_str() { fail artifact_error() }
+    if version.size > version.kind.max_size() { fail artifact_error() }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,version.size) catch { _ => fail artifact_error() }
+    if bytes.len() != version.size || ftll.blobs.hex(page_hash(bytes)?) != version.blob.as_str() { fail artifact_error() }
+    let text = bytes.to_str() catch { _ => fail artifact_error() }
     (version.clone(),move text)
 }
 

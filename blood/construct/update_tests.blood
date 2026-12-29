@@ -24,7 +24,7 @@ test "an unconfirmed satellite stops a rollout across restart until the right at
         assert next_offer(resumed) == .Some(2)
         transition_update(mut resumed.rows[2],.Waiting { threads: 1,builds: 0 },60007)
         observe_update(mut resumed.rows[2],ftll.link.VERSION,.Some("0.0.1"),true,60008)
-        assert next_offer(resumed) == .Some(2) && resumed.rows[2].history.len() == 2
+        assert next_offer(resumed).is_none() && resumed.rows[2].history.len() == 2
         observe_update(mut resumed.rows[2],ftll.link.VERSION,.Some(ftll.link.VERSION.clone()),true,60009)
         for name in ["app1","app2"] {
             add_target(mut resumed,.Client { device: ftll.protocol.machine.DeviceId { value: name.clone() } },name,.Some("0.0.1"),60010)
@@ -38,5 +38,22 @@ test "an unconfirmed satellite stops a rollout across restart until the right at
         observe_update(mut resumed.rows[3],ftll.link.VERSION,.Some(ftll.link.VERSION.clone()),true,120014)
         assert next_offer(resumed) == .Some(4)
         assert !newer("0.2.0+build2","0.2.0+build1") && !newer("0.1.0","0.2.0") && !newer("0.2.0","unknown")
+    }
+}
+
+test "only the client handshake can establish eligibility for an app archive" {
+    provide { std.sys.Host, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener = Listener.open(tmp.path(),ftll.link.Endpoint { host: "127.0.0.1",port: 43765 },"home")?
+        listener.subjects.register(update_subject())?
+        let session = Session { slot: 1,caller: .Owner,name: "app",satellite: false,lanes: ftll.link.Lanes.new(false,ftll.protocol.DEFAULT_WINDOW) }
+        let ask = std.bytes.of_str(r#"{"id":"app","request":{"kind":"command","command":"update.app","software":"ftll-client 0.0.1"}}"#)
+        for reported in ["","ftll-client ${ftll.link.VERSION}","ftll-client 999.0.0"] {
+            session.software = .Some(reported.clone())
+            assert (try task_for(listener,session,1,1,ask)) is .Err(Rejected { code: "conflict",.. })
+        }
+        session.software = .Some("ftll-client 0.0.1")
+        assert task_for(listener,session,1,1,ask)?.is_some()
     }
 }

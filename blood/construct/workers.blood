@@ -64,6 +64,10 @@ priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, byte
     if field(request, "kind")? != "command" { return .None }
     session.caller.allow(request)?
     let tag = field(request, "command")?
+    if tag == "update.app" {
+        let client = std.text.strip_prefix(session.software.clone() ?? "","ftll-client ") ?? ""
+        if !newer(ftll.link.VERSION,client) { fail board_conflict("Only an older FTLL app can take this release.") }
+    }
     let sensitive = live_only(envelope, tag)?
     let worker = worker_for(tag)
     let .Some(subject) = (if worker == .Subject { listener.subjects.owner(tag) } else { Option.Some("") }) else {

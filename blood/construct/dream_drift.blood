@@ -14,8 +14,12 @@ priv struct CitedFile { file: str,paths: Vec<ftll.protocol.Citation> = [] }
 priv struct Citations { files: Vec<CitedFile> = [],paths: Vec<ftll.protocol.Citation> = [],truncated: bool = false }
 
 priv fn code_suffix(extension: str) -> bool {
-    let extensions: Vec<str> = ["rs","ts","tsx","js","jsx","mjs","md","toml","json","yaml","yml","py","go","swift","kt","java","rb","sh","lock","txt","css","html","sql","c","h","cpp","hpp","zig","blood"]
-    extensions.contains(extension)
+    match extension {
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "md" | "toml" | "json" | "yaml" | "yml" |
+        "py" | "go" | "swift" | "kt" | "java" | "rb" | "sh" | "lock" | "txt" | "css" | "html" |
+        "sql" | "c" | "h" | "cpp" | "hpp" | "zig" | "blood" => true
+        _ => false
+    }
 }
 
 priv fn letter(b: u8) -> bool { (b>=65 && b<=90) || (b>=97 && b<=122) }

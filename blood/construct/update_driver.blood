@@ -159,6 +159,17 @@ priv fn follow_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
     if !same && fleet.rows.len() == 1 { return }
     if !same { current_signed(mut data,now)? }
     refresh_participants(mut fleet,status,now)
+    // Recheck every busy machine. A long build on one host must not hide
+    // another host that has since gone idle.
+    for i in 1..fleet.rows.len() {
+        if !(fleet.rows[i].participant.progress is .Waiting { .. }) { continue }
+        let .Satellite { machine } = fleet.rows[i].participant.target else { continue }
+        let counts: Option<(u32,u32)> = try busy_counts(db,dir,.Some(machine.clone()))
+        if counts is .Some((threads,builds)) {
+            if threads == 0 && builds == 0 { transition_update(mut fleet.rows[i],.Queued,now) }
+            else { transition_update(mut fleet.rows[i],.Waiting { threads,builds },now) }
+        }
+    }
     if before != std.json.encode(fleet) {
         checkpoint(dir,fleet)?
         data.rollout = .Some(fleet.clone())
@@ -170,7 +181,6 @@ priv fn follow_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
         let counts: Option<(u32,u32)> = try busy_counts(db,dir,.Some(machine.clone()))
         let .Some((threads,builds)) = counts else { fail board_conflict("Could not verify that the machine is idle.") }
         if threads > 0 || builds > 0 {
-            if part.progress == (.Waiting { threads,builds }) { return }
             transition_update(mut fleet.rows[i],.Waiting { threads,builds },now)
             checkpoint(dir,fleet)?
             data.rollout = .Some(move fleet)
