@@ -7,6 +7,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    fleet: FleetCache = FleetCache {}
     state: Orchestrator
     clients: Set<u64> = Set.new()
     refreshing: Set<u64> = Set.new()
@@ -148,6 +149,7 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
 priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, done: Completion, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
+        .Detected(labels) => detected(mut run,listener,labels)?
         .Drained(thread,id,result) => {
             run.active -= 1
             run.draining = .None

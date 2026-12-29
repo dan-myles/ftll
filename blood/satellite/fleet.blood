@@ -1,0 +1,28 @@
+namespace ftll.satellite
+
+priv struct FleetCache {
+    labels: Option<str> = .None
+    refreshing: bool = false
+    next: u64 = 0
+}
+
+priv fn refresh_fleet(mut cache: FleetCache, queue: std.sync.Channel<Work>, at: u64) {
+    if cache.refreshing || at < cache.next { return }
+    if queue.try_send(.Detect) is .Ok(_) { cache.refreshing = true }
+}
+
+priv fn publish_fleet(cache: FleetCache, listener: Listener, slot: u64) fails { ftll.link.LinkError } {
+    if cache.labels is .Some(raw) { listener.deliver(.Frames(slot,[.Notify(std.bytes.of_str(raw))],false))? }
+}
+
+priv fn detected(mut run: Scheduler, listener: Listener, labels: Vec<ftll.protocol.fleet.Label>)
+    needs { std.sys.Clock } fails { ftll.link.LinkError } {
+    run.fleet.refreshing = false
+    run.fleet.next = std.sys.Clock.now()+600000000000
+    let raw = std.json.encode(ftll.protocol.machine.UplinkNotice.Labels { labels: labels.clone() })
+    if run.fleet.labels == .Some(raw.clone()) { return }
+    run.fleet.labels = .Some(move raw)
+    for slot in run.clients.keys_view() {
+        if run.clients.get_view(slot) is .Some(conn) && conn.peer == .Commander { publish_fleet(run.fleet,listener,slot)? }
+    }
+}

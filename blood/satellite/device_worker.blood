@@ -1,0 +1,95 @@
+namespace ftll.satellite
+
+priv fn simlock_file(path: str) -> Option<str> needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let error = ftll.protocol.RpcError.internal("Cannot read Simlock settings")
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,16384) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => fail error.clone()
+    }
+    defer bytes.zeroize()
+    let raw = bytes.to_str() catch { _ => fail error.clone() }
+    defer raw.zeroize()
+    .Some(raw.trim())
+}
+
+priv fn simlock_source(data: str) -> ftll.devices.Simlock
+    needs { std.sys.Env, std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let invalid = ftll.protocol.RpcError.bad_request("Simlock must use a loopback address")
+    if std.sys.Env.var("FTLL_SIMLOCK_URL") is .Some(url) && !url.trim().is_empty() {
+        return ftll.devices.Simlock.new(url,std.sys.Env.var("FTLL_SIMLOCK_TOKEN")) catch { _ => fail invalid.clone() }
+    }
+    let url = simlock_file("$data/simlock.url")? ?? "http://127.0.0.1:4701"
+    let .Some(token) = simlock_file("$data/simlock.token")? else { fail unsupported_feature("Set up Simlock on this machine first") }
+    defer token.zeroize()
+    if token.is_empty() { fail unsupported_feature("Set up Simlock on this machine first") }
+    ftll.devices.Simlock.new(url,.Some(token.clone())) catch { _ => fail invalid.clone() }
+}
+
+priv fn setup_device(data: str) -> ftll.protocol.fleet.Reply
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, ftll.devices.Network } fails { ftll.protocol.RpcError } {
+    let guard = host_lock("$data/simlock.setup.lock") catch { _ => fail move_conflict("Simlock setup is already running") }
+    defer std.sys.Fs.close_quiet(move guard)
+    let saved: Option<ftll.protocol.credential.Secret> = if simlock_file("$data/simlock.token")? is .Some(value) {
+        .Some(ftll.protocol.credential.Secret.new(move value))
+    } else { .None }
+    let result = ftll.devices.setup_simlock(true,saved) catch { _ => fail ftll.protocol.RpcError.internal("Cannot configure Simlock") }
+    let error = ftll.protocol.RpcError.internal("Cannot save Simlock settings")
+    if result.replacement is .Some(token) {
+        ftll.link.write_private("$data/simlock.token",std.bytes.of_str(token.expose())) catch { _ => fail error.clone() }
+    }
+    ftll.link.write_private("$data/simlock.url",std.bytes.of_str(result.url)) catch { _ => fail error.clone() }
+    .SetUp { steps: result.notes.clone() }
+}
+
+priv fn simlock_request(client: ftll.devices.Simlock, host: ftll.protocol.MachineId, command: ftll.protocol.fleet.Device)
+    -> ftll.protocol.fleet.Reply needs { ftll.devices.Network } fails { ftll.devices.DeviceError } {
+    match command {
+        .Catalog => .Catalog { catalog: client.catalog()? }
+        .Lease { lease, thread, ask } => .Leased { lease: client.lease(lease,thread,host,ask)? }
+        .Renew { lease } => .Renewed { expires: client.renew(lease)? }
+        .Release { lease } => { client.release(lease)?; .Held { leases: [] } }
+        .Run { lease, tool, args } => .Ran { ran: client.run(lease,tool,args)? }
+        .Held => .Held { leases: client.held()? }
+        .Setup { .. } => fail .Invalid
+    }
+}
+
+priv fn device_request(data: str, host: ftll.protocol.MachineId, call: MachineCall)
+    -> MachineResult needs { std.sys.Fs, std.sys.Env, std.sys.Process, ftll.devices.Network } fails { ftll.protocol.RpcError } {
+    call.authorize()?
+    let .Device(command) = call.command else { fail ftll.protocol.RpcError.bad_request("Expected a device command") }
+    let reply = match command {
+        .Setup { tool: .Simlock } => setup_device(data)?
+        .Setup { tool: .Baku } => install_scene_tool(data)?
+        _ => {
+            let client = simlock_source(data)?
+            simlock_request(client,host,command) catch {
+                ftll.devices.DeviceError.Invalid => fail ftll.protocol.RpcError.bad_request("Invalid device request")
+                ftll.devices.DeviceError.Taken => fail move_conflict("The device is already leased")
+                _ => fail ftll.protocol.RpcError.internal("Simlock could not complete this request")
+            }
+        }
+    }
+    MachineResult { reply: .Fleet(move reply) }
+}
+
+// Use the system HTTPS client with no user curl configuration. The pinned
+// installer digest is checked again by ftll.devices before execution.
+priv fn install_scene_tool(data: str) -> ftll.protocol.fleet.Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { ftll.protocol.RpcError } {
+    let guard = host_lock("$data/baku.setup.lock") catch { _ => fail move_conflict("Baku setup is already running") }
+    defer std.sys.Fs.close_quiet(move guard)
+    let error = ftll.protocol.RpcError.internal("Cannot fetch the verified Baku installer")
+    let script: Vec<u8> = []
+    if ftll.devices.installed(data) != .Some(ftll.devices.BAKU_VERSION) {
+        let cmd = std.sys.command("/usr/bin/curl")
+        cmd.args = ["-q","--fail","--silent","--location","--max-redirs","10","--proto","=https","--proto-redir","=https",
+            "--max-time","60","--max-filesize","1048576","--",ftll.devices.BAKU_INSTALLER]
+        cmd.timeout_ns = 60000000000
+        let out = std.sys.run_bytes(cmd,1048576) catch { _ => fail error.clone() }
+        if out.status != (.Code { code: 0 }) || out.truncated || out.timed_out { fail error.clone() }
+        script = out.stdout.clone()
+    }
+    let steps = ftll.devices.install_baku(data,script) catch { _ => fail ftll.protocol.RpcError.internal("Cannot verify or install Baku") }
+    .SetUp { steps }
+}

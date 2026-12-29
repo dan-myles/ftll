@@ -1,0 +1,22 @@
+namespace ftll.satellite
+
+test "only the construct can set up devices and a remote Simlock cannot receive a token" {
+    provide { std.sys.Host } {
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "setup" }, command: .Device(.Setup {}) }
+        assert (try call.authorize()).is_err()
+        call.peer = .Commander
+        call.authorize()?
+        assert live_reply(call.command)
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let env = std.sys.EnvMap.from([])?
+        provide { std.sys.Env.Fixed(move env) } {
+            assert (try simlock_source(dir)).is_err()
+            ftll.link.write_private("$dir/simlock.token",std.bytes.of_str("fixture"))?
+            let _ = simlock_source(dir)?
+            std.sys.write_text("$dir/simlock.url","http://127.0.0.1@outside.invalid")?
+            assert (try simlock_source(dir)).is_err()
+        }
+    }
+}

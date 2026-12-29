@@ -54,6 +54,12 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
         }
         .Changed => fail ftll.store.Error.Invalid
     }
+    if job is .Open(slot,.Commander,_) { publish_fleet(run.fleet,listener,slot)? }
+    if job is .Open(_,.Commander,_) || job is .Heartbeat(_) { refresh_fleet(mut run.fleet,queue,std.sys.Clock.now()) }
+    if job is .Done(.Prepared(_,.Ok(.Machine(result)))) && result.reply is .Fleet(.SetUp { .. }) {
+        run.fleet.next = 0
+        refresh_fleet(mut run.fleet,queue,std.sys.Clock.now())
+    }
     schedule(mut run,db,listener,queue,now)?
     let check_queue = match job {
         .Events(batch) => for event in batch { if event.kind is .RunFinished { .. } { break true } } else { false }
