@@ -4,7 +4,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 
 | Rust | Blood | Status |
 |---|---|---|
-| a11y.rs | chrome.blood, viewport.blood, keymap.blood | Partial. F6 reaches the transcript and keyboard scrolling works. Assistive technology navigation still needs live verification. |
+| a11y.rs | chrome.blood, viewport.blood, keymap.blood, window_title.blood | Partial. Rebindable F6 in both directions, title updates, polite announcements and a visible transcript ring. Live assistive technology checks pending. |
 | app/mod.rs | app.blood | Partial |
 | app/state.rs | app.blood, client.blood, settings_sensitive.blood, ../desktop/preferences.blood | Partial. Credentials use a separate live-only request path. Device surveys and reviewed role changes use ../desktop/this_mac.blood. |
 | appearance.rs | ../design/theme.blood, settings_host.blood, ../desktop/preferences.blood | Partial. Device settings load and confirmed changes apply appearance. System changes still need host observation. |
@@ -33,13 +33,13 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | i18n/native.rs | ../desktop/mac.blood | Partial. AppKit and Dock menu captions follow the selected language. Native spelling and accessibility labels still need verification. |
 | keys/actions.rs | palette.blood | Partial |
 | keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. Action coverage and native menu synchronization incomplete. |
-| keys/menu.rs | ../desktop/mac.blood | Partial |
+| keys/menu.rs | menu.blood, ../desktop/mac_menu.blood | Six native menus use the active window’s command registry. Live checks pending. |
 | keys/mod.rs | app.blood | Partial |
 | keys/quit.rs | app.blood, ../desktop/mac.blood | Partial |
 | keys/settings.rs | settings_view.blood, shortcut_editor.blood, ../desktop/remembered.blood | Record, remove, filter and reset custom bindings. Conflicts reflect the current context. Invalid files stay read-only. |
 | keys/when.rs | keymap.blood | Partial. Logical operators, grouping and window context. Unsupported swarm state and update predicates reject the rule. |
 | lib.rs | app.blood, client.blood | Partial |
-| links.rs | links.blood | Partial |
+| links.rs | links.blood, ../desktop/mac_links.blood | Probed deferred routing, consent and invalid links. Native delivery pending. |
 | motion/mod.rs | chrome.blood, find.blood, pickers.blood, ../design/overlays.blood | Partial. Sidebar and find layout, picker entrance. Picker exit and motion scenes incomplete. |
 | notify/mod.rs | thread_alerts.blood, hub_alerts.blood, area_side.blood, area_files.blood, ../desktop/hub_alerts.blood | Partial. The shared shell reports completion and failure. Queue alerts follow the Construct’s notify flag. The host suppresses foreground duplicates and withdraws answered requests. A hidden Mac probe verified dispatch, quiet hours and Dock badge changes after local and remote answers. A headless check routed clicks to the matching thread or Inbox ticket and ignored stale IDs. Visible macOS delivery, physical clicks and screen reader announcements remain unverified. |
 | palette/index.rs | palette.blood via fuzzy | Partial |
@@ -48,8 +48,8 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | palette/status_move.rs | palette_hits.blood, sidebar_events.blood | Partial. Refresh retains selection and message hits. It still reruns the query instead of moving one ranked result. |
 | palette/view.rs | palette.blood, ../design/overlays.blood | Partial |
 | panel/mod.rs | panel_tabs.blood, window_prefs.blood, chrome.blood | Files, Diff, linked PR, Plan and Details share a strip. Terminal docks below, joins the keyboard cycle and leaves the saved tab alone. Device, Builds and Scene have separate entry points. |
-| prompt_links.rs | links.blood | Partial |
-| prompt_links/review.rs | links.blood | Partial |
+| prompt_links.rs | links.blood, ../desktop/mac_links.blood | Probed deferred routing, consent and invalid links. Native delivery pending. |
+| prompt_links/review.rs | links.blood, ack.blood | Probed review, cancel and opening an unsent draft. Checked both themes. |
 | scenes.rs | scenes.blood | Partial |
 | scenes/code.rs | code_scenes.blood, thread_scenes.blood | Partial. Uses restored threads and a scripted workspace. |
 | scenes/hill.rs | sidebar_hill.blood | Partial. See sidebar report. |

@@ -348,6 +348,7 @@ priv fn swarm_row(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SwarmSummary, 
         }
     }
     v.on_click(.Construct(.Swarm(.Select(id.clone()))))
+    v.describe_click_label(row.name)
     ftll.design.rule(mut v, t, "rule-$id")
 }
 
@@ -370,6 +371,7 @@ priv fn agent_row(mut v: ui.View<Msg>, t: ftll.design.Theme, worker: ftll.protoc
         ftll.design.label(mut v, t, "state", text, ftll.design.TEXT_CAPTION, ink)
     }
     v.on_click(.WatchThread(worker.thread.clone()))
+    v.describe_click_label("${worker.title}, $text")
 }
 
 priv fn open_batch(mut app: App, move id: str) {
@@ -399,6 +401,7 @@ priv fn project_batch_cards(app: App, mut v: ui.View<Msg>, project: ftll.protoco
         ftll.design.row(mut v, app.theme, "batch-${batch.id.value}", batch.title,
             ftll.design.Row { detail: batch_progress(batch.rollup()), meta: batch.state.name() })
         v.on_click(.Navigate(Route { area: .Construct, path: "swarms-view/${batch.id.value}" }))
+        v.describe_click_label(batch.title)
     }
 }
 
@@ -425,6 +428,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
         let rollup = b.rollup()
         ftll.design.row(mut v, t, b.id.value, b.title, ftll.design.Row { detail: batch_progress(rollup), meta: b.state.name() })
         v.on_click(.Construct(.Swarm(.Batch(if page.batch == b.id.value { "" } else { b.id.value.clone() }))))
+        v.describe_click_label(b.title)
         if page.batch != b.id.value { continue }
         v.col("items", ui.Box { pad: ui.Insets { left: 18.0 }, gap: 8.0 }) { mut v =>
             if rollup.total() > 0 {
@@ -455,7 +459,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                     detail.push(side_machine_name(app, task.machine))
                 }
                 ftll.design.row(mut v, t, "item-${task.key}", task.key, ftll.design.Row { detail, meta: task.state.name() })
-                if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
+                if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label("Open ${task.key}") }
                 if task.state == .Waiting && task.thread is .Some(thread) && questions.lookup(thread.value) is .Some(index) {
                     v.col("decision-${task.key}", ui.Box { gap: 8.0 }) { mut v =>
                         construct_pending(app, mut v, app.construct.session.state.queue[index])

@@ -219,6 +219,18 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             cmds.send(.Side(.Show(.InlineRename)))
         }
         .Command(code) => {
+            if code == 19 {
+                let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+                side_pick(mut app.side.list, i, .None, false, false)
+                cmds.send(.Side(.Read(false)))
+                return
+            }
+            if code == 20 {
+                app.sidebar = true
+                side_page(mut app.side, .Threads)
+                cmds.send(.CloseArea(.Page))
+                return
+            }
             if code == 18 { cmds.send(.Preferences(.InstallCli)); return }
             if code >= 21 && code <= 29 { cmds.send(.Side(.Jump(code.to_u64() - 20))); return }
             if code == 9 || code == 10 {

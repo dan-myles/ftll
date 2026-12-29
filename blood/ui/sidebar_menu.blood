@@ -3,6 +3,20 @@ namespace ftll.ui
 priv fn side_option(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move msg: SideMsg, icon: str = "") {
     ftll.design.row(mut v, t, title, title, ftll.design.Row { glyph: icon.clone(), danger: title == "Delete…", height: ftll.design.SIZE_THREAD })
     v.on_click(.Side(move msg))
+    v.describe_click_label(title)
+}
+
+// The context menu targets the selection, which can differ from the open
+// thread. Include its actions when resolving conflicts and unbindings.
+priv fn context_keys(app: App) -> Map<str,str> {
+    let entries = default_commands(app)
+    thread_commands(mut entries)
+    rename_commands(mut entries)
+    for i in 0..entries.len() { entries[i].id = saved_action(entries[i].id) }
+    let _ = bindings(app, mut entries)
+    let hints = Map.new<str,str>()
+    for entry in entries { hints.insert(entry.id.clone(), entry.shortcut.clone()) }
+    move hints
 }
 
 priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
@@ -12,8 +26,9 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
     let .Some(i) = s.index.lookup(s.selected.keys_view()[0]) else { return }
     let row = s.rows[i].data
     let only = s.selected.len() == 1
+    let keys = context_keys(app)
     let shelf = row.sidebar.shelf
-    if !only || !(shelf is .Pinned) { side_choice(mut v, t, t.word("Pin thread"), .Shelve(.Pinned), "⇧⌘P") }
+    if !only || !(shelf is .Pinned) { side_choice(mut v, t, t.word("Pin thread"), .Shelve(.Pinned), keys.lookup("thread.pin") ?? "") }
     if !only || !(shelf is .Active) {
         let label = match shelf { .Pinned => t.word("Unpin thread"), .Snoozed => t.word("Wake"), .Archived => t.word("Unarchive"), _ => t.word("Back to active") }
         side_choice(mut v, t, if only { label } else { t.word("Back to active") }, .Shelve(.Active))
@@ -22,7 +37,7 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
         if row.status == .Interrupted || row.status == .Failed {
             side_choice(mut v, t, if t.language == .Spanish { "Reanudar" } else { "Resume" }, .Resume(row.id.clone(), row.sidebar.finished))
         }
-        side_choice(mut v, t, t.word("Rename…"), .Show(.Rename), "F2")
+        side_choice(mut v, t, t.word("Rename…"), .Show(.Rename), keys.lookup("thread.rename") ?? "")
         if row.sidebar.can.predates_forks {
             side_choice(mut v, t, t.word("Copy link"), .Copy(.Link))
             ftll.design.rule(mut v, t, "rule")
@@ -41,12 +56,12 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
         }
     }
     ftll.design.rule(mut v, t, "before-archive")
-    if !only || !(shelf is .Archived) { side_choice(mut v, t, t.word("Archive thread"), .Shelve(.Archived), "⌘E") }
+    if !only || !(shelf is .Archived) { side_choice(mut v, t, t.word("Archive thread"), .Shelve(.Archived), keys.lookup("thread.archive") ?? "") }
     ftll.design.rule(mut v, t, "before-organize")
     if only && row.sidebar.can.generate_title { side_choice(mut v, t, t.word("Regenerate title"), .Regenerate) }
     if !only || row.sidebar.unread { side_choice(mut v, t, t.word("Mark as read"), .Read(true)) }
-    if !only || !row.sidebar.unread { side_choice(mut v, t, t.word("Mark as unread"), .Read(false)) }
-    if !only || !(shelf is .Settled) { side_choice(mut v, t, t.word("Settle"), .Shelve(.Settled), "⇧⌘S") }
+    if !only || !row.sidebar.unread { side_choice(mut v, t, t.word("Mark as unread"), .Read(false), keys.lookup("thread.markUnread") ?? "") }
+    if !only || !(shelf is .Settled) { side_choice(mut v, t, t.word("Settle"), .Shelve(.Settled), keys.lookup("thread.settle") ?? "") }
     if only { side_choice(mut v, t, t.word("Move to project…"), .Show(.Move)) }
     ftll.design.rule(mut v, t, "before-delete")
     side_choice(mut v, t, t.word("Delete…"), .Show(.Confirm))
@@ -55,6 +70,7 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
 priv fn side_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move msg: SideMsg, hint: str = "") {
     ftll.design.row(mut v, t, title, title, ftll.design.Row { meta: hint.clone(), danger: title == "Delete…", height: ftll.design.SIZE_THREAD })
     v.on_click(.Side(move msg))
+    v.describe_click_label(title)
 }
 
 priv fn side_sheet(menu: SideMenu) -> bool {
@@ -107,10 +123,11 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         match menu {
             .None => ()
             .Copy => {
+                let keys = context_keys(app)
                 let data = app.side.copying
                 side_choice(mut v, t, t.word("Copy title"), .Copy(.Title))
-                side_choice(mut v, t, t.word("Copy link"), .Copy(.Link), "⌥⌘C")
-                side_choice(mut v, t, t.word("Thread ID"), .Copy(.Id), "⇧⌘C")
+                side_choice(mut v, t, t.word("Copy link"), .Copy(.Link), keys.lookup("thread.copyLink") ?? "")
+                side_choice(mut v, t, t.word("Thread ID"), .Copy(.Id), keys.lookup("thread.copyId") ?? "")
                 if data.folder.is_some() { side_choice(mut v, t, t.word("Folder path"), .Copy(.Folder)) }
                 if data.branch.is_some() { side_choice(mut v, t, t.word("Branch name"), .Copy(.Branch)) }
                 if data.response.is_some() { side_choice(mut v, t, t.word("Last response"), .Copy(.Response)) }
@@ -124,7 +141,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             .Jobs => side_clone_menu(app, mut v)
             .Project(p) => {
                 let project = s.projects[p]
-                side_option(mut v, t, t.word("New thread"), .New(p, false))
+                side_choice(mut v, t, t.word("New thread"), .New(p, false), context_keys(app).lookup("thread.new") ?? "")
                 if project.git != .Some(false) { side_option(mut v, t, t.word("New worktree"), .New(p, true)) }
                 let enabled = for hub in app.hub.snapshot.hubs { if hub.project == project.id { break hub.enabled } } else { false }
                 if app.connection == "Connected" {

@@ -13,6 +13,31 @@ priv struct Class { priv raw: u64 }
 priv struct Selector { priv raw: u64 }
 
 pub extern service Cocoa {
+    @objc_class("NSSpellChecker") fn spelling() -> Class
+    @objc("sharedSpellChecker") fn checker(cls: Class) -> Object
+    @objc("length") fn text_length(text: Object) -> u64
+    fn check_word(obj: Object, sel: Selector, text: Object, start: u64) -> WordRange = "objc_msgSend"
+    fn corrections(obj: Object, sel: Selector, move range: WordRange, text: Object, language: Object, tag: i64) -> Object = "objc_msgSend"
+    @objc("learnWord:") fn learn(checker: Object, word: Object)
+    @objc("menu") fn parent_menu(item: Object) -> Object
+    fn popup(menu: Object, sel: Selector, item: Object, move point: Point, view_: Object) -> u8 = "objc_msgSend"
+    fn mouse(window: Object, sel: Selector) -> Point = "objc_msgSend"
+    @c_symbol("ftll_correct") fn correction() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @objc("insertItemWithTitle:action:keyEquivalent:atIndex:") fn insert_item(menu: Object, title: Object, action: Selector, key: Object, at: u64) -> Object
+    @objc("setSubmenu:") fn set_submenu(item: Object, menu: Object)
+    @objc("setHelpMenu:") fn help_menu(app: Object, menu: Object)
+    @objc("setKeyEquivalentModifierMask:") fn modifiers(item: Object, flags: u64)
+    @objc("setRepresentedObject:") fn represent(item: Object, value: Object)
+    @objc("representedObject") fn represented(item: Object) -> Object
+    @c_symbol("ftll_menu_command") fn menu_command() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
+    @c_symbol("ftll_validate") fn validate() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
+    @objc("absoluteString") fn absolute(url: Object) -> Option<Object>
+    @objc("effectiveAppearance") fn appearance(app: Object) -> Object
+    @objc("bestMatchFromAppearancesWithNames:") fn match_name(appearance: Object, names: Object) -> Option<Object>
+    @objc_class("NSWorkspace") fn workspace() -> Class
+    @objc("sharedWorkspace") fn shared_workspace(cls: Class) -> Object
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduced(workspace: Object) -> u8
+    @c_symbol("ftll_open_urls") fn open_urls() -> std.ffi.CFn<fn(Object, Selector, Object, Object) -> ()>
     fn pool() -> u64 = "objc_autoreleasePoolPush"
     fn drain(pool: u64) = "objc_autoreleasePoolPop"
     fn sel_register(name: std.ffi.CStr) -> Selector = "sel_registerName"
@@ -203,6 +228,7 @@ priv fn install_menus() -> bool needs { Cocoa } {
         Cocoa.target(Cocoa.add(first, titles[i], actions[i], ns(c"")), delegate)
     }
     Cocoa.attach(app, selector, menu, 1)
+    if !install_commands(app, delegate, cls) { return false }
     let .Some(win) = Cocoa.get_class(c"UiWinDelegate") else { return false }
     if Cocoa.get_class(c"UiMetalView") is .Some(metal) {
         let _ = Cocoa.method(metal, Cocoa.sel_register(c"magnifyWithEvent:"), Cocoa.magnify().raw(), c"v@:@")
@@ -231,7 +257,7 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
         if saved.raw == 0 { return }
         let title = Cocoa.bytes(saved).to_str() ?? ""
         if heading {
-            if title != "Edit" && title != "View" && title != "Window" { return }
+            if title != "Edit" && title != "View" && title != "Window" && title != "File" && title != "Help" { return }
         } else {
             match title {
                 "Hide FTLL" | "Hide Others" | "Show All" | "Quit FTLL" | "Undo" | "Redo" | "Cut" | "Copy" |
@@ -244,7 +270,9 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
     }
     if language == .English { Cocoa.set_title(item, saved); return }
     let title = Cocoa.bytes(saved).to_str() ?? ""
-    if heading && title == "Edit" { Cocoa.set_title(item, ns(c"Edición")) }
+    if heading && title == "File" { Cocoa.set_title(item, ns(c"Archivo")) }
+    else if heading && title == "Help" { Cocoa.set_title(item, ns(c"Ayuda")) }
+    else if heading && title == "Edit" { Cocoa.set_title(item, ns(c"Edición")) }
     else { Cocoa.set_title(item, native_word(language, title)) }
 }
 

@@ -31,3 +31,18 @@ Live dictation, dead keys, emoji and candidate windows still need a logged-in
 Mac. The pinned host ignores replacementRange on both setMarkedText and
 insertText. Corrections targeting earlier text can append instead. FTLL
 registers a process-only key repeat preference to avoid duplicate accents.
+
+## Native Mac checks
+
+The desktop registers the URL delegate before the runner opens a window. A temporary
+scripted client checked deferred navigation, unknown threads, malformed prompts, review,
+cancel, opening an unsent draft and cancelling pairing. It also checked changes to menu
+shortcuts, title updates, repeat events, spelling ranges and undo. A headless scene
+checked actual focus after F6 and Shift-F6 across all four visible regions. Headless captures cover prompt-review and focus-transcript in light and dark.
+
+With a disposable profile and a separate test bundle, check cold and warm URL delivery,
+the focused window’s menus, Quit and held ⌘Q, changing System appearance and the Window
+menu title. Check spelling suggestions in composer prose and exclusion of code spans.
+Leave Learn Spelling for a word the user wants to keep. Verify focus and announcements
+in a VoiceOver session. No default handler, dictionary or accessibility setting changes
+are required for the scripted checks.

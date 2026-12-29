@@ -185,6 +185,11 @@ priv struct Binding {
     command: Command
 }
 
+priv fn entry_key(entry: CommandEntry) -> ui.KeyIn {
+    if entry.command is .Region | .RenameThread { .F { n: entry.chord.to_u8() } }
+    else { .Char { ch: entry.chord } }
+}
+
 priv fn bindings(app: App, mut entries: Vec<CommandEntry>) -> Vec<Binding> {
     let keys: Vec<Binding> = []
     let taken = Set.new<Chord>()
@@ -211,7 +216,7 @@ priv fn bindings(app: App, mut entries: Vec<CommandEntry>) -> Vec<Binding> {
     for i in 0..entries.len() {
         let entry = entries[i]
         if entry.chord == 0 { continue }
-        let key = Chord { key: .Char { ch: entry.chord }, mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
+        let key = Chord { key: entry_key(entry), mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
         if cleared.contains(entry.id) || disabled.contains((entry.id.clone(), key)) || taken.contains(key) {
             if !labelled.contains(i) { entries[i].shortcut = "" }
             continue
@@ -231,16 +236,16 @@ priv fn command_keys(app: App, mut v: ui.View<Msg>, root: ui.Id) {
     let modal = app.palette.open || app.review.is_some()
     if app.keymap.rules.is_empty() {
         for entry in entries {
-            if entry.chord == 0 || (modal && entry.command != .Palette) { continue }
+            if entry.chord == 0 || (modal && entry.command != .Palette && entry.command != .Quit) { continue }
             let mods = ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl }
-            v.key(.Char { ch: entry.chord }, mods, command_message(entry.command, root))
+            v.key(entry_key(entry), mods, command_message(entry.command, root))
         }
         if !modal { v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, command_message(.Terminal, root)) }
         return
     }
     let keys = bindings(app, mut entries)
     for binding in keys {
-        if modal && binding.command != .Palette { continue }
+        if modal && binding.command != .Palette && binding.command != .Quit { continue }
         v.key(binding.chord.key, binding.chord.mods, command_message(binding.command, root))
     }
 }

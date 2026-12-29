@@ -20,6 +20,7 @@ priv struct Page {
 }
 
 priv struct Desktop {
+    menu: NativeMenu = NativeMenu {}
     suggestion_serial: u64 = 0
     window: WindowStore = WindowStore {}
     updater: AppUpdater = AppUpdater {}
@@ -65,9 +66,9 @@ priv fn shell(desk: Desktop, mut sh: ui.app.Shell<u64, Action>) {
     }
     for page in desk.pages {
         let id = page.id
-        sh.window_with(id, "FTLL", ui.app.WindowSpec {
+        sh.window_with(id, ftll.ui.window_title(page.state), ui.app.WindowSpec {
             theme: if page.state.theme.dark { .Dark } else { .Light },
-            kind: .Standard { initial_size: page.initial_size, min: .Some(ui.Size.new(480.0, 320.0)) }
+            kind: .Standard { tabbed: true, initial_size: page.initial_size, min: .Some(ui.Size.new(480.0, 320.0)) }
         })
         sh.on_close(.Close(id))
         sh.on_change { info => .Resize { id, w: info.w, h: info.h } }

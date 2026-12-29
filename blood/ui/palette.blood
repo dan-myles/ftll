@@ -2,6 +2,13 @@ namespace ftll.ui
 
 @derive(Copy, Eq)
 pub enum Command {
+    Region(bool)
+    History(bool)
+    RenameThread
+    CloseTab(u64)
+    MarkUnread
+    Threads
+    Scheme(u64)
     RestartUpdate
     RecallPanel
     StepPanel(bool)
@@ -50,6 +57,11 @@ pub struct Palette {
     details: Vec<ftll.design.PaletteItem> = []
 }
 
+priv fn rename_commands(mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "thread.rename", title: "Rename thread", command: .RenameThread, cmd: false, chord: 2, shortcut: "F2" })
+    entries.push(CommandEntry { id: "thread.markUnread", title: "Mark unread", command: .MarkUnread })
+}
+
 priv fn default_commands(app: App) -> Vec<CommandEntry> {
     let entries: Vec<CommandEntry> = [
         CommandEntry { id: "palette.toggle", title: "Command palette", command: .Palette, chord: 'k', shortcut: "⌘K" },
@@ -62,6 +74,25 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         entries.push(CommandEntry { id: "rightPanel.nextTab", title: "Next panel tab", command: .StepPanel(false), opt: true, chord: ']', shortcut: "⌥⌘]" })
         entries.push(CommandEntry { id: "rightPanel.previousTab", title: "Previous panel tab", command: .StepPanel(true), opt: true, chord: '[', shortcut: "⌥⌘[" })
     }
+    if app.nav.page.is_none() && app.nav.sheet.is_none() && app.models.picker == .Closed && app.side.menu == .None {
+        entries.push(CommandEntry { id: "focus.nextRegion", title: "Focus next region", command: .Region(false), cmd: false, chord: 6, shortcut: "F6" })
+        entries.push(CommandEntry { id: "focus.previousRegion", title: "Focus previous region", command: .Region(true), cmd: false, shift: true, chord: 6, shortcut: "⇧F6" })
+        if app.side.list.index.contains(app.thread) {
+            for i in 0..app.side.tabs.len() {
+                if app.side.tabs[i] == app.thread {
+                    entries.push(CommandEntry { id: "thread.close", title: "Close thread", command: .CloseTab(i), chord: 'w', shortcut: "⌘W" })
+                    break
+                }
+            }
+            rename_commands(mut entries)
+        }
+    }
+    entries.push(CommandEntry { id: "navigation.back", title: "Back", command: .History(false) })
+    entries.push(CommandEntry { id: "navigation.forward", title: "Forward", command: .History(true) })
+    entries.push(CommandEntry { id: "view.threads", title: "Threads", command: .Threads })
+    entries.push(CommandEntry { id: "theme.system", title: "Use system appearance", command: .Scheme(0) })
+    entries.push(CommandEntry { id: "theme.light", title: "Light appearance", command: .Scheme(1) })
+    entries.push(CommandEntry { id: "theme.dark", title: "Dark appearance", command: .Scheme(2) })
     let connection = app.preferences.connection
     if !connection.updating && connection.offer is .Some(offer) && offer.build.is_some() && (connection.phase is .Connected || connection.phase is .Back) {
         entries.push(CommandEntry { id: "app.restartToUpdate", title: "Restart to update", command: .RestartUpdate })
@@ -266,6 +297,13 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = thread_root(root)
     match command {
         .Area(area, code) => area_command(area, code)
+        .Region(back) => .Region(back)
+        .History(forward) => .Side(.History(forward))
+        .RenameThread => .Side(.RenameCurrent)
+        .CloseTab(i) => .Side(.CloseTab(i))
+        .MarkUnread => .Side(.Command(19))
+        .Threads => .Side(.Command(20))
+        .Scheme(i) => .Preferences(.Set("appearance.theme", .Some(.Str { value: if i == 1 { "light" } else if i == 2 { "dark" } else { "system" } })))
         .RestartUpdate => link_msg(.MatchApp(true))
         .RecallPanel => .RecallPanel
         .StepPanel(previous) => .StepPanel(previous)

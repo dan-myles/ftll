@@ -23,6 +23,7 @@ priv fn option_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: s
         }
     }
     v.on_click(move action)
+    v.describe_click_label(title)
     if multiple { v.describe_switch(active) } else { v.describe_radio(active) }
 }
 
@@ -334,6 +335,7 @@ priv fn inbox_rows(app: App, mut v: ui.View<Msg>) {
                 detail: request_origin(app.side.list, row), height: ftll.design.SIZE_THREAD_TWO
             })
             v.on_click(respond(true, row.revision, .Select))
+            v.describe_click_label(row.title)
         }
     }
 }

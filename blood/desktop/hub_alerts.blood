@@ -31,7 +31,12 @@ priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused
     for i in 0..desk.pages.len() {
         let changes = ftll.ui.hub_alerts(mut desk.pages[i].state)
         if i != 0 { continue }
+        let spoken: u64 = 0
         for change in changes {
+            if !change.withdraw && front && spoken < 8 {
+                let _ = r.with_window(focused) { mut w => let _ = w.a11y_announce("${change.title}. ${change.body}", true) }
+                spoken += 1
+            }
             if change.withdraw {
                 ui.desktop.dismiss_notification(change.id) catch { _ => std.sys.Stdio.eprintln("Could not dismiss notification") }
             } else if looking != change.id && entry != change.id && (thread.is_empty() || change.thread != thread) {

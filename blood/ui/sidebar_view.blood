@@ -59,6 +59,7 @@ priv fn side_link(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: st
         if !meta.is_empty() { ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_LIST_META, if key == "inbox" { t.palette.copper } else { t.ink3 }) }
     }
     v.on_click(.Side(move action))
+    v.describe_click_label(title)
 }
 
 priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Option<str>, state: ftll.protocol.hub.project.HubState,
@@ -147,7 +148,10 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
     let t = app.theme
     if (s.page == .Threads || s.page == .Search) && !app.side.filter {
-        side_link(mut v, t, "new", t.word("New thread"), .Show(.New), ftll.design.GLYPH_SQUARE_PEN, "⌘N", true)
+        let hint = if app.keymap.rules.is_empty() { "⌘N" } else {
+            for entry in commands(app) { if entry.command == .New { break entry.shortcut.clone() } } else { "" }
+        }
+        side_link(mut v, t, "new", t.word("New thread"), .Show(.New), ftll.design.GLYPH_SQUARE_PEN, hint, true)
         let waiting = waiting_on_you(app)
         side_link(mut v, t, "inbox", t.word("Inbox"), .Page(.Inbox), ftll.design.GLYPH_INBOX, if waiting == 0 { "" } else { "$waiting" }, true)
         v.spacer("gap", .Hug, .Fixed(ftll.design.SPACE_X3))
@@ -162,6 +166,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         v.row("projects", ui.Box { h: .Fixed(58.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
             ftll.design.label(mut v, t, "title", if s.order == .Project { t.word("Projects") } else { t.word("Threads") }, ftll.design.TEXT_SECTION, t.ink2)
             v.on_click(.Side(.Projects))
+            v.describe_click_label(t.word("Browse projects"))
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "add", ftll.design.GLYPH_RAIL_ADD_FOLDER, t.word("Add project"), .Side(.Show(.Add)))
         }
@@ -205,6 +210,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
                     ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, t.ink2)
                 }
                 v.on_click(.Side(.Hit(app.side.search_generation, i)))
+                v.describe_click_label(hit.title)
             }
         }
     }
@@ -240,6 +246,7 @@ priv fn side_search_box(app: App, mut v: ui.View<Msg>) {
         if !side.filter_text.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, t.word("Clear search"), .Side(.Query(""))) }
         ftll.design.label(mut v, t, "escape", "Esc", ftll.design.TEXT_LIST_META, t.ink2)
         v.on_click(.Side(.Page(.Threads)))
+        v.describe_click_label(t.word("Threads"))
         v.key(.Escape, ui.Mods {}, .Side(.Page(.Threads)))
     }
     v.row("scope", ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>

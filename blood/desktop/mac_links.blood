@@ -1,0 +1,70 @@
+namespace ftll.desktop
+
+// AppKit asks the delegate about URL support while finishing launch, before
+// the runner has a first window. Keep URLs separate from menu commands.
+priv fn link_list() -> Object needs { Cocoa } {
+    let app = app_object()
+    let key = Cocoa.sel_register(c"ftllPendingURLs")
+    let saved = Cocoa.attached(app, key)
+    if saved.raw != 0 { return saved }
+    let list = Cocoa.empty(Cocoa.queue())
+    Cocoa.attach(app, key, list, 1)
+    list
+}
+
+@c_fn("ftll_open_urls")
+pub fn receive_urls(_receiver: Object, _cmd: Selector, _app: Object, urls: Object) {
+    provide { Cocoa } {
+        let list = link_list()
+        for i in 0..Cocoa.count(urls) {
+            if Cocoa.count(list) >= 8 { break }
+            if Cocoa.absolute(Cocoa.get(urls, i)) is .Some(value) { Cocoa.push(list, value) }
+        }
+    }
+}
+
+priv fn install_links() -> bool needs { Cocoa } {
+    let .Some(cls) = Cocoa.get_class(c"UiAppDelegate") else { return false }
+    Cocoa.method(cls, Cocoa.sel_register(c"application:openURLs:"), Cocoa.open_urls().raw(), c"v@:@@") != 0
+}
+
+priv fn mac_changes(mut app: ftll.ui.App, focused: bool) -> bool needs { Cocoa, ftll.ui.Client } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    let changed = false
+    let names = Cocoa.empty(Cocoa.queue())
+    Cocoa.push(names, ns(c"NSAppearanceNameAqua"))
+    Cocoa.push(names, ns(c"NSAppearanceNameDarkAqua"))
+    if Cocoa.match_name(Cocoa.appearance(app_object()), names) is .Some(match_) {
+        let dark = (Cocoa.bytes(match_).to_str() ?? "") == "NSAppearanceNameDarkAqua"
+        let reduced = Cocoa.reduced(Cocoa.shared_workspace(Cocoa.workspace())) != 0
+        if !(app.preferences.system is .Some(previous) && previous.dark == dark && previous.reduced == reduced) {
+            ftll.ui.apply_appearance(mut app.theme, mut app.preferences, ftll.ui.SystemAppearance { dark, reduced, scale: 1.0 })
+            changed = true
+        }
+    }
+    if focused {
+        let list = link_list()
+        if Cocoa.count(list) > 0 {
+            for i in 0..Cocoa.count(list) {
+                let url = Cocoa.bytes(Cocoa.get(list, i)).to_str() ?? ""
+                ftll.ui.follow_link(mut app, url)
+                url.zeroize()
+            }
+            Cocoa.clear(list)
+            changed = true
+        }
+    }
+    if app.pending_link.is_some() && app.side.loaded && !app.preferences.setup.open {
+        ftll.ui.resolve_link(mut app)
+        changed = true
+    }
+    if std.mem.replace(mut app.pairing_url, .None) is .Some(secret) {
+        defer secret.zeroize()
+        if (try ftll.client.check_pairing(secret.expose())).is_ok() {
+            ftll.ui.review_pairing(mut app, secret.expose().to_owned())
+        } else { app.link_error = "This pairing link is invalid. Ask for a new one." }
+        changed = true
+    }
+    changed
+}

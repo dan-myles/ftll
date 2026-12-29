@@ -1,0 +1,94 @@
+namespace ftll.ui
+
+@derive(Eq)
+pub struct MenuCommand {
+    id: str
+    title: str
+    key: str = ""
+    mods: ui.Mods = ui.Mods {}
+}
+
+priv fn menu_available(app: App) -> bool {
+    !app.preferences.open && !app.preferences.setup.open && app.review.is_none() &&
+        app.nav.sheet.is_none() && !app.palette.open && app.link_error.is_empty()
+}
+
+// Streaming text and animation frames do not change the built-in shortcuts.
+// A user rule may depend on additional state or shadow another binding.
+@derive(Copy, Eq)
+pub struct MenuState {
+    language: ftll.design.Language
+    enabled: bool
+    conversation: bool
+    thread: bool
+    listed: bool
+    tab: bool
+    picker: bool
+    side_menu: bool
+}
+
+pub fn menu_state(app: App) -> Option<MenuState> {
+    if !app.keymap.rules.is_empty() { return .None }
+    .Some(MenuState {
+        language: app.theme.language, enabled: menu_available(app)
+        conversation: app.nav.page.is_none(), thread: !app.thread.value.is_empty()
+        listed: app.side.list.index.contains(app.thread), tab: app.side.tabs.contains(app.thread)
+        picker: app.models.picker != .Closed, side_menu: app.side.menu != .None
+    })
+}
+
+pub fn menu_commands(app: App) -> Vec<MenuCommand> {
+    if !menu_available(app) { return [] }
+    let entries = command_titles(app)
+    let keys = bindings(app, mut entries)
+    let items: Vec<MenuCommand> = []
+    for entry in entries {
+        let item = MenuCommand { id: entry.id.clone(), title: entry.title.clone() }
+        for binding in keys {
+            if binding.command != entry.command { continue }
+            let c: u32 = match binding.chord.key {
+                .Char { ch } => ch
+                .F { n } => 0xf703 + n.to_u32()
+                .Left => 0xf702
+                .Right => 0xf703
+                .Up => 0xf700
+                .Down => 0xf701
+                .Enter => 13
+                .Space => 32
+                .Tab => 9
+                .Escape => 27
+                .Backspace => 8
+                .Delete => 0xf728
+                .Home => 0xf729
+                .End => 0xf72b
+                .PageUp => 0xf72c
+                .PageDown => 0xf72d
+                _ => 0
+            }
+            if c != 0 && std.text.Char.check(c) is .Some(ch) { std.text.push_char(mut item.key, ch); item.mods = binding.chord.mods }
+            break
+        }
+        items.push(move item)
+    }
+    move items
+}
+
+pub fn menu_action(app: App, id: str) -> Option<Msg> {
+    if !menu_available(app) { return .None }
+    for entry in commands(app) {
+        if entry.id == id { return .Some(command_message(entry.command, ui.key("page").child("layers"))) }
+    }
+    .None
+}
+
+priv fn quit_hint(app: App, mut v: ui.View<Msg>) {
+    if app.quit_until == 0 { return }
+    let shortcut = for entry in commands(app) {
+        if entry.command == .Quit && !entry.shortcut.is_empty() { break entry.shortcut.clone() }
+    } else { "⌘Q" }
+    let t = app.theme
+    let style = v.style(ui.Style { overlay: true, ..ftll.design.surface(t, .Float) })
+    v.col("quit-hint", ui.Box { pad: ui.Insets.all(16.0), style }) { mut v =>
+        ftll.design.label(mut v, t, "hint", std.text.replace(t.word("Hold ⌘Q or press it again to quit"), "⌘Q", shortcut), ftll.design.TEXT_UI_STRONG, t.ink)
+    }
+}

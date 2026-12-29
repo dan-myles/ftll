@@ -19,6 +19,9 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "NSSpellChecker", "sharedSpellChecker", "learnWord:", "menu", "ftll_correct",
+            "insertItemWithTitle:action:keyEquivalent:atIndex:", "setSubmenu:", "setHelpMenu:", "setKeyEquivalentModifierMask:", "setRepresentedObject:", "representedObject", "ftll_menu_command", "ftll_validate",
+            "absoluteString", "effectiveAppearance", "bestMatchFromAppearancesWithNames:", "NSWorkspace", "sharedWorkspace", "accessibilityDisplayShouldReduceMotion", "ftll_open_urls",
             "clock_gettime_nsec_np",
             "objc_autoreleasePoolPush",
             "objc_autoreleasePoolPop",

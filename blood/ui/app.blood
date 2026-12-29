@@ -38,6 +38,12 @@ pub struct App {
     thread: ftll.protocol.ThreadId = ftll.protocol.ThreadId { value: "" }
     run: Option<ftll.protocol.RunId> = .None
     open_items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
+    focus_region_index: u64 = 2
+    region_width: f32 = 0.0
+    spoken: str = ""
+    pending_link: Option<Destination> = .None
+    pairing_url: Option<ftll.protocol.credential.Secret> = .None
+    link_error: str = ""
     notice: Option<str> = .None
     ordinals: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
@@ -123,7 +129,7 @@ pub enum Msg {
     Edge
     Activate(Point)
     Release
-    FocusHistory
+    Region(bool)
     LeaveHistory
     Latest
     ScrollHistory(f32)
@@ -199,6 +205,7 @@ pub enum Msg {
     CopyPrompt
     CancelPrompt
     OpenPrompt
+    DismissLink
     Reset
     Minimize
     Quit
@@ -349,12 +356,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.transcript.edge = 0.0
         }
         .Release => { app.transcript.dragging = false; app.transcript.edge = 0.0 }
-        .FocusHistory => {
-            app.transcript.keyboard_focus = !app.transcript.keyboard_focus
-            if app.transcript.keyboard_focus {
-                cmds.focus(thread_body(app, thread_root(ui.key("page").child("layers"))).child("history").child("viewport"))
-            } else { cmds.focus(composer_field(app)) }
-        }
+        .Region(back) => focus_region(mut app, back, mut cmds)
         .LeaveHistory => app.transcript.keyboard_focus = false
         .Latest => {
             app.transcript.follow = true
@@ -446,6 +448,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .DraftInput(field, event) => {
             if event.kind is .Down { cmds.focus(field) }
             let changed = !(event.kind is .Blur || event.kind is .Focus || event.kind is .Wheel)
+            if event.kind is .Focus { app.focus_region_index = 2 }
             draft_input(mut app, move event)
             if changed { mention_refresh(mut app) }
         }
@@ -478,6 +481,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             let now = std.perf.now_ns()
             if now <= app.quit_until { cmds.quit() }
             else {
+                app.spoken = "Hold the quit shortcut or press it again to quit"
                 app.quit_until = now + 1500000000
                 cmds.after(std.time.millis(1500), .ClearQuit)
             }
@@ -542,8 +546,15 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .RecoverPrompt => app.delivery.recover = true
         .NextCopy => if app.editing.is_none() && app.pending_submit.is_none() { app.next_copy = true }
         .CopyPrompt => copy_prompt_link(mut app)
-        .CancelPrompt => { app.review = .None; app.creating = .None }
-        .OpenPrompt => { if app.review is .Some(draft) { let value = draft.prompt.clone(); create_thread(mut app, value) } }
+        .CancelPrompt => if app.creating.is_none() { app.review = .None }
+        .DismissLink => app.link_error = ""
+        .OpenPrompt => {
+            if app.review is .Some(draft) {
+                let value = draft.prompt.clone()
+                let project = draft.project.clone()
+                create_thread(mut app, value, false, project)
+            }
+        }
         .Terminal => { toggle_terminal(mut app); terminal_focus(mut app, mut cmds) }
         .FocusTerminal => terminal_focus(mut app, mut cmds)
         .Pane(action) => { terminal_action(mut app, move action); terminal_focus(mut app, mut cmds) }
@@ -551,7 +562,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
 }
 
 pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
-    if preferences_draw(app, mut v) { return }
+    if preferences_draw(app, mut v) { quit_hint(app, mut v); link_warning(app, mut v); return }
     if app.nav.page.is_none() && app.nav.sheet.is_none() { v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .All) }
     if app.nav.page.is_none() && app.nav.sheet.is_none() && app.transcript.anchor != app.transcript.head {
         v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
@@ -560,10 +571,6 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
         v.stack("layers", ui.Box.fill()) { mut v =>
             let root = v.scope_id()
             command_keys(app, mut v, root)
-            if app.nav.page.is_none() && app.nav.sheet.is_none() && !app.palette.open && app.review.is_none() && app.models.picker == .Closed && app.side.menu == .None {
-                v.key(.F { n: 6 }, ui.Mods {}, .FocusHistory)
-                v.key(.F { n: 6 }, ui.Mods { shift: true }, .FocusHistory)
-            }
             if !app.palette.open && app.review.is_none() && app.find.open {
                 v.key(.Escape, ui.Mods {}, .FindClose)
                 v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))
@@ -583,6 +590,8 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             else if app.palette.open { palette_view(app, mut v, root, amount) }
             else if app.models.picker != .Closed { model_picker(app, mut v, picker_progress) }
             else if app.mentions is .Some(m) { mention_view(app, mut v, m) }
+            quit_hint(app, mut v)
+            link_warning(app, mut v)
         }
         return
     }

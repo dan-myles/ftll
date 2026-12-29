@@ -361,6 +361,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         }
     }
     if !snap { prefer_key_repeat() }
+    if !snap && !install_links() { std.sys.Stdio.eprintln("Could not install FTLL link handler") }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
     if !snap && wake is .Some(fd) { desk.wake = .Some(fd.borrow().raw_fd()) }
@@ -634,6 +635,12 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             }
             let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
             if !snap { input_method(mut desk.pages[i], mut r) }
+            if !snap && mac_changes(mut desk.pages[i].state, info.focused || desk.pages.len() == 1) { redraw = true }
+            if !snap && info.focused && check_spelling(mut desk.pages[i].state, r.window_handle(id)) { redraw = true }
+            if !desk.pages[i].state.spoken.is_empty() {
+                let words = std.mem.replace(mut desk.pages[i].state.spoken, "")
+                if !snap && info.focused { let _ = r.with_window(id) { mut w => let _ = w.a11y_announce(words, true) } }
+            }
             if live && start_side(mut desk, i) {
                 for page in desk.pages { r.invalidate(page.id) }
                 changed = true
@@ -741,7 +748,11 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 continue
             }
             let .Text(value) = event else { continue }
-            let action: Action = if value == "new-window" { .Open(focused) }
+            let action: Action = if value.starts_with("menu.") {
+                let i = for i in 0..desk.pages.len() { if desk.pages[i].id == focused { break i } } else { continue }
+                let .Some(msg) = ftll.ui.menu_action(desk.pages[i].state, value[5..value.len()]) else { continue }
+                .Page { id: focused, msg: move msg }
+            } else if value == "new-window" { .Open(focused) }
                 else if value == "swarm.start" { .Page { id: focused, msg: .Hub(.Command(12)) } }
                 else if value == "swarm.open" { .Page { id: focused, msg: .Hub(.Command(1)) } }
                 else if value == "swarm.stop" { .Page { id: focused, msg: .Hub(.Command(13)) } }
@@ -760,6 +771,9 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 }
             }
             registered = first
+        }
+        for page in desk.pages {
+            if page.id == focused { sync_menu(mut desk.menu, page.state); break }
         }
         if probe {
             ui.desktop.set_dock_badge(.Some("1")) catch { _ => { std.sys.Stdio.eprintln("Could not set Dock badge"); return 2 } }

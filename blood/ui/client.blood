@@ -82,7 +82,11 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
         for row in app.composer.queue { if row.id == id { ctx.queued = .Some(row.clone()); break } }
     }
     let events = Client.dispatch(command, ctx) catch {
-        Unavailable { reason } => { app.problem = .Raw(move reason); return false }
+        Unavailable { reason } => {
+            if command is .MessageSend || command is .QueueUpdate { app.spoken = "Message failed to send" }
+            app.problem = .Raw(move reason)
+            return false
+        }
     }
     if !(command is .ThreadLogins) { app.problem = .None }
     if !events.is_empty() && app.clear_request == .Some(app.serial) { app.clear_request = .None }

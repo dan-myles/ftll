@@ -185,7 +185,7 @@ priv fn shortcut_conflicts(app: App, mut entries: Vec<CommandEntry>) -> Map<str,
         let entry = entries[i]
         let id = entry.id.clone()
         if entry.chord == 0 || cleared.contains(id) { continue }
-        let key = Chord { key: .Char { ch: entry.chord }, mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
+        let key = Chord { key: entry_key(entry), mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
         if !disabled.contains((id.clone(),key)) { claimed.insert(key,id.clone()) }
     }
     for rule in app.keymap.rules {

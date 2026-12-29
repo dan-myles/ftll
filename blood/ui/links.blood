@@ -1,6 +1,6 @@
 namespace ftll.ui
 
-pub struct DraftLink { prompt: str, project: str = "" }
+pub struct DraftLink { prompt: str, project: str = "", name: str = "" }
 pub enum Destination { Thread(ftll.protocol.ThreadId), Draft(DraftLink) }
 pub struct InvalidLink { reason: str }
 
@@ -14,7 +14,7 @@ priv fn draft_link(query: str) -> DraftLink fails { InvalidLink } {
         let key = part[0..split]
         let value = ""
         if split < part.len() {
-            std.url.decode_component(part[split + 1..part.len()], mut value) catch {
+            std.url.decode_component(std.text.replace(part[split + 1..part.len()].clone(), "+", " "), mut value) catch {
                 std.Malformed {} => fail InvalidLink { reason: "That prompt link isn't encoded properly." }
             }
         }
@@ -62,20 +62,99 @@ pub fn destination(url: str) -> Destination fails { InvalidLink } {
 }
 
 pub fn follow_link(mut app: App, url: str) {
-    let target = destination(url) catch { InvalidLink { reason } => { app.problem = .Local(move reason); return } }
+    app.link_error = ""
+    let value = url.trim()
+    if value.len() <= 4096 && value.starts_with("ftll://") && value.contains("#") &&
+        !value.starts_with("ftll://new?") && !value.starts_with("ftll://thread/") {
+        if app.pairing_url.is_none() { app.pairing_url = .Some(ftll.protocol.credential.Secret.new(value.clone())) }
+        return
+    }
+    let target = destination(value) catch { InvalidLink { reason } => { app.link_error = move reason; return } }
+    if app.review.is_some() || app.pending_link.is_some() || app.pairing_url.is_some() || app.creating.is_some() || app.pending_submit.is_some() {
+        app.link_error = "Finish opening the current link first."
+        return
+    }
+    app.pending_link = .Some(move target)
+    resolve_link(mut app)
+}
+
+pub fn resolve_link(mut app: App) {
+    if app.pending_link.is_none() || app.preferences.setup.open { return }
+    if !app.side.loaded && (app.preferences.remote.live || app.preferences.host.active) { return }
+    let .Some(target) = std.mem.replace(mut app.pending_link, .None) else { return }
     match move target {
         .Thread(id) => {
+            if app.side.loaded && !app.side.list.index.contains(id) {
+                app.link_error = "This Construct doesn’t have that thread."
+                return
+            }
+            leave_areas(mut app)
+            app.preferences.open = false
             if id != app.thread { app.watch = .Some(move id) }
             else { app.transcript.follow = true }
         }
         .Draft(draft) => {
-            if app.project_id.value.is_empty() || (!draft.project.is_empty() && draft.project != app.project_id.value &&
-                std.text.lower(draft.project) != std.text.lower(app.project)) {
-                app.problem = .Local("This project isn't loaded.")
-                return
+            let name = draft.project.clone()
+            let found = false
+            let ambiguous = false
+            for project in app.side.list.projects {
+                if project.id.value == name || (name.is_empty() && project.id == app.project_id) {
+                    draft.project = project.id.value.clone()
+                    draft.name = project.name.clone()
+                    found = true
+                    ambiguous = false
+                    break
+                }
+                if name.is_empty() {
+                    if found || project.sidebar.archived || project.sidebar.scratch { continue }
+                } else if std.text.lower(project.name) != std.text.lower(name) { continue }
+                ambiguous = found
+                found = true
+                draft.project = project.id.value.clone()
+                draft.name = project.name.clone()
             }
+            if ambiguous { app.link_error = "Several projects share this name. Use the project ID in the link."; return }
+            if !found {
+                if app.project_id.value.is_empty() || (!name.is_empty() && name != app.project_id.value && std.text.lower(name) != std.text.lower(app.project)) {
+                    app.link_error = "This Construct doesn’t have the linked project."
+                    return
+                }
+                draft.project = app.project_id.value.clone()
+                draft.name = app.project.clone()
+            }
+            app.preferences.open = false
             app.review = .Some(move draft)
         }
+    }
+}
+
+pub fn review_pairing(mut app: App, move link: str) needs { Client } {
+    if app.preferences.vault.open || app.preferences.login.listing || !app.preferences.setup.busy.is_empty() {
+        link.zeroize()
+        app.link_error = "Finish the open setup or sign-in first."
+        return
+    }
+    if !app.preferences.setup.open {
+        link.zeroize()
+        app.link_error = "This Mac is already configured. Change its role in Settings before pairing."
+        return
+    }
+    app.preferences.setup.launch = false
+    app.preferences.setup.here = false
+    app.preferences.setup.pairing = true
+    app.preferences.setup.step = .Commander
+    app.preferences.error = ""
+    onboarding_update(mut app.preferences, .Link)
+    vault_update(mut app.preferences, .Input(move link))
+}
+
+priv fn link_warning(app: App, mut v: ui.View<Msg>) {
+    if app.link_error.is_empty() { return }
+    let t = app.theme
+    v.col("link-error", ui.Box { pad: ui.Insets.all(16.0), gap: 8.0, style: v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
+        ftll.design.paragraph(mut v, t, "message", t.word(app.link_error), t.ink)
+        ftll.design.button(mut v, t, "dismiss", "Dismiss", .DismissLink)
+        v.key(.Escape, ui.Mods {}, .DismissLink)
     }
 }
 
@@ -97,19 +176,24 @@ priv fn review_prompt(app: App, mut v: ui.View<Msg>, draft: DraftLink) {
         v.key(.Escape, ui.Mods {}, .CancelPrompt)
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.CancelPrompt)
+        v.describe_click_label("Cancel prompt review")
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("sheet", ui.Box { style: panel, max_w: ftll.design.SIZE_DIALOG, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
                 ftll.design.label(mut v, t, "title", t.word("Open this prompt?"), ftll.design.TEXT_TITLE, t.ink)
-                ftll.design.label(mut v, t, "destination", "${app.project} / New thread", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "destination", "${draft.name} / ${t.word("New thread")}", ftll.design.TEXT_UI, t.ink2)
                 ftll.design.label(mut v, t, "label", t.word("Message"), ftll.design.TEXT_UI_STRONG, t.ink)
                 v.scroll("preview", ui.Box { max_h: ftll.design.SIZE_SIDEBAR, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
                     v.text_box("text", draft.prompt, .Fill, .Hug, v.style(ui.Style { font: t.font(ftll.design.TEXT_READ), color: .Some(t.ink) }))
                 }
                 ftll.design.label(mut v, t, "review", t.word("Review the message before sending it to an agent."), ftll.design.TEXT_UI, t.ink2)
-                v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CancelPrompt, ftll.design.Button { tone: .Quiet })
-                    ftll.design.button(mut v, t, "open", t.word("Open draft"), .OpenPrompt, ftll.design.Button { tone: .Primary })
+                if app.creating.is_some() {
+                    ftll.design.label(mut v, t, "opening", t.word("Opening draft…"), ftll.design.TEXT_UI, t.ink2)
+                } else {
+                    v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CancelPrompt, ftll.design.Button { tone: .Quiet })
+                        ftll.design.button(mut v, t, "open", t.word("Open draft"), .OpenPrompt, ftll.design.Button { tone: .Primary })
+                    }
                 }
             }
             v.describe_dialog()

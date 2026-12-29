@@ -1,0 +1,47 @@
+namespace ftll.ui
+
+priv fn title_status(state: ftll.protocol.ThreadStatus) -> str {
+    match state {
+        .Idle => ""
+        .Running => "working"
+        .NeedsApproval => "waits for approval"
+        .NeedsInput => "needs an answer"
+        .Failed => "failed"
+        .Interrupted => "stopped"
+    }
+}
+
+pub fn window_title(app: App) -> str {
+    let title = "FTLL"
+    if app.side.list.index.lookup(app.thread) is .Some(i) {
+        let thread = app.side.list.rows[i].data
+        if !thread.title.trim().is_empty() { title = thread.title.clone() }
+        let state = title_status(thread.status)
+        if !state.is_empty() { title.push(", $state") }
+    }
+    let waiting = waiting_on_you(app)
+    if waiting > 0 { return "($waiting) $title" }
+    title
+}
+
+priv fn focus_region(mut app: App, back: bool, mut cmds: ui.Cmds<Msg>) {
+    let root = ui.key("page").child("layers").child("shell")
+    let side = app.sidebar && ftll.design.room(app.region_width).sidebar
+    let panel = app.nav.panel.is_some() && panel_width(app, app.region_width).is_some()
+    let index = if app.prompt_editor.focused { 2 } else { app.focus_region_index }
+    for _ in 0..4 {
+        index = (index + if back { 3 } else { 1 }) % 4
+        if (index == 0 && !side) || (index == 3 && !panel) { continue }
+        app.focus_region_index = index
+        app.transcript.keyboard_focus = index == 1
+        app.spoken = match index { 0 => "Sidebar", 1 => "Transcript", 2 => "Composer", _ => "Panel" }
+        let field = match index {
+            0 => root.child("navigation").child("toolbar").child("new")
+            1 => thread_body(app, thread_root(ui.key("page").child("layers"))).child("history").child("viewport")
+            2 => composer_field(app)
+            _ => root.child("workspace").child("panes").child("area-panel")
+        }
+        cmds.focus(field)
+        return
+    }
+}

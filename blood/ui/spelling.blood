@@ -1,0 +1,81 @@
+namespace ftll.ui
+
+pub struct Spelling {
+    revision: u64 = 0
+    checked: bool = false
+    words: Map<str,bool> = Map.new()
+    errors: Vec<ui.doc.Selection> = []
+    clicked: Option<ui.doc.Selection> = .None
+}
+
+pub fn spelling_enabled(app: App) -> bool {
+    let setting = app.preferences.device.get("appearance.spellcheck", .Global) ?? .Null
+    setting.as_bool() ?? true
+}
+
+// Keep byte ranges in document coordinates. Only pass individual prose words
+// to the system checker, never the contents of code spans, URLs or paths.
+pub fn prose_words(text: str) -> Vec<ui.doc.Selection> {
+    let words: Vec<ui.doc.Selection> = []
+    let ticks: u64 = 0
+    let i: u64 = 0
+    while i < text.len() && words.len() < 512 && i < 32768 {
+        let start = i
+        if text.byte(i) == 96 {
+            while i < text.len() && text.byte(i) == 96 { i += 1 }
+            if ticks == 0 { ticks = i - start } else if ticks == i - start { ticks = 0 }
+            continue
+        }
+        if ticks == 0 && (i == 0 || text.byte(i-1) == 10) {
+            let end = text[i..text.len()].find("\n") ?? (text.len() - i)
+            let line = text[i..i+end]
+            let code = line.trim()
+            if line.starts_with("    ") || line.starts_with("\t") || code.starts_with("$ ") || code.starts_with("/") ||
+                code.starts_with("let ") || code.starts_with("const ") || code.starts_with("fn ") || code.starts_with("def ") ||
+                code.contains(" = ") || code.contains("=>") || code.ends_with(";") || code.ends_with("{") {
+                i += end
+                continue
+            }
+        }
+        if ticks != 0 || text.byte(i) <= 32 { i += 1; continue }
+        while i < text.len() && text.byte(i) > 32 && text.byte(i) != 96 { i += 1 }
+        if i - start > 100 { continue }
+        let a = start
+        let b = i
+        while a < b && (text.byte(a) == 34 || text.byte(a) == 40) { a += 1 }
+        while b > a && (text.byte(b-1) == 34 || text.byte(b-1) == 33 || text.byte(b-1) == 44 ||
+            text.byte(b-1) == 46 || text.byte(b-1) == 58 || text.byte(b-1) == 63 || text.byte(b-1) == 41) { b -= 1 }
+        if b <= a + 1 { continue }
+        let valid = for n in a..b {
+            let c = text.byte(n)
+            if c >= 128 || (c >= 97 && c <= 122) || (n == a && c >= 65 && c <= 90) || c == 39 { continue }
+            break false
+        } else { true }
+        if valid { words.push(ui.doc.Selection { anchor: a, caret: b }) }
+    }
+    move words
+}
+
+priv fn spelling_click(mut editor: PromptEditor, x: f32, y: f32) {
+    let w = editor.line.layout
+    if !editor.marked.is_empty() || editor.spelling.revision != editor.doc.rev() || w.starts.len() < 2 { return }
+    let row = std.num.min(w.starts.len() - 2, (std.num.max(0.0, y - w.inset) / w.font.line_height).to_u64())
+    let origin = w.left - w.advances[w.starts[row]]
+    if x < w.left || x > origin + w.advances[w.starts[row + 1]] { return }
+    let at = wrap_hit(w, row, x)
+    for word in editor.spelling.errors {
+        if at >= word.start() && at <= word.end() { editor.spelling.clicked = .Some(word); break }
+    }
+}
+
+pub fn correct_word(mut app: App, word: ui.doc.Selection, move text: str) {
+    if app.prompt_editor.spelling.revision != app.prompt_editor.doc.rev() ||
+        !app.prompt_editor.marked.is_empty() || app.prompt_editor.doc.text() != app.draft { return }
+    draft_edit(mut app.prompt_editor, .Replace { selection: word, text: move text })
+    app.prompt_editor.follow = true
+    app.draft = app.prompt_editor.doc.to_str()
+    if app.editing.is_none() { retain_mentions(mut app) }
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+    app.suggestion = .None
+}

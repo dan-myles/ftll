@@ -52,8 +52,5 @@ priv fn side_tabs(app: App, mut v: ui.View<Msg>) {
             .Pass
         }
     }
-    for i in 0..s.tabs.len() {
-        if s.tabs[i] == app.thread { v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Side(.CloseTab(i))); break }
-    }
     if start + capacity < s.tabs.len() { icon_button(mut v, t, "later", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Later tabs"), .Side(.Tabs(start + 1))) }
 }

@@ -33,6 +33,7 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     switch_thread(mut app, thread.id.clone())
     leave_areas(mut app)
     app.watch = .None
+    if app.review is .Some(review) { app.project = review.name.clone() }
     app.review = .None
     app.project_id = thread.project.clone()
     app.status = thread.title.clone()
@@ -41,11 +42,12 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     true
 }
 
-priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs { Client } {
+priv fn create_thread(mut app: App, prompt: str, after_send: bool = false, destination: str = "") needs { Client } {
     if app.creating.is_some() { return }
-    if app.project_id.value.is_empty() { app.problem = .Local("Select a project first"); return }
+    let project = if destination.is_empty() { app.project_id.clone() } else { ftll.protocol.ProjectId { value: destination.clone() } }
+    if project.value.is_empty() { app.problem = .Local("Select a project first"); return }
     app.serial += 1
-    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: app.project_id.clone(), model: app.prompts.model.clone(), workspace: side_default_workspace(app, app.project_id) }
+    let command: ftll.protocol.CoreCommand = .ThreadCreate { project: project.clone(), model: app.prompts.model.clone(), workspace: side_default_workspace(app, project) }
     let context = RequestContext {
         thread: app.thread.clone(), window: app.transcript.host,
         running: false, serial: app.serial, ordinal: 0
@@ -53,7 +55,7 @@ priv fn create_thread(mut app: App, prompt: str, after_send: bool = false) needs
     let events = Client.dispatch(command, context) catch {
         Unavailable { reason } => { app.problem = .Raw(move reason); return }
     }
-    app.creating = .Some(Creation { after_send: if after_send { .Some(app.prompts.revision) } else { .None }, serial: app.serial, prompt: prompt.clone(), project: app.project_id.clone() })
+    app.creating = .Some(Creation { after_send: if after_send { .Some(app.prompts.revision) } else { .None }, serial: app.serial, prompt: prompt.clone(), project: move project })
     for event in events {
         if event is .Core(.ThreadCreated { thread }) { let _ = created(mut app, thread) }
         apply(mut app, event)
@@ -213,7 +215,7 @@ pub fn reject(mut app: App, serial: u64, reason: str) {
     }
     if app.models.request == .Some(serial) { app.models.request = .None; app.models.picker = .Closed }
     else if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
-    else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None }
+    else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None; app.spoken = "Message failed to send" }
     else if app.serial != serial { return }
     app.problem = .Raw(reason.clone())
 }

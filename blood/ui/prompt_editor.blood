@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct PromptEditor {
+    spelling: Spelling = Spelling {}
     thread: str = ""
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
     selection: ui.doc.Selection = ui.doc.Selection {}
@@ -122,6 +123,19 @@ priv fn draft_paint(e: PromptEditor, mut v: ui.View<Msg>, t: ftll.design.Theme, 
         } else {
             wrapped(mut v, t, e.line, if selection { e.selection.start() } else { 0 }, if selection { e.selection.end() } else { 0 }, i)
         }
+        if e.marked.is_empty() && e.spelling.revision == e.doc.rev() {
+            for word in e.spelling.errors {
+                let a = std.num.max(word.start(), w.stops[w.starts[i]])
+                let b = std.num.min(word.end(), w.stops[w.starts[i + 1]])
+                if a >= b { continue }
+                let x = origin + advance(w, a)
+                let end = origin + advance(w, b)
+                while x < end {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: y + h - 2.0, w: 2.0, h: 1.5 }, fill: t.failure })
+                    x += 3.5
+                }
+            }
+        }
         if !e.marked.is_empty() {
             let a = std.num.max(e.selection.start(), w.stops[w.starts[i]])
             let b = std.num.min(e.selection.start() + e.marked.len(), w.stops[w.starts[i + 1]])
@@ -147,6 +161,7 @@ priv fn draft_view(app: App, mut v: ui.View<Msg>, hint: str) {
             color: .Some(clear), font: t.font(ftll.design.TEXT_REPLY)
         })
         v.platform_field("draft", hint, app.draft, e.selection, app.prompts.revision, true, ui.FieldSpec { style: input, h: .Fill })
+        v.describe_label(hint)
         if e.marked.is_empty() { prompt_keys(app, mut v) }
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         let field = v.scope_id().child("draft")
@@ -159,6 +174,7 @@ priv fn draft_reply(e: PromptEditor, field: ui.Id, move event: ui.InputEvent, go
         .Key { key, .. } => {
             if ui.edit_key(key, event.mods) is .Pass && !(key is .Enter || key is .Up || key is .Down || key is .Space) { return .Pass }
         }
+        .Down { button: .Right, .. } if !goal && !e.spelling.errors.is_empty() => {}
         .Down { button: .Left, .. } | .Text | .Composing | .Focus | .Blur => {}
         .Wheel if e.line.layout.starts.len() > e.rows + 1 => {}
         .Move | .Up | .Cancel if e.dragging => {}
@@ -236,6 +252,10 @@ priv fn draft_input(mut app: App, move event: ui.InputEvent) needs { ui.WindowHo
         return
     }
     sync_draft(mut app)
+    if event.kind is .Down { button: .Right, .. } {
+        spelling_click(mut app.prompt_editor, event.x, event.y)
+        return
+    }
     let before = app.prompt_editor.doc.rev()
     editor_input(mut app.prompt_editor, mut app.clipboard, app.transcript.host, move event)
     if before != app.prompt_editor.doc.rev() {

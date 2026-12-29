@@ -239,6 +239,7 @@ priv fn docked_panel(app: App, mut v: ui.View<Msg>) {
         let overview = panel.area == .Hub
         let limit = hub_limit(v.width() - navigation_width(app, v.width()))
         v.rect("panel-grip", ui.Box { w: .Fixed(6.0), h: .Fill })
+        v.describe_label("Resize panel")
         v.on_drag { ev =>
             if overview {
                 if ev.kind == .Start { return .Some(.Hub(.Grip(width))) }
@@ -250,6 +251,8 @@ priv fn docked_panel(app: App, mut v: ui.View<Msg>) {
             .None
         }
         ftll.design.side_pane(mut v, t, "area-panel", width-6.0) { mut v => area_draw(app, mut v, panel) }
+        v.describe_pane_title("Panel")
+        v.on_input_masked(ui.InputMask.focus_change(), |move _event| .Pass)
     }
 }
 
@@ -336,7 +339,6 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                 if can_branch(app) { ftll.design.button(mut v, t, "side-quote", t.word("Side chat"), .SideQuote) }
             }
         }
-        if app.quit_until != 0 { v.label(t.word("Hold ⌘Q or press it again to quit")) }
         running_script(app, mut v)
         queue_view(app, mut v)
         transport(app, mut v)

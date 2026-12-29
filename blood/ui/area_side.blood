@@ -170,6 +170,16 @@ pub enum SideMsg {
     Move(u64)
 }
 
+priv fn thread_commands(mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "thread.copyLink", title: "Copy thread link", command: .Area(.Side, 12), chord: 'c', opt: true, shortcut: "⌥⌘C" })
+    entries.push(CommandEntry { id: "thread.copyId", title: "Copy thread ID", command: .Area(.Side, 13), chord: 'c', shift: true, shortcut: "⇧⌘C" })
+    entries.push(CommandEntry { id: "thread.copyBranch", title: "Copy branch name", command: .Area(.Side, 14) })
+    entries.push(CommandEntry { id: "thread.snoozeUntil", title: "Snooze thread until…", command: .Area(.Side, 15) })
+    entries.push(CommandEntry { id: "side.pin", title: "Pin or unpin thread", command: .Area(.Side, 5), chord: 'p', shift: true, shortcut: "⇧⌘P" })
+    entries.push(CommandEntry { id: "side.settle", title: "Settle or reopen thread", command: .Area(.Side, 6), chord: 's', shift: true, shortcut: "⇧⌘S" })
+    entries.push(CommandEntry { id: "side.shelve", title: "Archive thread", command: .Area(.Side, 7), chord: 'e', shortcut: "⌘E" })
+}
+
 priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "cli.install", title: "Install the ftll command in your terminal", command: .Area(.Side, 18) })
     entries.push(CommandEntry { id: "side.projects", title: "Browse projects", command: .Area(.Side, 8) })
@@ -187,13 +197,7 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
         }
     }
     if app.nav.page.is_none() && app.side.menu == .None && app.side.list.index.contains(app.thread) {
-        entries.push(CommandEntry { id: "thread.copyLink", title: "Copy thread link", command: .Area(.Side, 12), chord: 'c', opt: true, shortcut: "⌥⌘C" })
-        entries.push(CommandEntry { id: "thread.copyId", title: "Copy thread ID", command: .Area(.Side, 13), chord: 'c', shift: true, shortcut: "⇧⌘C" })
-        entries.push(CommandEntry { id: "thread.copyBranch", title: "Copy branch name", command: .Area(.Side, 14) })
-        entries.push(CommandEntry { id: "thread.snoozeUntil", title: "Snooze thread until…", command: .Area(.Side, 15) })
-        entries.push(CommandEntry { id: "side.pin", title: "Pin or unpin thread", command: .Area(.Side, 5), chord: 'p', shift: true, shortcut: "⇧⌘P" })
-        entries.push(CommandEntry { id: "side.settle", title: "Settle or reopen thread", command: .Area(.Side, 6), chord: 's', shift: true, shortcut: "⇧⌘S" })
-        entries.push(CommandEntry { id: "side.shelve", title: "Archive thread", command: .Area(.Side, 7), chord: 'e', shortcut: "⌘E" })
+        thread_commands(mut entries)
     }
     if app.connection == "Connected" {
         entries.push(CommandEntry { id: "project.new", title: "New project", command: .Area(.Side, 16) })
@@ -452,7 +456,6 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, t.word("Toggle sidebar"), .Sidebar)
             icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Previous thread"), .Side(.History(false)))
             icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Next thread"), .Side(.History(true)))
-            if app.side.menu == .None { v.key(.F { n: 2 }, ui.Mods {}, .Side(.RenameCurrent)) }
             v.spacer("flex", .Fill, .Hug)
             icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, t.word("New thread"), .Side(.Show(.New)))
         }

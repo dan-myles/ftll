@@ -48,7 +48,7 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
                         for errand in today.errands {
                             let state = match errand.state { .Starting => t.word("Starting"), .Running => t.word("Running"), .Finished => t.word("Finished"), .Failed => t.word("Failed"), .Partial => t.word("Partial") }
                             ftll.design.row(mut v, t, "errand-${errand.id}", errand.id, ftll.design.Row { meta: state })
-                            if errand.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
+                            if errand.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label("Open errand ${errand.id}") }
                         }
                     }
                 } else if c.tab == 1 {
@@ -85,6 +85,7 @@ priv fn pause_sheet(mut v: ui.View<Msg>, app: App) {
         v.key(.Escape, ui.Mods {}, .Construct(.Cancel))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Construct(.Cancel))
+        v.describe_click_label("Cancel pause")
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.col("choices", ui.Box { max_w: 456.0, pad: ui.Insets.all(24.0), gap: 14.0,
                 style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Pane, 3.0) }) }) { mut v =>
@@ -101,6 +102,8 @@ priv fn pause_sheet(mut v: ui.View<Msg>, app: App) {
                         ftll.design.label(mut v, t, "label", labels[i], ftll.design.TEXT_READ, t.ink)
                     }
                     v.on_click(.Construct(.Duration(i)))
+                    v.describe_click_label(labels[i])
+                    v.describe_radio(c.duration == i)
                     ftll.design.rule(mut v, t, "rule-$i")
                 }
                 v.row("stop-row", ui.Box { align: .Center }) { mut v =>
