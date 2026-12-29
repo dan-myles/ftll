@@ -154,6 +154,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub)
             if route.path.starts_with("swarms") {
                 app.construct.swarm = SwarmPage { projects: app.construct.swarm.projects.clone() }
+                app.construct.queue_feed = area_follow(mut app, .Construct, .SubscribeQueue)
                 if route.path == "swarms-promote" {
                     app.construct.swarm.creating = true
                     app.construct.swarm.promote = .Some(app.thread.clone())
@@ -281,7 +282,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
 
 priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
     if event is .Core(.ItemUpserted { item }) { visual_record(mut app, item) }
-    if !app.construct.active { return }
+    if !app.construct.active && app.construct.queue_feed == 0 { return }
     match event {
         .Core(.RunStarted { run }) if app.construct.session.thread == .Some(run.thread.clone()) => app.construct.session.state.working = .Some("Working")
         .Core(.RunFinished { thread, .. }) if app.construct.session.thread == .Some(thread.clone()) => app.construct.session.state.working = .None
@@ -315,7 +316,12 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 }
                 app.construct.hubs = value.clone()
             }
-            if !app.construct.active { return }
+            if !app.construct.active {
+                if id == app.construct.queue_feed && item is .Plain(.Queue { value }) {
+                    app.construct.session.state.queue = value.entries.clone()
+                }
+                return
+            }
             if id == app.construct.queue_feed && item is .Plain(.Queue { value }) { app.construct.brief = value.brief.clone() }
             let size = app.construct.size
             match try app.construct.session.ingest(item, std.perf.now_ns() / 1000000, size) {

@@ -66,7 +66,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     app.construct.swarm.projects.push(ftll.protocol.Project { id: app.project_id.clone(), name: "ftll", path: "ftll", created_at: 0 })
     let crew: Vec<ftll.protocol.hub.project.Worker> = []
     for title in ["Palette search ranks recent threads", "Keybindings table", "Port the diff view"] {
-        crew.push(ftll.protocol.hub.project.Worker { title: title.clone(), thread: ftll.protocol.ThreadId { value: title.clone() },
+        crew.push(ftll.protocol.hub.project.Worker { machine: .Some(ftll.protocol.MachineId { value: "studio" }), title: title.clone(), thread: ftll.protocol.ThreadId { value: title.clone() },
             status: if crew.is_empty() { .Running } else if crew.len() == 1 { .NeedsInput } else { .Idle } })
     }
     app.construct.hubs.hubs.push(ftll.protocol.hub.project.Hub { project: app.project_id.clone(), enabled: true, state: .Working,
@@ -77,10 +77,26 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         settings: ftll.protocol.hub.project.Settings { goal: .Some(if named { "Close the core parity gaps with T3 Code, one at a time." } else { "Verify desktop builds on every supported platform." }) },
         project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
         turns: 4, session_started_at: 0, created_at: 0, crew })
+    app.construct.swarm.named = name == "named-swarms"
+    if name == "swarms" {
+        app.now_ms = 1000000000
+        app.construct.hubs.hubs[0].session_started_at = app.now_ms
+        app.construct.hubs.hubs[0].workers[1].status = .Running
+        app.construct.hubs.captains[0].created_at = app.now_ms
+        app.construct.hubs.hubs.push(ftll.protocol.hub.project.Hub { project: ftll.protocol.ProjectId { value: "Triage tool failures" },
+            enabled: true, paused: true, state: .Idle, turns: 1, session_started_at: app.now_ms - 10800000,
+            settings: ftll.protocol.hub.project.Settings { goal: .Some("Group repeated errors and suggest fixes") } })
+        app.construct.hubs.captains.push(ftll.protocol.captain.Captain { id: ftll.protocol.captain.CaptainId { value: "snaps" },
+            name: "Rune snapshots", archived: .Some(true), project: app.project_id.clone(), state: .Off, runs_on: .Any,
+            turns: 2, session_started_at: 0, created_at: app.now_ms - 86400000,
+            settings: ftll.protocol.hub.project.Settings { goal: .Some("Refresh the desktop snapshots after the font change.") } })
+    }
     app.hub.snapshot = app.construct.hubs.clone()
     app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
     if named && name != "named-swarms" {
         app.construct.swarm.selected = "parity"
+        app.construct.session.state.queue.push(ftll.protocol.QueueEntry { key: "shortcut", kind: .Question, at: 0,
+            title: "Which shortcut should open the palette?", thread: .Some(app.construct.hubs.captains[0].crew[1].thread.clone()), in_thread: .Some(true) })
         item(mut app, .UserMessage { text: "Work down the core rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
         item(mut app, .AssistantMessage { text: "Three agents are out on studio. Each has CREW.md, so each runs the parity checker before it reports. I’ll review each as it lands.", streaming: false })
         if name == "named-swarm-settings" || name == "named-swarm-repositories" {
