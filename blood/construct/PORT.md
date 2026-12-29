@@ -162,3 +162,9 @@ Two separate Haiku checks covered the other automation actions.
   took “key” to mean a key in the instructions and added an explanation.
   The batch counted successful turns, without checking the reply format.
   This used eight gateway requests.
+
+Rust schedules the same captain completion wake even when the captain
+already read the worker’s answer. In the reference, `captain/inbox.rs`
+records each ordinary crew finish. After the current wake settles,
+`captain/wake.rs` claims those pending events. The second report depends
+on what the model says on that turn.

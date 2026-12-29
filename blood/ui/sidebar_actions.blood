@@ -481,8 +481,23 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Jobs => side_jobs(mut app, .CloneList { machine: .None })
         .PollClones(generation) => poll_clones(mut app, generation, mut cmds)
         .StopClone(job, machine) => if app.side.menu == .Jobs { side_jobs(mut app, .CloneCancel { job, machine }) }
-        .Member(p) => {
-            if app.side.setup.members.remove(p).is_none() { app.side.setup.members.insert(p, true) }
+        .EditRepositories(owner) => {
+            if app.side.menu != .Workspace(owner) || owner >= app.side.list.projects.len() { return }
+            let project = app.side.list.projects[owner]
+            let level = ftll.protocol.settings.Level.Project { project: project.id.clone() }
+            let key = ftll.protocol.settings.REPOSITORIES
+            let empty = (app.preferences.synced.get(key, level) ?? .Null).len() == 0
+            app.side.menu = .None
+            app.side.list.release_order()
+            if !app.preferences.targets.contains(level) { app.preferences.targets.push(level.clone()) }
+            cmds.send(.Preferences(.Page(.Worktrees)))
+            cmds.send(.Preferences(.Target(move level)))
+            cmds.send(.Preferences(.Catalog(.Open(key.clone()))))
+            if empty {
+                cmds.send(.Preferences(.Catalog(.Change(0, 0, project.id.value.clone()))))
+                cmds.send(.Preferences(.Catalog(.Change(0, 1, ftll.protocol.project_slug(project.name) ?? ""))))
+                cmds.send(.Preferences(.Catalog(.Add)))
+            }
         }
         .Workspace(p, worktree) => side_workspace(mut app, p, worktree)
         .Submit => {

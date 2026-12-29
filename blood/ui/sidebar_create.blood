@@ -12,7 +12,6 @@ pub struct SideSetup {
     repos: Vec<ftll.protocol.HostRepo> = []
     note: str = ""
     jobs: Vec<ftll.protocol.CloneJob> = []
-    members: Map<u64, bool> = Map.new()
 }
 
 priv fn side_can_move(s: SideList, p: u64) -> bool {
@@ -173,6 +172,14 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
         side_option(mut v,t,t.word("Cancel"),.Cancel)
         return
     }
+    let level = ftll.protocol.settings.Level.Project { project: projects[owner].id.clone() }
+    let count = (app.preferences.synced.get(ftll.protocol.settings.REPOSITORIES, level) ?? .Null).len()
+    if count > 0 {
+        let title = if t.language == .Spanish { "Empezar con $count repositorios" } else { "Start with $count repositories" }
+        ftll.design.button(mut v,t,"start",title,.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
+        side_option(mut v,t,if t.language == .Spanish { "Editar repositorios…" } else { "Edit repositories…" },.EditRepositories(owner))
+        return
+    }
     if app.side.setup.pick_host {
         ftll.design.rule(mut v,t,"line")
         v.row("actions",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -183,18 +190,14 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
         }
         return
     }
-    for p in 0..projects.len() {
-        let project = projects[p]
-        if p == owner || project.sidebar.scratch || project.sidebar.archived { continue }
-        side_link(mut v, t, "member-$p", project.name, .Member(p), ftll.design.GLYPH_FOLDER, if app.side.setup.members.contains(p) { "✓" } else { "" })
-    }
-    if app.side.setup.members.is_empty() {
-        ftll.design.button(mut v,t,"start",t.word("Start in project folder"),.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
-        if projects[owner].git != .Some(false) {
-            ftll.design.field(mut v, t, "base", t.word("Base branch (optional)"), app.side.edit, { move text => .Side(.Edit(move text)) })
-            side_option(mut v, t, t.word("New worktree"), .Workspace(owner, true))
+    ftll.design.button(mut v,t,"start",t.word("Start in project folder"),.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
+    if projects[owner].git != .Some(false) {
+        ftll.design.field(mut v, t, "base", t.word("Base branch (optional)"), app.side.edit, { move text => .Side(.Edit(move text)) })
+        side_option(mut v, t, t.word("New worktree"), .Workspace(owner, true))
+        if projects.len() > 1 {
+            side_option(mut v,t,if t.language == .Spanish { "Agrupar repositorios…" } else { "Group repositories…" },.EditRepositories(owner))
         }
-    } else { side_option(mut v, t, if t.language == .Spanish { "Empezar con ${app.side.setup.members.len() + 1} repositorios" } else { "Start with ${app.side.setup.members.len() + 1} repositories" }, .Workspace(owner, false)) }
+    }
 }
 
 priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
@@ -209,25 +212,14 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
     }
     let project = app.side.list.projects[owner].id.clone()
     let workspace: ftll.protocol.WorkspaceChoice = .Local
-    if !app.side.setup.members.is_empty() {
-        let members: Vec<ftll.protocol.Repository> = []
-        let indexes: Vec<u64> = [owner]
-        for i in 0..app.side.list.projects.len() { if app.side.setup.members.contains(i) { indexes.push(i) } }
-        for i in indexes {
-            let item = app.side.list.projects[i]
-            let .Some(folder) = ftll.protocol.project_slug(item.name) else { app.problem = .Local("Choose a project with a valid folder name"); return }
-            members.push(ftll.protocol.Repository { project: item.id.clone(), folder: move folder })
-        }
-        ftll.protocol.check_layout(project, members) catch { e => { app.problem = .Local(e.message.clone()); return } }
-        workspace = .Repositories { members: move members }
-    } else if worktree {
+    if worktree {
         let base = app.side.edit.trim()
         workspace = .NewWorktree { base: if base.is_empty() { .None } else { .Some(base.clone()) } }
     }
     let on_: ftll.protocol.placement.Place = if app.side.setup.machine is .Some(id) { .Machine { machine: id.clone() } } else { .Auto }
     let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: project.clone(), model: app.prompts.model.clone(), workspace: move workspace, on_: move on_ }))
     app.side.place_request = .Some((serial, project.clone(), app.side.setup.machine.clone()))
-    if !app.side.setup.pick_host && app.side.setup.members.is_empty() {
+    if !app.side.setup.pick_host && app.preferences.synced.get(ftll.protocol.settings.REPOSITORIES, .Project { project: project.clone() }).is_none() {
         app.side.workspace_request = .Some((serial, move project, worktree))
     }
     app.side.opening = .Some(serial)

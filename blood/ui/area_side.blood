@@ -150,7 +150,7 @@ pub enum SideMsg {
     Leave(u64)
     Peek(u64, u64, f32)
     StopClone(str, Option<ftll.protocol.MachineId>)
-    Member(u64)
+    EditRepositories(u64)
     WorkspaceOptions
     Workspace(u64, bool)
     Submit
