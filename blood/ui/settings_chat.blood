@@ -1,0 +1,85 @@
+namespace ftll.ui
+
+priv fn chat_picker(mut p: Preferences, level: ftll.protocol.settings.Level, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    if !p.open || p.page != .Chat || p.searching || p.directory || !p.targets.contains(level) { return }
+    let close = p.menu == "models.default" && p.level == level
+    p.level = level.clone()
+    p.refresh_rows()
+    let row = settings_content(.Chat).child(target_name(level))
+    if close {
+        cmds.focus(row.child("line").child("pick"))
+        return
+    }
+    p.menu = "models.default"
+    refresh_providers(mut p)
+    cmds.focus(row.child("options").child("value"))
+}
+
+priv fn chat_default(app: App, d: ftll.protocol.settings.Def, level: ftll.protocol.settings.Level, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let es = t.language == .Spanish
+    let p = app.preferences
+    let configured = p.synced.get(d.key, level)
+    let title = if level is .Global { settings_word(t, d.title) } else { scope_title(app, level) }
+    let detail = match level {
+        .Global => if es { "Si no hay modelo, deja que el agente elija." } else { "Let the agent choose when no model is set." }
+        .Project if configured.is_some() => if es { "Solo hilos nuevos" } else { "New threads only" }
+        .Project => if es { "Usa el valor del equipo o de la flota." } else { "Uses the machine or fleet default." }
+        .Machine => if es { "Se usa si el proyecto no elige un modelo." } else { "Used unless the project chooses a model." }
+    }
+    let label = if configured is .Some(value) && value.as_str() is .Some(id) { id.clone() }
+        else if p.remote.live && !p.remote.loaded { t.word("Waiting for the construct") } else { t.word("Automatic") }
+    let id = target_name(level)
+    ftll.design.rule(mut v, t, "before-$id")
+    v.col(id, ui.Box {}) { mut v =>
+        v.row("line", ui.Box { min_h: ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X1, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "title", title, ftll.design.FONT_BODY_STRONG, t.ink)
+                ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.FONT_UI)
+            }
+            let style = v.style(ui.Style { border_w: 1.0, border: .Some(t.line_strong), radius: ftll.design.RADIUS_CONTROL, ..t.interactive(t.base, .Rest) })
+            v.row("pick", ui.Box { w: .Fixed(ftll.design.SIZE_MENU), h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style }) { mut v =>
+                v.text_box("label", label, .Fill, .Fixed(t.font(ftll.design.TEXT_UI).line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
+                ftll.design.icon(mut v, "arrow", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+            }
+            v.on_click(.Preferences(.ChatPicker(level.clone())))
+            v.describe_click_label("$title · $label")
+        }
+        if p.level == level && p.menu == d.key {
+            v.col("options", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets { bottom: ftll.design.SPACE_X3 } }) { mut v =>
+                let text = if p.editing == d.key { p.draft.clone() } else if configured.is_some() { label.clone() } else { "" }
+                ftll.design.field(mut v, t, "value", t.word("Default model"), text, |move s| .Preferences(.Edit(d.key.clone(), move s)))
+                v.describe_label("$title · ${t.word("Default model")}")
+                v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
+                if p.editing == d.key { ftll.design.button(mut v, t, "save", t.word("Save"), .Preferences(.Save(d.key.clone()))) }
+                if configured.is_some() { ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None))) }
+                if p.browser.loading { ftll.design.label(mut v, t, "loading", t.word("Loading models…"), ftll.design.TEXT_UI, t.ink2) }
+                model_choices(p, d, t, mut v)
+            }
+        }
+    }
+}
+
+priv fn chat_settings(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let es = t.language == .Spanish
+    let .Some(d) = ftll.protocol.settings.def("models.default") else { return }
+    ftll.design.paragraph(mut v, t, "about", if es { "Valores predeterminados para las conversaciones nuevas." } else { "Defaults for new conversations." }, t.ink2)
+    for group in 0..3 {
+        let first = true
+        for level in app.preferences.targets {
+            let index = match level { .Global => 0, .Project => 1, .Machine => 2 }
+            if group != index || !d.levels.allows(level) { continue }
+            if first {
+                let heading = if group == 0 { settings_word(t, d.section) }
+                    else if group == 1 { if es { "Ajustes por proyecto" } else { "Project overrides" } }
+                    else if es { "Ajustes por equipo" } else { "Machine overrides" }
+                v.spacer("gap-$group", .Fill, .Fixed(if group == 0 { ftll.design.SPACE_X2 } else { ftll.design.SPACE_X4 }))
+                ftll.design.label(mut v, t, "section-$group", heading, ftll.design.FONT_BODY_STRONG, t.ink)
+                v.describe_heading()
+                first = false
+            }
+            chat_default(app, d, level, mut v)
+        }
+    }
+}

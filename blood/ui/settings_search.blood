@@ -44,6 +44,7 @@ priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs {
     p.select(page)
     load_service(mut p)
     let content = settings_content(page)
+    if key == "models.default" { chat_picker(mut p, .Global, mut cmds); return }
     if language {
         cmds.focus(content.child("language").child("input").child("choice").child("trigger").child("action"))
         return
@@ -122,6 +123,7 @@ priv fn settings_results(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Ms
         else if count == 1 { if spanish { "1 ajuste" } else { "1 setting" } }
         else if spanish { "$count coincidencias en todos los ajustes." } else { "$count matches across all settings." }
     ftll.design.paragraph(mut v, t, "summary", summary, t.ink2)
+    v.describe_live_polite()
     v.row("filter", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, min_h: ftll.design.SIZE_RAIL }) { mut v =>
         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SEARCH, t.ink2)
         ftll.design.field(mut v, t, "search", if spanish { "Buscar un ajuste" } else { "Find a setting" }, p.query, |move q| .Preferences(.Query(move q)))

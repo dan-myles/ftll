@@ -58,7 +58,8 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
     }
     let lost = !p.targets.contains(p.level)
     if lost { p.level = .Global; p.refresh_rows() }
-    if p.open && p.page == .Providers && !p.searching && !p.directory && (lost || previous != provider_machine(p)) { queue_providers(mut p) }
+    let browsing = p.page == .Providers || (p.page == .Chat && p.menu == "models.default")
+    if p.open && browsing && !p.searching && !p.directory && (lost || previous != provider_machine(p)) { queue_providers(mut p) }
 }
 
 priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {

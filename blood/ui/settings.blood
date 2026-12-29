@@ -41,6 +41,7 @@ pub struct Preferences {
     open: bool = false
     page: ftll.protocol.settings.Page = .General
     directory: bool = false
+    from_directory: bool = false
     searching: bool = false
     query: str = ""
     rows: Vec<ftll.protocol.settings.Def> = []
@@ -169,6 +170,7 @@ pub enum PreferenceAction {
     ClearSearch
     ChangeConnection
     Page(ftll.protocol.settings.Page)
+    ChatPicker(ftll.protocol.settings.Level)
     Target(ftll.protocol.settings.Level)
     Menu(str)
     Edit(str, str)
@@ -204,6 +206,7 @@ fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page) {
     p.fleet.health.expanded = false
     p.page = page
     p.directory = false
+    p.from_directory = false
     p.searching = false
     p.query = ""
     p.level = .Global
@@ -273,6 +276,12 @@ priv fn start_setup_ticks(mut ob: Onboarding, reduced: bool, mut cmds: ui.Cmds<M
 }
 
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
+    if action is .Edit("models.default", _) || action is .Save("models.default") || action is .Set("models.default", _) {
+        let current = app.preferences
+        if !current.open || current.page != .Chat || current.menu != "models.default" || !current.targets.contains(current.level) { return }
+    }
+    if action is .Query && !app.preferences.directory && !app.preferences.searching { return }
+    if action is .ClearSearch && !app.preferences.searching { return }
     if action is .SetupTick(start) {
         let ob = app.preferences.setup
         if !ob.open || ob.work_start != start || ob.busy.is_empty() { return }
@@ -459,7 +468,16 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             else if !p.menu.is_empty() { p.menu = "" }
             else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = .None }
             else if p.configure_slack && !p.searching { p.configure_slack = false; p.refresh_rows() }
-            else if p.directory || p.searching { let page = p.page; p.select(page); refresh_providers(mut p) }
+            else if p.directory || p.searching {
+                let origin = if p.from_directory || p.directory { "all" } else { "find" }
+                p.directory = false
+                p.searching = false
+                p.from_directory = false
+                p.query = ""
+                p.refresh_rows()
+                refresh_providers(mut p)
+                cmds.focus(ui.key("page").child("preferences").child("settings").child("pages").child(origin))
+            }
             else { p.open = false }
         }
         .Page(page) => {
@@ -468,8 +486,11 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             load_service(mut p)
         }
         .Directory => {
+            let level = p.level.clone()
             let page = p.page
             p.select(page)
+            p.level = move level
+            p.from_directory = true
             p.directory = true
             cmds.focus(ui.key("page").child("directory-layer").child("directory").child("center").child("panel").child("search"))
         }
@@ -479,11 +500,14 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             connection_update(mut p, .Change, mut cmds)
         }
         .Search => {
-            p.mac.review = .None; p.mac.typed = ""
-            p.services.review = .None
-            p.searching = true
-            p.directory = false
-            p.refresh_rows()
+            if !p.searching {
+                p.mac.review = .None; p.mac.typed = ""
+                p.services.review = .None
+                p.services.form = ToolForm {}
+                p.searching = true
+                p.directory = false
+                p.refresh_rows()
+            }
             focus_settings_search(mut cmds)
         }
         .Match(key) => open_match(mut p, key, mut cmds)
@@ -502,6 +526,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             p.refresh_rows()
             translated_search(mut p, app.theme)
         }
+        .ChatPicker(level) => chat_picker(mut p, level, mut cmds)
         .Target(level) => {
             if p.targets.contains(level) {
                 p.level = move level

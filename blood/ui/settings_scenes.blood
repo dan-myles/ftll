@@ -34,7 +34,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
             net.reach = .Some(reach)
             .Network(move net)
         }
-        .Provider(.List { machine }) if state.page == .Providers => {
+        .Provider(.List { machine }) if state.page == .Providers || state.page == .Chat => {
             let catalog = sample_model_catalog()
             if machine is .Some(id) { catalog.machine = id.clone() }
             .Provider(.Catalog { catalog })
@@ -180,6 +180,12 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
             let layout = std.json.Value.parse(r#"[{"project":"ftll","folder":"crates/ftll"},{"project":"website","folder":"apps/website"}]"#) ?? .Null
             p.synced.put(ftll.protocol.settings.REPOSITORIES, primary_project, .Some(move layout))
         }
+    }
+    if p.page == .Chat {
+        p.targets[2] = .Machine { machine: ftll.protocol.MachineId { value: "studio" } }
+        p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "pi" } })
+        p.synced.put("models.default", .Global, .Some(.Str { value: "opencode/big-pickle" }))
+        p.synced.put("models.default", .Project { project: ftll.protocol.ProjectId { value: "website" } }, .Some(.Str { value: "anthropic/claude-sonnet-4-5" }))
     }
     if p.page == .WorkerTools { workers_scene(mut p) }
     if p.page == .Diagnostics { health_scene(mut p, app.now_ms) }

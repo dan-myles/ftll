@@ -5,9 +5,9 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | Reference | Blood implementation | Remaining differences |
 | --- | --- | --- |
 | settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
-| settings/navigation.rs | settings_view, settings_directory, settings_search | Responsive tabs, two or four columns, translated search, Return to open a match and directory handoff. History and focus restoration differ. |
+| settings/navigation.rs | settings_view, settings_directory, settings_search | Responsive tabs, two or four columns, translated search, Return to open a match and directory handoff. Dismissing search or All settings preserves the selected override and requests focus on the originating button. Result counts have polite live announcements. Focus restoration in the native window remains unverified. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
-| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. The shared shortcut_editor records, removes, filters and resets shortcuts. The General footer reads the desktop version. Some translations remain incomplete. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
+| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. The shared shortcut_editor records, removes, filters and resets shortcuts. The General footer reads the desktop version. settings_chat lists the fleet default followed by project and machine overrides. Opening a row requests a catalog for that scope. Some translations remain incomplete. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
 | settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. English uses a 12-hour clock and Spanish keeps the 24-hour clock. Edits use the protocol clock format. Preset wrapping and pause layout differ. |
 | settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
 | settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider search matches names and IDs, with eight results and Return on a single match. Subscription methods are rechecked on the Construct. The provider sheet and custom model layout differ. |
@@ -20,7 +20,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/diagnostics.rs | settings_diagnostics, settings_fleet | Automatic online checks, per-machine results, report expansion and OpenCode repair with a fresh check after success or failure. Live repair unverified. Grouping of notes differs. |
 | settings/diagnostics/summary.rs | settings_summary | Connection, store integrity, active runs, build and device readiness and doctor totals. Time formatting and indicators differ. |
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. settings_account_refresh tracks pending machine copies and requests the catalog again after application. Live conflicts refresh values without retry because the UI receives no typed conflict code. The confirmation points to Chat, where the schema places the default model. |
-| settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles long polling, explicit device code copy and HTTPS link copy on local or remote connections. Opening the browser requires a live fleet snapshot matching the local home machine, including during setup. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
+| settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles long polling, explicit device code copy and HTTPS link copy on local or remote connections. Opening the browser requires a live fleet snapshot matching the local home machine, including during setup. settings_questions checks required answers, masks free text and follows conditions one question at a time. The desktop reports failure to open the current sign-in page. Live browser launch remains unverified. |
 | settings/repositories.rs | settings_repositories, settings_projects | Owner stays first, project search excludes current members, up to eight folders with inline layout validation. Draft remains until a matching revision and value arrive. Choices stack vertically. |
 | settings/scenes.rs | settings_scenes, settings_service_scenes, settings_motion | All requested reference names render. Fixtures and data density differ. |
 | settings/secrets.rs | settings_vault, settings_store, settings_secrets | Masked entry, rotation and removal with the reviewed policy revision, private entries without a policy revision, helper and built-in store switching, lock and moved-host recovery, duplicate reference filtering. Owner and readability columns, 1Password guidance, previous host date, recovery after Verify and a masked replacement sheet. The date uses the current local offset. Live helper unverified. |
@@ -60,6 +60,8 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 An isolated update exercise intercepted all commands. It checked rejection of a stale rollout version, refusal of direct install with clients, duplicate submission prevention, recovery after refusal, a client-free update, the local app download request and a confirmed channel change. The eight timed update frames were captured again after the new layout.
 
 A scripted vault check covered English and Spanish last-use dates, recovery after Verify, locked provider actions, agent secrets in a separate store and closing the masked replacement sheet. The desktop rendered all six Secrets scenes in both themes and an additional Spanish helper scene. No live vault was opened.
+
+A Chat exercise checked machine selection, manual model entry, reset, opening from search, stale catalog rejection and a failed write without changing the confirmed default. The navigation exercise dismissed directory and direct searches, ignored late typing and saved and reset a project override on the original project.
 
 A temporary in-memory sign-in exercise checked link copy on local and remote connections, browser handoff for a confirmed local match, rejection of unknown or mismatched machines and rejection of insecure or malformed links. No browser or system clipboard was used.
 
@@ -206,11 +208,11 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-appearance | 6.85 | 7.99 | Sidebar, tabs, type, controls and section spacing |
 | settings-backups | 7.29 | 8.26 | Dates, retention rows and export controls |
 | settings-backups-first | 6.04 | 7.13 | Dates, retention rows and export controls |
-| settings-chat | 6.65 | 7.65 | Sidebar, tabs, type, controls and section spacing |
+| settings-chat | 6.81 | 7.86 | Sidebar, tabs, type, controls and section spacing |
 | settings-diagnostics | 6.9 | 8.86 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs | 5.44 | 6.51 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs-split | 5.78 | 6.78 | Sidebar, tabs, type, controls and section spacing |
-| settings-directory | 7.59 | 7.7 | Sidebar, tabs, type, controls and section spacing |
+| settings-directory | 7.57 | 7.68 | Sidebar, tabs, type, controls and section spacing |
 | settings-general | 6.8 | 7.78 | Sidebar, tabs, type, controls and section spacing |
 | settings-keybindings | 6.97 | 9.61 | Sidebar, tabs, type, controls and section spacing |
 | settings-machines | 7.31 | 8.42 | Machine list, network and role controls |
@@ -221,7 +223,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-providers | 7.85 | 8.85 | Sidebar, tabs, type, controls and section spacing |
 | settings-providers-text | 8.05 | 9.28 | Sidebar, tabs, type, controls and section spacing |
 | settings-repositories | 7.21 | 8.24 | Sidebar, tabs, type, controls and section spacing |
-| settings-search | 6.55 | 7.79 | Sidebar, tabs, type, controls and section spacing |
+| settings-search | 6.52 | 7.77 | Sidebar, tabs, type, controls and section spacing |
 | settings-secrets | 6.83 | 8.22 | Store overview, policy rows, audit details |
 | settings-secrets-access | 7.59 | 8.63 | Store overview, policy rows, audit details |
 | settings-secrets-add | 7.02 | 8.32 | Store overview, policy rows, audit details |

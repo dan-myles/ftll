@@ -20,7 +20,7 @@ priv fn queue_providers(mut p: Preferences) {
 }
 
 priv fn refresh_providers(mut p: Preferences) needs { Client } {
-    if p.page != .Providers || !p.open || p.searching { return }
+    if (p.page != .Providers && p.page != .Chat) || !p.open || p.searching { return }
     if p.remote.live { queue_providers(mut p); return }
     let machine = provider_machine(p)
     let reply = Client.preferences(.Provider(.List { machine: machine.clone() }), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }

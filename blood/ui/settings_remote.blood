@@ -225,7 +225,8 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if asked is .Slack(list) { directory_result(mut app.preferences, list, input); return }
     if asked is .GitHubBudget && (!app.preferences.open || app.preferences.page != .SourceControl) { return }
     if asked is .BrowseProviders(level, machine) {
-        if !app.preferences.open || app.preferences.page != .Providers || app.preferences.searching || app.preferences.level != level { return }
+        let chat = app.preferences.page == .Chat && app.preferences.menu == "models.default"
+        if !app.preferences.open || (!chat && app.preferences.page != .Providers) || app.preferences.searching || app.preferences.level != level { return }
         app.preferences.browser.loading = false
         if input is .Reply(_, .Provider(.Catalog { catalog })) {
             if machine is .Some(id) && catalog.machine != id {

@@ -210,7 +210,7 @@ priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
     ftll.design.button(mut v, t, "hide", t.word("Close models"), .Preferences(.Menu(d.key.clone())))
     let query = if p.editing == d.key { std.text.lower(p.draft.trim()) } else { "" }
     let found: u64 = 0
-    let items = if p.page == .Providers {
+    let items = if p.page == .Providers || p.page == .Chat {
         let .Some(catalog) = p.browser.catalog else { return }
         catalog.providers
     } else { p.providers }

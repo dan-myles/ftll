@@ -142,6 +142,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
         ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
         v.describe_heading()
     }
+    if p.page == .Chat { chat_settings(app, mut v); return }
     if p.page == .Providers {
         ftll.design.paragraph(mut v, t, "about", t.word("Configure OpenCode on each machine."), t.ink2)
         if git_recoverable(app) { ftll.design.button(mut v, t, "draft", t.word("Back to draft"), .Git(.BackToDraft)) }
