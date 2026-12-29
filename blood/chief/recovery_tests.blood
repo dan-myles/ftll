@@ -35,3 +35,32 @@ test "control replay, stale proposal and a refused errand survive later changes"
         assert ftll.captain.read(db, "chief", "AGENTS.md", .None)?.revision == 2
     }
 }
+
+test "approval binds exact command and an interrupted claim never runs again" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.captain.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO chief(id,created,updated) VALUES(1,1,1); INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('lead','chief','start',1)")?
+        let card = ftll.protocol.Decision { question: "Delete?", context: "one thread", links: [], options: [], why_human: "permanent" }
+        let cmd = ftll.protocol.Command.Core(.ThreadDelete { thread: ftll.protocol.ThreadId { value: "t" } })
+        assert ask(db, "a", "lead", cmd, card, "done", 2)? == 1
+        assert entries(db)?[0].detail.contains("thread.delete")
+        let approve = ftll.protocol.QueueAnswer.Text { text: "Approve" }
+        db.batch("UPDATE chief SET paused=1")?
+        assert (try { answer(db, "chief:1", approve, 3)?; false } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? })
+        db.batch("UPDATE chief SET paused=0; UPDATE chief_decisions SET command='{}'")?
+        assert (try { answer(db, "chief:1", approve, 4)?; false } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? })
+        answer(db, "chief:1", .Dismiss, 5)?
+        answer(db, "chief:1", .Dismiss, 6)?
+        assert ask(db, "b", "lead", cmd, card, "done", 7)? == 2
+        answer(db, "chief:2", approve, 8)?
+        db.batch("UPDATE chief_decisions SET state='running' WHERE id=2")?
+        recover(db, 9)?
+        recover(db, 10)?
+        assert db.integer("SELECT count(*) FROM chief_decisions WHERE state='failed'", [])? == 1
+        assert db.integer("SELECT count(*) FROM captain_inbox", [])? == 2
+    }
+}

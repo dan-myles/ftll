@@ -1,0 +1,119 @@
+namespace ftll.swarm
+
+@overflow(wrap)
+priv fn batch_id(request: str) -> ftll.protocol.swarm.BatchId {
+    let hash: u64 = 0xcbf29ce484222325
+    for i in 0..request.len() { hash = (hash ^ request.byte(i).to_u64()) * 0x100000001b3 }
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_hex(hash, 16, .Lower)
+    ftll.protocol.swarm.BatchId { value: "batch-${encoded.to_str() ?? ""}" }
+}
+
+@derive(std.Json)
+priv struct Input {
+    action: str
+    project: str = ""
+    batch: str = ""
+    title: str = "Batch"
+    brief: str = ""
+    items: Vec<std.json.Value> = []
+    models: Option<std.json.Value> = .None
+    model: Option<str> = .None
+    placement: ftll.protocol.swarm.Placement = .Any
+    retry: Option<std.json.Value> = .None
+    collect: ftll.protocol.swarm.Collect = .Report
+    stages: Vec<str> = []
+    max_parallel: u32 = 4
+    worktree: Option<bool> = .None
+}
+
+priv fn spec_for(args: Input, request: str, project: str, owner: ftll.protocol.swarm.Owner) -> ftll.protocol.swarm.Launch fails { ftll.construct.Rejected } {
+    let items: Vec<ftll.protocol.swarm.ItemSpec> = []
+    for item in args.items {
+        if item.as_str() is .Some(key) { items.push(ftll.protocol.swarm.ItemSpec { key: key.clone() }) }
+        else { items.push(std.json.decode<ftll.protocol.swarm.ItemSpec>(item.encode()) catch { _ => fail ftll.captain.reject("bad_request", "Expected an item key or object") }) }
+    }
+    let models: Vec<str> = []
+    if args.models is .Some(raw) {
+        if raw.as_str() is .Some(model) { models.push(model.clone()) }
+        else { models = std.json.decode<Vec<str>>(raw.encode()) catch { _ => fail ftll.captain.reject("bad_request", "Invalid models") } }
+    } else if args.model is .Some(model) { models.push(model.clone()) }
+    let retry = ftll.protocol.swarm.Retry { attempts: 2 }
+    if args.retry is .Some(raw) {
+        if (try std.json.decode<u32>(raw.encode())) is .Ok(count) { retry.attempts = count }
+        else { retry = std.json.decode<ftll.protocol.swarm.Retry>(raw.encode()) catch { _ => fail ftll.captain.reject("bad_request", "Invalid retry policy") } }
+    }
+    ftll.protocol.swarm.Launch { batch: batch_id(request), project: ftll.protocol.ProjectId { value: project.clone() }, owner: owner.clone(), title: args.title.trim(), brief: args.brief.clone(), items, models, placement: args.placement.clone(), max_parallel: args.max_parallel, retry, collect: args.collect, stages: args.stages.clone(), worktree: args.worktree }
+}
+
+priv fn can_read(db: ftll.store.Db, id: str, project: str, member: Option<str>) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT EXISTS(SELECT 1 FROM swarm_batches b WHERE b.id=?1 AND b.project=?2 AND (b.captain=?3 OR NOT EXISTS(SELECT 1 FROM swarm_items WHERE batch=b.id AND project!=?2)))", [.Text(id.clone()), .Text(project.clone()), ftll.captain.nullable(member)])? != 0
+}
+
+priv fn peers(db: ftll.store.Db, thread: str, project: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(thread.clone())]
+    if db.integer("SELECT count(*) FROM captains WHERE project=?1 AND thread=?2 AND archived=0", args)? == 0 { fail ftll.captain.reject("forbidden", "Only a current named swarm lead can list peers") }
+    let list = db.strings("SELECT json_object('captain',id,'name',name,'thread',thread) FROM captains WHERE project=?1 AND archived=0 AND thread!=?2 ORDER BY name,id LIMIT 101", args)?
+    let more = list.len() > 100
+    if more { let _ = list.pop() catch { _ => fail .Invalid } }
+    ftll.protocol.ToolResult.ok("{\"peers\":[${std.text.join(list, ",")}],\"more\":$more}")
+}
+
+priv fn invoke(db: ftll.store.Db, dir: str, thread: str, project: str, request: str, args: Input, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", [.Text(thread.clone())])?
+    let member = if leader.is_some() { leader.clone() } else { ftll.captain.crew_of(db, thread)? }
+    if args.action == "peers" { return peers(db, thread, project)? }
+    if args.action == "launch" {
+        let target = project.clone()
+        let owner = ftll.protocol.swarm.Owner.Project
+        if leader == .Some("chief") {
+            target = args.project.trim()
+            if target.is_empty() { fail ftll.captain.reject("bad_request", "Construct must name a project") }
+        } else if member is .Some(id) {
+            owner = .Named { captain: ftll.protocol.captain.CaptainId { value: id.clone() } }
+        } else if db.integer("SELECT count(*) FROM hub_sessions WHERE project=?1 AND thread=?2", [.Text(project.clone()), .Text(thread.clone())])? == 0 {
+            fail ftll.captain.reject("forbidden", "Only a swarm can launch a batch")
+        }
+        let spec = spec_for(args, request, target, owner)?
+        let count = launch(db, dir, spec, thread, request, now)?
+        return ftll.protocol.ToolResult.ok("{\"ok\":true,\"batch\":${std.json.encode(spec.batch)},\"agents\":$count,\"next\":\"Use status now and report after the batch_settled event.\"}")
+    }
+    if args.action == "status" {
+        let list: Vec<str> = []
+        for b in snapshot(db, now)? {
+            if !args.batch.is_empty() && args.batch != b.id.value { continue }
+            if b.project.value != project || !can_read(db, b.id.value, project, member)? { continue }
+            let issues: Vec<str> = []
+            if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issue_reports'", [])? > 0 {
+                issues = db.strings("SELECT DISTINCT '#'||issue FROM issue_reports r JOIN swarm_threads s ON s.thread=r.thread WHERE s.batch=?1 ORDER BY issue", [.Text(b.id.value.clone())])?
+            }
+            let json = db.optional("SELECT json_set(?1,'$.rollup',json(?2),'$.issues_filed',json(?3))", [.Text(std.json.encode(b)), .Text(std.json.encode(b.rollup())), .Text(std.json.encode(issues))])? ?? "{}"
+            list.push(json)
+        }
+        return ftll.protocol.ToolResult.ok("{\"batches\":[${std.text.join(list, ",")}]}")
+    }
+    if !can_read(db, args.batch, project, member)? { fail ftll.captain.reject("not_found", "Unknown batch") }
+    if args.action == "cancel" {
+        cancel(db, ftll.protocol.swarm.BatchId { value: args.batch.clone() }, now)?
+        return ftll.protocol.ToolResult.ok("{\"ok\":true,\"batch\":${std.json.encode(args.batch)}}")
+    }
+    if args.action == "report" { return ftll.protocol.ToolResult.ok(report(db, args.batch)?) }
+    fail ftll.captain.reject("bad_request", "Unknown swarm action")
+}
+
+pub fn tool_at(db: ftll.store.Db, dir: str, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    let .Ok(input) = try std.json.decode<Input>(args) else { return ftll.protocol.ToolResult.error("Invalid swarm arguments") }
+    db.batch(if input.action == "launch" || input.action == "cancel" { "BEGIN IMMEDIATE" } else { "BEGIN" })?
+    errdefer db.rollback()
+    let result = invoke(db, dir, thread, project, request, input, now) catch {
+        ftll.construct.Rejected { message, .. } => { db.rollback(); return ftll.protocol.ToolResult.error(message) }
+        _ => ?
+    }
+    db.commit()?
+    result
+}
+
+pub fn tool(db: ftll.store.Db, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, std.sys.Env } fails { ftll.store.Error } {
+    let dir = ftll.construct.default_data_dir() catch { _ => fail .Invalid }
+    tool_at(db, dir, thread, project, request, args, now)?
+}

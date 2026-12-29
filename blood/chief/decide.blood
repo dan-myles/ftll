@@ -1,0 +1,89 @@
+namespace ftll.chief
+
+pub fn needs_asking(name: str, admin: bool) -> bool {
+    if admin { return true }
+    for prefix in ["provision.add","provision.stop","provision.resume","provision.delete","provision.drain","provision.connect","provision.disconnect","pr.act","issue.act","git.publish","git.action","captain.create","captain.promote","hub.enable","project.create","placement.repo_add","git.init","thread.delete","thread.clear","thread.rewind","git.worktree_remove","git.restore","project.archive","captain.delete","automation.delete","slack.","artifact.share","update."] {
+        if name.starts_with(prefix) { return true }
+    }
+    false
+}
+
+priv fn digest(json: str) -> str needs { ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let bytes = ftll.link.sha256(std.bytes.of_str(json)) catch { _ => fail .Invalid }
+    ftll.blobs.hex(bytes)
+}
+
+pub fn ask(db: ftll.store.Db, request: str, thread: str, cmd: ftll.protocol.Command, card: ftll.protocol.Decision, reason: str, now: i64) -> i64 needs { ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if !is_chief(db, thread)? { fail ftll.captain.reject("forbidden", "Only Construct can ask for approval here") }
+    let json = std.json.encode(cmd)
+    let hash = digest(json)?
+    let _ = db.execute("INSERT OR IGNORE INTO chief_decisions(request,name,command,digest,reason,state,at,thread,card) VALUES(?1,json_extract(?2,'$.command'),?2,?3,?4,'waiting',?5,?6,?7)", [.Text(request.clone()), .Text(json), .Text(hash.clone()), .Text(reason.clone()), .Integer(now), .Text(thread.clone()), .Text(std.json.encode(card))])?
+    for row in db.query("SELECT id,digest,thread FROM chief_decisions WHERE request=?1", [.Text(request.clone())])? {
+        if row[1].text()? != hash || row[2].text()? != thread { fail ftll.captain.reject("conflict", "Request already bound to another decision") }
+        return row[0].integer()?
+    }
+    fail .Invalid
+}
+
+priv fn notify(db: ftll.store.Db, id: i64, name: str, approved: bool, detail: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let verb = if approved { "approved" } else { "declined" }
+    let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,summary,detail,origin,at) VALUES('chief','outbox_answered',?1,?2,?3,?4)", [.Text("The user $verb your decision $id ($name)"), .Text(detail.clone()), .Text("decision:$id"), .Integer(now)])?
+    audit(db, Audit { request: "decision/$id", action: name.clone(), outcome: if approved { detail.clone() } else { "declined by the user" } }, now)?
+}
+
+priv fn decide(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAnswer, now: i64) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT id,name,command,digest FROM chief_decisions WHERE 'chief:'||id=?1 AND state='waiting'", [.Text(key.clone())])?
+    if rows.is_empty() { fail ftll.captain.reject("not_found", "No such pending decision") }
+    let row = rows[0]
+    let approve = match answer {
+        .Text { text: "Approve" } => true
+        .Dismiss | .Text { text: "Decline" } => false
+        _ => fail ftll.captain.reject("bad_request", "Choose Approve or Decline")
+    }
+    if approve && (digest(row[2].text()?)? != row[3].text()? || paused(db)?.is_some()) { fail ftll.captain.reject("conflict", "Construct is paused or the command changed") }
+    let id = row[0].integer()?
+    let name = row[1].text()?
+    let _ = db.execute("UPDATE chief_decisions SET state=?2,answered=?3 WHERE id=?1 AND state='waiting'", [.Integer(id), .Text(if approve { "approved" } else { "declined" }), .Integer(now)])?
+    if !approve { notify(db, id, name, false, "it did not run", now)? }
+    "Construct asks to run $name"
+}
+
+priv fn finish_decision(db: ftll.store.Db, id: i64, name: str, ok: bool, result: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.execute("UPDATE chief_decisions SET state=?2,result=?3 WHERE id=?1 AND state='running'", [.Integer(id), .Text(if ok { "ran" } else { "failed" }), .Text(result.clone())])? != 1 { fail .Invalid }
+    notify(db, id, name, true, result, now)?
+}
+
+pub fn recover(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    for row in db.query("SELECT id,name FROM chief_decisions WHERE state='running'", [])? {
+        finish_decision(db, row[0].integer()?, row[1].text()?, false, "interrupted before FTLL could confirm it ran", now)?
+    }
+    db.commit()?
+}
+
+pub service Approved {
+    fn execute(request: str, command: ftll.protocol.Command) fails { ftll.construct.Rejected }
+}
+
+pub fn execute_approved(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, ftll.link.OpenSsl, Approved } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT id,name,command,digest FROM chief_decisions WHERE state='approved' AND NOT EXISTS(SELECT 1 FROM chief WHERE paused=1) ORDER BY id LIMIT 1", [])?
+    if rows.is_empty() { db.commit()?; return }
+    let row = rows[0]
+    let id = row[0].integer()?
+    let name = row[1].text()?
+    let json = row[2].text()?
+    if db.execute("UPDATE chief_decisions SET state='running' WHERE id=?1 AND state='approved'", [.Integer(id)])? != 1 { fail .Invalid }
+    db.commit()?
+    let ok = false
+    let result = "The command changed after approval. It did not run."
+    if digest(json)? == row[3].text()? && (try std.json.decode<ftll.protocol.Command>(json)) is .Ok(cmd) {
+        result = "it ran"
+        ok = try { Approved.execute("queue/chief:$id/0", cmd)?; true } catch { ftll.construct.Rejected { message, .. } => { result = "it failed: $message"; false } }
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    finish_decision(db, id, name, ok, result, now)?
+    db.commit()?
+}
