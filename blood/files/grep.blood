@@ -1,0 +1,63 @@
+namespace ftll.files
+
+@derive(Copy)
+pub enum Pattern { Literal, Regex }
+
+priv fn literal(text: str) -> str {
+    let s = ""
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 128 && "\\.+*?()|[]{}^$$".contains(text[i..i + 1]) {
+            s.push(text[start..i])
+            s.push("\\")
+            start = i
+        }
+    }
+    s.push(text[start..text.len()])
+    s
+}
+
+pub fn compile(pattern: str, kind: Pattern, sensitive: bool) -> regex.Matcher fails { regex.Refused, std.Malformed } {
+    if pattern.is_empty() || pattern.len() > 1000 { fail std.Malformed { at: 0 } }
+    let flags = if sensitive || std.text.lower(pattern) != pattern { "(?m)" } else { "(?mi)" }
+    let source = if kind is .Literal { literal(pattern) } else { pattern.clone() }
+    regex.Matcher.compile("$flags$source", regex.CompileOptions {})?
+}
+
+pub struct Search {
+    pub matches: Map<str, Vec<regex.Span>> = Map.new(),
+    pub searched: u64 = 0,
+    pub skipped: u64 = 0,
+    pub count: u64 = 0,
+    pub timed_out: bool = false,
+}
+
+pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Search needs { std.os.Libc } {
+    let until = std.perf.now_ns() + 10000000000
+    let result = Search {}
+    for path in index.paths {
+        if result.count >= 2000 { break }
+        if std.perf.now_ns() >= until { result.timed_out = true; break }
+        if index.directories.contains(path) { continue }
+        let read: Option<Vec<u8>> = try read_capped(root, path, 1048576)
+        let .Some(bytes) = read else { result.skipped += 1; continue }
+        let binary = for b in bytes[0..std.num.min(8192, bytes.len())] {
+            if b == 0 { break true }
+        } else { false }
+        if binary { result.skipped += 1; continue }
+        result.searched += 1
+        let spans: Vec<regex.Span> = []
+        let at: u64 = 0
+        while at < bytes.len() && spans.len() < 100 && result.count < 2000 {
+            if std.perf.now_ns() >= until { result.timed_out = true; break }
+            let .Some(hit) = matcher.find_bytes_at(bytes, at) else { break }
+            if hit.lo == bytes.len() { break }
+            spans.push(hit)
+            at = std.num.max(hit.lo + 1, hit.hi)
+            result.count += 1
+        }
+        if !spans.is_empty() { result.matches.insert(path.clone(), spans) }
+    }
+    result
+}

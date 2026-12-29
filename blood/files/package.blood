@@ -1,1 +1,10 @@
-Package { name: "ftll.files", ffi: Ffi {}, deps: [Dep { name: "ftll.protocol" }] }
+Package {
+    name: "ftll.files"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "walk", source: .Blood, caps: [.Fs, .Env], allow_ffi: true }
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "regex", source: .Blood }
+    ]
+}

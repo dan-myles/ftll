@@ -1,0 +1,79 @@
+namespace ftll.files
+
+pub struct Index {
+    pub paths: Vec<str> = [],
+    pub directories: Set<str> = Set.new(),
+    priv stamps: Map<str, i64> = Map.new(),
+    pub complete: bool = true,
+}
+
+priv fn child(prefix: str, name: str) -> str {
+    if prefix.is_empty() { name.clone() } else { "$prefix/$name" }
+}
+
+priv fn rules(mut ignore: walk.Ignore, dir: std.os.DirFd, prefix: str) needs { std.os.Libc } {
+    for name in [".gitignore", ".ignore"] {
+        let data: Option<Vec<u8>> = try read_capped(dir, name, 1048576)
+        if data is .Some(bytes) { ignore.add(prefix, std.text.from_utf8_lossy(bytes)) }
+    }
+}
+
+priv fn scan(mut index: Index, mut ignore: walk.Ignore, dir: std.os.DirFd, prefix: str, until: u64, depth: u64)
+    needs { std.os.Libc } fails { std.os.Errno } {
+    if depth > 256 { index.complete = false; return }
+    let stamp = std.sys.stat_meta(dir.fstatat(".", 0)?).modified.ns
+    index.stamps.insert(prefix.clone(), stamp)
+    let mark = ignore.mark()
+    rules(mut ignore, dir, prefix)
+    defer ignore.rewind(mark)
+    for entry in dir.list_dir()? {
+        if std.perf.now_ns() >= until || index.paths.len() >= 200000 {
+            index.complete = false
+            return
+        }
+        if std.text.ascii_lower_str(entry.name) == ".git" || entry.kind == .Symlink { continue }
+        let path = child(prefix, entry.name)
+        let folder = entry.kind == .Dir
+        if ignore.ignored(path, if folder { .Dir } else { .File }) { continue }
+        index.paths.push(path.clone())
+        if folder {
+            let _ = index.directories.insert(path.clone())
+            let sub = dir.open_dir_at_nofollow(entry.name) catch { std.os.Errno { .. } => { index.complete = false; continue } }
+            defer sub.close_quiet()
+            scan(mut index, mut ignore, sub, path, until, depth + 1)?
+        }
+    }
+}
+
+pub fn index(root: std.os.DirFd) -> Index needs { std.os.Libc } fails { std.os.Errno } {
+    let result = Index {}
+    let ignore = walk.Ignore.empty()
+    scan(mut result, mut ignore, root, "", std.perf.now_ns() + 20000000000, 0)?
+    result.paths.sort()
+    result
+}
+
+pub fn changed(index: Index, root: std.os.DirFd, path: str) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    let .Some(stamp) = index.stamps.lookup(path) else { return true }
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let st = t.dir.fstatat(t.leaf, std.os.AT_SYMLINK_NOFOLLOW)?
+    std.sys.stat_meta(st).modified.ns != stamp
+}
+
+pub fn find(index: Index, query: str, limit: u64) -> Vec<str> fails { Error } {
+    if query.len() > 1000 { fail .TooLarge }
+    let n = std.num.min(200, limit)
+    let result: Vec<str> = []
+    let q = query.trim()
+    if q.is_empty() {
+        for path in index.paths {
+            if result.len() == n { break }
+            if !index.directories.contains(path) { result.push(path.clone()) }
+        }
+    } else {
+        let m = fuzzy.Matcher.new(.Smart)
+        for hit in m.rank_lines(q, index.paths, n, .Fuzzy) { result.push(index.paths[hit.index].clone()) }
+    }
+    result
+}
