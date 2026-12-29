@@ -124,3 +124,35 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
         assert restore_preview(tmp.path(),db,last.run)?.files[0].yours
     }
 }
+
+test "A multi-repo move waits for the user checkpoint but not the summary after it" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let second = project_with_id(ftll.protocol.ProjectId { value: "p2" },"/src/lib",1)
+        let _ = append_event(db,.ProjectAdded(second.clone()),1)?
+        let ws = ftll.protocol.Workspace { path: "/work", worktree: true, repositories: [
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p1" }, folder: "app" },
+            ftll.protocol.Repository { project: second.id.clone(), folder: "lib" }
+        ] }
+        let _ = db.execute("UPDATE threads SET json=json_set(json,'$.workspace',json(?1))",[.Text(std.json.encode(ws))])?
+        let edit = new_run(thread,2)?
+        let _ = append_event(db,.RunStarted(edit.clone()),2)?
+        upsert_item(db,thread,.Some(edit.id.clone()),"write",.Completed,.FileChange { path: "app/README" },.None,3)?
+        finish_run(db,thread,edit.id,.Completed,4)?
+        let seq = db.last_seq()?
+        let summary = new_run(thread,5)?
+        let _ = append_event(db,.RunStarted(summary.clone()),5)?
+        upsert_item(db,thread,.Some(summary.id.clone()),"summary",.Completed,.Compaction { reason: "idle" },.None,6)?
+        finish_run(db,thread,summary.id,.Completed,7)?
+        let _ = commit_move(db,move_call("freeze",.Freeze { thread: thread.clone(), transfer: "m", to: ftll.protocol.MachineId { value: "there" } }),8)?
+        let pending: Option<MoveInput> = try exported_manifest(db,thread,"m")
+        assert pending.is_none()
+        save_capture(db,GitCapture { thread: thread.clone(), seq, run: .Some(edit.id.clone()) },"trees")?
+        let .Export(snapshot,_,_,_) = exported_manifest(db,thread,"m")? else { fail ftll.store.Error.Invalid }
+        let .Some(group) = snapshot.group else { fail ftll.store.Error.Invalid }
+        assert group.history.len() == 1 && group.history[0].first == .Some(edit.id.clone())
+    }
+}
