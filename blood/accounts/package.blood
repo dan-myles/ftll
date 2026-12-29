@@ -1,0 +1,12 @@
+Package {
+    name: "ftll.accounts"
+    test_caps: [.Fs,.Clock,.Random,.Env,.Process]
+    deps: [
+        Dep { name: "ftll.protocol", allow_ffi: true }
+        Dep { name: "ftll.construct", allow_ffi: true }
+        Dep { name: "ftll.secrets", allow_ffi: true }
+        Dep { name: "ftll.store", allow_ffi: true }
+        Dep { name: "ftll.keychain", allow_ffi: true }
+        Dep { name: "ftll.vaults", allow_ffi: true }
+    ]
+}

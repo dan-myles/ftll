@@ -1,0 +1,27 @@
+namespace ftll.vaults
+
+priv fn refuses(s: Sealer, name: str, bytes: [u8]) -> bool needs { Aes } fails { ftll.secrets.Error } {
+    let value = s.open(name,bytes) catch { ftll.secrets.Error.Unavailable => return true, e => fail e }
+    ftll.secrets.wipe(move value)
+    false
+}
+
+test "account ciphertext is bound to its identity and survives a reopen" {
+    provide { std.sys.Host, ftll.keychain.Security, Aes } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let chain = ftll.keychain.file(dir.path())
+        let cipher = {
+            let s = load(chain,"log",true)?
+            defer clear(move s)
+            s.seal("credential:first","synthetic")?
+        }
+        let s = load(chain,"log",false)?
+        defer clear(move s)
+        let value = s.open("credential:first",cipher)?
+        ftll.secrets.wipe(move value)
+        assert refuses(s,"credential:other",cipher)?
+        cipher[0] = cipher[0] ^ 1
+        assert refuses(s,"credential:first",cipher)?
+    }
+}

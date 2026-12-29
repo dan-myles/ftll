@@ -1,0 +1,55 @@
+namespace ftll.loadouts
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "config",
+        steps: [r#"
+    CREATE TABLE config_loadouts (
+        name TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE config_assignments (
+        loadout TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        target TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (loadout, scope, target)
+    );
+    CREATE TABLE config_secrets (
+        name TEXT PRIMARY KEY,
+        sealed BLOB NOT NULL,
+        version INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE config_revisions (
+        rev INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        change TEXT NOT NULL,
+        snapshot TEXT NOT NULL
+    );
+    CREATE TABLE config_machines (
+        machine TEXT PRIMARY KEY,
+        applied_rev INTEGER,
+        applied_hash TEXT,
+        applied_at INTEGER,
+        took TEXT,
+        deadbolt TEXT,
+        error TEXT,
+        error_hash TEXT,
+        error_at INTEGER
+    );
+    CREATE TABLE config_mcp (
+        name TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE config_receipts (request TEXT PRIMARY KEY, reply TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX config_receipts_by_age ON config_receipts (at);
+    "#, r#"ALTER TABLE config_secrets ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;"#],
+        commands: ["config.loadout_list", "config.loadout_get", "config.loadout_put", "config.loadout_delete", "config.assign", "config.unassign", "config.resolve", "config.status", "config.sync", "config.secret_set", "config.secret_list", "config.secret_remove", "config.mcp_list", "config.mcp_get", "config.mcp_put", "config.mcp_delete"],
+        events: [], jobs: []
+    }
+}

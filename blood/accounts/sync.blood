@@ -1,0 +1,103 @@
+namespace ftll.accounts
+
+priv fn peer(db: ftll.store.Db, caller: ftll.construct.Caller) -> ftll.protocol.MachineId
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.secrets.Error } {
+    let .Device { id, .. } = caller else { fail ftll.secrets.Error.Denied }
+    let .Some(name) = db.optional("SELECT name FROM devices WHERE id=?1 AND role='satellite' AND status='active'",[.Text(id.clone())])? else { fail ftll.secrets.Error.Denied }
+    let machine = ftll.protocol.MachineId { value: move name }
+    known(db,machine)?
+    move machine
+}
+
+pub fn rotate(db: ftll.store.Db, seal: ftll.vaults.Sealer, caller: ftll.construct.Caller,
+    id: ftll.protocol.credential.AccountId, base: u64, move value: ftll.protocol.credential.Value, now: i64)
+    -> ftll.protocol.credential.Reply needs { ftll.store.Sqlite, ftll.vaults.Aes } fails { ftll.store.Error, ftll.secrets.Error } {
+    defer value.value.zeroize()
+    let info = value.check() catch { _ => fail ftll.secrets.Error.InvalidValue }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let machine = peer(db,caller)?
+    for row in rows(db)? {
+        if row.id != id { continue }
+        if !row.scope.includes(machine) { fail ftll.secrets.Error.Denied }
+        if row.version != base || (info.kind != row.kind && !(row.kind == .Endpoint && info.kind == .Key)) {
+            db.rollback()
+            return .Rotation { taken: false, version: row.version }
+        }
+        if base >= std.i64.MAX.to_u64() { fail ftll.secrets.Error.Conflict }
+        let cipher = seal.seal("credential:${id.value}",value.expose())?
+        let n = db.execute("UPDATE credentials SET sealed=?1,version=version+1,state=?2,expires_at=coalesce(?3,expires_at),updated_at=?4 WHERE id=?5 AND version=?6",
+            [.Blob(move cipher),.Text(r#"{"state":"ok"}"#),expiry(info.expires),.Integer(now),.Text(id.value.clone()),.Integer(base.to_i64())])?
+        if n != 1 { fail ftll.secrets.Error.Conflict }
+        let _ = db.execute("INSERT OR REPLACE INTO credential_machines(account,machine,version,state,at) VALUES(?1,?2,?3,?4,?5)",
+            [.Text(id.value.clone()),.Text(machine.value.clone()),.Integer(base.to_i64()+1),.Text(r#"{"state":"applied"}"#),.Integer(now)])?
+        db.commit()?
+        return .Rotation { taken: true, version: base+1 }
+    }
+    fail ftll.secrets.Error.NotFound
+}
+
+pub fn capture(db: ftll.store.Db, seal: ftll.vaults.Sealer, caller: ftll.construct.Caller,
+    move login: ftll.protocol.credential.Captured, scope: ftll.protocol.credential.Scope, now: i64)
+    -> ftll.protocol.credential.Reply needs { ftll.store.Sqlite, ftll.vaults.Aes, std.sys.Random } fails { ftll.store.Error, ftll.secrets.Error } {
+    defer login.value.value.zeroize()
+    if login.origin.is_empty() || login.origin.len() > 256 || login.origin.starts_with(ftll.protocol.credential.MANAGED) ||
+        !ftll.protocol.credential.is_provider_id(login.integration) || login.label.len() > ftll.protocol.credential.MAX_LABEL { fail ftll.secrets.Error.InvalidValue }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let machine = peer(db,caller)?
+    let previous = db.query("SELECT c.id,c.version FROM credential_releases r JOIN credentials c ON c.id=r.account WHERE r.machine=?1 AND r.local=?2",
+        [.Text(machine.value.clone()),.Text(login.origin.clone())])?
+    if !previous.is_empty() {
+        db.rollback()
+        return .Kept { id: ftll.protocol.credential.AccountId { value: previous[0][0].text()? },version: previous[0][1].integer()?.to_u64() }
+    }
+    let label = if login.label.trim().is_empty() { login.integration.clone() } else { login.label.clone() }
+    let id = insert(db,seal,login.integration,label,scope,login.value,.None,.Some(machine.value.clone()),now)?
+    let _ = db.execute("INSERT OR REPLACE INTO credential_releases(machine,local,account,at) VALUES(?1,?2,?3,?4)",
+        [.Text(machine.value.clone()),.Text(login.origin.clone()),.Text(id.clone()),.Integer(now)])?
+    db.commit()?
+    .Kept { id: ftll.protocol.credential.AccountId { value: move id },version: 1 }
+}
+
+priv fn wipe(move accounts: Vec<ftll.protocol.credential.Wanted>) {
+    for i in 0..accounts.len() { accounts[i].value.value.zeroize() }
+}
+
+pub fn clear_push(move push: ftll.protocol.credential.Push) {
+    match move push {
+        .Apply { accounts, .. } => wipe(move accounts)
+        .Check { value, .. } => value.value.zeroize()
+        _ => ()
+    }
+}
+
+pub fn snapshot(db: ftll.store.Db, seal: ftll.vaults.Sealer, caller: ftll.construct.Caller)
+    -> ftll.protocol.credential.Push needs { ftll.store.Sqlite, ftll.vaults.Aes } fails { ftll.store.Error, ftll.secrets.Error } {
+    db.begin()?
+    errdefer db.rollback()
+    let machine = peer(db,caller)?
+    let all = rows(db)?
+    let chosen = active(db,all,machine.value)?
+    all.sort_by { a,b => std.text.cmp(a.id.value,b.id.value) }
+    let accounts: Vec<ftll.protocol.credential.Wanted> = []
+    errdefer wipe(move accounts)
+    let endpoints: Vec<ftll.protocol.credential.Endpoint> = []
+    let seen: Set<str> = Set.new()
+    for row in all {
+        if !row.scope.includes(machine) { continue }
+        if row.endpoint is .Some(ep) && seen.insert(ep.id.clone()) { endpoints.push(ep.clone()) }
+        let data = db.query("SELECT sealed FROM credentials WHERE id=?1",[.Text(row.id.value.clone())])?
+        let .Blob(cipher) = data[0][0] else { fail ftll.store.Error.Invalid }
+        let plain = seal.open("credential:${row.id.value}",cipher)?
+        defer ftll.secrets.wipe(move plain)
+        let raw = std.text.from_utf8_slice(plain.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
+        let value = ftll.protocol.credential.Value { value: ftll.protocol.credential.Secret.new(move raw) }
+        let on = chosen.lookup(row.integration) == .Some(row.id.value.clone())
+        accounts.push(ftll.protocol.credential.Wanted { id: row.id.clone(),integration: row.integration.clone(),label: row.label.clone(),kind: row.kind,version: row.version,value: move value,active: if on { .Some(true) } else { .None } })
+    }
+    let release = db.strings("SELECT local FROM credential_releases WHERE machine=?1 ORDER BY local",[.Text(machine.value.clone())])?
+    db.commit()?
+    let hash = ftll.protocol.credential.push_hash(accounts,endpoints,release)
+    .Apply { hash: move hash,accounts: move accounts,endpoints: move endpoints,release: move release }
+}

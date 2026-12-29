@@ -1,0 +1,38 @@
+namespace ftll.accounts
+
+priv fn sample(serial: i64) -> ftll.protocol.credential.Value {
+    let text = "{\"type\":\"oauth\",\"refresh\":\"synthetic-$serial\",\"expires\":123}"
+    ftll.protocol.credential.Value { value: ftll.protocol.credential.Secret.new(move text) }
+}
+
+test "two machines refresh one login, stale refresh loses and revocation blocks delivery" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(dir.join("registry")?,subjects)?
+        defer ftll.store.close(move db)
+        let seal = ftll.vaults.load(ftll.keychain.file(dir.path()),db.log()?,true)?
+        defer ftll.vaults.clear(move seal)
+        for name in ["one","two"] {
+            let _ = db.execute("INSERT INTO machines(id,json) VALUES(?1,'{}')",[.Text(name.clone())])?
+            let _ = db.execute("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES(?1,?1,'satellite','','active',randomblob(32),1)",[.Text(name.clone())])?
+        }
+        let first = ftll.construct.Caller.Device { id: "one",scopes: [] }
+        let second = ftll.construct.Caller.Device { id: "two",scopes: [] }
+        let login = ftll.protocol.credential.Captured { origin: "local",integration: "openai",label: "test",value: sample(1) }
+        let .Kept { id, .. } = capture(db,seal,first,move login,.All,1)? else { fail ftll.store.Error.Invalid }
+        assert rotate(db,seal,first,id,1,sample(2),2)? is .Rotation { taken: true,version: 2 }
+        assert rotate(db,seal,second,id,1,sample(3),3)? is .Rotation { taken: false,version: 2 }
+        let push = snapshot(db,seal,second)?
+        defer clear_push(move push)
+        let .Apply { accounts, .. } = push else { fail ftll.store.Error.Invalid }
+        assert accounts.len() == 1 && accounts[0].value.expose().contains("synthetic-2")
+        assert !std.json.encode(list(db)?).contains("synthetic")
+        db.batch("UPDATE devices SET status='revoked' WHERE id='two'")?
+        let blocked: Option<ftll.protocol.credential.Push> = try snapshot(db,seal,second)
+        let rejected: Option<ftll.protocol.credential.Reply> = try rotate(db,seal,second,id,2,sample(4),4)
+        assert blocked.is_none() && rejected.is_none()
+    }
+}

@@ -1,0 +1,17 @@
+namespace ftll.loadouts
+
+pub fn executor_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "executor",
+        steps: [r#"
+    CREATE TABLE executor_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        mode TEXT,
+        port INTEGER,
+        at INTEGER NOT NULL
+    );
+    "#],
+        commands: ["executor.status", "executor.configure", "executor.install"],
+        events: [], jobs: []
+    }
+}

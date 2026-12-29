@@ -1,0 +1,74 @@
+namespace ftll.vaults
+
+priv fn current(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str)
+    -> (ftll.secrets.SecretRef, ftll.secrets.Scope, ftll.secrets.Secret)
+    needs { ftll.store.Sqlite, ftll.secrets.Sodium } fails { ftll.store.Error, ftll.secrets.Error } {
+    if !ftll.protocol.config.is_secret_name(name) { fail ftll.secrets.Error.InvalidName }
+    let .Some(raw) = db.optional("SELECT r.reference FROM config_secrets c JOIN secret_refs r ON c.name = r.name WHERE c.name = ?1 AND length(c.sealed) = 0 AND r.scheme = 'vault'",[.Text(name.clone())])? else { fail ftll.secrets.Error.NotFound }
+    let held = std.json.decode<ftll.secrets.SecretRef>(raw) catch { _ => fail ftll.secrets.Error.Conflict }
+    let (reference,scope,value) = vault.scoped(name)?
+    errdefer ftll.secrets.wipe(move value)
+    if held.scheme != .Vault || held.name != name || held.version != reference.version || reference.metadata.owner != "loadout" {
+        fail ftll.secrets.Error.Conflict
+    }
+    (move reference,move scope,move value)
+}
+
+pub fn allows(scope: ftll.secrets.Scope, who: ftll.protocol.secret.Use) -> bool {
+    if !scope.machines.is_empty() && !scope.machines.contains(who.machine) { return false }
+    if !scope.projects.is_empty() {
+        let .Some(id) = who.project else { return false }
+        if !scope.projects.contains(id.value) { return false }
+    }
+    scope.kinds.is_empty() || (who.thread.is_some() && scope.kinds.contains(who.kind))
+}
+
+pub fn clear_environment(move env: ftll.protocol.secret.Environment) {
+    for name in env.values.keys() {
+        if env.values.remove(name) is .Some(value) { value.zeroize() }
+    }
+}
+
+pub fn dispatch(db: ftll.store.Db, vault: ftll.secrets.Vault, who: ftll.protocol.secret.Use,
+    request: str, vars: Map<str,str>) -> ftll.protocol.secret.Environment
+    needs { ftll.store.Sqlite, ftll.secrets.Sodium } fails { ftll.store.Error, ftll.secrets.Error } {
+    let env = ftll.protocol.secret.Environment { values: Map.new() }
+    errdefer clear_environment(move env)
+    let names: Set<str> = Set.new()
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.execute("INSERT OR IGNORE INTO secret_dispatch(request,at) VALUES (?1,?2)",[.Text(request.clone()),.Integer(who.at_)])? == 0 {
+        fail ftll.secrets.Error.Conflict
+    }
+    for variable in vars.keys() {
+        let .Some(input) = vars.lookup(variable) else { continue }
+        if !input.starts_with("secret:") { continue }
+        let name = input[7..input.len()]
+        let (_,scope,value) = current(db,vault,name)?
+        defer ftll.secrets.wipe(move value)
+        if !allows(scope,who) { fail ftll.secrets.Error.Denied }
+        for byte in value.expose() { if byte == 0 { fail ftll.secrets.Error.InvalidValue } }
+        let plain = std.text.from_utf8_slice(value.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
+        env.values.insert(variable.clone(),ftll.protocol.credential.Secret.new(move plain))
+        if names.insert(name.clone()) {
+            let _ = db.execute("INSERT INTO secret_uses(name,details) VALUES (?1,?2)",[.Text(name.clone()),.Text(std.json.encode(who))])?
+        }
+    }
+    if env.values.is_empty() { fail ftll.secrets.Error.InvalidName }
+    db.commit()?
+    move env
+}
+
+pub fn policy(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str) -> ftll.protocol.secret.Reply
+    needs { ftll.store.Sqlite, ftll.secrets.Sodium } fails { ftll.store.Error, ftll.secrets.Error } {
+    let recent: Vec<ftll.protocol.secret.Use> = []
+    for raw in db.strings("SELECT details FROM secret_uses WHERE name=?1 ORDER BY id DESC LIMIT 100",[.Text(name.clone())])? {
+        recent.push(std.json.decode<ftll.protocol.secret.Use>(raw) catch { _ => fail ftll.store.Error.Invalid })
+    }
+    let revision = db.integer("SELECT coalesce(max(version),0) FROM config_secrets WHERE name=?1 AND length(sealed)=0",[.Text(name.clone())])?
+    if revision == 0 { return .Policy { name: name.clone(),recent: move recent } }
+    let (_,scope,value) = current(db,vault,name)?
+    ftll.secrets.wipe(move value)
+    let wire = ftll.protocol.secret.Scope { projects: scope.projects.clone(),machines: scope.machines.clone(),kinds: scope.kinds.clone() }
+    .Policy { name: name.clone(),revision: .Some(revision.to_u64()),scope: .Some(move wire),recent: move recent }
+}

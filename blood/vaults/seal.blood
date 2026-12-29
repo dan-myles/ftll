@@ -1,0 +1,61 @@
+namespace ftll.vaults
+
+pub extern service Aes {
+    priv fn init() -> i32 = "sodium_init"
+    priv fn available() -> i32 = "crypto_aead_aes256gcm_is_available"
+    priv fn random(mut bytes: [u8]) = "randombytes_buf"
+    priv fn encrypt(@ptr mut out: [u8], mut len: u64, plain: [u8], aad: [u8], reserved: u64, @ptr nonce: [u8], @ptr key: [u8]) -> i32 = "crypto_aead_aes256gcm_encrypt"
+    priv fn decrypt(@ptr mut out: [u8], mut len: u64, reserved: u64, cipher: [u8], aad: [u8], @ptr nonce: [u8], @ptr key: [u8]) -> i32 = "crypto_aead_aes256gcm_decrypt"
+}
+
+pub linear struct Sealer { priv key: Vec<u8> }
+
+pub fn clear(move s: Sealer) {
+    let Sealer { key } = move s
+    key.zeroize()
+}
+
+pub fn load(chain: ftll.keychain.Keychain, log: str, create: bool) -> Sealer
+    needs { Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
+    fails { ftll.secrets.Error, ftll.keychain.Error, std.sys.IoError } {
+    if Aes.init() < 0 || Aes.available() != 1 { fail ftll.secrets.Error.Unavailable }
+    let account = "config-secrets:$log"
+    let stored = chain.get(account)?
+    if stored is .None && create {
+        let key = Vec.zeroed_u8(32)
+        defer key.zeroize()
+        Aes.random(mut key)
+        let encoded = std.enc.hex_str(key)
+        defer encoded.zeroize()
+        let _ = chain.set(account,encoded)?
+        stored = chain.get(account)?
+    }
+    let .Some(raw) = move stored else { fail ftll.secrets.Error.NotFound }
+    defer raw.zeroize()
+    if raw.len() != 64 { fail ftll.secrets.Error.Unavailable }
+    let text = std.text.from_utf8_slice(raw) catch { _ => fail ftll.secrets.Error.Unavailable }
+    defer text.zeroize()
+    let key = std.enc.hex_decode_vec(text) catch { _ => fail ftll.secrets.Error.Unavailable }
+    Sealer { key: move key }
+}
+
+pub fn Sealer.seal(s: Sealer, name: str, value: [u8]) -> Vec<u8> needs { Aes } fails { ftll.secrets.Error } {
+    let nonce = Vec.zeroed_u8(12)
+    Aes.random(mut nonce)
+    let out = Vec.zeroed_u8(value.len()+16)
+    let size: u64 = 0
+    if Aes.encrypt(mut out,mut size,value,name,0,nonce,s.key) != 0 || size != out.len() { fail .Unavailable }
+    nonce.push_bytes(out)
+    move nonce
+}
+
+pub fn Sealer.open(s: Sealer, name: str, sealed: [u8]) -> ftll.secrets.Secret needs { Aes } fails { ftll.secrets.Error } {
+    if sealed.len() <= 28 || sealed.len() > 65536+28 { fail .InvalidValue }
+    let plain = Vec.zeroed_u8(sealed.len()-28)
+    let size: u64 = 0
+    if Aes.decrypt(mut plain,mut size,0,sealed[12..sealed.len()],name,sealed[0..12],s.key) != 0 || size != plain.len() {
+        plain.zeroize()
+        fail .Unavailable
+    }
+    ftll.secrets.secret(move plain)?
+}

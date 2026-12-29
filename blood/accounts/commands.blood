@@ -1,0 +1,116 @@
+namespace ftll.accounts
+
+priv fn edit(db: ftll.store.Db, command: ftll.protocol.credential.Command, id: str, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.secrets.Error } {
+    for row in rows(db)? {
+        if row.id.value != id { continue }
+        match command {
+            .Activate { on_, .. } => {
+                let target = ""
+                if on_ is .Machine { machine } {
+                    known(db,machine)?
+                    if !row.scope.includes(machine) { fail ftll.secrets.Error.Denied }
+                    target = machine.value.clone()
+                }
+                let _ = db.execute("INSERT OR REPLACE INTO credential_active(integration,machine,account) VALUES(?1,?2,?3)",[.Text(row.integration.clone()),.Text(move target),.Text(id.clone())])?
+            }
+            .Rename { label, .. } => {
+                let _ = db.execute("UPDATE credentials SET label=?2,updated_at=?3 WHERE id=?1 AND label<>?2",[.Text(id.clone()),.Text(label.trim().clone()),.Integer(now)])?
+            }
+            .SetMachines { scope, .. } => {
+                check_scope(db,scope)?
+                let _ = db.execute("UPDATE credentials SET scope=?2,updated_at=?3 WHERE id=?1 AND scope<>?2",[.Text(id.clone()),.Text(std.json.encode(scope)),.Integer(now)])?
+                for target in db.strings("SELECT machine FROM credential_active WHERE account=?1 AND machine<>''",[.Text(id.clone())])? {
+                    if !scope.includes(ftll.protocol.MachineId { value: target.clone() }) {
+                        let _ = db.execute("DELETE FROM credential_active WHERE account=?1 AND machine=?2",[.Text(id.clone()),.Text(target.clone())])?
+                    }
+                }
+            }
+            .Remove { .. } => {
+                let _ = db.execute("DELETE FROM credential_active WHERE account=?1",[.Text(id.clone())])?
+                let _ = db.execute("DELETE FROM credential_machines WHERE account=?1",[.Text(id.clone())])?
+                let _ = db.execute("DELETE FROM credentials WHERE id=?1",[.Text(id.clone())])?
+            }
+            _ => fail ftll.secrets.Error.InvalidValue
+        }
+        return
+    }
+    fail ftll.secrets.Error.NotFound
+}
+
+priv fn clear_command(move cmd: ftll.protocol.credential.Command) {
+    match move cmd {
+        .AddKey { key, .. } | .AddEndpoint { key, .. } => key.zeroize()
+        .SignIn { answers, .. } => {
+            for name in answers.keys() { if answers.remove(name) is .Some(value) { value.zeroize() } }
+        }
+        _ => ()
+    }
+}
+
+pub fn command(db: ftll.store.Db, chain: ftll.keychain.Keychain, request: str, move cmd: ftll.protocol.credential.Command, now: i64)
+    -> str needs { ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
+    fails { ftll.store.Error, ftll.secrets.Error, ftll.keychain.Error, std.sys.IoError } {
+    defer clear_command(move cmd)
+    cmd.validate() catch { _ => fail ftll.secrets.Error.InvalidValue }
+    if cmd is .List { return std.json.encode(ftll.protocol.credential.Reply.Accounts { accounts: list(db)? }) }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT reply FROM credential_receipts WHERE request=?1",[.Text(request.clone())])? is .Some(saved) {
+        db.rollback()
+        return saved
+    }
+    let id = match cmd {
+        .AddKey { key,scope,integration,label } => {
+            let seal = ftll.vaults.load(chain,db.log()?,db.integer("SELECT count(*) FROM credentials",[])? == 0)?
+            defer ftll.vaults.clear(move seal)
+            let value = ftll.protocol.credential.Value.key(key.expose().trim())
+            defer value.value.zeroize()
+            insert(db,seal,integration,label,scope,value,.None,.None,now)?
+        }
+        .AddEndpoint { key,scope,endpoint } => {
+            let seal = ftll.vaults.load(chain,db.log()?,db.integer("SELECT count(*) FROM credentials",[])? == 0)?
+            defer ftll.vaults.clear(move seal)
+            let value = ftll.protocol.credential.Value.key(key.expose().trim())
+            defer value.value.zeroize()
+            insert(db,seal,endpoint.id,endpoint.name,scope,value,.Some(endpoint.clone()),.None,now)?
+        }
+        .Rename { id, .. } | .SetMachines { id, .. } | .Remove { id } | .Activate { id, .. } => {
+            edit(db,cmd,id.value,now)?
+            id.value.clone()
+        }
+        _ => fail ftll.secrets.Error.Unavailable
+    }
+    let reply = r#"{"reply":"accepted"}"#
+    for row in list(db)? {
+        if row.id.value == id { reply = std.json.encode(ftll.protocol.credential.Reply.Account { account: row.clone() }) }
+    }
+    let _ = db.execute("INSERT INTO credential_receipts(request,reply,at) VALUES(?1,?2,?3)",[.Text(request.clone()),.Text(reply.clone()),.Integer(now)])?
+    let _ = db.execute("DELETE FROM credential_receipts WHERE at<?1",[.Integer(now-604800000)])?
+    db.commit()?
+    move reply
+}
+
+pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock }
+    fails { ftll.construct.Rejected } {
+    let invalid = ftll.construct.Rejected { code: "bad_request",message: "Invalid account command" }
+    let .Command { request,json, .. } = move work else { fail invalid }
+    defer json.zeroize()
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail ftll.construct.Rejected { code: "internal",message: "Account database unavailable" } }
+    defer ftll.store.close(move db)
+    let cmd = std.json.decode<ftll.protocol.credential.Command>(json) catch { _ => fail invalid }
+    command(db,ftll.keychain.open(dir),request,move cmd,std.sys.Clock.wall().ns/1000000) catch {
+        ftll.secrets.Error.InvalidValue => fail invalid
+        ftll.secrets.Error.Conflict => fail ftll.construct.Rejected { code: "conflict",message: "Account conflict" }
+        ftll.secrets.Error.NotFound => fail ftll.construct.Rejected { code: "not_found",message: "Account or key missing" }
+        ftll.secrets.Error.Denied => fail ftll.construct.Rejected { code: "forbidden",message: "Machine outside account scope" }
+        _ => fail ftll.construct.Rejected { code: "internal",message: "Account operation unavailable" }
+    }
+}
+
+pub fn handle(move work: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock }
+    fails { ftll.construct.Rejected } {
+    handle_at(ftll.construct.default_data_dir()?,move work)?
+}

@@ -1,0 +1,99 @@
+namespace ftll.accounts
+
+priv fn rows(db: ftll.store.Db) -> Vec<ftll.protocol.credential.Account>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<ftll.protocol.credential.Account> = []
+    for raw in db.strings("SELECT json_object('id',id,'integration',integration,'method',method,'label',label,'kind',kind,'scope',json(scope),'state',json(state),'version',version,'expires_at',expires_at,'endpoint',json(endpoint),'origin',origin,'created_at',created_at,'updated_at',updated_at,'last_used_at',last_used_at) FROM credentials ORDER BY created_at,id",[])? {
+        result.push(std.json.decode<ftll.protocol.credential.Account>(raw) catch { _ => fail .Invalid })
+    }
+    move result
+}
+
+priv fn known(db: ftll.store.Db, machine: ftll.protocol.MachineId)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.secrets.Error } {
+    if machine.value.is_empty() || db.integer("SELECT count(*) FROM machines WHERE id=?1",[.Text(machine.value.clone())])? != 1 { fail ftll.secrets.Error.Denied }
+}
+
+priv fn check_scope(db: ftll.store.Db, scope: ftll.protocol.credential.Scope)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.secrets.Error } {
+    if scope is .Machines { machines } {
+        if machines.is_empty() || machines.len() > ftll.protocol.credential.MAX_MACHINES { fail ftll.secrets.Error.InvalidValue }
+        for machine in machines { known(db,machine)? }
+    }
+}
+
+priv fn active(db: ftll.store.Db, accounts: Vec<ftll.protocol.credential.Account>, machine: str)
+    -> Map<str,str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let chosen: Map<str,str> = Map.new()
+    let eligible: Set<str> = Set.new()
+    for row in accounts {
+        if !machine.is_empty() && !row.scope.includes(ftll.protocol.MachineId { value: machine.clone() }) { continue }
+        let _ = eligible.insert(row.id.value.clone())
+        if !chosen.contains(row.integration) { chosen.insert(row.integration.clone(),row.id.value.clone()) }
+    }
+    for pair in db.query("SELECT a.integration,a.account FROM credential_active a JOIN credentials c ON a.account=c.id AND c.integration=a.integration WHERE machine='' OR machine=?1 ORDER BY machine",[.Text(machine.clone())])? {
+        let id = pair[1].text()?
+        if eligible.contains(id) { chosen.insert(pair[0].text()?,move id) }
+    }
+    move chosen
+}
+
+pub fn list(db: ftll.store.Db) -> Vec<ftll.protocol.credential.Account>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let accounts = rows(db)?
+    let everywhere = active(db,accounts,"")?
+    for i in 0..accounts.len() {
+        if everywhere.lookup(accounts[i].integration) == .Some(accounts[i].id.value.clone()) { accounts[i].active = .Some(true) }
+    }
+    for id in db.strings("SELECT id FROM machines ORDER BY id",[])? {
+        let chosen = active(db,accounts,id)?
+        let machine = ftll.protocol.MachineId { value: id.clone() }
+        let copies: Map<str,ftll.protocol.credential.Applied> = Map.new()
+        for row in db.query("SELECT m.account,m.state FROM credential_machines m JOIN credentials c ON m.account=c.id AND m.version=c.version WHERE machine=?1",[.Text(id.clone())])? {
+            copies.insert(row[0].text()?,std.json.decode<ftll.protocol.credential.Applied>(row[1].text()?) catch { _ => fail .Invalid })
+        }
+        for i in 0..accounts.len() {
+            if !accounts[i].scope.includes(machine) { continue }
+            let on = chosen.lookup(accounts[i].integration) == .Some(accounts[i].id.value.clone())
+            let applied = copies.lookup(accounts[i].id.value) ?? .Pending
+            accounts[i].machines.push(ftll.protocol.credential.OnMachine { machine: machine.clone(), active: on, applied: move applied })
+        }
+    }
+    move accounts
+}
+
+priv fn nullable(value: Option<str>) -> ftll.store.Value {
+    if value is .Some(s) { return .Text(s.clone()) }
+    .Null
+}
+
+priv fn expiry(value: Option<i64>) -> ftll.store.Value {
+    if value is .Some(n) { return .Integer(n) }
+    .Null
+}
+
+priv fn insert(db: ftll.store.Db, seal: ftll.vaults.Sealer, integration: str, label: str,
+    scope: ftll.protocol.credential.Scope, value: ftll.protocol.credential.Value, endpoint: Option<ftll.protocol.credential.Endpoint>,
+    origin: Option<str>, now: i64) -> str
+    needs { ftll.store.Sqlite, ftll.vaults.Aes, std.sys.Random } fails { ftll.store.Error, ftll.secrets.Error } {
+    check_scope(db,scope)?
+    let info = value.check() catch { _ => fail ftll.secrets.Error.InvalidValue }
+    let accounts = rows(db)?
+    if accounts.len() >= ftll.protocol.credential.MAX_ACCOUNTS { fail ftll.secrets.Error.Conflict }
+    let data: ftll.store.Value = .Null
+    let kind = if info.kind == .Oauth { "oauth" } else { "key" }
+    if endpoint is .Some(ep) {
+        if ep.models.is_empty() { fail ftll.secrets.Error.InvalidValue }
+        for row in accounts {
+            if row.endpoint is .Some(other) && other.id == ep.id && other.base_url != ep.base_url { fail ftll.secrets.Error.Conflict }
+        }
+        data = .Text(std.json.encode(ep))
+        kind = "endpoint"
+    }
+    let bytes = std.sys.Random.bytes(8) catch { _ => fail ftll.secrets.Error.Unavailable }
+    let id = "acc_${std.enc.hex_str(bytes)}"
+    let cipher = seal.seal("credential:$id",value.expose())?
+    let _ = db.execute("INSERT INTO credentials(id,integration,method,label,kind,scope,sealed,version,state,expires_at,endpoint,origin,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?12)",
+        [.Text(id.clone()),.Text(integration.clone()),nullable(info.method),.Text(label.trim().clone()),.Text(kind.clone()),.Text(std.json.encode(scope)),.Blob(move cipher),.Text(r#"{"state":"ok"}"#),expiry(info.expires),move data,nullable(origin),.Integer(now)])?
+    move id
+}

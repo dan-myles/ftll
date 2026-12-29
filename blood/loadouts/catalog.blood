@@ -1,0 +1,21 @@
+namespace ftll.loadouts
+
+pub fn catalog_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "catalog",
+        steps: [r#"
+    CREATE TABLE catalog_exposed (
+        name TEXT PRIMARY KEY,
+        app TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        token TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE TABLE catalog_meta (id INTEGER PRIMARY KEY CHECK (id = 1), gateway_port INTEGER);
+    CREATE TABLE catalog_receipts (request TEXT PRIMARY KEY, reply TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX catalog_receipts_by_age ON catalog_receipts (at);
+    "#],
+        commands: ["catalog.exposed", "catalog.test", "catalog.to_executor"],
+        events: [], jobs: []
+    }
+}
