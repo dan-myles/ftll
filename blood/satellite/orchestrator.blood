@@ -96,6 +96,7 @@ pub struct PreparedMessage {
     priv item: ftll.protocol.TurnItemId
     priv run: ftll.protocol.Run
     priv queued: ftll.protocol.QueuedId
+    priv source: Option<ftll.protocol.QueuedMessage> = .None
     priv session: str
     priv message: str
     priv text: str

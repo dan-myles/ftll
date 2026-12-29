@@ -4,9 +4,11 @@ pub fn next_ticket(db: ftll.store.Db) -> Option<str> needs { ftll.store.Sqlite }
     db.optional("SELECT s.id FROM thread_slots s JOIN queue q ON q.id=s.id WHERE NOT EXISTS(SELECT 1 FROM runs r WHERE r.thread=q.thread AND r.status='running') ORDER BY s.ticket LIMIT 1",[])?
 }
 
-priv fn needs_slot(db: ftll.store.Db, limit: Option<u64>) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn needs_slot(db: ftll.store.Db, limit: Option<u64>, entry: Option<ftll.protocol.QueuedMessage>) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     if limit is .Some(maximum) && db.integer("SELECT count(DISTINCT thread) FROM runs WHERE status='running'",[])?.to_u64() >= maximum { return true }
-    next_ticket(db)?.is_some()
+    let .Some(ticket) = next_ticket(db)? else { return false }
+    if entry is .Some(message) && message.id.value == ticket { return false }
+    true
 }
 
 priv fn enqueue(db: ftll.store.Db, prepared: PreparedMessage, slot_wait: bool, now: i64) -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error } {
@@ -50,11 +52,24 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
         }
     }
     let waits = delivery == .Queue && (active.is_some() || waiting || draining)
-    let blocked = !waits && active.is_none() && needs_slot(db,limit)?
+    let blocked = !waits && active.is_none() && needs_slot(db,limit,prepared.source)?
     if blocked && delivery is .FirstBefore { .. } {
         fail ftll.protocol.RpcError { code: .NoThreadSlot, message: "Waiting for a free thread slot." }
     }
-    if blocked || waits { return enqueue(db,prepared,blocked,now)? }
+    if prepared.source is .Some(original) {
+        let current = read_queue(db,id,original.id)?
+        if std.json.encode(current) != std.json.encode(original) || original.text != prepared.text {
+            fail ftll.protocol.RpcError { code: .Conflict, message: "The queued message changed before it could be sent" }
+        }
+        if blocked {
+            if current.waiting_for_slot != .Some(true) {
+                let _ = append_event(db,.QueueWaiting { thread: id.clone(), id: current.id.clone() },now)?
+                let _ = append_event(db,.ThreadSlotWait { thread: id.clone(), waiting: true },now)?
+            }
+            return .Core(.MessageQueued { id: current.id.clone() })
+        }
+        drop_entry(db,id,current,now,false)?
+    } else if blocked || waits { return enqueue(db,prepared,blocked,now)? }
     let run = if active is .Some(running) {
         if !prepared.steer { fail ftll.protocol.RpcError { code: .Unsupported, message: "This backend cannot steer a running thread" } }
         ftll.protocol.RunId { value: running.clone() }

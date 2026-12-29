@@ -140,3 +140,33 @@ test "discarding an unconfirmed message withdraws it once" {
         assert outbox(db,thread,false)?.is_empty()
     }
 }
+
+test "a queued send rechecks edits and consumes its slot and message exactly once" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "queue" },send,.Queue,2,.Some(0))?
+        let id = send.queued
+        assert next_ticket(db)? == .Some(id.value.clone())
+        let attempt = prepared(db)?
+        attempt.source = .Some(read_queue(db,thread,id)?)
+        let _ = change_queue(db,ftll.protocol.RequestId { value: "edit" },thread,id,.Update("edited"),3)?
+        let stale = commit_message(db,ftll.protocol.RequestId { value: "stale" },attempt,.Steer,4,.Some(1))?
+        assert stale.contains("conflict") && db.running_runs()?.is_empty()
+        attempt.source = .Some(read_queue(db,thread,id)?)
+        attempt.text = "edited"
+        let request = ftll.protocol.RequestId { value: "send" }
+        let accepted = commit_message(db,request,attempt,.Steer,5,.Some(1))?
+        assert accepted.contains(attempt.run.id.value)
+        assert commit_message(db,request,attempt,.Steer,6,.Some(1))? == accepted
+        assert db.running_runs()?.len() == 1 && next_ticket(db)?.is_none()
+        assert db.integer("SELECT count(*) FROM queue",[])? == 0
+        let sent = outbox(db,thread,false)?
+        assert sent.len() == 1 && sent[0].text == "edited"
+    }
+}

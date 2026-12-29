@@ -8,7 +8,7 @@ pub enum Preparation {
     Files(FileRoot,ftll.protocol.FilesCommand)
     Question(PendingAnswer,Vec<ftll.protocol.Question>,Map<str,Vec<ftll.protocol.Attachment>>)
     Create(ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
-    Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery)
+    Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery, Option<ftll.protocol.QueuedMessage>)
     Respond(PendingAnswer)
     Machine(MachineCall)
 }
@@ -71,13 +71,27 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let title = import_title(messages)?
             .Create(project_record(db,project)?,.Some(move title),model.clone(),messages.clone(),mode_for_creation(db)?)
         }
+        .Core(.QueueSendNow { thread, id }) => {
+            let entry = read_queue(db,thread,id)?
+            if entry.command.is_some() || entry.item.is_some() || entry.maybe_received == .Some(true) {
+                fail unsupported_feature("This queue entry needs its original backend operation")
+            }
+            let owner = thread_record(db,thread)?
+            if entry.login.is_some() || (owner.login is .Some(login) && login.pin.is_some()) {
+                fail unsupported_feature("Pinned login verification is unavailable")
+            }
+            let project = project_record(db,owner.project)?
+            let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
+            let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
+            .Send(move project,move owner,move bound,entry.text.clone(),queued_attachments(db,id)?,.Steer,.Some(move entry))
+        }
         .Core(.MessageSend { thread, text, attachments, delivery }) => {
             let owner = thread_record(db,thread)?
             let project = project_record(db,owner.project)?
             if owner.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
             let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
             let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
-            .Send(move project,move owner,move bound,text.clone(),attachments.clone(),delivery)
+            .Send(move project,move owner,move bound,text.clone(),attachments.clone(),delivery,.None)
         }
         .Core(.ApprovalRespond { thread, approval, decision }) => .Respond(prepare_answer(db,thread,approval,.Decision(decision))?)
         .Core(.QuestionRespond { thread, request, answers, files }) => {
@@ -138,12 +152,13 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             }
             .Created(move prepared)
         }
-        .Send(project,thread,session,text,files,delivery) => {
+        .Send(project,thread,session,text,files,delivery,source) => {
             if thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
             let message = prepare_message(project,thread,session,text,files.clone(),limit,now) catch {
                 ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
                 _ => fail ftll.protocol.RpcError.bad_request("Could not prepare this message and its attachments")
             }
+            message.source = source.clone()
             .Message(move message,delivery)
         }
         .Respond(answer) => {
