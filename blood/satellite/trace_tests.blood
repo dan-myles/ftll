@@ -1,0 +1,30 @@
+namespace ftll.satellite
+
+test "local timings report only known operations and omit private text, paths and failed clocks" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let db = open_store(temp.path(),transfer_subject())?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        for i in 0..4 {
+            let run = new_run(thread,10)?
+            let _ = append_event(db,.RunStarted(run.clone()),10)?
+            let end: i64 = if i == 0 { 1 } else { 10+i.to_i64() }
+            finish_run(db,thread,run.id,.Failed { message: "private failure" },end)?
+        }
+        let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "card" }, thread: thread.clone(), ordinal: 0, status: .Completed,
+            started_at: .Some(12), ended_at: .Some(17),
+            body: .Subagent { session: "child", agent: "review", description: "/src/app", prompt: "private prompt" } }
+        let _ = append_event(db,.ItemUpserted(move item),17)?
+        let .Some(summary) = trace_summary(temp.path(),.Some(12))? else { fail ftll.store.Error.Invalid }
+        let text = std.json.encode(summary)
+        assert !text.contains("private") && !text.contains("/src/app")
+        assert !summary.truncated && summary.spans.len() == 2
+        let runs = summary.spans[0]
+        assert runs.name == "run" && runs.count == 2 && runs.failed == 2
+        assert runs.p50_ms == 2 && runs.p90_ms == 3 && runs.max_ms == 3
+        assert summary.spans[1].name == "subagent"
+    }
+}

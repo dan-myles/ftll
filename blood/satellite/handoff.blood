@@ -1,0 +1,42 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+pub struct Endpoints {
+    pub tools: ftll.mcp.Endpoint
+    pub executor: ftll.mcp.Endpoint
+}
+
+priv const ENDPOINT_FILE: str = "endpoints.handoff"
+
+// Called after the watchdog has acknowledged the hold. Both bearer tokens
+// become visible together, under the same names used by the Rust reader.
+pub fn save_endpoints(dir: str, endpoints: Endpoints)
+    needs { std.sys.Random, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    defer root.close_quiet()
+    let name = ".endpoints-${std.enc.hex_str(std.sys.Random.bytes(16)?)}"
+    let file = root.open_at_bytes(name,std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC,0o600)?
+    defer std.os.close_quiet(move file)
+    errdefer { root.unlink_at(name,0) ?? () }
+    let encoded = std.bytes.of_str(std.json.encode(endpoints))
+    defer encoded.zeroize()
+    if encoded.len() > 8192 { fail std.sys.io(.Invalid,"Endpoint handoff exceeds 8192 bytes") }
+    std.os.write_all(file,encoded)?
+    std.os.sync(file)?
+    root.rename_at_bytes(name,root,ENDPOINT_FILE)?
+}
+
+pub fn take_endpoints(dir: str) -> Option<Endpoints> needs { std.sys.Fs } {
+    let path = std.path.join(dir,ENDPOINT_FILE)
+    let .Ok(file) = try std.sys.Fs.open(path,.ReadNonBlockNoFollow) else { return .None }
+    defer std.sys.Fs.close_quiet(move file)
+    if (try std.sys.Fs.remove(path)).is_err() { return .None }
+    let .Ok(info) = try std.sys.Fs.stat_fd(file) else { return .None }
+    if info.kind != .File || info.mode & 0o777 != 0o600 || info.len > 8192 { return .None }
+    let bytes = std.bytes.Bytes.new()
+    defer bytes.zeroize()
+    let .Ok(count) = try std.sys.Fs.read_at(file,0,8192,mut bytes) else { return .None }
+    if count != info.len { return .None }
+    let pair: Option<Endpoints> = try std.json.decode_bytes<Endpoints>(bytes.view_of())
+    move pair
+}

@@ -113,6 +113,7 @@ priv fn work_loop(worker: Worker)
             }
             continue
         }
+        if job is .Deliver(send) && worker.rpc is .Some(rpc) { hub_context(rpc,send) }
         if perform(mut leases,worker.data,job,worker.limit) is .Some(done) {
             if worker.sender.send(.Done(move done)) is .Err(_) { return }
         }

@@ -55,9 +55,12 @@ The following files still need implementation or registration.
 | src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for --no-opencode. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Missing combined listener and uplink, backend startup and remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. Missing construction of that state at startup and full reconciliation |
-| src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
+| src/deferred.rs | Missing deferred backend startup and recovery after installation. |
+| src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
+| src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. Missing watchdog lifecycle integration. |
 | src/mcp.rs, tests/it/mcp.rs | mcp.blood and mcp_tests.blood resolve root and child callers from session metadata and check candidate guards and managed permissions. Missing endpoint configuration, dispatch, artifact upload, issue checkout and relink. |
-| src/trace.rs, src/diagnose.rs, src/doctor.rs | Diagnostics and checks |
+| src/trace.rs | trace.blood returns local counts and percentiles for fixed operation names. trace_tests.blood checks privacy and timing. Uses query-only mode with a deadline between batches, missing SQLite read-only open and progress interrupt. |
+| src/diagnose.rs, src/doctor.rs | diagnose.blood accepts a configured CLI doctor and checks bounded JSON output. doctor.blood reports server, model, installation and data-directory health. Missing CLI registration, install and restart actions. |
 | files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and artifact publication. |
 | git/mod.rs, git/workspace.rs, git/ops.rs | git_reads.blood handles scoped refs, history and worktree lists via ftll.worktree. Missing mutations, subscriptions, PR and candidate workers, locks and transfer. |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
