@@ -75,3 +75,21 @@ test "a deadline mid-frame preserves the unread payload" {
         assert(link.next_frame(reader)? == .Notify([42,43]))
     }
 }
+
+test "reconnect stops on a permanent refusal" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl, std.tasks.PoolTasks } {
+        let state = Reconnect.new<u64>()
+        let stop = std.tasks.CancelSource.new()
+        defer stop.close()
+        let hello = ftll.protocol.Hello { protocol: 156, role: .Client, name: "test" }
+        let token = stop.token()
+        let outcome = try { state.run(hello, stop.token(),
+            { => .Err(.Refused(ftll.protocol.Refusal { code: .Auth, reason: "revoked" })) },
+            { _, _, _, _ => .Ok(()) }, { _, _ => .Ok(()) }, { => .None },
+            { event => if event is .Retrying(_, _) { token.cancel() } }) catch {
+                LinkError.Refused(reason) => fail LinkError.Refused(move reason),
+                _ => fail LinkError.Closed,
+            } }
+        assert(outcome is .Err(.Refused(_)))
+    }
+}

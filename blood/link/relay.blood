@@ -102,7 +102,7 @@ pub fn Relay.open(fd: view std.os.Fd, key: MachineKey, hint: RelayHint, owner: s
     Relay { stream }
 }
 
-pub fn Relay.close(move r: Relay) needs { OpenSsl } {
+pub fn Relay.close(move r: Relay) needs { OpenSsl, std.os.Libc } {
     match r { Relay { stream } => stream.close() }
 }
 
@@ -180,17 +180,29 @@ priv fn Relay.receive(r: Relay, until: u64) -> Option<DatagramBatch> needs { Ope
 pub fn Relay.forward(r: Relay, udp: std.os.Fd, quic_port: u16, peer: str, until: u64)
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
     fails { LinkError, std.os.Errno, std.sys.IoError } {
+    let stop = std.sync.WaitFlag.new()
+    defer stop.close()
+    forward_packets(r, udp, quic_port, peer, until, stop)?
+}
+
+priv fn forward_packets(r: Relay, udp: std.os.Fd, quic_port: u16, peer: str, until: u64, stop: std.sync.WaitFlag)
+    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
+    fails { LinkError, std.os.Errno, std.sys.IoError } {
     let local = std.sys.SocketAddr.localhost(quic_port)
     let .Some(p) = r.stream.ssl else { fail .Tls }
     let bytes = std.bytes.Bytes.new()
     std.sys.Net.set_nonblocking(udp, true)?
+    let drain_until = until
     loop {
         let now = std.sys.Clock.now()
-        if now >= until || std.tasks.scope_cancelled() { return }
+        if now >= drain_until || std.tasks.scope_cancelled() { return }
+        // The final Goodbye may still be queued on the loopback socket.
+        let stopping = stop.is_set()
+        if stopping { drain_until = std.num.min(drain_until, now + 1000000000) }
         let pending = OpenSsl.pending(p) > 0
         let polls = std.os.poll_batch(r.stream.input, std.os.POLLIN)
         polls.items[1] = std.os.PollFd.new(udp.borrow(), std.os.POLLIN)
-        let ms = if pending { 0 } else { std.num.min(1000, (until-now-1)/1000000+1).to_i32() }
+        let ms = if pending || stopping { 0 } else { std.num.min(100, (until-now-1)/1000000+1).to_i32() }
         let _ = std.os.Libc.poll(mut polls, std.ffi.CNfds.from_u64(2), ms) catch {
             std.os.Errno { code } => { if code == std.os.EINTR { continue }; fail .Io(code) },
         }
@@ -201,6 +213,10 @@ pub fn Relay.forward(r: Relay, udp: std.os.Fd, quic_port: u16, peer: str, until:
                 _ => ?,
             }
             if info.addr == local && info.len > 0 { r.send(peer, bytes)? }
+        }
+        if stopping {
+            if polls.items[1].revents == 0 { return }
+            continue
         }
         if pending || polls.items[0].revents != 0 {
             let .Some(batch) = r.receive(std.num.min(until, now + IDLE_NS))? else { continue }
@@ -216,4 +232,100 @@ pub fn Relay.forward(r: Relay, udp: std.os.Fd, quic_port: u16, peer: str, until:
             }
         }
     }
+}
+
+priv fn relay_socket(hint: RelayHint) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { LinkError } {
+    let url = match hint {
+        .Commander(url) | .Public(url) => std.url.parse(url) catch { std.Malformed { .. } => fail .InvalidHandshake },
+        _ => fail .InvalidHandshake,
+    }
+    if url.scheme != "https" || !url.userinfo.is_empty() { fail .InvalidHandshake }
+    let endpoint = Endpoint { host: url.host, port: url.port ?? 443 }
+    let connected: Option<std.os.Fd> = try endpoint.connect()
+    let .Some(fd) = connected else { fail .Closed }
+    move fd
+}
+
+priv fn loopback_udp() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.socket(.V4, .Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.bind(fd, std.sys.SocketAddr.localhost(0))?
+    move fd
+}
+
+/// A timeout can fall back to the selected relay. A failed identity check,
+/// refusal, or error after the session starts must never replay the session.
+pub fn IrohTarget.run(target: IrohTarget, key: MachineKey, token: Option<str>,
+    serve: Quic -> Result<(), LinkError> from {})
+    needs { OpenSsl, std.sys.Net, std.sys.Dns, std.sys.Clock, std.os.Libc, std.sys.Random, std.tasks.Tasks }
+    fails { LinkError, std.os.Errno, std.sys.IoError } {
+    for text in target.addrs {
+        let addr = std.sys.SocketAddr.parse(text) catch { std.Malformed { .. } => fail .InvalidHandshake }
+        let fd = std.sys.Net.socket(if addr is .V4 { .V4 } else { .V6 }, .Datagram)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.bind(fd, if addr is .V4 { std.sys.SocketAddr.unspecified(0) } else { std.sys.SocketAddr.unspecified_v6(0) })?
+        let conn = Quic.dial(fd, key, addr, target.id) catch {
+            LinkError.Timeout => continue,
+            _ => ?,
+        }
+        defer conn.close()
+        serve(conn)?
+        return
+    }
+    let hints: Vec<RelayHint> = []
+    match target.relay {
+        .Off => fail .Timeout,
+        .N0 => {
+            if token.is_some() { fail .InvalidHandshake }
+            for url in n0_relays() { hints.push(.Public(url.clone())) }
+        },
+        _ => hints.push(target.relay.clone()),
+    }
+    for hint in hints {
+        let tcp = relay_socket(hint) catch {
+            LinkError.Closed => continue,
+            _ => ?,
+        }
+        defer std.sys.Net.close_quiet(move tcp)
+        let udp = loopback_udp()?
+        defer std.sys.Net.close_quiet(move udp)
+        let fd = loopback_udp()?
+        defer std.sys.Net.close_quiet(move fd)
+        let local = std.sys.Net.local_port(fd)?
+        let bridge = std.sys.SocketAddr.localhost(std.sys.Net.local_port(udp)?)
+        let stop = std.sync.WaitFlag.new()
+        defer stop.close()
+        let retry_public = false
+        scope {
+            let pump = fork {
+                let relay = Relay.open(tcp, key, hint, target.id, token) catch {
+                    std.os.Errno { code } => fail LinkError.Io(code), _ => ?,
+                }
+                defer relay.close()
+                forward_packets(relay, udp, local, target.id, std.u64.MAX, stop) catch {
+                    std.os.Errno { code } => fail LinkError.Io(code),
+                    std.sys.IoError { .. } => fail LinkError.Closed,
+                    _ => ?,
+                }
+            }
+            let started = false
+            let result = try {
+                let conn = Quic.dial(fd, key, bridge, target.id) catch {
+                    std.os.Errno { code } => fail LinkError.Io(code), _ => ?,
+                }
+                defer conn.close()
+                started = true
+                serve(conn)?
+            }
+            stop.notify_all()
+            let forwarded = std.tasks.Task.join(move pump)
+            if !started && result is .Err(.Timeout) {
+                forwarded?
+                retry_public = target.relay is .N0
+            }
+            if !retry_public { result? }
+        }
+        if !retry_public { return }
+    }
+    fail .Closed
 }

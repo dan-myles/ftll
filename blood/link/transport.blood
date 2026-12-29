@@ -6,6 +6,7 @@ pub enum LinkError {
 }
 
 pub linear struct Stream {
+    priv owned: Option<std.os.Fd> = .None,
     priv quic: Option<std.ffi.MutPtr<u8>> = .None,
     priv ssl: Option<std.ffi.MutPtr<u8>> = .None,
     priv input: i32,

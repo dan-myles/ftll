@@ -201,6 +201,6 @@ pub fn LaneStream.write(lane: LaneStream, mut link: Link, frame: Frame) needs { 
     }
 }
 
-pub fn LaneStream.close(move lane: LaneStream) needs { OpenSsl } {
+pub fn LaneStream.close(move lane: LaneStream) needs { OpenSsl, std.os.Libc } {
     match lane { LaneStream { io, .. } => io.close() }
 }
