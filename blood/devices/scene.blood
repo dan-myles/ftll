@@ -300,7 +300,7 @@ pub fn Scene.render(scene: Scene, root: std.os.DirFd, target: Option<str>, optio
     reply.finish()
 }
 
-pub fn Scene.close(mut scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
+priv fn save_scene(scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
     needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
     let saved = output(scene, root, path, true, .Null)?
     let end = path.len()
@@ -309,8 +309,6 @@ pub fn Scene.close(mut scene: Scene, root: std.os.DirFd, path: str) -> std.json.
     let png = "${path[0..end]}.png"
     let params = std.json.Value.parse(r#"{"preset":"eevee_fast","width":1280,"height":720}"#) catch { _ => fail .Invalid }
     let rendered: Option<std.json.Value> = if png == path { .None } else { try output(scene, root, png, false, params) }
-    let _ = ba(scene.data, scene.session, "session.shutdown", 600000, "{}")?
-    scene.open = false
     let reply = std.json.object()
     reply.push("saved", .Str { value: path.clone() })
     if rendered.is_some() { reply.push("render", .Str { value: png }) } else { reply.push("render", .Null) }
@@ -343,4 +341,45 @@ pub fn describe_scene(data: str, command: Option<str>, topic: Option<str>) -> st
     let result = std.json.object()
     result.push("text", .Str { value: text })
     result.finish()
+}
+
+// Settlement publishes the model and optional image before ending the
+// session. A failed publish leaves the session available for another attempt.
+pub fn Scene.finish(scene: Scene, root: std.os.DirFd) -> std.json.Value
+    needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    save_scene(scene, root, ".ftll/3d/scene.blend")?
+}
+
+pub fn Scene.end(mut scene: Scene) needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let _ = ba(scene.data, scene.session, "session.shutdown", 60000, "{}")?
+    scene.open = false
+    scene.undo.clear()
+    scene.stage.takes.clear()
+    scene.stage.name = .None
+}
+
+pub fn Scene.close(mut scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
+    needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let reply = save_scene(scene, root, path)?
+    scene.end()?
+    reply
+}
+
+pub fn Scene.stage_packet(scene: Scene, busy: Option<str>) -> Vec<u8> fails { SceneError } {
+    let packet = ftll.protocol.SceneDown.Stage(scene.stage(busy)).framed()
+    if packet.len() > ftll.protocol.MAX_DOWN + 4 { fail .TooLarge }
+    packet
+}
+
+pub fn Scene.frame_packet(scene: Scene, view: Viewport, quality: ftll.protocol.SceneQuality,
+    ms: u32, reframed: Option<bool>, move png: Vec<u8>) -> Vec<u8> fails { SceneError } {
+    if png.len() > ftll.protocol.MAX_DOWN { fail .TooLarge }
+    if !scene.open || view.width < 64 || view.width > ftll.protocol.MAX_VIEW_WIDTH ||
+        view.height < 64 || view.height > ftll.protocol.MAX_VIEW_HEIGHT ||
+        !std.f32.is_finite(view.yaw) || !std.f32.is_finite(view.pitch) { fail .Invalid }
+    let head = ftll.protocol.FrameHead { take: number(scene), width: view.width, height: view.height,
+        yaw: view.yaw, pitch: view.pitch, quality, render_ms: ms, reframed }
+    let packet = ftll.protocol.SceneDown.Frame(head, move png).framed()
+    if packet.len() > ftll.protocol.MAX_DOWN + 4 { fail .TooLarge }
+    packet
 }
