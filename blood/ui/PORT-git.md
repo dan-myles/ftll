@@ -14,9 +14,16 @@ project and thread. The stable paths are changes, pulls, pulls/<number> and issu
 | pulls/guide.rs, stack.rs, work.rs | Guide requests, previous and next stops, reviewed markers, stack layers and checkout in a new thread. An existing worktree must match both branch and head to appear. The first message waits for a PR link. A failed link leaves a draft. Missing swarm handoff. |
 | pulls/issues.rs, issues_view.rs, scenes.rs | Issue list and detail, labels, assignees, comment, link, close and reopen. pulls_scenes supplies snapshots. |
 
-The UI dispatches protocol 156 through the host. Live service coverage depends
-on the satellite and Construct dispatchers. Snapshot fixtures never run Git.
-Scripted verification is not evidence that a live repository changed.
+The UI dispatches protocol 156 through the host. The satellite currently
+handles refs, history, worktree lists, working tree, branch and commit diffs
+and push previews. Missing live verification of satellite writes, turn
+checkpoints, grouped diffs, pull requests, issues and Autopilot. Snapshot
+fixtures never run Git.
+
+A separate temporary build passed the UI commands to ftll.worktree directly.
+It loaded a 50,000-line Git blob, committed the selected file and pushed it
+to a local bare remote after hook approval. Restore and undo kept a later
+edit on a second path. This bypassed the satellite and its recovery journal.
 
 Use git-diff-uncommitted, git-diff-split, git-diff-large, git-diff-empty,
 git-diff-find or git-review-comments with the desktop snapshot host.

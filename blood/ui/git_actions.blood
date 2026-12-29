@@ -112,7 +112,8 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
         if action == .Push {
             let .Some(p) = form.preview else { app.git.error = "Load the outgoing commits first"; return }
             reviewed = .Some(p.digest.clone())
-            detail.push("Push ${p.count} commits from ${p.source} to ${p.destination}\n")
+            let count = if p.count == 1 { "1 commit" } else { "${p.count} commits" }
+            detail.push("Push $count from ${p.source} to ${p.destination}\n")
         } else { detail.push("Push this branch and all outgoing commits to its remote.\n") }
     }
     if action.opens_pr() {
@@ -237,7 +238,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Undo => {
             let .Some(last) = app.git.workspace.kept else { return }
             let kept = last.kept.clone()
-            git_propose(mut app.git, "Undo restore", "Return this workspace to its saved state before restoring ${last.files} files.", .Repo(.GitRestoreUndo { thread, kept }))
+            git_propose(mut app.git, "Undo restore", "Return this workspace to its saved state before the restore.", .Repo(.GitRestoreUndo { thread, kept }))
         }
         .Pull => git_propose(mut app.git, "Pull", "Fast-forward the current checkout from its upstream.", .Repo(.GitPull { thread }))
         .Link => {
@@ -290,7 +291,8 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Repo(.Restored { restored }) if sent is .Some(.Repo(.GitRestore { .. })) || sent is .Some(.Repo(.GitRestoreUndo { .. })) => {
             app.git.workspace.kept = if sent is .Some(.Repo(.GitRestoreUndo { .. })) { .None } else { .Some(restored.clone()) }
             app.git.workspace.plan = .None
-            app.git.result = "Restored ${restored.files} files"
+            let count = if restored.files == 1 { "1 file" } else { "${restored.files} files" }
+            app.git.result = if sent is .Some(.Repo(.GitRestoreUndo { .. })) { "Undid restore for $count" } else { "Restored $count" }
             app.git.screen = .Menu
         }
         .Repo(.Pulled { pulled }) if sent is .Some(.Repo(.GitPull { .. })) => app.git.result = "${pulled.branch} · ${pulled.before} → ${pulled.after}"

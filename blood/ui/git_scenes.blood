@@ -13,7 +13,7 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     }
     let files: Vec<ftll.protocol.DiffFile> = []
     if name != "git-diff-empty" {
-        files.push(ftll.protocol.DiffFile { path: "crates/ftll-commander/src/outbox.rs", change: .Modified, additions: if name == "git-diff-large" { 50000 } else { 8 }, deletions: 2, binary: false, patch: .Some(move patch) })
+        files.push(ftll.protocol.DiffFile { path: "crates/ftll-commander/src/outbox.rs", change: .Modified, additions: if name == "git-diff-large" { 50000 } else { 8 }, deletions: if name == "git-diff-large" { 0 } else { 2 }, binary: false, patch: .Some(move patch) })
         for path in ["crates/ftll-commander/src/captain.rs", "crates/ftll-protocol/src/decision.rs", "docs/outbox.md"] {
             files.push(ftll.protocol.DiffFile { path: path.clone(), change: .Modified, additions: 1, deletions: 1, binary: false, patch: .Some("@@ -1 +1 @@\n-Decision\n+Answer\n") })
         }
