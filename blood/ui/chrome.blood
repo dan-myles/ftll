@@ -50,6 +50,25 @@ priv fn thread_root(root: ui.Id) -> ui.Id {
     root.child("shell").child("workspace").child("panes").child("thread")
 }
 
+priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    if files_waiting(app) {
+        let question = decision_current(app.files.inline) is .Some(i) && app.files.inline.rows[i].ask is .Questions
+        ftll.design.mark(mut v, t, "waiting", .Waiting)
+        ftll.design.label(mut v, t, "status", if question { t.word("Needs input") } else { t.word("Needs approval") }, ftll.design.TEXT_UI_STRONG, t.signal)
+    } else if app.run.is_some() {
+        ftll.design.activity(mut v, t, "mark")
+        ftll.design.label(mut v, t, "status", t.word("Running"), ftll.design.TEXT_UI_STRONG, t.live)
+    }
+    if app.run.is_none() && !files_waiting(app) && stopped_after(app).is_some() && allowance_time(app).is_some() && !app.allowance.clock.is_empty() {
+        ftll.design.icon(mut v, "paused", ftll.design.GLYPH_CLOCK, t.ink2)
+        let when = app.allowance.clock
+        let label = if resume_time(app).is_some() { "${t.word("Resumes at")} $when" }
+            else if t.language == .Spanish { "En pausa hasta las $when" } else { "Paused until $when" }
+        ftll.design.label(mut v, t, "pause", label, ftll.design.TEXT_UI, t.ink2)
+    }
+}
+
 priv fn bar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let find = thread_body(app, v.scope_id().child("panes").child("thread")).child("find").child("query")
@@ -64,10 +83,12 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         if tabbed(app, v.width()) {
             ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
             ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
+            thread_bar_status(app, mut v)
         }
         else if app.nav.page is .Some(route) && route.area == .Hub && route.path == "home" {
             ftll.design.label(mut v, t, "name", t.word("Home"), ftll.design.TEXT_BAR_TITLE, t.ink)
             v.describe_heading()
+            thread_bar_status(app, mut v)
         } else {
             if width >= 345.0 && (!linked || width >= 640.0) {
                 ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
@@ -76,9 +97,16 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
                     v.style(ui.Style { font: project, color: .Some(t.ink2) }))
                 ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
             }
-            let title = t.font(ftll.design.TEXT_BAR_TITLE)
-            v.text_box("name", app.status, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
-            v.describe_heading()
+            // Only the title shrinks. Spare room follows the status, before the toolbar.
+            let title = t.font(if compact { ftll.design.TEXT_BAR_TITLE } else { ftll.design.TEXT_READ_STRONG })
+            let measured = v.measure_text(app.status, title) + 1.0
+            v.row("heading", ui.Box { w: .Fill, align: .Center, gap: if compact { 4.0 } else { 8.0 } }) { mut v =>
+                v.col("title", ui.Box { w: .Fill, max_w: measured }) { mut v =>
+                    v.text_box("name", app.status, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
+                    v.describe_heading()
+                }
+                thread_bar_status(app, mut v)
+            }
         }
         if app.transcript.manager && app.nav.page.is_none() {
             if width >= 760.0 {
@@ -86,21 +114,6 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             } else {
                 ftll.design.button(mut v, t, "filter", if app.hub.all_activity { t.word("For me") } else { t.word("All activity") }, .Hub(.AllActivity(!app.hub.all_activity)))
             }
-        }
-        if files_waiting(app) {
-            let question = decision_current(app.files.inline) is .Some(i) && app.files.inline.rows[i].ask is .Questions
-            ftll.design.mark(mut v, t, "waiting", .Waiting)
-            ftll.design.label(mut v, t, "status", if question { t.word("Needs input") } else { t.word("Needs approval") }, ftll.design.TEXT_UI_STRONG, t.signal)
-        } else if app.run.is_some() {
-            ftll.design.activity(mut v, t, "mark")
-            ftll.design.label(mut v, t, "status", t.word("Running"), ftll.design.TEXT_UI_STRONG, t.live)
-        }
-        if app.run.is_none() && !files_waiting(app) && stopped_after(app).is_some() && allowance_time(app).is_some() && !app.allowance.clock.is_empty() {
-            ftll.design.icon(mut v, "paused", ftll.design.GLYPH_CLOCK, t.ink2)
-            let when = app.allowance.clock
-            let label = if resume_time(app).is_some() { "${t.word("Resumes at")} $when" }
-                else if t.language == .Spanish { "En pausa hasta las $when" } else { "Paused until $when" }
-            ftll.design.label(mut v, t, "pause", label, ftll.design.TEXT_UI, t.ink2)
         }
         if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if linked { pilot_header(app, mut v, width) }
@@ -118,7 +131,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         if !compact { machine_thread_controls(app,mut v) }
         if width >= 385.0 && !app.thread.value.is_empty() && !app.transcript.manager {
             let label = tool_label(t,app.transcript.tools)
-            if width >= 685.0 && !linked && (!show_branch || width >= 945.0) {
+            if app.transcript.tools != .All && width >= 685.0 && !linked && (!show_branch || width >= 945.0) {
                 ftll.design.button(mut v,t,"tools",label,.CycleTools,ftll.design.Button { tone: .Quiet })
             } else {
                 let icon = if app.transcript.tools == .All { ftll.design.GLYPH_WRENCH } else { ftll.design.GLYPH_LIST_FILTER }
