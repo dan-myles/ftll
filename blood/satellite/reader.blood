@@ -1,0 +1,77 @@
+namespace ftll.satellite
+
+// Each worker owns its SQLite handle. The host only moves frames and wakes
+// when a reader publishes a result. A peer stays on one worker for ordering.
+pub enum ReadJob {
+    Open(u64, Peer, u32)
+    Request(u64, u64, Vec<u8>)
+    Refresh(u64)
+    Left(u64)
+}
+
+pub enum ReadResult {
+    Frames(u64, Vec<ftll.link.Frame>, bool)
+    Command(u64, u64, MachineCall)
+    Stop(u64)
+    Failed
+}
+
+priv fn is_read(db: ftll.store.Db, id: u64, command: ftll.protocol.Command) -> Option<ftll.link.Frame>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if command is .Core(.ProjectList) {
+        let projects: Vec<ftll.protocol.Project> = []
+        for row in db.projects()? {
+            projects.push(std.json.decode<ftll.protocol.Project>(row) catch { _ => fail .Invalid })
+        }
+        return .Some(answer(id,.Core(.Projects(move projects))))
+    }
+    .None
+}
+
+priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, bytes: Vec<u8>) -> ReadResult
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let envelope = client_request(bytes)?
+    match envelope.request {
+        .Plain(request) => {
+            let frames = conn.subscribe(db,id,envelope.id,request)?
+            .Frames(slot,move frames,true)
+        }
+        .Command(command) => {
+            let call = MachineCall { peer: conn.peer, request: envelope.id.clone(), command: command.clone() }
+            call.authorize()?
+            if is_read(db,id,command)? is .Some(frame) { return .Frames(slot,[move frame],false) }
+            if db.receipt(envelope.id.value)? is .Some(previous) { return .Frames(slot,[replay(id,previous)?],false) }
+            .Command(slot,id,move call)
+        }
+    }
+}
+
+priv fn read_job(db: ftll.store.Db, mut clients: Map<u64,Connection>, job: ReadJob)
+    -> Option<ReadResult> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    match job {
+        .Open(slot,peer,limit) => { clients.insert(slot,Connection { peer, limit }); .None }
+        .Left(slot) => { let _ = clients.remove(slot); .None }
+        .Request(slot,id,bytes) => {
+            let .Some(conn) = clients.remove(slot) else { return .Some(.Stop(slot)) }
+            let result = respond(db,mut conn,slot,id,bytes) catch {
+                ftll.protocol.RpcError { code, message } => ReadResult.Frames(slot,[failure(id,ftll.protocol.RpcError { code, message: message.clone() })],false)
+                e => fail e
+            }
+            clients.insert(slot,move conn)
+            .Some(move result)
+        }
+        .Refresh(slot) => {
+            let .Some(conn) = clients.remove(slot) else { return .None }
+            let frames = conn.follow(db) catch {
+                ftll.protocol.RpcError { .. } => return .Some(.Stop(slot))
+                e => fail e
+            }
+            let last = db.last_seq()?
+            let more = for key in conn.feeds.keys_view() {
+                if conn.feeds.get_view(key) is .Some(feed) && feed.cursor < last { break true }
+            } else { false }
+            clients.insert(slot,move conn)
+            .Some(.Frames(slot,move frames,more))
+        }
+    }
+}

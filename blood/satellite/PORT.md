@@ -41,7 +41,7 @@ typed data for transfer landing when needed.
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
 | src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. Missing reconnect and scheduling. |
 | tests/it/uplink.rs | uplink_tests.blood exercises role refusal, registration and scoped log delivery over a socket pair. Missing live reconnect tests. |
-| tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. |
+| tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. server_tests.blood exercises the host over ephemeral loopback TCP and verifies shell delivery. |
 
 A Rust satellite on an ephemeral loopback port created a project and imported
 a user message and reply. Subscription.start read the resulting database.
@@ -52,7 +52,7 @@ The following files still need implementation or registration.
 
 | Rust satellite | Missing |
 | --- | --- |
-| src/lib.rs, src/server/mod.rs | Host loop, channel dispatch and shutdown |
+| src/lib.rs, src/server/mod.rs | Worker scheduling and shutdown integration. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
 | src/orchestrator/resume.rs, src/backends.rs | Backend supervision and reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
@@ -65,3 +65,6 @@ Missing live interoperability checks.
 needs ftll.opencode: a public State constructor taking normal and optional
 restricted clients. Blood rejects the struct literal outside the package
 because restricted_pid, syncing, dirty and ids are private.
+
+needs ftll.link: Host needs the legacy JSON upgrade refusal supported by accept_client.
+needs ftll.store: make the stateless Sqlite extern service shareable for separate read handles on native threads. Only the main thread can provide it today.

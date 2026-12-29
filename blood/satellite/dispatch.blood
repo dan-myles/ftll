@@ -1,0 +1,134 @@
+namespace ftll.satellite
+
+// The state owner takes a short snapshot, hands it to a blocking worker
+// and rechecks the mutable inputs when committing the result.
+pub enum Preparation {
+    Add(str)
+    Create(ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
+    Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery)
+    Respond(PendingAnswer)
+    Machine(MachineCall)
+}
+
+pub enum Prepared {
+    Project(ftll.protocol.Project)
+    Created(PreparedThread)
+    Message(PreparedMessage, ftll.protocol.Delivery)
+    Answered(PendingAnswer)
+    Machine(MachineResult)
+}
+
+priv fn project_record(db: ftll.store.Db, id: ftll.protocol.ProjectId) -> ftll.protocol.Project
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Some(raw) = db.project(id.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such project" } }
+    std.json.decode<ftll.protocol.Project>(raw) catch { _ => fail ftll.store.Error.Invalid }
+}
+
+priv fn mode_for_creation(db: ftll.store.Db) -> ftll.protocol.RuntimeMode needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    std.json.decode<ftll.protocol.RuntimeMode>(std.json.encode(db.default_runtime_mode()?)) catch { _ => fail .Invalid }
+}
+
+priv fn thread_record(db: ftll.store.Db, id: ftll.protocol.ThreadId) -> ftll.protocol.Thread
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Some(raw) = db.thread(id.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such thread" } }
+    std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail ftll.store.Error.Invalid }
+}
+
+priv fn unsupported_feature(message: str) -> ftll.protocol.RpcError {
+    ftll.protocol.RpcError { code: .Unsupported, message: message.clone() }
+}
+
+pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    call.authorize()?
+    match call.command {
+        .Core(.ProjectAdd { path }) => .Add(path.clone())
+        .Core(.ThreadCreate { project, title, model, workspace }) => {
+            if !(workspace is .Local) { fail unsupported_feature("Workspace preparation is unavailable") }
+            .Create(project_record(db,project)?,title.clone(),model.clone(),[],mode_for_creation(db)?)
+        }
+        .Core(.ThreadImport { project, model, messages, repositories }) => {
+            if repositories is .Some(members) && !members.is_empty() { fail unsupported_feature("Repository group preparation is unavailable") }
+            let title = import_title(messages)?
+            .Create(project_record(db,project)?,.Some(move title),model.clone(),messages.clone(),mode_for_creation(db)?)
+        }
+        .Core(.MessageSend { thread, text, attachments, delivery }) => {
+            let owner = thread_record(db,thread)?
+            let project = project_record(db,owner.project)?
+            if owner.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
+            let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
+            let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
+            .Send(move project,move owner,move bound,text.clone(),attachments.clone(),delivery)
+        }
+        .Core(.ApprovalRespond { thread, approval, decision }) => .Respond(prepare_answer(db,thread,approval,.Decision(decision))?)
+        .Core(.QuestionRespond { thread, request, answers, files }) => {
+            if !files.is_empty() { fail unsupported_feature("Run the question file worker before answering") }
+            .Respond(prepare_answer(db,thread,request,.Answers(answers.clone()))?)
+        }
+        _ => .Machine(call.clone())
+    }
+}
+
+priv fn backend_error(error: ftll.backend.BackendError) -> ftll.protocol.RpcError {
+    let message = match error {
+        .RequestGone(_) => return ftll.protocol.RpcError { code: .Expired, message: "The request expired" }
+        .Busy => return ftll.protocol.RpcError { code: .Conflict, message: "The agent is busy" }
+        .Unsupported { feature, .. } => return unsupported_feature(feature)
+        .NotRunning(_) => "The agent is not running"
+        .UnknownSession(_) => "The agent no longer has this session"
+        .Io(_) => "The connection to the agent failed"
+        .Cancelled => "Cancelled"
+        .InDoubt => "Delivery is unconfirmed"
+        .Other(reason) | .Refused(reason) => reason.clone()
+    }
+    ftll.protocol.RpcError { code: .Backend, message: move message }
+}
+
+pub fn prepare_call(work: Preparation, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> Prepared
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
+    fails { ftll.protocol.RpcError } {
+    match work {
+        .Add(path) => {
+            let project = new_project(resolve_project(path)?,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a project ID") }
+            inspect_project(mut project,false) catch { _ => fail ftll.protocol.RpcError.internal("Could not inspect the project") }
+            .Project(move project)
+        }
+        .Create(project,title,model,history,mode) => {
+            let prepared = prepare_thread(project,title,model,history,mode,limit,now) catch {
+                std.sys.IoError { .. } | std.os.Errno { .. } => fail ftll.protocol.RpcError.internal("Could not prepare the session")
+                ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+                e => fail backend_error(e)
+            }
+            .Created(move prepared)
+        }
+        .Send(project,thread,session,text,files,delivery) => {
+            if thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
+            let message = prepare_message(project,thread,session,text,files.clone(),limit,now) catch {
+                ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+                _ => fail ftll.protocol.RpcError.bad_request("Could not prepare this message and its attachments")
+            }
+            .Message(move message,delivery)
+        }
+        .Respond(answer) => {
+            answer.send() catch { e => fail backend_error(e) }
+            .Answered(answer.clone())
+        }
+        .Machine(call) => .Machine(prepare_machine(call)?)
+    }
+}
+
+pub fn refuse_call(db: ftll.store.Db, request: ftll.protocol.RequestId, error: ftll.protocol.RpcError)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ => .Err(.Refused(error.clone())) })?
+}
+
+pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now: i64, limit: Option<u64>)
+    -> str needs { ftll.store.Sqlite, MachineServices } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    match prepared {
+        .Project(project) => register_project(db,call.request,project)?
+        .Created(thread) => commit_thread(db,call.request,thread)?
+        .Message(message,delivery) => commit_message(db,call.request,message,delivery,now,limit)?
+        .Answered(reply) => commit_answer(db,call.request,reply,now)?
+        .Machine(result) => commit_machine(db,call,result,now)?
+    }
+}

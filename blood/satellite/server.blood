@@ -1,0 +1,126 @@
+namespace ftll.satellite
+
+priv linear struct Server {
+    socket: std.os.Fd
+    identity: ftll.link.ServerIdentity
+    welcome: ftll.protocol.Welcome
+    jobs: std.sync.Sink<ReadJob>
+    results: std.sync.Channel<ReadResult>
+    ready: std.sync.Sink<std.sys.Waker>
+}
+
+pub linear struct Listener {
+    priv worker: std.sys.Thread<bool>
+    priv jobs: std.sync.Channel<ReadJob>
+    priv results: std.sync.Sink<ReadResult>
+    priv wake: std.sys.Waker
+}
+
+priv fn close_server(move server: Server) needs { std.sys.Net } {
+    let Server { socket, jobs, results, ready, .. } = move server
+    jobs.close()
+    ready.close()
+    std.sync.Sink.release(move jobs)
+    std.sync.Sink.release(move ready)
+    std.sync.Channel.release(move results)
+    std.sys.Net.close_quiet(move socket)
+}
+
+priv fn peek_byte(raw: i32) -> i32 needs { Socket } {
+    let first: [u8; 1] = [0]
+    if (Socket.receive(raw,mut first,2) ?? 0) != 1 { return -1 }
+    first[0].to_i32()
+}
+
+priv fn drive(server: Server) needs { std.sys.Poll, std.sys.Clock, std.os.Libc, Socket, ftll.link.OpenSsl }
+    fails { std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+    let host = ftll.link.Host.open(server.socket,ftll.link.HostLimits {})?
+    defer ftll.link.Host.close(move host)
+    if server.ready.send(host.waker()?) is .Err(e) {
+        match move e {
+            .Closed { item: w } | .Full { item: w } => std.sys.Waker.release(move w)
+        }
+        return
+    }
+    loop {
+        let events = host.wait(server.socket,server.identity,server.welcome,std.u64.MAX) { raw => peek_byte(raw) }?
+        for event in events {
+            match event {
+                .Hello(slot,hello,remote,_) => {
+                    let refusal = ftll.link.trusted_role(hello,[.Client])
+                    if remote { refusal = .Some(ftll.protocol.Refusal { code: .Auth, reason: "Only local clients may dial this satellite" }) }
+                    if refusal.is_none() && server.jobs.try_send(.Open(slot,.Client,hello.max_frame)) is .Err(_) {
+                        refusal = .Some(ftll.protocol.Refusal { code: .Machine, reason: "Satellite is busy" })
+                    }
+                    host.admit(slot,server.welcome,refusal)?
+                }
+                .Left(slot) => if server.jobs.try_send(.Left(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
+                .Drained(slot) => if server.jobs.try_send(.Refresh(slot)) is .Err(_) { host.disconnect(slot) }
+                .Message(slot,.Request(id,_,data)) => {
+                    if server.jobs.try_send(.Request(slot,id,data.clone())) is .Err(_) { host.disconnect(slot) }
+                }
+                .Message(_,.Cancel(_)) => ()
+                .Message(slot,_) => host.disconnect(slot)
+            }
+        }
+        loop {
+            let received = server.results.try_recv()
+            if received is .Err(.Closed) { return }
+            let .Ok(result) = move received else { break }
+            match result {
+                .Frames(slot,frames,more) => {
+                    for frame in frames {
+                        host.send(slot,frame) catch {
+                            ftll.link.LinkError.InvalidFrame(_) => { host.disconnect(slot); break }
+                            _ => ?
+                        }
+                    }
+                    if more && !host.pause(slot) && server.jobs.try_send(.Refresh(slot)) is .Err(_) { host.disconnect(slot) }
+                }
+                .Stop(slot) => host.disconnect(slot)
+                .Failed => return
+                .Command(slot,_,_) => host.disconnect(slot)
+            }
+        }
+    }
+}
+
+priv fn run_host(move server: Server) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, Socket, ftll.link.OpenSsl } {
+    defer close_server(move server)
+    let stopped: Option<()> = try drive(server)
+    stopped.is_some()
+}
+
+pub fn listen(move socket: std.os.Fd, move identity: ftll.link.ServerIdentity, move local: ftll.protocol.Welcome)
+    -> Listener needs { std.sys.Threads, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, Socket, ftll.link.OpenSsl } fails { std.sys.IoError } {
+    let ready = std.sync.Channel.new<std.sys.Waker>(1)
+    defer std.sync.Channel.close_drain(move ready,{ move w => std.sys.Waker.release(move w) })
+    let jobs = std.sync.Channel.new<ReadJob>(256)
+    errdefer std.sync.Channel.release(move jobs)
+    let results = std.sync.Channel.new<ReadResult>(256)
+    let sender = results.sink()
+    errdefer std.sync.Sink.release(move sender)
+    let server = Server { socket: move socket, identity: move identity, welcome: move local, jobs: jobs.sink(), results: move results, ready: ready.sink() }
+    let worker = match std.sys.Thread.spawn(move server,{ move input => run_host(move input) }) {
+        .Ok(handle) => move handle
+        .Err(error) => { close_server(move error.arg); fail error.error }
+    }
+    let wake = ready.recv() catch { _ => { let _ = std.sys.Thread.join(move worker); fail std.sys.io(.Invalid,"Satellite listener") } }
+    Listener { worker: move worker, jobs: move jobs, results: move sender, wake: move wake }
+}
+
+pub fn Listener.close(move listener: Listener) -> bool {
+    let Listener { worker, jobs, results, wake } = move listener
+    results.close()
+    wake.wake()
+    let stopped = std.sys.Thread.join(move worker)
+    std.sys.Waker.release(move wake)
+    std.sync.Sink.release(move results)
+    std.sync.Channel.release(move jobs)
+    stopped
+}
+
+pub fn Listener.deliver(listener: Listener, move result: ReadResult) fails { ftll.link.LinkError } {
+    if listener.results.send(move result) is .Err(_) { fail .Closed }
+    listener.wake.wake()
+}

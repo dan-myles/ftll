@@ -1,0 +1,37 @@
+namespace ftll.satellite
+
+test "the shared host wakes for a snapshot and rejects inbound construct roles" {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, Socket, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let local = welcome(ftll.protocol.MachineId { value: "test" },ftll.protocol.LogId { value: db.log()? },"test")
+        let identity = ftll.link.ServerIdentity.generate()?
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        let port = std.sys.Net.local_port(socket) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
+        let host = listen(move socket,move identity,move local)?
+        defer { assert Listener.close(move host) }
+        let client = ftll.link.connect(std.sys.SocketAddr.localhost(port))?
+        defer std.sys.Net.close_quiet(move client)
+        let stream = ftll.link.Stream.socket(client)?
+        defer stream.close()
+        let peer = stream.dial(ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, name: "test" })?
+        assert peer.role == .Satellite
+        let link = ftll.link.Link.new(true,ftll.protocol.MAX_FRAME,peer.max_frame)?
+        let payload = r#"{"id":"s","request":{"kind":"subscribe_shell"}}"#
+        let id = link.request(stream,std.bytes.of_str(payload),60000)?
+        let clients: Map<u64,Connection> = Map.new()
+        for _ in 0..2 {
+            let .Ok(job) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+            if read_job(db,mut clients,job)? is .Some(result) { host.deliver(move result)? }
+        }
+        assert link.next_frame(stream)? == answer(id,.Core(.Subscribed))
+        assert link.next_frame(stream)? is .Notify(_)
+        let other = ftll.link.connect(std.sys.SocketAddr.localhost(port))?
+        defer std.sys.Net.close_quiet(move other)
+        let invalid = ftll.link.Stream.socket(other)?
+        defer invalid.close()
+        let response = try invalid.dial(ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: "bad" })
+        assert response is .Err(.Refused(_))
+    }
+}
