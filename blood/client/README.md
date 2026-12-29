@@ -5,6 +5,10 @@ the same identity. Wait for Connected before enabling actions. During backoff
 the queue holds 64 operations. Report overflow and let the caller retry.
 Credentials, private answers and single-use links must stay out of that queue.
 
+If the local Construct can't launch, keep the worker and queued operations
+alive. Each retry checks the listener before spawning another process.
+Refused connections, changed pins and locked pairings need attention instead.
+
 Keep a QUIC upload stream until the storage reply arrives. Closing after the
 last write can reset it. Detaching a terminal closes the local view only.
 Reattach with its existing ID and no open options. Close stops the remote process.

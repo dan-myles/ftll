@@ -107,6 +107,7 @@ pub fn command(live: Option<view ftll.construct.Live>, db: ftll.store.Db, dir: s
         }
         .Doctor { machine } | .Fix { machine, .. } => {
             let .Some(link) = live else { fail ftll.construct.Rejected { code: "unreachable", message: "No live satellite link" } }
+            if cmd is .Doctor { machine: .None } { link.wait_for_home()? }
             let target = match machine { .Some(m) => m.value.clone(), .None => link.home_machine(ftll.construct.machines(db)?)? }
             let report = forward(link,target,request,cmd)?
             if report.machine.value != target { fail bad("Wrong machine answered setup") }

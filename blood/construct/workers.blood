@@ -215,6 +215,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
     let watchers: Vec<Watcher> = []
     let sample: u64 = 0
     let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: listener.home.clone().map { move id => id.value } }
+    if state.home.is_some() { state.home_start_until = std.sys.Clock.now() + HOME_START_MS.to_u64() * 1000000 }
     let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
     defer close_mirrors(move mirrors)
     let sweep = std.sys.Clock.now() + 30000000000
@@ -233,12 +234,14 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
     loop {
         let until = if watchers.is_empty() { refresh } else { std.num.min(refresh, sample) }
         let started = std.sys.Clock.now()
+        if state.home_start_until > 0 { until = std.num.min(until,state.home_start_until) }
         for call in state.calls { if call.mirror is .Some(m) && m.until > started { until = std.num.min(until,m.until) } }
         for waiter in waiting { until = std.num.min(until,waiter.deadline) }
         for call in tails { until = std.num.min(until,call.deadline) }
         let incoming_http = Vec.new_linear<ftll.link.HttpSocket>()
         defer Vec.drain_with(move incoming_http) { move peer => peer.close() }
         let events = host.wait_http(socket, listener.identity, welcome, until, mut incoming_http) { raw => peek_byte(raw) }?
+        if state.home_start_until > 0 && std.sys.Clock.now() >= state.home_start_until { finish_home_start(mut state,.None) }
         while incoming_http.len() > 0 {
             let peer = incoming_http.pop() catch { std.NotFound {} => break }
             match pages.try_send(move peer) {
@@ -387,6 +390,9 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             meter_lanes(mut transport, state, slot, result)
             deliver(mut host, mut transport, slot, result, welcome)
             if registering && state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) {
+                if state.home_start_until > 0 && state.home == .Some(feed.machine.clone()) {
+                    finish_home_start(mut state,.Some(feed.cursor.generation))
+                }
                 if input is .Frame(.Request(_, _, bytes)) && (try std.json.decode_bytes<ftll.protocol.machine.Registration>(bytes)) is .Ok(reg) {
                     record_registration(mut listener, reg, session.route, now_ms())
                 }

@@ -133,6 +133,14 @@ pub fn Live.home_machine(live: Live, list: Vec<ftll.protocol.machine.Machine>) -
     home_machine(list,live.home)?
 }
 
+priv const HOME_START_MS: u32 = 5000
+
+pub fn Live.wait_for_home(live: Live) needs { std.sys.Clock } fails { Rejected } {
+    if live.home.is_some() {
+        let _ = exchange(live,.None,.WaitHome,.None,.None,[],HOME_START_MS)?
+    }
+}
+
 pub fn Live.online(live: Live) -> Vec<str> needs { std.sys.Clock } fails { Rejected } {
     let bytes = invoke(live, .None, .None, [], 5000)?
     std.json.decode_bytes<Vec<str>>(bytes) catch { _ => fail offline() }
@@ -279,6 +287,16 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, mut mirrors: Mirror
         send_peer(mut host, mut transport, slot, frame)
         erase_input(.Frame(move frame))
         waiting.push(Waiting { collection, slot, generation, machine: target, wire, deadline, answer })
+    }
+    let index = tails.len()
+    while index > 0 {
+        index -= 1
+        if !(tails[index].io is .WaitHome) { continue }
+        if now < state.home_start_until && now < tails[index].deadline { continue }
+        let .Some(call) = tails.try_remove(index) else { continue }
+        if now >= call.deadline { refuse_live(move call); continue }
+        let LiveCall { answer, .. } = move call
+        finish_live(move answer,.Ok([]))
     }
 }
 

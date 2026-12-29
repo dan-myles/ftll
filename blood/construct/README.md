@@ -95,6 +95,12 @@ replies. The worker owns any additional decoded copies. The broker never
 writes these requests to the outbox or retries them on a replacement link.
 A timeout does not establish whether a satellite applied the command.
 
+`ftll up` binds the Construct before its home satellite can register. For
+the first five seconds or until registration, whichever comes first,
+the default setup check and immediate messages for that satellite wait.
+Messages stay in the caller's in-flight requests, not the offline outbox.
+After registration, a lost link gets the usual offline response.
+
 Register incoming satellite request tags in `Subject.uplinks`. The listener
 sends `Work.Uplink { machine, generation, caller, tag, json }` after
 registration. Use this machine and caller for authorization. The local token

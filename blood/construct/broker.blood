@@ -23,6 +23,7 @@ priv struct Session {
 
 priv struct Broker {
     home: Option<str> = .None
+    home_start_until: u64 = 0
     joins: u64 = 0
     client_wire: u64 = 1
     dream_check: i64 = 0

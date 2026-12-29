@@ -1,6 +1,7 @@
 namespace ftll.construct
 
 priv struct Call {
+    awaiting_home: bool = false
     reorder: bool = false
     adding_project: bool = false
     hub: Option<HubCall> = .None
@@ -123,7 +124,10 @@ priv fn forward_with_mirrors(mut state: Broker, mut mirrors: MirrorBatch, db: ft
         frames.push(.Reply(id, std.bytes.of_str(answer(known)?)))
         return true
     }
-    let .Some(generation) = state.feeds.links.lookup(machine) else {
+    let generation = state.feeds.links.lookup(machine)
+    let awaiting_home = generation.is_none() && state.home_start_until > std.sys.Clock.now() &&
+        state.home == .Some(machine.clone()) && command is .Core(.MessageSend { .. }) && request.policy().is_now()
+    if generation.is_none() && !awaiting_home {
         if request.policy() is .WhenOnline { ttl } && !(command is .Machine(_)) {
             if db.integer("SELECT count(*) FROM machines WHERE id=?1", [.Text(machine.clone())])? == 0 {
                 fail Rejected { code: "not_found", message: "No machine $machine has joined this construct" }
@@ -146,8 +150,19 @@ priv fn forward_with_mirrors(mut state: Broker, mut mirrors: MirrorBatch, db: ft
     let outbound = ftll.protocol.ClientRequest.new(request.id.clone(), .Command(move command))
     let payload = std.bytes.of_str(std.json.encode(outbound))
     let adding_project = original is .Placement(.ProjectAdd { .. })
-    state.calls.push(Call { client, id, generation, payload, entity, adding_project, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
+    state.calls.push(Call { client, id, generation: generation ?? 0, awaiting_home, payload, entity, adding_project, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
     true
+}
+
+priv fn finish_home_start(mut state: Broker, generation: Option<u64>) {
+    state.home_start_until = 0
+    for i in 0..state.calls.len() {
+        if !state.calls[i].awaiting_home { continue }
+        state.calls[i].awaiting_home = false
+        if generation is .Some(active) { state.calls[i].generation = active }
+        else { state.calls[i].result = .Some(error_frame(state.calls[i].id,"unreachable","The local satellite did not start in time.")) }
+    }
+    state.pump = true
 }
 
 // Replies and log events travel independently. Hold only the client's

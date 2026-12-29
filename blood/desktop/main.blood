@@ -535,7 +535,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                     }
                     continue
                 }
-                if update is .Thread(_) || update is .Problem(_) { ready = true }
+                if update is .Thread(_) | .Problem(_) | .Retrying(_) { ready = true }
                 if update is .Shell(_) { ready = true }
                 let repaint = if update is .Feed(id, .Plain(.Fleet { value })) { fleet_changed(mut desk,id,value) } else { true }
                 match move update {

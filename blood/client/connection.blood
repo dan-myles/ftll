@@ -49,6 +49,7 @@ pub enum Op {
 }
 
 pub enum Update {
+    Retrying(str)
     RetryAt(Option<u64>)
     Link(LinkInfo)
     StageOffer(Offer)
@@ -655,7 +656,10 @@ priv fn route_of(path: ftll.link.PathInfo) -> ftll.protocol.machine.Route {
     .Direct
 }
 
-priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, starting: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs {
+@derive(Copy)
+priv enum LocalLaunch { Idle, Started, Failed }
+
+priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launch: LocalLaunch, starting: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs {
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let greeting = ftll.protocol.Hello { name: "FTLL desktop", protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, software: .Some("ftll-client ${ftll.link.VERSION}") }
@@ -698,7 +702,13 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
         let port = local_port()
         let fd = ftll.link.connect(std.sys.SocketAddr.localhost(port)) catch {
             std.sys.IoError { .. } => {
-                if !launched { launched = start_local(dir, port) catch { _ => fail .Protocol("Cannot start ftll up") } }
+                if !(launch is .Started) {
+                    let started = start_local(dir, port) catch {
+                        std.sys.IoError { .. } => { launch = .Failed; fail .Closed }
+                        _ => ?
+                    }
+                    launch = if started { .Started } else { .Idle }
+                }
                 fail .Closed
             }
         }
@@ -713,7 +723,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     }
     defer stream.close()
     let welcome = stream.dial(greeting)?
-    launched = false
+    launch = .Idle
     serve(mut state, stream, welcome, remote.is_some(), fingerprint, .None, .None, .None, Packet {}, ops, out, wake)?
 }
 
@@ -854,13 +864,13 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
     std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } {
     let state = State {}
-    let launched = false
+    let launch = LocalLaunch.Idle
     let attempt: u32 = 0
     let retry = ftll.retry.Backoff { first_ms: 200, max_ms: 5000 }
     while !out.is_closed() {
         let start = std.sys.Clock.now()
-        let starting = launched && attempt < 4
-        let result = try connect(mut state, config.dir, config.remote, mut launched, starting, ops, out, wake)
+        let starting = launch is .Started && attempt < 4
+        let result = try connect(mut state, config.dir, config.remote, mut launch, starting, ops, out, wake)
         if out.is_closed() { return }
         if std.mem.replace(mut state.online, false) && out.send(.Disconnected).is_err() { return }
         match result {
@@ -876,8 +886,12 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
                 let _ = out.send(.Problem(move reason))
                 return
             }
-            .Err(.Protocol(reason)) => { let _ = out.send(.Problem(reason.clone())); return }
-            _ => if (!launched || attempt >= 4) && out.send(.Problem("Reconnecting to Construct")).is_err() { return }
+            .Err(.Protocol(reason)) | .Err(.PairingLocked(_,reason)) => { let _ = out.send(.Problem(reason.clone())); return }
+            _ if launch is .Failed => {
+                launch = .Idle
+                if out.send(.Retrying("Could not start the local Construct. Retrying.")).is_err() { return }
+            }
+            _ => if (!(launch is .Started) || attempt >= 4) && out.send(.Retrying("Reconnecting to Construct")).is_err() { return }
         }
         if std.sys.Clock.now() - start > 10000000000 { attempt = 0 }
         let bits = std.sys.Random.bytes(1) ?? [128]

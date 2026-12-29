@@ -74,9 +74,18 @@ priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Chann
                 submit_role(choices, .Forget(move origin))
             }
             .Reconnect => {
-                if page.reconnect.is_none() && ops.try_send(.Reconnect).is_ok() {
-                    page.reconnect = .Some(serial)
-                    continue
+                if page.reconnect.is_none() {
+                    match ops.try_send(.Reconnect) {
+                        .Ok(_) => { page.reconnect = .Some(serial); continue }
+                        .Err(.Closed { .. }) => {
+                            let reason = page.state.preferences.connection.reason.clone()
+                            if reason.is_empty() { reason = CLIENT_STOPPED }
+                            ftll.ui.preference_failed(mut page.state, serial, move reason)
+                            redraw = true
+                            continue
+                        }
+                        .Err(.Full { .. }) => ()
+                    }
                 }
                 false
             }

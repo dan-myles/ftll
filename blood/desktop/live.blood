@@ -1,5 +1,7 @@
 namespace ftll.desktop
 
+priv const CLIENT_STOPPED: str = "The Construct connection has stopped. Check the connection settings."
+
 priv layer Live(move sender: std.sync.Sink<ftll.client.Op>, move upgrades: std.sync.Sink<ftll.client.Installation>): ftll.ui.Client {
     let sink: std.sync.Sink<ftll.client.Op> = move sender
     defer release_ops(move sink)
@@ -19,7 +21,11 @@ priv layer Live(move sender: std.sync.Sink<ftll.client.Op>, move upgrades: std.s
         // before it can enter the transport queue.
         if command is .MessageSend { return [] }
         let op: ftll.client.Op = .Send(move origin, command.clone())
-        if sink.try_send(move op).is_err() { fail ftll.ui.Unavailable { reason: "Client busy. Try again" } }
+        match sink.try_send(move op) {
+            .Err(.Closed { .. }) => fail ftll.ui.Unavailable { reason: CLIENT_STOPPED }
+            .Err(.Full { .. }) => fail ftll.ui.Unavailable { reason: "Client busy. Try again" }
+            .Ok(_) => ()
+        }
         []
     }
 }
@@ -61,8 +67,13 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
     if update is .Failed(origin, _) {
         let _ = settle_delivery(mut desk, origin, false)
     }
-    if update is .Problem(reason) {
+    if update is .Problem(reason) | .Retrying(reason) {
         for i in 0..desk.pages.len() {
+            if update is .Retrying(_) && desk.pages[i].reconnect is .Some(key) &&
+                desk.pages[i].state.preferences.host.pending.get_view(key) is .Some(.Local) {
+                desk.pages[i].state.preferences.setup.busy = reason.clone()
+                continue
+            }
             if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
                 ftll.ui.preference_failed(mut desk.pages[i].state, serial, reason.clone())
             }
@@ -205,7 +216,10 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.connection = "Connected"
             app.problem = .None
         }
-        .Problem(reason) => app.problem = .Raw(reason.clone())
+        .Retrying(reason) | .Problem(reason) => {
+            app.problem = .Raw(reason.clone())
+            if app.connection != "Connected" { app.preferences.connection.reason = reason.clone() }
+        }
         .PaneOutput(pane, frame) => if pane.thread == app.thread {
             ftll.ui.script_frame(mut app, pane.terminal, frame)
             ftll.ui.terminal_frame(mut app, pane.terminal, frame)

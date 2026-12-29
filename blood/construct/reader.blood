@@ -16,6 +16,7 @@ priv struct PortKey {
 @derive(Copy)
 priv enum LaneOp {
     Rpc
+    WaitHome
     Approved
     Pair(u64)
     AttachSsh(u64)

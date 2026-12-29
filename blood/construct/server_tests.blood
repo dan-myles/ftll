@@ -74,6 +74,49 @@ test "forwarding checks scope, strips delivery, and routes a reply only to its o
     }
 }
 
+test "a send during restart waits only for the first home link and keeps its request id" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(mirror_path(dir,"log_a")?,"log_a",true)?
+        defer ftll.store.close(move mirror)
+        mirror.batch("INSERT INTO projects VALUES('p','/work','{}'); INSERT INTO threads VALUES('t','p',0,'{}')")?
+        let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: .Some("m") }
+        let machine = std.json.decode<ftll.protocol.machine.Machine>(r#"{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":1,"load":{"running_runs":0}}"#)?
+        let old = state.feeds.register(db,mirror,machine,1)?
+        state.feeds.disconnect(db,"m","log_a",old.generation,2)?
+        let payload = std.bytes.of_str(r#"{"id":"saved","request":{"kind":"command","command":"message.send","thread":"t","text":"hello","attachments":[],"delivery":"queue"}}"#)
+        let frames: Vec<ftll.link.Frame> = []
+        state.home_start_until = std.sys.Clock.now() + 5000000000
+        assert forward(mut state,db,dir,1,7,60000,.Owner,payload,mut frames)?
+        assert frames.is_empty() && outbox_waiting(db,"m")? == 0
+        let cursor = state.feeds.register(db,mirror,machine,3)?
+        finish_home_start(mut state,.Some(cursor.generation))
+        let feed = Feed { machine: "m", log: "log_a", cursor, subscription: "log", subscribe: .None }
+        forward_calls(mut state.calls,mut feed,.Tick,mut frames)?
+        forward_calls(mut state.calls,mut feed,.Tick,mut frames)?
+        assert frames.len() == 1
+        let .Request(_,_,sent) = frames[0] else { fail bad_request() }
+        assert std.json.decode_bytes<ftll.protocol.ClientRequest>(sent)?.id.value == "saved"
+        state.feeds.disconnect(db,"m","log_a",cursor.generation,4)?
+        let offline = forward(mut state,db,dir,1,8,60000,.Owner,payload,mut frames) catch {
+            Rejected { code: "unreachable", .. } => false
+            _ => ?
+        }
+        assert !offline
+        state.home_start_until = std.sys.Clock.now() + 5000000000
+        assert forward(mut state,db,dir,1,9,60000,.Owner,payload,mut frames)?
+        finish_home_start(mut state,.None)
+        collect(mut state.calls,1,mut frames)
+        assert frames.len() == 2 && frames[1] is .Error(9,_)
+        assert outbox_waiting(db,"m")? == 0
+    }
+}
+
 test "file lanes verify content before publishing and keep archives admin-only" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.new()?
