@@ -53,14 +53,12 @@ priv fn export_tree(dir: str, transfer: str, worktree: bool, file: str, history:
     .Some(MovedGit { worktree, branch, head, edits, prerequisite })
 }
 
-priv fn import_tree(root: str, project: ftll.protocol.Project, manifest: MoveManifest, part: MovedGit, file: str)
+priv fn import_tree(root: str, project: ftll.protocol.Project, manifest: MoveManifest, part: MovedGit, file: str, prefix: str)
     -> ftll.protocol.Workspace needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
     let dir = project.path
     fetch_move(dir,manifest.transfer,part,file)?
     std.sys.Fs.make_dir_all(root) catch { _ => fail move_conflict("Cannot create the worktree folder") }
-    let request = ftll.worktree.WorktreeRequest { project_name: project.name.clone(), title: manifest.thread.title.clone(), branch_prefix: "ftll/",
-        base: .Some(part.head.clone()), request: ftll.protocol.RequestId { value: "transfer-${manifest.transfer}" } }
-    let workspace = ftll.worktree.create_worktree(dir,root,request) catch { _ => fail move_conflict("Cannot prepare the destination worktree") }
+    let workspace = move_checkout(root,project,manifest,part,prefix) catch { _ => fail move_conflict("Cannot prepare the destination worktree") }
     restore_edits(workspace.path,part)?
     move workspace
 }

@@ -115,7 +115,12 @@ priv fn move_import(state: Equipment, call: MachineCall, projects: Vec<ftll.prot
                 ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
                 _ => fail move_conflict("Cannot unpack repository bundles")
             })
-        } else if manifest.git is .Some(part) { .Some(import_tree(state.worktrees,project,manifest,part,path)?) }
+        } else if manifest.git is .Some(part) {
+            let common = ftll.worktree.repository_lock_key(project.path) catch { _ => fail move_conflict("Cannot find the destination repository") }
+            let guard = writer_lock(state.data,common) catch { _ => fail move_conflict("Cannot lock the destination repository") }
+            defer std.os.close_quiet(move guard)
+            .Some(import_tree(state.worktrees,project,manifest,part,path,branch_prefix(state.data,project.id)?)?)
+        }
         else { fail move_conflict("Missing repository metadata") }
     } else { .None }
     let backend = ftll.backend.Backend.id()

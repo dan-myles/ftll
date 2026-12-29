@@ -1,0 +1,70 @@
+namespace ftll.satellite
+
+priv fn move_branch(dir: str, key: str, part: MovedGit, prefix: str, title: str) -> str
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let prior: Option<str> = try move_git(dir,["config","--local","--get","$key.branch"])
+    let slug = ftll.worktree.slug(title)
+    if slug.is_empty() { slug = "moved" }
+    let stem = if part.worktree && part.branch is .Some(branch) { branch.clone() } else { "$prefix$slug" }
+    for n in 1..101u64 {
+        let branch = if prior is .Some(saved) { saved.clone() } else if n == 1 { stem.clone() }
+            else if n == 2 { "$stem-moved" } else { "$stem-moved-${n-1}" }
+        if branch.is_empty() || branch.starts_with("-") || branch.len() > 200 ||
+            move_git(dir,["check-ref-format","--branch",branch.clone()])? != branch { fail move_conflict("Invalid branch name in move") }
+        if prior.is_some() { return branch }
+        let tip: Option<str> = try ftll.worktree.revision(dir,"refs/heads/$branch")
+        if tip.is_some() { continue }
+        let _ = move_git(dir,["config","--local","$key.branch",branch.clone()])?
+        return branch
+    }
+    fail move_conflict("No free branch for this move")
+}
+
+// Persist both choices before asking Git to add the worktree. On replay,
+// treat saved Git configuration as repository input and check it again.
+priv fn move_checkout(root: str, project: ftll.protocol.Project, manifest: MoveManifest, part: MovedGit, prefix: str)
+    -> ftll.protocol.Workspace needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc }
+    fails { ftll.protocol.RpcError, std.sys.IoError, std.os.Errno, ftll.worktree.Error } {
+    let dir = project.path
+    let key = "ftll-transfer.${manifest.transfer}"
+    let branch = move_branch(dir,key,part,prefix,manifest.thread.title)?
+    let leaf = ftll.worktree.slug(leaf_name(branch))
+    if leaf.is_empty() { leaf = "moved" }
+    let name = ftll.worktree.slug(project.name)
+    if name.is_empty() { name = "project" }
+    let home = resolve_project(root)?
+    let parent = std.os.DirFd.open_dir_nofollow(home)?
+    defer parent.close_quiet()
+    let dest = folder(parent,name)?
+    defer dest.close_quiet()
+    let prior: Option<str> = try move_git(dir,["config","--local","--get","$key.worktree"])
+    for n in 1..101u64 {
+        let slug = if n == 1 { leaf.clone() } else { "$leaf-$n" }
+        let path = "$home/$name/$slug"
+        if prior is .Some(saved) && saved != path { continue }
+        let exists = try { let _ = dest.fstatat(slug,std.os.AT_SYMLINK_NOFOLLOW)?; true } catch {
+            std.os.Errno { code } => { if code != std.os.ENOENT { fail std.os.Errno { code } }; false }
+        }
+        if prior.is_none() {
+            if exists { continue }
+            let _ = move_git(dir,["config","--local","$key.worktree",path.clone()])?
+        }
+        if !exists {
+            let current: Option<str> = try ftll.worktree.revision(dir,"refs/heads/$branch")
+            if current is .Some(tip) {
+                if tip != part.head { fail move_conflict("The destination branch has changed") }
+                let _ = move_git(dir,["worktree","add","--quiet",path.clone(),branch.clone()])?
+            } else {
+                let _ = move_git(dir,["worktree","add","--quiet","-b",branch.clone(),path.clone(),part.head.clone()])?
+            }
+        }
+        ftll.worktree.validate_workspace(dir,path)?
+        for item in ftll.worktree.worktrees(dir,.None)? {
+            if !item.main && item.path == path && item.branch == .Some(branch.clone()) {
+                return ftll.protocol.Workspace { path, worktree: true }
+            }
+        }
+        fail move_conflict("The destination worktree has changed")
+    }
+    fail move_conflict("No safe worktree folder for this move")
+}

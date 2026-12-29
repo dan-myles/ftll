@@ -12,6 +12,9 @@ priv fn landed(db: ftll.store.Db, landing: Landing, now: i64) -> ftll.protocol.R
         if found.path != member.path || found.trust != member.trust { fail move_conflict("A member checkout changed during the move") }
     }
     if db.thread(thread.id.value)?.is_some() { fail move_conflict("The destination already has this thread") }
+    if db.optional("SELECT value FROM meta WHERE key=?1",[.Text("move-session:${landing.session.session.value}")])?.is_some() {
+        fail move_conflict("The previous visit of this session is still being retired")
+    }
     if db.integer("SELECT EXISTS(SELECT 1 FROM sessions WHERE session=?1 AND backend=?2)",
         [.Text(landing.session.session.value.clone()),.Text(landing.backend.clone())])? != 0 {
         fail move_conflict("The destination session already belongs to another thread")

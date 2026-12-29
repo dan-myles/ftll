@@ -29,12 +29,19 @@ test "a move survives restart, stale commands and a lost reply" {
         assert held_move(reopened,thread)? == .Some("move-2")
         assert reopened.thread(thread.value)?.is_some()
         assert reopened.last_seq()? == 3
+        reopened.batch("INSERT INTO sessions(thread,backend,session) VALUES('t1','opencode','old')")?
         let release = move_call("release",.Release { thread: thread.clone(), transfer: "move-2" })
         assert commit_move(reopened,release,7)? == saved
         assert commit_move(reopened,release,8)? == saved
         assert reopened.thread(thread.value)?.is_none()
         refuse_moving(reopened,thread)?
         assert reopened.last_seq()? == 5
+        assert next_retirement(db)? == .Some("old")
+        let scheduler = Scheduler { state: Orchestrator {} }
+        retired_session(mut scheduler,db,"old",false,9)?
+        assert next_retirement(reopened)? == .Some("old")
+        retired_session(mut scheduler,reopened,"old",true,10)?
+        assert next_retirement(db)?.is_none()
     }
 }
 
@@ -98,13 +105,16 @@ test "a retried bundle restores tracked and untracked edits without touching the
         let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p" }, name: "example", path: target.clone(), created_at: 1 }
         let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: project.id.clone(), title: "Work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
         let manifest = MoveManifest { version: 1, transfer: "travel", thread, runs: [], items: [], backend: "opencode", usage: .None, session_from: .None }
-        let first = import_tree("$root/work",project,manifest,part,bundle)?
-        let second = import_tree("$root/work",project,manifest,part,bundle)?
+        let first = import_tree("$root/work",project,manifest,part,bundle,"ftll/")?
+        let second = import_tree("$root/work",project,manifest,part,bundle,"ftll/")?
         assert first.path == second.path
+        let .Some(source_branch) = part.branch else { fail ftll.store.Error.Invalid }
+        assert move_git(first.path,["branch","--show-current"])? == "$source_branch-moved"
+        assert move_git(target,["config","--get","ftll-transfer.travel.worktree"])? == first.path
         assert ftll.worktree.capture(source)? == ftll.worktree.capture(first.path)?
         assert move_git(target,["status","--porcelain"])?.is_empty()
         std.sys.write_text("${first.path}/b","later edit")?
-        assert (try import_tree("$root/work",project,manifest,part,bundle)).is_err()
+        assert (try import_tree("$root/work",project,manifest,part,bundle,"ftll/")).is_err()
     }
 }
 

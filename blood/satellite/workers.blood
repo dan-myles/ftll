@@ -15,6 +15,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    RetireSession(ftll.backend.SessionId)
     SetTitle(TitleWrite)
     Search(GrepJob)
     PullProjects
@@ -43,6 +44,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    RetiredSession(str,bool)
     TitleWritten(TitleWrite,bool)
     Tool(ftll.protocol.fleet.ToolState)
     ScenesChecked(bool)
@@ -121,6 +123,14 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
                 e => return .Some(.WorkerError(backend_error(e)))
             }
             .None
+        }
+        .RetireSession(session) => {
+            let success = match try ftll.backend.Backend.delete_session(session) {
+                .Ok(_) | .Err(.UnknownSession(_)) => true
+                .Err(_) => false
+            }
+            if success { ftll.backend.Backend.forget_session(session) }
+            .Some(.RetiredSession(session.value.clone(),success))
         }
         .SetTitle(write) => {
             let success = match try ftll.backend.Backend.set_title(write.session,write.title) {

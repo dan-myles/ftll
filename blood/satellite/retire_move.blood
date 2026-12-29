@@ -1,0 +1,34 @@
+namespace ftll.satellite
+
+// Commit the old address with the deletion. A crash before the commit must
+// still allow thaw, and a crash after it must not strand a live session.
+priv fn retire_move(db: ftll.store.Db, thread: ftll.protocol.ThreadId, at: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT OR IGNORE INTO meta(key,value) SELECT 'move-session:' || session,session FROM sessions WHERE thread=?1 AND backend='opencode'",
+        [.Text(thread.value.clone())])?
+    let _ = append_event(db,.ThreadDeleted { thread: thread.clone() },at)?
+}
+
+priv fn next_retirement(db: ftll.store.Db) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT value FROM meta m WHERE key GLOB 'move-session:*' AND NOT EXISTS(SELECT 1 FROM sessions WHERE session=m.value) ORDER BY m.rowid LIMIT 1",[])?
+}
+
+// Import can reuse the same session ID. Hold new imports until deletion
+// returns, and never start deleting while an import is preparing its session.
+priv fn drain_retirements(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if !run.agents || run.retiring || run.imports != 0 || now < run.retire_due { return }
+    let .Some(id) = next_retirement(db)? else { run.retire_due = std.i64.MAX; return }
+    run.retiring = queue.try_send(.RetireSession(ftll.backend.SessionId { value: move id })).is_ok()
+}
+
+priv fn retired_session(mut run: Scheduler, db: ftll.store.Db, id: str, success: bool, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    run.retiring = false
+    if success {
+        let _ = db.execute("DELETE FROM meta WHERE key=?1",[.Text("move-session:$id")])?
+    } else {
+        let _ = db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?1,?2)",[.Text("move-session:$id"),.Text(id.clone())])?
+        run.retire_due = now+10000
+    }
+}
