@@ -8,6 +8,7 @@ priv struct StudioPage {
     project: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     slug: str = ""
     html: str = ""
+    cdns: Vec<str> = []
     topics: Vec<str> = []
     height: f32 = 420.0
     revision: u64 = 0
@@ -156,7 +157,7 @@ pub fn hub_document(app: App) -> StudioDocument {
     }
     html.push("</script>")
     html.push(page.html)
-    StudioDocument { html: move html, bridge: STUDIO_BRIDGE }
+    StudioDocument { html: move html, bridge: STUDIO_BRIDGE, cdns: page.cdns.clone() }
 }
 
 priv fn studio_error(mut page: StudioPage, id: u64, reason: str) {
@@ -244,4 +245,13 @@ priv fn studio_refresh(mut app: App) {
     app.hub.studio.read = serial
     app.hub.studio.refresh = false
     app.hub.studio.seen = seen
+}
+
+// Only a native button can grant access. The grant dies with this document.
+priv fn studio_libraries(html: str) -> Vec<str> {
+    let named: Vec<str> = []
+    for host in ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"] {
+        if html.contains("//$host/") { named.push(host.clone()) }
+    }
+    named
 }

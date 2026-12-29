@@ -44,6 +44,7 @@ pub enum HubMsg {
     Command(u32)
     Reader(ReaderAction)
     Artifact(str)
+    Libraries(u64)
     Studio(bool)
     Comment(str)
     Publish
@@ -163,6 +164,9 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             let cmd = ftll.protocol.hub.artifact.Command.Read { project: app.hub.project.clone(), slug: move slug }
             artifact_request(mut app, move cmd)
         }
+        .Libraries(generation) => {
+            if generation == app.hub.generation && hub_studio(app).is_some() { studio_open(mut app, true) }
+        }
         .Studio(open) => {
             if open { studio_open(mut app) }
             else { app.hub.studio = StudioPage {}; app.hub.generation += 1 }
@@ -171,8 +175,15 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Publish => {
             let reader = app.hub.reader
             if reader.request != 0 || reader.draft.is_empty() { return }
+            let anchor: ftll.protocol.hub.artifact.Anchor = if reader.quote.is_empty() { .Document } else {
+                if ftll.protocol.hub.artifact.locate(reader.kind, reader.text, reader.quote, 0).is_none() {
+                    app.hub.problem = "That quote is missing from this version."
+                    return
+                }
+                .Text { quote: reader.quote.clone() }
+            }
             let cmd = ftll.protocol.hub.artifact.Command.Comment {
-                project: app.hub.project.clone(), slug: reader.slug.clone(), version: reader.version, anchor: .Document, text: reader.draft.clone()
+                project: app.hub.project.clone(), slug: reader.slug.clone(), version: reader.version, anchor: move anchor, parent: reader.parent, text: reader.draft.clone()
             }
             artifact_request(mut app, move cmd)
         }
@@ -366,6 +377,14 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     }
     if route.path == "artifacts" && !app.hub.studio.slug.is_empty() {
         ftll.design.button(mut v, t, "close", "Close Studio", .Hub(.Studio(false)))
+        if app.hub.studio.cdns.is_empty() {
+            let hosts = studio_libraries(app.hub.studio.html)
+            if !hosts.is_empty() {
+                let names = std.text.join(hosts, ", ")
+                ftll.design.paragraph(mut v, t, "consent", "This page requests scripts from $names. They can read the data available to this page.", t.ink2)
+                ftll.design.button(mut v, t, "libraries", "Allow for this page", .Hub(.Libraries(app.hub.generation)))
+            }
+        }
         v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
         v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height })
         return

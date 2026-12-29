@@ -1,6 +1,14 @@
 namespace ftll.ui
 
 priv struct Reader {
+    start: u64 = 0
+    first: u64 = 0
+    tags: str = ""
+    tagging: bool = false
+    parent: Option<u64> = .None
+    quote: str = ""
+    tasks: Vec<ftll.protocol.hub.board.TaskRef> = []
+    reference: Option<ftll.protocol.hub.artifact.Reference> = .None
     preview: u64 = 0
     picture: Option<ftll.design.Art> = .None
     source: bool = false
@@ -33,7 +41,7 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
     app.hub.reader.request = 0
     match reply {
         .Listing { project, artifacts, .. } => if project == app.hub.project { app.hub.reader.list = artifacts.clone() }
-        .Artifact { project, artifact, version, text, comments, .. } => {
+        .Artifact { project, artifact, version, text, comments, tasks } => {
             if project != app.hub.project { return }
             reader_reset(mut app.hub)
             if version.kind == .Image {
@@ -49,6 +57,9 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
             app.hub.reader.title = version.title.clone()
             app.hub.reader.kind = version.kind
             app.hub.reader.comments = comments.clone()
+            app.hub.reader.reference = version.reference.clone()
+            app.hub.reader.tags = std.text.join(artifact.tags, ", ")
+            app.hub.reader.tasks = tasks.clone()
             app.hub.reader.text = text.clone() ?? ""
         }
         .History { project, slug, versions } => if project == app.hub.project && slug == app.hub.reader.slug {
@@ -70,13 +81,14 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
     }
 }
 
-priv fn studio_open(mut app: App) {
+priv fn studio_open(mut app: App, allow: bool = false) {
     let reader = app.hub.reader
     if reader.kind != .Html || reader.text.is_empty() || reader.slug.is_empty() { return }
     app.hub.generation += 1
     let page = StudioPage {
         project: app.hub.project.clone(), slug: reader.slug.clone(), html: reader.text.clone(), topics: studio_topics(reader.text)
     }
+    if allow { page.cdns = studio_libraries(reader.text) }
     app.hub.studio = move page
     app.hub.studio.refresh = true
     studio_refresh(mut app)
@@ -90,8 +102,11 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.button(mut v, t, "archive", if reader.archived { "Active" } else { "Archived" }, .Hub(.Reader(.Archived)))
         if reader.request != 0 { ftll.design.label(mut v, t, "loading", "Loading artifacts…", ftll.design.TEXT_UI, t.ink2); return }
         if reader.list.is_empty() { ftll.design.label(mut v, t, "empty", "No artifacts yet", ftll.design.FONT_BODY, t.ink2) }
+        let start = if reader.start < reader.list.len() { reader.start } else { 0 }
+        let stop = std.num.min(start + 40, reader.list.len())
         v.col("items", ui.Box {}) { mut v =>
-            for item in reader.list {
+            for i in start..stop {
+                let item = reader.list[i]
                 v.row("item-${item.slug}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row {
                         detail: "${item.kind.name()} · Version ${item.version}", meta: hub_age(app.now_ms, item.updated)
@@ -104,6 +119,8 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if start >= 40 { ftll.design.button(mut v, t, "prev", "Previous artifacts", .Hub(.Reader(.Page(start - 40)))) }
+        if stop < reader.list.len() { ftll.design.button(mut v, t, "next", "Next artifacts", .Hub(.Reader(.Page(stop)))) }
         return
     }
     v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -112,12 +129,26 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         if reader.kind == .Html && !reader.text.is_empty() { ftll.design.button(mut v, t, "open", "Open Studio", .Hub(.Studio(true))) }
     }
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.button(mut v, t, "tags", if reader.tagging { "Cancel" } else { "Tags" }, .Hub(.Reader(.EditTags)))
         ftll.design.button(mut v, t, "versions", "Versions", .Hub(.Reader(.Versions)))
         ftll.design.button(mut v, t, "share", "Share", .Hub(.Reader(.Share(.Check))))
         if !reader.text.is_empty() {
             ftll.design.button(mut v, t, "copy", "Copy", .Hub(.Reader(.Copy)))
             if reader.picture.is_some() { ftll.design.button(mut v, t, "source", if reader.source { "Preview" } else { "Source" }, .Hub(.Reader(.Source))) }
         }
+    }
+    if reader.tagging {
+        ftll.design.field(mut v, t, "tags-input", "Tags separated by commas", reader.tags, |move s| .Hub(.Reader(.Tags(move s))))
+        ftll.design.button(mut v, t, "save-tags", "Save tags", .Hub(.Reader(.Tag)))
+    }
+    if reader.reference is .Some(reference) {
+        ftll.design.row(mut v, t, "reference", reference.path, ftll.design.Row { detail: "Open source thread" })
+        v.on_click(.WatchThread(reference.thread.clone()))
+        if !reference.snippet.is_empty() { ftll.design.paragraph(mut v, t, "snippet", reference.snippet, t.ink) }
+    }
+    for task in reader.tasks {
+        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: "Task #${task.seq}", meta: task.status.words() })
+        v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
     }
     if reader.share is .Some(details) { reader_share(app, mut v, details) }
     for version in reader.versions {
@@ -128,10 +159,31 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     } else if reader.preview != 0 { ftll.design.label(mut v, t, "loading", "Loading preview…", ftll.design.TEXT_UI, t.ink2) }
     else if reader.text.is_empty() { ftll.design.label(mut v, t, "empty", "No inline preview available", ftll.design.TEXT_UI, t.ink2) }
     else { ftll.design.paragraph(mut v, t, "document", reader.text, t.ink) }
-    for comment in reader.comments {
-        ftll.design.paragraph(mut v, t, "comment-${comment.id}", comment.text, t.ink2)
-        let resolved = comment.resolved ?? false
-        ftll.design.button(mut v, t, "resolve-${comment.id}", if resolved { "Reopen" } else { "Resolve" }, .Hub(.Reader(.Resolve(comment.id, !resolved))))
+    let start = if reader.first < reader.comments.len() { reader.first } else { 0 }
+    let stop = std.num.min(start + 25, reader.comments.len())
+    for i in start..stop {
+        let comment = reader.comments[i]
+        v.col("comment-${comment.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            let who = comment.actor.as_str()
+            let about = if comment.parent is .Some(parent) { "Reply to #$parent" } else { "Version ${comment.version}" }
+            ftll.design.heading(mut v, t, "author", "$who · #${comment.id}", about)
+            if comment.anchor is .Text { quote, .. } { ftll.design.paragraph(mut v, t, "quote", quote, t.ink2) }
+            ftll.design.paragraph(mut v, t, "text", comment.text, t.ink)
+            if comment.parent.is_none() {
+                let resolved = comment.resolved ?? false
+                v.row("controls", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "reply", "Reply", .Hub(.Reader(.Reply(.Some(comment.id)))))
+                    ftll.design.button(mut v, t, "resolve", if resolved { "Reopen" } else { "Resolve" }, .Hub(.Reader(.Resolve(comment.id, !resolved))))
+                }
+            }
+        }
+    }
+    if start >= 25 { ftll.design.button(mut v, t, "prev", "Previous comments", .Hub(.Reader(.Comments(start - 25)))) }
+    if stop < reader.comments.len() { ftll.design.button(mut v, t, "next", "Next comments", .Hub(.Reader(.Comments(stop)))) }
+    if reader.parent is .Some(parent) {
+        ftll.design.button(mut v, t, "cancel", "Cancel reply to #$parent", .Hub(.Reader(.Reply(.None))))
+    } else if !reader.text.is_empty() {
+        ftll.design.field(mut v, t, "quote", "Quote from this version (optional)", reader.quote, |move text| .Hub(.Reader(.Quote(move text))))
     }
     ftll.design.field(mut v, t, "draft", "Add a comment", reader.draft, |move text| .Hub(.Comment(move text)))
     if !reader.draft.is_empty() && reader.request == 0 { ftll.design.button(mut v, t, "save", "Comment", .Hub(.Publish)) }

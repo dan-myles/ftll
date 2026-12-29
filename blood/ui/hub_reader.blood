@@ -1,6 +1,14 @@
 namespace ftll.ui
 
 pub enum ReaderAction {
+    Quote(str)
+    Reply(Option<u64>)
+    Tags(str)
+    Tag
+    EditTags
+    CopyLink
+    Page(u64)
+    Comments(u64)
     Versions
     Version(u64)
     Resolve(u64, bool)
@@ -25,12 +33,34 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
     let project = app.hub.project.clone()
     let slug = r.slug.clone()
     let command: ftll.protocol.hub.artifact.Command = match move action {
-        .Versions => .History { project: move project, slug: move slug }
+        .Page(start) => { app.hub.reader.start = start; return }
+        .Comments(start) => { app.hub.reader.first = start; return }
+        .Quote(text) => { app.hub.reader.quote = move text; return }
+        .Reply(parent) => { app.hub.reader.parent = parent; app.hub.reader.quote = ""; return }
+        .Tags(text) => { app.hub.reader.tags = move text; return }
+        .EditTags => { app.hub.reader.tagging = !r.tagging; return }
+        .Tag => {
+            let tags: Vec<str> = []
+            for word in r.tags.split(",") { if !word.trim().is_empty() { tags.push(word.clone()) } }
+            let checked = ftll.protocol.hub.artifact.check_tags(tags) catch {
+                ftll.protocol.hub.artifact.Invalid { message } => { app.hub.problem = move message; return }
+            }
+            .Tag { project: move project, slug: move slug, tags: move checked }
+        }
+        .CopyLink => {
+            if r.share is .Some(share) && share.link is .Some(link) { app.clipboard = .Some(link.clone()) }
+            return
+        }
+        .Versions => {
+            if !r.versions.is_empty() { app.hub.reader.versions.clear(); return }
+            .History { project: move project, slug: move slug }
+        }
         .Version(n) => .Read { project: move project, slug: move slug, version: .Some(n) }
         .Resolve(comment, resolved) => .Resolve { project: move project, slug: move slug, comment, resolved }
         .Pin(id, pinned) => .Pin { project: move project, slug: move id, pinned }
         .Archive(id, archived) => .Archive { project: move project, slug: move id, archived }
         .Archived => {
+            app.hub.reader.start = 0
             app.hub.reader.archived = !app.hub.reader.archived
             .List { project: move project, archived: .Some(app.hub.reader.archived) }
         }
@@ -60,6 +90,7 @@ priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
     v.col("share", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
         if details.link is .Some(link) {
             ftll.design.paragraph(mut v, t, "link", link, t.ink)
+            ftll.design.button(mut v, t, "copy-link", "Copy link", .Hub(.Reader(.CopyLink)))
             ftll.design.button(mut v, t, "revoke", "Revoke link", .Hub(.Reader(.Share(.Revoke { generation: details.generation.clone() }))))
         } else {
             ftll.design.paragraph(mut v, t, "info", "Anyone with the link can see this version. Comments stay private.", t.ink2)

@@ -17,7 +17,7 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 | hub/notify.rs, hub/turn.rs | | Missing |
 
 The desktop shell owns live startup, area command transport, thread selection and native view lifetime.
-Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, document comments, resolution and explicit HTML opening use the area transport.
+Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, tag edits, linked tasks and source threads, quoted comments, replies, resolution and explicit HTML opening use the area transport.
 The injected script is the existing window.ftll API required by artifact documents.
-Authority stays in Blood. Missing CDN consent and annotation tools. VoiceOver, large history and full motion
+Authority stays in Blood. CDN permission lasts for this document only. Missing saved per-device grants and direct text selection. VoiceOver, large history and full motion
 parity remain unverified.

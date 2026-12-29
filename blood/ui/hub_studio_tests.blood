@@ -20,3 +20,18 @@ test "Studio binds writes to the visible document and requires a store declarati
     assert app.area_ops.len() == 1
     assert app.area_ops[0] is .Command(_, .Artifact(.Kv { project, slug, set: .Some(set) })) && project == app.project_id && slug == "mine" && set.key == "name"
 }
+
+test "Studio scripts cannot grant network access or carry consent across documents" {
+    let app = App { theme: ftll.design.theme(true) }
+    app.hub.project = ftll.protocol.ProjectId { value: "project" }
+    app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+    app.hub.reader = Reader { slug: "chart", kind: .Html, text: "https://unpkg.com/a.js https://cdn.jsdelivr.net.example.org/b.js https://example.org/c.js" }
+    studio_open(mut app)
+    hub_message(mut app, 1, r#"{"v":1,"op":"allow","cdns":["example.org"]}"#)
+    assert hub_document(app).cdns.is_empty()
+    studio_open(mut app, true)
+    let hosts = hub_document(app).cdns
+    assert hosts.len() == 1 && hosts[0] == "unpkg.com"
+    studio_open(mut app)
+    assert hub_document(app).cdns.is_empty()
+}
