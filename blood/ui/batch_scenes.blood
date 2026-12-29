@@ -50,44 +50,15 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
         let batch = app.construct.hubs.batches[0].clone()
         app.zone_seconds = -21600
         app.now_ms = SAMPLE_TIME
-        batch.items.clear()
         batch.title = "Move crates to edition 2024"
         batch.max_parallel = 4
         batch.created_at = SAMPLE_TIME - 252000
-        batch.state = if finished { .Done } else { .Running }
         if finished {
-            batch.ended_at = .Some(SAMPLE_TIME)
-            batch.report = .Some(true)
             app.construct.swarm.report_requested = true
             app.construct.swarm.report = "Move crates to edition 2024\n11 done, 1 failed · 4m 12s\n\nftll-protocol · done\nMoved ftll-protocol to edition 2024. All tests pass.\n\nftll-link · failed\nIts agent’s turn failed both times."
         }
-        // Four concurrent slots. Each following crate starts when a slot frees.
-        let slots: Vec<i64> = [6300, 11340, 16380, 21420]
-        let durations: Vec<i64> = [63000, 94500, 56700, 75600, 50400, 69300, 81900, 56700, 88200, 44100, 75600, 37800]
         let sample: i64 = if finished { 315000 } else if name == "batch-view" { 138600 } else { 151200 }
-        let blocked = false
-        for key in ["protocol", "client", "store", "link", "mcp", "backend", "opencode", "satellite", "commander", "design", "ui", "keychain"] {
-            let i = batch.items.len()
-            let slot: u64 = 0
-            for n in 1..slots.len() { if slots[n] < slots[slot] { slot = n } }
-            let start = slots[slot]
-            let end = start + durations[i]
-            slots[slot] = end
-            let state: ftll.protocol.swarm.ItemState = if end <= sample { if i == 3 { .Failed } else { .Done } }
-                else if start > sample { .Queued } else if name == "batch-view" && !blocked { blocked = true; .Waiting } else { .Running }
-            let row = ftll.protocol.swarm.Item { project: app.project_id.clone(), key: "ftll-$key", state, attempt: if i == 3 { 2 } else { 1 } }
-            if state != .Queued {
-                row.started_at = .Some(batch.created_at + start)
-                if state == .Done || state == .Failed {
-                    row.ended_at = .Some(batch.created_at + end)
-                    if state == .Done { row.answer = .Some("Moved ftll-$key to edition 2024. All tests pass.") }
-                    else { row.note = .Some("Its agent’s turn failed both times.") }
-                }
-                row.machine = .Some(ftll.protocol.MachineId { value: if i % 2 == 0 { "studio" } else { "this-mac" } })
-                row.thread = .Some(ftll.protocol.ThreadId { value: "t-ftll-$key" })
-            }
-            batch.items.push(move row)
-        }
+        let times = batch_sample(mut batch, sample, name == "batch-view")
         if name == "batch-view" {
             app.construct.hubs.captains[0].name = "Rust upgrades"
             app.construct.hubs.captains[0].settings.goal = .Some("Move the workspace to Rust edition 2024")
@@ -97,6 +68,10 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
             batch.project = hub.hub.project.clone()
             for task in mut batch.items { task.project = batch.project.clone() }
             hub.hub.snapshot.batches = [batch.clone()]
+            if name.starts_with("motion-") {
+                hub.feed = SceneFeed { name: name.clone(), thread: hub.thread.value.clone(),
+                    times: if name == "motion-batch-catch-up" { [0,400,900,1400] } else { move times } }
+            }
             if name == "motion-batch-view" {
                 hub.nav.panel = .None
                 hub.nav.page = .Some(Route { area: .Construct, path: "swarms-view/${batch.id.value}" })
@@ -112,4 +87,68 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
     app.hub.snapshot = app.construct.hubs.clone()
     side_hubs(mut app.side, app.hub.snapshot)
     .Some(move app)
+}
+
+// The scene clock runs at 63 times the playback speed. Schedule only starts
+// and finishes so an unchanged batch has no animation timer.
+priv fn batch_sample(mut batch: ftll.protocol.swarm.Batch, sample: i64, waiting: bool) -> Vec<i64> {
+    let times: Vec<i64> = [0]
+    batch.items.clear()
+    // Four concurrent slots. Each following crate starts when a slot frees.
+    let slots: Vec<i64> = [6300, 11340, 16380, 21420]
+    let durations: Vec<i64> = [63000, 94500, 56700, 75600, 50400, 69300, 81900, 56700, 88200, 44100, 75600, 37800]
+    let blocked = false
+    for key in ["protocol", "client", "store", "link", "mcp", "backend", "opencode", "satellite", "commander", "design", "ui", "keychain"] {
+        let i = batch.items.len()
+        let slot: u64 = 0
+        for n in 1..slots.len() { if slots[n] < slots[slot] { slot = n } }
+        let start = slots[slot]
+        let end = start + durations[i]
+        slots[slot] = end
+        for at in [start / 63, end / 63] { if !times.contains(at) { times.push(at) } }
+        let state: ftll.protocol.swarm.ItemState = if end <= sample { if i == 3 { .Failed } else { .Done } }
+            else if start > sample { .Queued } else if waiting && !blocked { blocked = true; .Waiting } else { .Running }
+        let row = ftll.protocol.swarm.Item { project: batch.project.clone(), key: "ftll-$key", state, attempt: if i == 3 { 2 } else { 1 } }
+        if state != .Queued {
+            row.started_at = .Some(batch.created_at + start)
+            if state == .Done || state == .Failed {
+                row.ended_at = .Some(batch.created_at + end)
+                if state == .Done { row.answer = .Some("Moved ftll-$key to edition 2024. All tests pass.") }
+                else { row.note = .Some("Its agent’s turn failed both times.") }
+            }
+            row.machine = .Some(ftll.protocol.MachineId { value: if i % 2 == 0 { "studio" } else { "this-mac" } })
+            row.thread = .Some(ftll.protocol.ThreadId { value: "t-ftll-$key" })
+        }
+        batch.items.push(move row)
+    }
+    let last: i64 = 0
+    for at in slots { last = std.num.max(last,at) }
+    batch.state = if sample >= last { .Done } else { .Running }
+    batch.ended_at = if batch.settled() { .Some(batch.created_at + last) } else { .None }
+    batch.report = .Some(batch.settled())
+    times.sort_by { a,b => a.cmp(b) }
+    move times
+}
+
+priv fn feed_batch(mut app: App, step: u64) {
+    if app.hub.snapshot.batches.is_empty() { return }
+    let ms = if app.feed.name == "motion-batch-catch-up" {
+        match step { 0 => 1700, 1 => 2400, 2 => 2900, _ => 4000 }
+    } else { app.feed.times[step] }
+    let _ = batch_sample(mut app.hub.snapshot.batches[0], ms * 63, false)
+    if app.feed.name == "motion-batch-view" {
+        app.construct.hubs.batches = app.hub.snapshot.batches.clone()
+        if app.hub.snapshot.batches[0].settled() { app.construct.swarm.report = "Move crates to edition 2024\n11 done, 1 failed" }
+    }
+}
+
+priv fn feed_named_swarm(mut app: App, step: u64) {
+    app.construct.swarm.creating = step == 0
+    if step != 2 { return }
+    app.construct.hubs.captains.push(ftll.protocol.captain.Captain {
+        id: ftll.protocol.captain.CaptainId { value: "triage" }, name: app.construct.swarm.name.clone(),
+        settings: ftll.protocol.hub.project.Settings { goal: .Some(app.construct.swarm.goal.doc.to_str()) },
+        project: app.project_id.clone(), state: .Starting, runs_on: .Any, turns: 0, session_started_at: app.now_ms, created_at: app.now_ms })
+    app.hub.snapshot = app.construct.hubs.clone()
+    side_hubs(mut app.side, app.hub.snapshot)
 }

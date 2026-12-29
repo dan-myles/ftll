@@ -3,7 +3,12 @@ namespace ftll.ui
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
     if name.starts_with("batch-") || name.starts_with("motion-batch") || name == "named-directory" || name == "named-create" { return batch_scene(name, dark) }
     if name == "construct" { return construct_area_scene("commander", dark) }
-    if name == "motion-named-swarm" { return swarm_scene("named-swarm", dark) }
+    if name == "motion-named-swarm" {
+        let app = swarm_scene("named-swarm-create",dark)?
+        app.feed = SceneFeed { name: name.clone(), times: [0,300,350], thread: app.thread.value.clone() }
+        app.construct.swarm.creating = false
+        return .Some(move app)
+    }
     if name == "commander-ideas" || name == "commander-decision" || name == "commander-morning" {
         return .Some(construct_inbox(name, dark))
     }

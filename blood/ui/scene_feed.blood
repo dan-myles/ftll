@@ -134,6 +134,8 @@ priv fn feed_side(mut app: App, ms: i64) {
 priv fn feed_event(mut app: App, step: u64) {
     match app.feed.name {
         "motion-fleet-map" => fleet_event(mut app.machines,step)
+        "motion-batch" | "motion-batch-view" | "motion-batch-catch-up" => feed_batch(mut app, step)
+        "motion-named-swarm" => feed_named_swarm(mut app, step)
         "motion-pulls" | "motion-pulls-guide" => feed_review(mut app, step)
         "motion-workspace" => feed_workspace(mut app, step)
         "motion-approval" => {
