@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SideSetup {
+    pick_host: bool = false
     machine: Option<ftll.protocol.MachineId> = .None
     parent: str = ""
     pending: Option<u64> = .None
@@ -53,15 +54,22 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
         for checkout in app.side.list.projects[p].checkouts {
             let machine = checkout.machine
             if !seen.insert(machine.value.clone()) { continue }
+            if owner.is_some() {
+                if seen.len() == 1 {
+                    ftll.design.row(mut v,app.theme,"auto","Automatic",ftll.design.Row { detail: "Use the least busy available checkout", selected: selected.is_none() })
+                    v.on_click(.Side(.Machine(.None)))
+                }
+                let issue = thread_host_issue(app,machine)
+                let chosen = selected == .Some(machine.clone())
+                let label = side_machine_name(app,.Some(machine.clone()))
+                ftll.design.row(mut v,app.theme,"machine-${machine.value}",label,ftll.design.Row { glyph: ftll.design.GLYPH_SERVER, detail: if issue.is_empty() { checkout.path.clone() } else { issue.clone() }, selected: chosen, meta: if chosen { "✓" } else { "" } })
+                if issue.is_empty() { v.on_click(.Side(.Machine(.Some(machine.clone())))) }
+                continue
+            }
             if seen.len() == 1 {
                 side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
             }
             let label = side_machine_name(app, .Some(machine.clone()))
-            let issue = thread_host_issue(app,machine)
-            if owner.is_some() && !issue.is_empty() {
-                ftll.design.row(mut v,app.theme,"machine-${machine.value}",label,ftll.design.Row { meta: issue })
-                continue
-            }
             side_link(mut v, app.theme, "machine-${machine.value}", label, .Machine(.Some(machine.clone())), ftll.design.GLYPH_FOLDER, if selected == .Some(machine.clone()) { "✓" } else { "" })
         }
     }
@@ -70,14 +78,25 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
 priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
     let t = app.theme
     let projects = app.side.list.projects
+    ftll.design.paragraph(mut v,t,"help","A new thread in ${projects[owner].name}. Its agent, files and git live on that machine.",t.ink2)
     side_machines(app, mut v, .Some(owner))
+    if app.side.setup.pick_host {
+        ftll.design.rule(mut v,t,"line")
+        v.row("actions",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v,t,"options","Workspace options",.Side(.WorkspaceOptions),ftll.design.Button { tone: .Quiet })
+            v.spacer("gap",.Fill,.Hug)
+            ftll.design.button(mut v,t,"cancel","Cancel",.Side(.Cancel),ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v,t,"start","Start thread",.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
+        }
+        return
+    }
     for p in 0..projects.len() {
         let project = projects[p]
         if p == owner || project.sidebar.scratch || project.sidebar.archived { continue }
         side_link(mut v, t, "member-$p", project.name, .Member(p), ftll.design.GLYPH_FOLDER, if app.side.setup.members.contains(p) { "✓" } else { "" })
     }
     if app.side.setup.members.is_empty() {
-        side_option(mut v, t, "Use checkout", .Workspace(owner, false))
+        ftll.design.button(mut v,t,"start","Start thread",.Side(.Workspace(owner,false)),ftll.design.Button { tone: .Primary, large: true })
         if projects[owner].git != .Some(false) {
             ftll.design.field(mut v, t, "base", "Base branch (optional)", app.side.edit, { move text => .Side(.Edit(move text)) })
             side_option(mut v, t, "New worktree", .Workspace(owner, true))

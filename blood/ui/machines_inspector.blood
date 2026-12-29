@@ -1,0 +1,147 @@
+namespace ftll.ui
+
+priv fn machine_thread_controls(app: App, mut v: ui.View<Msg>) {
+    let .Some(f) = app.machines.fleet else { return }
+    if app.thread.value.is_empty() { return }
+    let t = app.theme
+    if f.admin && f.machines.len() > 1 && app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.machine is .Some(host) {
+        ftll.design.button(mut v,t,"move",side_machine_name(app,.Some(host.clone())),.Machines(.MoveMenu),ftll.design.Button { glyph: ftll.design.GLYPH_SERVER, tone: .Quiet })
+    }
+    let .Some(a) = f.activity else { return }
+    for b in a.builds {
+        if b.thread != app.thread { continue }
+        icon_button(mut v,t,"builds",ftll.design.GLYPH_WRENCH,"Thread builds",.Navigate(Route { area: .Machines, place: .Panel, path: "builds" }))
+        break
+    }
+    for l in a.leases {
+        if l.thread != app.thread || l.expires <= app.now_ms { continue }
+        icon_button(mut v,t,"devices",ftll.design.GLYPH_SMARTPHONE,"Thread devices",.Navigate(Route { area: .Machines, place: .Panel, path: "devices" }))
+        break
+    }
+}
+
+priv fn machine_panel(app: App, mut v: ui.View<Msg>) {
+    let s = app.machines
+    let t = app.theme
+    let builds = s.page == .Builds
+    v.col("activity",ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.row("tools",ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v,t,"title",if builds { "Thread builds" } else { "Thread devices" },ftll.design.TEXT_TITLE,t.ink)
+            v.spacer("space",.Fill,.Hug)
+            icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Close panel",.CloseArea(.Panel))
+        }
+        ftll.design.rule(mut v,t,"line")
+        if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error,t.failure) }
+        let .Some(f) = s.fleet else { ftll.design.paragraph(mut v,t,"waiting",if app.connection == "Disconnected" { "Disconnected. Waiting for the Construct." } else { "Waiting for fleet activity." },t.ink2); return }
+        let .Some(a) = f.activity else { ftll.design.paragraph(mut v,t,"empty","Waiting for fleet activity.",t.ink2); return }
+        v.scroll("activity",ui.Box { h: .Fill }) { mut v =>
+            v.col("items",ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                if builds { build_list(app,f,a,mut v); return }
+                let shown = false
+                for lease in a.leases {
+                    if lease.thread != app.thread || lease.expires <= app.now_ms { continue }
+                    shown = true
+                    if lease.id == s.lease { device_view(app,f,lease,true,mut v) }
+                    else { machine_button(mut v,t,lease.id,"Open ${lease.model}",.Watch(lease.id.clone())) }
+                }
+                if !shown { ftll.design.paragraph(mut v,t,"empty","No active device leases on this thread.",t.ink2) }
+            }
+        }
+    }
+}
+
+priv fn machine_threads(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let id = ftll.protocol.MachineId { value: app.machines.threads_on.clone() }
+    let label = side_machine_name(app,.Some(id.clone()))
+    v.col("threads",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
+        machine_heading(t,"Threads on $label",mut v)
+        v.scroll("list",ui.Box { max_h: std.num.max(90.0,v.height()-164.0) }) { mut v =>
+            let shown = false
+            for row in app.side.list.rows {
+                if row.deleted || row.data.machine != .Some(id.clone()) { continue }
+                shown = true
+                let project = if app.side.list.project_index.lookup(row.data.project) is .Some(i) { app.side.list.projects[i].name.clone() } else { "" }
+                ftll.design.row(mut v,t,row.data.id.value,row.data.title,ftll.design.Row { detail: project })
+                v.on_click(.WatchThread(row.data.id.clone()))
+            }
+            if !shown { ftll.design.paragraph(mut v,t,"empty","No threads on this machine.",t.ink2) }
+        }
+    }
+}
+
+priv fn machine_heading(t: ftll.design.Theme, title: str, mut v: ui.View<Msg>) {
+    v.row("heading",ui.Box { align: .Center }) { mut v =>
+        v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_TITLE) }))
+        icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Close",.CloseArea(.Sheet))
+    }
+}
+
+priv fn machine_connect(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let p = app.preferences
+    let ob = p.setup
+    let waiting = !ob.phrase.is_empty()
+    let name = ob.nearby.get_cloned(ob.selected) ?? "the Construct"
+    let nearby = !ob.nearby.is_empty()
+    v.col("connect",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+        machine_heading(t,if waiting { "Waiting for $name" } else if nearby { "Nearby constructs" } else { "Connect to a construct" },mut v)
+        if waiting {
+            ftll.design.paragraph(mut v,t,"approve","Check these words on $name, then approve this Mac there.",t.ink)
+            ftll.design.phrase(mut v,t,"words",ob.phrase)
+            ftll.design.label(mut v,t,"status","Waiting for approval…",ftll.design.TEXT_UI,t.ink2)
+        } else {
+            for i in 0..ob.nearby.len() {
+                ftll.design.row(mut v,t,"nearby-$i",ob.nearby[i],ftll.design.Row { glyph: ftll.design.GLYPH_LINK, detail: "LAN", selected: ob.selected == i })
+                v.on_click(setup_msg(.Nearby(i)))
+            }
+            ftll.design.label(mut v,t,"link",if nearby { "Or use a pairing link" } else { "Pairing link" },ftll.design.TEXT_UI_STRONG,t.ink)
+            masked_field(p.vault,t,mut v,"Paste a pairing link from your construct")
+            if !p.error.is_empty() { ftll.design.paragraph(mut v,t,"error",p.error,t.failure) }
+            else if !nearby { ftll.design.paragraph(mut v,t,"help","On the machine running your construct, open Machines and choose Pair a machine, then Client.",t.ink2) }
+        }
+        ftll.design.rule(mut v,t,"line")
+        v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.button(mut v,t,"cancel","Cancel",.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet,large: true })
+            let link = !p.vault.bytes.is_empty()
+            ftll.design.button(mut v,t,"join",if waiting { "Hide" } else if nearby && !link { "Ask to join" } else { "Connect" },
+                if waiting { .CloseArea(.Sheet) } else if link { vault_msg(.Save) } else { setup_msg(.Next) },
+                ftll.design.Button { large: true, tone: .Primary, look: if !link && !nearby { .Disabled } else { .Rest } })
+        }
+    }
+}
+
+priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let s = app.machines
+    let .Some(f) = s.fleet else { return }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+    let row = app.side.list.rows[i].data
+    let busy = row.status.is_running() || app.run.is_some()
+    v.col("move-thread",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
+        machine_heading(t,"Move thread to another machine",mut v)
+        v.scroll("targets",ui.Box { max_h: std.num.max(72.0,v.height()-268.0) }) { mut v =>
+            for e in f.machines {
+                let m = e.machine
+                let here = row.machine == .Some(m.id.clone())
+                let allowed = can_transfer(app,f,app.thread,m.id)
+                let reason = thread_host_issue(app,m.id)
+                let meta = if here { "Current" } else if !reason.is_empty() { reason.clone() } else if !allowed { "Unavailable" } else { "Available" }
+                ftll.design.row(mut v,t,m.id.value,m.display_name(),ftll.design.Row { glyph: ftll.design.GLYPH_SERVER, meta, selected: s.selected == m.id.value })
+                if allowed { v.on_click(.Machines(.MoveTo(m.id.value.clone()))) }
+            }
+        }
+        let target = ftll.protocol.MachineId { value: s.selected.clone() }
+        let name = side_machine_name(app,.Some(target.clone()))
+        let ready = !s.selected.is_empty() && can_transfer(app,f,app.thread,target)
+        let warning = if busy { "The current run will be interrupted." } else { "Sending pauses during the move." }
+        let help = if ready { "$warning If the session cannot travel, $name will continue from a brief." } else { "Choose an online machine with access to this project." }
+        ftll.design.paragraph(mut v,t,"help",help,t.ink2)
+        if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"issue",s.error,t.failure) }
+        ftll.design.rule(mut v,t,"line")
+        v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v,t,"cancel","Cancel",.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v,t,"confirm",if ready { "Move to $name" } else { "Move" },.Machines(.MoveNow(app.thread.clone(),target,busy)),ftll.design.Button { tone: .Primary, look: if ready && s.pending == 0 { .Rest } else { .Disabled } })
+        }
+    }
+}

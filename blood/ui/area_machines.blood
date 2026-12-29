@@ -60,6 +60,8 @@ pub struct MachinesArea {
     update_target: Option<ftll.protocol.UpdateTarget> = .None
     transitions: Option<Vec<ftll.protocol.UpdateTransition>> = .None
     build_host: str = ""
+    thread_panel: bool = false
+    threads_on: str = ""
     thread_builds: bool = false
     build: str = ""
     log: str = ""
@@ -79,6 +81,11 @@ pub enum MachinesMsg {
     Command(u32)
     Page(MachinePage)
     Host(str)
+    Threads(str)
+    MoveMenu
+    MoveTo(str)
+    MoveNow(ftll.protocol.ThreadId,ftll.protocol.MachineId,bool)
+    ChangeConstruct
     Size(str)
     Duty(str)
     Duration(u64)
@@ -182,10 +189,10 @@ priv fn machine_page(mut app: App, page: MachinePage) {
 // The sheet shares the Machines page subscription. Dismissing it must leave
 // the page and the current machine intact.
 priv fn machine_sheet(mut app: App) {
-    let open = app.machines.change.is_some() || ((app.machines.page == .AddRent || machine_form(app.machines.page)) && app.machines.fleet.is_some())
+    let open = !app.machines.threads_on.is_empty() || app.machines.change.is_some() || ((app.machines.page == .AddRent || machine_form(app.machines.page)) && app.machines.fleet.is_some())
     if app.nav.sheet is .Some(sheet) {
-        if !open && sheet.area == .Machines { app.nav.sheet = .None }
-    } else if open && app.nav.page is .Some(page) && page.area == .Machines {
+        if !open && sheet.area == .Machines && sheet.path == "review" { app.nav.sheet = .None }
+    } else if open && (app.machines.thread_panel || (app.nav.page is .Some(page) && page.area == .Machines)) {
         app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "review" })
     }
 }
@@ -194,8 +201,37 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
     defer machine_sheet(mut app)
     match move msg {
         .DismissMove(id) => app.machines.dismissed = move id
-        .Open(route) => machine_page(mut app, machine_path(route.path))
+        .Open(route) => {
+            machine_page(mut app, machine_path(route.path))
+            app.machines.thread_panel = route.place == .Panel
+            app.machines.thread_builds = app.machines.thread_panel && app.machines.page == .Builds
+        }
+        .MoveMenu => {
+            if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
+            app.machines.selected = ""
+            app.machines.error = ""
+            app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
+        }
+        .MoveTo(id) => app.machines.selected = move id
+        .MoveNow(thread,to,interrupt) => {
+            if !(app.nav.sheet is .Some(r) && r.area == .Machines && r.path == "move") || app.machines.pending != 0 || app.machines.selected != to.value { return }
+            let command: ftll.protocol.Command = .Transfer(.Move { thread, to, interrupt })
+            if !still_available(app,command) { app.machines.error = "The thread or fleet changed. Review the destination again."; return }
+            machine_request(mut app,move command)
+        }
+        .Threads(id) => app.machines.threads_on = move id
+        .ChangeConstruct => {
+            app.preferences.connection.card = true
+            cmds.send(link_msg(.Change))
+        }
         .Close(.Sheet) => {
+            app.machines.threads_on = ""
+            if app.machines.fixture && app.preferences.setup.pairing {
+                clear_vault(mut app.preferences.vault)
+                app.preferences.setup.phrase.zeroize()
+                app.preferences.setup.pairing = false
+                app.preferences.error = ""
+            }
             app.machines.change = .None
             if machine_form(app.machines.page) {
                 app.machines.page = .Hosts
@@ -461,7 +497,10 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
         .Reply(id, reply) if id == s.pending => {
             app.machines.pending = 0
             match reply {
-                .Transfer(.Moving { transfer }) => app.side.list.transfer(transfer)
+                .Transfer(.Moving { transfer }) => {
+                    app.side.list.transfer(transfer)
+                    if app.nav.sheet is .Some(r) && r.area == .Machines && r.path == "move" { app.nav.sheet = .None }
+                }
                 .Config(.Effective { effective }) => resolved_config(mut app.machines,effective)
                 .Account(.Local { machine, credentials }) => {
                     if app.machines.selected == machine.value && app.machines.fleet is .Some(f) && f.admin {
@@ -540,7 +579,7 @@ priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f3
         let clear_slots = std.mem.replace(mut app.machines.clear_slots, [])
         let art = std.mem.replace(mut app.machines.art, [])
         let s = app.machines
-        app.machines = MachinesArea { active: s.active, page: if s.page == .AddRent { .Rent } else { s.page }, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
+        app.machines = MachinesArea { active: s.active, thread_panel: s.thread_panel, thread_builds: s.thread_builds, page: if s.page == .AddRent { .Rent } else { s.page }, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
         return true
     }
     if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
@@ -558,9 +597,14 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
         app.machines.clear_slots.clear()
     }
     watch_thread_machines(mut app)
+    if app.nav.sheet is .Some(sheet) && sheet.area == .Machines {
+        if app.connection == "Disconnected" || (sheet.path == "move" && (app.machines.fleet.is_none() || app.side.list.index.lookup(app.thread).is_none())) {
+            app.nav.sheet = .None
+            return true
+        }
+    }
     if !app.machines.active { return false }
-    if app.connection == "Disconnected" && app.nav.sheet is .Some(sheet) && sheet.area == .Machines { app.nav.sheet = .None; return true }
-    let shown = !app.preferences.open && app.nav.sheet.is_none() && app.nav.page is .Some(page) && page.area == .Machines
+    let shown = !app.preferences.open && app.nav.sheet.is_none() && ((app.nav.page is .Some(page) && page.area == .Machines) || (app.nav.panel is .Some(panel) && panel.area == .Machines))
     if !shown {
         let traffic = app.machines.traffic
         if traffic != 0 { area_unfollow(mut app, traffic); app.machines.traffic = 0; app.machines.flows = .None }
@@ -603,7 +647,7 @@ priv fn accepts_input(app: App, opening: u64) -> bool {
     let .Some(activity) = fleet.activity else { return false }
     for phone in s.phones {
         if phone.id != s.lease || opening != phone.opening || phone.slot.is_none() { continue }
-        for lease in activity.leases { if lease.id == phone.id { return lease.expires > app.now_ms } }
+        for lease in activity.leases { if lease.id == phone.id { return lease.expires > app.now_ms && (!s.thread_panel || lease.thread == app.thread) } }
     }
     false
 }
@@ -640,12 +684,18 @@ priv fn sync_phones(mut app: App) -> bool {
     if s.fleet is .Some(f) && f.activity is .Some(a) {
         for lease in a.leases {
             if lease.expires <= app.now_ms || s.unavailable.contains(lease.id) { continue }
+            if s.thread_panel && lease.thread != app.thread { continue }
             if !focused.is_empty() && focused != lease.id { continue }
             ids.push(lease.id.clone())
+            if s.thread_panel { break }
             if ids.len() == 2 { break }
         }
     }
     let changed = false
+    if s.thread_panel && focused.is_empty() && !ids.is_empty() {
+        app.machines.lease = ids[0].clone()
+        changed = true
+    }
     if !focused.is_empty() && ids.is_empty() {
         app.machines.lease = ""
         app.machines.touching = false

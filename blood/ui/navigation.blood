@@ -69,14 +69,15 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
     let target = if panel { app.nav.panel.clone() } else { app.nav.sheet.clone() }
     let .Some(route) = target else { return }
     let t = app.theme
-    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    let popover = route.area == .Machines && route.path == "move" && v.width() >= 680.0 && v.height() >= 440.0
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: if popover { .None } else { .Some(t.scrim) } })
     v.stack("area-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
         v.key(.Escape, ui.Mods {}, .CloseArea(route.place))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.CloseArea(route.place))
-        v.col("center", ui.Box { h: .Fill, align: if panel { .End } else { .Center }, justify: .Center }) { mut v =>
+        v.col("center", ui.Box { h: .Fill, align: if panel || popover { .End } else { .Center }, justify: if popover { .Start } else { .Center }, pad: if popover { ui.Insets { top: ftll.design.SIZE_THREAD_TWO, right: 148.0 } } else { ui.Insets {} } }) { mut v =>
             let surface = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
-            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
+            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if popover { 404.0 } else if route.area == .Machines && route.path == "connect" { 560.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
                 area_draw(app, mut v, route)
             }
         }

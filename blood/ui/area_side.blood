@@ -126,6 +126,7 @@ pub enum SideMsg {
     Peek(u64, u64, f32)
     StopClone(u64)
     Member(u64)
+    WorkspaceOptions
     Workspace(u64, bool)
     Submit
     Shelve(ftll.protocol.Shelf)

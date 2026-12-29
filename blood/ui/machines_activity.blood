@@ -44,7 +44,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
             ftll.design.label(mut v,t,"filter",name,ftll.design.TEXT_UI_STRONG,t.ink)
             machine_button(mut v,t,"reset","All hosts",.BuildHost(""))
         }
-        if !app.thread.value.is_empty() || s.thread_builds {
+        if !s.thread_panel && (!app.thread.value.is_empty() || s.thread_builds) {
             machine_button(mut v,t,"thread",if s.thread_builds { "All threads" } else { "Current thread only" },.ThreadBuilds)
         }
     }
@@ -155,7 +155,7 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
     let failed = s.unavailable.contains(lease.id)
     v.col(lease.id,ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         v.row("name",ui.Box { justify: .Center, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            if focus {
+            if focus && !s.thread_panel {
                 machine_button(mut v,t,"close","All devices",.Watch(""))
                 v.spacer("start",.Fill,.Hug)
             }
@@ -168,8 +168,10 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
                 release_device(mut v,t,lease)
             }
         }
+        if ready && s.thread_panel { phone_buttons(lease,phone.opening,t,phone.picture.w > phone.picture.h,mut v) }
         if ready { phone_mirror(app,phone,lease,focus,mut v) }
         if focus {
+            if s.thread_panel { ftll.design.label(mut v,t,"host",info,ftll.design.TEXT_FIGURE,t.ink2); return }
             ftll.design.label(mut v,t,"link","$title · $info",ftll.design.TEXT_FIGURE,t.ink2)
             v.on_click(.WatchThread(lease.thread.clone()))
             return
@@ -191,8 +193,8 @@ priv fn phone_mirror(app: App, phone: Phone, lease: ftll.protocol.fleet.Lease, f
     let .Some(slot) = phone.slot else { return }
     let w = phone.picture.w
     let h = phone.picture.h
-    let available = if focus { v.height()-278.0 } else { v.height()-412.0 }
-    let scale = std.num.min(std.num.max(160.0,available)/h,v.width()*(if focus { 0.55 } else { 0.26 })/w)
+    let available = if app.machines.thread_panel { v.height()-236.0 } else if focus { v.height()-278.0 } else { v.height()-412.0 }
+    let scale = std.num.min(std.num.max(160.0,available)/h,(if app.machines.thread_panel { (panel_width(app,v.width()) ?? std.num.min(v.width(),ftll.design.SIZE_PANEL))-64.0 } else { v.width()*(if focus { 0.55 } else { 0.26 }) })/w)
     let touching = app.machines.touching
     let opening = phone.opening
     let frame = v.style(ui.Style { radius: std.num.min(21.0,w*scale*0.12), clip_children: true })
@@ -217,12 +219,15 @@ priv fn phone_mirror(app: App, phone: Phone, lease: ftll.protocol.fleet.Lease, f
             }
         }
     }
-    if !focus { return }
+    if focus && !app.machines.thread_panel { phone_buttons(lease,opening,t,w > h,mut v) }
+}
+
+priv fn phone_buttons(lease: ftll.protocol.fleet.Lease, opening: u64, t: ftll.design.Theme, landscape: bool, mut v: ui.View<Msg>) {
     v.row("hardware", ui.Box { justify: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         if lease.platform == .Android { machine_button(mut v, t, "back", "Back", .Input(opening,.Button { button: .Back })) }
         machine_button(mut v, t, "home", "Home", .Input(opening,.Button { button: .Home }))
         machine_button(mut v, t, "lock", "Lock", .Input(opening,.Button { button: .Lock }))
-        machine_button(mut v, t, "rotate", "Rotate", .Input(opening,.Orientation { orientation: if w > h { "portrait" } else { "landscape-left" } }))
+        machine_button(mut v, t, "rotate", "Rotate", .Input(opening,.Orientation { orientation: if landscape { "portrait" } else { "landscape-left" } }))
     }
 }
 

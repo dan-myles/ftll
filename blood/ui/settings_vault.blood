@@ -203,6 +203,12 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             p.vault.bytes.truncate_zeroize(index)
         }
         .Save => {
+            // A pairing link must never fall through to account or provider storage.
+            if p.setup.pairing && !p.setup.open {
+                clear_vault(mut p.vault)
+                p.error = "Change this Mac’s role before connecting to another Construct."
+                return
+            }
             if p.login.listing && p.login.index < p.login.questions.len() {
                 let index = p.login.index
                 answer_question(mut p, index, .None)

@@ -104,6 +104,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "branches" }))
             v.describe_click_label("Change branch")
         }
+        if !compact { machine_thread_controls(app,mut v) }
         if !compact || !show_branch { icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find)) }
         if !compact || !show_branch { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen)) }
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", if app.nav.panel.is_some() { .CloseArea(.Panel) } else { .Navigate(Route { area: .Git, place: .Panel }) })

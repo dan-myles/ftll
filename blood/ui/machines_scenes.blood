@@ -8,13 +8,8 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         if name == "motion-boat-settings" { app.preferences.disconnecting = true }
         return .Some(move app)
     }
-    if name == "machines-connect" || name == "machines-connect-nearby" || name == "machines-connect-link" || name == "machines-connect-asking" {
-        let stage = match name { "machines-connect-link" => "ob-connect-link", "machines-connect-asking" => "ob-connect-asking", _ => "ob-connect" }
-        let .Some(app) = onboarding_scene(stage,dark) else { return .None }
-        if name == "machines-connect" { app.preferences.setup.nearby.clear() }
-        return .Some(move app)
-    }
     let names: Vec<str> = [
+        "machines-connect", "machines-connect-nearby", "machines-connect-link", "machines-connect-asking",
         "machines", "machines-map", "machines-map-quiet", "machines-satellite",
         "machines-ssh", "machines-pair", "machines-versions", "fleet-builds",
         "fleet-devices", "fleet-device-focus", "fleet-devices-live", "fleet-devices-preview",
@@ -32,9 +27,33 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         "move-failed", "move-moved", "move-moving", "machines-config"
     ]
     if !names.contains(name) { return .None }
-    let .Some(app) = side_area_scene("sidebar", dark) else { return .None }
+    let panel = name == "fleet-thread-device" || name == "fleet-thread-builds"
+    let overview = name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
+    let .Some(app) = (if panel || overview || name == "machines-picker" { scene("streaming",dark) } else { side_area_scene("sidebar", dark) }) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
     app.nav.page = .Some(Route { area: .Machines, path: name.clone() })
+    if panel {
+        app.nav.page = .None
+        app.nav.panel = .Some(Route { area: .Machines, place: .Panel, path: if name == "fleet-thread-device" { "devices" } else { "builds" } })
+        app.machines.thread_panel = true
+    }
+    if name.starts_with("machines-connect") {
+        app.preferences.setup.pairing = true
+        app.preferences.local = true
+        app.preferences.construct = "Iris"
+        if name.ends_with("nearby") || name.ends_with("asking") { app.preferences.setup.nearby = ["Iris","forge"] }
+        if name.ends_with("asking") { app.preferences.setup.phrase = "copper lantern orbit velvet harbor quiet" }
+        else {
+            provide { Scripted } {
+                vault_update(mut app.preferences,.Add)
+                if name == "machines-connect" {
+                    vault_update(mut app.preferences,.Input("invalid-example"))
+                    app.preferences.error = "That link has no pairing code. On the construct, open Machines, choose Pair a machine, then Client, and copy that link."
+                }
+            }
+        }
+        app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "connect" })
+    }
     if name == "state-machines-loading" { return .Some(move app) }
     let home = ftll.protocol.MachineId { value: "iris" }
     let f = ftll.protocol.machine.Fleet { commander: "Iris", home: .Some(home), admin: true, machines: [] }
@@ -80,9 +99,9 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         app.machines.config = .Some(MachineConfig { id: "studio", wanted: "b751", entries: [("rule:review","Machine · studio")], missing: ["CI_TOKEN"], ready: true })
     }
     if name == "machines-update" {
-        app.machines.change = .Some(MachineChange { action: "Update fleet", title: "Update the fleet to 0.2.0?", detail: "The Construct and connected satellites will restart. Offline machines will update when they reconnect.", command: .Update(.Fleet { version: "0.2.0" }) })
+        f.machines[1].backend = .Some(ftll.protocol.machine.BackendHealth { id: "OpenCode", version: .Some("2.5.0"), healthy: true, supported: ["2.4.6"] })
     }
-    if name == "machines-versions" || name == "machines-update" {
+    if name == "machines-versions" {
         app.machines.page = .Versions
         app.machines.versions = .Some(ftll.protocol.UpdateStatus { current: "0.1.0", channel: "nightly", auto: false, window: "", available: .Some(ftll.protocol.UpdateAvailable { version: "0.2.0", tag: "v0.2.0", notes: "A new release is available." }), machines: [ftll.protocol.MachineVersion { machine: e.machine.id.clone(), name: e.machine.name.clone(), version: .Some(e.machine.software.clone()), online: e.machine.status == .Online } for e in f.machines] })
     }
@@ -109,7 +128,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         activity.builds.push(ftll.protocol.fleet.Build { id: id.clone(), thread: thread.clone(), host: .Some(host.clone()), command: id.clone(), commit: "4f2a9c1", dirty: true, state, queued_at: 0, project: ftll.protocol.ProjectId { value: "ftll" } })
     }
     activity.builds[1].progress = .Some(ftll.protocol.fleet.BuildProgress { completed: 36, total: 40 })
-    if name == "fleet-builds" {
+    if name == "fleet-builds" || name == "fleet-thread-builds" {
         app.machines.build = "iOS simulator"
         app.machines.log = "xcodebuild -scheme FTLL -destination 'platform=iOS Simulator'\nCompileSwiftSources arm64\nLink FTLL.app"
     }
@@ -127,7 +146,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "fleet-thread-builds" {
         app.machines.page = .Builds
         app.machines.thread_builds = true
-        activity.builds[0].thread = app.thread.clone()
+        activity.builds[4].thread = app.thread.clone()
         activity.builds[1].thread = app.thread.clone()
     }
     if name == "fleet-thread-device" {
@@ -152,7 +171,12 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         }
     }
     f.activity = .Some(move activity)
-    if name == "machines" || name == "machines-approve" {
+    if overview {
+        app.preferences.local = true
+        for row in 0..app.side.list.rows.len() {
+            let i = if app.side.list.rows[row].data.project == app.project_id { 0u64 } else { 1u64 }
+            app.side.list.rows[row].data.machine = .Some(f.machines[i].machine.id.clone())
+        }
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "build" }, name: "build-box", role: .Satellite, status: .Pending, created: 0, phrase: .Some("cedar banjo atlas cliff amber cloud") })
     }
     if name == "machines-approve" {
@@ -194,21 +218,28 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     }
     if name.starts_with("move-") || name == "motion-move" || name == "machines-offline-thread" || name == "machines-picker" || name == "machines-threads" || name == "machines-actions" {
         let source = f.machines[0].machine.id.clone()
-        let .Some(index) = app.side.list.index.lookup(app.thread) else { return .None }
-        app.side.list.rows[index].data.machine = .Some(source.clone())
-        for e in f.machines { app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: e.machine.id.clone(), path: "/src/ftll" }) }
-        if name == "machines-threads" {
-            for i in 0..3 { app.side.list.rows[i].data.machine = .Some(host.clone()) }
+        if name == "machines-picker" {
+            app.side.menu = .Workspace(1)
+            app.side.setup.pick_host = true
+            app.side.setup.machine = .Some(host.clone())
         }
-        if name == "move-dialog" {
-            app.machines.selected = "studio"
-            app.machines.change = .Some(MachineChange { action: "Move current thread", title: "Move “Explain the event log” to studio?", detail: "The thread will pause while FTLL transfers it. If the session cannot travel, the new machine continues from a brief.", command: .Transfer(.Move { thread: app.thread.clone(), to: host.clone() }) })
-        } else if name != "machines-threads" && name != "machines-actions" {
+        let index = app.side.list.index.lookup(app.thread) ?? 0
+        if name != "machines-picker" { app.side.list.rows[index].data.machine = .Some(source.clone()) }
+        let owner = if name == "machines-picker" { 1u64 } else { 0u64 }
+        for e in f.machines { app.side.list.projects[owner].checkouts.push(ftll.protocol.placement.Checkout { machine: e.machine.id.clone(), path: if name == "machines-picker" { "/src/website" } else { "/src/ftll" } }) }
+        if name == "machines-threads" {
+            app.machines.selected = ""
+            app.machines.threads_on = "iris"
+        }
+        if name != "machines-threads" && name != "machines-actions" && name != "machines-picker" {
             app.nav.page = .None
             app.machines.active = false
             app.transcript.push(single(Line { text: "How does the event log recover after a disconnect?", kind: .User }))
             app.transcript.push(markdown("The client keeps the last sequence it applied. When it reconnects, it asks for the events after that sequence."))
-            if name == "machines-picker" { app.side.menu = .Workspace(0); app.side.setup.machine = .Some(host.clone()) }
+            if name == "move-dialog" {
+                app.machines.selected = "studio"
+                app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
+            }
             else if name == "machines-offline-thread" { app.side.list.rows[index].data.machine = .Some(f.machines[2].machine.id.clone()) }
             else {
                 let x = ftll.protocol.TransferMove { id: "job", thread: app.thread.clone(), from_: source, to: host.clone(), started_at: 1, updated_at: 5,
@@ -254,6 +285,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             app.machines.rental = RentForm { size: "small", duration: 3600 }
         }
     }
+    if name == "machines-picker" { app.machines.active = false; app.nav.page = .Some(Route { area: .Hub, path: "home" }) }
     app.machines.fleet = .Some(move f)
     refresh_motion(mut app.machines)
     if name == "boat-review" { review_rental(mut app.machines) }

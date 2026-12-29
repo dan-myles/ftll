@@ -193,11 +193,11 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
     match command {
         .Build(.Cancel { build }) => {
             if f.activity is .Some(a) {
-                for b in a.builds { if b.id == build { return !b.state.is_done() && !(b.cancelling ?? false) } }
+                for b in a.builds { if b.id == build && (!s.thread_panel || b.thread == app.thread) { return !b.state.is_done() && !(b.cancelling ?? false) } }
             }
         }
         .Fleet(.Release { lease }) => {
-            if f.activity is .Some(a) { for l in a.leases { if l.id == lease && l.expires > app.now_ms { return true } } }
+            if f.activity is .Some(a) { for l in a.leases { if l.id == lease && (!s.thread_panel || l.thread == app.thread) && l.expires > app.now_ms { return true } } }
         }
         .Machine(.DeviceRevoke { device }) | .Machine(.DeviceApprove { device, .. }) => {
             if !f.admin || f.you == .Some(device.clone()) { return false }

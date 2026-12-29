@@ -372,6 +372,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Preview(page) => { if page < app.side.session.pages.len() { app.side.session.page = page } }
         .Include => app.side.session.include = !app.side.session.include
         .Parent(text) => app.side.setup.parent = move text
+        .WorkspaceOptions => app.side.setup.pick_host = false
         .Machine(machine) => app.side.setup.machine = move machine
         .Repository(serial, n) => {
             if app.side.menu != .GitHub || serial != app.side.setup.catalog { return }
@@ -401,7 +402,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .New(p, worktree) => {
             if app.side.opening.is_some() || p >= app.side.list.projects.len() { return }
             if app.side.list.projects[p].checkouts.len() > 1 {
-                app.side.setup = SideSetup {}
+                app.side.setup = SideSetup { pick_host: !worktree }
                 app.side.edit = ""
                 app.side.menu = .Workspace(p)
                 return
