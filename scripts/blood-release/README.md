@@ -43,6 +43,24 @@ signed Rust nightly on loopback, installs it with the old satellite's
 `ftll update --self` and checks that it rejoins Blood with its old pairing.
 This does not exercise a production signature on Blood.
 
+## Login keychain on a disposable Mac
+
+Dispatch **Mac login keychain rehearsal** on GitHub. Each job gets a fresh
+GitHub-hosted Apple silicon Mac. A verified Rust nightly pairs a satellite
+with a local Construct. Only that satellite uses the runner's login keychain.
+If it starts locked and Rust cannot pair, the job reports that result and
+uses a new unlocked default macOS keychain for the upgrade comparison.
+It never unlocks the runner's original keychain or changes an item's ACL.
+The test checks the item's presence without asking security for its value.
+It leaves macOS prompts unanswered and samples the owners of visible windows.
+
+Rust runs `ftll update --from` against the launch agent, replacing the CLI
+at the same path with another verified Rust nightly or the Blood release
+build. A pass requires a fresh readiness PID, the same authenticated machine
+on the new version, an unchanged pairing, no file fallback and no observed
+security window. A rollback still fails the job even if Rust reconnects.
+The runner has a GUI login session. This does not test startup before login.
+
 ## Open Mac desktops
 
 Use a logged-in Mac. This interactive companion to published.py opens two
