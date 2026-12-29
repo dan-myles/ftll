@@ -1,7 +1,7 @@
 namespace ftll.swarm
 
 test "a restart cannot overfill a batch, duplicate settlement or lose a late create" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()
@@ -29,6 +29,12 @@ test "a restart cannot overfill a batch, duplicate settlement or lose a late cre
         }
         let db = ftll.construct.open(path, subjects)?
         defer ftll.store.close(move db)
+        provide { Contributions } {
+            ftll.construct.Contributions.recover(db, dir)?
+            let hubs = ftll.construct.Contributions.fleet(db, dir, ftll.protocol.hub.project.Hubs { hubs: [] }, 4)?
+            assert hubs.batches.len() == 1
+            assert ftll.construct.Contributions.entries(db)?.is_empty()
+        }
         let _ = run(db, dir, launch_work, 4)?
         tick(db, dir, 5)?
         assert ftll.construct.outbox_waiting(db, "m")? == 2
