@@ -99,6 +99,13 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
             }
             sub.cursor = .Some(end)
         }
+        .SubscribeHub => {
+            let payload = notification(sub.id, .Plain(.Hub { value: hub_snapshot(db, listener.dir, now_ms())? }))
+            if sub.last != .Some(payload.clone()) {
+                sub.last = .Some(payload.clone())
+                notices.push(move payload)
+            }
+        }
         .SubscribeQueue => {
             let payload = notification(sub.id, .Plain(.Queue { value: queue_snapshot(db, listener.dir, now_ms())? }))
             if sub.last != .Some(payload.clone()) {

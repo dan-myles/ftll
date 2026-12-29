@@ -18,30 +18,30 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
 | `fleet.rs` |  | Missing |
 | `flows.rs` |  | Missing |
-| `hub/artifact.rs` | [schema.blood](schema.blood) | Tables only. |
-| `hub/artifact/kv.rs` |  | Missing |
+| `hub/artifact.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | Artifact and open comment counts. Editing remains. |
+| `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision only. |
 | `hub/artifact/page.rs` |  | Missing |
 | `hub/artifact/share.rs` |  | Missing |
 | `hub/artifact/tool.rs` |  | Missing |
-| `hub/board/mod.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/board/mod.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | Waiting items and counts. Task and post commands remain. |
 | `hub/board/queue.rs` |  | Missing |
 | `hub/board/tool.rs` |  | Missing |
 | `hub/board/view.rs` |  | Missing |
 | `hub/bootstrap.rs` |  | Missing |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
 | `hub/context.rs` |  | Missing |
-| `hub/dream.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | Configuration, coverage, history and steps. Execution and commands remain. |
 | `hub/dream/drift.rs` |  | Missing |
 | `hub/dream/queue.rs` |  | Missing |
 | `hub/dream/tool.rs` |  | Missing |
 | `hub/federation.rs` |  | Missing |
 | `hub/grooming.rs` |  | Missing |
 | `hub/inbox.rs` | [notices.blood](notices.blood) | Notice replies. Worker and PM completion feeds remain. |
-| `hub/memory.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/memory.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | File, request and probation counts. File operations remain. |
 | `hub/memory/diff.rs` |  | Missing |
 | `hub/memory/disk.rs` |  | Missing |
 | `hub/memory/tool.rs` |  | Missing |
-| `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. Hub commands and runtime remain. |
+| `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. [Hub subscriptions](hub_read.blood) include sessions, activity, workers, inbox and wakes. Other commands, runtime and external subject contributions remain. |
 | `hub/outbox.rs` | [notices.blood](notices.blood) | Lead notices, deduplication and atomic answers. Chief integration and tool registration remain. |
 | `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |
 | `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads. Ingestion remains. |

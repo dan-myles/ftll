@@ -37,3 +37,21 @@ test "notice authorization and retries preserve a single answer and inbox entry"
         assert db.last_seq()? == 2
     }
 }
+
+test "a restored hub only shows its own wakes and uncovered inputs" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO hubs(project,pm,updated) VALUES('p','pm',0);
+            INSERT INTO hub_wakes(project,pm,at,sources,events,churn,text,state) VALUES('p','pm',1,'[]',1,0,'wake','sent');
+            INSERT INTO hub_inbox(project,kind,summary,at,wake) VALUES('p','manual_wake','ours',1,1),('q','manual_wake','private',1,1),('p','dream_completed','result',2,NULL);
+            INSERT INTO dream_runs(project,trigger,state,request,started,cap_at,touched,journal_upto,activity_upto,sent,reading) VALUES('p','manual','running','request',1,2,1,0,0,1,'notes')")?
+        let snapshot = hub_snapshot(db, "", 3)?
+        let hub = snapshot.hubs[0]
+        assert hub.state == .Working
+        assert hub.wakes[0].summaries.len() == 1 && hub.wakes[0].summaries[0] == "ours"
+        assert hub.pending.len() == 1 && hub.dream.waiting == 1
+        assert hub.dream.runs[0].steps.len() == 2
+        assert hub.dream.runs[0].steps[1].path == "notes"
+    }
+}

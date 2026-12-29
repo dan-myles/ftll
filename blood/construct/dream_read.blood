@@ -1,0 +1,62 @@
+namespace ftll.construct
+
+priv fn dream_steps(db: ftll.store.Db, run: ftll.protocol.hub.dream.Run, sent: bool, reading: Option<str>) -> Vec<ftll.protocol.hub.dream.Step> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let steps: Vec<ftll.protocol.hub.dream.Step> = []
+    let written = db.query("SELECT path,before,after,writes FROM dream_steps WHERE run=?1 ORDER BY at,path", [.Integer(run.id.to_i64())])?
+    let live = run.state.live()
+    if run.inputs > 0 || (live && sent) {
+        let done = !live || !written.is_empty() || reading is .Some(_)
+        steps.push(ftll.protocol.hub.dream.Step { path: ftll.protocol.hub.dream.INPUTS, state: if done { .Done } else { .Reading } })
+    }
+    let seen = false
+    for row in written {
+        let path = row[0].text()?
+        if reading == .Some(path.clone()) { seen = true }
+        steps.push(ftll.protocol.hub.dream.Step { path, state: .Done, before: row[1].integer()?.to_u64(), after: row[2].integer()?.to_u64(), writes: row[3].integer()?.to_u32() })
+    }
+    if reading is .Some(path) && live && !seen {
+        steps.push(ftll.protocol.hub.dream.Step { path: path.clone(), state: .Reading })
+    }
+    steps
+}
+
+pub fn dream_runs(db: ftll.store.Db, project: str, limit: u64) -> Vec<ftll.protocol.hub.dream.Run> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let runs: Vec<ftll.protocol.hub.dream.Run> = []
+    let sql = "SELECT id,trigger,state,machine,model,thread,sent,started,cap_at,ended,summary,message,inputs,reading,tasks,habits,reverted FROM dream_runs WHERE project=?1 ORDER BY id DESC LIMIT ?2"
+    for row in db.query(sql, [.Text(project.clone()), .Integer(limit.to_i64())])? {
+        let tasks = match try std.json.decode<Vec<ftll.protocol.hub.dream.ProposedTask>>(row[14].text()?) { .Ok(decoded) => decoded, _ => [] }
+        let habits = match try std.json.decode<Vec<ftll.protocol.hub.dream.ProposedHabit>>(row[15].text()?) { .Ok(decoded) => decoded, _ => [] }
+        let run = ftll.protocol.hub.dream.Run {
+            id: row[0].integer()?.to_u64(), project: ftll.protocol.ProjectId { value: project.clone() },
+            trigger: ftll.protocol.hub.dream.Trigger.parse(row[1].text()?) ?? .Manual,
+            state: ftll.protocol.hub.dream.RunState.parse(row[2].text()?) ?? .Failed,
+            machine: hub_machine(row[3]), model: hub_text(row[4]), thread: hub_thread(row[5]),
+            started: row[7].integer()?, cap_at: row[8].integer()?, ended: hub_time(row[9]),
+            summary: hub_text(row[10]), message: hub_text(row[11]), inputs: row[12].integer()?.to_u32(),
+            tasks, habits, reverted: hub_time(row[16])
+        }
+        run.steps = dream_steps(db, run, row[6].integer()? != 0, hub_text(row[13]))?
+        runs.push(move run)
+    }
+    runs
+}
+
+priv fn dream_summary(db: ftll.store.Db, project: str) -> ftll.protocol.hub.dream.Dreams needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let journal = db.integer("SELECT count(*) FROM memory_revisions WHERE project=?1 AND id>coalesce((SELECT journal FROM dream_coverage WHERE project=?1),0) AND path>='episodic/' AND path<'episodic0' AND actor!='dream'", args)?
+    let activity = db.integer("SELECT count(*) FROM hub_inbox WHERE project=?1 AND id>coalesce((SELECT activity FROM dream_coverage WHERE project=?1),0) AND kind!='dream_completed'", args)?
+    let result = ftll.protocol.hub.dream.Dreams { runs: dream_runs(db, project, ftll.protocol.hub.dream.SHOWN)?, waiting: (journal + activity).to_u32() }
+    if db.optional("SELECT json FROM dream_config WHERE project=?1", args)? is .Some(json) {
+        if (try std.json.decode<ftll.protocol.hub.dream.Config>(json)) is .Ok(config) {
+            result.config = config.clone()
+            return result
+        }
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='chief'", [])? != 0 {
+        if db.integer("SELECT count(*) FROM chief WHERE id=1 AND project=?1", args)? != 0 {
+            result.config.idle = false
+            result.config.nightly_at = "04:00"
+        }
+    }
+    result
+}

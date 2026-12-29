@@ -1,0 +1,146 @@
+namespace ftll.construct
+
+priv fn hub_thread(value: ftll.store.Value) -> Option<ftll.protocol.ThreadId> {
+    if value is .Text(id) { return .Some(ftll.protocol.ThreadId { value: id.clone() }) }
+    .None
+}
+
+priv fn hub_machine(value: ftll.store.Value) -> Option<ftll.protocol.MachineId> {
+    if value is .Text(id) { return .Some(ftll.protocol.MachineId { value: id.clone() }) }
+    .None
+}
+
+priv fn hub_text(value: ftll.store.Value) -> Option<str> {
+    if value is .Text(s) { return .Some(s.clone()) }
+    .None
+}
+
+priv fn hub_time(value: ftll.store.Value) -> Option<i64> {
+    if value is .Integer(n) { return .Some(n) }
+    .None
+}
+
+pub fn hub_pending(db: ftll.store.Db, project: str, limit: i64) -> Vec<ftll.protocol.hub.inbox.InboxEvent> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let events: Vec<ftll.protocol.hub.inbox.InboxEvent> = []
+    for row in db.query("SELECT id,kind,thread,machine,summary,at FROM hub_inbox WHERE project=?1 AND wake IS NULL ORDER BY id LIMIT ?2", [.Text(project.clone()), .Integer(limit)])? {
+        events.push(ftll.protocol.hub.inbox.InboxEvent {
+            id: row[0].integer()?.to_u64(), kind: ftll.protocol.hub.inbox.InboxKind.parse(row[1].text()?) ?? .ThreadCompleted,
+            thread: hub_thread(row[2]), machine: hub_machine(row[3]), summary: row[4].text()?, at_: row[5].integer()?
+        })
+    }
+    events
+}
+
+priv fn hub_wakes(db: ftll.store.Db, project: str) -> Vec<ftll.protocol.hub.inbox.Wake> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let wakes: Vec<ftll.protocol.hub.inbox.Wake> = []
+    for row in db.query("SELECT id,at,pm,events,sources,state,rotation FROM hub_wakes WHERE project=?1 ORDER BY id DESC LIMIT 20", [.Text(project.clone())])? {
+        let id = row[0].integer()?
+        let state: ftll.protocol.hub.inbox.WakeState = match row[5].text()? {
+            "sending" => .Sending
+            "sent" => .Sent
+            "failed" => .Failed
+            _ => .Done
+        }
+        let sources = match try std.json.decode<Vec<ftll.protocol.ThreadId>>(row[4].text()?) { .Ok(decoded) => decoded, _ => [] }
+        // Include the project so SQLite can walk the inbox index for this wake alone.
+        let summaries = db.strings("SELECT summary FROM hub_inbox WHERE project=?1 AND wake=?2 ORDER BY id LIMIT 5", [.Text(project.clone()), .Integer(id)])?
+        wakes.push(ftll.protocol.hub.inbox.Wake { id: id.to_u64(), at_: row[1].integer()?, thread: ftll.protocol.ThreadId { value: hub_text(row[2]) ?? "" },
+            events: row[3].integer()?.to_u32(), sources, state, rotation: if row[6].integer()? != 0 { .Some(true) } else { .None }, summaries })
+    }
+    wakes
+}
+
+priv fn hub_activity(db: ftll.store.Db, dir: str, mut hub: ftll.protocol.hub.project.Hub) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let active = false
+    if hub.pm is .Some(pm) {
+        if holder(db, dir, pm.value)? is .Some(target) {
+            let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+            defer ftll.store.close(move mirror)
+            let args: Vec<ftll.store.Value> = [.Text(pm.value.clone())]
+            hub.turns = mirror.integer("SELECT count(*) FROM runs WHERE thread=?1", args)?.to_u32()
+            active = mirror.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')", args)? != 0
+            if mirror.thread(pm.value)? is .Some(json) {
+                let t = match try std.json.decode<ftll.protocol.Thread>(json) { .Ok(decoded) => decoded, _ => fail .Invalid }
+                active = active || t.status == .Running || t.status == .NeedsApproval || t.status == .NeedsInput
+            }
+        }
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_children'", [])? != 0 {
+        for id in db.strings("SELECT c.thread FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent WHERE s.project=?1 ORDER BY c.at DESC,c.thread LIMIT 50", [.Text(hub.project.value.clone())])? {
+            let .Some(target) = holder(db, dir, id)? else { continue }
+            let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+            defer ftll.store.close(move mirror)
+            let .Some(json) = mirror.thread(id)? else { continue }
+            let t = match try std.json.decode<ftll.protocol.Thread>(json) { .Ok(decoded) => decoded, _ => fail .Invalid }
+            active = active || t.status.is_running()
+            hub.workers.push(ftll.protocol.hub.project.Worker { thread: t.id, title: t.title, machine: .Some(ftll.protocol.MachineId { value: target.machine.clone() }), status: t.status })
+        }
+    }
+    for wake in hub.wakes {
+        if wake.state == .Sending || wake.state == .Sent { return true }
+    }
+    active
+}
+
+pub fn hub_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.hub.project.Hubs needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let hubs: Vec<ftll.protocol.hub.project.Hub> = []
+    for row in db.query("SELECT project,enabled,settings,pm,machine,model,session_started,sessions,placing,alert,rank,paused,pause_revision FROM hubs ORDER BY project", [])? {
+        let project = row[0].text()?
+        let settings = match try std.json.decode<ftll.protocol.hub.project.Settings>(row[2].text()?) { .Ok(decoded) => decoded, _ => ftll.protocol.hub.project.Settings {} }
+        let hub = ftll.protocol.hub.project.Hub {
+            project: ftll.protocol.ProjectId { value: project.clone() }, enabled: row[1].integer()? != 0, settings,
+            pm: hub_thread(row[3]), machine: hub_machine(row[4]), model: hub_text(row[5]), session_started_at: row[6].integer()?,
+            paused: row[11].integer()? != 0, pause_revision: row[12].integer()?.to_u64(), turns: 0, state: .Off,
+            pending: hub_pending(db, project, 50)?, wakes: hub_wakes(db, project)?, metrics: hub_metrics(db, project, now)?
+        }
+        if row[10] is .Integer(rank) && rank >= 0 && rank <= 4294967295 { hub.rank = .Some(rank.to_u32()) }
+        let stopped = false
+        if row[9] is .Text(json) {
+            if (try std.json.decode<ftll.protocol.hub.project.Alert>(json)) is .Ok(alert) {
+                if !alert.kind.stops() || alert.until is .None || (alert.until ?? 0) > now {
+                    stopped = alert.kind.stops()
+                    hub.alert = .Some(alert.clone())
+                }
+            }
+        }
+        for id in db.strings("SELECT thread FROM hub_sessions WHERE project=?1 ORDER BY at,thread", [.Text(project.clone())])? {
+            hub.sessions.push(ftll.protocol.ThreadId { value: id.clone() })
+        }
+        let working = hub_activity(db, dir, mut hub)?
+        let placing = row[8] is .Text(_) && row[7].integer()? == 0
+        if hub.enabled {
+            hub.state = if stopped { .Waiting } else if hub.pm is .None || placing { .Starting } else if working { .Working } else { .Idle }
+        }
+        hub_summaries(db, project, mut hub)?
+        hub.dream = dream_summary(db, project)?
+        hubs.push(move hub)
+    }
+    ftll.protocol.hub.project.Hubs { hubs }
+}
+
+priv fn hub_summaries(db: ftll.store.Db, project: str, mut hub: ftll.protocol.hub.project.Hub) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    for row in db.query("SELECT revision FROM memory_changes WHERE project=?1", args)? {
+        hub.memory.revision = row[0].integer()?.to_u64()
+        hub.memory.files = db.integer("SELECT count(DISTINCT path) FROM memory_revisions WHERE project=?1", args)?.to_u32()
+        hub.memory.open_requests = db.integer("SELECT count(*) FROM memory_requests WHERE project=?1 AND open=1", args)?.to_u32()
+        hub.memory.probation = db.integer("SELECT count(*) FROM memory_habits WHERE project=?1 AND state='probation'", args)?.to_u32()
+    }
+    hub.artifacts.revision = db.integer("SELECT coalesce((SELECT revision FROM artifact_changes WHERE project=?1),0)", args)?.to_u64()
+    hub.artifacts.artifacts = db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND archived=0", args)?.to_u32()
+    hub.artifacts.open_comments = db.integer("SELECT count(*) FROM artifact_comments c JOIN artifacts a ON a.project=c.project AND a.slug=c.slug WHERE c.project=?1 AND c.parent IS NULL AND c.resolved=0 AND a.archived=0", args)?.to_u32()
+    hub.artifacts.kv = db.integer("SELECT coalesce(sum(revision),0) FROM artifact_kv_changes WHERE project=?1", args)?.to_u64()
+    hub.board.waiting = db.integer("SELECT (SELECT count(*) FROM board_posts WHERE project=?1 AND waiting=1)+(SELECT count(*) FROM board_tasks WHERE project=?1 AND review_waiting=1)", args)?.to_u32()
+    let limit = ftll.protocol.hub.board.SUMMARY_ITEMS.to_i64()
+    let sql = "WITH grants AS (SELECT updated AS stamp,0 AS source,seq AS id,title,NULL AS kind,NULL AS author FROM board_tasks WHERE project=?1 AND review_waiting=1 ORDER BY updated,seq LIMIT ?2), posts AS (SELECT at AS stamp,1 AS source,id,body,kind,author FROM board_posts WHERE project=?1 AND waiting=1 ORDER BY id LIMIT ?2) SELECT * FROM grants UNION ALL SELECT * FROM posts ORDER BY stamp,source,id LIMIT ?2"
+    for row in db.query(sql, [.Text(project.clone()), .Integer(limit)])? {
+        let id = row[2].integer()?.to_u64()
+        if row[1].integer()? == 0 {
+            hub.board.items.push(.Grant { seq: id, title: row[3].text()? })
+        } else {
+            let kind = ftll.protocol.hub.board.PostKind.parse(row[4].text()?) ?? .Question
+            let body = db.optional("SELECT substr(replace(?1,char(10),' '),1,200)", [.Text(row[3].text()?.trim())])? ?? ""
+            hub.board.items.push(.Post { post: id, kind, author: row[5].text()?, body })
+        }
+    }
+}
