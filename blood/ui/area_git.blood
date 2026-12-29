@@ -12,6 +12,8 @@ pub struct GitArea {
     summary: str = ""
     blocked_branch: str = ""
     reviews: Reviews = Reviews {}
+    activity: Option<i64> = .None
+    pilot_toggle: Option<bool> = .None
     pilot_request: Option<u64> = .None
     fleet: u64 = 0
     admin: bool = false
@@ -48,6 +50,10 @@ pub enum GitMsg {
     Command(u32)
     Checkout(str)
     AddRepository
+    Activity(i64)
+    PilotToggle(str, bool)
+    PilotPreview(str, bool)
+    PilotReview(u64)
     TextModel
     BackToDraft
     Actions(bool)
@@ -158,6 +164,23 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             review_confirm(mut app, move proposal.command)
         }
         _ if app.git.proposal.is_some() => ()
+        .Activity(at) => app.git.activity = if app.git.activity == .Some(at) { .None } else { .Some(at) }
+        .PilotReview(revision) => if pilot_decision(app) == .Some(revision) {
+            cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
+            cmds.send(.Files(.Answer(true, revision, .Select)))
+        }
+        .PilotToggle(url, enable) => {
+            if app.git.screen != .Linked || !(app.nav.panel is .Some(p) && p.area == .Git) {
+                cmds.send(.Navigate(Route { area: .Git, place: .Panel, path: "linked" }))
+            }
+            cmds.send(.Git(.PilotPreview(move url, enable)))
+        }
+        .PilotPreview(url, enable) => {
+            let .Some(pr) = app.git.workspace.linked else { return }
+            if app.git.screen != .Linked || pr.url != url || !pilot_linked(app.git) || linked_pilot_active(app) == enable { return }
+            if app.git.pilot_request.is_some() { app.git.pilot_toggle = .Some(enable) }
+            else { pilot_update(mut app, if enable { .On } else { .Off }) }
+        }
         .Checkout(path) => repository_choose(mut app, path, mut cmds)
         .AddRepository => if app.git.screen == .Repositories {
             let level = ftll.protocol.settings.Level.Project { project: app.project_id.clone() }
@@ -396,12 +419,17 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(id, reply) if app.git.pilot_request == .Some(id) => {
             app.git.pilot_request = .None
+            let toggle = std.mem.replace(mut app.git.pilot_toggle, .None)
             if reply is .Autopilot(.Status { value }) && value.thread == app.thread && value.number == app.git.reviews.number && pilot_linked(app.git) {
                 app.git.reviews.pilot = .Some(value.clone())
+                if toggle is .Some(enable) && enable == (value.state == .Off) && app.git.pending.is_none() && app.git.proposal.is_none() {
+                    pilot_update(mut app, if enable { .On } else { .Off })
+                }
             }
         }
         .Failed(id, reason) if app.git.pilot_request == .Some(id) => {
             app.git.pilot_request = .None
+            app.git.pilot_toggle = .None
             app.git.error = reason.clone()
         }
         .FeedStopped(id, _) if id == app.git.fleet && id != 0 => pilot_leave(mut app)

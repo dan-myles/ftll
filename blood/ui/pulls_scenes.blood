@@ -141,6 +141,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         "autopilot-working" => {
             let .Some(linked) = linked_scene("git-pr-tab", dark) else { return .None }
             app = move linked
+            app.nav.panel = .Some(Route { area: .Git, place: .Panel, path: "linked" })
             app.git.reviews.number = 128
             app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 128, url: "https://github.com/you/ftll/pull/128", state: .Open,
                 head: "ftll/outbox-answers", base: "main", checks: .Pending, review: .None, title: "Deliver answers through the outbox" })
@@ -153,13 +154,19 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
             let summary = match state {
                 .Off => "Autopilot is off.", .Ready => "Auto-merge is off.",
                 .Paused => "The branch stays as it is until you resume.", .Waiting => "Running checks again",
-                .NeedsYou => "Review the open decisions in Construct", .Working => "Reviewing feedback on the totals migration"
+                .NeedsYou => "The proposed fix changes the release workflow.", .Working => "Checking the proposed fix before pushing"
             }
             app.git.reviews.pilot = .Some(ftll.protocol.autopilot.Status {
                 thread: app.thread.clone(), number: 128, state, summary,
-                limits: ftll.protocol.autopilot.Limits { attempts: 3, tokens: 200000 }, spent: 54000, turns: 1, merge_when_ready: false,
-                globally_paused: false, chief_paused: false, paused: state == .Paused, conflicts: false, risky: false, passed: 2, checks: 2
+                limits: ftll.protocol.autopilot.Limits { attempts: 3, tokens: 300000 }, spent: 38500, turns: 3, merge_when_ready: false,
+                personal: true, ahead: .Some(3), behind: .Some(0), history: [
+                    ftll.protocol.autopilot.Activity { at_: 1791821520000, summary: "Fixed the failing test", commit: .Some("8b11c03") },
+                    ftll.protocol.autopilot.Activity { at_: 1791821700000, summary: "Addressed two review comments", commit: .Some("ba24bf2") },
+                    ftll.protocol.autopilot.Activity { at_: 1791821880000, summary: "Rebased onto main", commit: .Some("294de3a") }
+                ],
+                globally_paused: false, chief_paused: false, paused: state == .Paused, conflicts: false, risky: state == .NeedsYou, passed: if state == .Ready { 8 } else { 7 }, checks: 8
             })
+            if app.git.reviews.pilot is .Some(status) && state != .Off { app.hub.snapshot.autopilot = [status.clone()] }
         }
         _ => ()
     }

@@ -33,6 +33,14 @@ priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
 }
 
 priv fn thread_tail(app: App, mut v: ui.View<Msg>) {
+    if pilot_activity_height(app) == 0.0 { thread_status(app, mut v); return }
+    v.col("tail", ui.Box { h: .Fixed(ui.engine.points(app.transcript.decision_height)) }) { mut v =>
+        pilot_activity(app, mut v)
+        thread_status(app, mut v)
+    }
+}
+
+priv fn thread_status(app: App, mut v: ui.View<Msg>) {
     if !app.transcript.working { files_inline(app, mut v); return }
     let t = app.theme
     v.row("working", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>

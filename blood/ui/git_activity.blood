@@ -1,0 +1,81 @@
+namespace ftll.ui
+
+fn pilot_selected(app: App) -> Option<view ftll.protocol.autopilot.Status> {
+    if app.thread.value != app.git.thread { return .None }
+    let .Some(pr) = app.git.workspace.linked else { return .None }
+    if app.git.fleet != 0 && app.git.reviews.pilot is .Some(s) && s.thread == app.thread && s.number == pr.number { return .Some(s) }
+    for s in app.hub.snapshot.autopilot {
+        if s.thread == app.thread && s.number == pr.number { return .Some(s) }
+    }
+    .None
+}
+
+fn pilot_header(app: App, mut v: ui.View<Msg>, width: f32) {
+    if width < 380.0 || app.nav.page.is_some() || app.git.thread != app.thread.value { return }
+    let .Some(pr) = app.git.workspace.linked else { return }
+    let t = app.theme
+    let color = if pr.state.is_open() { t.ok } else { t.ink2 }
+    v.row("pull-request", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+        ftll.design.icon(mut v, "mark", ftll.design.GLYPH_GIT_PULL_REQUEST, color)
+        ftll.design.label(mut v, t, "number", "#${pr.number}", ftll.design.TEXT_CAPTION, color)
+    }
+    v.on_click(.Git(.Command(5)))
+    v.describe_click_label("Pull request #${pr.number}")
+    if width < 440.0 || pr.watch || !pr.state.is_open() || !pr.url.starts_with("https://github.com/") { return }
+    let active = linked_pilot_active(app)
+    if width >= 480.0 { git_copy(mut v, t, "pilot", "Autopilot") }
+    ftll.design.switch(mut v, t, "pilot-switch", "Autopilot", active, .Git(.PilotToggle(pr.url.clone(), !active)))
+}
+
+// These rows share the final virtual transcript item with the running
+// indicator. Reserve their height even when the reader scrolls away.
+fn pilot_activity_height(app: App) -> f32 {
+    if app.demo || app.nav.page.is_some() { return 0.0 }
+    let .Some(s) = pilot_selected(app) else { return 0.0 }
+    if s.state == .Off || s.history.is_empty() { return 0.0 }
+    let n = s.history.len()
+    let rows = std.num.min(n, 3)
+    let height = 12.0 + rows.to_f32() * 32.0
+    for i in (n - rows)..n {
+        if app.git.activity == .Some(s.history[i].at_) { height += 28.0 }
+    }
+    height
+}
+
+fn pilot_activity(app: App, mut v: ui.View<Msg>) {
+    let .Some(s) = pilot_selected(app) else { return }
+    if s.state == .Off || s.history.is_empty() { return }
+    let t = app.theme
+    let n = s.history.len()
+    let start = n - std.num.min(n, 3)
+    v.col("autopilot-history", ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        for i in start..n {
+            let step = s.history[i]
+            let open = app.git.activity == .Some(step.at_)
+            v.row("step-$i", ui.Box { align: .Center, gap: 8.0, h: .Fixed(28.0) }) { mut v =>
+                ftll.design.icon(mut v, "toggle", if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, t.ink3)
+                ftll.design.mark(mut v, t, "done", .Done)
+                v.text_box("summary", step.summary, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+                ftll.design.label(mut v, t, "time", turn_time(step.at_, app.zone_seconds), ftll.design.TEXT_CAPTION, t.ink3)
+            }
+            v.on_click(.Git(.Activity(step.at_)))
+            if open {
+                let oid = step.commit.clone() ?? ""
+                let detail = if oid.is_empty() { "Autopilot · ${step.summary}" } else { "Autopilot · $oid" }
+                v.text_box("commit-$i", detail, .Fill, .Fixed(24.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink2) }))
+            }
+        }
+    }
+}
+
+fn pilot_decision(app: App) -> Option<u64> {
+    let .Some(pr) = app.git.workspace.linked else { return .None }
+    for row in app.files.inbox.rows {
+        if !row.source.starts_with("autopilot:") || !(row.thread is .Some(id) && id == app.thread) { continue }
+        let .Some(card) = row.card else { continue }
+        for link in card.links {
+            if link is .Web { url, .. } && std.text.ascii_lower_str(url) == std.text.ascii_lower_str(pr.url) { return .Some(row.revision) }
+        }
+    }
+    .None
+}

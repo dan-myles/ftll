@@ -10,10 +10,7 @@ pub struct PrLookup {
 pub enum LinkedMsg { Work, Query(str), Find, Make, Refresh, Copy, Watch, Unlink }
 
 fn linked_pilot_active(app: App) -> bool {
-    let .Some(link) = app.git.workspace.linked else { return false }
-    if app.git.reviews.pilot is .Some(s) && s.thread == app.thread && s.number == link.number { return s.state != .Off }
-    for s in app.hub.snapshot.autopilot { if s.thread == app.thread && s.number == link.number { return true } }
-    false
+    pilot_selected(app) is .Some(s) && s.state != .Off
 }
 
 fn linked_update(mut app: App, move msg: LinkedMsg) {
@@ -136,6 +133,7 @@ fn linked_changed(mut g: GitArea, move next: Option<ftll.protocol.ThreadPr>) {
     }
     if g.workspace.linked is .Some(old) && !(next is .Some(new) && old.number == new.number && old.url == new.url && new.state.is_open() && !new.watch) {
         g.pilot_request = .None
+        g.pilot_toggle = .None
         g.reviews.pilot = .None
         g.reviews.pilot_draft = .None
         if g.proposal is .Some(p) && p.command is .Autopilot { g.proposal = .None }
@@ -188,7 +186,7 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
     let .Some(pr) = w.linked else { linked_empty(app, mut v); return }
-    v.scroll("linked", git_stack()) { mut v =>
+    v.scroll("linked", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         if app.git.admin && pilot_linked(app.git) && app.git.reviews.pilot_draft is .Some(draft) {
             pilot_options(mut v, t, draft)
             return
@@ -232,7 +230,7 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
         }
         if pr.more_checks is .Some(n) && n > 0 { git_copy(mut v, t, "more", "$n more checks") }
         ftll.design.rule(mut v, t, "review-rule")
-        let review = match pr.review { .Approved => "Approved", .ChangesRequested => "Changes requested", .None => if pr.requested.is_empty() { "None" } else { "Requested · ${std.text.join(pr.requested, ", ")}" } }
+        let review = match pr.review { .Approved => "Approved", .ChangesRequested => "Changes requested", .None => if pr.requested.is_empty() { "No review yet" } else { "Requested · ${std.text.join(pr.requested, ", ")}" } }
         linked_row(mut v, t, "review", "Review", review)
         if w.status is .Some(status) {
             let n = status.unstaged.to_u64() + status.staged.to_u64() + status.untracked.to_u64() + status.conflicted.to_u64()
@@ -241,11 +239,11 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
         ftll.design.rule(mut v, t, "controls")
         let together = linked_pilot_active(app) && v.width() >= 310.0
         v.row("actions", ui.Box { align: .Center }) { mut v =>
+            ftll.design.button(mut v, t, "files", "View files", .Navigate(Route { area: .Git, path: "files-pr/${pr.number}" }), ftll.design.Button { tone: .Quiet })
             if together {
                 git_button(mut v, t, "all", "All pull requests", .Command(2))
                 git_button(mut v, t, "unlink", "Unlink", .Linked(.Unlink))
             }
-            ftll.design.button(mut v, t, "files", "View files", .Navigate(Route { area: .Git, path: "files-pr/${pr.number}" }), ftll.design.Button { tone: .Quiet })
             if !linked_pilot_active(app) && (pr.watch || pr.state.is_open()) { git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch checks" }, .Linked(.Watch)) }
         }
         if !together {
@@ -256,7 +254,6 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
         }
         if !pr.watch && pr.state.is_open() && pr.url.starts_with("https://github.com/") {
             if pilot_linked(app.git) && app.git.reviews.pilot is .Some(status) && status.thread == app.thread && status.number == pr.number {
-                ftll.design.rule(mut v, t, "pilot-rule")
                 pilot_view(app, mut v)
             } else { git_button(mut v, t, "pilot", "Autopilot", .Review(.Pilot(.Refresh))) }
         }

@@ -12,6 +12,7 @@ fn pilot_leave(mut app: App) {
     let id = app.git.fleet
     if id != 0 { area_unfollow(mut app, id) }
     app.git.pilot_request = .None
+    app.git.pilot_toggle = .None
     app.git.fleet = 0
     app.git.admin = false
     app.git.reviews.pilot_draft = .None
@@ -40,6 +41,7 @@ fn pilot_update(mut app: App, msg: PilotMsg) {
         }
         .Refresh => {
             app.git.pilot_request = .None
+            app.git.pilot_toggle = .None
             app.git.reviews.pilot_draft = .None
             if app.git.fleet == 0 { app.git.fleet = area_follow(mut app, .Git, .SubscribeFleet) }
             app.git.reviews.pilot = .None
@@ -95,38 +97,50 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
         return
     }
     let label = match s.state { .Off => "Off", .Waiting => "Waiting", .Working => "Working", .NeedsYou => "Needs you", .Ready => "Ready", .Paused => "Paused" }
-    v.row("autopilot", git_bar()) { mut v =>
-        ftll.design.label(mut v, t, "label", "Autopilot", ftll.design.TEXT_UI_STRONG, t.ink)
-        v.spacer("space", .Fill, .Hug)
-        if app.git.admin { git_button(mut v, t, "settings", "Settings", .Review(.Pilot(.Settings))) }
-        if s.state != .Off || (!s.globally_paused && !s.chief_paused) {
-            ftll.design.switch(mut v, t, "toggle", "Autopilot", s.state != .Off, .Git(.Review(.Pilot(if s.state == .Off { .On } else { .Off }))))
+    let mark: ftll.design.Status = match s.state {
+        .NeedsYou => .Waiting, .Working => .Running, .Ready => .Done, .Waiting => .Online, .Paused => .Offline, .Off => .Idle
+    }
+    ftll.design.card(mut v, t, "pilot-card") { mut v =>
+        v.row("autopilot", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            ftll.design.label(mut v, t, "label", "Autopilot", ftll.design.TEXT_UI_STRONG, t.ink)
+            v.spacer("space", .Fill, .Hug)
+            if app.git.admin { git_button(mut v, t, "settings", "Settings", .Review(.Pilot(.Settings))) }
+            if s.state != .Off || (!s.globally_paused && !s.chief_paused) {
+                ftll.design.switch(mut v, t, "toggle", "Autopilot", s.state != .Off, .Git(.Review(.Pilot(if s.state == .Off { .On } else { .Off }))))
+            }
+        }
+        if s.globally_paused || s.chief_paused { git_copy(mut v, t, "global", "Paused by the Construct") }
+        if s.state == .Off { return }
+        ftll.design.rule(mut v, t, "top")
+        v.row("control", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            ftll.design.mark(mut v, t, "mark", mark)
+            ftll.design.label(mut v, t, "state", label, ftll.design.TEXT_UI_STRONG, if s.state == .NeedsYou { t.signal } else { t.ink })
+            if s.checks > 0 { ftll.design.label(mut v, t, "checks", "${s.passed} of ${s.checks} passed", ftll.design.TEXT_CAPTION, t.ink2) }
+            v.spacer("space", .Fill, .Hug)
+            if !s.globally_paused && !s.chief_paused {
+                if s.paused { git_button(mut v, t, "on", "Resume", .Review(.Pilot(.On))) }
+                else { git_button(mut v, t, "pause", "Pause", .Review(.Pilot(.Pause))) }
+            }
+        }
+        if s.ahead is .Some(a) && s.behind is .Some(b) {
+            ftll.design.rule(mut v, t, "branch-rule")
+            let risk = if s.conflicts { "Conflicts" } else if s.risky { "Needs review" } else { "No conflicts" }
+            linked_row(mut v, t, "sync", risk, "$a ahead · $b behind")
+        } else if s.conflicts { git_copy(mut v, t, "conflicts", "Resolve merge conflicts before continuing") }
+        ftll.design.rule(mut v, t, "summary-rule")
+        ftll.design.paragraph(mut v, t, "summary", s.summary, t.ink2)
+        if pilot_decision(app) is .Some(revision) {
+            ftll.design.button(mut v, t, "review", "Review decision", .Git(.PilotReview(revision)))
+        } else if s.risky || s.state == .NeedsYou {
+            ftll.design.button(mut v, t, "inbox", "Review decision", .Navigate(Route { area: .Files, path: "inbox" }))
         }
     }
-    ftll.design.paragraph(mut v, t, "state", "$label · ${s.summary}", t.ink)
-    if s.ahead is .Some(a) && s.behind is .Some(b) {
-        let risk = if s.conflicts { "Conflicts" } else if s.risky { "Needs review" } else { "No conflicts" }
-        linked_row(mut v, t, "sync", risk, "$a ahead · $b behind")
-    }
-    if s.globally_paused || s.chief_paused { git_copy(mut v, t, "global", "Paused by the Construct") }
-    if s.state == .Off { return }
-    git_copy(mut v, t, "spent", "${s.passed} of ${s.checks} checks passed · ${s.spent} tokens")
-    v.row("control", git_bar()) { mut v =>
-        if !s.globally_paused && !s.chief_paused {
-            if s.paused { git_button(mut v, t, "on", "Resume…", .Review(.Pilot(.On))) }
-            else { git_button(mut v, t, "pause", "Pause…", .Review(.Pilot(.Pause))) }
-        }
-        git_button(mut v, t, "refresh", "Refresh", .Review(.Pilot(.Refresh)))
-    }
-    if s.conflicts { git_copy(mut v, t, "conflicts", "Resolve merge conflicts before continuing") }
-    if s.risky { git_copy(mut v, t, "risk", "Review the proposed change in the inbox") }
-    if s.risky || s.state == .NeedsYou {
-        ftll.design.button(mut v, t, "inbox", "Review pending approvals", .Navigate(Route { area: .Files, path: "inbox" }))
-    }
-    for i in 0..s.history.len() { git_copy(mut v, t, "step-$i", s.history[i].summary) }
     if !app.git.admin {
-        git_copy(mut v, t, "limits", "Attempt limit · ${s.limits.attempts}     Token limit · ${s.limits.tokens}\nOnly an admin can change these settings.")
-        return
+        git_copy(mut v, t, "limits", "Attempts · ${s.turns} of ${s.limits.attempts}     Tokens · ${s.spent} of ${s.limits.tokens}")
+    }
+    if app.git.screen != .Linked {
+        git_button(mut v, t, "refresh", "Refresh", .Review(.Pilot(.Refresh)))
+        for i in 0..s.history.len() { git_copy(mut v, t, "step-$i", s.history[i].summary) }
     }
 }
 
@@ -136,6 +150,7 @@ priv fn pilot_options(mut v: ui.View<Msg>, t: ftll.design.Theme, s: ftll.protoco
         v.spacer("fill", .Fill, .Hug)
         git_button(mut v, t, "cancel", "Cancel", .Review(.Pilot(.Cancel)))
     }
+    git_copy(mut v, t, "usage", "Used · ${s.turns} attempts · ${s.spent} tokens")
     v.row("attempts", git_bar()) { mut v =>
         git_copy(mut v, t, "label", "Attempts · ${s.limits.attempts}")
         git_button(mut v, t, "less", "−", .Review(.Pilot(.Attempts(false))))
@@ -181,6 +196,7 @@ fn pilot_snapshot(mut app: App) -> bool {
     for status in app.hub.snapshot.autopilot {
         if status.thread != app.thread || status.number != number { continue }
         app.git.pilot_request = .None
+        app.git.pilot_toggle = .None
         if app.git.reviews.pilot is .Some(old) &&
             (old.state == .Off || old.globally_paused != status.globally_paused || old.chief_paused != status.chief_paused ||
             old.merge_when_ready != status.merge_when_ready || old.personal != status.personal ||
