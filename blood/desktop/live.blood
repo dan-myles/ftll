@@ -36,9 +36,18 @@ priv fn sidebar(mut app: ftll.ui.App) {
 }
 
 priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client, Cocoa } {
+    if update is .Problem(reason) {
+        for i in 0..desk.pages.len() {
+            if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
+                ftll.ui.preference_failed(mut desk.pages[i].state, serial, reason.clone())
+            }
+        }
+    }
     if update is .Ended(watch) { let _ = desk.watching.remove(watch) }
     if update is .Connected(true) {
         desk.watching.clear()
+        desk.threads.clear()
+        desk.terminals.clear()
         for i in 0..desk.pages.len() { stop_synth(mut desk.pages[i]) }
     }
     match move update {
@@ -48,19 +57,13 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state) }
         }
         .Sidebar(record) => {
+            if desk.store.seq is .Some(seq) && seq >= record.seq { return }
             desk.store.apply(record)
+            if record.event is .Core(.ThreadDeleted { thread }) {
+                for i in 0..desk.pages.len() { deleted(mut desk.pages[i].state, thread) }
+            }
             broadcast(mut desk, .Sidebar(move record))
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state) }
-        }
-        .Link(info) => {
-            for i in 0..desk.pages.len() {
-                if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
-                    ftll.ui.preference_result(mut desk.pages[i].state, serial, .Connected(info.name.clone()))
-                }
-                desk.pages[i].state.preferences.construct = info.name.clone()
-                desk.pages[i].state.preferences.connection.route = info.route ?? .Local
-                if info.rtt_ms is .Some(ms) { desk.pages[i].state.preferences.connection.round_trip = .Some(ms.to_u32()) }
-            }
         }
         .Thread(snapshot) => broadcast(mut desk, .Thread(move snapshot))
         .Event(record) => broadcast(mut desk, .Event(move record.event))
@@ -100,7 +103,6 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             for i in 0..desk.pages.len() {
                 if desk.pages[i].state.transcript.host != origin.window || desk.pages[i].state.thread != origin.thread { continue }
                 if ftll.ui.acknowledge(mut desk.pages[i].state, origin.serial, reply) {
-                    desk.pages[i].attached = false
                     if ops.try_send(.Watch(desk.pages[i].state.thread.clone())).is_err() {
                         desk.pages[i].state.problem = "Cannot subscribe to thread"
                     }
@@ -127,12 +129,10 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.problem = "Could not install FTLL $version"
             app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
         }
-        .Disconnected => app.connection = "Disconnected"
         .Connected(reset) => {
             if reset && app.side.loaded {
                 ftll.ui.close_preferences(mut app)
                 app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
-            app.preferences.connection.phase = .Connected
             app.connection = "Connected"
             app.problem = ""
         }

@@ -1,0 +1,89 @@
+namespace ftll.desktop
+
+// A session picks exactly one target. Only an unconfigured client can enter
+// this loop. A different peer needs a new session with fresh channels.
+priv enum RoleJob {
+    Nearby(ftll.client.Origin)
+    Local(ftll.client.Origin)
+    Link(ftll.client.Origin, ftll.protocol.credential.Secret)
+    Login(ftll.client.Origin)
+}
+
+priv fn discard_role(move job: RoleJob) {
+    if move job is .Link(_, secret) { secret.zeroize() }
+}
+
+priv fn submit_role(jobs: std.sync.Channel<RoleJob>, move job: RoleJob) -> bool {
+    match jobs.try_send(move job) {
+        .Ok(_) => true
+        .Err(.Full { item }) | .Err(.Closed { item }) => { discard_role(move item); false }
+    }
+}
+
+priv fn role_env() -> std.sys.EnvMap needs { std.sys.Env } fails { std.Malformed } {
+    let env = std.sys.EnvMap.empty()
+    for key in ["HOME", "FTLL_DATA_DIR", "FTLL_PORT", "FTLL_KEYCHAIN", "XDG_CONFIG_HOME", "FTLL_CONFIG_DIR", "TZ"] {
+        if std.sys.Env.var(key) is .Some(value) { env = env.set(key, value)? }
+    }
+    move env
+}
+
+priv fn select_role(dir: str, move job: RoleJob) -> ftll.client.Launch needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Dns, std.sys.Random,
+    ftll.keychain.Security, ftll.link.OpenSsl, std.os.Libc, std.tasks.Tasks
+} fails { ftll.link.LinkError } {
+    let role: ftll.client.Role = match move job {
+        .Local(_) => .Commander
+        .Link(_, secret) => {
+            defer secret.zeroize()
+            let data = "$dir/client"
+            let _ = ftll.client.pair(data, ftll.keychain.open(data), secret.expose(), "FTLL desktop")?
+            .Client
+        }
+        .Nearby(_) | .Login(_) => fail .Protocol("Choose a role first")
+    }
+    ftll.client.choose(dir, ftll.client.Choice { role }) catch { _ => fail .Protocol("Cannot save this Mac’s role") }
+    ftll.client.launch()?
+}
+
+priv fn roles(first: bool, jobs: std.sync.Channel<RoleJob>, selected: std.sync.Channel<ftll.client.Launch>, events: std.sync.Channel<RoleReply>) needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Dns, std.sys.Random,
+    ftll.keychain.Security, ftll.link.OpenSsl, std.os.Libc, std.tasks.Tasks
+} {
+    let .Some(dir) = ftll.client.root() else { return }
+    let choosing = first
+    let peers = Map.new<str, ftll.link.Nearby>()
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let origin = match job { .Nearby(id) | .Local(id) | .Link(id, _) | .Login(id) => id.clone() }
+        if job is .Nearby && choosing {
+            peers = discover()
+            let names = peers.keys()
+            names.sort()
+            if events.send(.Nearby(move origin, move names)).is_err() { return }
+            continue
+        }
+        if job is .Login {
+            if (try ftll.client.choice(dir)) is .Ok(.Some(choice)) && choice.role == .Commander {
+                if (try ftll.client.install_service(dir, ftll.client.local_port())) is .Ok(_) {
+                    if events.send(.Complete(move origin)).is_err() { return }
+                    continue
+                }
+            }
+            if events.send(.Failed(move origin, "Could not start FTLL at login")).is_err() { return }
+            continue
+        }
+        if !choosing || !((try ftll.client.choice(dir)) is .Ok(.None)) {
+            discard_role(move job)
+            if events.send(.Failed(move origin, "Restart FTLL to load the saved role")).is_err() { return }
+            continue
+        }
+        match try select_role(dir, move job) {
+            .Ok(target) => {
+                choosing = false
+                if selected.send(move target).is_err() { return }
+            }
+            .Err(_) => if events.send(.Failed(move origin, "Could not configure this Mac")).is_err() { return }
+        }
+    }
+}

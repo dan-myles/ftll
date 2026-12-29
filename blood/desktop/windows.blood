@@ -3,23 +3,28 @@ namespace ftll.desktop
 priv struct Page {
     id: u64
     state: ftll.ui.App
+    linked: bool = false
     reconnect: Option<u64> = .None
     synth: Object = Object { raw: 0 }
     art: SetupArt = SetupArt {}
     art_loaded: bool = false
-    attached: bool = false
     mounted: bool = false
 }
 
 priv struct Desktop {
+    local: bool = false
     store: ftll.client.Store = ftll.client.Store {}
     abandoned: Vec<u64> = []
+    threads: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    terminals: Map<ftll.protocol.ThreadId, bool> = Map.new()
     watching: Map<ftll.client.Watch, Vec<u64>> = Map.new()
     pages: Vec<Page>
     next: u64 = 2
 }
 
 priv enum Action {
+    Link(ftll.client.LinkInfo)
+    Lost
     Open(u64)
     OpenThread(u64, ftll.protocol.ThreadId)
     Close(u64)
@@ -56,12 +61,46 @@ priv fn draw_page(id: u64, desk: Desktop, mut v: ui.View<Action>) {
 priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost, Cocoa } {
     let target: Option<ftll.protocol.ThreadId> = match action { .OpenThread(_, thread) => .Some(thread.clone()), _ => .None }
     match move action {
+        .Lost => {
+            for i in 0..desk.pages.len() {
+                desk.pages[i].linked = false
+                desk.pages[i].state.connection = "Disconnected"
+                let id = desk.pages[i].id
+                let effects = ui.Cmds.new<ftll.ui.Msg>()
+                let now = std.perf.now_ns() / 1000000
+                ftll.ui.connection_lost(mut desk.pages[i].state.preferences, now, "Connection lost", mut effects)
+                effects.drain { move effect => cmds.push(effect.map(|move child| -> Action { .Page { id, msg: move child } })) }
+            }
+        }
+        .Link(info) => {
+            let rtt: Option<u32> = if info.rtt_ms is .Some(ms) { .Some(ms.to_u32()) } else { .None }
+            for i in 0..desk.pages.len() {
+                let id = desk.pages[i].id
+                if desk.pages[i].reconnect is .Some(key) && desk.pages[i].state.preferences.host.pending.get_view(key) is .Some(.Local) {
+                    desk.local = true
+                }
+                let route = info.route ?? (if desk.local { .Local } else { .Direct })
+                if !desk.pages[i].linked {
+                    desk.pages[i].linked = true
+                    let effects = ui.Cmds.new<ftll.ui.Msg>()
+                    ftll.ui.connection_ready(mut desk.pages[i].state.preferences, info.name.clone(), route, rtt, mut effects)
+                    effects.drain { move effect => cmds.push(effect.map(|move child| -> Action { .Page { id, msg: move child } })) }
+                } else {
+                    desk.pages[i].state.preferences.connection.route = route
+                    desk.pages[i].state.preferences.connection.round_trip = rtt
+                }
+                if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
+                    ftll.ui.preference_result(mut desk.pages[i].state, serial, .Connected(info.name.clone()))
+                }
+            }
+        }
         .Open(source) | .OpenThread(source, _) => {
             if desk.pages.is_empty() { return }
             let id = desk.next
             desk.next += 1
             for page in desk.pages {
                 if page.id != source { continue }
+                if page.state.preferences.setup.open && !page.state.side.loaded { return }
                 let state = ftll.ui.new_window(page.state)
                 state.window_id = id
                 if !page.state.thread.value.is_empty() && desk.store.seq.is_some() { state.watch = .Some(page.state.thread.clone()) }

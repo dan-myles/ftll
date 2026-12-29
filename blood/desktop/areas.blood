@@ -106,8 +106,6 @@ priv fn open_thread(mut page: Page, ops: std.sync.Channel<ftll.client.Op>, live:
         return true
     }
     if ops.try_send(.Watch(id.clone())).is_err() { page.state.problem = "Cannot subscribe to thread"; return true }
-    if page.attached { let _ = ops.try_send(.ClosePane(page.state.thread.clone())) }
-    page.attached = false
     ftll.ui.switch_thread(mut page.state, move id)
     sidebar(mut page.state)
     true

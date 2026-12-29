@@ -1,0 +1,56 @@
+namespace ftll.desktop
+
+priv enum RoleReply {
+    Nearby(ftll.client.Origin, Vec<str>)
+    Complete(ftll.client.Origin)
+    Failed(ftll.client.Origin, str)
+}
+
+priv fn receive_role(mut desk: Desktop, move event: RoleReply) -> bool {
+    match move event {
+        .Nearby(origin, names) => local_reply(mut desk, origin, .Nearby(move names))
+        .Complete(origin) => local_reply(mut desk, origin, .Completed)
+        .Failed(origin, reason) => local_failed(mut desk, origin, move reason)
+    }
+}
+
+// Browse only when asked. The link form remains available even when mDNS
+// is disabled. Never select among duplicate display names by arrival order.
+priv fn discover() -> Map<str, ftll.link.Nearby> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.os.Libc } {
+    let seen = std.sync.Channel.new<ftll.link.Seen>(32)
+    defer seen.release()
+    let peers = Map.new<str, ftll.link.Nearby>()
+    scope {
+        let browser = fork {
+            let _: Option<()> = try ftll.client.watch_nearby(seen)
+            seen.close()
+        }
+        let until = std.sys.Clock.now() + 1500000000
+        loop {
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            match seen.recv_timeout(until - now) {
+                .Ok(.Found(peer)) => {
+                    if !peer.name.is_empty() && (peers.len() < 128 || peers.contains(peer.id)) {
+                        let key = peer.id.clone()
+                        peers.insert(move key, move peer)
+                    }
+                }
+                .Ok(.Gone(key)) => { let _ = peers.remove(key) }
+                .Err(_) => break
+            }
+        }
+        seen.close()
+        std.tasks.Task.join_ok(move browser)
+    }
+    let unique = Map.new<str, ftll.link.Nearby>()
+    let duplicates = Map.new<str, bool>()
+    for key in peers.keys() {
+        let .Some(peer) = peers.remove(key) else { continue }
+        let name = peer.name.clone()
+        if duplicates.contains(name) { continue }
+        if unique.remove(name).is_some() { duplicates.insert(move name, true) }
+        else { unique.insert(move name, move peer) }
+    }
+    move unique
+}

@@ -15,13 +15,14 @@ priv fn local_failed(mut desk: Desktop, origin: ftll.client.Origin, move reason:
     for i in 0..desk.pages.len() {
         if desk.pages[i].state.transcript.host != origin.window { continue }
         if !desk.pages[i].state.preferences.host.pending.contains(origin.serial) { return false }
+        if desk.pages[i].reconnect == .Some(origin.serial) { desk.pages[i].reconnect = .None }
         ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, move reason)
         return true
     }
     false
 }
 
-priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>) -> bool {
+priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>, choices: std.sync.Channel<RoleJob>) -> bool {
     let redraw = false
     let effects = ftll.ui.take_preferences(mut page.state)
     for effect in move effects {
@@ -32,18 +33,23 @@ priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.
             .Device { key, value } => requests.try_send(.SetDevice(move origin, effect.revision, move key, move value)).is_ok()
             .InstallCli => requests.try_send(.InstallCli(move origin)).is_ok()
             .Reconnect => {
-                if ops.try_send(.Reconnect).is_ok() {
+                if page.reconnect.is_none() && ops.try_send(.Reconnect).is_ok() {
                     page.reconnect = .Some(serial)
                     continue
                 }
                 false
             }
             .Resend(request, command, delivery) => ops.try_send(.Request(move origin, move request, .Core(move command), delivery)).is_ok()
-            .PairLink(secret) => {
-                secret.zeroize()
-                ftll.ui.preference_failed(mut page.state, serial, "Pairing is unavailable")
-                redraw = true
-                continue
+            .Nearby => submit_role(choices, .Nearby(move origin))
+            .Login => submit_role(choices, .Login(move origin))
+            request if request is .StartLocal || request is .PairLink => {
+                let job: RoleJob = match move request {
+                    .PairLink(secret) => .Link(move origin, move secret)
+                    _ => .Local(move origin)
+                }
+                if page.reconnect.is_some() { discard_role(move job); false }
+                else if submit_role(choices, move job) { page.reconnect = .Some(serial); true }
+                else { false }
             }
             _ => {
                 ftll.ui.preference_failed(mut page.state, serial, "This action is unavailable")

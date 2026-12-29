@@ -55,7 +55,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | scenes/hill.rs |  | Missing |
 | scenes/motion.rs |  | Missing |
 | scenes/motion/machines.rs |  | Missing |
-| scenes/sidebar.rs |  | Missing |
+| scenes/sidebar.rs | [Sidebar coverage](PORT-sidebar.md) | See area report |
 | scenes/states.rs |  | Missing |
 | terminal/emulator.rs | terminal.blood via ui.terminal | Partial |
 | terminal/keys.rs | terminal_keys.blood via vt | Partial |
@@ -86,4 +86,4 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | widgets/menu.rs |  | Missing |
 | widgets/mod.rs |  | Missing |
 | widgets/toast.rs |  | Missing |
-| windows.rs | ../desktop/windows.blood | Partial |
+| windows.rs | ../desktop/windows.blood, ../desktop/main.blood | Partial. Connection timers and setup route to the owning window. Window placement is missing. |
