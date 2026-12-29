@@ -49,3 +49,38 @@ test "a damaged move marker still prevents startup until an explicit override" {
         assert !std.sys.Fs.exists(marker)?
     }
 }
+
+test "backup archives reject secrets, traversal and corruption before a restore touches live state" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        for path in ["../commander.sqlite", "mirrors/../secrets.sqlite", "blobs/anything", "vault/vault.sqlite", "secrets.sealed", "iroh.key"] {
+            assert !snapshot_path(path)
+        }
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let reach = "$dir/reach.json"
+        std.sys.Fs.write(reach, std.bytes.of_str("before"))?
+        let archive = {
+            let db = open("$dir/commander.sqlite", Subjects.new())?
+            defer ftll.store.close(move db)
+            let saved = take_backup(dir, "manual", 2)?
+            let file = export_backup(db, dir, saved.name)?
+            std.sys.Fs.remove_tree("$dir/backups/${saved.name}")?
+            move file
+        }
+        std.sys.Fs.write(reach, std.bytes.of_str("after"))?
+        let bytes = std.sys.Fs.read(archive.path)?
+        assert ftll.blobs.hex(std.crypto.sha256(bytes)) == archive.blob.as_str()
+        let mid = bytes.len()/2
+        bytes[mid] = bytes[mid] ^ 1
+        let bad = "$dir/bad.archive"
+        std.sys.Fs.write(bad, bytes)?
+        let refused = try { let _ = restore_archive(dir, bad)?; false } catch { Rejected { .. } => true, _ => ? }
+        assert refused && backups(dir)?.is_empty()
+        assert std.sys.Fs.read_text(reach)? == "after"
+        let before = restore_archive(dir, archive.path)?
+        assert std.sys.Fs.read_text(reach)? == "before"
+        let _ = restore(dir, before.name)?
+        assert std.sys.Fs.read_text(reach)? == "after"
+    }
+}

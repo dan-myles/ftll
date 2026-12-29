@@ -17,7 +17,7 @@ priv fn answer(state: State) -> str fails { Rejected } {
     }
 }
 
-pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
     let id = field(envelope, "id")?
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
@@ -35,6 +35,14 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
             _ => fail unsupported()
         }
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
+    if tag == "backup.list" || tag == "backup.now" || tag == "backup.export" {
+        let .Some(server) = listener else { fail unsupported() }
+        let command = std.json.decode<ftll.protocol.backup.Command>(request.encode()) catch { _ => fail bad_request() }
+        return backup_request(db, server.dir, id, command) catch {
+            std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not read or write the backup folder" }
+            _ => ?
+        }
     }
     if tag == "thread.search" {
         let .Some(server) = listener else { fail unsupported() }
@@ -88,7 +96,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } {
     std.time.wall_ns() / 1000000
 }
 
-priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> ftll.link.Frame needs { Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
+priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> ftll.link.Frame needs { std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
     try {
         let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
         let reply = subscribe(db, listener, caller, text, mut subscriptions, mut notices)?
@@ -99,7 +107,7 @@ priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, list
     }
 }
 
-pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, listener: Listener) needs { Handlers, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error } {
+pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, listener: Listener) needs { std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error } {
     let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let caller: Option<Caller> = .None
     let hello = stream.accept(welcome) { h =>

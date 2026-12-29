@@ -186,6 +186,10 @@ pub fn restore(dir: str, name: str) -> Saved needs { ftll.store.Sqlite, std.sys.
     let source = "$dir/backups/$name"
     if std.sys.Fs.stat(source)?.kind != .Dir { fail bad_request() }
     let _ = std.json.decode<BackupInfo>(std.sys.Fs.read_text("$source/backup.json")?)?
+    restore_from(dir, source)?
+}
+
+priv fn restore_from(dir: str, source: str) -> Saved needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, std.sys.IoError, Rejected, std.Malformed, std.json.Bad } {
     let before = take_backup(dir, "before-restore", std.u64.MAX)?
     let stage_name = ".restore-${now_ms()}"
     let stage = "$dir/backups/$stage_name"
@@ -200,4 +204,35 @@ pub fn restore(dir: str, name: str) -> Saved needs { ftll.store.Sqlite, std.sys.
     sync_dir(dir)?
     finish_pending(dir)?
     before
+}
+
+pub fn backup_request(db: ftll.store.Db, dir: str, id: str, command: ftll.protocol.backup.Command) -> str needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, std.sys.IoError, Rejected } {
+    db.batch("CREATE TEMP TABLE IF NOT EXISTS backup_replies(request TEXT, name TEXT, reply TEXT, UNIQUE(request,name))")?
+    let key = match command { .Export { name } => name.clone(), _ => "" }
+    if !(command is .List) {
+        if db.optional("SELECT reply FROM backup_replies WHERE request=?1 AND name=?2", [.Text(id.clone()), .Text(key.clone())])? is .Some(reply) {
+            return reply.clone()
+        }
+    }
+    let reply = if command is .Export { name } {
+        let archive = export_backup(db, dir, name)?
+        std.json.encode(ftll.protocol.backup.Reply.Exported { archive })
+    } else {
+        let values = settings(db)?
+        let nightly = values.resolve("backups.nightly", .None, .None).value.as_bool() ?? true
+        let count = values.resolve("backups.keep", .None, .None).value.as_i64() ?? ftll.protocol.backup.KEEP.to_i64()
+        let keep = std.num.clamp(count, 1, ftll.protocol.backup.MAX_KEEP.to_i64()).to_u32()
+        if command is .Now { let _ = take_backup(dir, "manual", keep.to_u64())? }
+        let list: Vec<ftll.protocol.backup.Backup> = []
+        for saved in backups(dir)? {
+            if (try wire_backup(saved)) is .Ok(backup) { list.push(move backup) }
+        }
+        let status = ftll.protocol.backup.Status { folder: "$dir/backups", backups: list, nightly, keep }
+        std.json.encode(ftll.protocol.backup.Reply.Status { status })
+    }
+    if !(command is .List) {
+        let _ = db.execute("INSERT INTO backup_replies VALUES(?1,?2,?3)", [.Text(id.clone()), .Text(key), .Text(reply.clone())])?
+        db.batch("DELETE FROM backup_replies WHERE rowid NOT IN (SELECT rowid FROM backup_replies ORDER BY rowid DESC LIMIT 32)")?
+    }
+    reply
 }

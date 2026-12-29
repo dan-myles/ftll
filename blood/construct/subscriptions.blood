@@ -131,7 +131,7 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
     }
 }
 
-priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
     if field(request, "kind")? == "command" {
