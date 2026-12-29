@@ -2,6 +2,7 @@ Package {
     name: "ftll.testkit"
     deps: [
         Dep { name: "ftll.backend" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ftll.protocol" }
         Dep { name: "ftll.link" }
     ]

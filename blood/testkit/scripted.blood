@@ -1,6 +1,7 @@
 namespace ftll.testkit
 
 pub struct Script {
+    pub tools: Option<Tools> = .None,
     pub abilities: bool = true,
     pub delay_ms: i64 = 0,
     pub interrupt_ms: i64 = 0,
@@ -166,7 +167,7 @@ priv fn release(move handle: std.sync.Shared<std.sync.Mutex<Script>>) {
 }
 
 pub layer Scripted(move handle: std.sync.Shared<std.sync.Mutex<Script>>): ftll.backend.Backend
-    needs { ftll.backend.EventSink, std.sys.Clock } {
+    needs { ftll.backend.EventSink, ToolIO } {
     let state: std.sync.Shared<std.sync.Mutex<Script>> = move handle
     defer release(move state)
     fn id() -> str { "scripted" }
@@ -212,7 +213,17 @@ pub layer Scripted(move handle: std.sync.Shared<std.sync.Mutex<Script>>): ftll.b
         if delivery == "changed" { fail .Refused("A replay changed its login") }
         if delivery == "repeat" { return }
         let turn = Turn { session: session.clone(), run: run.clone() }
-        turn.play(words(prompt.text), state)?
+        let message_text = words(prompt.text)
+        if message_text.starts_with("tool ") {
+            let sep = message_text.find_from(" ", 5) ?? message_text.len()
+            if sep > 5 && sep < message_text.len() &&
+                (try std.json.Value.parse(message_text[sep + 1..message_text.len()])) is .Ok(arguments) {
+                let tools = std.sync.Shared.with_mutex(state) { mut s => s.tools.clone() }
+                tool_call(turn, tools, message_text[5..sep], arguments)
+                return
+            }
+        }
+        turn.play(message_text, state)?
     }
     fn interrupt(session: ftll.backend.SessionId, run: ftll.protocol.RunId) {
         let ms = std.sync.Shared.with_mutex(state) { mut s => s.interrupts += 1; s.interrupt_ms }
@@ -439,4 +450,17 @@ pub fn complete(session: ftll.backend.SessionId) needs { ftll.backend.EventSink 
     ftll.backend.EventSink.emit(ftll.backend.BackendEvent {
         session: session.clone(), run: .None, kind: .RunFinished { outcome: .Completed },
     })
+}
+
+priv fn tool_call(t: Turn, tools: Option<Tools>, name: str, arguments: std.json.Value)
+    needs { ToolIO, ftll.backend.EventSink } {
+    let key = "tool:${t.run.value}"
+    t.emit(.Item { key: key.clone(), status: .Running, parent: .None,
+        body: .Tool { name: "ftll_$name", input: arguments.encode() } })
+    let (text, failed) = if tools is .Some(endpoint) {
+        mcp_call(endpoint, t.session, name, arguments) ?? ("The MCP call failed", true)
+    } else { ("no ftll MCP server is configured", true) }
+    t.emit(.Item { key, status: if failed { .Failed } else { .Completed }, parent: .None,
+        body: .Tool { name: "ftll_$name", input: arguments.encode(), output: .Some(text.clone()) } })
+    t.reply(text)
 }
