@@ -1,0 +1,53 @@
+namespace ftll.files
+
+priv fn present(path: str, folder: bool) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    if folder { info.kind == .Dir } else { info.kind == .File }
+}
+
+pub fn editors() -> Vec<ftll.protocol.Editor> needs { std.sys.Env, std.sys.Fs } {
+    let mac = std.os.target() == .MacOs
+    let dirs: Vec<str> = ["/Applications"]
+    if std.sys.Env.var("HOME") is .Some(home) {
+        dirs.push("$home/Applications")
+        dirs.push("$home/Applications/JetBrains Toolbox")
+    }
+    let paths = (std.sys.Env.var("PATH") ?? "").split(":")
+    let choices: Vec<(str, str, str, str)> = [
+        ("cursor", "Cursor", "cursor", "Cursor"),
+        ("vscode", "VS Code", "code", "Visual Studio Code"),
+        ("vscode-insiders", "VS Code Insiders", "code-insiders", "Visual Studio Code - Insiders"),
+        ("vscodium", "VSCodium", "codium", "VSCodium"),
+        ("windsurf", "Windsurf", "windsurf", "Windsurf"),
+        ("zed", "Zed", "zed", "Zed|Zed Preview"),
+        ("idea", "IntelliJ IDEA", "idea", "IntelliJ IDEA|IntelliJ IDEA Ultimate|IntelliJ IDEA CE|IntelliJ IDEA Community Edition"),
+        ("webstorm", "WebStorm", "webstorm", "WebStorm"),
+        ("pycharm", "PyCharm", "pycharm", "PyCharm|PyCharm CE|PyCharm Professional Edition|PyCharm Community Edition"),
+        ("goland", "GoLand", "goland", "GoLand"),
+        ("rustrover", "RustRover", "rustrover", "RustRover"),
+        ("clion", "CLion", "clion", "CLion"),
+        ("phpstorm", "PhpStorm", "phpstorm", "PhpStorm"),
+        ("rubymine", "RubyMine", "rubymine", "RubyMine"),
+        ("rider", "Rider", "rider", "Rider"),
+        ("android-studio", "Android Studio", "studio", "Android Studio"),
+    ]
+    let found: Vec<ftll.protocol.Editor> = []
+    for (id, name, command, apps) in choices {
+        let installed = false
+        if mac {
+            for dir in dirs {
+                for app in apps.split("|") {
+                    if present("$dir/$app.app", true) { installed = true; break }
+                }
+                if installed { break }
+            }
+        } else {
+            for dir in paths {
+                if !dir.is_empty() && present("$dir/$command", false) { installed = true; break }
+            }
+        }
+        if installed { found.push(ftll.protocol.Editor { id: id.clone(), name: name.clone() }) }
+    }
+    found.push(ftll.protocol.Editor { id: "files", name: if mac { "Finder" } else { "File manager" } })
+    found
+}

@@ -77,27 +77,27 @@ pub fn artifact(root: std.os.DirFd, path: str) -> Vec<u8> needs { std.os.Libc } 
 }
 
 pub linear struct MessageBudget {
-    priv remaining: u64 = 52428800,
+    priv remaining: u64 = ftll.protocol.MAX_MESSAGE_BYTES,
     priv count: u64 = 0,
 }
 
 pub fn MessageBudget.new() -> MessageBudget { MessageBudget {} }
 
 pub fn MessageBudget.charge(mut budget: MessageBudget, size: u64) fails { Error } {
-    if size > 20971520 || size > budget.remaining || budget.count >= 20 { fail .TooLarge }
+    if size > ftll.protocol.MAX_ATTACHMENT_BYTES || size > budget.remaining || budget.count >= ftll.protocol.MAX_ATTACHMENTS { fail .TooLarge }
     budget.count += 1
     budget.remaining -= size
 }
 
 pub fn attachment(mut budget: MessageBudget, root: std.os.DirFd, path: str) -> Vec<u8>
     needs { std.os.Libc } fails { Error, std.os.Errno } {
-    if budget.count >= 20 { fail .TooLarge }
-    let bytes = read_capped(root, path, std.num.min(20971520, budget.remaining))?
+    if budget.count >= ftll.protocol.MAX_ATTACHMENTS { fail .TooLarge }
+    let bytes = read_capped(root, path, std.num.min(ftll.protocol.MAX_ATTACHMENT_BYTES, budget.remaining))?
     budget.charge(bytes.len())?
     bytes
 }
 
 pub fn MessageBudget.finish(move budget: MessageBudget) -> u64 {
     let MessageBudget { remaining, count: _ } = budget
-    52428800 - remaining
+    ftll.protocol.MAX_MESSAGE_BYTES - remaining
 }

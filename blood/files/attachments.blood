@@ -1,0 +1,60 @@
+namespace ftll.files
+
+pub struct Resolved {
+    pub files: Vec<ftll.protocol.Attachment> = [],
+    pub folders: Vec<str> = [],
+}
+
+pub fn Resolved.metas(result: Resolved) -> Vec<ftll.protocol.AttachmentMeta> {
+    let metas: Vec<ftll.protocol.AttachmentMeta> = []
+    for file in result.files { metas.push(file.meta()) }
+    for path in result.folders { metas.push(ftll.protocol.AttachmentMeta { name: "$path/", kind: .Path }) }
+    metas
+}
+
+pub fn Resolved.prompt_text(result: Resolved, text: str) -> str {
+    if result.folders.is_empty() { return text.clone() }
+    let names: Vec<str> = []
+    for path in result.folders { names.push("`$path/`") }
+    "$text\n\nFolders in the project to look at: ${std.text.join(names, ", ")}"
+}
+
+pub fn check_message(text: str, items: [ftll.protocol.Attachment]) -> u64 fails { Error, std.os.Errno } {
+    if items.is_empty() && text.trim().is_empty() { fail denied() }
+    if items.len() > ftll.protocol.MAX_ATTACHMENTS || std.text.char_count(text) > ftll.protocol.MAX_PROMPT_CHARS { fail .TooLarge }
+    let total: u64 = 0
+    for item in items {
+        if item is .Inline { data, .. } {
+            if data.bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES { fail .TooLarge }
+            total += data.bytes.len()
+            if total > ftll.protocol.MAX_MESSAGE_BYTES { fail .TooLarge }
+        }
+    }
+    total
+}
+
+pub fn attachments(root: std.os.DirFd, text: str, items: [ftll.protocol.Attachment]) -> Resolved
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let left = ftll.protocol.MAX_MESSAGE_BYTES - check_message(text, items)?
+    let result = Resolved {}
+    for item in items {
+        let .Path { path } = item else { result.files.push(item.clone()); continue }
+        let target = resolve(root, path)?
+        defer close_target(move target)
+        let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+        let file = target.dir.open_at_bytes(target.leaf, flags, 0)?
+        defer std.os.close_quiet(move file)
+        let kind = std.sys.stat_meta(file.fstat()?).kind
+        if kind == .Dir {
+            result.folders.push(target.relative.replace("\\", "/"))
+            continue
+        }
+        if kind != .File { fail denied() }
+        let bytes = bounded(file, std.num.min(left, ftll.protocol.MAX_ATTACHMENT_BYTES))?
+        left -= bytes.len()
+        let name = path.replace("\\", "/")
+        let mime = ftll.protocol.mime_for(name, bytes)
+        result.files.push(.Inline { name, mime, data: ftll.protocol.InlineBytes { bytes: move bytes } })
+    }
+    result
+}

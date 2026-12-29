@@ -18,10 +18,11 @@ priv fn components(path: str) -> Vec<str> fails { std.os.Errno } {
 priv linear struct Target {
     dir: std.os.DirFd,
     leaf: str,
+    relative: str,
 }
 
 priv fn close_target(move t: Target) needs { std.os.Libc } {
-    let Target { dir, leaf: _ } = t
+    let Target { dir, leaf: _, relative: _ } = t
     dir.close_quiet()
 }
 
@@ -60,13 +61,16 @@ priv fn resolve(root: std.os.DirFd, path: str) -> Target needs { std.os.Libc } f
             parts = move more
             continue
         }
-        if parts.is_empty() { return Target { dir: move dir, leaf: name } }
+        if parts.is_empty() {
+            names.push(name.clone())
+            return Target { dir: move dir, leaf: name, relative: std.text.join(names, "/") }
+        }
         let next = dir.open_dir_at_nofollow(name)?
         dir.close_quiet()
         dir = move next
         names.push(name)
     }
-    Target { dir: move dir, leaf: "." }
+    Target { dir: move dir, leaf: ".", relative: if names.is_empty() { "." } else { std.text.join(names, "/") } }
 }
 
 priv fn open_target(t: Target) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {

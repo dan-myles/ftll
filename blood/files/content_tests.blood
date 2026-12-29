@@ -19,3 +19,24 @@ test "save through an internal link preserves the link and refuses stale edits" 
         assert std.sys.Fs.read_text("$base/file")? == "after"
     }
 }
+
+test "attachment bytes and folder names are resolved inside the project" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("attachments")?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/src")?
+        std.sys.write_text("$dir/src/file", "content")?
+        std.os.symlink("src", "$dir/link")?
+        std.os.symlink("..", "$dir/out")?
+        let root = std.os.DirFd.open_dir_nofollow(dir)?
+        defer root.close_quiet()
+        let items: Vec<ftll.protocol.Attachment> = [.Path { path: "link" }, .Path { path: "link/file" }, .Skill { id: "id", name: "skill" }]
+        let resolved = attachments(root, "", items)?
+        assert resolved.folders[0] == "src" && resolved.metas()[2].name == "src/"
+        assert resolved.files[0].meta().size == .Some(7)
+        assert resolved.files[1] == items[2]
+        let refused: Option<Resolved> = try attachments(root, "", [.Path { path: "out" }])
+        assert refused.is_none()
+    }
+}

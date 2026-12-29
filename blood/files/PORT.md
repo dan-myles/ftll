@@ -9,6 +9,6 @@ Paths below are relative to the Rust satellite source. Run disk operations on a 
 | files/grep.rs | grep.blood compiles queries and returns clipped lines and bounded batches. Missing cancellation during search and incremental delivery. Satellite core: subscription lifetime and flush timer. |
 | files/index.rs | index.blood walks ignored trees and ranks matches. Missing live watcher and incremental refresh. |
 | files/index/stamps.rs | index.blood records directory stamps and compares them on demand. Satellite core: scheduling. |
-| files/editors.rs | Missing editor discovery and confined external open. |
-| attachments.rs | content.blood checks file bytes and message budgets. Missing directory, skill and inline resolution. Satellite core: message and backend conversion. |
+| files/editors.rs | editors.blood discovers installed editors. Missing confined external open. |
+| attachments.rs | attachments.blood and content.blood check message budgets, resolve files and folders and keep skills and inline bytes. Absolute paths are refused. Satellite core: message and backend conversion. |
 | artifacts.rs | content.blood reads a bounded artifact. Satellite core: ownership, publication and upload. |
