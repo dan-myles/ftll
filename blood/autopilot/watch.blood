@@ -3,6 +3,7 @@ namespace ftll.autopilot
 pub enum Read { Open(Observation), Closed, Limited(i64), Incomplete }
 
 pub service Remote {
+    fn reads(group: Vec<(Binding,i64)>) -> Map<u64,Read>
     fn read(binding: Binding, started: i64) -> Read
     fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response
     fn prepare(work: Work, scope: Vec<str>, patch: Option<str>) -> Option<Candidate>
@@ -12,6 +13,7 @@ pub service Remote {
     fn resolve(work: Work, thread: str) -> bool
     fn publish(work: Work, candidate: str) -> bool
     fn ready(work: Work) -> bool
+    fn merged(work: Work) -> bool
     fn merge(work: Work) -> bool
 }
 
@@ -137,10 +139,10 @@ priv fn stage(db: ftll.store.Db, mut j: Job, v: Observation, now: i64) needs { H
     audit(db,id,"claim",b,j.summary,now)?
 }
 
-priv fn observe(db: ftll.store.Db, j0: Job, revision: i64, now: i64) needs { Host, Remote, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn observe(db: ftll.store.Db, j0: Job, revision: i64, now: i64, observed: Read) needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let b = j0.binding.clone()
     if blocked(db)? || !j0.active || j0.paused { return }
-    let read = if (try Host.resolve(b.thread)) is .Ok(current) && current == b { Remote.read(b,j0.started) } else { Read.Closed }
+    let read = if (try Host.resolve(b.thread)) is .Ok(current) && current == b { observed.clone() } else { Read.Closed }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     if blocked(db)? || db.integer("SELECT revision FROM autopilot WHERE repo=? AND number=?",binding_args(b))? != revision { db.rollback(); return }

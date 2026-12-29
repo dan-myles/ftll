@@ -100,7 +100,7 @@ pub fn serve_job(state: view std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>
         _ => fail conflict("Cannot read Autopilot work")
     }
     if pending == 0 { return "" }
-    let user = ftll.repos.account(dir)?
+    let user = ftll.repos.session_account(state,dir)?
     defer ftll.repos.release(move user)
     provide { ftll.repos.Routed(state,config,db,link), ftll.repos.Http(state,dir,user), ftll.repos.CachedGitHub } {
         serve(link,work)?

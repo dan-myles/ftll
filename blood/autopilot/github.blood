@@ -58,6 +58,10 @@ priv fn pull(b: Binding, query: str) -> Option<std.json.Value> needs { ftll.repo
 priv fn observe_remote(b: Binding, started: i64) -> Read needs { ftll.repos.GitHub } {
     if ftll.repos.GitHub.budget().waiting_until is .Some(until) { return .Limited(until) }
     let .Some(graph) = pull(b,PULL) else { return .Incomplete }
+    compare_pull(b,graph,started)
+}
+
+priv fn compare_pull(b: Binding, graph: std.json.Value, started: i64) -> Read needs { ftll.repos.GitHub } {
     let pr = field(field(field(graph,"data"),"repository"),"pullRequest")
     if field(pr,"number").as_u64() != .Some(b.number) { return .Incomplete }
     if string(pr,"state") == .Some("CLOSED") || string(pr,"state") == .Some("MERGED") { return .Closed }
@@ -66,6 +70,47 @@ priv fn observe_remote(b: Binding, started: i64) -> Read needs { ftll.repos.GitH
     if !oid(head) || !oid(base) { return .Incomplete }
     let .Some(compare) = call("GET","/repos/${b.repo.short()}/compare/$base...$head?per_page=1","") else { return .Incomplete }
     observation(b,graph,compare,started)
+}
+
+@derive(std.Json)
+priv struct Repository { owner: str, repo: str }
+
+// Only periodic observations can share a request. Mutation preconditions
+// always go through observe_remote for a fresh, single-PR read.
+priv fn batch(group: Vec<(Binding,i64)>) -> Map<u64,Read> needs { ftll.repos.GitHub } {
+    let result: Map<u64,Read> = Map.new()
+    if group.is_empty() || group.len() > 16 { return result }
+    let (first,_) = group[0]
+    if ftll.repos.GitHub.budget().waiting_until is .Some(until) {
+        for (b,_) in group { result.insert(b.number,.Limited(until)) }
+        return move result
+    }
+    let query = r#"query Watch($owner:String!,$repo:String!){viewer{login} repository(owner:$owner,name:$repo){defaultBranchRef{name} "#
+    for (b,_) in group {
+        if b.repo != first.repo || !binding_valid(b) { return result }
+        query.push(" p${b.number}:pullRequest(number:${b.number}){updatedAt ...AutopilotFields}")
+    }
+    let fragment = PULL.split("fragment AutopilotFields")
+    query.push(" }} fragment AutopilotFields${fragment[1]}")
+    let parts = first.repo.parts()
+    let variables = Repository { owner: parts[1].clone(),repo: parts[2].clone() }
+    let .Some(response) = call("POST","/graphql",std.json.encode(Graph<Repository> { query,variables })) else { return result }
+    let data = field(response,"data")
+    let repo = field(data,"repository")
+    for (b,started) in group {
+        let pr = field(repo,"p${b.number}")
+        if field(pr,"number").as_u64() != .Some(b.number) { continue }
+        let one = std.json.object()
+        one.push("pullRequest",pr)
+        one.push("defaultBranchRef",field(repo,"defaultBranchRef"))
+        let payload = std.json.object()
+        payload.push("viewer",field(data,"viewer"))
+        payload.push("repository",one.finish())
+        let graph = std.json.object()
+        graph.push("data",payload.finish())
+        result.insert(b.number,compare_pull(b,graph.finish(),started))
+    }
+    move result
 }
 
 priv fn change(query: str, id: str, extra: Option<str>) -> bool needs { ftll.repos.GitHub } {
@@ -97,6 +142,7 @@ priv fn pinned(dir: str, w: Work, id: str) -> bool needs { Git, Carry } fails { 
 }
 
 pub layer GitHub(move dir: str): Remote needs { Git, Carry, ftll.repos.GitHub } {
+    fn reads(group: Vec<(Binding,i64)>) -> Map<u64,Read> { batch(group) }
     fn read(b: Binding, started: i64) -> Read { observe_remote(b,started) }
     fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response {
         Carry.step(machine,request,step)
@@ -120,13 +166,18 @@ pub layer GitHub(move dir: str): Remote needs { Git, Carry, ftll.repos.GitHub } 
     fn merge(w: Work) -> bool {
         if !w.merge || !w.view.merge_allowed || !oid(w.view.head) { return false }
         let _ = change(MERGE,w.view.id,.Some(w.view.head.clone()))
-        let .Some(graph) = pull(w.binding,MERGED) else { return false }
-        let pr = field(field(field(graph,"data"),"repository"),"pullRequest")
-        string(pr,"id") == .Some(w.view.id.clone()) && string(pr,"headRefOid") == .Some(w.view.head.clone()) && field(pr,"merged").as_bool() == .Some(true)
+        confirmed_merge(w)
     }
+    fn merged(w: Work) -> bool { confirmed_merge(w) }
     fn reply(w: Work, thread: Option<str>, body: str) -> bool {
         if thread is .Some(t) { return change(REPLY,t,.Some(body.clone())) }
         change(COMMENT,w.view.id,.Some(body.clone()))
     }
     fn resolve(_w: Work, thread: str) -> bool { change(RESOLVE,thread,.None) }
+}
+
+priv fn confirmed_merge(w: Work) -> bool needs { ftll.repos.GitHub } {
+    let .Some(graph) = pull(w.binding,MERGED) else { return false }
+    let pr = field(field(field(graph,"data"),"repository"),"pullRequest")
+    string(pr,"id") == .Some(w.view.id.clone()) && string(pr,"headRefOid") == .Some(w.view.head.clone()) && field(pr,"merged").as_bool() == .Some(true)
 }

@@ -16,6 +16,15 @@ priv fn fixture() -> Observation {
 }
 
 priv layer Changed: Remote {
+    fn reads(group: Vec<(Binding,i64)>) -> Map<u64,Read> {
+        let results: Map<u64,Read> = Map.new()
+        for (b,_) in group {
+            let v = fixture()
+            v.head = "dddddddddddddddddddddddddddddddddddddddd"
+            results.insert(b.number,.Open(move v))
+        }
+        move results
+    }
     fn read(_binding: Binding, _started: i64) -> Read {
         let v = fixture()
         v.head = "dddddddddddddddddddddddddddddddddddddddd"
@@ -29,6 +38,7 @@ priv layer Changed: Remote {
     fn resolve(_work: Work, _thread: str) -> bool { false }
     fn publish(_work: Work, _candidate: str) -> bool { false }
     fn ready(_work: Work) -> bool { false }
+    fn merged(_work: Work) -> bool { false }
     fn merge(_work: Work) -> bool { false }
 }
 
@@ -122,6 +132,10 @@ test "the provider, complete page and commit must agree before a green rollup co
         }}}}"#
         provide { FixtureApi(json.clone()) } {
             assert observe_remote(b,0) is .Open(_)
+            let other = b.clone()
+            other.number = 8
+            let reads = batch([(b.clone(),0),(other,0)])
+            assert reads.get_cloned(7) is .Some(.Open(_)) && !reads.contains(8)
         }
         let compare = std.json.Value.parse(r#"{"ahead_by":1,"behind_by":0}"#)?
         let .Open(v) = observation(b,std.json.Value.parse(json)?,compare,0) else { fail ftll.store.Error.Invalid }
@@ -245,6 +259,9 @@ priv layer FixtureApi(move response: str): ftll.repos.GitHub {
     fn diff(_path: str) -> str fails { ftll.construct.Rejected } { fail conflict("Unexpected diff") }
     fn request(method: str, path: str, body: str, fresh: bool) -> str fails { ftll.construct.Rejected } {
         if !fresh { fail conflict("Stale read") }
+        if path == "/graphql" && body.contains("p7:pullRequest(number:7)") && body.contains("p8:pullRequest(number:8)") {
+            return response.replace(r#""pullRequest":"#,r#""p7":"#)
+        }
         if path == "/graphql" && method == "POST" && body.contains(r#""number":7"#) && body.contains("AutopilotFields") { return response.clone() }
         if method == "GET" && path.starts_with("/repos/example/project/compare/") { return r#"{"ahead_by":1,"behind_by":0}"# }
         fail conflict("Unexpected forge call")

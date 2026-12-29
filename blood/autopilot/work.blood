@@ -213,11 +213,24 @@ pub fn recover(db: ftll.store.Db, now: i64) needs { Host, Remote, ftll.store.Sql
         if phase == "claimed" { outcome = .Later }
         if phase == "propose" {
             let reply = Remote.step(w.binding.machine,w.request,.Receipt { lease: w.lease.clone() })
+            if reply is .Busy { continue }
             let spent = match reply { .Proposal { tokens, .. } => tokens, _ => 50000 }
             let _ = account(db,w,spent,now)?
         }
-        if (phase == "push" || phase == "publishing" || phase == "update") && row[2] is .Text(id) && !blocked(db)? {
-            if Remote.read(w.binding,w.started) is .Open(v) && v.head == id && v.id == w.view.id { outcome = .UpdateNeeded(id.clone()) }
+        if phase != "propose" && phase != "claimed" && current(db,w)? {
+            if phase == "merge" && w.merge && Remote.merged(w) {
+                if current(db,w)? { outcome = .Merged }
+            } else if Remote.read(w.binding,w.started) is .Open(v) && v.id == w.view.id && current(db,w)? {
+                if phase == "ready" && v.head == w.view.head && !v.draft { outcome = .Ready }
+                if row[2] is .Text(id) && v.head == id && oid(id) {
+                    outcome = .UpdateNeeded(id.clone())
+                    if (phase == "resolve" || phase == "comment") && w.cause is .Some(cause) {
+                        let present = false
+                        for item in v.causes { if item.key == cause.key { present = true } }
+                        if !present { outcome = .Pushed(id.clone()) }
+                    }
+                }
+            }
         }
         finish(db,w,outcome,now)?
     }
@@ -233,9 +246,25 @@ pub fn tick(db: ftll.store.Db, now: i64) needs { Host, Remote, ftll.store.Sqlite
     db.commit()?
     bind(db,now)?
     if blocked(db)? { return }
+    let due: Map<str,Vec<(Job,i64)>> = Map.new()
     for row in db.query("SELECT job,revision FROM autopilot WHERE active=1 AND due<=? ORDER BY due LIMIT 16",[.Integer(now)])? {
         let j = std.json.decode<Job>(row[0].text()?) catch { _ => fail .Invalid }
-        observe(db,j,row[1].integer()?,now)?
+        let key = j.binding.repo.as_str().to_owned()
+        let jobs = due.get_cloned(key) ?? []
+        jobs.push((move j,row[1].integer()?))
+        due.insert(key,move jobs)
+    }
+    for repo in due.keys() {
+        let .Some(jobs) = due.get_view(repo) else { continue }
+        let group: Vec<(Binding,i64)> = []
+        for (j,_) in jobs {
+            if !j.paused && (try Host.resolve(j.binding.thread)) is .Ok(b) && b == j.binding { group.push((b.clone(),j.started)) }
+        }
+        if blocked(db)? { return }
+        let reads = Remote.reads(group)
+        for (j,revision) in jobs {
+            observe(db,j,revision,now,reads.get_cloned(j.binding.number) ?? .Incomplete)?
+        }
     }
     for json in db.strings("SELECT work FROM autopilot_work WHERE phase='claimed' ORDER BY at LIMIT 16",[])? {
         let w = std.json.decode<Work>(json) catch { _ => fail .Invalid }

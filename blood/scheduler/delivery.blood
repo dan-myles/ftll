@@ -148,7 +148,7 @@ priv fn send(db: ftll.store.Db, dir: str, row: Vec<ftll.store.Value>, action: ft
                 let _ = db.execute("UPDATE automation_fires SET attempt=attempt+1,sent=0 WHERE key=? AND attempt=?",[.Text(key.clone()),.Integer(attempt)])?
                 return .Unknown
             }
-            if code == "unreachable" || code == "internal" || code == "backend" {
+            if code == "unreachable" {
                 // A transport failure never authorizes a second request id.
                 let _ = db.execute("UPDATE outbox SET state='queued',outcome=NULL,finished_at=NULL WHERE request=? AND state='delivered'",[.Text(request.clone())])?
                 return .Unknown
