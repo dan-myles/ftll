@@ -64,13 +64,14 @@ priv fn reconcile(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Cleanu
 }
 
 pub fn may_start(db: ftll.store.Db, batch: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.integer("SELECT count(*) FROM issues WHERE batch=?",[.Text(batch.clone())])? == 0 { return true }
     ready(db)? && db.integer("SELECT EXISTS(SELECT 1 FROM issues i JOIN hubs h ON h.project=i.owner JOIN board_tasks t ON t.project=i.owner AND t.seq=i.task_seq
         JOIN swarm_batches b ON b.id=i.batch LEFT JOIN cleanup_settings s ON s.repo=i.repo
         WHERE i.batch=? AND coalesce(s.enabled,1) AND h.enabled AND NOT h.paused AND i.route IN ('queued','active') AND i.status!='closed' AND t.status!='cancelled' AND b.state='running')",[.Text(batch.clone())])? == 1
 }
 
 pub fn created(db: ftll.store.Db, batch: str, worker: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    if db.execute("UPDATE issues SET worker=?,route='active',updated=? WHERE batch=? AND route='queued' AND worker IS NULL",[.Text(worker.clone()),.Integer(now),.Text(batch.clone())])? != 0 {
+    if db.execute("UPDATE issues SET worker=?,route=CASE WHEN route='queued' THEN 'active' ELSE route END,updated=? WHERE batch=? AND route IN ('pending','waiting','queued','active') AND worker IS NULL",[.Text(worker.clone()),.Integer(now),.Text(batch.clone())])? != 0 {
         let _ = db.execute("UPDATE chief_reservations SET thread=? WHERE request=?",[.Text(worker.clone()),.Text("cleanup/$batch")])?
     }
 }
@@ -95,7 +96,7 @@ priv fn plan(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite, Registry, C
     if !ready(db)? { db.rollback(); return }
     let rows = db.query("SELECT i.seq,i.owner,i.repo,i.risk,coalesce(a.approved,0),coalesce(h.enabled,0),coalesce(h.paused,0),h.alert FROM issues i
         LEFT JOIN cleanup_settings s ON s.repo=i.repo LEFT JOIN cleanup_activation a ON a.repo=i.repo LEFT JOIN hubs h ON h.project=i.owner
-        WHERE i.route IN ('pending','assigned') AND i.due<=? AND i.repo IS NOT NULL AND i.batch IS NULL AND coalesce(s.enabled,1)
+        WHERE i.route IN ('pending','assigned') AND i.due<=? AND i.repo IS NOT NULL AND (i.batch IS NULL OR i.risk IS NOT NULL) AND coalesce(s.enabled,1)
         AND (i.risk IS NOT NULL OR a.id IS NULL OR a.approved) AND i.status IN ('triage','todo') ORDER BY i.due,i.priority,i.seq LIMIT 32",[.Integer(now)])?
     for row in rows {
         let n = row[0].integer()?

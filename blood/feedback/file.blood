@@ -125,11 +125,15 @@ priv fn similar(db: ftll.store.Db, repo: str, project: str, f: Filed, cause: Opt
 priv fn consider(db: ftll.store.Db, seq: i64, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let _ = db.execute("UPDATE issues SET updated=?2,route=CASE
         WHEN status='closed' OR merged_into IS NOT NULL THEN NULL
-        WHEN risk IS NOT NULL AND route IN ('assigned','queued','active') THEN 'pending'
+        WHEN risk IS NOT NULL AND (route='assigned' OR (route='waiting' AND decision='budget')
+            OR (route IN ('queued','active') AND EXISTS(SELECT 1 FROM swarm_items w WHERE w.batch=issues.batch
+                AND w.idx=0 AND NOT w.briefed AND w.state IN ('queued','starting')))) THEN 'pending'
         WHEN task_seq IS NOT NULL OR route IN ('manual','waiting') THEN route
         WHEN status IN ('blocked','in_progress') THEN NULL
         WHEN risk IS NOT NULL OR priority<=1 OR (SELECT count(DISTINCT thread) FROM issue_reports WHERE issue=?1)>=3 THEN 'pending'
         ELSE NULL END WHERE seq=?1 AND fixed_pr IS NULL",[.Integer(seq),.Integer(now)])?
+    let _ = db.execute("DELETE FROM cleanup_activation WHERE NOT approved AND repo=(SELECT repo FROM issues WHERE seq=?)
+        AND NOT EXISTS(SELECT 1 FROM issues WHERE repo=cleanup_activation.repo AND route='pending' AND risk IS NULL)",[.Integer(seq)])?
 }
 
 priv fn insert(db: ftll.store.Db, request: str, repo: str, f: Filed, r: ftll.protocol.feedback.Report, now: i64) -> Outcome needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {

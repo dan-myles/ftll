@@ -41,6 +41,10 @@ priv fn refused(status: u16, reason: str) -> HttpReply {
 /// Pass the path without the query string and lower-case header names.
 /// The listener must also enforce MAX_HOOK_BODY while reading the request.
 pub fn post(db: ftll.store.Db, dir: str, peer: std.sys.SocketAddr, method: str, path: str, headers: Map<str,str>, body: str, now: i64) -> HttpReply needs { Host } fails { ftll.store.Error } {
+    admit(db,ftll.keychain.open(dir),peer,method,path,headers,body,now)?
+}
+
+priv fn admit(db: ftll.store.Db, chain: ftll.keychain.Keychain, peer: std.sys.SocketAddr, method: str, path: str, headers: Map<str,str>, body: str, now: i64) -> HttpReply needs { Host } fails { ftll.store.Error } {
     if !nearby(peer) { return refused(403,"Forbidden") }
     let missing = refused(404,"No such hook")
     let .Ok(id) = try path.strip_prefix(ftll.protocol.automation.HOOK_PREFIX) else { return missing }
@@ -56,7 +60,7 @@ pub fn post(db: ftll.store.Db, dir: str, peer: std.sys.SocketAddr, method: str, 
     let delivery = delivery_id(headers.get_cloned("idempotency-key") ?? headers.get_cloned("x-github-delivery") ?? headers.get_cloned("x-request-id") ?? "")?
     let hook = Hook { id: id.clone(), secret: secret.clone(), delivery: delivery.clone(), body: body.clone() }
     defer hook.secret.zeroize()
-    let made = webhook(db,dir,hook,now) catch {
+    let made = webhook(db,chain,hook,now) catch {
         ftll.construct.Rejected { code: "forbidden", .. } => return refused(401,"Webhook refused")
         ftll.construct.Rejected { code: "conflict", .. } => return refused(409,"Webhook paused or changed")
         ftll.construct.Rejected { message, .. } => return refused(422,message)
@@ -71,5 +75,36 @@ test "hook admission checks the peer and confines delivery ids to one key" {
         for ip in ["100.128.0.1","172.32.1.2","::","::ffff:8.8.8.8","2001:db8::1"] { assert !nearby(std.sys.SocketAddr.parse_ip(ip,80)?) }
         assert delivery_id("  a:b/c.é  ")? == "a:b_c._"
         assert delivery_id("")?.len() == 24
+    }
+}
+
+test "only the current hook key admits a delivery and redelivery replays its fire" {
+    provide { std.sys.Host,ftll.store.Sqlite,ftll.link.OpenSsl,ftll.vaults.Aes,ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let chain = ftll.keychain.file(dir.path())
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let key = ftll.vaults.load(chain,db.log()?,true)?
+        defer ftll.vaults.clear(move key)
+        let sealed = key.seal("automation:a","synthetic")?
+        let _ = db.execute(r#"INSERT INTO automations(id,project,name,kind,trigger,action,secret,created,updated)
+            VALUES('a','p','test','webhook','{"kind":"webhook"}','{"kind":"wake_swarm"}',?,0,0)"#,[.Blob(sealed)])?
+        let h: Map<str,str> = Map.new()
+        h.insert("x-github-delivery","ticket/1")
+        let peer = std.sys.SocketAddr.localhost(80)
+        assert admit(db,chain,peer,"POST","/hooks/a",h,"",1)?.status == 401
+        h.insert("authorization","Bearer synthetic")
+        assert admit(db,chain,peer,"POST","/hooks/a",h,"sample",2)?.status == 202
+        assert admit(db,chain,peer,"POST","/hooks/a",h,"sample",3)?.status == 200
+        assert db.strings("SELECT key FROM automation_fires",[])? == ["a/hook/ticket_1"]
+        db.batch("UPDATE automations SET paused=1")?
+        assert admit(db,chain,peer,"POST","/hooks/a",h,"sample",4)?.status == 409
+        let newer = key.seal("automation:a","rotated")?
+        let _ = db.execute("UPDATE automations SET paused=0,secret=?",[.Blob(newer)])?
+        assert admit(db,chain,peer,"POST","/hooks/a",h,"sample",5)?.status == 401
+        assert db.integer("SELECT count(*) FROM automation_fires",[])? == 1
     }
 }

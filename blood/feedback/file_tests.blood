@@ -18,6 +18,7 @@ test "a report is private, scrubbed before all projections and replayed once" {
         let subjects = ftll.construct.Subjects.new()
         subjects.register(ftll.scheduler.subject())?
         subjects.register(ftll.chief.subject())?
+        subjects.register(ftll.swarm.subject())?
         subjects.register(subject())?
         let db = ftll.construct.open(":memory:",subjects)?
         defer ftll.store.close(move db)
@@ -79,7 +80,8 @@ test "a merged worker PR closes only the matching Board review" {
         let db = ftll.construct.open(":memory:",subjects)?
         defer ftll.store.close(move db)
         let report = tool_at(db,"report",r#"{"action":"report","title":"broken menu","intent":"open menu","details":"no menu appears"}"#,1)?
-        assert report.error != .Some(true)
+        assert report.error != .Some(true) && report.text.contains("filed") && report.text.contains("#1")
+        assert may_start(db,"unrelated")?
         let _ = task(db,1,"p",true,2)?
         db.batch("INSERT INTO swarm_batches(id,project,owner,title,by,spec,placement,max_parallel,attempts,retry_failed,lost_after,collect,state,created)
             VALUES('b','p','project','test','cleanup','{}','{}',1,1,0,0,'none','done',1);

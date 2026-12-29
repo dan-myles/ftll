@@ -111,13 +111,13 @@ priv fn feed(db: ftll.store.Db, dir: str, log: str, seq: u64, json: str, now: i6
 
 pub struct Hook { pub id: str, pub secret: str, pub delivery: str, pub body: str }
 
-pub fn webhook(db: ftll.store.Db, dir: str, hook: Hook, now: i64) -> bool needs { Host } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn webhook(db: ftll.store.Db, chain: ftll.keychain.Keychain, hook: Hook, now: i64) -> bool needs { Host } fails { ftll.store.Error, ftll.construct.Rejected } {
     if hook.body.len() > ftll.protocol.automation.MAX_HOOK_BODY || hook.delivery.is_empty() { fail invalid("Invalid webhook delivery") }
     let denied = ftll.construct.Rejected { code: "forbidden", message: "Webhook refused" }
     let rows = db.query("SELECT secret,action,paused FROM automations WHERE id=? AND kind='webhook'", [.Text(hook.id.clone())])?
     if rows.is_empty() || hook.secret.is_empty() { fail denied }
     let .Blob(bytes) = rows[0][0] else { fail denied }
-    let expected = unseal(db,dir,"automation:${hook.id}",bytes)?
+    let expected = decrypt(db,chain,"automation:${hook.id}",bytes)?
     defer expected.zeroize()
     if !ftll.link.constant_time_equal(expected,hook.secret) { fail denied }
     let changed = ftll.construct.Rejected { code: "conflict", message: "Webhook paused or changed" }
