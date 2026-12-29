@@ -53,6 +53,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Create => "Create project"
         .Clone => "Clone repository"
         .Jobs => "Clones"
+        .Publish => "Publish to GitHub"
         .Workspace => "Choose workspace"
         .Archive => "Archive threads?"
         .Restore => "Restore threads?"
@@ -68,6 +69,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         match menu {
             .None => ()
             .Thread => side_thread_menu(app, mut v)
+            .Publish(p) => side_publish_view(app, mut v, p)
             .Workspace(p) => side_workspace_menu(app, mut v, p)
             .Jobs => side_clone_menu(app, mut v)
             .Project(p) => {
@@ -75,6 +77,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, "New thread", .New(p, false))
                 if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
                 side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
+                if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, "Publish to GitHub", .Show(.Publish(p))) }
                 side_option(mut v, t, "Edit project", .Show(.EditProject(p)))
                 side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
                 side_option(mut v, t, "Archive project", .ProjectArchive(p))

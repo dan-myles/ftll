@@ -19,7 +19,7 @@ from the reply. A disconnected or unsupported request goes to app.problem.
 | organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move. Missing checkout management, multi-machine transfer and project browser. |
 | organize/import.rs | | Missing transcript import. |
 | create/mod.rs, view.rs | sidebar_create.blood, sidebar_menu.blood | Partial. Add a folder, create or clone on a known machine, refresh or cancel clones, select checkout, base branch or repository group. Missing GitHub browser and custom repository folder names. |
-| create/publish.rs | | Missing publish review and hook approvals. |
+| create/publish.rs | sidebar_publish.blood | Partial. Private by default, account and name review, branch, hook script preview and one-time approval. No persistent hook allowance. Command probes only, no external publish. |
 | speech.rs | Desktop and composer owner U0 | Separate work. |
 
 Use the desktop with --scene sidebar, sidebar-menu, sidebar-rename,

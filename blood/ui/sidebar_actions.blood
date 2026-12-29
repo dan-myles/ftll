@@ -213,6 +213,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             if menu == .Add || menu is .Workspace { app.side.setup = SideSetup {} }
             app.side.menu = menu
             app.side.edit = ""
+            if menu is .Publish(p) { side_publish_open(mut app, p) }
             if menu is .EditProject(p) {
                 app.side.edit = app.side.list.projects[p].name.clone()
                 app.side.icon = app.side.list.projects[p].sidebar.icon
@@ -224,7 +225,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Icon(icon) => app.side.icon = icon
         .Color(color) => app.side.color = .Some(color)
-        .Edit(text) => app.side.edit = move text
+        .Edit(text) => {
+            if !(app.side.menu is .Publish) || side_publish_editable(app.side.publish) { app.side.edit = move text }
+        }
+        .Owner(n) => { if side_publish_editable(app.side.publish) { app.side.publish.account = n } }
+        .Visibility => { if side_publish_editable(app.side.publish) { app.side.publish.private = !app.side.publish.private } }
+        .Publish(allow) => side_publish(mut app, allow)
+        .Hook(n) => side_hook(mut app, n)
         .Parent(text) => app.side.setup.parent = move text
         .Machine(machine) => app.side.setup.machine = move machine
         .Jobs => side_jobs(mut app, .None)

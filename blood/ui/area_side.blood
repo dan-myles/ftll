@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SideArea {
+    publish: SidePublish = SidePublish {}
     setup: SideSetup = SideSetup {}
     back: Vec<ftll.protocol.ThreadId> = []
     forward: Vec<ftll.protocol.ThreadId> = []
@@ -48,7 +49,7 @@ pub struct SideDrag {
 
 @derive(Copy, Eq)
 pub enum SideMenu {
-    None, Thread, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Move
+    None, Thread, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Publish(u64), Move
 }
 
 pub enum SideMsg {
@@ -76,6 +77,10 @@ pub enum SideMsg {
     Jump(u64)
     Show(SideMenu)
     Edit(str)
+    Owner(u64)
+    Visibility
+    Publish(bool)
+    Hook(u64)
     Parent(str)
     Machine(Option<ftll.protocol.MachineId>)
     Jobs
@@ -144,9 +149,11 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                 app.side.hits = hits.clone()
                 app.side.search = .None
             }
+            side_publish_reply(mut app, serial, reply)
             side_setup_reply(mut app, serial, reply)
         }
         .Failed(serial, reason) => {
+            if app.side.publish.sending == .Some(serial) { app.side.publish.sending = .None; app.side.publish.hooks = .None }
             if app.side.setup.pending == .Some(serial) { app.side.setup.pending = .None }
             let _ = app.side.placing.remove(serial)
             if app.side.opening == .Some(serial) { app.side.opening = .None }

@@ -1,0 +1,131 @@
+namespace ftll.ui
+
+pub struct SidePublish {
+    owners: Option<u64> = .None
+    trees: Option<u64> = .None
+    sending: Option<u64> = .None
+    preview: Option<u64> = .None
+    accounts: Vec<str> = []
+    account: u64 = 0
+    private: bool = true
+    branch: str = ""
+    script: str = ""
+    hooks: Option<ftll.protocol.PushHooks> = .None
+    url: str = ""
+}
+
+priv fn side_publish_open(mut app: App, p: u64) {
+    let project = app.side.list.projects[p]
+    let id = project.id.clone()
+    app.side.edit = ftll.protocol.repo_name(project.path) ?? ""
+    let owners = area_request(mut app, .Side, .Repo(.GitPublishOwners { project: id.clone() }))
+    let trees = area_request(mut app, .Side, .Core(.GitWorktrees { project: move id }))
+    app.side.publish = SidePublish { owners: .Some(owners), trees: .Some(trees) }
+}
+
+priv fn side_publish_name(d: SidePublish, input: str) -> Option<str> {
+    let .Some(owner) = d.accounts.get_view(d.account) else { return .None }
+    let name = input.trim()
+    if name.starts_with("-") || name.len() > ftll.protocol.MAX_PROJECT_NAME || name.contains("/") { return .None }
+    let full = "$owner/$name"
+    let .Some(repo) = ftll.protocol.RepoKey.parse("github.com/$full") else { return .None }
+    if std.text.ascii_lower_str(repo.short()) != std.text.ascii_lower_str(full) { return .None }
+    .Some(move full)
+}
+
+priv fn side_publish(mut app: App, allow: bool) {
+    let .Publish(p) = app.side.menu else { return }
+    let d = app.side.publish
+    if d.sending.is_some() || !d.url.is_empty() || d.hooks.is_some() != allow { return }
+    let .Some(name) = side_publish_name(d, app.side.edit) else { app.problem = "Choose a GitHub account and a valid repository name"; return }
+    let project = app.side.list.projects[p].id.clone()
+    let approval: Option<ftll.protocol.HookApproval> = .None
+    if d.hooks is .Some(hooks) {
+        if hooks.project != project || hooks.digest.is_empty() { app.problem = "Review the project’s hooks again"; return }
+        approval = .Some(ftll.protocol.HookApproval { digest: hooks.digest.clone(), choice: .Once })
+    }
+    let command: ftll.protocol.RepoCommand = .GitPublish { project: move project, name: .Some(move name), private: d.private, approved_hooks: move approval }
+    let id = area_request(mut app, .Side, .Repo(move command))
+    app.side.publish.sending = .Some(id)
+}
+
+priv fn side_hook(mut app: App, n: u64) {
+    let .Publish(_) = app.side.menu else { return }
+    let .Some(hooks) = app.side.publish.hooks else { return }
+    if n >= hooks.names.len() || app.side.publish.sending.is_some() { return }
+    let cmd: ftll.protocol.RepoCommand = .GitHookPreview { hooks: hooks.clone(), index: n.to_u32() }
+    let id = area_request(mut app, .Side, .Repo(move cmd))
+    app.side.publish.preview = .Some(id)
+    app.side.publish.script = ""
+}
+
+priv fn side_publish_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) {
+    let .Publish(p) = app.side.menu else { return }
+    let project = app.side.list.projects[p]
+    if app.side.publish.owners == .Some(serial) {
+        app.side.publish.owners = .None
+        let .Repo(.PublishOwners { login, orgs, why }) = reply else { app.problem = "Couldn’t load GitHub accounts"; return }
+        if login is .Some(user) { app.side.publish.accounts.push(user.clone()) }
+        for org in orgs { app.side.publish.accounts.push(org.clone()) }
+        if app.side.publish.accounts.is_empty() { app.problem = why.clone() ?? "No GitHub accounts available" }
+    } else if app.side.publish.trees == .Some(serial) {
+        app.side.publish.trees = .None
+        if reply is .Core(.Worktrees { worktrees }) {
+            for tree in worktrees {
+                if tree.path == project.path && tree.head is .Some(head) && !head.replace("0", "").is_empty() {
+                    app.side.publish.branch = tree.branch.clone() ?? ""
+                }
+            }
+        }
+    } else if app.side.publish.preview == .Some(serial) {
+        app.side.publish.preview = .None
+        if reply is .Repo(.GitHookPreview { text }) { app.side.publish.script = text.clone() }
+    } else if app.side.publish.sending == .Some(serial) {
+        app.side.publish.sending = .None
+        app.side.publish.preview = .None
+        app.side.publish.script = ""
+        app.side.publish.hooks = .None
+        match reply {
+            .Core(.PushHooks { hooks }) if hooks.project == project.id && !hooks.digest.is_empty() => app.side.publish.hooks = .Some(hooks.clone())
+            .Repo(.Published { url }) => app.side.publish.url = url.clone()
+            _ => app.problem = "Unexpected publish response"
+        }
+    }
+}
+
+priv fn side_publish_view(app: App, mut v: ui.View<Msg>, p: u64) {
+    let t = app.theme
+    let d = app.side.publish
+    if !d.url.is_empty() {
+        ftll.design.paragraph(mut v, t, "published", d.url, t.ink)
+        side_option(mut v, t, "Done", .Cancel)
+        return
+    }
+    ftll.design.paragraph(mut v, t, "source", app.side.list.projects[p].path, t.ink2, ftll.design.TEXT_UI)
+    if !d.branch.is_empty() { ftll.design.label(mut v, t, "branch", d.branch, ftll.design.TEXT_UI, t.ink) }
+    if d.sending.is_some() { ftll.design.label(mut v, t, "busy", "Publishing…", ftll.design.TEXT_UI, t.ink); return }
+    if d.hooks is .Some(hooks) {
+        let dest = side_publish_name(d, app.side.edit) ?? ""
+        let visibility = if d.private { "Private" } else { "Public" }
+        ftll.design.paragraph(mut v, t, "destination", "$visibility · $dest\n${hooks.destination}", t.ink)
+        for i in 0..hooks.names.len() {
+            side_link(mut v, t, "hook-$i", hooks.names[i], .Hook(i), ftll.design.GLYPH_CHEVRON_RIGHT, "Review")
+        }
+        if !d.script.is_empty() { ftll.design.paragraph(mut v, t, "preview", d.script, t.ink, ftll.design.TEXT_CODE) }
+        side_option(mut v, t, "Run hooks once and publish", .Publish(true))
+        return
+    }
+    for i in 0..d.accounts.len() {
+        side_link(mut v, t, "account-$i", d.accounts[i], .Owner(i), ftll.design.GLYPH_FOLDER, if i == d.account { "✓" } else { "" })
+    }
+    ftll.design.field(mut v, t, "name", "Repository name", app.side.edit, { move text => .Side(.Edit(move text)) })
+    ftll.design.switch(mut v, t, "private", "Private repository", d.private, .Side(.Visibility))
+    if side_publish_name(d, app.side.edit) is .Some(full) {
+        ftll.design.paragraph(mut v, t, "review", full, t.ink)
+        ftll.design.button(mut v, t, "publish", if d.private { "Publish privately" } else { "Publish publicly" }, .Side(.Publish(false)))
+    }
+}
+
+priv fn side_publish_editable(d: SidePublish) -> bool {
+    d.sending.is_none() && d.hooks.is_none() && d.url.is_empty()
+}
