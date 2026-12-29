@@ -1,0 +1,96 @@
+namespace ftll.worktree
+
+@derive(std.Json)
+priv struct Rollup {
+    name: Option<str> = .None,
+    context: Option<str> = .None,
+    state: Option<str> = .None,
+    status: Option<str> = .None,
+    conclusion: Option<str> = .None,
+    @std.Json(rename: "startedAt") started: Option<str> = .None,
+    @std.Json(rename: "completedAt") completed: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Reviewer {
+    login: Option<str> = .None,
+    slug: Option<str> = .None,
+    name: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Pull {
+    number: u64,
+    url: str,
+    title: str = "",
+    state: str = "",
+    @std.Json(rename: "isDraft") draft: bool = false,
+    @std.Json(rename: "headRefName") head: str = "",
+    @std.Json(rename: "baseRefName") base: str = "",
+    @std.Json(rename: "reviewDecision") decision: Option<str> = .None,
+    @std.Json(rename: "reviewRequests") requested: Option<Vec<Reviewer>> = .None,
+    @std.Json(rename: "statusCheckRollup") checks: Option<Vec<Rollup>> = .None,
+    @std.Json(rename: "isCrossRepository") fork: bool = false,
+    author: Option<Reviewer> = .None,
+    body: Option<str> = .None,
+    additions: u32 = 0,
+    deletions: u32 = 0,
+    @std.Json(rename: "changedFiles") files: u32 = 0,
+}
+
+priv fn outcome(check: Rollup) -> ftll.protocol.CheckOutcome {
+    if check.context.is_some() || (check.state.is_some() && check.status.is_none()) {
+        return match std.text.ascii_lower_str(check.state ?? "") {
+            "success" => .Passed, "failure" | "error" => .Failed, _ => .Pending,
+        }
+    }
+    if std.text.ascii_lower_str(check.status ?? "") != "completed" { return .Pending }
+    match std.text.ascii_lower_str(check.conclusion ?? "") {
+        "success" => .Passed,
+        "failure" | "timed_out" | "cancelled" | "action_required" | "startup_failure" | "stale" => .Failed,
+        _ => .Quiet,
+    }
+}
+
+priv fn timestamp(value: Option<str>) -> Option<i64> {
+    let at = date(value)
+    if at > 0 { .Some(at) } else { .None }
+}
+
+pub fn pull_info(raw: str, watch: bool) -> (ftll.protocol.PrInfo, ftll.protocol.ThreadPr) fails { ForgeError } {
+    if raw.len() > 8388608 { fail .TooLarge }
+    let pr = std.json.decode<Pull>(raw) catch { _ => fail .Invalid }
+    let state: ftll.protocol.PrState = match std.text.ascii_lower_str(pr.state) {
+        "merged" => .Merged, "closed" => .Closed, _ => if pr.draft { .Draft } else { .Open },
+    }
+    let review: ftll.protocol.PrReview = match std.text.ascii_lower_str(pr.decision ?? "") {
+        "approved" => .Approved, "changes_requested" => .ChangesRequested, _ => .None,
+    }
+    let info = ftll.protocol.PrInfo { number: pr.number, title: pr.title.clone(), url: pr.url.clone(), state,
+        head: pr.head.clone(), base: pr.base.clone(), same_repo: !pr.fork, body: prefix(pr.body ?? "", 4000),
+        additions: pr.additions, deletions: pr.deletions, files: pr.files }
+    if pr.author is .Some(user) && user.login is .Some(login) && !login.is_empty() { info.author = .Some(login.clone()) }
+    let thread = ftll.protocol.ThreadPr { number: pr.number, url: pr.url.clone(), title: pr.title.clone(), state, watch,
+        head: pr.head.clone(), base: pr.base.clone(), checks: .None, review }
+    for user in pr.requested ?? [] {
+        if thread.requested.len() >= 8 { break }
+        let name = user.login ?? (user.slug ?? (user.name ?? ""))
+        if !name.is_empty() { thread.requested.push(prefix(name, 64)) }
+    }
+    let checks = pr.checks ?? []
+    if !checks.is_empty() { thread.checks = .Passing }
+    if checks.len() > 8 { thread.more_checks = .Some((checks.len() - 8).to_u32()) }
+    for rank in 0..3u64 {
+        for check in checks {
+            let result = outcome(check)
+            let priority: u64 = if checks.len() <= 8 { 0 } else { match result { .Failed => 0, .Pending => 1, _ => 2 } }
+            if priority != rank { continue }
+            if result == .Failed { thread.checks = .Failing }
+            if result == .Pending && thread.checks != .Failing { thread.checks = .Pending }
+            if thread.check_rows.len() >= 8 { continue }
+            thread.check_rows.push(ftll.protocol.ThreadCheck { name: prefix(check.name ?? (check.context ?? "check"), 96),
+                outcome_: result, started: timestamp(check.started), completed: timestamp(check.completed) })
+        }
+    }
+    (info, thread)
+}

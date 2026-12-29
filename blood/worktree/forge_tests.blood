@@ -1,0 +1,19 @@
+namespace ftll.worktree
+
+test "GitLab project URLs cannot change the configured host or API path" {
+    assert project_path("git@gitlab.com:group/team/repo.git", "gitlab.com")? == "group/team/repo"
+    assert encode_query("team/repo?x=y") == "team%2Frepo%3Fx%3Dy"
+    for url in ["https://other.test/a/b", "https://gitlab.com@other.test/a/b", "https://gitlab.com/a/../b", "file:///a/b"] {
+        assert (try project_path(url, "gitlab.com")).is_err()
+    }
+}
+
+test "a failing check beyond the preview remains visible" {
+    let rows = Vec.filled<str>(8, r#"{"state":"SUCCESS"}"#)
+    rows.push(r#"{"name":"gate","conclusion":"FAILURE","status":"COMPLETED"}"#)
+    let raw = "{\"number\":1,\"url\":\"test\",\"statusCheckRollup\":[${std.text.join(rows, ",")}]}"
+    let (_, thread) = pull_info(raw, true)?
+    assert thread.checks == .Failing
+    assert thread.check_rows[0].name == "gate"
+    assert thread.more_checks == .Some(1)
+}

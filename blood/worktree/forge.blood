@@ -1,0 +1,110 @@
+namespace ftll.worktree
+
+@derive(Copy, Eq)
+pub enum ForgeError { Invalid, Missing, Timeout, RateLimited, Failed, TooLarge, Unsupported }
+
+priv fn cli(bin: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    let cmd = std.sys.command(bin)
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 45000000000
+    let env: Vec<str> = ["GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_SPINNER_DISABLED=1",
+        "GLAB_SEND_TELEMETRY=false", "GLAB_CHECK_UPDATE=false", "NO_COLOR=1", "CLICOLOR=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"]
+    for (key, value) in std.sys.Env.vars() {
+        match key {
+            "GH_PROMPT_DISABLED" | "GH_NO_UPDATE_NOTIFIER" | "GH_SPINNER_DISABLED" | "GLAB_SEND_TELEMETRY" |
+            "GLAB_CHECK_UPDATE" | "NO_COLOR" | "CLICOLOR" | "GIT_TERMINAL_PROMPT" | "LC_ALL" => {},
+            _ => env.push("$key=$value"),
+        }
+    }
+    cmd.env = .Some(env)
+    for arg in args {
+        if arg.contains("\0") { fail .Invalid }
+        cmd.args.push(arg.clone())
+    }
+    let out = std.sys.run_bytes(cmd, 8388608) catch {
+        std.sys.IoError { kind: .NotFound, .. } | std.sys.IoError { kind: .Denied, .. } => fail .Missing,
+        _ => fail .Failed,
+    }
+    if out.timed_out { fail .Timeout }
+    if out.truncated { fail .TooLarge }
+    if out.status != (.Code { code: 0 }) {
+        let msg = std.text.ascii_lower_str(std.text.from_utf8_lossy(out.stderr[0..std.num.min(16384, out.stderr.len())]))
+        if msg.contains("rate limit") || msg.contains("secondary rate") { fail .RateLimited }
+        fail .Failed
+    }
+    std.text.from_utf8_lossy(out.stdout)
+}
+
+priv fn encode_query(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if std.text.is_ascii_alnum(b) || b == 46 || b == 95 || b == 126 || b == 45 { out.push_byte(b) }
+        else {
+            out.push_byte(37)
+            out.push_byte(std.enc.hex_digit_upper(b.to_u64() >> 4))
+            out.push_byte(std.enc.hex_digit_upper(b.to_u64() & 15))
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn project_path(url: str, expected: str) -> str fails { ForgeError } {
+    let authority = ""
+    let path = ""
+    if (try url.find("://")) is .Ok(pos) {
+        match url[0..pos] {
+            "https" | "http" | "ssh" | "git" => {},
+            _ => fail .Invalid,
+        }
+        let .Ok(end) = try url.find_from("/", pos + 3) else { fail .Invalid }
+        authority = url[pos + 3..end].clone()
+        path = url[end + 1..url.len()].clone()
+    } else {
+        let .Ok(pos) = try url.find(":") else { fail .Invalid }
+        authority = url[0..pos].clone()
+        path = url[pos + 1..url.len()].clone()
+    }
+    let hosts = authority.split("@")
+    if std.text.ascii_lower_str(hosts[hosts.len() - 1]) != std.text.ascii_lower_str(expected) { fail .Invalid }
+    if path.ends_with(".git") { path = path[0..path.len() - 4].clone() }
+    if !path.contains("/") { fail .Invalid }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." || !ftll.protocol.is_plain(part) { fail .Invalid }
+    }
+    path
+}
+
+pub struct GitLab {
+    priv bin: str,
+    priv dir: str,
+    priv host: str,
+    priv project: str,
+}
+
+pub fn gitlab(dir: str) -> GitLab needs { std.sys.Process, std.sys.Env } fails { ForgeError, Error, std.sys.IoError } {
+    let host = std.sys.Env.var("FTLL_GITLAB_HOST") ?? "gitlab.com"
+    if host.is_empty() || host.starts_with("-") { fail ForgeError.Invalid }
+    let tracking = (read(dir, ["rev-parse", "--abbrev-ref", "@{upstream}"]) ?? "").trim()
+    let .Some(name) = remote(dir, .Some(tracking)) else { fail ForgeError.Invalid }
+    let url = read(dir, ["remote", "get-url", "--", name.clone()])?.trim()
+    let project = project_path(url, host)?
+    GitLab { bin: std.sys.Env.var("FTLL_GLAB") ?? "glab", dir: dir.clone(), host, project }
+}
+
+priv fn api(repo: GitLab, suffix: str, method: str, fields: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    let path = "projects/${encode_query(repo.project)}$suffix"
+    let args: Vec<str> = ["api", "--hostname", repo.host.clone(), "--method", method.clone(), path]
+    for field in fields {
+        let typed = field.starts_with("squash=") || field.starts_with("should_remove_source_branch=")
+        args.push(if typed { "--field" } else { "--raw-field" })
+        args.push(field.clone())
+    }
+    cli(repo.bin, repo.dir, args)?
+}
+
+pub fn gh_view(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    let fields = "number,url,title,state,updatedAt,closedAt,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles"
+    cli(std.sys.Env.var("FTLL_GH") ?? "gh", dir, ["pr", "view", "$number", "--json", fields])?
+}

@@ -23,10 +23,10 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/publish.rs | Missing push bundle preparation and tracking ref updates. Satellite core: Construct transfer. |
 | git/pull.rs | repos.blood initializes and fast-forwards. Satellite core: fetch through Construct and schedule auto-pull. |
 | git/upstream.rs | repos.blood checks expanded and saved GitHub URLs. Satellite core: Construct routing. |
-| git/forge.rs | Missing forge commands and response parsing. |
-| git/gitlab.rs | Missing pinned GitLab project API. |
-| git/issues.rs | Missing issue commands. Satellite core: thread links. |
-| git/pr.rs | Missing pull request conversion. Satellite core: linking, watch and state. |
+| git/forge.rs | forge.blood bounds gh and glab calls. pr.blood parses GitHub check and summary fields. Missing complete forge operations. |
+| git/gitlab.rs | forge.blood pins the host and project. Missing merge request operations. |
+| git/issues.rs | issues.blood lists, reads and updates GitLab issues. Satellite core: thread links. |
+| git/pr.rs | pr.blood converts GitHub summaries. Missing remarks and watch updates. Satellite core: linking, watch and state. |
 | git/review.rs | Missing review parsing. Satellite core: guide orchestration. |
 | git/review/details.rs | Missing optional page details. |
 | git/review/source.rs | Missing GitHub record conversion. |

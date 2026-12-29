@@ -1,0 +1,106 @@
+namespace ftll.worktree
+
+@derive(std.Json)
+priv struct User { username: str }
+
+@derive(std.Json)
+priv struct Issue {
+    iid: u64,
+    web_url: str,
+    title: str,
+    state: str,
+    author: Option<User> = .None,
+    description: Option<str> = .None,
+    updated_at: Option<str> = .None,
+    labels: Vec<str> = [],
+    assignees: Vec<User> = [],
+}
+
+@derive(std.Json)
+priv struct Note {
+    id: u64,
+    author: Option<User> = .None,
+    body: str,
+    created_at: Option<str> = .None,
+    system: bool = false,
+}
+
+priv fn date(text: Option<str>) -> i64 {
+    let stamp = std.time.parse_rfc3339(text ?? "") catch { std.Malformed { .. } => return 0 }
+    stamp.ns / 1000000
+}
+
+priv fn author(user: Option<User>) -> Option<str> {
+    if user is .Some(person) { return .Some(person.username.clone()) }
+    .None
+}
+
+priv fn issue_row(item: Issue) -> ftll.protocol.IssuesRow {
+    let row = ftll.protocol.IssuesRow { number: item.iid, title: item.title.clone(), author: author(item.author),
+        state: if item.state == "closed" { .Completed } else { .Open }, updated: date(item.updated_at) }
+    for name in item.labels { row.labels.push(ftll.protocol.PullsLabel { name: name.clone() }) }
+    for user in item.assignees { row.assignees.push(user.username.clone()) }
+    row
+}
+
+pub fn GitLab.issues(repo: GitLab, filter: ftll.protocol.IssuesFilter, query: str, limit: u32) -> Vec<ftll.protocol.IssuesRow>
+    needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    if query.len() > ftll.protocol.MAX_PULL_QUERY { fail .Invalid }
+    let scope = match filter {
+        .Closed => "state=closed&scope=all", .Created => "state=opened&scope=created_by_me",
+        .Assigned => "state=opened&scope=assigned_to_me", .Open => "state=opened&scope=all",
+    }
+    let n = std.num.clamp(limit, 1, 100)
+    let path = "/issues?$scope&order_by=updated_at&per_page=$n&search=${encode_query(query)}"
+    let items = std.json.decode<Vec<Issue>>(api(repo, path, "GET", [])?) catch { _ => fail .Invalid }
+    let rows: Vec<ftll.protocol.IssuesRow> = []
+    for item in items {
+        if rows.len() >= n.to_u64() { break }
+        rows.push(issue_row(item))
+    }
+    rows
+}
+
+pub fn GitLab.issue(repo: GitLab, number: u64) -> ftll.protocol.IssuesView needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    let path = "/issues/$number"
+    let item = std.json.decode<Issue>(api(repo, path, "GET", [])?) catch { _ => fail .Invalid }
+    let notes = api(repo, "$path/notes?per_page=100&sort=desc&order_by=created_at", "GET", [])?
+    let rows = std.json.decode<Vec<Note>>(notes) catch { _ => fail .Invalid }
+    let page = ftll.protocol.IssuesView { row: issue_row(item), url: item.web_url.clone(), body: item.description ?? "" }
+    let i = std.num.min(rows.len(), 100)
+    while i > 0 {
+        i -= 1
+        let note = rows[i]
+        if note.system { continue }
+        page.comments.push(ftll.protocol.IssuesComment { id: "${note.id}", author: author(note.author),
+            body: note.body.clone(), at: date(note.created_at) })
+    }
+    page
+}
+
+pub fn GitLab.issue_act(repo: GitLab, number: u64, act: ftll.protocol.IssuesAct)
+    needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    let path = "/issues/$number"
+    if act.invalid().is_some() { fail .Invalid }
+    let _ = match act {
+        .Comment { body } => {
+            if body.trim().is_empty() || body.len() > ftll.protocol.MAX_PULL_BODY { fail .Invalid }
+            api(repo, "$path/notes", "POST", ["body=$body"])?
+        },
+        .Close { reason: .NotPlanned } | .Assignees { .. } => fail .Unsupported,
+        .Close { .. } => api(repo, path, "PUT", ["state_event=close"])?,
+        .Reopen => api(repo, path, "PUT", ["state_event=reopen"])?,
+        .Labels { add, remove } => {
+            let fields: Vec<str> = []
+            for list in [add.clone(), remove.clone()] {
+                if list.len() > ftll.protocol.MAX_NAMES { fail .Invalid }
+                for name in list { if name.is_empty() || name.len() > ftll.protocol.MAX_GITHUB_NAME || name.contains(",") { fail .Invalid } }
+            }
+            if !add.is_empty() { fields.push("add_labels=${std.text.join(add, ",")}") }
+            if !remove.is_empty() { fields.push("remove_labels=${std.text.join(remove, ",")}") }
+            api(repo, path, "PUT", fields)?
+        },
+    }
+}
