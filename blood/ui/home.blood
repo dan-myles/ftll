@@ -117,17 +117,17 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     if !app.side.loaded {
         let failed = app.hub.timed_out || app.connection == "Disconnected"
-        let title = if failed { "Can’t reach the Construct" } else if app.connection == "Connected" { "Loading your projects…" } else { "Connecting to the Construct…" }
+        let title = if failed { t.word("Can’t reach the Construct") } else if app.connection == "Connected" { t.word("Loading your projects…") } else { t.word("Connecting to the Construct…") }
         v.col("contact", ui.Box { gap: ftll.design.SPACE_X5 }) { mut v =>
             v.row("mark", ui.Box { h: .Fixed(ftll.design.SIZE_HOME_SYMBOL) }) { mut v =>
                 if app.home_mark is .Some(art) { ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL) }
             }
             ftll.design.label(mut v, t, "state", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
-            if failed && app.problem.is_empty() { ftll.design.paragraph(mut v, t, "check", "Check that your Construct is online.", t.ink2) }
+            if failed && app.problem.is_empty() { ftll.design.paragraph(mut v, t, "check", t.word("Check that your Construct is online."), t.ink2) }
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-                if failed { ftll.design.button(mut v, t, "retry", "Try again", .Hub(.Retry), ftll.design.Button { tone: .Primary }) }
-                ftll.design.button(mut v, t, "settings", "Machine settings", .Preferences(.Connection(.Settings(.Machines))))
+                if failed { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Hub(.Retry), ftll.design.Button { tone: .Primary }) }
+                ftll.design.button(mut v, t, "settings", t.word("Machine settings"), .Preferences(.Connection(.Settings(.Machines))))
             }
         }
         return
@@ -139,14 +139,14 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
         if row.ask is .Notice || row.ask is .Restricted { break false }
     } else { true }
     let runs = summary.running.count
-    let title = if n > 0 && decisions { if n == 1 { "One decision needs you." } else { "$n decisions need you." } }
-        else if n > 1 { "$n items in your Inbox." } else if n == 1 { "One item in your Inbox." }
-        else if runs > 1 { "$runs agents working" } else if runs == 1 { "1 agent working" } else { "All quiet" }
+    let title = if n > 0 && decisions { if n == 1 { t.word("One decision needs you.") } else { "$n decisions need you." } }
+        else if n > 1 { "$n items in your Inbox." } else if n == 1 { t.word("One item in your Inbox.") }
+        else if runs > 1 { "$runs agents working" } else if runs == 1 { "1 agent working" } else { t.word("All quiet") }
     let thread_unit = if summary.listed == 1 { "thread" } else { "threads" }
     let project_unit = if summary.projects == 1 { "project" } else { "projects" }
-    let subtitle = if summary.projects == 0 { "Add a project to start your first thread." }
+    let subtitle = if summary.projects == 0 { t.word("Add a project to start your first thread.") }
         else if runs == 0 || n == 0 { "${summary.listed} $thread_unit in ${summary.projects} $project_unit" }
-        else if runs == 1 { "One thread is running." }
+        else if runs == 1 { t.word("One thread is running.") }
         else if summary.machines > 1 { "$runs threads are running across ${summary.machines} machines." }
         else { "$runs threads are running." }
     v.row("hero", ui.Box { min_h: 128.0, align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
@@ -159,9 +159,9 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "summary", subtitle, ftll.design.FONT_BODY, t.ink2)
         }
         if !app.project_id.value.is_empty() {
-            ftll.design.button(mut v, t, "new", "New thread", .Reset, ftll.design.Button { tone: .Primary, hint: "⌘N" })
+            ftll.design.button(mut v, t, "new", t.word("New thread"), .Reset, ftll.design.Button { tone: .Primary, hint: "⌘N" })
         } else {
-            ftll.design.button(mut v, t, "add", "Add project", .Side(.Show(.Add)), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "add", t.word("Add project"), .Side(.Show(.Add)), ftll.design.Button { tone: .Primary })
         }
     }
     if n > 0 {
@@ -176,7 +176,7 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                         })
                         v.on_click(.Hub(.Ticket(row.revision)))
                         v.describe_click_label("Answer ${row.title}")
-                        ftll.design.button(mut v, t, "review", "Review", .Hub(.Ticket(row.revision)))
+                        ftll.design.button(mut v, t, "review", t.word("Review"), .Hub(.Ticket(row.revision)))
                     }
                 }
             } else {
@@ -189,7 +189,7 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                     for worker in hub.workers { if worker.status is .NeedsInput || worker.status is .NeedsApproval { count += 1 } }
                     ftll.design.rule(mut v, t, "line-$i")
                     ftll.design.row(mut v, t, "swarm-$i", name, ftll.design.Row {
-                        detail: if count == 0 { "Swarm · Paused" } else { "Swarm · $count waiting on you" }, status: .Some(.Waiting), height: 64.0
+                        detail: if count == 0 { t.word("Swarm · Paused") } else { "Swarm · $count waiting on you" }, status: .Some(.Waiting), height: 64.0
                     })
                     v.on_click(.Hub(.Project(hub.project.clone())))
                     v.describe_click_label("Open $name overview")
@@ -197,12 +197,12 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                 home_group(app, mut v, "", summary.waiting)
             }
             ftll.design.rule(mut v, t, "end")
-            if n > 5 { ftll.design.button(mut v, t, "inbox", "Open inbox", .Navigate(Route { area: .Files, path: "inbox" })) }
+            if n > 5 { ftll.design.button(mut v, t, "inbox", t.word("Open inbox"), .Navigate(Route { area: .Files, path: "inbox" })) }
         }
     }
-    home_group(app, mut v, "Running", summary.running)
-    home_group(app, mut v, "Failed", summary.failed)
-    home_group(app, mut v, "Recent threads", summary.recent)
+    home_group(app, mut v, t.word("Running"), summary.running)
+    home_group(app, mut v, t.word("Failed"), summary.failed)
+    home_group(app, mut v, t.word("Recent threads"), summary.recent)
 }
 
 priv fn home_welcome(app: App, mut v: ui.View<Msg>) {
@@ -214,14 +214,14 @@ priv fn home_welcome(app: App, mut v: ui.View<Msg>) {
     } else { .None }
     let selected: Option<u64> = if list.project_index.lookup(app.project_id) is .Some(i) &&
         !list.projects[i].sidebar.archived && !list.projects[i].sidebar.scratch { .Some(i) } else { first }
-    let title = "Start with a repo"
-    let detail = "Add a repository or create a project to start your first thread."
+    let title = t.word("Start with a repo")
+    let detail = t.word("Add a repository or create a project to start your first thread.")
     let init = false
     if selected is .Some(p) {
         let project = list.projects[p]
         init = project.git == .Some(false)
-        title = if init { "Not a git repo" } else { "Start a thread in ${project.name}" }
-        detail = if init { "Initialize Git in ${project.name} to start a thread." } else { "Ask an agent a question or describe a change." }
+        title = if init { t.word("Not a git repo") } else { "Start a thread in ${project.name}" }
+        detail = if init { "Initialize Git in ${project.name} to start a thread." } else { t.word("Ask an agent a question or describe a change.") }
     }
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X4, pad: ui.Insets { bottom: ftll.design.SPACE_X10, left: ftll.design.SPACE_X4, right: ftll.design.SPACE_X4 } }) { mut v =>
         let size = ftll.design.SIZE_EMPTY_SYMBOL
@@ -235,11 +235,11 @@ priv fn home_welcome(app: App, mut v: ui.View<Msg>) {
         if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "error", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
         v.row("actions", ui.Box { w: .Hug, gap: ftll.design.SPACE_X3, pad: ui.Insets { top: ftll.design.SPACE_X2 } }) { mut v =>
             if selected is .Some(p) {
-                if init { ftll.design.button(mut v, t, "init", "Initialize Git", .Hub(.Initialize(list.projects[p].id.clone())), ftll.design.Button { tone: .Primary }) }
-                else { ftll.design.button(mut v, t, "new", "New thread", .Side(.New(p, false)), ftll.design.Button { tone: .Primary, hint: "⌘N" }) }
+                if init { ftll.design.button(mut v, t, "init", t.word("Initialize Git"), .Hub(.Initialize(list.projects[p].id.clone())), ftll.design.Button { tone: .Primary }) }
+                else { ftll.design.button(mut v, t, "new", t.word("New thread"), .Side(.New(p, false)), ftll.design.Button { tone: .Primary, hint: "⌘N" }) }
             } else {
-                side_project_button(mut v, t, "add", "Add a repo", .Add)
-                side_project_button(mut v, t, "create", "New project", .Create)
+                side_project_button(mut v, t, "add", t.word("Add a repo"), .Add)
+                side_project_button(mut v, t, "create", t.word("New project"), .Create)
             }
         }
     }

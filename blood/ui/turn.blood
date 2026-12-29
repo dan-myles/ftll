@@ -20,7 +20,7 @@ priv fn turn_author(t: Transcript, i: u64) -> bool {
 
 priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
     let t = app.theme
-    let name = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "claude" => "Claude", "" => "Agent", _ => app.backend.clone() }
+    let name = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "claude" => "Claude", "" => t.word("Agent"), _ => app.backend.clone() }
     let glyph = ftll.design.provider_glyph(app.backend) ?? ftll.design.GLYPH_TERMINAL
     let y = ftll.design.SPACE_X5
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: ftll.design.SIZE_THREAD_LOCATION - ftll.design.SPACE_X2, w: app.transcript.width, h: 1.0 }, fill: t.line })
@@ -51,7 +51,7 @@ priv fn thread_status(app: App, mut v: ui.View<Msg>) {
             let agent = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "" => "agent", _ => app.backend.clone() }
             ftll.design.label(mut v, t, "verb", "Starting $agent…", ftll.design.TEXT_UI, t.ink2)
         } else {
-            let title = if app.transcript.writing { "Writing" } else { "Working" }
+            let title = if app.transcript.writing { t.word("Writing") } else { t.word("Working") }
             ftll.design.label(mut v, t, "verb", title, ftll.design.TEXT_UI_STRONG, t.palette.sage)
         }
         if app.started > 0 && app.now_ms >= app.started {

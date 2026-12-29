@@ -76,14 +76,23 @@ priv fn approval_patch(source: str) -> Option<ApprovalPatch> {
     .Some(move result)
 }
 
-priv fn approval_scope(row: Ticket, patterns: Vec<str>) -> str {
+priv fn request_title(t: ftll.design.Theme, row: Ticket) -> str {
+    if t.language == .Spanish && row.ask is .Permit { once, .. } {
+        if row.item is .Some(item) && item.body is .ApprovalRequest { kind: .Other, .. } { return "¿Permitir $once?" }
+        return t.word(row.title)
+    }
+    row.title.clone()
+}
+
+priv fn approval_scope(t: ftll.design.Theme, row: Ticket, patterns: Vec<str>) -> str {
     if patterns.contains("*") && row.item is .Some(item) && item.body is .ApprovalRequest { kind, action, .. } {
         return match kind {
-            .FileEdit => "Allow all file edits in this thread"
-            .Command => "Allow all commands in this thread"
-            .Other => "Allow $action on any resource in this thread"
+            .FileEdit => t.word("Allow all file edits in this thread")
+            .Command => t.word("Allow all commands in this thread")
+            .Other => if t.language == .Spanish { "Permitir $action en cualquier recurso de este hilo" } else { "Allow $action on any resource in this thread" }
         }
     }
+    if t.language == .Spanish { return "Permitir siempre ${std.text.join(patterns, ", ")} en este hilo" }
     "Always allow ${std.text.join(patterns, ", ")} in this thread"
 }
 
@@ -93,7 +102,7 @@ priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     let .ApprovalRequest { diff: .Some(source), resources, .. } = item.body else { return }
     let page = patch.pages[patch.page]
     let path = patch.paths[page.file]
-    let title = if !path.is_empty() { path.clone() } else if resources.is_empty() { "Proposed changes" } else { std.text.join(resources, ", ") }
+    let title = if !path.is_empty() { path.clone() } else if resources.is_empty() { t.word("Proposed changes") } else { std.text.join(resources, ", ") }
     v.row("summary", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.ink2)
         ftll.design.paragraph(mut v, t, "path", title, t.ink, ftll.design.TEXT_CODE)
@@ -116,11 +125,11 @@ priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     }
     if patch.pages.len() > 1 {
         v.row("pages", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            if patch.page > 0 { ftll.design.button(mut v, t, "back", "Previous", respond(inbox, row.revision, .Patch(patch.page - 1))) }
+            if patch.page > 0 { ftll.design.button(mut v, t, "back", t.word("Previous"), respond(inbox, row.revision, .Patch(patch.page - 1))) }
             let range = "Page ${patch.page + 1} of ${patch.pages.len()}"
             if patch.paths.len() > 1 { range.push(" · File ${page.file + 1} of ${patch.paths.len()}") }
             ftll.design.label(mut v, t, "range", range, ftll.design.TEXT_UI, t.ink2)
-            if patch.page + 1 < patch.pages.len() { ftll.design.button(mut v, t, "next", "Next", respond(inbox, row.revision, .Patch(patch.page + 1))) }
+            if patch.page + 1 < patch.pages.len() { ftll.design.button(mut v, t, "next", t.word("Next"), respond(inbox, row.revision, .Patch(patch.page + 1))) }
         }
     }
 }

@@ -39,17 +39,17 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
     let id = row.revision
     let keys = !app.preferences.connection.card && app.side.menu == .None && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
         && app.models.picker == .Closed && !app.find.open && (inbox || (decision_visible(app) && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
-    if inbox && row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(thread.clone())) }
-    if row.sending.is_some() { ftll.design.label(mut v, t, "sending", "Sending…", ftll.design.TEXT_UI, t.ink2); return }
-    if app.connection != "Connected" { ftll.design.paragraph(mut v, t, "offline", "Reconnect to answer this request.", t.ink2); return }
-    if row.stale { ftll.design.paragraph(mut v, t, "stale", "Waiting for the agent to confirm this request is still open.", t.ink2); return }
+    if inbox && row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", t.word("Open thread"), .WatchThread(thread.clone())) }
+    if row.sending.is_some() { ftll.design.label(mut v, t, "sending", t.word("Sending…"), ftll.design.TEXT_UI, t.ink2); return }
+    if app.connection != "Connected" { ftll.design.paragraph(mut v, t, "offline", t.word("Reconnect to answer this request."), t.ink2); return }
+    if row.stale { ftll.design.paragraph(mut v, t, "stale", t.word("Waiting for the agent to confirm this request is still open."), t.ink2); return }
     if !row.error.is_empty() { ftll.design.paragraph(mut v, t, "error", row.error, t.failure) }
     if inbox && special_review(app, mut v, row) { return }
     match row.ask {
         .Restricted(why) => { ftll.design.paragraph(mut v, t, "restricted", why, t.ink2); return }
-        .Notice => { ftll.design.button(mut v, t, "dismiss", "Dismiss", respond(inbox, id, .Deny)); return }
+        .Notice => { ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), respond(inbox, id, .Deny)); return }
         .Permit { always, once } => {
-            let scope = approval_scope(row, always)
+            let scope = approval_scope(t, row, always)
             if !inbox {
                 let remember = !always.is_empty() && row.choice == .Some(1)
                 let decision: ftll.protocol.ApprovalDecision = if remember { .Always } else { .Once }
@@ -57,15 +57,15 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                     if !always.is_empty() {
                         ftll.design.paragraph(mut v, t, "scope", scope, t.ink2, ftll.design.TEXT_UI)
                     }
-                    ftll.design.button(mut v, t, "deny", "Deny", respond(false, id, .Deny), ftll.design.Button { tone: .Quiet, hint: "esc" })
+                    ftll.design.button(mut v, t, "deny", t.word("Deny"), respond(false, id, .Deny), ftll.design.Button { tone: .Quiet, hint: "esc" })
                     if !always.is_empty() {
-                        ftll.design.button(mut v, t, "remember", "Always in this thread",
+                        ftll.design.button(mut v, t, "remember", t.word("Always in this thread"),
                             respond(false, id, .Choose(0, if remember { 0 } else { 1 })),
                             ftll.design.Button { glyph: if remember { ftll.design.GLYPH_CHECK } else { ftll.design.GLYPH_SQUARE }, hint: "⇧ ↵" })
                     }
                     let accent = t.clone()
                     accent.action = t.palette.copper
-                    ftll.design.button(mut v, accent, "confirm", if remember { "Allow always" } else { "Allow once" },
+                    ftll.design.button(mut v, accent, "confirm", if remember { t.word("Allow always") } else { t.word("Allow once") },
                         respond(false, id, .Permit(decision)), ftll.design.Button { tone: .Primary, hint: "↵" })
                 }
                 if keys {
@@ -76,11 +76,11 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                 return
             }
             let deny: u64 = if always.is_empty() { 1 } else { 2 }
-            option_row(mut v, t, "once", "Allow once", once, row.choice == .Some(0), respond(true, id, .Choose(0, 0)))
+            option_row(mut v, t, "once", t.word("Allow once"), once, row.choice == .Some(0), respond(true, id, .Choose(0, 0)))
             if deny == 2 {
-                option_row(mut v, t, "always", "Always allow", scope, row.choice == .Some(1), respond(true, id, .Choose(0, 1)))
+                option_row(mut v, t, "always", t.word("Always allow"), scope, row.choice == .Some(1), respond(true, id, .Choose(0, 1)))
             }
-            option_row(mut v, t, "deny", "Deny", "Send a refusal to the agent.", row.choice == .Some(deny), respond(true, id, .Choose(0, deny)))
+            option_row(mut v, t, "deny", t.word("Deny"), t.word("Send a refusal to the agent."), row.choice == .Some(deny), respond(true, id, .Choose(0, deny)))
             if keys {
                 for n in 0..=deny { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods {}, respond(true, id, .Choose(0, n))) }
                 v.key(.Down, ui.Mods {}, respond(true, id, .Choose(0, ((row.choice ?? deny) + 1) % (deny + 1))))
@@ -94,7 +94,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                 let q = questions[i]
                 v.col("answer-$i", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     if !q.question.is_empty() { ftll.design.paragraph(mut v, t, "question-$i", q.question, t.ink, ftll.design.TEXT_READ_STRONG) }
-                    if q.multiple { ftll.design.label(mut v, t, "multiple-$i", "Pick any", ftll.design.TEXT_UI, t.ink2) }
+                    if q.multiple { ftll.design.label(mut v, t, "multiple-$i", t.word("Pick any"), ftll.design.TEXT_UI, t.ink2) }
                     for n in 0..q.options.len() {
                         let option = q.options[n]
                         if row.review.candidate && row.review.oid.is_empty() && option.value == ftll.protocol.autopilot.ALLOW { continue }
@@ -115,7 +115,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                     }
                     if q.custom {
                         if row.item.is_some() { answer_files(mut v, t, row, inbox, i) }
-                        ftll.design.field(mut v, t, "custom-$i", "Or type your own", row.fields[i].custom, { move s => respond(inbox, id, .Write(i, move s)) })
+                        ftll.design.field(mut v, t, "custom-$i", t.word("Or type your own"), row.fields[i].custom, { move s => respond(inbox, id, .Write(i, move s)) })
                         v.on_key(.Enter, ui.Mods {}, respond(inbox, id, .Submit))
                     }
                 }
@@ -138,10 +138,10 @@ priv fn decision_actions(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     let id = row.revision
     ftll.design.rule(mut v, t, "rule")
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
-        if inbox { ftll.design.button(mut v, t, "skip", "Skip for now", respond(true, id, .Next), ftll.design.Button { tone: .Quiet }) }
-        if row.ask is .Questions { ftll.design.button(mut v, t, "dismiss", "Dismiss", respond(inbox, id, .Deny), ftll.design.Button { tone: .Quiet }) }
+        if inbox { ftll.design.button(mut v, t, "skip", t.word("Skip for now"), respond(true, id, .Next), ftll.design.Button { tone: .Quiet }) }
+        if row.ask is .Questions { ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), respond(inbox, id, .Deny), ftll.design.Button { tone: .Quiet }) }
         let ready = row.choice.is_some() || decision_answers(row).is_some()
-        ftll.design.button(mut v, t, "send", if inbox { "Confirm" } else { "Send answer" }, respond(inbox, id, .Submit),
+        ftll.design.button(mut v, t, "send", if inbox { t.word("Confirm") } else { t.word("Send answer") }, respond(inbox, id, .Submit),
             ftll.design.Button { tone: .Primary, look: if ready { .Rest } else { .Disabled }, hint: "↵" })
         if ready && keys && row.highlight.is_none() { v.key(.Enter, ui.Mods {}, respond(inbox, id, .Submit)) }
     }
@@ -176,7 +176,7 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
         let origin = if inbox { request_origin(app.side.list, row) } else { row.meta.clone() }
         if inbox && row.card.is_some() {
             if row.source.starts_with("chief:") {
-                origin = "Construct"
+                origin = t.word("Construct")
                 if row.machine is .Some(machine) { origin.push(" · ${machine.value}") }
             }
             if row.asked_at > 0 && app.now_ms >= row.asked_at {
@@ -187,20 +187,20 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
         if !inbox && row.ask is .Permit {
             v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.icon(mut v, "shield", ftll.design.GLYPH_SHIELD, t.palette.copper)
-                ftll.design.label(mut v, t, "title", row.title, ftll.design.TEXT_READ_STRONG, t.ink)
+                ftll.design.label(mut v, t, "title", request_title(t, row), ftll.design.TEXT_READ_STRONG, t.ink)
                 v.spacer("gap", .Fill, .Hug)
                 ftll.design.label(mut v, t, "meta", origin, ftll.design.TEXT_UI, t.ink2)
             }
         } else if inbox && row.card.is_some() && row.source.starts_with("chief:") {
             v.row("heading", ui.Box { align: .Center, gap: 20.0 }) { mut v =>
                 v.col("summary", ui.Box { gap: 8.0 }) { mut v =>
-                    ftll.design.paragraph(mut v, t, "title", row.title, t.ink, ftll.design.FONT_DISPLAY)
+                    ftll.design.paragraph(mut v, t, "title", request_title(t, row), t.ink, ftll.design.FONT_DISPLAY)
                     ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI)
                 }
-                ftll.design.button(mut v, t, "construct", "Open Construct", .Construct(.Command(0)))
+                ftll.design.button(mut v, t, "construct", t.word("Open Construct"), .Construct(.Command(0)))
             }
         } else {
-            ftll.design.paragraph(mut v, t, "title", row.title, t.ink, if inbox && row.card.is_some() { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
+            ftll.design.paragraph(mut v, t, "title", request_title(t, row), t.ink, if inbox && row.card.is_some() { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
             if !origin.is_empty() { ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI) }
         }
         approval_changes(mut v, t, row, inbox)
@@ -220,7 +220,7 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
 priv fn decision_notice(mut v: ui.View<Msg>, t: ftll.design.Theme, r: Requests, inbox: bool) {
     v.row("notice", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.paragraph(mut v, t, "text", r.notice, t.ink2, ftll.design.TEXT_UI)
-        ftll.design.button(mut v, t, "next", if r.rows.is_empty() { "Dismiss" } else { "Review next" }, respond(inbox, 0, .Next))
+        ftll.design.button(mut v, t, "next", if r.rows.is_empty() { t.word("Dismiss") } else { t.word("Review next") }, respond(inbox, 0, .Next))
     }
 }
 
@@ -249,22 +249,22 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
         let waiting: u64 = 0
         for row in r.rows { if !(row.ask is .Notice) { waiting += 1 } }
         let counts = if r.omitted > 0 { "Showing ${r.rows.len()} of ${files_inbox_count(app)}" } else { "$waiting waiting" }
-        ftll.design.heading(mut v, t, "name", "Inbox", counts)
+        ftll.design.heading(mut v, t, "name", t.word("Inbox"), counts)
         v.spacer("fill", .Fill, .Hug)
         if r.rows.len() > 1 && !app.files.overview.open && decision_current(r) is .Some(i) && r.rows[i].card.is_some() {
-            ftll.design.button(mut v, t, "next", "Next request", respond(true, 0, .Next))
+            ftll.design.button(mut v, t, "next", t.word("Next request"), respond(true, 0, .Next))
         }
         if app.files.overview.brief.is_some() || app.files.overview.digest.is_some() {
-            ftll.design.button(mut v, t, "brief", if app.files.overview.open { "Show requests" } else { "Catch up" }, .Files(.Overview(.Toggle)))
+            ftll.design.button(mut v, t, "brief", if app.files.overview.open { t.word("Show requests") } else { t.word("Catch up") }, .Files(.Overview(.Toggle)))
         }
-        if app.files.overview.pause.is_some() { ftll.design.button(mut v, t, "resume", "Resume alerts", .Files(.Overview(.Resume))) }
+        if app.files.overview.pause.is_some() { ftll.design.button(mut v, t, "resume", t.word("Resume alerts"), .Files(.Overview(.Resume))) }
         else if app.now_ms > 0 {
-            ftll.design.label(mut v, t, "pause", "Pause alerts", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "pause", t.word("Pause alerts"), ftll.design.TEXT_UI, t.ink2)
             ftll.design.button(mut v, t, "hour", "1h", .Files(.Overview(.Pause(1))))
             ftll.design.button(mut v, t, "four", "4h", .Files(.Overview(.Pause(4))))
             ftll.design.button(mut v, t, "day", "1d", .Files(.Overview(.Pause(24))))
         }
-        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close inbox", .CloseArea(.Page))
+        icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close inbox"), .CloseArea(.Page))
     }
     ftll.design.rule(mut v, t, "line")
     if app.files.overview.quiet_until is .Some(until) && until > app.now_ms {
@@ -286,7 +286,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
         v.scroll("detail-${r.selected ?? 0}", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
             if decision_current(r) is .Some(i) { ticket_view(app, mut v, r.rows[i], true) }
             else if !r.notice.is_empty() { decision_notice(mut v, t, r, true) }
-            else { ftll.design.heading(mut v, t, "empty", if app.files.loaded { "All caught up" } else { "Loading inbox…" }) }
+            else { ftll.design.heading(mut v, t, "empty", if app.files.loaded { t.word("All caught up") } else { t.word("Loading inbox…") }) }
         }
     }
 }
@@ -315,12 +315,12 @@ pub fn files_inbox_sidebar(app: App, mut v: ui.View<Msg>) {
         return
     }
     let t = app.theme
-    ftll.design.row(mut v, t, "new", "New thread", ftll.design.Row { glyph: ftll.design.GLYPH_SQUARE_PEN, meta: "⌘N" })
+    ftll.design.row(mut v, t, "new", t.word("New thread"), ftll.design.Row { glyph: ftll.design.GLYPH_SQUARE_PEN, meta: "⌘N" })
     v.on_click(.Reset)
-    ftll.design.row(mut v, t, "inbox", "Inbox", ftll.design.Row { glyph: ftll.design.GLYPH_INBOX, meta: "${files_inbox_count(app)}" })
+    ftll.design.row(mut v, t, "inbox", t.word("Inbox"), ftll.design.Row { glyph: ftll.design.GLYPH_INBOX, meta: "${files_inbox_count(app)}" })
     v.on_click(.CloseArea(.Page))
     ftll.design.rule(mut v, t, "divider")
-    ftll.design.heading(mut v, t, "name", "Needs you")
+    ftll.design.heading(mut v, t, "name", t.word("Needs you"))
     inbox_rows(app, mut v)
 }
 
@@ -329,7 +329,7 @@ priv fn inbox_rows(app: App, mut v: ui.View<Msg>) {
     let r = app.files.inbox
     v.scroll("requests", ui.Box { h: .Fill }) { mut v =>
         for row in r.rows {
-            ftll.design.row(mut v, t, "entry-${row.revision}", row.title, ftll.design.Row {
+            ftll.design.row(mut v, t, "entry-${row.revision}", request_title(t, row), ftll.design.Row {
                 status: if row.ask is .Notice { .None } else { .Some(.Waiting) }, selected: r.selected == .Some(row.revision),
                 detail: request_origin(app.side.list, row), height: ftll.design.SIZE_THREAD_TWO
             })
@@ -346,7 +346,7 @@ priv fn decision_diagram(mut v: ui.View<Msg>, t: ftll.design.Theme, diagram: ftl
             if spec.len() <= 8192 && (try ftll.chart.checked(spec)) is .Ok(data)
                 && (try ftll.chart.layout(data, 440.0)) is .Ok(plot) {
                 ftll.canvas.inline_chart(mut v, t, plot)
-            } else { ftll.design.paragraph(mut v, t, "invalid", "Chart unavailable", t.ink2) }
+            } else { ftll.design.paragraph(mut v, t, "invalid", t.word("Chart unavailable"), t.ink2) }
         }
     }
 }

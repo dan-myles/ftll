@@ -449,12 +449,12 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
             traffic_lights(app, mut v)
             v.spacer("after-lights", .Fixed(ftll.design.SPACE_X2), .Hug)
-            icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, "Toggle sidebar", .Sidebar)
-            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous thread", .Side(.History(false)))
-            icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, "Next thread", .Side(.History(true)))
+            icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, t.word("Toggle sidebar"), .Sidebar)
+            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Previous thread"), .Side(.History(false)))
+            icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Next thread"), .Side(.History(true)))
             if app.side.menu == .None { v.key(.F { n: 2 }, ui.Mods {}, .Side(.RenameCurrent)) }
             v.spacer("flex", .Fill, .Hug)
-            icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, "New thread", .Side(.Show(.New)))
+            icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, t.word("New thread"), .Side(.Show(.New)))
         }
         ftll.design.rule(mut v, t, "divider")
         v.row("navigation-body", ui.Box { h: .Fill }) { mut v =>
@@ -465,10 +465,10 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
                 ftll.design.rule(mut v, t, "bottom")
                 v.row("connection", ui.Box { h: .Fixed(58.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
                     ftll.design.lamp(mut v, t, "lamp", if app.connection == "Connected" { .Live } else { .Offline }, 7.0)
-                    ftll.design.label(mut v, t, "text", app.connection, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "text", t.word(app.connection), ftll.design.TEXT_UI, t.ink2)
                 }
                 v.on_click(.Preferences(.Connection(.Card)))
-                v.describe_click_label("Connection details")
+                v.describe_click_label(t.word("Connection details"))
             }
         }
     }

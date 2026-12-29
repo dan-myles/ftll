@@ -183,11 +183,11 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 return
             }
             v.row("actions", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, "Copy reply", .Voice(.Copy(i)))
-                icon_button(mut v, theme, "speak", ftll.design.GLYPH_VOLUME_2, "Read aloud", .Voice(.Read(i)))
+                icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, app.theme.word("Copy reply"), .Voice(.Copy(i)))
+                icon_button(mut v, theme, "speak", ftll.design.GLYPH_VOLUME_2, app.theme.word("Read aloud"), .Voice(.Read(i)))
                 if app.transcript.messages[i].reply is .Some(run) {
                     if app.transcript.messages[i].source_item is .Some(item) && can_fork_reply(app, item) {
-                        icon_button(mut v, theme, "fork", ftll.design.GLYPH_GIT_FORK, "Fork from here", .Side(.ForkReply(item.clone())))
+                        icon_button(mut v, theme, "fork", ftll.design.GLYPH_GIT_FORK, app.theme.word("Fork from here"), .Side(.ForkReply(item.clone())))
                     }
                     restore_choice(mut v, theme, run)
                     if app.construct.details is .Some(thread) && thread.id == app.thread {
@@ -213,7 +213,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             v.row("head", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
                 ftll.design.label(mut v, theme, "language", line.text, ftll.design.TEXT_CAPTION, theme.ink2)
                 v.spacer("fill", .Fill, .Hug)
-                icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, "Copy code", .CopyCode(Point { row: i, block: k }))
+                icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, app.theme.word("Copy code"), .CopyCode(Point { row: i, block: k }))
             }
             ftll.design.rule(mut v, theme, "separator")
             return
@@ -236,7 +236,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             v.row("changes", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 if line.kind == .Disclosure { ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3) }
                 v.spacer("fill", .Fill, .Hug)
-                ftll.design.button(mut v, theme, "review", if line.kind == .Command { "Open diff" } else { "Review" }, .Navigate(Route {
+                ftll.design.button(mut v, theme, "review", if line.kind == .Command { app.theme.word("Open diff") } else { app.theme.word("Review") }, .Navigate(Route {
                     area: .Git, place: .Panel, path: "turn/${run.value}"
                 }), ftll.design.Button { tone: .Quiet })
             }
@@ -249,7 +249,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                     v.rect("quote", ui.Box { w: .Fixed(ftll.design.SPACE_X1), h: .Fill, style: v.style(ui.Style { bg: .Some(if quoted { theme.palette.chart_3 } else { theme.ink3 }) }) })
                 } else {
                     v.spacer("fill", .Fill, .Hug)
-                    ftll.design.label(mut v, theme, "passed", "Passed", ftll.design.TEXT_CAPTION, theme.ok)
+                    ftll.design.label(mut v, theme, "passed", app.theme.word("Passed"), ftll.design.TEXT_CAPTION, theme.ok)
                 }
             }
         }
@@ -260,7 +260,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         v.describe_click_label(line.text)
     }
     if k == 0 && app.transcript.messages[i].wake && line.kind == .Disclosure {
-        let verb = if line.expanded { "Collapse" } else { "Expand" }
+        let verb = if line.expanded { app.theme.word("Collapse") } else { app.theme.word("Expand") }
         v.on_click(.Hub(.RevealWake(i, app.transcript.revision)))
         v.describe_click_label("$verb ${line.text}")
     }
@@ -315,5 +315,5 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
         }
     }
     v.on_input { move e => input(app.transcript, e, history) }
-    v.describe_pane_title(if history { "At the time of the fork" } else { "Transcript" })
+    v.describe_pane_title(if history { app.theme.word("At the time of the fork") } else { app.theme.word("Transcript") })
 }

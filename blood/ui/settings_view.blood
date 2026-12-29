@@ -158,7 +158,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
             .Notifications => t.word("The Inbox keeps every decision.")
             .WorkerTools => t.word("Set fleet defaults, then adjust what each machine can run.")
             .Machines => if p.fleet.admin { t.word("Choose a machine to manage its roles and limits.") } else { t.word("Machines connected to your Construct.") }
-            _ => p.page.about()
+            _ => t.word(p.page.about())
         }
         ftll.design.paragraph(mut v, t, "about", about, t.ink2)
     }
@@ -219,14 +219,14 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
         }
         if changed {
             ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
-            v.describe_click_label("Reset ${d.title}")
+            v.describe_click_label("${t.word("Reset")} ${t.word(d.title)}")
         }
         if d.control is .Backdrop {
             ftll.design.button(mut v, t, "picture", settings_word(t, "Picture"), .Preferences(.Menu(d.key.clone())), ftll.design.Button { tone: .Quiet })
-            ftll.design.switch(mut v, t, "activity", d.title, p.remember.activity, .Preferences(.Remember(.Activity(!p.remember.activity))))
+            ftll.design.switch(mut v, t, "activity", t.word(d.title), p.remember.activity, .Preferences(.Remember(.Activity(!p.remember.activity))))
         } else if d.control is .Toggle {
             let checked = value.as_bool() ?? false
-            ftll.design.switch(mut v, t, "toggle", d.title, checked, .Preferences(.Set(d.key.clone(), .Some(.Bool { value: !checked }))))
+            ftll.design.switch(mut v, t, "toggle", t.word(d.title), checked, .Preferences(.Set(d.key.clone(), .Some(.Bool { value: !checked }))))
         } else {
             v.col("control", ui.Box { w: .Fixed(ftll.design.SIZE_MENU) }) { mut v =>
                 if d.control is .Choice(options) {
@@ -239,9 +239,9 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
                         |i| .Preferences(.Set(d.key.clone(), .Some(.Str { value: options[i].value.clone() }))))
                 } else {
                     let text = if p.editing == d.key { p.draft.clone() } else if value is .Null { "" } else { value.as_str() ?? value.encode() }
-                    let hint = match d.control { .Text { placeholder } => placeholder.clone(), .Secret => t.word("Secret name"), _ => d.title.clone() }
+                    let hint = match d.control { .Text { placeholder } => t.word(placeholder), .Secret => t.word("Secret name"), _ => t.word(d.title) }
                     ftll.design.field(mut v, t, "value", hint, text, |move s| .Preferences(.Edit(d.key.clone(), move s)))
-                    v.describe_label(d.title)
+                    v.describe_label(t.word(d.title))
                     v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
                     if d.control is .Model { model_choices(p, d, t, mut v) }
                     if d.key.starts_with("slack.") { slack_picker(p, d.key, value, t, mut v) }
