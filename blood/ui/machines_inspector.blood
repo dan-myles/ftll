@@ -84,7 +84,7 @@ priv fn machine_connect(app: App, mut v: ui.View<Msg>) {
     let waiting = !ob.phrase.is_empty()
     let name = ob.nearby.get_cloned(ob.selected) ?? t.word("the Construct")
     let nearby = !ob.nearby.is_empty()
-    v.col("connect",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+    v.col("connect",ui.Box { pad: ui.Insets.all(28.0), gap: if nearby && !waiting { 20.0 } else { 16.0 } }) { mut v =>
         machine_heading(t,if waiting { "Waiting for $name" } else if nearby { t.word("Nearby constructs") } else { t.word("Connect to a construct") },mut v)
         if waiting {
             ftll.design.paragraph(mut v,t,"approve","Check these words on $name, then approve this Mac there.",t.ink)
@@ -92,7 +92,7 @@ priv fn machine_connect(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v,t,"status",t.word("Waiting for approval…"),ftll.design.TEXT_UI,t.ink2)
         } else {
             for i in 0..ob.nearby.len() {
-                ftll.design.row(mut v,t,"nearby-$i",ob.nearby[i],ftll.design.Row { glyph: ftll.design.GLYPH_LINK, detail: "LAN", selected: ob.selected == i })
+                ftll.design.row(mut v,t,"nearby-$i",ob.nearby[i],ftll.design.Row { glyph: ftll.design.GLYPH_LINK, detail: "LAN", height: 64.0, selected: ob.selected == i })
                 v.on_click(setup_msg(.Nearby(i)))
             }
             ftll.design.label(mut v,t,"link",if nearby { t.word("Or use a pairing link") } else { t.word("Pairing link") },ftll.design.TEXT_UI_STRONG,t.ink)

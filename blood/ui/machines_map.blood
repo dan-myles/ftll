@@ -120,14 +120,14 @@ priv fn fleet_dot(mut ctx: Vec<ui.engine.TriInst>, point: ui.canvas.Pt, radius: 
 }
 
 priv fn fleet_point(node: FleetNode, size: ui.Size, s: MachinesArea) -> ui.canvas.Pt {
-    let x = size.w*0.5+s.pan_x
+    let x = size.w*0.5+s.pan_x-(if s.inspect.is_some() && size.w > 690.0 { 160.0 } else { 0.0 })
     let y = size.h*0.46+s.pan_y
     let .Some(slot) = s.slots.lookup(node.key) else { return ui.canvas.Pt.new(x,y) }
     let dx = 0.0
     let dy = 0.0
     if slot <= 6 {
-        let xs: [f32;6] = [-0.82,0.82,-0.82,0.82,-0.93,0.93]
-        let ys: [f32;6] = [-0.87,0.87,0.87,-0.87,0.0,0.0]
+        let xs: [f32;6] = [-0.82,0.82,-0.93,-0.82,0.82,0.93]
+        let ys: [f32;6] = [-0.87,-0.87,0.0,0.87,0.87,0.0]
         dx = xs[slot-1]; dy = ys[slot-1]
     } else {
         let ring = (slot-7)/10
@@ -136,7 +136,7 @@ priv fn fleet_point(node: FleetNode, size: ui.Size, s: MachinesArea) -> ui.canva
         dx = std.f32.cos(angle)*radius
         dy = std.f32.sin(angle)*radius
     }
-    ui.canvas.Pt.new(x+(size.w*0.5-94.0)*s.zoom*dx, y+(size.h*0.46-74.0)*s.zoom*dy)
+    ui.canvas.Pt.new(x+(std.num.min(size.w*0.5-94.0,if s.inspect.is_some() && size.w > 690.0 { size.h*0.34 } else { size.h*0.54 }))*s.zoom*dx, y+(size.h*0.46-74.0)*s.zoom*dy)
 }
 
 priv fn machine_rate(n: u64) -> str {
@@ -208,23 +208,8 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
     let side = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL+ftll.design.SIZE_SIDEBAR } else { 0.0 }
     let size = ui.Size.new(std.num.max(320.0, v.width()-side-2.0*ftll.design.SPACE_X6), std.num.max(360.0, v.height()-200.0))
     let nodes = map_nodes(f, s)
-    for node in nodes {
-        let .Some(link) = node.link else { continue }
-        let .Some(peer) = s.inspect else { break }
-        if link.peer != peer { continue }
-        ftll.design.card(mut v, t, "inspector") { mut v =>
-            let title = node.label.clone()
-            ftll.design.heading(mut v, t, "name", title)
-            if link.route is .Some(route) { ftll.design.row(mut v,t,"route",t.word("Connection"),ftll.design.Row { meta: route.name() }) }
-            if link.rtt_ms is .Some(ms) { ftll.design.row(mut v,t,"round-trip",t.word("Round trip"),ftll.design.Row { meta: "$ms ms" }) }
-            for rate in link.rates {
-                ftll.design.row(mut v, t, rate.kind.label(), rate.kind.label(), ftll.design.Row { meta: "↓ ${machine_rate(rate.in_bytes)}   ↑ ${machine_rate(rate.out_bytes)}" })
-            }
-            machine_button(mut v, t, "done", t.word("Close"), .Inspect(peer.clone()))
-        }
-    }
     v.stack("map", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
-        if s.art.len() > 6 { v.image_styled("field",size,s.art[6].id,v.style(ui.Style { opacity: 0.34 })) }
+        if s.art.len() > 6 { v.image_styled("field",size,s.art[6].id,v.style(ui.Style { opacity: 0.80 })) }
         // A canvas drops triangles after 128. Submit the whole particle mesh together.
         v.col("links", ui.Box.fixed(size.w,size.h)) { mut v =>
             let batch: Vec<ui.engine.TriInst> = []
@@ -253,7 +238,7 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                     else if node.route is .Some(route) { detail.push(" · ${route.name()}") }
                     ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, if i == 0 && node.online { t.live } else { t.ink3 })
                 }
-                if !node.id.is_empty() { v.on_click(.Machines(.Host(node.id.clone()))) }
+                if !node.id.is_empty() { v.on_click(.Machines(.InspectNode(node.id.clone()))) }
             }
             if node.link is .Some(link) && link.flowing() {
                 let total: u64 = 0
@@ -262,6 +247,42 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                 v.col("rate-$i", ui.Box { pad: ui.Insets { left: (p.x+mid.x)*0.5-32.0, top: (p.y+mid.y)*0.5-12.0 } }) { mut v =>
                     ftll.design.chip(mut v, t, "value", machine_rate(total), .Rest, "", true)
                     v.on_click(.Machines(.Inspect(link.peer.clone())))
+                }
+            }
+        }
+        for node in nodes {
+            let .Some(peer) = s.inspect else { break }
+            let machine = if peer is .Machine(id) { id.value.clone() } else { "" }
+            if machine.is_empty() {
+                if !(node.link is .Some(l) && l.peer == peer) { continue }
+            } else if node.id != machine { continue }
+            v.col("overlay",ui.Box { align: .End, w: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+                v.scroll("info",ui.Box { w: .Fixed(std.num.min(342.0,size.w-16.0)), max_h: size.h-16.0, style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t,.Float,ftll.design.RADIUS_FLOAT) }) }) { mut v =>
+                    v.col("inspector",ui.Box { gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                        let title = if s.inspect_node { node.label.clone() } else { "Link to ${node.label}" }
+                        ftll.design.heading(mut v, t, "name", title)
+                        if s.inspect_node && !machine.is_empty() {
+                            for e in f.machines {
+                                if e.machine.id.value != machine { continue }
+                                if e.host is .Some(h) { machine_roles(t,e.machine,h,f.admin,mut v) }
+                                machine_health(app,e,mut v)
+                            }
+                            machine_button(mut v,t,"details",t.word("Details ›"),.Host(machine.clone()))
+                        }
+                        if node.link is .Some(link) {
+                            if link.route is .Some(route) { ftll.design.row(mut v,t,"route",t.word("Connection"),ftll.design.Row { meta: route.name() }) }
+                            if link.rtt_ms is .Some(ms) { ftll.design.row(mut v,t,"round-trip",t.word("Round trip"),ftll.design.Row { meta: "$ms ms" }) }
+                            if !s.inspect_node {
+                                for kind in ftll.protocol.flows.FlowKind.all() {
+                                    if s.muted.contains(kind) { continue }
+                                    let traffic = if link.rate(kind) is .Some(rate) { "↓ ${machine_rate(rate.in_bytes)}   ↑ ${machine_rate(rate.out_bytes)}" } else { "—" }
+                                    ftll.design.rule(mut v,t,"line-${kind.label()}")
+                                    ftll.design.row(mut v,t,kind.label(),kind.label(),ftll.design.Row { meta: traffic, height: 24.0 })
+                                }
+                            }
+                        }
+                        machine_button(mut v, t, "done", t.word("Close"), .Inspect(peer.clone()))
+                    }
                 }
             }
         }

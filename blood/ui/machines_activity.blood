@@ -3,7 +3,23 @@ namespace ftll.ui
 priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
     let builds = app.machines.page == .Builds
-    if builds { ftll.design.label(mut v, t, "title", t.word("Builds"), ftll.design.BRAND_PAGE_TITLE, t.ink) }
+    if builds {
+        v.row("header",ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            ftll.design.label(mut v,t,"title",t.word("Builds"),ftll.design.BRAND_PAGE_TITLE,t.ink)
+            v.spacer("space",.Fill,.Hug)
+            if !app.thread.value.is_empty() || app.machines.thread_builds {
+                machine_button(mut v,t,"thread",if app.machines.thread_builds { t.word("All threads") } else { t.word("Current thread only") },.ThreadBuilds)
+            }
+        }
+        if f.activity is .Some(a) {
+            let hosts = 0u64
+            let running = 0u64
+            for e in f.machines { if e.host is .Some(h) && h.roles.build { hosts += 1 } }
+            for b in a.builds { if b.state == .Running { running += 1 } }
+            let label = if hosts == 1 { "1 host" } else { "$hosts hosts" }
+            ftll.design.label(mut v,t,"counts","$label · $running running",ftll.design.TEXT_UI,t.ink2)
+        }
+    }
     if f.activity is .Some(activity) {
         if builds { build_list(app, f, activity, mut v) } else { device_list(app, f, activity, mut v) }
     } else { ftll.design.paragraph(mut v, t, "unknown", t.word("The Construct hasn’t reported fleet activity."), t.ink3) }
@@ -37,15 +53,12 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
 priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fleet.Activity, mut v: ui.View<Msg>) {
     let s = app.machines
     let t = app.theme
-    v.row("scope", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-        if !s.build_host.is_empty() {
+    if !s.build_host.is_empty() {
+        v.row("scope",ui.Box { gap: 8.0,align: .Center }) { mut v =>
             let name = s.build_host.clone()
             for e in f.machines { if e.machine.id.value == s.build_host { name = e.machine.display_name() } }
             ftll.design.label(mut v,t,"filter",name,ftll.design.TEXT_UI_STRONG,t.ink)
             machine_button(mut v,t,"reset",t.word("All hosts"),.BuildHost(""))
-        }
-        if !s.thread_panel && (!app.thread.value.is_empty() || s.thread_builds) {
-            machine_button(mut v,t,"thread",if s.thread_builds { t.word("All threads") } else { t.word("Current thread only") },.ThreadBuilds)
         }
     }
     let shown = false
@@ -53,12 +66,14 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
         if s.thread_builds && b.thread != app.thread { continue }
         if !s.build_host.is_empty() && !(b.host is .Some(id) && id.value == s.build_host) { continue }
         shown = true
-        let open = b.id == s.build
         let label = if b.cancelling ?? false { t.word("Cancelling") } else {
             match b.state { .Queued => t.word("Queued"), .Syncing => t.word("Syncing"), .Running => t.word("Running"), .Succeeded => t.word("Passed"), .Failed => t.word("Failed"), .Cancelled => t.word("Cancelled"), .Lost => t.word("Lost") }
         }
         let status: ftll.design.Status = match b.state { .Queued | .Cancelled => .Idle, .Lost | .Failed => .Failed, .Succeeded => .Done, _ => .Running }
         let detail = b.commit.clone()
+        if !detail.is_empty() && app.side.list.project_index.lookup(b.project) is .Some(index) {
+            detail = "${app.side.list.projects[index].name}/$detail"
+        }
         if b.dirty { detail.push(" with changes") }
         if b.host is .Some(id) {
             for host in f.machines { if host.machine.id == id { detail.push(" on ${host.machine.display_name()}") } }
@@ -72,19 +87,24 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
         if b.exit_code is .Some(code) { detail.push(" · Exit $code") }
         ftll.design.rule(mut v, t, "before-${b.id}")
         v.row(b.id, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.row(mut v, t, "build", b.target.clone() ?? b.command.clone(), ftll.design.Row { status: .Some(status), meta: label.clone(), detail: detail.clone(), selected: open })
+            ftll.design.row(mut v, t, "build", b.target.clone() ?? b.command.clone(), ftll.design.Row { status: .Some(status), meta: label.clone(), detail: detail.clone(), height: if s.thread_panel { 54.0 } else { 48.0 } })
             v.on_click(.Machines(.Log(b.id.clone())))
             if !b.state.is_done() && !(b.cancelling ?? false) {
                 ask_machine(mut v, t, "stop", t.word("Cancel"), t.word("Cancel this build?"), b.command, .Build(.Cancel { build: b.id.clone() }))
             }
         }
         if b.error is .Some(e) { ftll.design.paragraph(mut v, t, "error-${b.id}", e, t.failure) }
-        if !open { continue }
+    }
+    for b in a.builds {
+        if b.id != s.build { continue }
+        if s.thread_builds && b.thread != app.thread { continue }
+        if !s.build_host.is_empty() && !(b.host is .Some(id) && id.value == s.build_host) { continue }
+        ftll.design.heading(mut v,t,"selected",b.target.clone() ?? b.command.clone())
         if b.progress is .Some(p) && p.total > 0 {
             let pct = std.num.min(100, p.completed.to_u64()*100/p.total.to_u64())
             ftll.design.segmented_progress(mut v, t, "progress", pct.to_u8())
         }
-        ftll.design.card(mut v, t, "log") { mut v =>
+        v.col("log",ui.Box { gap: 8.0,pad: ui.Insets.all(14.0),style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
             ftll.design.paragraph(mut v, t, "command", b.command, t.ink, ftll.design.TEXT_FIGURE)
             if !s.log.is_empty() { ftll.design.paragraph(mut v, t, "output", s.log, t.ink2, ftll.design.TEXT_FIGURE) }
             if b.log_len > s.offset { machine_button(mut v, t, "more", t.word("Load more output"), .Log(b.id.clone())) }
@@ -123,6 +143,7 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
         }
         if common && !host.is_empty() { machine_button(mut v,t,"manage",t.word("Manage host"),.Host(host.clone())) }
     }
+    v.spacer("before-leases",.Fill,.Fixed(12.0))
     let cols = if v.width() >= 1060.0 && a.leases.len() > 1 { 2u64 } else { 1u64 }
     for row in 0..((a.leases.len()+cols-1)/cols) {
         v.row_ix(row,ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>

@@ -33,10 +33,15 @@ pub struct MachinesArea {
     pan_x: f32 = 0.0
     pan_y: f32 = 0.0
     muted: Vec<ftll.protocol.flows.FlowKind> = []
+    actions: Option<(str,f32,f32)> = .None
+    inspect_node: bool = false
     inspect: Option<ftll.protocol.flows.Peer> = .None
     active: bool = false
+    reveal_link: bool = true
+    pair_options: bool = false
     pair_mode: u64 = 0
     duties: Vec<ftll.protocol.fleet.Duty> = [.Threads]
+    ssh_progress: bool = false
     install: bool = true
     copy_binary: bool = true
     page: MachinePage = .Hosts
@@ -95,6 +100,9 @@ pub enum MachinesMsg {
     Size(str)
     Duty(str)
     Duration(u64)
+    RevealLink
+    PairOptions
+    CopyJoin
     PairMode(u64)
     PairDuty(ftll.protocol.fleet.Duty)
     CopyFix(str)
@@ -117,6 +125,9 @@ pub enum MachinesMsg {
     Zoom(f32)
     StartPan
     Pan(f32, f32)
+    Actions(str,f32,f32)
+    RenameHost(str)
+    InspectNode(str)
     Inspect(ftll.protocol.flows.Peer)
     Filter(ftll.protocol.flows.FlowKind)
     Tap(u64, u32, bool)
@@ -168,6 +179,9 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     app.machines.pairing = .None
     app.machines.code = .None
     if page != .Rename { app.machines.selected = "" }
+    app.machines.reveal_link = true
+    app.machines.ssh_progress = false
+    app.machines.pair_options = false
     app.machines.page = page
     if page == .AddRent && app.machines.fleet is .Some(f) && f.rent is .Some(r) {
         let g = r.provider.guard
@@ -205,6 +219,10 @@ priv fn machine_sheet(mut app: App) {
 
 pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cmds<Msg>) {
     defer machine_sheet(mut app)
+    if app.machines.actions.is_some() && (msg is .Ask || msg is .Threads || msg is .RenameHost || msg is .Close) {
+        app.machines.actions = .None
+        if app.nav.sheet is .Some(r) && r.path == "machine-actions" { app.nav.sheet = .None }
+    }
     match move msg {
         .DismissMove(id) => app.machines.dismissed = move id
         .Open(route) => {
@@ -281,6 +299,14 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if app.machines.rental.duties.contains(role) { app.machines.rental.duties.retain { item => item != role } }
             else { app.machines.rental.duties.push(move role) }
         }
+        .RevealLink => app.machines.reveal_link = !app.machines.reveal_link
+        .PairOptions => app.machines.pair_options = !app.machines.pair_options
+        .CopyJoin => {
+            if app.machines.pairing is .Some(p) && p.role == .Satellite && p.expires > app.now_ms {
+                let link = std.text.replace(p.link,"'", "'\\''")
+                app.clipboard = .Some("ftll join '$link'")
+            }
+        }
         .PairMode(index) => {
             if app.machines.pending != 0 { return }
             app.machines.pair_mode = index
@@ -297,7 +323,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .CopyFix(text) => app.clipboard = .Some(move text)
         .Install => app.machines.install = !app.machines.install
         .CopyBinary => app.machines.copy_binary = !app.machines.copy_binary
-        .Edit(value) => app.machines.edit = move value
+        .Edit(value) => { app.machines.ssh_progress = false; app.machines.edit = move value }
         .Ask(change) => {
             if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
             app.machines.change = .Some(move change)
@@ -311,6 +337,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                     app.machines.error = "The fleet changed. Review the action again."
                     return
                 }
+                if command is .Machine(.SshAdd { value }) { app.machines.ssh_progress = true; app.machines.edit = value.target.clone() }
                 if command is .Provision(.Add { .. }) { app.machines.page = .Rent }
                 machine_request(mut app, move command)
             }
@@ -402,7 +429,29 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             app.machines.drag_y = app.machines.pan_y
         }
         .Pan(x, y) => { app.machines.pan_x = x; app.machines.pan_y = y }
+        .Actions(id,x,y) => {
+            if app.nav.sheet.is_some() { return }
+            app.machines.actions = .Some((move id,x,y))
+            app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "machine-actions" })
+        }
+        .RenameHost(id) => {
+            if app.machines.fleet is .Some(f) && f.admin {
+                for e in f.machines {
+                    if e.machine.id.value != id { continue }
+                    let name = e.machine.display_name()
+                    machine_page(mut app,.Rename)
+                    app.machines.selected = move id
+                    app.machines.edit = move name
+                    return
+                }
+            }
+        }
+        .InspectNode(id) => {
+            app.machines.inspect_node = true
+            app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: move id }))
+        }
         .Inspect(peer) => {
+            app.machines.inspect_node = false
             if app.machines.inspect == .Some(peer.clone()) { app.machines.inspect = .None }
             else { app.machines.inspect = .Some(move peer) }
         }
@@ -551,6 +600,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                 .Core(.Diagnosis { diagnosis }) => app.machines.report = .Some(diagnosis.clone())
                 .Core(.Pairing { pairing }) => {
                     if app.machines.page == .Pair {
+                        app.machines.pair_options = false
                         app.machines.code = ftll.design.pairing_code(pairing.link)
                         app.machines.pairing = .Some(pairing.clone())
                     }

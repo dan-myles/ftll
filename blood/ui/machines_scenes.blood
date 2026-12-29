@@ -8,6 +8,9 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         if name == "motion-boat-settings" { app.preferences.disconnecting = true }
         return .Some(move app)
     }
+    if name == "motion-baku" { return machines_area_scene("fleet-baku-installing",dark) }
+    if name == "motion-builds" { return machines_area_scene("fleet-builds",dark) }
+    if name == "motion-ssh" { return machines_area_scene("machines-ssh-progress",dark) }
     let names: Vec<str> = [
         "machines-connect", "machines-connect-nearby", "machines-connect-link", "machines-connect-asking",
         "machines", "machines-map", "machines-map-quiet", "machines-satellite",
@@ -28,8 +31,8 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     ]
     if !names.contains(name) { return .None }
     let panel = name == "fleet-thread-device" || name == "fleet-thread-builds"
-    let overview = name == "host-picker" || name == "repo-preparing" || name == "boat-setup" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
-    let .Some(app) = (if panel || overview || name == "machines-picker" { scene("streaming",dark) } else { side_area_scene("sidebar", dark) }) else { return .None }
+    let overview = (name.starts_with("boat") && name != "boat-machines") || name == "motion-boat" || name.starts_with("machines-ssh") || name.starts_with("machines-pair") || name == "machines-rename" || name == "machines-remirror" || name == "machines-actions" || name == "machines-diverged" || name == "host-picker" || name == "repo-preparing" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
+    let .Some(app) = (if overview || name == "machines-client" || name == "machines-picker" || name.starts_with("fleet-") || name.starts_with("machines-map") || name.starts_with("boat") || name.starts_with("motion-") && name != "motion-move" || name == "machines-list" || name == "machines-satellite" { scene("streaming",dark) } else { side_area_scene("sidebar", dark) }) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
     app.nav.page = .Some(Route { area: .Machines, path: name.clone() })
     if panel {
@@ -68,7 +71,10 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "machines-map-local" || name == "machines-map-one" { labels = ["Iris"]; f.devices.clear(); f.you = .None }
     if name == "machines-map-one" { labels.push("studio") }
     if name == "machines-map-viewer" { f.admin = false; f.devices.clear() }
-    if name == "machines-list" || name == "fleet-machines" { labels.push("boat-3f9a2c"); labels.push("forge") }
+    if name == "machines-list" { labels = ["Iris","forge","studio","boat-1"] }
+    if name == "machines-map-viewer" { labels = ["Iris","forge","studio","boat-1"]; app.machines.inspect = .Some(.Viewer) }
+    if name == "machines-client" { labels = ["Iris"] }
+    if name == "machines-ssh-joined" { labels.push("forge") }
     for label in labels {
         if name == "state-no-machines" { break }
         let local = label == "Iris"
@@ -79,15 +85,21 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             arch: if label == "studio" { "x86_64" } else { "aarch64" }, software: "ftll 0.1.0", log: ftll.protocol.LogId { value: id.clone() },
             last_seen: 0, status: if online { .Online } else { .Offline }, route: if local { .Some(.Local) } else if label == "studio" { .Some(.RelayedCommander) } else if online { .Some(.Direct) } else { .None }
         }
-        let roles = ftll.protocol.fleet.Roles { build: !local && label != "pi", build_slots: 4, devices: !local && label != "pi" }
+        let roles = ftll.protocol.fleet.Roles { build: (name == "fleet-builds" && local) || !local && label != "pi", build_slots: 4, devices: !local && label != "pi" }
         let tags: Vec<ftll.protocol.fleet.Label> = []
         if label.starts_with("boat-") { tags.push(ftll.protocol.fleet.Label { key: "provider", value: .Some("boat"), detected: .Some(true) }) }
         f.machines.push(ftll.protocol.machine.FleetMachine { machine: move m, host: .Some(ftll.protocol.fleet.Host { roles, labels: tags, device_capacity: 6 }) })
     }
-    if name == "machines-satellite" || name == "machines-actions" || name == "machines-threads" || name == "machines-config" || name == "fleet-machines" {
+    if name == "machines-satellite" || name == "machines-actions" || name == "machines-threads" || name == "machines-config" {
         app.machines.selected = "studio"
         f.machines[1].history = [0,0,1,2,1,2,4,3,2,1,0,0,1,2,2,3,4,4,3,2,2,1,1,0]
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "sat" }, role: .Satellite, status: .Active, name: "studio", created: 0 })
+    }
+    if name == "fleet-machines" { app.preferences.local = true }
+    if name == "machines-actions" {
+        app.machines.selected = ""
+        app.machines.actions = .Some(("studio",1138.0,580.0))
+        app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "machine-actions" })
     }
     if name == "machines-config" {
         let items: Map<str,u32> = Map.new()
@@ -105,13 +117,12 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         app.machines.page = .Versions
         app.machines.versions = .Some(ftll.protocol.UpdateStatus { current: "0.1.0", channel: "nightly", auto: false, window: "", available: .Some(ftll.protocol.UpdateAvailable { version: "0.2.0", tag: "v0.2.0", notes: "A new release is available." }), machines: [ftll.protocol.MachineVersion { machine: e.machine.id.clone(), name: e.machine.name.clone(), version: .Some(e.machine.software.clone()), online: e.machine.status == .Online } for e in f.machines] })
     }
-    if name == "machines-map-link" { app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" })) }
+    if name == "machines-map-link" { app.machines.inspect = .Some(.Viewer) }
     if name == "machines-map-node" {
-        app.machines.zoom = 1.1
-        app.machines.zoom_target = 1.1
-        app.machines.inspect = .Some(.Viewer)
+        app.machines.inspect_node = true
+        app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" }))
     }
-    if name == "motion-fleet-map" { app.machines.tick = 17 }
+    if name == "motion-fleet-map" { app.machines.tick = 17; app.machines.inspect = .Some(.Machine(ftll.protocol.MachineId { value: "studio" })) }
     if app.machines.page == .Map && name != "machines-map-quiet" && name != "machines-map-local" {
         let rate = ftll.protocol.flows.Rate { kind: .Files, out_bytes: 2600000, in_bytes: 0, out_messages: 1, in_messages: 0 }
         app.machines.flows = .Some(ftll.protocol.flows.Flows { at_: 0, links: [
@@ -127,10 +138,15 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         let state: ftll.protocol.fleet.BuildState = match id { "iOS tests" => .Failed, "Android release" => .Succeeded, "cargo test --workspace" => .Queued, _ => .Running }
         activity.builds.push(ftll.protocol.fleet.Build { id: id.clone(), thread: thread.clone(), host: .Some(host.clone()), command: id.clone(), commit: "4f2a9c1", dirty: true, state, queued_at: 0, project: ftll.protocol.ProjectId { value: "ftll" } })
     }
+    activity.builds[0].started_at = .Some(app.now_ms-48000)
+    activity.builds[1].started_at = .Some(app.now_ms-134000)
+    activity.builds[1].host = .Some(ftll.protocol.MachineId { value: "iris" })
     activity.builds[1].progress = .Some(ftll.protocol.fleet.BuildProgress { completed: 36, total: 40 })
     if name == "fleet-builds" || name == "fleet-thread-builds" {
+        activity.builds[1].target = .Some("iOS simulator")
+        activity.builds[1].command = "xcodebuild -scheme FTLL -destination 'platform=iOS Simulator,name=iPhone 16 Pro' build"
         app.machines.build = "iOS simulator"
-        app.machines.log = "xcodebuild -scheme FTLL -destination 'platform=iOS Simulator'\nCompileSwiftSources arm64\nLink FTLL.app"
+        app.machines.log = "CompileSwiftSources arm64\nCompileC static.o arm64\nLd Trips.app/Trips normal arm64"
     }
     for id in ["iPhone 16 Pro", "Pixel 9"] {
         let ios = id == "iPhone 16 Pro"
@@ -204,7 +220,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         }
     }
     if name == "machines-approve" {
-        app.machines.change = .Some(MachineChange { action: "Approve", title: "Approve build-box?", detail: "Only approve if both screens show “cedar banjo atlas cliff amber cloud”. This satellite will join your fleet.", command: .Machine(.DeviceApprove { device: f.devices[0].id.clone(), scopes: .Some([]) }) })
+        app.machines.change = .Some(MachineChange { action: "They match, let it in", title: "Let build-box join?", detail: "Compare these six words with build-box. Only approve if they match in this order. This satellite will join your fleet.", command: .Machine(.DeviceApprove { device: f.devices[0].id.clone(), scopes: .Some([]) }) })
     }
     if name == "machines-client" || name == "motion-machines" {
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "client" }, name: "MacBook", role: .Client, status: .Active, created: 0, links: 2 })
@@ -215,30 +231,38 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "tablet" }, name: "iPad", role: .Client, status: .Active, created: 0 })
         app.machines.change = .Some(MachineChange { action: "Disconnect", title: "Disconnect MacBook?", detail: "This revokes access. The client must pair again to reconnect.", command: .Machine(.DeviceRevoke { device: move id }) })
     }
-    if name == "machines-rename" { app.machines.page = .Rename; app.machines.selected = "studio" }
+    if name == "machines-rename" { app.machines.page = .Rename; app.machines.selected = "studio"; app.machines.edit = "Design studio" }
     if name == "machines-pair-link" || name == "machines-pair" {
         app.machines.page = .Pair
-        let link = "ftll://pair/example-invalid"
+        let link = "ftll://pair/example-invalid?construct=iris.invalid&code=example-only-no-access-0123456789abcdef0123456789abcdef&fingerprint=example-0123456789abcdef0123456789abcdef0123456789abcdef"
         app.machines.code = ftll.design.pairing_code(link)
-        app.machines.pairing = .Some(ftll.protocol.machine.Pairing { link, role: .Satellite, expires: app.now_ms+300000, fingerprint: "example" })
-        if name == "machines-pair-link" { app.machines.code = .None }
+        app.machines.pairing = .Some(ftll.protocol.machine.Pairing { link, role: .Satellite, expires: app.now_ms+900000, fingerprint: "example" })
+        if name == "machines-pair-link" { app.machines.reveal_link = false }
     }
+    if name.starts_with("machines-ssh") { app.machines.ssh_progress = name != "machines-ssh"; app.machines.edit = "dan@forge.lan" }
     if name == "machines-ssh-joined" || name == "machines-ssh-progress" {
         let done = name.ends_with("joined")
         app.machines.page = .Ssh
-        app.machines.edit = "build@studio"
-        f.ssh.push(ftll.protocol.machine.SshJob { target: "build@studio", install: true, started: 0, done: .Some(done), machine: if done { .Some(host.clone()) } else { .None },
+        f.ssh.push(ftll.protocol.machine.SshJob { target: "dan@forge.lan", install: true, started: 0, done: .Some(done), machine: if done { .Some(ftll.protocol.MachineId { value: "forge" }) } else { .None },
             steps: [ftll.protocol.machine.SshLine { step: .Verified, state: .Done, text: "Host identity verified" },
-                ftll.protocol.machine.SshLine { step: if done { .Online } else { .Copy }, state: if done { .Done } else { .Running }, text: if done { "studio joined the fleet" } else { "Copying FTLL" }, transfer: if done { .None } else { .Some(ftll.protocol.machine.Transfer { sent: 17, total: 40 }) } }] })
+                ftll.protocol.machine.SshLine { step: if done { .Online } else { .Copy }, state: if done { .Done } else { .Running }, text: if done { "Satellite online" } else { "Copying FTLL" }, transfer: if done { .None } else { .Some(ftll.protocol.machine.Transfer { sent: 17825792, total: 42991616 }) } }] })
+    }
+    if name == "machines-ssh-joined" {
+        f.ssh[0].steps = [
+            ftll.protocol.machine.SshLine { step: .Reach, state: .Done, text: "Connect to forge" },
+            ftll.protocol.machine.SshLine { step: .Verified, state: .Done, text: "Check platform · Linux x86_64" },
+            ftll.protocol.machine.SshLine { step: .Copy, state: .Done, text: "Copy FTLL" },
+            ftll.protocol.machine.SshLine { step: .Link, state: .Done, text: "Join fleet" },
+            ftll.protocol.machine.SshLine { step: .Online, state: .Done, text: "Satellite online" }
+        ]
     }
     if name == "machines-remirror" {
-        app.machines.selected = "studio"
         app.machines.change = .Some(MachineChange { action: "Rebuild mirror", title: "Rebuild the mirror for studio?", detail: "The Construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost.", command: .Machine(.Remirror { machine: host.clone() }) })
     }
     if name == "machines-diverged" || name == "machines-remirror" { f.machines[1].machine.diverged = .Some(ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: 120 }, reason: "The machine log changed. Review its history before rebuilding the mirror." }) }
     if name == "machines-ssh-failed" {
         app.machines.page = .Ssh
-        f.ssh.push(ftll.protocol.machine.SshJob { target: "studio", install: true, started: 0, steps: [], failure: .Some(ftll.protocol.machine.SshFailure { problem: .HostKey, message: "SSH host key changed.", fix: "Verify the new fingerprint with the machine owner before reconnecting." }) })
+        f.ssh.push(ftll.protocol.machine.SshJob { target: "dan@forge.lan", install: true, started: 0, steps: [], failure: .Some(ftll.protocol.machine.SshFailure { problem: .AuthRefused, message: "SSH login refused", fix: "Check the account and host name.", said: .Some("dan@forge.lan\nPermission denied (publickey,password,keyboard-interactive)."), run: ["ssh dan@forge.lan"] }) })
     }
     if name.starts_with("move-") || name == "motion-move" || name == "machines-offline-thread" || name == "machines-picker" || name == "machines-threads" || name == "machines-actions" {
         let source = f.machines[0].machine.id.clone()
@@ -275,8 +299,8 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             }
         }
     }
-    if name.starts_with("boat") || name == "motion-boat" {
-        app.machines.page = .Rent
+    if (name.starts_with("boat") && name != "boat-machines") || name == "motion-boat" {
+        app.machines.page = .Hosts
         let guard = ftll.protocol.provision.Guard { ttl_default_secs: 3600, ttl_max_secs: 28800, auto_extend: false, sizes: ["small", "default"], max_running: 2, monthly_cap_micro_dollars: 20000000 }
         let provider = ftll.protocol.provision.Provider { name: "mock", connected: true, guard, spent_micro_dollars: 1240000, warn: false }
         let machine = ftll.protocol.provision.Rented { id: "mock-1", name: "boat-71be04", provider: "mock", size: "small", duties: ["builds"], provider_state: "running", health: "offline", cost_micro_dollars: 54000, created_at: 0, ready: false }
@@ -296,20 +320,19 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             }
         }
         if name == "boat-machines" {
-            app.machines.page = .Hosts
+            app.machines.page = .Rent
             machine.machine = .Some(host.clone())
             f.machines[1].machine.name = machine.name.clone()
         }
         f.rent = .Some(ftll.protocol.provision.Rent { provider, machines: [machine] })
-        if name == "boat-confirm" {
+        if name == "boat-confirm" || name == "boat-machines" {
             let stopped = ftll.protocol.provision.Rented { id: "mock-2", name: "boat-c02d55", provider: "mock", size: "small", duties: ["builds"], provider_state: "stopped", health: "offline", cost_micro_dollars: 32000, created_at: 0, ready: false }
             if f.rent is .Some(r) {
                 let list = r.clone()
                 list.machines.push(stopped.clone())
                 f.rent = .Some(move list)
             }
-            app.machines.page = .Rent
-            app.machines.change = .Some(delete_rental(stopped))
+            if name == "boat-confirm" { app.machines.change = .Some(delete_rental(stopped)) }
         } else if name == "boat-add" || name == "boat-review" {
             app.machines.page = .AddRent
             app.machines.edit = "build-box"

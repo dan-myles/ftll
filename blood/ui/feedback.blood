@@ -178,12 +178,19 @@ priv fn feedback_counts(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, tit
 priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let f = app.files.feedback
-    let wide = v.width() >= 840.0
-    v.col("feedback", ui.Box { h: .Fill }) { mut v =>
+    let wide = v.width() >= 1100.0
+    v.col("feedback", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.palette.background) }) }) { mut v =>
         ftll.design.top_bar(mut v, t, "bar", if f.issue is .Some(issue) { "Issues / #${issue.summary.seq}" } else { t.word("Issues") }) { mut v =>
             if f.issue.is_some() { icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("All issues"), .Files(.Feedback(.Back))) }
             if f.request.is_some() { ftll.design.label(mut v, t, "loading", t.word("Loading…"), ftll.design.TEXT_UI, t.ink2) }
             v.spacer("fill", .Fill, .Hug)
+            if f.issue is .Some(issue) {
+                let info = issue.summary
+                if info.task is .Some(link) {
+                    feedback_button(mut v,t,"task","Open task",.Board(info.seq,link.seq))
+                    if link.done { ftll.design.label(mut v,t,"done","done",ftll.design.TEXT_FIGURE,t.ink2) }
+                } else { feedback_button(mut v,t,"task","Make a task",.Task(info.seq),true) }
+            }
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close issues"), .CloseArea(.Page))
         }
         if !f.note.is_empty() { ftll.design.paragraph(mut v, t, "notice", f.note, t.failure) }
@@ -198,12 +205,12 @@ priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
             return
         }
         v.row("columns", ui.Box { h: .Fill }) { mut v =>
-            v.col("main", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(if wide { 32.0 } else { 14.0 }) }) { mut v =>
-                if f.issue is .Some(issue) { issue_view(mut v, t, f, issue, wide) }
-                else { feedback_list_view(mut v, t, f, wide) }
+            v.col("main", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(if wide { 36.0 } else { 14.0 }) }) { mut v =>
+                if f.issue is .Some(issue) { issue_view(mut v, t, f, issue, wide,app.now_ms) }
+                else { feedback_list_view(mut v, t, f, wide,app.now_ms) }
             }
             if wide {
-                v.scroll("side", ui.Box { w: .Fixed(326.0), h: .Fill, pad: ui.Insets.all(24.0), gap: 16.0, style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
+                v.scroll("side", ui.Box { w: .Fixed(if f.issue.is_some() { 354.0 } else { 332.0 }), h: .Fill, pad: ui.Insets.xy(26.0,36.0), gap: 20.0, style: v.style(ui.Style { bg: .Some(t.palette.sidebar) }) }) { mut v =>
                     if f.issue is .Some(issue) { issue_controls(mut v, t, f, issue) }
                     else if f.page is .Some(page) { feedback_stats(mut v, t, page.stats) }
                 }
@@ -227,7 +234,10 @@ priv fn feedback_bars(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title
 
 priv fn feedback_stats(mut v: ui.View<Msg>, t: ftll.design.Theme, stats: ftll.protocol.feedback.Stats) {
     ftll.design.label(mut v, t, "title", t.word("Open reports"), ftll.design.TEXT_TITLE, t.ink)
-    ftll.design.heading(mut v, t, "totals", "${stats.reports}", "Reports across ${stats.open} issues")
+    v.row("totals",ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        ftll.design.label(mut v,t,"count","${stats.reports}",ftll.design.BRAND_PAGE_TITLE,t.ink)
+        ftll.design.label(mut v,t,"about","reports across ${stats.open} issues",ftll.design.TEXT_UI,t.ink2)
+    }
     feedback_bars(mut v, t, "machines", t.word("By machine"), stats.by_machine, stats.reports)
     feedback_bars(mut v, t, "models", t.word("By agent"), stats.by_model, stats.reports)
     ftll.design.heading(mut v, t, "work", t.word("Workarounds"), "${stats.with_workaround} of ${stats.open} issues have a workaround")
@@ -236,36 +246,51 @@ priv fn feedback_stats(mut v: ui.View<Msg>, t: ftll.design.Theme, stats: ftll.pr
     feedback_counts(mut v, t, "tags", t.word("Tags"), stats.tags)
 }
 
-priv fn feedback_list_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, wide: bool) {
+priv fn feedback_list_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, wide: bool, now: i64) {
     ftll.design.label(mut v, t, "heading", t.word("Issues"), ftll.design.FONT_DISPLAY, t.ink)
     ftll.design.paragraph(mut v, t, "about", t.word("Reports from agents across your fleet."), t.ink2)
-    ftll.design.field(mut v, t, "query", t.word("Search issues"), f.query.text, |move s| .Files(.Feedback(.Query(move s))))
-    v.on_key(.Enter, ui.Mods {}, .Files(.Feedback(.Page(0))))
-    v.row("filters", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        feedback_button(mut v, t, "open", t.word("Open"), .Scope(.Open), f.query.scope == .Open)
-        feedback_button(mut v, t, "closed", t.word("Closed"), .Scope(.Closed), f.query.scope == .Closed)
-        feedback_button(mut v, t, "all", t.word("All"), .Scope(.All), f.query.scope == .All)
-        feedback_button(mut v, t, "work", t.word("Workarounds"), .Filter, f.query.workarounds)
-        feedback_button(mut v, t, "sort", if f.query.sort == .Priority { t.word("Priority") } else { t.word("Newest") }, .Sort)
+    v.row("search",ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        ftll.design.field(mut v,t,"query",t.word("Search issues"),f.query.text,|move s| .Files(.Feedback(.Query(move s))))
+        v.on_key(.Enter,ui.Mods {},.Files(.Feedback(.Page(0))))
+        feedback_button(mut v,t,"sort",if f.query.sort == .Priority { t.word("Priority") } else { t.word("Newest") },.Sort)
     }
     if f.page is .Some(page) {
-        v.row("statuses", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        let open = page.stats.open
+        let closed = page.stats.closed
+        let choice = match f.query.scope { .Open => 0u64, .Closed => 1u64, .All => 2u64 }
+        ftll.design.tabs(mut v,t,"scope",["${t.word("Open")} $open","${t.word("Closed")} $closed","${t.word("All")} ${open.to_u64()+closed.to_u64()}"],choice) { i =>
+            .Files(.Feedback(.Scope(if i == 0 { .Open } else if i == 1 { .Closed } else { .All })))
+        }
+        ftll.design.rule(mut v,t,"divider")
+        v.row("statuses",ui.Box { gap: 6.0 }) { mut v =>
             for status in ftll.protocol.feedback.Status.all() {
+                if status == .Closed { continue }
                 let count = page.stats.statuses.lookup(status.name()) ?? 0
-                feedback_button(mut v, t, status.name(), "${feedback_status(status)}  $count", .ByStatus(status), f.query.statuses.contains(status))
+                feedback_button(mut v,t,status.name(),"${feedback_status(status)}  $count",.ByStatus(status),f.query.statuses.contains(status))
             }
         }
-        let total = if page.total == 1 { "1 issue" } else { "${page.total} issues" }
-        ftll.design.heading(mut v, t, "stats", total, "${page.stats.open} open · ${page.stats.closed} closed · ${page.stats.reports} reports · ${page.stats.with_workaround} with workarounds")
+        v.row("workarounds",ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ftll.design.label(mut v,t,"label","Workarounds only",ftll.design.TEXT_UI,t.ink)
+            ftll.design.switch(mut v,t,"work","Workarounds only",f.query.workarounds,.Files(.Feedback(.Filter)))
+        }
         v.scroll("results-${page.query.offset}", ui.Box { h: .Fill }) { mut v =>
             if page.issues.is_empty() { ftll.design.heading(mut v, t, "empty", t.word("No issues match these filters")) }
             for issue in page.issues {
-                let progress = if issue.cleanup is .Some(state) { cleanup_label(state) } else { feedback_status(issue.status) }
-                ftll.design.row(mut v, t, "issue-${issue.seq}", issue.title, ftll.design.Row {
-                    meta: "P${issue.priority} · $progress",
-                    detail: "#${issue.seq} · ${issue.reporter} · ${issue.reports} reports · ${issue.comments} comments",
-                    height: 86.0
-                })
+                let detail = issue.reporter.clone()
+                if issue.reports > 1 { detail.push(" · ${issue.reports} reports") }
+                if issue.has_workaround { detail.push(" · Workaround") }
+                if issue.comments > 0 { detail.push(" · ${issue.comments} comments") }
+                if !issue.tags.is_empty() { detail.push(" · ${std.text.join(issue.tags,", ")}") }
+                ftll.design.rule(mut v,t,"line-${issue.seq}")
+                v.row("issue-${issue.seq}",ui.Box { gap: 10.0, min_h: 90.0, pad: ui.Insets.xy(0.0,15.0) }) { mut v =>
+                    ftll.design.label(mut v,t,"id","#${issue.seq}  P${issue.priority}",ftll.design.TEXT_FIGURE,t.ink2)
+                    v.col("body",ui.Box { gap: 6.0 }) { mut v =>
+                        v.text_box("title",issue.title,.Fill,.Fixed(t.font(ftll.design.TEXT_READ_STRONG).line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_READ_STRONG),color: .Some(t.ink) }))
+                        if issue.cleanup is .Some(state) { ftll.design.label(mut v,t,"cleanup",cleanup_label(state),ftll.design.TEXT_UI,t.palette.signal) }
+                        ftll.design.paragraph(mut v,t,"detail",detail,t.ink2,ftll.design.TEXT_UI)
+                    }
+                    ftll.design.label(mut v,t,"age",side_age(now,issue.updated),ftll.design.TEXT_FIGURE,t.ink2)
+                }
                 v.on_click(.Files(.Feedback(.Read(issue.seq))))
             }
             if !wide { feedback_stats(mut v, t, page.stats) }
@@ -279,10 +304,10 @@ priv fn feedback_list_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: Feedbac
 
 priv fn cleanup_label(state: ftll.protocol.feedback.Cleanup) -> str {
     match state {
-        .Activation => "Cleanup needs approval"
-        .NeedsYou => "Cleanup needs you"
+        .Activation => "Waiting for activation"
+        .NeedsYou => "Needs you"
         .Queued => "Cleanup queued"
-        .Fixing => "Fix in progress"
+        .Fixing => "Being fixed"
         .Fixed => "Fix ready for review"
     }
 }
@@ -317,9 +342,10 @@ priv fn issue_controls(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPan
     v.row("priority", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
         for n in 0..4 { feedback_button(mut v, t, "priority-$n", "P$n", .Priority(id, n.to_u8()), n == info.priority.to_u64()) }
     }
+    ftll.design.label(mut v,t,"tag-label",t.word("Tags"),ftll.design.TEXT_UI_STRONG,t.ink)
     v.row("tags", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.field(mut v, t, "tags", t.word("Comma-separated tags"), f.tags, |move s| .Files(.Feedback(.Tags(id, move s))))
-        feedback_button(mut v, t, "save", t.word("Save tags"), .SaveTags(id))
+        if f.tags != std.text.join(info.tags,", ") { feedback_button(mut v,t,"save",t.word("Save tags"),.SaveTags(id)) }
     }
     v.row("cleanup-setting", ui.Box { align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "label", t.word("Automatic cleanup"), ftll.design.TEXT_UI_STRONG, t.ink)
@@ -327,13 +353,12 @@ priv fn issue_controls(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPan
         ftll.design.switch(mut v, t, "automatic", t.word("Automatic cleanup"), info.automatic_cleanup, .Files(.Feedback(.Cleanup(id, !info.automatic_cleanup))))
     }
     cleanup_view(mut v, t, info)
-    if info.task is .Some(link) { feedback_button(mut v, t, "board", "Open task #${link.seq}", .Board(id, link.seq)) }
-    else { feedback_button(mut v, t, "create", t.word("Create task"), .Task(id)) }
     if !issue.filed.is_empty() {
         let report = issue.filed[0]
         ftll.design.rule(mut v, t, "edge")
         ftll.design.label(mut v, t, "report", t.word("Latest report"), ftll.design.TEXT_READ_STRONG, t.ink)
         ftll.design.row(mut v, t, "model", t.word("Model"), ftll.design.Row { meta: report.model.clone() ?? report.backend.clone() })
+        ftll.design.row(mut v,t,"harness","Harness",ftll.design.Row { meta: report.backend.clone() })
         ftll.design.row(mut v, t, "machine", t.word("Machine"), ftll.design.Row { meta: report.machine.value.clone() })
         ftll.design.row(mut v, t, "health", t.word("Health"), ftll.design.Row { meta: report.health.clone() })
         if report.checkout is .Some(c) {
@@ -344,12 +369,19 @@ priv fn issue_controls(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPan
     }
 }
 
-priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, issue: ftll.protocol.feedback.Issue, wide: bool) {
+priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, issue: ftll.protocol.feedback.Issue, wide: bool, now: i64) {
     let info = issue.summary
     let id = info.seq
     v.scroll("issue-$id", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
         ftll.design.paragraph(mut v, t, "title", info.title, t.ink, ftll.design.FONT_DISPLAY)
-        ftll.design.paragraph(mut v, t, "reporter", "Reported ${info.reports} times · ${info.reporter}", t.ink2)
+        let age = side_age(now,info.created)
+        let reporter = "Reported ${info.reports} times · First seen $age"
+        if age != "now" { reporter.push(" ago") }
+        for report in issue.filed { if report.at_ == info.created { reporter.push(" on ${report.machine.value}"); break } }
+        ftll.design.paragraph(mut v,t,"reporter",reporter,t.ink2)
+        if info.cleanup is .Some(state) {
+            ftll.design.label(mut v,t,"cleanup",cleanup_label(state),ftll.design.TEXT_UI,if state is .Fixed || state is .Fixing { t.live } else { t.palette.signal })
+        }
         v.row("status", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             for status in ftll.protocol.feedback.Status.all() {
                 feedback_button(mut v, t, status.name(), feedback_status(status), .Status(id, status), status == info.status)
@@ -358,29 +390,41 @@ priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, 
         ftll.design.label(mut v, t, "intent-label", t.word("What the agent was doing"), ftll.design.TEXT_READ_STRONG, t.ink)
         ftll.design.paragraph(mut v, t, "intent", issue.intent, t.ink)
         ftll.design.label(mut v, t, "details-label", t.word("What happened"), ftll.design.TEXT_READ_STRONG, t.ink)
-        ftll.design.paragraph(mut v, t, "details", issue.details, t.ink)
+        v.col("error",ui.Box { pad: ui.Insets.all(14.0), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+            ftll.design.paragraph(mut v,t,"details",issue.details,t.ink,ftll.design.TEXT_CODE)
+        }
         if issue.workaround is .Some(text) {
             ftll.design.label(mut v, t, "workaround-label", t.word("Workaround"), ftll.design.TEXT_READ_STRONG, t.ink)
             ftll.design.paragraph(mut v, t, "workaround", text, t.ink)
         }
         if !wide { issue_controls(mut v, t, f, issue) }
-        ftll.design.label(mut v, t, "reports", t.word("Reports"), ftll.design.TEXT_READ_STRONG, t.ink)
+        v.row("reports",ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v,t,"title",t.word("Reports"),ftll.design.TEXT_READ_STRONG,t.ink)
+            v.spacer("fill",.Fill,.Hug)
+            ftll.design.label(mut v,t,"count","${info.reports}",ftll.design.TEXT_FIGURE,t.ink2)
+        }
         for i in 0..issue.filed.len() {
             let report = issue.filed[i]
-            let extra = if report.checkout is .Some(c) { "${c.workspace} · ${c.branch.clone() ?? ""} · ${c.revision.clone() ?? ""}" } else { report.health.clone() }
-            ftll.design.row(mut v, t, "report-$i", report.who(), ftll.design.Row { detail: move extra, meta: t.word("Open thread"), height: ftll.design.SIZE_THREAD_TWO })
+            let extra = report.machine.value.clone()
+            if report.checkout is .Some(c) {
+                if c.branch is .Some(branch) { extra.push(" · $branch") }
+                if c.revision is .Some(revision) { extra.push(" · $revision") }
+            }
+            ftll.design.row(mut v,t,"report-$i",extra,ftll.design.Row { meta: t.word("Open thread"),height: 32.0 })
             v.on_click(.WatchThread(report.thread.clone()))
         }
-        ftll.design.heading(mut v, t, "discussion", t.word("Discussion"))
+        if !issue.discussion.is_empty() { ftll.design.heading(mut v,t,"discussion",t.word("Discussion")) }
         for n in 0..issue.discussion.len() {
             let comment = issue.discussion[n]
             ftll.design.paragraph(mut v, t, "comment-$n", "${comment.author} · ${comment.body}", t.ink2)
         }
         let draft = f.drafts.lookup(id) ?? ""
-        ftll.design.field(mut v, t, "comment", t.word("Add a comment"), draft, |move s| .Files(.Feedback(.Text(id, move s))))
+        v.row("compose",ui.Box { gap: 6.0,align: .Center }) { mut v =>
+            ftll.design.field(mut v,t,"comment",t.word("Add a comment"),draft,|move s| .Files(.Feedback(.Text(id,move s))))
+            feedback_button(mut v,t,"submit",t.word("Comment"),.Submit(id),true)
+        }
         v.row("send", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             feedback_button(mut v, t, "workaround", t.word("Workaround"), .Workaround(id), f.workaround)
-            feedback_button(mut v, t, "submit", t.word("Comment"), .Submit(id), true)
         }
         v.row("merge", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.field(mut v, t, "target", t.word("Duplicate of issue number"), f.merge, |move s| .Files(.Feedback(.MergeInto(id, move s))))

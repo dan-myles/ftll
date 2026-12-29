@@ -17,6 +17,8 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if place == .Sheet { machine_review(app,mut v); return }
     let t = app.theme
     let s = app.machines
+    let total: u64 = 0
+    if s.page != .Map { for row in app.side.list.rows { if !row.deleted && row.data.machine.is_some() { total += 1 } } }
     let tabs = [t.word("Map"), t.word("Machines"), t.word("Builds"), t.word("Devices")]
     let pages: Vec<MachinePage> = [.Map, .Hosts, .Builds, .Devices]
     let current = match s.page { .Map => 0u64, .Builds => 2u64, .Devices => 3u64, _ => 1u64 }
@@ -38,11 +40,11 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         v.row("nav", ui.Box { align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2) }) { mut v =>
             ftll.design.tabs(mut v, t, "tabs", tabs, current) { i => .Machines(.Page(pages[i])) }
             v.spacer("space", .Fill, .Hug)
-            if s.fleet is .Some(f) { ftll.design.label(mut v, t, "count", "${f.machines.len()} machines", ftll.design.TEXT_FIGURE, t.ink3) }
+            if s.fleet is .Some(f) { ftll.design.label(mut v, t, "count", if total > 0 { "${f.machines.len()} machines · $total threads" } else if f.machines.len() == 1 { "1 machine" } else { "${f.machines.len()} machines" }, ftll.design.TEXT_FIGURE, t.ink3) }
         }
         ftll.design.rule(mut v, t, "line")
         v.scroll("page-$current-${s.selected}", ui.Box { h: .Fill }) { mut v =>
-            v.col("content", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.col("content", ui.Box { pad: ui.Insets.xy(if v.width() >= 1060.0 && s.page != .Map { 42.0 } else { 24.0 }, 24.0), gap: if current == 1 { 6.0 } else { 12.0 } }) { mut v =>
                 if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
                 if !s.receipt.is_empty() { ftll.design.paragraph(mut v,t,"receipt",s.receipt,t.ink2) }
                 if s.pending != 0 { ftll.design.label(mut v, t, "pending", t.word("Waiting for the Construct…"), ftll.design.TEXT_UI, t.ink2) }
@@ -67,10 +69,21 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
     if !s.threads_on.is_empty() { machine_threads(app,mut v); return }
     if app.nav.sheet is .Some(route) && route.path == "connect" { machine_connect(app,mut v); return }
     let title = if s.change is .Some(c) { c.title.clone() } else {
-        match s.page { .Pair => t.word("Pair a machine"), .Ssh => t.word("Add over SSH"), .Rename => t.word("Rename machine"), _ => t.word("Add a Boat machine") }
+        if s.page == .Ssh && s.ssh_progress && s.fleet is .Some(f) {
+            for job in f.ssh {
+                if job.target != s.edit { continue }
+                if job.failure.is_some() { break "Couldn’t connect to ${job.target}" }
+                if job.machine is .Some(id) { break "${side_machine_name(app,.Some(id.clone()))} joined the fleet" }
+                break "Adding ${s.edit}"
+            } else { t.word("Add over SSH") }
+        }
+        else if s.page == .Rename && s.fleet is .Some(f) {
+            for entry in f.machines { if entry.machine.id.value == s.selected { break "Rename ${entry.machine.display_name()}" } } else { t.word("Rename machine") }
+        } else { match s.page { .Pair => t.word("Pair a machine"), .Ssh => t.word("Add over SSH"), .Rename => t.word("Rename machine"), _ => t.word("Add a Boat machine") } }
     }
     v.col("review", ui.Box { gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
-        v.row("heading", ui.Box { align: .Center }) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            if s.change is .Some(c) && c.command is .Machine(.DeviceApprove) { machine_art(s,t,1,48.0,true,mut v) }
             v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_TITLE) }))
             icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Cancel"),.CloseArea(.Sheet))
         }
@@ -88,7 +101,25 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
                         else if d.links > 1 { detail.push(" This closes all ${d.links} active links.") }
                     }
                 }
-                ftll.design.paragraph(mut v,t,"detail",detail,t.ink,ftll.design.TEXT_READ)
+                v.col("summary",ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
+                    ftll.design.paragraph(mut v,t,"detail",detail,t.ink,ftll.design.TEXT_READ)
+                    if c.command is .Machine(.Remirror) {
+                        ftll.design.paragraph(mut v,t,"effect","Files on the machine stay in place. Threads may disappear from the list until the mirror catches up.",t.ink2)
+                    }
+                    if c.command is .Fleet(.Setup { machine, tool }) && s.fleet is .Some(f) {
+                        if tool == .Simlock { ftll.design.paragraph(mut v,t,"purpose","Simlock lets agents lease simulators and stream their screens to this Mac.",t.ink2) }
+                        ftll.design.rule(mut v,t,"divider")
+                        for e in f.machines {
+                            let m = e.machine
+                            if m.id == machine { ftll.design.row(mut v,t,"target",m.display_name(),ftll.design.Row { detail: "${m.os} · ${m.arch}", meta: if m.status == .Online { t.word("Online") } else { t.word("Offline") } }) }
+                        }
+                    }
+                    if c.command is .Machine(.DeviceApprove { device, .. }) && s.fleet is .Some(f) {
+                        for d in f.devices {
+                            if d.id == device && d.phrase is .Some(words) { ftll.design.phrase(mut v,t,"words",words) }
+                        }
+                    }
+                }
             }
             ftll.design.rule(mut v,t,"line")
             v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -118,11 +149,11 @@ priv fn machine_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, titl
 priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.machines
-    if s.page == .Rent || s.page == .AddRent { rental_view(app, f, mut v); return }
+    if s.page == .Rent { rental_view(app, f, mut v); return }
     if s.page == .Builds || s.page == .Devices { activity_page(app, f, mut v); return }
     if s.page == .Map { machine_map(app, f, mut v); return }
     if s.page == .Versions { machine_actions(app, f, mut v); return }
-    if !s.selected.is_empty() {
+    if !s.selected.is_empty() && s.page != .Rename {
         machine_button(mut v, t, "overview", t.word("All machines"), .Page(.Hosts))
         for entry in f.machines {
             if entry.machine.id.value == s.selected { machine_details(app, f, entry, mut v); return }
@@ -132,23 +163,32 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     }
     let online: u64 = 0
     for entry in f.machines { if entry.machine.status == .Online { online += 1 } }
-    v.row("hero", ui.Box { align: .Center, gap: ftll.design.SPACE_X4, min_h: 110.0 }) { mut v =>
+    v.row("hero", ui.Box { align: .Center, gap: ftll.design.SPACE_X4, min_h: 154.0 }) { mut v =>
         machine_art(s, t, 0, 90.0, true, mut v)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             if app.preferences.local {
                 ftll.design.paragraph(mut v,t,"title",t.word("This Mac runs your Construct"),t.ink,ftll.design.BRAND_PAGE_TITLE)
-                ftll.design.label(mut v,t,"summary","${f.commander} · $online online",ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"purpose","Your construct runs threads here.",ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"summary","${f.machines.len()} machines, $online online",ftll.design.TEXT_CAPTION,t.ink2)
             } else {
-                ftll.design.label(mut v,t,"title",f.commander,ftll.design.BRAND_PAGE_TITLE,t.ink)
+                ftll.design.paragraph(mut v,t,"title","Connected to your construct on ${f.commander}",t.ink,ftll.design.BRAND_PAGE_TITLE)
                 ftll.design.label(mut v,t,"summary","Construct · $online online",ftll.design.TEXT_UI,t.ink2)
             }
         }
         ftll.design.button(mut v,t,"change",t.word("Change construct…"),.Machines(.ChangeConstruct),ftll.design.Button { tone: .Quiet })
         if f.admin { machine_button(mut v, t, "ssh", t.word("Add over SSH"), .Page(.Ssh)) }
     }
-    pending_machines(f, t, mut v)
-    ftll.design.rule(mut v, t, "line")
+    let waiting = f.admin && (for d in f.devices { if d.status == .Pending { break true } } else { false })
+    if waiting {
+        v.row("waiting",ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.label(mut v,t,"index","01",ftll.design.TEXT_FIGURE,t.ink3)
+            ftll.design.heading(mut v,t,"title","Waiting for you")
+        }
+        pending_machines(f,t,mut v)
+        v.spacer("after",.Fill,.Fixed(6.0))
+    }
     v.row("section", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v,t,"index",if waiting { "02" } else { "01" },ftll.design.TEXT_FIGURE,t.ink3)
         ftll.design.heading(mut v, t, "title", t.word("Machines"))
         machine_button(mut v, t, "versions", t.word("Versions"), .Page(.Versions))
         if f.admin { machine_button(mut v, t, "rent", t.word("Rented machines"), .Page(.Rent)) }
@@ -173,8 +213,19 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
                     ftll.design.rule(mut v, t, "top")
                     let state: ftll.design.Status = if m.status == .Offline { .Offline } else if m.diverged.is_some() { .Failed } else { .Online }
                     let kind = if m.status == .Offline { t.word("Offline") } else if f.home == .Some(m.id.clone()) { t.word("Construct") } else { t.word("Satellite") }
-                    ftll.design.row(mut v, t, "host", m.display_name(), ftll.design.Row { status: .Some(state), glyph: ftll.design.GLYPH_SERVER, detail: "${m.os} ${m.arch} · $kind", meta: t.word("Details ›") })
-                    v.on_click(.Machines(.Host(m.id.value.clone())))
+                    v.row("host",ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: 66.0 }) { mut v =>
+                        machine_art(s,t,if f.home == .Some(m.id.clone()) { 0 } else { machine_icon(entry) },48.0,m.status == .Online,mut v)
+                        ftll.design.row(mut v,t,"name",m.display_name(),ftll.design.Row { status: .Some(state), detail: "${m.os} ${m.arch} · $kind", meta: t.word("Details ›") })
+                        v.on_click(.Machines(.Host(m.id.value.clone())))
+                        v.col("more",ui.Box { w: .Fixed(28.0), h: .Fixed(32.0), justify: .Center, align: .Center }) { mut v =>
+                            ftll.design.icon(mut v,"dots",ftll.design.GLYPH_ELLIPSIS,t.ink2)
+                        }
+                        v.on_input { move ev =>
+                            if ev.kind is .Down { button: .Left, .. } { return .Send(.Machines(.Actions(m.id.value.clone(),ev.rect.x+ev.rect.w,ev.rect.y))) }
+                            .Pass
+                        }
+                        v.describe_click_label("Actions for ${m.display_name()}")
+                    }
                     if entry.host is .Some(h) { machine_roles(t, m, h, f.admin, mut v) }
                     machine_health(app, entry, mut v)
                     let count = counts.lookup(m.id.value) ?? 0
@@ -183,6 +234,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
             }
         }
     }
+    if f.admin && f.rent is .Some(r) && !r.machines.is_empty() { rental_view(app,f,mut v) }
     for d in f.devices {
         if d.status != .Active || d.role != .Client { continue }
         v.row("client-${d.id.value}", ui.Box { align: .Center }) { mut v =>
@@ -238,7 +290,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
         machine_art(app.machines, t, if home { 0 } else { machine_icon(entry) }, 56.0, online, mut v)
         ftll.design.label(mut v, t, "title", name, ftll.design.BRAND_PAGE_TITLE, t.ink)
         v.spacer("space", .Fill, .Hug)
-        if f.admin { machine_button(mut v, t, "rename", t.word("Rename"), .Page(.Rename)) }
+        if f.admin { machine_button(mut v,t,"rename",t.word("Rename"),.RenameHost(m.id.value.clone())) }
     }
     machine_health(app, entry, mut v)
     if !home && m.last_mirrored is .Some(at) && at > 0 && at <= app.now_ms {
