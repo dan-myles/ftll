@@ -2,6 +2,8 @@ namespace ftll.ui
 
 test "Studio binds writes to the visible document and requires a store declaration" {
     let app = App { theme: ftll.design.theme(true), project_id: ftll.protocol.ProjectId { value: "p" } }
+    app.hub.project = app.project_id.clone()
+    app.hub.name = app.project.clone()
     app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
     let write = r#"{"v":1,"id":7,"op":"store.set","key":"name","value":"blue","project":"other","slug":"other"}"#
     app.hub.studio = StudioPage { project: app.project_id.clone(), slug: "mine", html: "", topics: studio_topics("<meta name='ftll-data' content='threads'>") }

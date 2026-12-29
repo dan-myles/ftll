@@ -49,7 +49,7 @@ priv fn board_follow(mut app: App) {
 }
 
 priv fn board_change(mut app: App, move command: ftll.protocol.hub.board.Command) {
-    if app.hub.board.pending != 0 || command.project() != app.project_id { return }
+    if app.hub.board.pending != 0 || command.project() != app.hub.project { return }
     let serial = area_request(mut app, .Hub, .Board(move command))
     app.hub.board.pending = serial
 }
@@ -63,7 +63,7 @@ priv fn board_cancel(mut board: ProjectBoard) {
 
 priv fn board_update(mut app: App, move action: BoardAction) {
     let project = app.hub.board.query.project.clone()
-    if project != app.project_id { return }
+    if project != app.hub.project { return }
     app.hub.problem = ""
     match move action {
         .Title(text) => { app.hub.board.title = move text; return }
@@ -244,7 +244,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v, t, "title", "Board", ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
-            ftll.design.label(mut v, t, "project", app.project, ftll.design.FONT_BODY, t.ink2)
+            ftll.design.label(mut v, t, "project", app.hub.name, ftll.design.FONT_BODY, t.ink2)
         }
         ftll.design.button(mut v, t, "new", if tasks { "New task" } else { "New post" }, .Hub(.Board(.Compose(.None))), ftll.design.Button { tone: .Primary })
     }

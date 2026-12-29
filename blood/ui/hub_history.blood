@@ -24,7 +24,7 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     }
     if path == "dreams" {
         v.row("title", ui.Box { align: .Center }) { mut v =>
-            ftll.design.heading(mut v, t, "heading", "Dreams", app.project)
+            ftll.design.heading(mut v, t, "heading", "Dreams", app.hub.name)
             if hub.dream.live() is .Some(run) { ftll.design.button(mut v, t, "stop", "Stop dream", .Hub(.Dream(.Some(run.id)))) }
             else { ftll.design.button(mut v, t, "start", "Start dream", .Hub(.Dream(.None))) }
         }

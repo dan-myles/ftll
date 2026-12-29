@@ -74,9 +74,9 @@ priv fn studio_topics(html: str) -> Vec<str> {
 
 pub fn hub_studio(app: App) -> Option<StudioSlot> {
     let page = app.hub.studio
-    if page.slug.is_empty() { return .None }
+    if app.hub.choosing || page.slug.is_empty() { return .None }
     let .Some(route) = app.nav.page else { return .None }
-    if route.area != .Hub || route.path != "artifacts" || page.project != app.project_id ||
+    if route.area != .Hub || route.path != "artifacts" || page.project != app.hub.project ||
         app.nav.sheet.is_some() || app.nav.panel.is_some() || app.preferences.open || app.palette.open || app.review.is_some() { return .None }
     let id = ui.key("page").child("layers").child("shell").child("area-page").child("studio")
     .Some(StudioSlot { generation: app.hub.generation, id })
@@ -117,7 +117,7 @@ priv fn studio_data(app: App, page: StudioPage, topic: str) -> str {
         }
         return std.json.encode(rows)
     }
-    let swarm = StudioSwarm { project: app.project.clone() }
+    let swarm = StudioSwarm { project: app.hub.name.clone() }
     for hub in app.hub.snapshot.hubs {
         if hub.project != page.project { continue }
         swarm.state = .Some(hub.state)

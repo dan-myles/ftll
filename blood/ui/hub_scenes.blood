@@ -1,10 +1,12 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    let extra: Vec<str> = ["hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming"]
+    let extra: Vec<str> = ["hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
     if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
+    app.hub.project = app.project_id.clone()
+    app.hub.name = app.project.clone()
     app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
     let shell = ftll.protocol.ShellSnapshot {
         seq: ftll.protocol.Seq { value: 1 },
@@ -46,6 +48,16 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             thread: .Some(shell.threads[1].id.clone()), started: 5700000, cap_at: 6900000, summary: .Some("Reviewing recent project activity") })
     }
     app.hub.snapshot.hubs.push(move hub)
+    if name == "hub-settings" {
+        app.nav.page = .Some(Route { area: .Hub, path: "overview" })
+        app.hub.manage = true
+        app.hub.goal = "Complete the project board."
+    }
+    if name == "hub-artifacts-html" || name == "hub-artifacts-share" {
+        app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+        app.hub.reader = Reader { title: "Project board", slug: "board", version: 1, kind: .Html, text: "<h1>Project board</h1>" }
+        if name == "hub-artifacts-share" { app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: .None, comments: 0 }) }
+    }
     if name == "hub-artifacts" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
         app.hub.reader.list.push(ftll.protocol.hub.artifact.Artifact {

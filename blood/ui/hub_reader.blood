@@ -1,0 +1,76 @@
+namespace ftll.ui
+
+pub enum ReaderAction {
+    Versions
+    Version(u64)
+    Resolve(u64, bool)
+    Pin(str, bool)
+    Archive(str, bool)
+    Archived
+    Source
+    Copy
+    Share(ftll.protocol.hub.artifact.Share)
+    CloseShare
+}
+
+priv struct ShareDetails {
+    generation: str
+    link: Option<str>
+    comments: u32
+}
+
+priv fn reader_action(mut app: App, move action: ReaderAction) {
+    let r = app.hub.reader
+    if r.request != 0 { return }
+    let project = app.hub.project.clone()
+    let slug = r.slug.clone()
+    let command: ftll.protocol.hub.artifact.Command = match move action {
+        .Versions => .History { project: move project, slug: move slug }
+        .Version(n) => .Read { project: move project, slug: move slug, version: .Some(n) }
+        .Resolve(comment, resolved) => .Resolve { project: move project, slug: move slug, comment, resolved }
+        .Pin(id, pinned) => .Pin { project: move project, slug: move id, pinned }
+        .Archive(id, archived) => .Archive { project: move project, slug: move id, archived }
+        .Archived => {
+            app.hub.reader.archived = !app.hub.reader.archived
+            .List { project: move project, archived: .Some(app.hub.reader.archived) }
+        }
+        .Share(share) => .Share { project: move project, slug: move slug, version: r.version, share: move share }
+        .CloseShare => { app.hub.reader.share = .None; return }
+        .Copy => { app.clipboard = .Some(r.text.clone()); return }
+        .Source => { app.hub.reader.source = !app.hub.reader.source; return }
+    }
+    artifact_request(mut app, move command)
+}
+
+priv fn reader_reset(mut hub: HubArea) {
+    if hub.reader.picture is .Some(art) { hub.release.push(art.id) }
+    hub.reader = Reader {}
+}
+
+priv fn reader_image(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if !app.hub.release.is_empty() {
+        let ids = std.mem.replace(mut app.hub.release, [])
+        for id in ids { window.release_image(id) }
+    }
+    if app.hub.reader.bytes.is_empty() { return false }
+    let bytes = std.mem.replace(mut app.hub.reader.bytes, [])
+    if (try image.decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 })) is .Ok(pixels) {
+        app.hub.reader.picture = ftll.design.upload(mut window, pixels)
+    }
+    if app.hub.reader.picture.is_none() { app.hub.problem = "Could not display this preview." }
+    true
+}
+
+priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
+    let t = app.theme
+    v.col("share", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        if details.link is .Some(link) {
+            ftll.design.paragraph(mut v, t, "link", link, t.ink)
+            ftll.design.button(mut v, t, "revoke", "Revoke link", .Hub(.Reader(.Share(.Revoke { generation: details.generation.clone() }))))
+        } else {
+            ftll.design.paragraph(mut v, t, "info", "Anyone with the link can see this version. Comments stay private.", t.ink2)
+            ftll.design.button(mut v, t, "create", "Create link", .Hub(.Reader(.Share(.Create { generation: details.generation.clone() }))))
+        }
+        ftll.design.button(mut v, t, "close", "Close", .Hub(.Reader(.CloseShare)))
+    }
+}

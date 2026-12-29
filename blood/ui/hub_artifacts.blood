@@ -1,6 +1,13 @@
 namespace ftll.ui
 
 priv struct Reader {
+    preview: u64 = 0
+    bytes: Vec<u8> = []
+    picture: Option<ftll.design.Art> = .None
+    source: bool = false
+    archived: bool = false
+    versions: Vec<ftll.protocol.hub.artifact.Version> = []
+    share: Option<ShareDetails> = .None
     list: Vec<ftll.protocol.hub.artifact.Artifact> = []
     request: u64 = 0
     slug: str = ""
@@ -22,9 +29,18 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
     if serial != app.hub.reader.request { return }
     app.hub.reader.request = 0
     match reply {
-        .Listing { project, artifacts, .. } => if project == app.project_id { app.hub.reader.list = artifacts.clone() }
+        .Listing { project, artifacts, .. } => if project == app.hub.project { app.hub.reader.list = artifacts.clone() }
         .Artifact { project, artifact, version, text, comments, .. } => {
-            if project != app.project_id { return }
+            if project != app.hub.project { return }
+            reader_reset(mut app.hub)
+            if version.kind == .Image {
+                let id = area_blob(mut app, .Hub, version.blob)
+                app.hub.reader.preview = id
+            } else if version.kind == .Html || version.kind == .Markdown {
+                let cmd = ftll.protocol.hub.artifact.Command.Preview { project: project.clone(), slug: artifact.slug.clone(), version: version.version, dark: app.theme.dark, width: 680 }
+                let id = area_request(mut app, .Hub, .Artifact(move cmd))
+                app.hub.reader.preview = id
+            }
             app.hub.reader.slug = artifact.slug.clone()
             app.hub.reader.version = version.version
             app.hub.reader.title = version.title.clone()
@@ -32,7 +48,17 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
             app.hub.reader.comments = comments.clone()
             app.hub.reader.text = text.clone() ?? ""
         }
-        .Commented { project, slug, .. } => if project == app.project_id && slug == app.hub.reader.slug {
+        .History { project, slug, versions } => if project == app.hub.project && slug == app.hub.reader.slug {
+            app.hub.reader.versions = versions.clone()
+        }
+        .Share { generation, link, comments, .. } => app.hub.reader.share = .Some(ShareDetails { generation: generation.clone(), link: link.clone(), comments })
+        .Changed { project, slug } => if project == app.hub.project {
+            let cmd: ftll.protocol.hub.artifact.Command = if app.hub.reader.slug == slug {
+                .Read { project: project.clone(), slug: slug.clone(), version: .Some(app.hub.reader.version) }
+            } else { .List { project: project.clone(), archived: .Some(app.hub.reader.archived) } }
+            artifact_request(mut app, move cmd)
+        }
+        .Commented { project, slug, .. } => if project == app.hub.project && slug == app.hub.reader.slug {
             app.hub.reader.draft = ""
             let cmd = ftll.protocol.hub.artifact.Command.Read { project: project.clone(), slug: slug.clone(), version: .Some(app.hub.reader.version) }
             artifact_request(mut app, move cmd)
@@ -46,7 +72,7 @@ priv fn studio_open(mut app: App) {
     if reader.kind != .Html || reader.text.is_empty() || reader.slug.is_empty() { return }
     app.hub.generation += 1
     let page = StudioPage {
-        project: app.project_id.clone(), slug: reader.slug.clone(), html: reader.text.clone(), topics: studio_topics(reader.text)
+        project: app.hub.project.clone(), slug: reader.slug.clone(), html: reader.text.clone(), topics: studio_topics(reader.text)
     }
     if page.topics.contains("store") {
         let cmd = ftll.protocol.hub.artifact.Command.Kv { project: page.project.clone(), slug: page.slug.clone() }
@@ -59,16 +85,22 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let reader = app.hub.reader
     if reader.slug.is_empty() {
-        ftll.design.heading(mut v, t, "header", "Artifacts", app.project)
+        ftll.design.heading(mut v, t, "header", "Artifacts", app.hub.name)
+        ftll.design.button(mut v, t, "archive", if reader.archived { "Active" } else { "Archived" }, .Hub(.Reader(.Archived)))
         if reader.request != 0 { ftll.design.label(mut v, t, "loading", "Loading artifacts…", ftll.design.TEXT_UI, t.ink2); return }
         if reader.list.is_empty() { ftll.design.label(mut v, t, "empty", "No artifacts yet", ftll.design.FONT_BODY, t.ink2) }
         v.col("items", ui.Box {}) { mut v =>
             for item in reader.list {
-                ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row {
-                    detail: "${item.kind.name()} · Version ${item.version}", meta: hub_age(app.now_ms, item.updated)
-                })
-                v.on_click(.Hub(.Artifact(item.slug.clone())))
-                v.describe_click_label("Open ${item.title}")
+                v.row("item-${item.slug}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row {
+                        detail: "${item.kind.name()} · Version ${item.version}", meta: hub_age(app.now_ms, item.updated)
+                    })
+                    v.on_click(.Hub(.Artifact(item.slug.clone())))
+                    v.describe_click_label("Open ${item.title}")
+                    let pinned = item.pinned ?? false
+                    ftll.design.button(mut v, t, "pin", if pinned { "Unpin" } else { "Pin" }, .Hub(.Reader(.Pin(item.slug.clone(), !pinned))))
+                    ftll.design.button(mut v, t, "archive", if reader.archived { "Restore" } else { "Archive" }, .Hub(.Reader(.Archive(item.slug.clone(), !reader.archived))))
+                }
             }
         }
         return
@@ -78,10 +110,27 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "title", reader.title, ftll.design.FONT_HEADING, t.ink)
         if reader.kind == .Html && !reader.text.is_empty() { ftll.design.button(mut v, t, "open", "Open Studio", .Hub(.Studio(true))) }
     }
-    if reader.text.is_empty() { ftll.design.label(mut v, t, "empty", "No inline preview available", ftll.design.TEXT_UI, t.ink2) }
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.button(mut v, t, "versions", "Versions", .Hub(.Reader(.Versions)))
+        ftll.design.button(mut v, t, "share", "Share", .Hub(.Reader(.Share(.Check))))
+        if !reader.text.is_empty() {
+            ftll.design.button(mut v, t, "copy", "Copy", .Hub(.Reader(.Copy)))
+            if reader.picture.is_some() { ftll.design.button(mut v, t, "source", if reader.source { "Preview" } else { "Source" }, .Hub(.Reader(.Source))) }
+        }
+    }
+    if reader.share is .Some(details) { reader_share(app, mut v, details) }
+    for version in reader.versions {
+        ftll.design.button(mut v, t, "version-${version.version}", "Version ${version.version} · ${version.title}", .Hub(.Reader(.Version(version.version))))
+    }
+    if !reader.source && reader.picture is .Some(art) {
+        ftll.design.artwork(mut v, "preview", art, std.num.min(680.0, app.hub.width - 64.0))
+    } else if reader.preview != 0 { ftll.design.label(mut v, t, "loading", "Loading preview…", ftll.design.TEXT_UI, t.ink2) }
+    else if reader.text.is_empty() { ftll.design.label(mut v, t, "empty", "No inline preview available", ftll.design.TEXT_UI, t.ink2) }
     else { ftll.design.paragraph(mut v, t, "document", reader.text, t.ink) }
     for comment in reader.comments {
         ftll.design.paragraph(mut v, t, "comment-${comment.id}", comment.text, t.ink2)
+        let resolved = comment.resolved ?? false
+        ftll.design.button(mut v, t, "resolve-${comment.id}", if resolved { "Reopen" } else { "Resolve" }, .Hub(.Reader(.Resolve(comment.id, !resolved))))
     }
     ftll.design.field(mut v, t, "draft", "Add a comment", reader.draft, |move text| .Hub(.Comment(move text)))
     if !reader.draft.is_empty() && reader.request == 0 { ftll.design.button(mut v, t, "save", "Comment", .Hub(.Publish)) }

@@ -32,7 +32,7 @@ priv fn memory_send(mut app: App, move cmd: ftll.protocol.hub.memory.Command) {
 }
 
 priv fn memory_update(mut app: App, move action: MemoryAction) {
-    let project = app.project_id.clone()
+    let project = app.hub.project.clone()
     let memory = app.hub.memory
     if memory.request != 0 { return }
     let cmd: ftll.protocol.hub.memory.Command = match move action {
@@ -56,17 +56,17 @@ priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.
     if app.hub.memory.request != serial { return }
     app.hub.memory.request = 0
     match reply {
-        .Listing { project, files, requests, habits, .. } => if project == app.project_id {
+        .Listing { project, files, requests, habits, .. } => if project == app.hub.project {
             app.hub.memory = ProjectMemory { files: files.clone(), requests: requests.clone(), habits: habits.clone() }
         }
-        .File { project, path, text, revision } => if project == app.project_id {
+        .File { project, path, text, revision } => if project == app.hub.project {
             app.hub.memory.path = path.clone()
             app.hub.memory.revision = revision
             app.hub.memory.edit = false
             app.hub.memory.lines.clear()
             for line in text.split("\n") { app.hub.memory.lines.push(line.clone()) }
         }
-        .Written { project, .. } => if project == app.project_id { memory_update(mut app, .List) }
+        .Written { project, .. } => if project == app.hub.project { memory_update(mut app, .List) }
         _ => ()
     }
 }
