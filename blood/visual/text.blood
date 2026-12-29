@@ -1,21 +1,21 @@
 namespace ftll.visual
 
 pub shareable extern service Typography {
-    fn data(allocator: u64, @ptr bytes: [u8], length: u64) -> u64 = "CFDataCreate"
-    fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
-    fn font(provider: u64) -> u64 = "CGFontCreateWithDataProvider"
-    fn scaled(font: u64, size: f64, matrix: u64, descriptor: u64) -> u64 = "CTFontCreateWithGraphicsFont"
-    fn glyphs(font: u64, @ptr chars: [u16], @ptr mut ids: [u16], n: u64) -> bool = "CTFontGetGlyphsForCharacters"
-    fn advances(font: u64, orientation: u32, @ptr ids: [u16], @ptr mut steps: [f64], n: u64) -> f64 = "CTFontGetAdvancesForGlyphs"
-    fn draw(font: u64, @ptr ids: [u16], @ptr positions: [f64], n: u64, ctx: u64) = "CTFontDrawGlyphs"
-    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
-    fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, stride: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
-    fn fill(ctx: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
-    fn release(ref: u64) = "CFRelease"
-    fn release_provider(ref: u64) = "CGDataProviderRelease"
-    fn release_font(ref: u64) = "CGFontRelease"
-    fn release_rgb(ref: u64) = "CGColorSpaceRelease"
-    fn release_bitmap(ref: u64) = "CGContextRelease"
+    @target(os: "macos") fn data(allocator: u64, @ptr bytes: [u8], length: u64) -> u64 = "CFDataCreate"
+    @target(os: "macos") fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
+    @target(os: "macos") fn font(provider: u64) -> u64 = "CGFontCreateWithDataProvider"
+    @target(os: "macos") fn scaled(font: u64, size: f64, matrix: u64, descriptor: u64) -> u64 = "CTFontCreateWithGraphicsFont"
+    @target(os: "macos") fn glyphs(font: u64, @ptr chars: [u16], @ptr mut ids: [u16], n: u64) -> bool = "CTFontGetGlyphsForCharacters"
+    @target(os: "macos") fn advances(font: u64, orientation: u32, @ptr ids: [u16], @ptr mut steps: [f64], n: u64) -> f64 = "CTFontGetAdvancesForGlyphs"
+    @target(os: "macos") fn draw(font: u64, @ptr ids: [u16], @ptr positions: [f64], n: u64, ctx: u64) = "CTFontDrawGlyphs"
+    @target(os: "macos") fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    @target(os: "macos") fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, stride: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    @target(os: "macos") fn fill(ctx: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    @target(os: "macos") fn release(ref: u64) = "CFRelease"
+    @target(os: "macos") fn release_provider(ref: u64) = "CGDataProviderRelease"
+    @target(os: "macos") fn release_font(ref: u64) = "CGFontRelease"
+    @target(os: "macos") fn release_rgb(ref: u64) = "CGColorSpaceRelease"
+    @target(os: "macos") fn release_bitmap(ref: u64) = "CGContextRelease"
 }
 
 priv struct Label {

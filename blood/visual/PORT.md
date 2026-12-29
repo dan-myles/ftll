@@ -13,7 +13,10 @@
 | samples/1-chart.html, samples/2-table.html, samples/3-stats.html, samples/4-flow.html, samples/5-explainer.html, samples/6-long.html, samples/chart.json | samples/ under the same names |
 
 Call sanitize or chart_html, then render_blocking with the bundled Space Grotesk
-and JetBrains Mono bytes on a worker. Provide Typography on macOS. The package
+and JetBrains Mono bytes on a worker. Only start the worker and register a
+renderer when std.os.target() == .MacOs. The Typography calls are macOS-only.
+On other targets render_blocking returns Error.Render. Sanitizing documents
+and exporting browser pages remain available on those targets. The package
 uses XML scanning, SVG geometry, Core Text and PNG encoding without a browser.
 Run the fixtures program with blood/visual/samples/* from the checkout and an
 existing .snaps directory.

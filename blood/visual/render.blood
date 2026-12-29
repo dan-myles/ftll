@@ -4,6 +4,7 @@ pub struct Png { pub bytes: Vec<u8>, pub width: u32, pub height: u32, pub cut: b
 
 pub fn render_blocking(clean: Clean, theme: Theme, width: u64, sans: [u8], mono: [u8]) -> Png needs { Typography } fails { Error } {
     if width < 240 || width > 1600 { fail .Width }
+    if std.os.target() != .MacOs { fail .Render }
     let cap = std.num.min(4000,4000000/width).to_f64()
     let (doc,labels,images,h) = arrange(clean,theme,width.to_f64(),cap)?
     let w = width*2
