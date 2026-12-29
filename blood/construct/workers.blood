@@ -56,25 +56,39 @@ priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, byte
     .Some(Task { slot: session.slot, id, stamp, subject, work })
 }
 
-priv fn send_peer(mut host: ftll.link.Host, slot: u64, frame: ftll.link.Frame) needs { std.sys.Poll, std.sys.Clock } {
+priv fn disconnect_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64) {
+    if slot >= ftll.link.BRIDGE_FIRST { transport.output.push_back(.Disconnect(slot)) }
+    else { host.disconnect(slot) }
+}
+
+priv fn send_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64, frame: ftll.link.Frame) needs { std.sys.Poll, std.sys.Clock } {
+    if slot >= ftll.link.BRIDGE_FIRST {
+        transport.output.push_back(.Send(slot, frame.clone()))
+        return
+    }
     let sent: Option<()> = try host.send(slot, frame)
     if sent.is_none() { host.disconnect(slot) }
 }
 
-priv fn deliver(mut host: ftll.link.Host, slot: u64, output: Output, welcome: ftll.protocol.Welcome) needs { std.sys.Poll, std.sys.Clock } {
+priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, output: Output, welcome: ftll.protocol.Welcome) needs { std.sys.Poll, std.sys.Clock } {
     match output {
-        .Stop => host.disconnect(slot)
+        .Stop => disconnect_peer(mut host, mut transport, slot)
         .Admit(reason) => {
+            if slot >= ftll.link.BRIDGE_FIRST {
+                transport.output.push_back(.Admit(slot, reason.clone()))
+                return
+            }
             let admitted: Option<()> = try host.admit(slot, welcome, reason)
-            if admitted.is_none() { host.disconnect(slot) }
+            if admitted.is_none() { disconnect_peer(mut host, mut transport, slot) }
         }
         .Frames(frames) => {
-            for frame in frames { send_peer(mut host, slot, frame) }
+            for frame in frames { send_peer(mut host, mut transport, slot, frame) }
         }
     }
 }
 
-priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protocol.Welcome, listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+    let transport = Transport {}
     let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
@@ -85,28 +99,32 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
     let pending: Map<(u64, u64), (u64, u64)> = Map.new()
     loop {
         let events = host.wait(socket, listener.identity, welcome, refresh) { raw => peek_byte(raw) }?
+        bridge_events(mut transport, bridge, mut events) { key, token, relay =>
+            network_allowed(db, listener, key, token, relay)
+        }
         let previous = state.revision
         for event in events {
             let slot = match event {
                 .Hello(id, _, _, _) | .Message(id, _) | .Left(id) | .Drained(id) => id
             }
             let input: Input = match event {
-                .Hello(_, h, remote, secure) => .Hello(h.clone(), Peer { remote, secure })
+                .Hello(_, h, remote, secure) => .Hello(h.clone(), Peer { remote, secure, endpoint: transport.endpoints.lookup(slot) })
                 .Message(_, frame) => .Frame(frame.clone())
                 .Left(_) => .Left
                 .Drained(_) => .Tick
             }
+            if input is .Left { let _ = transport.endpoints.remove(slot) }
             if input is .Frame(.Cancel(id)) { let _ = pending.remove((slot, id)) }
             if input is .Frame(.Request(id, timeout, bytes)) {
-                if pending.contains((slot, id)) { host.disconnect(slot); continue }
+                if pending.contains((slot, id)) { disconnect_peer(mut host, mut transport, slot); continue }
                 if state.sessions.get_view(slot) is .Some(session) && !session.satellite {
                     if session.caller is .Device { id: device, .. } && db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(device.clone())])? == 0 {
-                        host.disconnect(slot)
+                        disconnect_peer(mut host, mut transport, slot)
                         continue
                     }
                     stamp += 1
                     let task = task_for(listener, session, id, stamp, bytes) catch {
-                        Rejected { code, message } => { send_peer(mut host, slot, error_frame(id, code, message)); continue }
+                        Rejected { code, message } => { send_peer(mut host, mut transport, slot, error_frame(id, code, message)); continue }
                     }
                     if task is .Some(job) {
                         let account = match session.caller {
@@ -118,7 +136,7 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
                             if charges.get_view(key) is .Some(value) && value == account { used += 1 }
                         }
                         if used >= DEVICE_LIMIT || charges.len() >= HANDLER_LIMIT {
-                            send_peer(mut host, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
+                            send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
                             continue
                         }
                         charges.insert(stamp, account)
@@ -126,14 +144,14 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
                         if jobs.try_send(job.clone()) is .Err(_) {
                             let _ = charges.remove(stamp)
                             let _ = pending.remove((slot, id))
-                            send_peer(mut host, slot, error_frame(id, "internal", "Request queue full. Try again later."))
+                            send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Request queue full. Try again later."))
                         }
                         continue
                     }
                 }
             }
             let result = turn(mut state, slot, input, listener, db)?
-            deliver(mut host, slot, result, welcome)
+            deliver(mut host, mut transport, slot, result, welcome)
         }
         loop {
             let .Ok(done) = results.try_recv() else { break }
@@ -143,7 +161,7 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
             if serial != done.stamp { continue }
             let _ = pending.remove(key)
             if std.sys.Clock.now() < expires && state.sessions.contains(done.slot) {
-                deliver(mut host, done.slot, .Frames([done.frame.clone()]), welcome)
+                deliver(mut host, mut transport, done.slot, .Frames([done.frame.clone()]), welcome)
             }
             state.fleet = .None
             state.revision += 1
@@ -166,21 +184,26 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
             let ids: Vec<u64> = []
             for slot in state.sessions.keys_view() { ids.push(slot) }
             for slot in ids {
-                if host.pause(slot) { continue }
+                if slot >= ftll.link.BRIDGE_FIRST {
+                    if transport.paused.contains(slot) || transport.output.len() >= 1024 { continue }
+                } else if host.pause(slot) { continue }
                 let result = turn(mut state, slot, .Tick, listener, db)?
-                deliver(mut host, slot, result, welcome)
+                deliver(mut host, mut transport, slot, result, welcome)
             }
             if now >= refresh { refresh = now + 1000000000 }
         }
+        flush_bridge(mut transport, bridge)
     }
 }
 
-pub fn Listener.listen(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
     let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?
     defer ftll.link.Host.close(move host)
     let wake = host.waker()?
     defer std.sys.Waker.release(move wake)
+    let bridge = ftll.link.HostBridge.new(wake)
+    defer ftll.link.HostBridge.release(move bridge)
     let jobs = std.sync.Channel.new<Task>(1024)
     defer std.sync.Channel.release(move jobs)
     let results = std.sync.Channel.new<Done>(1024)
@@ -191,6 +214,7 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, socket: std.os.Fd)
         }
         defer std.tasks.Task.cancel(move task)
         defer { jobs.close(); results.close() }
-        drive(mut host, socket, welcome, listener, db, jobs, results)?
+        let current = listener.clone()
+        drive(mut host, mut socket, bridge, welcome, mut current, db, jobs, results)?
     }
 }

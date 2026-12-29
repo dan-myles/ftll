@@ -1,0 +1,64 @@
+namespace ftll.construct
+
+priv struct Transport {
+    paused: Set<u64> = Set.new()
+    output: std.VecDeque<ftll.link.BridgeOutput> = std.VecDeque.new()
+    endpoints: Map<u64, Vec<u8>> = Map.new()
+}
+
+priv fn flush_bridge(mut transport: Transport, bridge: ftll.link.HostBridge) {
+    loop {
+        let .Some(message) = transport.output.pop_front() else { return }
+        match bridge.egress.try_send(move message) {
+            .Ok(_) => {}
+            .Err(.Full { item }) => { transport.output.push_front(item.clone()); return }
+            .Err(.Closed { .. }) => return
+        }
+    }
+}
+
+priv fn bridge_events(mut transport: Transport, bridge: ftll.link.HostBridge, mut events: Vec<ftll.link.HostEvent>, allowed: (Vec<u8>, Option<str>, bool) -> bool) {
+    flush_bridge(mut transport, bridge)
+    if !transport.output.is_empty() { return }
+    // Drain at most a channel's capacity per turn. Each transport wakes the
+    // shared poller on publication and after making room on the return path.
+    for _ in 0..1024 {
+        let .Ok(event) = bridge.ingress.try_recv() else { break }
+        let slot = match event {
+            .Hello(id, _, _) | .Message(id, _) | .Left(id) | .Paused(id) | .Drained(id) => id
+            .Check(id, key, token, relay) => {
+                transport.output.push_back(.Checked(id, key.len() == 32 && allowed(key, token, relay)))
+                continue
+            }
+        }
+        if slot < ftll.link.BRIDGE_FIRST { continue }
+        match event {
+            .Hello(_, hello, endpoint) => {
+                if endpoint.len() != 32 || transport.endpoints.contains(slot) {
+                    transport.output.push_back(.Disconnect(slot))
+                    continue
+                }
+                if transport.endpoints.len() >= 4096 {
+                    transport.output.push_back(.Admit(slot, .Some(ftll.protocol.Refusal { code: .Machine, reason: "Connection limit reached. Try again later." })))
+                    continue
+                }
+                transport.endpoints.insert(slot, endpoint.clone())
+                events.push(.Hello(slot, hello.clone(), true, true))
+            }
+            .Message(_, frame) => {
+                if transport.endpoints.contains(slot) { events.push(.Message(slot, frame.clone())) }
+            }
+            .Paused(_) => { let _ = transport.paused.insert(slot) }
+            .Drained(_) => {
+                let _ = transport.paused.remove(slot)
+                if transport.endpoints.contains(slot) { events.push(.Drained(slot)) }
+            }
+            .Left(_) => {
+                let _ = transport.paused.remove(slot)
+                events.push(.Left(slot))
+            }
+            .Check(_, _, _, _) => {}
+        }
+    }
+    if bridge.ingress.len() > 0 { bridge.waker.wake() }
+}

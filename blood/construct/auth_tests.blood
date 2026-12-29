@@ -72,3 +72,27 @@ test "credential hashing preserves the reference domain separator and compares t
         assert !ftll.link.constant_time_equal(hash, expected)
     }
 }
+
+test "the transport bridge isolates TCP slots and preserves the authenticated endpoint" {
+    provide { std.sys.Host } {
+        let poll = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        let waker = poll.waker(std.sys.WAKE_TOKEN)?
+        defer std.sys.Waker.release(move waker)
+        let bridge = ftll.link.HostBridge.new(waker)
+        defer ftll.link.HostBridge.release(move bridge)
+        let slot = ftll.link.BRIDGE_FIRST
+        let key = std.sys.Random.bytes(32)?
+        assert bridge.ingress.try_send(.Hello(1, client(""), key.clone())) is .Ok(_)
+        assert bridge.ingress.try_send(.Hello(slot, client(""), key.clone())) is .Ok(_)
+        assert bridge.ingress.try_send(.Check(2, [], .None, false)) is .Ok(_)
+        let events: Vec<ftll.link.HostEvent> = []
+        let transport = Transport {}
+        bridge_events(mut transport, bridge, mut events) { _, _, _ => true }
+        assert events.len() == 1 && events[0] is .Hello(_, _, true, true)
+        assert transport.endpoints.lookup(slot) == .Some(key.clone())
+        flush_bridge(mut transport, bridge)
+        assert bridge.egress.try_recv() is .Ok(.Checked(2, false))
+        bridge.stop()
+    }
+}

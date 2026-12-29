@@ -28,7 +28,7 @@ names. This keeps construct independent of the feature packages.
 Pass the registered subjects to `open(path, subjects)` and move them into
 `listener.subjects` after `Listener.open(dir, endpoint, name)`. Provide the
 host layer for `Handlers` and `std.tasks.PoolTasks` around
-`listener.listen(db, socket)`. A host with
+`listener.listen(db, mut socket)`. A host with
 only core routes can provide `Handlers.Unavailable`, which rejects extensions.
 The command JSON includes the request's `kind` discriminator. Use
 `subjects.publish(log, record)` after committing an event and
