@@ -19,14 +19,14 @@ priv fn literal(text: str) -> str {
 }
 
 pub fn compile(pattern: str, kind: Pattern, sensitive: bool) -> regex.Matcher fails { regex.Refused, std.Malformed } {
-    if pattern.is_empty() || pattern.len() > 1000 { fail std.Malformed { at: 0 } }
+    if pattern.is_empty() || pattern.len() > ftll.protocol.MAX_FILE_QUERY { fail std.Malformed { at: 0 } }
     let flags = if sensitive || std.text.lower(pattern) != pattern { "(?m)" } else { "(?mi)" }
     let source = if kind is .Literal { literal(pattern) } else { pattern.clone() }
     regex.Matcher.compile("$flags$source", regex.CompileOptions {})?
 }
 
 pub struct Search {
-    pub matches: Map<str, Vec<regex.Span>> = Map.new(),
+    pub files: Vec<ftll.protocol.GrepFile> = [],
     pub searched: u64 = 0,
     pub skipped: u64 = 0,
     pub count: u64 = 0,
@@ -34,13 +34,13 @@ pub struct Search {
 }
 
 pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Search needs { std.os.Libc } {
-    let until = std.perf.now_ns() + 10000000000
+    let until = std.perf.now_ns() + ftll.protocol.GREP_BUDGET_MS * 1000000
     let result = Search {}
     for path in index.paths {
-        if result.count >= 2000 { break }
+        if result.count >= ftll.protocol.MAX_GREP_MATCHES.to_u64() { break }
         if std.perf.now_ns() >= until { result.timed_out = true; break }
         if index.directories.contains(path) { continue }
-        let read: Option<Vec<u8>> = try read_capped(root, path, 1048576)
+        let read: Option<Vec<u8>> = try read_capped(root, path, ftll.protocol.MAX_GREP_FILE)
         let .Some(bytes) = read else { result.skipped += 1; continue }
         let binary = for b in bytes[0..std.num.min(8192, bytes.len())] {
             if b == 0 { break true }
@@ -49,7 +49,7 @@ pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Searc
         result.searched += 1
         let spans: Vec<regex.Span> = []
         let at: u64 = 0
-        while at < bytes.len() && spans.len() < 100 && result.count < 2000 {
+        while at < bytes.len() && spans.len() < ftll.protocol.MAX_GREP_PER_FILE.to_u64() && result.count < ftll.protocol.MAX_GREP_MATCHES.to_u64() {
             if std.perf.now_ns() >= until { result.timed_out = true; break }
             let .Some(hit) = matcher.find_bytes_at(bytes, at) else { break }
             if hit.lo == bytes.len() { break }
@@ -57,7 +57,63 @@ pub fn search(root: std.os.DirFd, index: Index, matcher: regex.Matcher) -> Searc
             at = std.num.max(hit.lo + 1, hit.hi)
             result.count += 1
         }
-        if !spans.is_empty() { result.matches.insert(path.clone(), spans) }
+        if !spans.is_empty() { result.files.push(ftll.protocol.GrepFile { path: path.clone(), matches: lines(bytes, spans) }) }
     }
     result
+}
+
+priv fn lines(bytes: [u8], spans: [regex.Span]) -> Vec<ftll.protocol.GrepLine> {
+    let rows: Vec<ftll.protocol.GrepLine> = []
+    let start: u64 = 0
+    let number: u32 = 1
+    let i: u64 = 0
+    while i < spans.len() {
+        while start < spans[i].lo && bytes[start] == 10 { start += 1; number += 1 }
+        let end = start
+        while end < bytes.len() && bytes[end] != 10 { end += 1 }
+        if spans[i].lo > end { start = end + 1; number += 1; continue }
+        let text = std.text.from_utf8_lossy(bytes[start..end])
+        let limit = ftll.protocol.MAX_GREP_LINE
+        let first = std.num.min(spans[i].lo - start, text.len())
+        let lo: u64 = 0
+        if text.len() > limit && first > limit / 4 { lo = first - limit / 4 }
+        while !text.is_char_boundary(lo) { lo -= 1 }
+        let hi = std.num.min(text.len(), lo + limit)
+        while !text.is_char_boundary(hi) { hi -= 1 }
+        let ranges: Vec<Vec<u32>> = []
+        while i < spans.len() && spans[i].lo <= end {
+            let a = spans[i].lo - start
+            if text.len() == end - start && a >= lo && a < std.num.max(hi, lo + 1) {
+                ranges.push([(a - lo).to_u32(), (std.num.min(spans[i].hi - start, hi) - lo).to_u32()])
+            }
+            i += 1
+        }
+        while hi > lo && text.byte(hi - 1) == 13 { hi -= 1 }
+        rows.push(ftll.protocol.GrepLine { line: number, text: text[lo..hi].clone(), ranges })
+        start = end + 1
+        number += 1
+    }
+    rows
+}
+
+pub fn batches(result: Search, complete: bool) -> Vec<ftll.protocol.GrepBatch> {
+    let out: Vec<ftll.protocol.GrepBatch> = []
+    let batch = ftll.protocol.GrepBatch { files: [] }
+    let held: u64 = 0
+    for file in result.files {
+        held += file.matches.len()
+        batch.files.push(file.clone())
+        if held >= 200 {
+            out.push(move batch)
+            batch = ftll.protocol.GrepBatch { files: [] }
+            held = 0
+        }
+    }
+    let done = ftll.protocol.GrepDone { searched: result.searched.to_u32(), skipped: result.skipped.to_u32() }
+    if !complete { done.partial = .Some(true) }
+    if result.timed_out { done.stopped = .Some(.Budget) }
+    if result.count >= ftll.protocol.MAX_GREP_MATCHES.to_u64() { done.stopped = .Some(.Matches) }
+    batch.done = .Some(done)
+    out.push(move batch)
+    out
 }
