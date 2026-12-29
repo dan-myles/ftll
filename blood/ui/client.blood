@@ -170,6 +170,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
         }
         .RunStarted { run } => {
             if run.thread == app.thread {
+                app.suggestion = .None
                 app.models.accounts.running = run.login.clone()
                 app.models.accounts.refresh = run.login.is_some() || app.models.accounts.refresh
                 if app.models.picker == .Login { app.models.picker = .Closed }
@@ -348,6 +349,7 @@ priv fn sync_height(mut transcript: Transcript, row: u64) {
 
 pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     if snapshot.thread.id != app.thread { return }
+    app.suggestion = .None
     app.parent_title = if snapshot.thread.forked_from is .Some(origin) { origin.title.clone() } else { "" }
     app.side_parent = if snapshot.thread.forked_from is .Some(origin) && origin.side_chat { .Some(origin.thread.clone()) } else { .None }
     stop_voice(mut app)

@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct PromptPrefs {
+    suggestions: bool = false
+    toggle: Option<bool> = .None
     mod_enter: bool = false
     steer: bool = false
     model: Option<str> = .None
@@ -23,6 +25,9 @@ pub struct StashChange {
 
 pub fn load_prompt_prefs(mut app: App, root: std.json.Value) {
     let prefs = root.get("composer") ?? .Null
+    let enabled = prefs.get("suggestions") ?? .Null
+    app.prompts.suggestions = enabled.as_bool() ?? false
+    if !app.prompts.suggestions { app.suggestion = .None }
     let send = prefs.get("send_key") ?? .Null
     let follow = prefs.get("follow_up") ?? .Null
     let model = prefs.get("default_model") ?? .Null
@@ -55,7 +60,7 @@ priv fn replacing(value: std.json.Value, key: str, move field: std.json.Value) -
 }
 
 priv fn stash_prompt(mut app: App) {
-    if app.prompts.pending.is_some() || app.pending_submit.is_some() { return }
+    if app.prompts.toggle.is_some() || app.prompts.pending.is_some() || app.pending_submit.is_some() { return }
     if !app.prompts.valid { app.problem = "Could not read stashed prompts."; return }
     if app.draft.trim().is_empty() && app.prompts.stash.is_empty() { return }
     app.prompts.pending = .Some(StashChange {
@@ -89,6 +94,12 @@ pub fn take_stash(mut app: App, mut root: std.json.Value) -> bool {
         app.prompts.writing_defaults = true
         return true
     }
+    if app.prompts.toggle is .Some(on) {
+        let prefs = root.get("composer") ?? .Null
+        let next = replacing(prefs, "suggestions", .Bool { value: on })
+        root = replacing(root, "composer", move next)
+        return true
+    }
     let .Some(change) = std.mem.replace(mut app.prompts.pending, .None) else { return false }
     if !app.prompts.valid || !unchanged_prompt(app, change) { return false }
     let stack = app.prompts.stash.clone()
@@ -115,6 +126,11 @@ pub fn stash_result(mut app: App, saved: bool) {
     if app.prompts.writing_defaults {
         app.prompts.writing_defaults = false
         if !saved { app.problem = "Could not save the model for new threads on this Mac." }
+        return
+    }
+    if std.mem.replace(mut app.prompts.toggle, .None) is .Some(on) {
+        if saved { app.notice = .Some(if on { "Next prompt suggestions on. Each uses one model request." } else { "Next prompt suggestions off" }) }
+        else { app.problem = "Could not save next prompt preferences." }
         return
     }
     let .Some(change) = std.mem.replace(mut app.prompts.pending, .None) else { return }
@@ -158,6 +174,13 @@ priv fn send_action(app: App, alternate: bool) -> Msg {
 }
 
 priv fn prompt_keys(app: App, mut v: ui.View<Msg>) {
+    if app.suggestion is .Some(s) && s.revision == app.prompts.revision {
+        v.on_key(.Escape, ui.Mods {}, .DismissSuggestion)
+        if suggested(app) {
+            v.on_key(.Tab, ui.Mods {}, .AcceptSuggestion(s.serial))
+            v.on_key(.Right, ui.Mods {}, .AcceptSuggestion(s.serial))
+        }
+    }
     if app.mentions is .Some(m) && m.revision == app.prompts.revision {
         v.on_key(.Escape, ui.Mods {}, .Mention(.Close))
         if mention_count(m) > 0 {

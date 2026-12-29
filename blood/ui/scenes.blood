@@ -265,6 +265,15 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         composer_login_scene(mut app, name)
         return .Some(move app)
     }
+    if name == "composer-suggestion" || name == "motion-suggestion" {
+        composer_scene(mut app, "composer-idle")
+        app.draft = ""
+        app.prompts.suggestions = true
+        if expect_suggestion(mut app, 1) && name == "composer-suggestion" {
+            suggestion_received(mut app, 1, .Some("Show me how the store recovers from a failed write."))
+        }
+        return .Some(move app)
+    }
     if name == "composer-pr" || name == "composer-pr-history" {
         reference_scene(mut app, name == "composer-pr-history")
         return .Some(move app)

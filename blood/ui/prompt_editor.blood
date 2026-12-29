@@ -114,7 +114,8 @@ priv fn draft_view(app: App, mut v: ui.View<Msg>, hint: str) {
     let t = app.theme
     let clip = v.style(ui.Style { clip_children: true })
     v.col("editor", ui.Box { h: .Fixed(e.height), style: clip }) { mut v =>
-        draft_paint(e, mut v, t, hint)
+        if app.suggestion is .Some(s) && suggested(app) { draft_paint(e, mut v, t, s.text) }
+        else { draft_paint(e, mut v, t, hint) }
         let clear = ui.Color.clear()
         let input = v.style(ui.Style {
             bg: .Some(clear), pressed_bg: .Some(clear), hover_bg: .Some(clear)
@@ -204,6 +205,7 @@ priv fn draft_pointer(mut e: PromptEditor, x: f32, y: f32, clicks: u32, extend: 
 }
 
 priv fn draft_input(mut app: App, move event: ui.InputEvent) needs { ui.WindowHost } {
+    if event.kind is .Key || event.kind is .Text || event.kind is .Composing { app.suggestion = .None }
     if app.editing.is_none() && event.kind is .Key { key, .. } && ui.edit_key(key, event.mods) is .Paste {
         app.attached.paste = true
         return

@@ -96,7 +96,12 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state) }
         }
         .Thread(snapshot) => broadcast(mut desk, .Thread(move snapshot))
-        .Event(record) => broadcast(mut desk, .Event(move record.event))
+        .Event(record) => thread_event(mut desk, ops, move record.event)
+        .Reply(origin, reply) if origin.window == SUGGESTION_WINDOW => {
+            let text: Option<str> = match move reply { .Core(.Suggestion { text }) => move text, _ => .None }
+            finish_suggestion(mut desk, origin.serial, text)
+        }
+        .Failed(origin, _) if origin.window == SUGGESTION_WINDOW => finish_suggestion(mut desk, origin.serial, .None)
         .Feed(id, item) => area_feed(mut desk, id, .Feed(id, move item))
         .FeedStopped(id, reason) => area_feed(mut desk, id, .FeedStopped(id, move reason))
         .Git(thread, status) => broadcast(mut desk, .Git(move thread, move status))

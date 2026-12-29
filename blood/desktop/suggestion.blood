@@ -1,0 +1,36 @@
+namespace ftll.desktop
+
+// Keep synthetic requests separate from window zero (journal replay) and client feeds.
+priv const SUGGESTION_WINDOW: u64 = ftll.client.CANVAS - 1
+
+// All viewers of a single subscription share one model request.
+priv fn finish_suggestion(mut desk: Desktop, serial: u64, text: Option<str>) {
+    for i in 0..desk.pages.len() { ftll.ui.suggestion_received(mut desk.pages[i].state, serial, text) }
+}
+
+priv fn thread_event(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move event: ftll.protocol.Event) {
+    if event is .Core(.RunFinished { thread, run, outcome_: .Completed }) {
+        let selected = thread.clone()
+        let completed = run.clone()
+        let viewers: Vec<u64> = []
+        for i in 0..desk.pages.len() {
+            let app = desk.pages[i].state
+            if desk.pages[i].linked && app.thread == thread && app.prompts.suggestions && app.run is .Some(active) && active == run {
+                viewers.push(i)
+            }
+        }
+        broadcast(mut desk, .Event(move event))
+        if viewers.is_empty() { return }
+        desk.suggestion_serial += 1
+        let serial = desk.suggestion_serial
+        let send = false
+        for i in viewers {
+            if ftll.ui.expect_suggestion(mut desk.pages[i].state, serial) { send = true }
+        }
+        if !send { return }
+        let origin = ftll.client.Origin { window: SUGGESTION_WINDOW, thread: selected.clone(), serial }
+        let id = ftll.protocol.RequestId { value: "suggest-${completed.value}" }
+        let command: ftll.protocol.Command = .Core(.ThreadSuggest { thread: move selected, run: move completed })
+        if ops.try_send(.Request(move origin, move id, move command, .Now)).is_err() { finish_suggestion(mut desk, serial, .None) }
+    } else { broadcast(mut desk, .Event(move event)) }
+}

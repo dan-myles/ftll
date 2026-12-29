@@ -13,6 +13,7 @@ pub enum Command {
     SendAndMove(bool)
     Steer
     CopyPrompt
+    Suggestions
     Find
     Stop
     Sidebar
@@ -82,6 +83,7 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         entries.push(CommandEntry { id: "composer.steer", title: "Steer the agent with the message", command: .Steer })
         entries.push(CommandEntry { id: "thread.stop", title: "Stop thread", command: .Stop })
     }
+    entries.push(CommandEntry { id: "composer.toggleSuggestions", title: "Toggle next prompt suggestions (uses model quota)", command: .Suggestions })
     entries.push(CommandEntry { id: "settings.open", title: "Settings", command: .Settings, chord: ',', shortcut: "⌘," })
     entries.push(CommandEntry { id: "app.quit", title: "Quit FTLL", command: .Quit, chord: 'q', shortcut: "⌘Q" })
     move entries
@@ -222,6 +224,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
         .SendAndMove(fresh) => .SendAndMove(fresh)
         .Queue => .Submit
         .Steer => .Steer
+        .Suggestions => .Suggestions
         .CopyPrompt => .CopyPrompt
         .Stop => .Stop
         .Sidebar => .Sidebar

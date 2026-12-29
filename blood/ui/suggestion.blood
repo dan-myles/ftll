@@ -1,0 +1,65 @@
+namespace ftll.ui
+
+// A hint only becomes a draft when accepted.
+pub struct Suggestion {
+    serial: u64
+    revision: u64
+    text: str = ""
+}
+
+priv fn empty_prompt(app: App) -> bool {
+    app.prompts.suggestions && app.prompts.toggle.is_none() && app.draft.is_empty() && app.editing.is_none() &&
+        app.nav.page.is_none() && app.run.is_none() && app.composer.queue.is_empty() && app.composer.undelivered.is_empty() &&
+        app.prompt_editor.marked.is_empty() && !side_context(app) && !app.delivery.checking && !app.delivery.recover && app.pending_submit.is_none()
+}
+
+pub fn expect_suggestion(mut app: App, serial: u64) -> bool {
+    if !empty_prompt(app) { return false }
+    app.suggestion = .Some(Suggestion { serial, revision: app.prompts.revision })
+    true
+}
+
+pub fn suggestion_received(mut app: App, serial: u64, text: Option<str>) {
+    if !(app.suggestion is .Some(s) && s.serial == serial && s.text.is_empty()) { return }
+    let .Some(previous) = std.mem.replace(mut app.suggestion, .None) else { return }
+    if previous.revision != app.prompts.revision || !empty_prompt(app) { return }
+    if text is .Some(value) && !value.trim().is_empty() && std.text.char_count(value) <= ftll.protocol.MAX_PROMPT_CHARS {
+        previous.text = value.clone()
+        app.suggestion = .Some(move previous)
+    }
+}
+
+priv fn suggested(app: App) -> bool {
+    app.suggestion is .Some(s) && !s.text.is_empty() && s.revision == app.prompts.revision && empty_prompt(app)
+}
+
+priv fn accept_suggestion(mut app: App, serial: u64) {
+    if !suggested(app) || !(app.suggestion is .Some(s) && s.serial == serial) { return }
+    let .Some(ready) = std.mem.replace(mut app.suggestion, .None) else { return }
+    app.draft = move ready.text
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+}
+
+priv fn toggle_suggestions(mut app: App) {
+    if !app.prompts.valid { app.problem = "Could not read composer preferences."; return }
+    if app.prompts.pending.is_some() || app.prompts.toggle.is_some() { return }
+    app.suggestion = .None
+    app.prompts.toggle = .Some(!app.prompts.suggestions)
+    if !app.preferences.host.active {
+        app.prompts.suggestions = !app.prompts.suggestions
+        stash_result(mut app, true)
+    }
+}
+
+priv fn suggestion_step(mut app: App, step: u64, mut cmds: ui.Cmds<Msg>) {
+    if app.preferences.host.active { return }
+    match step {
+        0 => cmds.after(std.time.millis(300), .SuggestionStep(1))
+        1 => {
+            suggestion_received(mut app, 1, .Some("Show me how the store recovers from a failed write."))
+            cmds.after(std.time.millis(800), .SuggestionStep(2))
+        }
+        _ => accept_suggestion(mut app, 1)
+    }
+}

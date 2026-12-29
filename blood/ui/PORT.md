@@ -20,12 +20,12 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
 | composer/pickers.rs | pickers.blood, model_defaults.blood, chrome.blood | Model and effort shortcuts, provider search, custom models, disabled providers and thread configuration. |
 | composer/popovers.rs | mentions.blood, command_menu.blood, slash.blood | Partial. Project commands, /model, /clear, /compact, /goal and named skill attachments. /side and /btw accept questions. Menu icons and group headings differ. |
-| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. New threads inherit the chosen model and effort. Suggestions missing. |
+| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. New threads inherit the chosen model and effort. Opt-in suggestions. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs | references.blood, mentions.blood | Linked and open pull requests, past requests and local filtering by number, branch, author or title. |
 | composer/scenes.rs | scenes.blood | Partial |
 | composer/send_options.rs | send_options.blood, ack.blood | Partial. Send and move after acceptance. Multi-model comparison missing. |
-| composer/suggestion.rs |  | Missing |
+| composer/suggestion.rs | suggestion.blood, prompt_editor.blood, ../desktop/suggestion.blood | One immediate request per completed run across watching windows. Tab or Right accepts the hint. Verified on scripted events only, without spending model quota. |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | copy.rs | sidebar_view.blood, swarms.blood | Partial. Both use Swarms. The label is still repeated. |
 | i18n/es.rs | ../design/theme.blood, settings_general.blood | Partial. Spanish lookup covers shared labels and settings. Many views still have English strings. |

@@ -17,6 +17,7 @@ priv struct Page {
 }
 
 priv struct Desktop {
+    suggestion_serial: u64 = 0
     window: WindowStore = WindowStore {}
     updater: AppUpdater = AppUpdater {}
     badge: Option<u64> = .None
