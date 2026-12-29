@@ -6,15 +6,21 @@ priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identi
     if entry.project is .Some(project) { labels.push(project.value.clone()) }
     if entry.machine is .Some(machine) { labels.push(machine.value.clone()) }
     let t = Ticket {
-        revision, source: entry.key.clone(), identity, meta: std.text.join(labels, " · "),
+        revision, source: entry.key.clone(), identity, thread: entry.thread.clone(), meta: std.text.join(labels, " · "),
         title: entry.title.clone(), detail: entry.detail.clone(), card: entry.decision_card.clone(), ask: .Notice
     }
-    if entry.secret_name.is_some() || entry.push_hooks.is_some() || entry.key.starts_with("autopilot:") {
+    t.review.candidate = entry.key.starts_with("autopilot:") && entry.options.contains(ftll.protocol.autopilot.ALLOW)
+    if entry.failed is .Some(reason) { t.error = reason.clone() }
+    if entry.secret_name.is_some() || entry.push_hooks.is_some() {
+        t.secret = entry.secret_name.clone()
+        t.review.hooks = entry.push_hooks.clone()
         t.ask = .Restricted("This request needs a dedicated review. Open the originating thread.")
     } else if entry.item is .Some(item) {
         if !waiting(item) || (entry.thread.is_some() && entry.thread != .Some(item.thread.clone()))
             || (entry.approval.is_some() && entry.approval != item.body.request()) {
             t.ask = .Restricted("Request changed or expired")
+        } else if item.body is .ApprovalRequest { kind: .FileEdit, diff: .None, .. } {
+            t.ask = .Restricted("Open the thread to review the full edit.")
         } else { decision_describe(mut t, item) }
     } else if entry.kind == .Approval {
         if entry.options.len() == 2 || entry.options.len() == 3 {
@@ -33,6 +39,7 @@ priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identi
         t.ask = .Questions([ftll.protocol.Question { key: "choice", question: "", header: "", custom: entry.other == .Some(true), required: true, multiple: false, options }])
         t.fields.push(FormAnswer {})
     } else if entry.in_thread == .Some(true) { t.ask = .Restricted("Answer this request in its thread") }
+    if !entry.title.is_empty() { t.title = entry.title.clone() }
     move t
 }
 
@@ -71,6 +78,8 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
     if r.selected != .Some(revision) || r.rows[i].sending.is_some() { return .None }
     r.rows[i].error = ""
+    if action is .Highlight(field, n) { r.rows[i].highlight = .Some((field, n)); return .None }
+    r.rows[i].highlight = .None
     if action is .Choose(field, n) { decision_choose(mut r.rows[i], field, n); return .None }
     if action is .Write(field, text) {
         if r.rows[i].ask is .Questions(q) && field < q.len() && q[field].custom {

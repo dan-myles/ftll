@@ -1,0 +1,214 @@
+namespace ftll.ui
+
+priv struct ReviewData {
+    hooks: Option<ftll.protocol.PushHooks> = .None
+    pending: Option<u64> = .None
+    preview: str = ""
+    oid: str = ""
+    candidate: bool = false
+}
+
+priv struct PrivateReply {
+    revision: u64 = 0
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    ends: Vec<u64> = []
+    reference: bool = false
+}
+
+pub enum ReviewAction {
+    Preview(u64)
+    Link(u64)
+    Hook(ftll.protocol.HookChoice)
+    Private(str)
+    Erase
+    Reference
+    Send
+    Decline
+}
+
+priv fn clear_private(mut p: PrivateReply) {
+    p.bytes.zeroize()
+    p = PrivateReply {}
+}
+
+priv fn count_range(part: str, prefix: str) -> Option<u64> {
+    if !part.starts_with(prefix) { return .None }
+    let fields = part[1..part.len()].clone().split(",")
+    if fields.len() > 2 || (std.num.parse_u64(fields[0]) ?? std.u64.MAX) > std.u32.MAX_U64 { return .None }
+    if fields.len() == 1 { return .Some(1) }
+    let count = std.num.parse_u64(fields[1]) ?? std.u64.MAX
+    if count > std.u32.MAX_U64 { .None } else { .Some(count) }
+}
+
+priv fn complete_change(oid: str, diff: str) -> bool {
+    if oid.len() != 40 { return false }
+    for c in oid.chars() { if !(c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c >= '0' && c <= '9') { return false } }
+    let file = false
+    let hunk = false
+    let before: u64 = 0
+    let after: u64 = 0
+    for line in diff.split("\n") {
+        if line.starts_with("diff --git ") {
+            if file && (!hunk || before != 0 || after != 0) { return false }
+            file = true
+            hunk = false
+        } else if line.starts_with("@@ ") {
+            if !file || before != 0 || after != 0 { return false }
+            let parts = line.split(" ")
+            if parts.len() < 4 || parts[3] != "@@" { return false }
+            let .Some(old) = count_range(parts[1], "-") else { return false }
+            let .Some(new) = count_range(parts[2], "+") else { return false }
+            if old == 0 && new == 0 { return false }
+            before = old
+            after = new
+            hunk = true
+        } else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") { return false }
+        else if hunk && !line.is_empty() && !line.starts_with("\\ No newline") {
+            if !line.starts_with("+") && !line.starts_with("-") && !line.starts_with(" ") { return false }
+            if !line.starts_with("+") { if before == 0 { return false }; before -= 1 }
+            if !line.starts_with("-") { if after == 0 { return false }; after -= 1 }
+        }
+    }
+    file && hunk && before == 0 && after == 0
+}
+
+priv fn request_review(mut app: App, rev: u64, move action: ReviewAction) {
+    let .Some(i) = decision_current(app.files.inbox) else { return }
+    let row = app.files.inbox.rows[i]
+    if row.revision != rev || row.sending.is_some() || row.review.pending.is_some() { return }
+    if action is .Link(n) {
+        if row.card is .Some(card) && n < card.links.len() && card.links[n] is .Web { url, .. } && url.starts_with("https://") {
+            app.url = .Some(url.clone())
+        }
+        return
+    }
+    if action is .Preview(n) {
+        let command: ftll.protocol.Command = if row.review.candidate {
+            let .Some(thread) = row.thread else { return }
+            .Autopilot(.Candidate { thread: thread.clone(), entry: row.source.clone() })
+        } else if row.review.hooks is .Some(hooks) && n < hooks.names.len() {
+            .Repo(.GitHookPreview { hooks: hooks.clone(), index: n.to_u32() })
+        } else { return }
+        let serial = area_request(mut app, .Files, move command)
+        app.files.inbox.rows[i].review.pending = .Some(serial)
+        app.files.inbox.rows[i].error = ""
+        return
+    }
+    if app.connection != "Connected" { return }
+    let key = row.source.clone()
+    if action is .Hook(choice) && row.review.hooks.is_some() {
+        let serial = area_request(mut app, .Files, .Queue(.Answer { entry: key, answer: .Text { text: choice.label() } }))
+        app.files.inbox.rows[i].sending = .Some(serial)
+        return
+    }
+    if row.secret.is_none() || !key.starts_with("ask:") { return }
+    if app.files.private_reply.revision != rev {
+        clear_private(mut app.files.private_reply)
+        app.files.private_reply.revision = rev
+        app.files.private_reply.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
+    }
+    let decline = action is .Decline
+    match move action {
+        .Private(text) => {
+            defer text.zeroize()
+            let start = app.files.private_reply.bytes.len()
+            if text.len() > ftll.protocol.config.MAX_SECRET - start || text.contains("\n") || text.contains("\r") {
+                clear_private(mut app.files.private_reply)
+                app.files.inbox.rows[i].error = "Enter a single value within the size limit."
+                return
+            }
+            for n in 0..text.len() { if text.is_char_boundary(n) { app.files.private_reply.ends.push(start + n) } }
+            app.files.private_reply.bytes.push_str(text)
+        }
+        .Erase => {
+            let start = app.files.private_reply.ends.pop() catch { std.NotFound {} => return }
+            app.files.private_reply.bytes.truncate_zeroize(start)
+        }
+        .Reference => {
+            let reference = !app.files.private_reply.reference
+            app.files.private_reply.bytes.zeroize()
+            app.files.private_reply.ends.clear()
+            app.files.private_reply.reference = reference
+        }
+        .Send | .Decline => {
+            let command: ftll.protocol.Command = if decline {
+                .Queue(.Answer { entry: key.clone(), answer: .Dismiss })
+            } else {
+                if app.files.private_reply.bytes.is_empty() { return }
+                let value = app.files.private_reply.bytes.to_str() catch { std.Malformed {} => { clear_private(mut app.files.private_reply); return } }
+                .Tool(.SecretAnswer { question: ftll.protocol.QuestionId { value: key[4..key.len()].clone() },
+                    value: ftll.protocol.config.SecretValue { value }, one_password: app.files.private_reply.reference })
+            }
+            clear_private(mut app.files.private_reply)
+            let serial = area_request(mut app, .Files, move command)
+            app.files.inbox.rows[i].sending = .Some(serial)
+        }
+        _ => ()
+    }
+}
+
+priv fn review_reply(mut r: Requests, serial: u64, reply: Option<view ftll.protocol.Reply>, reason: str) {
+    for i in 0..r.rows.len() {
+        if r.rows[i].review.pending != .Some(serial) { continue }
+        r.rows[i].review.pending = .None
+        if reply is .Some(.Autopilot(.Candidate { entry, oid, diff })) && entry == r.rows[i].source && complete_change(oid, diff) {
+            r.rows[i].review.oid = oid.clone()
+            r.rows[i].review.preview = "$oid\n$diff"
+        } else if reply is .Some(.Repo(.GitHookPreview { text })) && r.rows[i].review.hooks.is_some() {
+            r.rows[i].review.preview = text.clone()
+        } else { r.rows[i].error = if reason.is_empty() { "The full change could not be displayed." } else { reason.clone() } }
+        return
+    }
+}
+
+priv fn secret_input(rev: u64, move event: ui.InputEvent) -> ui.Reply<Msg> {
+    let kind = std.mem.replace(mut event.kind, .Cancel)
+    match move kind {
+        .Text { text } => { let value = text.clone(); text.zeroize(); .Send(.Files(.Review(rev, .Private(move value)))) }
+        .Composing { text, .. } => { text.zeroize(); .Take }
+        .Key { key: .Backspace, .. } => .Send(.Files(.Review(rev, .Erase)))
+        .Key { key: .Space, .. } => .Send(.Files(.Review(rev, .Private(" "))))
+        .Key { key: .Enter, repeat: false } => .Send(.Files(.Review(rev, .Send)))
+        _ => .Pass
+    }
+}
+
+priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
+    let t = app.theme
+    let rev = row.revision
+    if row.secret is .Some(name) {
+        let p = app.files.private_reply
+        let dots = ""
+        if p.revision == rev { for _ in 0..std.num.min(64, p.ends.len()) { dots.push("•") } }
+        let hint = if p.reference { "1Password reference" } else { "Enter the secret" }
+        ftll.design.paragraph(mut v, t, "private", "Provide $name through the encrypted vault. The value stays out of the transcript.", t.ink2)
+        let st = v.style(ui.Style { bg: .Some(t.well), color: .Some(t.ink), font: t.font(ftll.design.TEXT_UI) })
+        v.button_box("secret", if dots.is_empty() { hint } else { dots }, .Fill, .Fixed(ftll.design.SIZE_FIELD), st, .Files(.Review(rev, .Private(""))))
+        v.on_input { move event => secret_input(rev, move event) }
+        if app.files.one_password { ftll.design.switch(mut v, t, "reference", "1Password reference", p.reference, .Files(.Review(rev, .Reference))) }
+        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "decline", "Decline", .Files(.Review(rev, .Decline)))
+            ftll.design.button(mut v, t, "send", "Provide secret", .Files(.Review(rev, .Send)), ftll.design.Button { tone: .Primary })
+        }
+        return true
+    }
+    if row.review.pending.is_some() { ftll.design.heading(mut v, t, "pending", "Loading preview…"); return true }
+    if row.review.hooks is .Some(hooks) {
+        ftll.design.paragraph(mut v, t, "destination", "Run Git hooks for the push to ${hooks.destination}?", t.ink)
+        if hooks.preview is .Some(preview) {
+            ftll.design.paragraph(mut v, t, "summary", "${preview.source} → ${preview.destination} · ${preview.count} commits · ${preview.files} files", t.ink2)
+            for commit in preview.commits { ftll.design.paragraph(mut v, t, commit.short, "${commit.short}  ${commit.subject}", t.ink2, ftll.design.TEXT_CODE) }
+        }
+        for n in 0..hooks.names.len() { ftll.design.button(mut v, t, "hook-$n", hooks.names[n], .Files(.Review(rev, .Preview(n)))) }
+    }
+    if row.review.candidate && row.review.oid.is_empty() {
+        ftll.design.button(mut v, t, "review", "Review proposed change", .Files(.Review(rev, .Preview(0))))
+    }
+    if !row.review.preview.is_empty() { ftll.design.paragraph(mut v, t, "preview", row.review.preview, t.ink, ftll.design.TEXT_CODE) }
+    if row.review.hooks.is_some() {
+        let choices: Vec<ftll.protocol.HookChoice> = [.Once, .Always, .Skip]
+        for choice in choices { ftll.design.button(mut v, t, choice.label(), choice.label(), .Files(.Review(rev, .Hook(choice)))) }
+        return true
+    }
+    false
+}

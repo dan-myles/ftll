@@ -1,0 +1,58 @@
+namespace ftll.ui
+
+priv struct Overview {
+    brief: Option<ftll.protocol.QueueBrief> = .None
+    digest: Option<ftll.protocol.QueueDigest> = .None
+    pause: Option<i64> = .None
+    open: bool = false
+    pending: Option<u64> = .None
+    error: str = ""
+}
+
+@derive(Copy)
+pub enum OverviewAction { Toggle, Dismiss(i64), Pause, Resume }
+
+priv fn queue_overview(mut app: App, action: OverviewAction) {
+    if action is .Toggle { app.files.overview.open = !app.files.overview.open; return }
+    if app.files.overview.pending.is_some() { return }
+    let command: ftll.protocol.QueueCommand = match action {
+        .Dismiss(time) if app.files.overview.brief is .Some(brief) && brief.to == time => .BriefDismiss
+        .Pause if app.now_ms > 0 => .Pause { until: .Some(app.now_ms + 3600000) }
+        .Resume => .Pause {}
+        _ => return
+    }
+    let serial = area_request(mut app, .Files, .Queue(move command))
+    app.files.overview.pending = .Some(serial)
+    app.files.overview.error = ""
+}
+
+priv fn brief_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, rows: Vec<ftll.protocol.QueueLine>) {
+    if rows.is_empty() { return }
+    v.col(title, ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+        ftll.design.heading(mut v, t, "heading", title, "${rows.len()}")
+        for i in 0..rows.len() {
+            ftll.design.paragraph(mut v, t, "line-$i", rows[i].text, t.ink2)
+            if rows[i].thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
+        }
+    }
+}
+
+priv fn overview_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let state = app.files.overview
+    v.scroll("overview", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.heading(mut v, t, "title", "While you were away")
+        if state.digest is .Some(digest) {
+            for i in 0..digest.titles.len() { ftll.design.paragraph(mut v, t, "digest-$i", digest.titles[i], t.ink2) }
+        }
+        if state.brief is .Some(brief) {
+            brief_rows(mut v, t, "Blocked", brief.blocked)
+            brief_rows(mut v, t, "Failed", brief.failed)
+            brief_rows(mut v, t, "Decisions", brief.decisions)
+            brief_rows(mut v, t, "Unread", brief.unread)
+            brief_rows(mut v, t, "Completed", brief.completed)
+            brief_rows(mut v, t, "Merged", brief.merged)
+            ftll.design.button(mut v, t, "dismiss", "Dismiss brief", .Files(.Overview(.Dismiss(brief.to))))
+        }
+    }
+}

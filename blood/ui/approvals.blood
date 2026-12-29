@@ -20,9 +20,13 @@ priv struct Ticket {
     meta: str
     detail: str
     ask: Ask
+    thread: Option<ftll.protocol.ThreadId> = .None
+    review: ReviewData = ReviewData {}
+    secret: Option<str> = .None
     item: Option<ftll.protocol.TurnItem> = .None
     card: Option<ftll.protocol.Decision> = .None
     fields: Vec<FormAnswer> = []
+    highlight: Option<(u64, u64)> = .None
     choice: Option<u64> = .None
     sending: Option<u64> = .None
     error: str = ""
@@ -36,6 +40,7 @@ priv struct Requests {
 
 pub enum DecisionAction {
     Select
+    Highlight(u64, u64)
     Choose(u64, u64)
     Write(u64, str)
     Submit
@@ -169,7 +174,10 @@ priv fn decision_response(t: Ticket, action: DecisionAction) -> Option<ftll.prot
             if t.item.is_none() {
                 let .Some(values) = answers.get_view("choice") else { return .None }
                 if values.is_empty() || values[0].len() > ftll.protocol.MAX_ANSWER { return .None }
-                .Text { text: values[0].clone() }
+                if t.source.starts_with("autopilot:") && values[0] == ftll.protocol.autopilot.ALLOW {
+                    if t.review.oid.is_empty() { return .None }
+                    ftll.protocol.autopilot.allow(t.review.oid)
+                } else { .Text { text: values[0].clone() } }
             } else { .Answers { answers } }
         }
     }

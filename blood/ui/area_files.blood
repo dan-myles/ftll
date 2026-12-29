@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct FilesArea {
+    private_reply: PrivateReply = PrivateReply {}
+    overview: Overview = Overview {}
+    one_password: bool = false
     permissions: ThreadPermissions = ThreadPermissions {}
     feedback: FeedbackPanel = FeedbackPanel {}
     scripts: ScriptPanel = ScriptPanel {}
@@ -19,6 +22,8 @@ pub enum FilesMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Overview(OverviewAction)
+    Review(u64, ReviewAction)
     Permission(str, PermissionAction)
     Feedback(FeedbackAction)
     Script(u64, ScriptAction)
@@ -71,6 +76,8 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
 
 priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Overview(action) => queue_overview(mut app, action)
+        .Review(rev, action) => request_review(mut app, rev, move action)
         .Command(9) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
         .Permission(thread, action) => set_permission(mut app, thread, action)
         .Command(8) => cmds.send(.Navigate(Route { area: .Files, path: "feedback" }))
@@ -106,9 +113,13 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 browse(mut app, .Folder(""), mut cmds)
             }
         }
+        .Close(.Page) => clear_private(mut app.files.private_reply)
         .Close(.Panel) => stop_grep(mut app)
         .Close(_) => ()
-        .Answer(inbox, revision, action) => answer_request(mut app, inbox, revision, move action)
+        .Answer(inbox, revision, action) => {
+            if inbox && (action is .Select || action is .Next) { clear_private(mut app.files.private_reply) }
+            answer_request(mut app, inbox, revision, move action)
+        }
     }
 }
 
@@ -166,14 +177,22 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         }
         .Feed(id, .Plain(.Queue { value })) if app.files.feed == .Some(id) => {
             refresh_inbox(mut app.files.inbox, mut app.files.revision, value.entries)
+            app.files.overview.brief = value.brief.clone()
+            app.files.overview.digest = value.digest.clone()
+            app.files.overview.pause = value.dnd_until
+            if value.brief.is_none() && value.digest.is_none() { app.files.overview.open = false }
+            app.files.one_password = value.one_password_available
+            if app.files.inbox.selected != .Some(app.files.private_reply.revision) { clear_private(mut app.files.private_reply) }
             app.files.loaded = true
         }
         .FeedStopped(id, reason) if app.files.feed == .Some(id) => {
             app.files.feed = .None
+            clear_private(mut app.files.private_reply)
             app.files.loaded = false
             app.files.inbox = Requests { notice: reason.clone() }
         }
         .Failed(id, reason) => {
+            if app.files.overview.pending == .Some(id) { app.files.overview.pending = .None; app.files.overview.error = reason.clone(); return }
             if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = reason.clone(); return }
             if app.files.feedback.request == .Some(id) {
                 app.files.feedback.request = .None
@@ -183,15 +202,22 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             }
             if app.files.scripts.pending == .Some(id) { app.files.scripts.pending = .None; app.files.scripts.note = reason.clone(); return }
             if app.files.lookup.request == .Some(id) { app.files.lookup.request = .None; app.files.lookup.note = reason.clone(); return }
+            review_reply(mut app.files.inbox, id, .None, reason)
             file_result(mut app, id, .None, reason)
             finish_request(mut app, id, reason)
         }
         .Reply(id, reply) => {
+            if app.files.overview.pending == .Some(id) {
+                app.files.overview.pending = .None
+                if !(reply is .Core(.Accepted)) { app.files.overview.error = "Could not confirm the inbox change." }
+                return
+            }
             if app.files.permissions.pending == .Some(id) {
                 app.files.permissions.pending = .None
                 if !(reply is .Core(.Accepted)) { app.files.permissions.error = "Could not confirm the permission change" }
                 return
             }
+            review_reply(mut app.files.inbox, id, .Some(reply), "")
             feedback_reply(mut app, id, reply)
             script_reply(mut app, id, reply)
             lookup_reply(mut app.files.lookup, id, reply)
@@ -204,8 +230,11 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
 
 priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
     permissions_apply(mut app, event)
-    expire_requests(mut app.files.inline, event)
-    expire_requests(mut app.files.inbox, event)
+    if event is .Core(.ItemUpserted) || event is .Core(.ItemsRemoved) || event is .Core(.ItemWithdrawn)
+        || event is .Core(.ThreadDeleted) || event is .Core(.RunFinished) {
+        expire_requests(mut app.files.inline, event)
+        expire_requests(mut app.files.inbox, event)
+    }
     match event {
         .Core(.ItemUpserted { item }) if item.thread == app.thread => {
             if app.files.thread != app.thread.value {
@@ -219,6 +248,7 @@ priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
         .Queue(.Answered { entry, .. }) => {
             for i in 0..app.files.inbox.rows.len() {
                 if app.files.inbox.rows[i].source == entry {
+                    if app.files.private_reply.revision == app.files.inbox.rows[i].revision { clear_private(mut app.files.private_reply) }
                     decision_retire(mut app.files.inbox, i, "Answered elsewhere.")
                     break
                 }
