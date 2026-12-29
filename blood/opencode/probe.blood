@@ -132,7 +132,7 @@ priv fn read_usage(c: Client, local: str, provider: str, value: ftll.protocol.cr
         }
     } else { return [] }
     let response = probe(url, token, provider == "anthropic" && kind == "key" && endpoint is .None, extra, 262144)?
-    let result = header_meters(response.headers)
+    let result = header_meters(response.headers, std.time.wall_ns() / 1000000)
     if endpoint is .None && (kind == "oauth" || provider == "openrouter") {
         account_meters(mut result, provider, response.body)
     }

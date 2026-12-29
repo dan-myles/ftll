@@ -90,7 +90,7 @@ priv fn account_meters(mut out: Vec<ftll.protocol.credential.Meter>, provider: s
     }
 }
 
-priv fn header_meters(headers: Map<str, str>) -> Vec<ftll.protocol.credential.Meter> {
+priv fn header_meters(headers: Map<str, str>, now: i64) -> Vec<ftll.protocol.credential.Meter> {
     let out: Vec<ftll.protocol.credential.Meter> = []
     for resource in ["requests", "tokens"] {
         for anthropic in [false, true] {
@@ -99,11 +99,42 @@ priv fn header_meters(headers: Map<str, str>) -> Vec<ftll.protocol.credential.Me
             let limit = std.num.parse_u64(headers.lookup("${prefix}limit$suffix") ?? "") ?? 0
             let left = std.num.parse_u64(headers.lookup("${prefix}remaining$suffix") ?? "") catch { std.Malformed { .. } | std.Overflow { .. } => continue }
             if limit == 0 || left > limit { continue }
-            let at = reset_time(.Str { value: headers.lookup("${prefix}reset$suffix") ?? "" })
+            let raw_reset = headers.lookup("${prefix}reset$suffix") ?? ""
+            let at = reset_time(.Str { value: raw_reset.clone() })
+            if at is .None { at = reset_after(raw_reset, now) }
             allowance(mut out, if resource == "requests" { .Requests } else { .Tokens },
                 100.0 * (limit - left).to_f64() / limit.to_f64(), left == 0, at)
             break
         }
     }
     out
+}
+
+priv fn reset_after(text: str, now: i64) -> Option<i64> {
+    if text.is_empty() || text.len() > 128 { return .None }
+    let at: u64 = 0
+    let ms = 0.0
+    while at < text.len() {
+        let start = at
+        while at < text.len() {
+            let c = text.byte(at)
+            if c != 46 && (c < 48 || c > 57) { break }
+            at += 1
+        }
+        if at == start || at == text.len() { return .None }
+        let n = std.num.parse_f64(text[start..at]) ?? -1.0
+        if n < 0.0 { return .None }
+        let unit = text.byte(at)
+        at += 1
+        let scale = match unit {
+            104 => 3600000.0,
+            109 if at < text.len() && text.byte(at) == 115 => { at += 1; 1.0 },
+            109 => 60000.0,
+            115 => 1000.0,
+            _ => return .None,
+        }
+        ms += n * scale
+    }
+    if !(ms <= 315360000000.0) || now > std.i64.MAX - ms.to_i64() { return .None }
+    .Some(now + ms.to_i64())
 }

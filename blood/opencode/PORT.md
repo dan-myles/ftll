@@ -23,10 +23,10 @@
 | openapi/opencode-2.4.6.json | openapi/opencode-2.4.6.json | Pinned API copied intact for cutover |
 | src/coalesce.rs | coalesce.blood | Per-session delta batches, flushed at chunk boundaries or after 33 ms of processing |
 | src/config.rs | config.blood, config_tests.blood | Loadouts, settings, custom models and endpoints, vault substitution and Deadbolt commands |
-| src/credentials/usage.rs | usage.blood, probe.blood, usage_tests.blood | Account allowances, budget and rate headers. Absolute reset dates supported. Relative durations pending |
+| src/credentials/usage.rs | usage.blood, probe.blood, usage_tests.blood | Account allowances, budget and rate headers. Absolute reset dates and relative h, m, s and ms values |
 | src/held.rs | routes.blood | Bounded queues, per-event, per-session and total byte caps. Body retention for late card changes pending |
 | src/image_size.rs | attachments.blood | Bounded PNG, GIF, JPEG and WebP header reads |
-| src/mapper/cards.rs | mapper.blood, pump.blood | Child cards and standby parents. Successive calls to the same child still need late-event attribution |
+| src/mapper/cards.rs | cards.blood, mapper.blood, pump.blood | Child cards and standby parents. Successive calls to the same child still need late-event attribution |
 | src/mapper/claims.rs | mapper.blood, routes.blood | Exact child claims in checkpoints. Reparenting earlier items after late claims pending |
 | src/mcp.rs | config.blood | Remote FTLL server and executor config |
 | src/routes.rs | routes.blood | Ordered ancestry lookups, bounded depth. Lookups run serially |
@@ -51,11 +51,12 @@ server management can use `hold_server`, `take_server` and `Adopted.close`.
 
 ## Limits
 
-The live check covers an interrupted root, a pending read permission, supervisor
+The live check covers an interrupted root, pending root and child read permissions, supervisor
 replacement and watchdog adoption. It does not cover every child or request
 race. Rust also arbitrates independent periods while dispatch is undecided,
 retires servers on ambiguous stops, and retries queued prompts after a crash.
 Do not cut over those paths until equivalent behavior has been verified.
+Managed keys are mirrored on credential writes. Call sync_keys at startup and after replacement before accepting restricted sessions.
 Provider checks use HTTPS with redirects disabled. The live check uses no
 personal provider credentials. No private keys are needed to run it.
 

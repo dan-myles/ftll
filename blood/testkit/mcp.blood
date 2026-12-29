@@ -14,7 +14,7 @@ priv fn mcp_call(endpoint: Tools, session: ftll.backend.SessionId, name: str, ar
     meta.push("progressToken", std.json.Value.from_u64(1))
     let params = std.json.object()
     params.push("name", .Str { value: name.clone() })
-    params.push("arguments", arguments.clone())
+    params.push("arguments", arguments)
     params.push("_meta", meta.finish())
     let body = std.json.object()
     body.push("jsonrpc", .Str { value: "2.0" })

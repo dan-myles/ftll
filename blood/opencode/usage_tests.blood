@@ -28,12 +28,13 @@ test "allowances need complete measurements and the right workspace" {
     assert out[4].reading is .Spend { usd_micros } && usd_micros == 8000000
     let h: Map<str, str> = Map.new()
     h.insert("x-ratelimit-limit-tokens", "1000")
-    assert header_meters(h).is_empty()
+    assert header_meters(h, 1000).is_empty()
     h.insert("x-ratelimit-remaining-tokens", "0")
     h.insert("anthropic-ratelimit-requests-limit", "50")
     h.insert("anthropic-ratelimit-requests-remaining", "6")
     h.insert("anthropic-ratelimit-requests-reset", "2026-12-16T03:17:00Z")
-    let limits = header_meters(h)
+    h.insert("x-ratelimit-reset-tokens", "1m2.5s")
+    let limits = header_meters(h, 1000)
     assert measured(limits[0], 88, false) && limits[0].resets_at is .Some(_)
-    assert measured(limits[1], 100, true)
+    assert measured(limits[1], 100, true) && limits[1].resets_at == .Some(63500)
 }
