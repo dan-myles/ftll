@@ -37,3 +37,121 @@ pub fn apply_appearance(mut t: ftll.design.Theme, mut p: Preferences, system: Sy
     }
     t.texture = match device_selection(p, "appearance.texture") { "quiet" => .Quiet, "off" => .Off, _ => .Full }
 }
+
+@derive(Copy, Eq)
+pub enum AppearanceChange {
+    Activity(bool)
+    Language(ftll.design.Language)
+}
+
+pub struct RememberAppearance {
+    pub activity: bool = true
+    pending: Option<AppearanceChange> = .None
+    sent: bool = false
+}
+
+pub fn load_appearance_prefs(mut app: App, root: std.json.Value) {
+    let hidden = root.get("hide_connection_activity") ?? .Null
+    let language = root.get("language") ?? .Null
+    app.preferences.remember.activity = hidden.as_bool() != .Some(true)
+    app.theme.language = if language.as_str() == .Some("es") { .Spanish } else { .English }
+    if app.preferences.remember.sent {
+        app.preferences.remember.pending = .None
+        app.preferences.remember.sent = false
+    }
+}
+
+pub fn appearance_prefs_failed(mut app: App) {
+    app.preferences.remember.pending = .None
+    app.preferences.remember.sent = false
+    app.preferences.error = "Could not save preferences on this Mac."
+}
+
+// The desktop owns the complete document, including shortcuts and window
+// placement. Replace only the requested field, omitting default values.
+pub fn take_appearance_prefs(mut app: App, mut root: std.json.Value) -> bool {
+    let .Some(change) = app.preferences.remember.pending else { return false }
+    if app.preferences.remember.sent { return false }
+    let key = if change is .Activity { "hide_connection_activity" } else { "language" }
+    let obj = std.json.object()
+    if root is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key { obj.push(keys[i], values[i].clone()) }
+        }
+    } else if !(root is .Null) { appearance_prefs_failed(mut app); return false }
+    if change is .Activity(false) { obj.push(key, .Bool { value: true }) }
+    if change is .Language(.Spanish) { obj.push(key, .Str { value: "es" }) }
+    root = obj.finish()
+    app.preferences.remember.sent = true
+    true
+}
+
+priv fn remember_appearance(mut p: Preferences, mut t: ftll.design.Theme, change: AppearanceChange) needs { Client } {
+    if p.remember.pending.is_some() { return }
+    p.menu = ""
+    p.error = ""
+    if p.host.active { p.remember.pending = .Some(change); return }
+    let result = try Client.preferences(.Remember(change), p)
+    if !(result is .Ok(.Completed)) { p.error = "Could not save preferences on this Mac."; return }
+    match change {
+        .Activity(on) => p.remember.activity = on
+        .Language(language) => t.language = language
+    }
+}
+
+priv fn language_picker(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    v.row("language", ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center }) { mut v =>
+        ftll.design.row(mut v, t, "label", t.word("Language"), ftll.design.Row { detail: if t.language == .Spanish { "Idioma de la interfaz" } else { "Interface language" } })
+        v.col("input", ui.Box { w: .Fixed(ftll.design.SIZE_MENU) }) { mut v =>
+            ftll.design.select(mut v, t, "choice", t.word("Language"), ["English", "Español"], .Some(if t.language == .Spanish { 1 } else { 0 }),
+                p.menu == "language", .Preferences(.Menu("language")), |i| .Preferences(.Remember(.Language(if i == 1 { .Spanish } else { .English }))))
+        }
+    }
+}
+
+priv fn appearance_help(d: ftll.protocol.settings.Def) -> str {
+    match d.key {
+        "appearance.theme" => "Follow the system or choose a theme."
+        "appearance.motion" => "Spring transitions and dither reveals."
+        "appearance.texture" => "Dither intensity."
+        "appearance.backdrop" => "Show connection activity behind the heading."
+        "appearance.text_size" => "Interface and transcript text."
+        "appearance.spellcheck" => "Underline misspelled words in the composer."
+        _ => d.about.clone()
+    }
+}
+
+priv fn backdrop_choices(value: std.json.Value, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let labels = ["Match theme", "Space", "Pillars of Creation", "Sounion at sunset", "Lookout", "None"]
+    let names = ["default", "rise", "pillars", "sounion", "lookout", "none"]
+    v.col("pictures", ui.Box {}) { mut v =>
+        for i in 0..names.len() {
+            let selected = value.as_str() == .Some(names[i].clone())
+            let label = t.word(labels[i])
+            v.row(names[i], ui.Box { min_h: ftll.design.SIZE_ROW, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                if selected { ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.ink, ftll.design.SPACE_X4) }
+                else { v.spacer("indent", .Fixed(ftll.design.SPACE_X4), .Hug) }
+                ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_UI, if selected { t.ink } else { t.ink2 })
+            }
+            v.on_click(.Preferences(.Set("appearance.backdrop", .Some(.Str { value: names[i].clone() }))))
+            v.describe_click_label(if selected { "$label, selected" } else { label.clone() })
+        }
+    }
+}
+
+priv fn appearance_page(app: App, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let t = app.theme
+    v.col("display", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
+        for d in p.rows {
+            ftll.design.rule(mut v, t, "before-${d.key}")
+            setting_row(p, d, t, mut v)
+        }
+    }
+    ftll.design.rule(mut v, t, "preview-line")
+    let title = if app.side.list.index.lookup(app.thread) is .Some(i) { app.side.list.rows[i].data.title.trim() } else { "" }
+    let online = p.connection.phase is .Connected || p.connection.phase is .Back
+    let detail = if !online { app.connection.clone() } else if p.connection.round_trip is .Some(ms) { "${p.construct} · $ms ms" } else { p.construct.clone() }
+    ftll.design.row(mut v, t, "preview", t.word("Preview"), ftll.design.Row { glyph: ftll.design.GLYPH_GIT_BRANCH,
+        detail: if title.is_empty() { t.word("New thread") } else { title.clone() }, meta: detail, status: .Some(if online { .Online } else { .Offline }) })
+}

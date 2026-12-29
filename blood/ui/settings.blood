@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    remember: RememberAppearance = RememberAppearance {}
     host: PreferenceHost = PreferenceHost {}
     remote: RemoteSettings = RemoteSettings {}
     configure_slack: bool = false
@@ -45,6 +46,7 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    Remember(AppearanceChange)
     LoadDevice
     InstallCli
     Pause(Option<i64>)
@@ -105,6 +107,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Remember(AppearanceChange)
     ReviewUpdates
     ReviewCommand(ftll.protocol.UpdateCommand)
     Machines(str)
@@ -259,6 +262,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             p.level = move previous
         }
         .Connection(event) => connection_update(mut p, move event, mut cmds)
+        .Remember(change) => remember_appearance(mut p, mut app.theme, change)
         .ReviewUpdates => {
             if p.page == .Updates && p.services.update is .Some(status) {
                 p.error = ""

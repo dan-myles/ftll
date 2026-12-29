@@ -62,7 +62,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
             }
             ftll.design.rule(mut v, t, "tabs-rule")
             let sheet = p.catalog.key == "usage.prices" || (p.page == .Accounts && (p.vault.open || p.login.listing)) || (p.page == .Tools && p.services.form.open)
-            if p.remote.saving || p.host.saving || p.host.sensitive_id != 0 || p.host.submission.is_some() { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
+            if p.remember.pending.is_some() || p.remote.saving || p.host.saving || p.host.sensitive_id != 0 || p.host.submission.is_some() { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
             if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                 v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>
@@ -115,6 +115,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
     v.describe_heading()
     if !results {
         let about = match p.page {
+            .Appearance => "Display preferences on this Mac."
             .General => "This app and the Construct it connects to."
             .Notifications => "The Inbox keeps every decision."
             .Machines => if p.fleet.admin { "Choose a machine to manage its roles and limits." } else { "Machines connected to your Construct." }
@@ -147,6 +148,8 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
         }
         if found && p.rows.is_empty() { return }
     }
+    if !results && p.page == .Appearance { appearance_page(app, mut v); return }
+    if !results && p.page == .General { language_picker(p, t, mut v) }
     if !results && p.page == .Accounts { vault_list(p, t, mut v); return }
     if !results && p.page == .Secrets { vault_view(p, t, mut v); return }
     if p.page == .Usage && !results {
@@ -210,16 +213,19 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
         catalog_view(p, d, value, changed, t, mut v)
         return
     }
-    v.row(d.key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+    v.row(d.key, ui.Box { min_h: if d.page == .Appearance { ftll.design.SIZE_SWARM_AGENT + ftll.design.SPACE_X1 } else { ftll.design.SIZE_THREAD_TWO }, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "title", d.title, ftll.design.FONT_BODY_STRONG, t.ink)
-            ftll.design.paragraph(mut v, t, "help", d.about, t.ink2, ftll.design.FONT_UI)
+            ftll.design.paragraph(mut v, t, "help", appearance_help(d), t.ink2, ftll.design.FONT_UI)
         }
         if changed {
             ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
             v.describe_click_label("Reset ${d.title}")
         }
-        if d.control is .Toggle {
+        if d.control is .Backdrop {
+            ftll.design.button(mut v, t, "picture", t.word("Picture"), .Preferences(.Menu(d.key.clone())), ftll.design.Button { tone: .Quiet })
+            ftll.design.switch(mut v, t, "activity", d.title, p.remember.activity, .Preferences(.Remember(.Activity(!p.remember.activity))))
+        } else if d.control is .Toggle {
             let checked = value.as_bool() ?? false
             ftll.design.switch(mut v, t, "toggle", d.title, checked, .Preferences(.Set(d.key.clone(), .Some(.Bool { value: !checked }))))
         } else {
@@ -245,6 +251,7 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
             }
         }
     }
+    if d.control is .Backdrop && p.menu == d.key { backdrop_choices(value, t, mut v) }
 }
 
 priv fn settings_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {

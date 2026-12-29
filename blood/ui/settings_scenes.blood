@@ -2,6 +2,7 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Remember(_) => .Completed
         .Pause(until) => .Paused(until)
         .Provision(.Status) => .Rent(state.rent.clone() ?? sample_rent(false))
         .Provision(.Connect { provider, key }) if provider == "boat" && !key.is_empty() => .Rent(sample_rent(true))
@@ -76,6 +77,8 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     if !name.starts_with("settings-") { return .None }
     let .Some(app) = scene("streaming", dark) else { return .None }
     let p = Preferences { accounts_loaded: true, open: true, construct: "Iris", local: true }
+    p.connection.phase = .Connected
+    p.connection.round_trip = .Some(4)
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "Iris" } })
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "forge" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "ftll" } })
