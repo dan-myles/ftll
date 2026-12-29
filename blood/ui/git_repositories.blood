@@ -114,8 +114,8 @@ priv fn repository_tree(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, pat
             ftll.design.label(mut v, t, "branch", branch, ftll.design.TEXT_UI_STRONG, t.ink)
             git_copy(mut v, t, "path", path)
         }
-        if current { ftll.design.label(mut v, t, "here", "Current", ftll.design.TEXT_CODE, t.ink3) }
-        else { ftll.design.button(mut v, t, "open", "Open", .Git(.Checkout(path.clone()))) }
+        if current { ftll.design.label(mut v, t, "here", t.word("Current"), ftll.design.TEXT_CODE, t.ink3) }
+        else { ftll.design.button(mut v, t, "open", t.word("Open"), .Git(.Checkout(path.clone()))) }
     }
 }
 
@@ -140,10 +140,10 @@ priv fn repository_row(app: App, mut v: ui.View<Msg>, i: u64, project: ftll.prot
             v.col("branch", ui.Box { w: .Fixed(210.0) }) { mut v => ftll.design.label(mut v, t, "ref", branch, ftll.design.TEXT_CODE, t.ink) }
         }
         v.row("changes", ui.Box { w: .Fixed(if compact { 106.0 } else { 132.0 }), gap: 8.0 }) { mut v =>
-            if i >= page.counts.len() { git_copy(mut v, t, "missing", if page.totals.is_some() { "…" } else { "Not available" }) }
+            if i >= page.counts.len() { git_copy(mut v, t, "missing", if page.totals.is_some() { "…" } else { t.word("Not available") }) }
             else {
                 let count = page.counts[i]
-                if count.files == 0 { git_copy(mut v, t, "clean", "Clean") }
+                if count.files == 0 { git_copy(mut v, t, "clean", t.word("Clean")) }
                 else if count.added == 0 && count.removed == 0 { git_copy(mut v, t, "files", "${count.files} changed") }
                 else {
                     ftll.design.label(mut v, t, "add", "+${count.added}", ftll.design.TEXT_UI, t.ok)
@@ -165,30 +165,30 @@ fn repositories_view(app: App, mut v: ui.View<Msg>) {
         v.col("body", ui.Box { max_w: 836.0 }) { mut v =>
             v.row("heading", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
                 v.col("title", ui.Box { gap: 8.0 }) { mut v =>
-                    ftll.design.label(mut v, t, "name", "Repositories", ftll.design.BRAND_PAGE_TITLE, t.ink)
-                    git_copy(mut v, t, "about", "Checkouts used by this thread")
+                    ftll.design.label(mut v, t, "name", t.word("Repositories"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+                    git_copy(mut v, t, "about", t.word("Checkouts used by this thread"))
                 }
-                if !compact { ftll.design.button(mut v, t, "add", "Add repository", .Git(.AddRepository)) }
-                icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(.Page))
+                if !compact { ftll.design.button(mut v, t, "add", t.word("Add repository"), .Git(.AddRepository)) }
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(.Page))
             }
-            if compact { ftll.design.button(mut v, t, "add", "Add repository", .Git(.AddRepository)) }
+            if compact { ftll.design.button(mut v, t, "add", t.word("Add repository"), .Git(.AddRepository)) }
             v.spacer("space", .Hug, .Fixed(24.0))
             if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
-            if g.pending.is_some() { git_copy(mut v, t, "pending", "Waiting for the machine…") }
-            if g.created is .Some(id) { ftll.design.button(mut v, t, "created", "Open new thread", .WatchThread(id.clone())) }
+            if g.pending.is_some() { git_copy(mut v, t, "pending", t.word("Waiting for the machine…")) }
+            if g.created is .Some(id) { ftll.design.button(mut v, t, "created", t.word("Open new thread"), .WatchThread(id.clone())) }
             if !compact {
                 v.row("labels", ui.Box { h: .Fixed(42.0), align: .Center, gap: 15.0 }) { mut v =>
-                    v.col("name", ui.Box {}) { mut v => git_copy(mut v, t, "label", "Repository") }
-                    v.col("ref", ui.Box { w: .Fixed(210.0) }) { mut v => git_copy(mut v, t, "label", "Branch") }
-                    v.col("diff", ui.Box { w: .Fixed(132.0) }) { mut v => git_copy(mut v, t, "label", "Changes") }
-                    v.col("host", ui.Box { w: .Fixed(115.0) }) { mut v => git_copy(mut v, t, "label", "Machine") }
+                    v.col("name", ui.Box {}) { mut v => git_copy(mut v, t, "label", t.word("Repository")) }
+                    v.col("ref", ui.Box { w: .Fixed(210.0) }) { mut v => git_copy(mut v, t, "label", t.word("Branch")) }
+                    v.col("diff", ui.Box { w: .Fixed(132.0) }) { mut v => git_copy(mut v, t, "label", t.word("Changes")) }
+                    v.col("host", ui.Box { w: .Fixed(115.0) }) { mut v => git_copy(mut v, t, "label", t.word("Machine")) }
                 }
             }
             if g.workspace.checkout is .Some(w) && !w.repositories.is_empty() {
                 for i in 0..w.repositories.len() { repository_row(app, mut v, i, w.repositories[i].project, w.repositories[i].folder, compact) }
             } else { repository_row(app, mut v, 0, app.project_id, "", compact) }
             v.spacer("before", .Hug, .Fixed(24.0))
-            ftll.design.label(mut v, t, "trees", "Worktrees", ftll.design.TEXT_READ_STRONG, t.ink)
+            ftll.design.label(mut v, t, "trees", t.word("Worktrees"), ftll.design.TEXT_READ_STRONG, t.ink)
             v.spacer("after", .Hug, .Fixed(12.0))
             if g.workspace.status is .Some(s) {
                 if s.checkouts.is_empty() { repository_tree(mut v, t, "current", s.workspace, s.branch.clone() ?? s.head.clone() ?? "…", true) }
@@ -196,7 +196,7 @@ fn repositories_view(app: App, mut v: ui.View<Msg>) {
                 for tree in g.repositories.others {
                     if tree.path != s.workspace { repository_tree(mut v, t, tree.path, tree.path, tree.branch.clone() ?? tree.head.clone() ?? tree.path.clone(), false) }
                 }
-            } else { git_copy(mut v, t, "missing", "Waiting for checkout status…") }
+            } else { git_copy(mut v, t, "missing", t.word("Waiting for checkout status…")) }
         }
     }
 }

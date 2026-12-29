@@ -16,11 +16,11 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
     let w = app.git.workspace
     let t = app.theme
     let matches = branch_matches(w)
-    git_input(mut v, t, "query", "Find a branch", w.branch, .Branch)
+    git_input(mut v, t, "query", t.word("Find a branch"), w.branch, .Branch)
     if !app.git.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.git.error, t.failure) }
     if !app.git.error.is_empty() && w.refs.is_empty() {
         v.key(.Enter, ui.Mods {}, .Git(.Edit(.FindRefs)))
-        git_button(mut v, t, "retry", "Try again", .Edit(.FindRefs))
+        git_button(mut v, t, "retry", t.word("Try again"), .Edit(.FindRefs))
         return
     }
     v.key(.Up, ui.Mods {}, .Git(.Edit(.MoveRef(true))))
@@ -36,12 +36,12 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
         for j in start..matches.len() {
             let b = w.refs[matches[j]]
             if j == start || w.refs[matches[j-1]].remote.is_some() != b.remote.is_some() {
-                git_copy(mut v, t, "group-$j", if b.remote.is_some() { "Remote" } else { "Local" })
+                git_copy(mut v, t, "group-$j", if b.remote.is_some() { t.word("Remote") } else { "Local" })
             }
-            let detail = if b.current { "Current worktree" }
+            let detail = if b.current { t.word("Current worktree") }
                 else if b.worktree is .Some(path) { "Checked out in $path" }
                 else if b.tracking is .Some(track) {
-                    if track.ahead == 0 && track.behind == 0 { "Up to date" }
+                    if track.ahead == 0 && track.behind == 0 { t.word("Up to date") }
                     else if track.behind == 0 { "${track.ahead} ahead" }
                     else { "${track.ahead} ahead · ${track.behind} behind" }
                 } else { b.remote.clone() ?? "" }
@@ -52,7 +52,7 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
             else if b.worktree.is_none() { v.on_click(.Git(.Edit(.Switch(b.name.clone())))) }
         }
         if w.truncated || !w.searched.is_empty() {
-            git_button(mut v, t, "refs", if w.branch.is_empty() { "Show all branches" } else { "Search all branches" }, .Edit(.FindRefs))
+            git_button(mut v, t, "refs", if w.branch.is_empty() { t.word("Show all branches") } else { t.word("Search all branches") }, .Edit(.FindRefs))
         }
         ftll.design.row(mut v, t, "create", "+   Create branch…", ftll.design.Row { selected: w.cursor == matches.len() })
         v.on_click(.Git(.Edit(.NewBranch)))
@@ -71,12 +71,12 @@ priv fn sheet_switch(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title:
 priv fn branch_contents(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
-    ftll.design.label(mut v, t, "name", "Branch name", ftll.design.TEXT_READ_STRONG, t.ink)
-    git_input(mut v, t, "branch", "Branch name", w.branch, .Branch)
+    ftll.design.label(mut v, t, "name", t.word("Branch name"), ftll.design.TEXT_READ_STRONG, t.ink)
+    git_input(mut v, t, "branch", t.word("Branch name"), w.branch, .Branch)
     v.spacer("space", .Fill, .Fixed(ftll.design.SPACE_X2))
-    ftll.design.label(mut v, t, "start", "Start from", ftll.design.TEXT_READ_STRONG, t.ink)
-    git_input(mut v, t, "from", "HEAD or branch", w.base, .From)
-    sheet_switch(mut v, t, "switch", "Switch to the new branch", !w.stay, .Git(.Edit(.Stay)))
+    ftll.design.label(mut v, t, "start", t.word("Start from"), ftll.design.TEXT_READ_STRONG, t.ink)
+    git_input(mut v, t, "from", t.word("HEAD or branch"), w.base, .From)
+    sheet_switch(mut v, t, "switch", t.word("Switch to the new branch"), !w.stay, .Git(.Edit(.Stay)))
 }
 
 priv fn hook_contents(app: App, mut v: ui.View<Msg>) {
@@ -91,16 +91,16 @@ priv fn hook_contents(app: App, mut v: ui.View<Msg>) {
         git_button(mut v, t, "hook-$i", "$marker   ${h.names[i]}", .Edit(.Hook(i.to_u32())))
         if expanded { ftll.design.paragraph(mut v, t, "script-$i", f.script, t.ink, ftll.design.TEXT_CODE) }
     }
-    ftll.design.paragraph(mut v, t, "risk", "The repository runs this code on the machine before pushing.", t.ink, ftll.design.TEXT_UI)
-    sheet_switch(mut v, t, "always", "Always allow these hooks in this project", f.always, .Git(.Edit(.Always)))
+    ftll.design.paragraph(mut v, t, "risk", t.word("The repository runs this code on the machine before pushing."), t.ink, ftll.design.TEXT_UI)
+    sheet_switch(mut v, t, "always", t.word("Always allow these hooks in this project"), f.always, .Git(.Edit(.Always)))
 }
 
 priv fn pr_target(app: App, mut v: ui.View<Msg>) {
     let f = app.git.form
     v.row("base-field", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
-        git_input(mut v, app.theme, "base", "Default branch", f.base, .Base)
+        git_input(mut v, app.theme, "base", app.theme.word("Default branch"), f.base, .Base)
         if app.git.workspace.status is .Some(status) && status.remote.is_some() {
-            icon_button(mut v, app.theme, "choose", ftll.design.GLYPH_CHEVRON_DOWN, "Choose a base branch", .Git(.Edit(.Bases)))
+            icon_button(mut v, app.theme, "choose", ftll.design.GLYPH_CHEVRON_DOWN, app.theme.word("Choose a base branch"), .Git(.Edit(.Bases)))
         }
     }
 }
@@ -119,26 +119,26 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
             git_button(mut v, t, "paths", if f.details { "$count  ⌃" } else { "$count  ⌄" }, .Edit(.Details))
         }
         if f.details { commit_paths(app, mut v) }
-        ftll.design.label(mut v, t, "commit", "Commit message", ftll.design.TEXT_READ_STRONG, t.ink)
+        ftll.design.label(mut v, t, "commit", t.word("Commit message"), ftll.design.TEXT_READ_STRONG, t.ink)
         git_editor(mut v, t, f, .Commit)
         v.row("pull", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
             v.col("name", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.label(mut v, t, "title", "Pull request", ftll.design.TEXT_READ_STRONG, t.ink)
-                git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
+                ftll.design.label(mut v, t, "title", t.word("Pull request"), ftll.design.TEXT_READ_STRONG, t.ink)
+                git_input(mut v, t, "pr-title", t.word("Pull request title"), f.title, .Title)
             }
             v.col("target", ui.Box { w: .Fixed(174.0), gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.label(mut v, t, "label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
+                ftll.design.label(mut v, t, "label", t.word("Base branch"), ftll.design.TEXT_READ_STRONG, t.ink)
                 pr_target(app, mut v)
             }
         }
     } else {
-        ftll.design.label(mut v, t, "title", "Title", ftll.design.TEXT_READ_STRONG, t.ink)
-        git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
-        ftll.design.label(mut v, t, "base-label", "Base branch", ftll.design.TEXT_READ_STRONG, t.ink)
+        ftll.design.label(mut v, t, "title", t.word("Title"), ftll.design.TEXT_READ_STRONG, t.ink)
+        git_input(mut v, t, "pr-title", t.word("Pull request title"), f.title, .Title)
+        ftll.design.label(mut v, t, "base-label", t.word("Base branch"), ftll.design.TEXT_READ_STRONG, t.ink)
         pr_target(app, mut v)
     }
     if f.bases is .Some(names) {
-        if names.is_empty() { git_copy(mut v, t, "empty", "No other branches found. Enter a base branch above.") }
+        if names.is_empty() { git_copy(mut v, t, "empty", t.word("No other branches found. Enter a base branch above.")) }
         else {
             let height = std.num.min(names.len(), 4).to_f32() * ftll.design.SIZE_ROW
             v.scroll("bases", ui.Box { h: .Fixed(height) }) { mut v =>
@@ -148,24 +148,24 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if f.bases_truncated { git_copy(mut v, t, "more", "Showing the first matches. You can also type a branch name.") }
+        if f.bases_truncated { git_copy(mut v, t, "more", t.word("Showing the first matches. You can also type a branch name.")) }
     }
-    if !f.action.commits() { ftll.design.label(mut v, t, "body-label", "Description", ftll.design.TEXT_READ_STRONG, t.ink) }
+    if !f.action.commits() { ftll.design.label(mut v, t, "body-label", t.word("Description"), ftll.design.TEXT_READ_STRONG, t.ink) }
     git_editor(mut v, t, f, .Pull)
-    sheet_switch(mut v, t, "draft", "Create as draft", f.draft, .Git(.Edit(.Draft)))
+    sheet_switch(mut v, t, "draft", t.word("Create as draft"), f.draft, .Git(.Edit(.Draft)))
 }
 
 priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {
     let entries: Vec<ui.kit.MenuEntry> = [
-        .Action { id: "commit", label: "Commit changes…" },
-        .Action { id: "push", label: "Push branch…" },
-        .Action { id: "pr", label: "Create pull request…" },
+        .Action { id: "commit", label: t.word("Commit changes…") },
+        .Action { id: "push", label: t.word("Push branch…") },
+        .Action { id: "pr", label: t.word("Create pull request…") },
         .Separator,
-        .Action { id: "pulls", label: "Work on a pull request" },
+        .Action { id: "pulls", label: t.word("Work on a pull request") },
         .Separator,
-        .Action { id: "branch", label: "Switch branch…" },
-        .Action { id: "tree", label: "Open worktree" },
-        .Action { id: "more", label: "More Git actions…" },
+        .Action { id: "branch", label: t.word("Switch branch…") },
+        .Action { id: "tree", label: t.word("Open worktree") },
+        .Action { id: "more", label: t.word("More Git actions…") },
     ]
     v.stack("overlay", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Git(.Actions(false)))
@@ -214,9 +214,9 @@ priv fn git_quick(g: GitArea) -> Option<ftll.protocol.GitAction> {
 
 priv fn git_primary(mut v: ui.View<Msg>, t: ftll.design.Theme, action: ftll.protocol.GitAction) {
     let label = match action {
-        .CommitPushPr => "Commit, push and open PR"
-        .CreatePr => "Push and open PR"
-        .CommitPush => "Commit and push"
+        .CommitPushPr => t.word("Commit, push and open PR")
+        .CreatePr => t.word("Push and open PR")
+        .CommitPush => t.word("Commit and push")
         _ => action.label()
     }
     ftll.design.button(mut v, t, "next", "$label…", .Git(.Edit(.Begin(action))), ftll.design.Button { tone: .Primary })
@@ -228,13 +228,13 @@ priv fn git_clean(app: App, mut v: ui.View<Msg>) {
     let w = g.workspace
     v.col("clean", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_GIT_BRANCH, t.ink2, 22.0)
-        ftll.design.label(mut v, t, "title", "No uncommitted changes", ftll.design.TEXT_READ_STRONG, t.ink)
+        ftll.design.label(mut v, t, "title", t.word("No uncommitted changes"), ftll.design.TEXT_READ_STRONG, t.ink)
         if !w.current.is_empty() { git_copy(mut v, t, "branch", w.current) }
         if w.status is .Some(s) && s.behind > 0 {
-            if s.ahead > 0 || g.push_due == .Some(true) { git_copy(mut v, t, "diverged", "Branches have diverged. Rebase or merge first.") }
+            if s.ahead > 0 || g.push_due == .Some(true) { git_copy(mut v, t, "diverged", t.word("Branches have diverged. Rebase or merge first.")) }
             else {
                 git_copy(mut v, t, "behind", "Behind upstream by ${s.behind}")
-                ftll.design.button(mut v, t, "pull", "Pull…", .Git(.Edit(.Pull)))
+                ftll.design.button(mut v, t, "pull", t.word("Pull…"), .Git(.Edit(.Pull)))
             }
         } else if git_quick(g) is .Some(action) {
             git_primary(mut v, t, action)

@@ -23,8 +23,8 @@ priv fn pane_view(mut v: ui.View<Msg>, t: ftll.design.Theme, dock: TerminalDock,
                     ftll.design.icon(mut v, "terminal", ftll.design.GLYPH_TERMINAL, t.ink2)
                     ftll.design.label(mut v, t, "title", pane.title, ftll.design.TEXT_UI_STRONG, t.ink)
                     v.spacer("fill", .Fill, .Hug)
-                    icon_button(mut v, t, "zoom", ftll.design.GLYPH_MAXIMIZE_2, "Expand pane", .Pane(.Zoom(slot)))
-                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close pane", .Pane(.Close(slot)))
+                    icon_button(mut v, t, "zoom", ftll.design.GLYPH_MAXIMIZE_2, t.word("Expand pane"), .Pane(.Zoom(slot)))
+                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close pane"), .Pane(.Close(slot)))
                 }
             }
             ui.terminal.view_pane(pane.state, mut v)
@@ -41,7 +41,7 @@ priv fn terminal_view(app: App, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
     v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
         let .Some(index) = slot_index(dock, dock.selected) else {
-            ftll.design.label(mut v, t, "opening", "Opening terminal…", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "opening", t.word("Opening terminal…"), ftll.design.TEXT_UI, t.ink2)
             return
         }
         let selected = dock.panes[index].tab
@@ -57,7 +57,7 @@ priv fn terminal_view(app: App, mut v: ui.View<Msg>) {
                         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_TERMINAL, color)
                         let font = t.font(ftll.design.TEXT_CAPTION)
                         v.text_box("label", pane.title, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(color) }))
-                        if active { icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Pane(.Close(dock.selected))) }
+                        if active { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close terminal"), .Pane(.Close(dock.selected))) }
                     }
                     v.on_click(.Pane(.Select(pane.slot)))
                     v.describe_click_label(pane.title)
@@ -67,15 +67,15 @@ priv fn terminal_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "excerpt", if t.language == .Spanish { "Añadir al chat" } else { "Add to chat" }, .Pane(.Excerpt(dock.selected)))
             }
             if dock.panes.len() < ftll.protocol.MAX_TERMINALS_PER_THREAD {
-                icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, "New terminal", .Pane(.Add))
-                icon_button(mut v, t, "right", ftll.design.GLYPH_COLUMNS_2, "Split right", .Pane(.Split(false)))
-                icon_button(mut v, t, "below", ftll.design.GLYPH_ROWS_2, "Split below", .Pane(.Split(true)))
+                icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, t.word("New terminal"), .Pane(.Add))
+                icon_button(mut v, t, "right", ftll.design.GLYPH_COLUMNS_2, t.word("Split right"), .Pane(.Split(false)))
+                icon_button(mut v, t, "below", ftll.design.GLYPH_ROWS_2, t.word("Split below"), .Pane(.Split(true)))
             }
             let split = for pane in dock.panes {
                 if pane.tab == selected && pane.slot != dock.selected { break true }
             } else { false }
-            if split { icon_button(mut v, t, "zoom", ftll.design.GLYPH_MAXIMIZE_2, if dock.zoomed { "Restore split" } else { "Expand pane" }, .Pane(.Zoom(dock.selected))) }
-            icon_button(mut v, t, "hide", ftll.design.GLYPH_X, "Hide terminals", .Terminal)
+            if split { icon_button(mut v, t, "zoom", ftll.design.GLYPH_MAXIMIZE_2, if dock.zoomed { t.word("Restore split") } else { t.word("Expand pane") }, .Pane(.Zoom(dock.selected))) }
+            icon_button(mut v, t, "hide", ftll.design.GLYPH_X, t.word("Hide terminals"), .Terminal)
         }
         ftll.design.rule(mut v, t, "rule")
         if dock.panes[index].rows {

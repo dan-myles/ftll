@@ -29,8 +29,8 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
     let t = app.theme
     let r = app.git.reviews
     if r.stops.is_empty() {
-        if r.loaded { git_copy(mut v, t, "empty", "No changes to review") }
-        else { git_button(mut v, t, "retry", "Load diff", .Review(.Tab(.Guide))) }
+        if r.loaded { git_copy(mut v, t, "empty", t.word("No changes to review")) }
+        else { git_button(mut v, t, "retry", t.word("Load diff"), .Review(.Tab(.Guide))) }
         return
     }
     let i = r.tour ?? 0
@@ -43,25 +43,25 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
         ftll.design.label(mut v, t, "count", "${i+1} of ${r.stops.len()} · ${r.visited.len()} reviewed · $short", ftll.design.TEXT_UI_STRONG, t.ink2)
         v.spacer("space", .Fill, .Hug)
         if !app.thread.value.is_empty() {
-            ftll.design.button(mut v, t, "rewrite", if written { "Rewrite guide" } else { "Write guide" }, .Git(.Review(.Guide)))
+            ftll.design.button(mut v, t, "rewrite", if written { t.word("Rewrite guide") } else { t.word("Write guide") }, .Git(.Review(.Guide)))
         }
     }
     v.row("step", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
-        ftll.design.button(mut v, t, "diff", "Open diff", .Git(.Review(.Stop(i))))
-        git_button(mut v, t, "mark", if r.visited.contains(i) { "Reviewed ✓" } else { "Mark reviewed" }, .Review(.Visit(i)))
+        ftll.design.button(mut v, t, "diff", t.word("Open diff"), .Git(.Review(.Stop(i))))
+        git_button(mut v, t, "mark", if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") }, .Review(.Visit(i)))
         v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "prev", "Previous", .Git(.Review(.GuideStep(if i == 0 { 0 } else { i-1 }))), ftll.design.Button {
+        ftll.design.button(mut v, t, "prev", t.word("Previous"), .Git(.Review(.GuideStep(if i == 0 { 0 } else { i-1 }))), ftll.design.Button {
             tone: .Quiet, look: if i == 0 { .Disabled } else { .Rest }
         })
-        ftll.design.button(mut v, t, "next", "Next", .Git(.Review(.GuideStep(i+1))), ftll.design.Button {
+        ftll.design.button(mut v, t, "next", t.word("Next"), .Git(.Review(.GuideStep(i+1))), ftll.design.Button {
             look: if i+1 >= r.stops.len() { .Disabled } else { .Rest }
         })
     }
     if !written {
-        let hint = if app.thread.value.is_empty() { "Select a thread in this project to write a guide." }
-            else { "Write guide sends excerpts from up to 20 files to the thread’s text model for a reading order and review questions." }
+        let hint = if app.thread.value.is_empty() { t.word("Select a thread in this project to write a guide.") }
+            else { t.word("Write guide sends excerpts from up to 20 files to the thread’s text model for a reading order and review questions.") }
         ftll.design.paragraph(mut v, t, "hint", hint, t.ink2, ftll.design.TEXT_UI)
-    } else if stop.title.is_empty() { git_copy(mut v, t, "rest", "Remaining changes") }
+    } else if stop.title.is_empty() { git_copy(mut v, t, "rest", t.word("Remaining changes")) }
     else {
         ftll.design.paragraph(mut v, t, "step-title", stop.title, t.ink, ftll.design.TEXT_TITLE)
         ftll.design.paragraph(mut v, t, "note", stop.note, t.ink)
@@ -89,7 +89,7 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
                 if reader.split { patch_column(mut v, t, reader, source, true, language) }
                 patch_column(mut v, t, reader, source, false, language)
             }
-        } else { git_copy(mut v, t, "missing", "No text patch available") }
+        } else { git_copy(mut v, t, "missing", t.word("No text patch available")) }
     }
-    if r.cut { git_copy(mut v, t, "partial", "The machine returned a partial diff") }
+    if r.cut { git_copy(mut v, t, "partial", t.word("The machine returned a partial diff")) }
 }

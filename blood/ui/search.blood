@@ -125,13 +125,13 @@ priv fn thread_lookup_view(app: App, mut v: ui.View<Msg>) {
     v.col("search", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
         v.row("bar", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.icon(mut v, "search", ftll.design.GLYPH_SEARCH, t.ink2)
-            ftll.design.field(mut v, t, "query", "Search threads and messages", state.query, |move s| .Files(.Lookup(.Query(move s))))
+            ftll.design.field(mut v, t, "query", t.word("Search threads and messages"), state.query, |move s| .Files(.Lookup(.Query(move s))))
             if count > 0 {
                 v.on_key(.Up, ui.Mods {}, .Files(.Lookup(.Select(rev, (state.selected + count - 1) % count))))
                 v.on_key(.Down, ui.Mods {}, .Files(.Lookup(.Select(rev, (state.selected + 1) % count))))
                 v.on_key(.Enter, ui.Mods {}, .Files(.Lookup(.Open(rev, state.selected))))
             } else { v.on_key(.Enter, ui.Mods {}, .Files(.Lookup(.Run(rev)))) }
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close search", .CloseArea(.Page))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close search"), .CloseArea(.Page))
         }
         ftll.design.rule(mut v, t, "rule")
         ftll.design.label(mut v, t, "status", state.note, ftll.design.TEXT_UI, t.ink2)

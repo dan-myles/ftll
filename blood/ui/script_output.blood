@@ -63,7 +63,7 @@ priv fn running_script(app: App, mut v: ui.View<Msg>) {
                 ftll.design.label(mut v, t, "name", run.name, ftll.design.TEXT_UI_STRONG, t.ink)
                 ftll.design.label(mut v, t, "elapsed", "$mm:$ss", ftll.design.TEXT_UI, t.ink2)
             }
-            ftll.design.button(mut v, t, "stop", "Stop", .Files(.Script(rev, .Stop(run.script.clone()))))
+            ftll.design.button(mut v, t, "stop", t.word("Stop"), .Files(.Script(rev, .Stop(run.script.clone()))))
         }
         let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line_strong), border_w: 1.0, radius: ftll.design.BRAND_RADIUS_FIELD, clip_children: true })
         v.col("output", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X3), style }) { mut v =>
@@ -84,6 +84,6 @@ priv fn running_script(app: App, mut v: ui.View<Msg>) {
             }
         }
         v.on_click(.Files(.Script(rev, .Expand)))
-        v.describe_click_label(if output.expanded { "Collapse output" } else { "Show more output" })
+        v.describe_click_label(if output.expanded { t.word("Collapse output") } else { t.word("Show more output") })
     }
 }

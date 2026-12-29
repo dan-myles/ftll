@@ -184,19 +184,19 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
         let p = app.files.private_reply
         let dots = ""
         if p.revision == rev { for _ in 0..std.num.min(64, p.ends.len()) { dots.push("•") } }
-        let hint = if p.reference { "1Password reference" } else { "Enter the secret" }
+        let hint = if p.reference { "1Password reference" } else { t.word("Enter the secret") }
         ftll.design.paragraph(mut v, t, "private", "Provide $name through the encrypted vault. The value stays out of the transcript.", t.ink2)
         let st = v.style(ui.Style { bg: .Some(t.well), color: .Some(t.ink), font: t.font(ftll.design.TEXT_UI) })
         v.button_box("secret", if dots.is_empty() { hint } else { dots }, .Fill, .Fixed(ftll.design.SIZE_FIELD), st, .Files(.Review(rev, .Private(""))))
         v.on_input { move event => secret_input(rev, move event) }
         if app.files.one_password { ftll.design.switch(mut v, t, "reference", "1Password reference", p.reference, .Files(.Review(rev, .Reference))) }
         v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "decline", "Decline", .Files(.Review(rev, .Decline)))
-            ftll.design.button(mut v, t, "send", "Provide secret", .Files(.Review(rev, .Send)), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "decline", t.word("Decline"), .Files(.Review(rev, .Decline)))
+            ftll.design.button(mut v, t, "send", t.word("Provide secret"), .Files(.Review(rev, .Send)), ftll.design.Button { tone: .Primary })
         }
         return true
     }
-    if row.review.pending.is_some() { ftll.design.heading(mut v, t, "pending", "Loading preview…"); return true }
+    if row.review.pending.is_some() { ftll.design.heading(mut v, t, "pending", t.word("Loading preview…")); return true }
     if row.review.hooks is .Some(hooks) {
         ftll.design.paragraph(mut v, t, "destination", "Run Git hooks for the push to ${hooks.destination}?", t.ink)
         if hooks.preview is .Some(preview) {
@@ -206,7 +206,7 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
         for n in 0..hooks.names.len() { ftll.design.button(mut v, t, "hook-$n", hooks.names[n], .Files(.Review(rev, .Preview(n)))) }
     }
     if row.review.candidate && row.review.oid.is_empty() {
-        ftll.design.button(mut v, t, "review", "Review proposed change", .Files(.Review(rev, .Preview(0))))
+        ftll.design.button(mut v, t, "review", t.word("Review proposed change"), .Files(.Review(rev, .Preview(0))))
     }
     if !row.review.preview.is_empty() { ftll.design.paragraph(mut v, t, "preview", row.review.preview, t.ink, ftll.design.TEXT_CODE) }
     if row.review.hooks.is_some() {

@@ -316,16 +316,16 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
     v.col("git", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.base) }) }) { mut v =>
         v.row("toolbar", git_bar()) { mut v =>
             if g.todos.is_empty() { ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_DIFF, t.ink2) }
-            git_button(mut v, t, "changes", if g.todos.is_empty() { "Changes" } else { "Diff" }, .Scope(g.scope.clone()))
+            git_button(mut v, t, "changes", if g.todos.is_empty() { t.word("Changes") } else { t.word("Diff") }, .Scope(g.scope.clone()))
             if !g.todos.is_empty() { git_button(mut v, t, "plan", "Plan", .Show(.Plan)) }
             git_button(mut v, t, "menu", "Git", .Actions(true))
-            icon_button(mut v, t, "pulls", ftll.design.GLYPH_GIT_PULL_REQUEST, "Linked pull request", .Git(.Show(.Linked)))
+            icon_button(mut v, t, "pulls", ftll.design.GLYPH_GIT_PULL_REQUEST, t.word("Linked pull request"), .Git(.Show(.Linked)))
             v.spacer("gap", .Fill, .Hug)
             if g.screen != .Linked {
-                icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in diff", .Git(.Read(.Find)))
+                icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, t.word("Find in diff"), .Git(.Read(.Find)))
                 git_button(mut v, t, "reload", "↻", .Scope(g.scope.clone()))
             }
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(place))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(place))
         }
         ftll.design.rule(mut v, t, "rule")
         if git_modal(app) {
@@ -341,7 +341,7 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
                     }
                 }
                 if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure, ftll.design.TEXT_UI) }
-                if g.pending.is_some() { git_copy(mut v, t, "pending", "Waiting for the machine…") }
+                if g.pending.is_some() { git_copy(mut v, t, "pending", t.word("Waiting for the machine…")) }
             }
             ftll.design.rule(mut v, t, "notice-rule")
         }

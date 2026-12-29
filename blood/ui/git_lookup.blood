@@ -6,30 +6,30 @@ fn linked_sheet(app: App, mut v: ui.View<Msg>, connect: bool) {
     let lookup = g.lookup
     let height: f32 = if connect { 278.0 } else if lookup.found.is_some() { 372.0 } else { 294.0 }
     v.col("lookup", ui.Box { h: .Fixed(std.num.min(height, v.height())), pad: ui.Insets.all(28.0), gap: ftll.design.SPACE_X4 }) { mut v =>
-        ftll.design.label(mut v, t, "title", if connect { forge_title(g.workspace.forge) } else { "Work on a pull request" }, ftll.design.TEXT_SHEET_TITLE, t.ink)
+        ftll.design.label(mut v, t, "title", if connect { forge_title(g.workspace.forge) } else { t.word("Work on a pull request") }, ftll.design.TEXT_SHEET_TITLE, t.ink)
         v.scroll("body", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3 }) { mut v =>
             if connect {
                 if g.workspace.forge is .SignedOut || g.workspace.forge is .GlabSignedOut {
                     let cli = if g.workspace.forge is .SignedOut { "gh" } else { "glab" }
-                    ftll.design.paragraph(mut v, t, "help", "Sign in on the project machine to open pull requests from this branch.", t.ink)
+                    ftll.design.paragraph(mut v, t, "help", t.word("Sign in on the project machine to open pull requests from this branch."), t.ink)
                     v.col("command", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CARD }) }) { mut v =>
                         ftll.design.label(mut v, t, "login", "$cli auth login", ftll.design.TEXT_CODE, t.ink)
                     }
                 } else if g.workspace.forge.why() is .Some(why) { ftll.design.paragraph(mut v, t, "why", why, t.ink) }
-                if g.workspace.forge is .CommanderSignedOut { ftll.design.button(mut v, t, "settings", "Open settings", .Preferences(.Open)) }
+                if g.workspace.forge is .CommanderSignedOut { ftll.design.button(mut v, t, "settings", t.word("Open settings"), .Preferences(.Open)) }
                 if !g.workspace.forge_error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.workspace.forge_error, t.failure) }
-                if g.workspace.forge_request.is_some() { git_copy(mut v, t, "checking", "Checking access…") }
+                if g.workspace.forge_request.is_some() { git_copy(mut v, t, "checking", t.word("Checking access…")) }
                 return
             }
-            ftll.design.paragraph(mut v, t, "help", "FTLL checks out the branch in a new worktree and opens a linked thread with an unsent draft.", t.ink)
+            ftll.design.paragraph(mut v, t, "help", t.word("FTLL checks out the branch in a new worktree and opens a linked thread with an unsent draft."), t.ink)
             if g.pending.is_some() {
-                git_copy(mut v, t, "pending", if lookup.creating == g.pending { "Creating the worktree and thread…" } else { "Looking up the pull request…" })
+                git_copy(mut v, t, "pending", if lookup.creating == g.pending { t.word("Creating the worktree and thread…") } else { t.word("Looking up the pull request…") })
                 return
             }
             v.row("find", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.field(mut v, t, "query", "Number or URL", lookup.query, |move value| .Git(.Linked(.Query(move value))))
+                ftll.design.field(mut v, t, "query", t.word("Number or URL"), lookup.query, |move value| .Git(.Linked(.Query(move value))))
                 v.on_key(.Enter, ui.Mods {}, .Git(.Linked(.Find)))
-                ftll.design.button(mut v, t, "find", "Find", .Git(.Linked(.Find)))
+                ftll.design.button(mut v, t, "find", t.word("Find"), .Git(.Linked(.Find)))
             }
             if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
             if lookup.found is .Some(pr) {
@@ -44,11 +44,11 @@ fn linked_sheet(app: App, mut v: ui.View<Msg>, connect: bool) {
         v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             v.spacer("fill", .Fill, .Hug)
             if g.pending.is_none() {
-                ftll.design.button(mut v, t, "cancel", "Cancel", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+                ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
                 if connect && g.workspace.forge_request.is_none() {
-                    ftll.design.button(mut v, t, "check", "Check again", .Git(.Edit(.CheckForge)), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "check", t.word("Check again"), .Git(.Edit(.CheckForge)), ftll.design.Button { tone: .Primary })
                 } else if !connect && lookup.found.is_some() {
-                    ftll.design.button(mut v, t, "make", "Make thread", .Git(.Linked(.Make)), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "make", t.word("Make thread"), .Git(.Linked(.Make)), ftll.design.Button { tone: .Primary })
                 }
             }
         }

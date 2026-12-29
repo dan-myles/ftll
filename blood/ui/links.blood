@@ -100,16 +100,16 @@ priv fn review_prompt(app: App, mut v: ui.View<Msg>, draft: DraftLink) {
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("sheet", ui.Box { style: panel, max_w: ftll.design.SIZE_DIALOG, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
-                ftll.design.label(mut v, t, "title", "Open this prompt?", ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.label(mut v, t, "title", t.word("Open this prompt?"), ftll.design.TEXT_TITLE, t.ink)
                 ftll.design.label(mut v, t, "destination", "${app.project} / New thread", ftll.design.TEXT_UI, t.ink2)
-                ftll.design.label(mut v, t, "label", "Message", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "label", t.word("Message"), ftll.design.TEXT_UI_STRONG, t.ink)
                 v.scroll("preview", ui.Box { max_h: ftll.design.SIZE_SIDEBAR, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
                     v.text_box("text", draft.prompt, .Fill, .Hug, v.style(ui.Style { font: t.font(ftll.design.TEXT_READ), color: .Some(t.ink) }))
                 }
-                ftll.design.label(mut v, t, "review", "Review the message before sending it to an agent.", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "review", t.word("Review the message before sending it to an agent."), ftll.design.TEXT_UI, t.ink2)
                 v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "cancel", "Cancel", .CancelPrompt, ftll.design.Button { tone: .Quiet })
-                    ftll.design.button(mut v, t, "open", "Open draft", .OpenPrompt, ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CancelPrompt, ftll.design.Button { tone: .Quiet })
+                    ftll.design.button(mut v, t, "open", t.word("Open draft"), .OpenPrompt, ftll.design.Button { tone: .Primary })
                 }
             }
             v.describe_dialog()

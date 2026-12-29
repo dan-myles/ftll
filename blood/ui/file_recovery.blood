@@ -124,8 +124,8 @@ priv fn recovery_view(app: App, mut v: ui.View<Msg>) {
     let state = app.files.recovery
     let rev = state.revision
     v.col("recovery", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
-        ftll.design.heading(mut v, t, "title", "Recovered file drafts")
-        ftll.design.paragraph(mut v, t, "notice", "These local edits were never confirmed saved. Return to the original workspace to resume editing, or copy the draft.", t.ink2)
+        ftll.design.heading(mut v, t, "title", t.word("Recovered file drafts"))
+        ftll.design.paragraph(mut v, t, "notice", t.word("These local edits were never confirmed saved. Return to the original workspace to resume editing, or copy the draft."), t.ink2)
         v.scroll("drafts", ui.Box { max_h: v.height() * 0.55, gap: ftll.design.SPACE_X2 }) { mut v =>
             for i in 0..state.copies.len() {
                 let copy = state.copies[i]
@@ -134,20 +134,20 @@ priv fn recovery_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.paragraph(mut v, t, "preview-$i", copy.text[0..end], t.ink2, ftll.design.TEXT_CODE)
                 v.row_ix(i, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     if copy.scope == .Some(browser_scope(app)) && !copy.base.is_empty() && !(app.files.browser.doc is .Some(doc) && doc.draft.is_some()) {
-                        ftll.design.button(mut v, t, "resume", "Resume editing", .Files(.Recovery(rev, i, .Resume)))
+                        ftll.design.button(mut v, t, "resume", t.word("Resume editing"), .Files(.Recovery(rev, i, .Resume)))
                     }
                     if copy.scope is .Some(.Thread(thread)) && thread != app.thread {
-                        ftll.design.button(mut v, t, "thread", "Open original thread", .WatchThread(thread.clone()))
+                        ftll.design.button(mut v, t, "thread", t.word("Open original thread"), .WatchThread(thread.clone()))
                     }
-                    ftll.design.button(mut v, t, "copy", "Copy full draft", .Files(.Recovery(rev, i, .Copy)), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "copy", t.word("Copy full draft"), .Files(.Recovery(rev, i, .Copy)), ftll.design.Button { tone: .Primary })
                     if state.confirm == .Some(i) {
-                        ftll.design.button(mut v, t, "keep", "Keep", .Files(.Recovery(rev, i, .Keep)))
-                        ftll.design.button(mut v, t, "discard", "Discard draft", .Files(.Recovery(rev, i, .Discard)), ftll.design.Button { tone: .Destructive })
-                    } else { ftll.design.button(mut v, t, "discard", "Discard…", .Files(.Recovery(rev, i, .Discard))) }
+                        ftll.design.button(mut v, t, "keep", t.word("Keep"), .Files(.Recovery(rev, i, .Keep)))
+                        ftll.design.button(mut v, t, "discard", t.word("Discard draft"), .Files(.Recovery(rev, i, .Discard)), ftll.design.Button { tone: .Destructive })
+                    } else { ftll.design.button(mut v, t, "discard", t.word("Discard…"), .Files(.Recovery(rev, i, .Discard))) }
                 }
             }
         }
-        ftll.design.button(mut v, t, "close", "Keep for later", .CloseArea(.Sheet))
+        ftll.design.button(mut v, t, "close", t.word("Keep for later"), .CloseArea(.Sheet))
     }
 }
 

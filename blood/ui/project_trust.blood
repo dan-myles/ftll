@@ -91,25 +91,25 @@ priv fn trust_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let id = review.serial
     v.col("trust-$id", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.heading(mut v, t, "title", if review.confirmed { "Project settings saved" } else { "Trust this project?" })
+        ftll.design.heading(mut v, t, "title", if review.confirmed { t.word("Project settings saved") } else { t.word("Trust this project?") })
         let path = if app.side.list.project_index.lookup(review.project) is .Some(i) { app.side.list.projects[i].path.clone() } else { review.project.value.clone() }
         ftll.design.paragraph(mut v, t, "folder", path, t.ink, ftll.design.TEXT_CODE)
         if !trust_matches(app, review) {
-            ftll.design.paragraph(mut v, t, "changed", "The project, thread or draft changed. Review it again before continuing.", t.ink2)
+            ftll.design.paragraph(mut v, t, "changed", t.word("The project, thread or draft changed. Review it again before continuing."), t.ink2)
         } else if review.pending.is_some() {
-            ftll.design.heading(mut v, t, "saving", "Saving project settings…")
+            ftll.design.heading(mut v, t, "saving", t.word("Saving project settings…"))
         } else if review.confirmed {
-            let label = match review.held { .Create(_) => "Create thread", .Send(_) => "Retry message", .Settings => "Done" }
+            let label = match review.held { .Create(_) => t.word("Create thread"), .Send(_) => t.word("Retry message"), .Settings => t.word("Done") }
             ftll.design.button(mut v, t, "retry", label, .Files(.Trust(id, .Undecided)), ftll.design.Button { tone: .Primary })
         } else {
             ftll.design.paragraph(mut v, t, "warning", review.warning, t.ink)
-            ftll.design.paragraph(mut v, t, "advice", "Only continue if you trust this folder.", t.ink2)
+            ftll.design.paragraph(mut v, t, "advice", t.word("Only continue if you trust this folder."), t.ink2)
             if !review.error.is_empty() { ftll.design.paragraph(mut v, t, "error", review.error, t.failure) }
             v.row("choices", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "without", "Run without project config", .Files(.Trust(id, .WithoutProjectConfig)))
-                ftll.design.button(mut v, t, "trust", "Trust this project", .Files(.Trust(id, .Trusted)), ftll.design.Button { tone: .Primary })
+                ftll.design.button(mut v, t, "without", t.word("Run without project config"), .Files(.Trust(id, .WithoutProjectConfig)))
+                ftll.design.button(mut v, t, "trust", t.word("Trust this project"), .Files(.Trust(id, .Trusted)), ftll.design.Button { tone: .Primary })
             }
         }
-        ftll.design.button(mut v, t, "cancel", "Close", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "cancel", t.word("Close"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
     }
 }

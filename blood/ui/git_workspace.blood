@@ -22,7 +22,7 @@ fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
             ftll.design.paragraph(mut v, t, "detail", proposal.detail, t.ink, ftll.design.TEXT_UI)
         }
         v.row("buttons", git_bar()) { mut v =>
-            git_button(mut v, t, "cancel", "Cancel", .Cancel)
+            git_button(mut v, t, "cancel", t.word("Cancel"), .Cancel)
             ftll.design.button(mut v, t, "confirm", proposal.label, .Git(.Confirm), ftll.design.Button { tone: .Primary })
         }
     }
@@ -40,68 +40,68 @@ priv fn git_option(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: s
 priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
-    git_title(mut v, t, "Source control")
+    git_title(mut v, t, t.word("Source control"))
     if git_quick(app.git) is .Some(action) { git_primary(mut v, t, action) }
-    git_button(mut v, t, "actions", "All Git actions…", .Actions(true))
-    ftll.design.button(mut v, t, "decisions", "Review pending approvals", .Navigate(Route { area: .Files, path: "inbox" }), ftll.design.Button { tone: .Quiet })
+    git_button(mut v, t, "actions", t.word("All Git actions…"), .Actions(true))
+    ftll.design.button(mut v, t, "decisions", t.word("Review pending approvals"), .Navigate(Route { area: .Files, path: "inbox" }), ftll.design.Button { tone: .Quiet })
     if w.checkout is .Some(c) {
         git_copy(mut v, t, "path", c.path)
         for repo in c.repositories { git_copy(mut v, t, repo.folder, repo.folder) }
     }
     if w.status is .Some(s) {
-        let upstream = s.upstream.clone() ?? "No upstream"
+        let upstream = s.upstream.clone() ?? t.word("No upstream")
         git_copy(mut v, t, "upstream", "$upstream · ↑${s.ahead} ↓${s.behind}")
         git_copy(mut v, t, "summary", "Staged · ${s.staged}     Unstaged · ${s.unstaged}     Untracked · ${s.untracked}")
         if s.conflicted != 0 { ftll.design.label(mut v, t, "conflicts", "Conflicts · ${s.conflicted}", ftll.design.TEXT_UI, t.failure) }
         for checkout in s.checkouts {
-            let branch = checkout.branch.clone() ?? "Detached HEAD"
+            let branch = checkout.branch.clone() ?? t.word("Detached HEAD")
             git_copy(mut v, t, "repo-${checkout.folder}", "${checkout.folder} · $branch · ${checkout.changed} changed")
         }
     }
-    git_option(mut v, t, "linked", "Pull request", if w.linked is .Some(pr) { "#${pr.number}" } else { "Link or create" }, .Show(.Linked))
-    git_option(mut v, t, "branches", "Branches", w.current, .Show(.Branches))
-    git_option(mut v, t, "trees", "Worktrees", "", .Show(.Worktrees))
-    git_option(mut v, t, "repositories", "Repositories", "", .Command(7))
+    git_option(mut v, t, "linked", t.word("Pull request"), if w.linked is .Some(pr) { "#${pr.number}" } else { t.word("Link or create") }, .Show(.Linked))
+    git_option(mut v, t, "branches", t.word("Branches"), w.current, .Show(.Branches))
+    git_option(mut v, t, "trees", t.word("Worktrees"), "", .Show(.Worktrees))
+    git_option(mut v, t, "repositories", t.word("Repositories"), "", .Command(7))
     if app.side.list.project_index.lookup(app.project_id) is .Some(i) {
-        ftll.design.button(mut v, t, "group", "Choose workspace…", .Side(.Show(.Workspace(i))), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "group", t.word("Choose workspace…"), .Side(.Show(.Workspace(i))), ftll.design.Button { tone: .Quiet })
     }
-    git_option(mut v, t, "pull", "Pull", "Fast-forward only", .Edit(.Pull))
+    git_option(mut v, t, "pull", t.word("Pull"), t.word("Fast-forward only"), .Edit(.Pull))
     ftll.design.rule(mut v, t, "actions")
-    git_option(mut v, t, "combined", "Commit, push and open PR…", "Choose files and review the destination", .Edit(.Begin(.CommitPushPr)))
-    if w.kept.is_some() { git_button(mut v, t, "undo", "Undo restore…", .Edit(.Undo)) }
+    git_option(mut v, t, "combined", t.word("Commit, push and open PR…"), t.word("Choose files and review the destination"), .Edit(.Begin(.CommitPushPr)))
+    if w.kept.is_some() { git_button(mut v, t, "undo", t.word("Undo restore…"), .Edit(.Undo)) }
     ftll.design.rule(mut v, t, "link-rule")
     if !(w.checkout is .Some(checkout) && !checkout.repositories.is_empty()) {
-        if w.forge_request.is_some() { git_copy(mut v, t, "checking", "Checking pull request access…") }
+        if w.forge_request.is_some() { git_copy(mut v, t, "checking", t.word("Checking pull request access…")) }
         else {
             if !w.forge_error.is_empty() { git_copy(mut v, t, "forge-error", w.forge_error) }
-            if w.forge is .Ready { login } { git_copy(mut v, t, "login", login.clone() ?? "Pull requests available") }
+            if w.forge is .Ready { login } { git_copy(mut v, t, "login", login.clone() ?? t.word("Pull requests available")) }
             if w.forge.why() is .Some(why) {
                 git_copy(mut v, t, "forge", why)
-                if w.forge is .CommanderSignedOut { ftll.design.button(mut v, t, "credentials", "Open settings", .Preferences(.Open)) }
+                if w.forge is .CommanderSignedOut { ftll.design.button(mut v, t, "credentials", t.word("Open settings"), .Preferences(.Open)) }
             }
-            git_button(mut v, t, "check", "Check pull request access", .Edit(.CheckForge))
+            git_button(mut v, t, "check", t.word("Check pull request access"), .Edit(.CheckForge))
         }
     }
-    git_button(mut v, t, "all-pr", "All pull requests", .Command(2))
+    git_button(mut v, t, "all-pr", t.word("All pull requests"), .Command(2))
 }
 
 priv fn git_worktrees(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
-    git_title(mut v, t, "Worktrees")
-    if git_movable(app) { git_copy(mut v, t, "move", "Move this empty thread with its draft") }
-    git_button(mut v, t, "local", "Project checkout…", .Edit(.Local))
-    git_input(mut v, t, "from", "Base branch or HEAD", w.base, .From)
-    git_button(mut v, t, "create", "New worktree…", .Edit(.Worktree(.None)))
+    git_title(mut v, t, t.word("Worktrees"))
+    if git_movable(app) { git_copy(mut v, t, "move", t.word("Move this empty thread with its draft")) }
+    git_button(mut v, t, "local", t.word("Project checkout…"), .Edit(.Local))
+    git_input(mut v, t, "from", t.word("Base branch or HEAD"), w.base, .From)
+    git_button(mut v, t, "create", t.word("New worktree…"), .Edit(.Worktree(.None)))
     for tree in w.trees {
         if tree.main { continue }
-        let branch = tree.branch.clone() ?? "Detached HEAD"
+        let branch = tree.branch.clone() ?? t.word("Detached HEAD")
         git_option(mut v, t, tree.path, branch, tree.path, .Edit(.Worktree(.Some(tree.path.clone()))))
     }
     if w.checkout is .Some(c) && c.worktree && c.parked.is_none() {
         git_copy(mut v, t, "current", "Current worktree\n${c.path}")
-        git_button(mut v, t, "remove", "Remove if clean…", .Edit(.Remove(false)))
-        ftll.design.button(mut v, t, "force", "Discard changes and remove…", .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
+        git_button(mut v, t, "remove", t.word("Remove if clean…"), .Edit(.Remove(false)))
+        ftll.design.button(mut v, t, "force", t.word("Discard changes and remove…"), .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
     }
 }
 
@@ -114,12 +114,12 @@ priv fn git_path(mut v: ui.View<Msg>, t: ftll.design.Theme, form: GitForm, path:
 
 priv fn git_restore(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    git_title(mut v, t, "Restore before this turn")
+    git_title(mut v, t, t.word("Restore before this turn"))
     let .Some(plan) = app.git.workspace.plan else { return }
     git_copy(mut v, t, "summary", "Later turns · ${plan.later_turns}     Paths with your edits · ${plan.yours}")
-    for f in plan.files { git_path(mut v, t, app.git.form, f.path, if f.yours { "Includes your edits" } else { "" }) }
+    for f in plan.files { git_path(mut v, t, app.git.form, f.path, if f.yours { t.word("Includes your edits") } else { "" }) }
     if plan.more != 0 { git_copy(mut v, t, "more", "${plan.more} additional paths will stay untouched") }
-    git_button(mut v, t, "restore", "Review selected files…", .Edit(.ApplyRestore))
+    git_button(mut v, t, "restore", t.word("Review selected files…"), .Edit(.ApplyRestore))
 }
 
 fn git_workspace_view(app: App, mut v: ui.View<Msg>) {
@@ -130,7 +130,7 @@ fn git_workspace_view(app: App, mut v: ui.View<Msg>) {
             .Menu => git_menu(app, mut v)
             _ => ()
         }
-        if app.git.created is .Some(id) { ftll.design.button(mut v, app.theme, "open", "Open new thread", .WatchThread(id.clone())) }
+        if app.git.created is .Some(id) { ftll.design.button(mut v, app.theme, "open", app.theme.word("Open new thread"), .WatchThread(id.clone())) }
     }
 }
 

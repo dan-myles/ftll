@@ -172,10 +172,10 @@ fn git_scope(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let g = app.git
     v.scroll("scope", ui.Box { h: .Fill }) { mut v =>
-        git_button(mut v, t, "local", "Uncommitted", .Scope(.Uncommitted))
-        git_button(mut v, t, "branch", "Branch", .Scope(.Branch))
+        git_button(mut v, t, "local", t.word("Uncommitted"), .Scope(.Uncommitted))
+        git_button(mut v, t, "branch", t.word("Branch"), .Scope(.Branch))
         git_button(mut v, t, "history", "Commits", .Show(.History))
-        if g.scope is .Turn { run } { git_button(mut v, t, "restore", "Restore before this turn…", .Edit(.Restore(run.clone()))) }
+        if g.scope is .Turn { run } { git_button(mut v, t, "restore", t.word("Restore before this turn…"), .Edit(.Restore(run.clone()))) }
         if g.screen == .History {
             for c in g.commits {
                 ftll.design.row(mut v, t, c.sha, c.subject, ftll.design.Row { detail: "${c.short} · ${c.author}" })
@@ -184,7 +184,7 @@ fn git_scope(app: App, mut v: ui.View<Msg>) {
         } else {
             for i in 0..g.turns.len() {
                 let run = g.turns[g.turns.len() - i - 1]
-                git_button(mut v, t, "turn-$i", if i == 0 { "Last turn" } else { "Turn ${g.turns.len() - i}" }, .Scope(.Turn { run: run.clone() }))
+                git_button(mut v, t, "turn-$i", if i == 0 { t.word("Last turn") } else { "Turn ${g.turns.len() - i}" }, .Scope(.Turn { run: run.clone() }))
             }
         }
     }
@@ -194,7 +194,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let g = app.git
     let r = g.reader
-    let label = match g.scope { .Turn { .. } => "Last turn", .Commit { .. } => "Commits", .Uncommitted => "Uncommitted", .Branch => "Branch" }
+    let label = match g.scope { .Turn { .. } => t.word("Last turn"), .Commit { .. } => "Commits", .Uncommitted => t.word("Uncommitted"), .Branch => t.word("Branch") }
     if g.scope is .Turn { run } {
         for i in 0..g.turns.len() {
             if run == g.turns[i] && i + 1 < g.turns.len() { label = "Turn ${i + 1}"; break }
@@ -213,7 +213,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
     }
     if g.scope is .Commit { sha } {
         v.row("revision", ui.Box { min_h: 68.0, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
-            let subject = "Commit"
+            let subject = t.word("Commit")
             let detail = sha.clone()
             for c in g.commits {
                 if c.sha == sha { subject = c.subject.clone(); detail = "${c.short} · ${c.author}"; break }
@@ -222,13 +222,13 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
                 v.text_box("subject", subject, .Fill, .Fixed(t.font(ftll.design.TEXT_UI_STRONG).line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
                 git_copy(mut v, t, "detail", detail)
             }
-            git_button(mut v, t, "history", "All commits", .Show(.History))
+            git_button(mut v, t, "history", t.word("All commits"), .Show(.History))
         }
     } else if r.files.len() >= 40 && !r.listing {
         v.row("overview", ui.Box { min_h: 68.0, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
             ftll.design.label(mut v, t, "files", "${r.files.len()} files changed", ftll.design.TEXT_READ_STRONG, t.ink)
             v.spacer("space", .Fill, .Hug)
-            git_button(mut v, t, "all", "Browse files", .Read(.List))
+            git_button(mut v, t, "all", t.word("Browse files"), .Read(.List))
         }
     }
     if g.scope is .Uncommitted && r.files.is_empty() && g.error.is_empty() && g.comments.is_empty() {
@@ -241,7 +241,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
         v.row("footer", ui.Box { h: .Fixed(54.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
             v.spacer("space", .Fill, .Hug)
             if !g.comments.is_empty() { git_button(mut v, t, "comments", "Review (${g.comments.len()})", .Read(.Review)) }
-            else if r.added + r.removed > 0 { git_button(mut v, t, "review", "Review", .Read(.Review)) }
+            else if r.added + r.removed > 0 { git_button(mut v, t, "review", t.word("Review"), .Read(.Review)) }
             if !(g.scope is .Uncommitted) { return }
             if git_quick(g) is .Some(action) { git_primary(mut v, t, action) }
         }
@@ -252,7 +252,7 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     let r = app.git.reader
     let t = app.theme
     if r.files.is_empty() {
-        if app.git.error.is_empty() { ftll.design.label(mut v, t, "empty", "No changes", ftll.design.TEXT_UI, t.ink3) }
+        if app.git.error.is_empty() { ftll.design.label(mut v, t, "empty", t.word("No changes"), ftll.design.TEXT_UI, t.ink3) }
         return
     }
     // Focused fields and the composer claim typing before window shortcuts.
@@ -267,7 +267,7 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Git(.Read(.Find)))
     if r.finding {
         v.row("find", git_bar()) { mut v =>
-            ftll.design.field(mut v, t, "query", "Find in changes", r.query, |move q| .Git(.Read(.Query(move q))))
+            ftll.design.field(mut v, t, "query", t.word("Find in changes"), r.query, |move q| .Git(.Read(.Query(move q))))
             v.on_key(.Enter, ui.Mods {}, .Git(.Read(.Search(false))))
             git_button(mut v, t, "previous", "↑", .Read(.Search(true)))
             git_button(mut v, t, "next", "↓", .Read(.Search(false)))
@@ -276,7 +276,7 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     }
     let count = r.files.len()
     if count > 4 && (r.listing || app.git.screen == .Pulls) {
-        git_button(mut v, t, "all", if r.listing { "Back to patch" } else { "Browse all $count files" }, .Read(.List))
+        git_button(mut v, t, "all", if r.listing { t.word("Back to patch") } else { "Browse all $count files" }, .Read(.List))
         if r.listing {
             v.scroll("file-list", ui.Box { h: .Fill }) { mut v =>
                 for i in 0..count {
@@ -313,8 +313,8 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     if r.split {
         v.row("sides", ui.Box { h: .Fixed(ftll.design.TEXT_UI.line_height) }) { mut v =>
             let st = v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink3) })
-            v.text_box("before", "Before", .Fill, .Fill, st)
-            v.text_box("after", "After", .Fill, .Fill, st)
+            v.text_box("before", t.word("Before"), .Fill, .Fill, st)
+            v.text_box("after", t.word("After"), .Fill, .Fill, st)
         }
     }
     ftll.design.rule(mut v, t, "list-end")
@@ -326,18 +326,18 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     v.row("file-bar", git_bar()) { mut v =>
         let closed = r.folded.contains(r.file)
         icon_button(mut v, t, "fold", if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN },
-            if closed { "Expand patch" } else { "Collapse patch" }, .Git(.Read(.Fold)))
+            if closed { t.word("Expand patch") } else { t.word("Collapse patch") }, .Git(.Read(.Fold)))
         v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
         v.on_click(.Git(.Read(.Fold)))
-        git_button(mut v, t, "mode", if r.split { "Split" } else { "Unified" }, .Read(.Split))
-        icon_button(mut v, t, "prev", ftll.design.GLYPH_RAIL_UP, "Previous change", .Git(.Read(.Step(true))))
-        icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_DOWN, "Next change", .Git(.Read(.Step(false))))
+        git_button(mut v, t, "mode", if r.split { t.word("Split") } else { t.word("Unified") }, .Read(.Split))
+        icon_button(mut v, t, "prev", ftll.design.GLYPH_RAIL_UP, t.word("Previous change"), .Git(.Read(.Step(true))))
+        icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_DOWN, t.word("Next change"), .Git(.Read(.Step(false))))
     }
     ftll.design.rule(mut v, t, "file-bottom")
     if r.folded.contains(r.file) { v.spacer("folded", .Fill, .Fill); return }
     let pitch = ftll.design.code_font(t, .Plain).line_height
     if r.count() == 0 {
-        let why = if file.binary { "Binary file" } else if file.patch.is_none() { "Patch unavailable" } else { "No text changes" }
+        let why = if file.binary { t.word("Binary file") } else if file.patch.is_none() { t.word("Patch unavailable") } else { t.word("No text changes") }
         ftll.design.label(mut v, t, "empty", why, ftll.design.TEXT_UI, t.ink2)
         return
     }
@@ -351,10 +351,10 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     }
     if r.anchor.is_some() {
         v.row("selection", git_bar()) { mut v =>
-            git_button(mut v, t, "copy", "Copy", .Read(.Copy))
-            ftll.design.field(mut v, t, "note", "Comment on selection", r.note, |move q| .Git(.Read(.Note(move q))))
-            if app.git.screen == .Pulls { git_button(mut v, t, "post", "Review…", .Review(.Line)) }
-            else { git_button(mut v, t, "draft", "Add comment", .Read(.Draft)) }
+            git_button(mut v, t, "copy", t.word("Copy"), .Read(.Copy))
+            ftll.design.field(mut v, t, "note", t.word("Comment on selection"), r.note, |move q| .Git(.Read(.Note(move q))))
+            if app.git.screen == .Pulls { git_button(mut v, t, "post", t.word("Review…"), .Review(.Line)) }
+            else { git_button(mut v, t, "draft", t.word("Add comment"), .Read(.Draft)) }
         }
     }
 }
@@ -374,14 +374,14 @@ fn git_plan(app: App, mut v: ui.View<Msg>) {
     for todo in todos { if todo.status == .Completed { done += 1 } }
     v.scroll("plan", git_stack()) { mut v =>
         git_title(mut v, t, "Plan")
-        if todos.is_empty() { git_copy(mut v, t, "empty", "No plan in this thread"); return }
+        if todos.is_empty() { git_copy(mut v, t, "empty", t.word("No plan in this thread")); return }
         v.row("progress", git_bar()) { mut v =>
             ftll.design.meter(mut v, t, "meter", done.to_f32() / todos.len().to_f32(), t.ok, t.line)
             git_copy(mut v, t, "count", "$done of ${todos.len()} completed")
         }
         for i in 0..todos.len() {
             let todo = todos[i]
-            let label = match todo.status { .InProgress => "In progress", .Completed => "Done", .Cancelled => "Cancelled", .Pending => "Pending" }
+            let label = match todo.status { .InProgress => t.word("In progress"), .Completed => t.word("Done"), .Cancelled => t.word("Cancelled"), .Pending => t.word("Pending") }
             let ink = match todo.status { .InProgress => t.ink, .Completed => t.ok, _ => t.ink3 }
             ftll.design.label(mut v, t, "status-$i", label, ftll.design.TEXT_UI_STRONG, ink)
             ftll.design.label(mut v, t, "todo-$i", todo.content, ftll.design.TEXT_READ, t.ink2)

@@ -147,16 +147,16 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
     let g = app.git
     let path = route.path
     let title = match path {
-        "work" => "Work on pull request"
-        "pr" => if g.form.action.commits() { "Commit, push and open PR" } else { "Create pull request" }
-        "create" => "Create branch"
-        "hooks" => "Run pre-push hook?"
-        "branches" => "Branches"
-        "push" => "Push preview"
-        "commit" => "Commit changes"
-        "comments" => "Review comments"
-        "dirty" => "Keep local changes?"
-        _ => "Couldn’t switch branches"
+        "work" => t.word("Work on pull request")
+        "pr" => if g.form.action.commits() { t.word("Commit, push and open PR") } else { t.word("Create pull request") }
+        "create" => t.word("Create branch")
+        "hooks" => t.word("Run pre-push hook?")
+        "branches" => t.word("Branches")
+        "push" => t.word("Push preview")
+        "commit" => t.word("Commit changes")
+        "comments" => t.word("Review comments")
+        "dirty" => t.word("Keep local changes?")
+        _ => t.word("Couldn’t switch branches")
     }
     let height: f32 = match path {
         "pr" => if g.form.action.commits() { if g.form.details { 684.0 } else { 590.0 } } else { 540.0 }
@@ -180,7 +180,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         if path == "branches" && g.pending.is_none() { branch_picker(app, mut v); return }
         ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
         if g.pending.is_some() {
-            git_copy(mut v, t, "waiting", "Waiting for the machine…")
+            git_copy(mut v, t, "waiting", t.word("Waiting for the machine…"))
             return
         }
         v.scroll("body", ui.Box { h: .Fill, gap: if combined { 6.0 } else { ftll.design.SPACE_X2 } }) { mut v =>
@@ -196,7 +196,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 "dirty" => dirty_contents(app, mut v)
                 _ => {
                     let edits = if g.reader.files.len() == 1 { "local edits to ${g.reader.files[0].path}" }
-                        else if g.reader.files.is_empty() { "local edits" } else { "local edits in ${g.reader.files.len()} files" }
+                        else if g.reader.files.is_empty() { t.word("local edits") } else { "local edits in ${g.reader.files.len()} files" }
                     ftll.design.paragraph(mut v, t, "reason", "You have $edits. Commit or stash them before switching to ${g.blocked_branch}.", t.ink)
                     v.row("branch", git_bar()) { mut v =>
                         ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
@@ -208,18 +208,18 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         if git_recoverable(app) {
             v.row("recovery", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
                 ftll.design.paragraph(mut v, t, "problem", g.form.generated.problem, t.ink)
-                ftll.design.button(mut v, t, "model", "Text model", .Git(.TextModel))
+                ftll.design.button(mut v, t, "model", t.word("Text model"), .Git(.TextModel))
             }
         }
         ftll.design.rule(mut v, t, "divider")
         v.row("buttons", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            if path == "pr" { git_button(mut v, t, "write", if g.form.title.is_empty() && !git_recoverable(app) { "Write message" } else { "Write again" }, .Edit(.Generate)) }
-            if path == "hooks" { git_button(mut v, t, "skip", "Push without hooks", .Edit(.Review(.Some(.Skip)))) }
+            if path == "pr" { git_button(mut v, t, "write", if g.form.title.is_empty() && !git_recoverable(app) { t.word("Write message") } else { t.word("Write again") }, .Edit(.Generate)) }
+            if path == "hooks" { git_button(mut v, t, "skip", t.word("Push without hooks"), .Edit(.Review(.Some(.Skip)))) }
             v.spacer("gap", .Fill, .Hug)
             if path == "dirty" && g.error.is_empty() && !g.reader.files.is_empty() {
-                ftll.design.button(mut v, t, "discard", "Discard and delete", .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
+                ftll.design.button(mut v, t, "discard", t.word("Discard and delete"), .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
             }
-            ftll.design.button(mut v, t, "cancel", "Cancel", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
             let primary = ftll.design.Button { tone: .Primary, hint: "↵" }
             match path {
                 "create" => {
@@ -228,7 +228,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 }
                 "hooks" => {
                     let allow: ftll.protocol.HookChoice = if g.form.always { .Always } else { .Once }
-                    ftll.design.button(mut v, t, "allow", "Allow and push", .Git(.Edit(.Review(.Some(allow)))), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "allow", t.word("Allow and push"), .Git(.Edit(.Review(.Some(allow)))), ftll.design.Button { tone: .Primary })
                 }
                 "pr" => {
                     v.key(.Enter, ui.Mods { cmd: true }, .Git(.Edit(.Review(.None))))
@@ -236,25 +236,25 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 }
                 "push" => {
                     if g.form.preview is .Some(p) && p.count > 0 && !p.digest.is_empty() && g.error.is_empty() {
-                        let label = if p.count == 1 { "Push 1 commit" } else { "Push ${p.count} commits" }
+                        let label = if p.count == 1 { t.word("Push 1 commit") } else { "Push ${p.count} commits" }
                         v.key(.Enter, ui.Mods {}, .Git(.Edit(.PushReviewed(p.digest.clone()))))
                         ftll.design.button(mut v, t, "push", label, .Git(.Edit(.PushReviewed(p.digest.clone()))), primary)
-                    } else if !g.error.is_empty() { git_button(mut v, t, "retry", "Refresh preview", .Edit(.Begin(.Push))) }
+                    } else if !g.error.is_empty() { git_button(mut v, t, "retry", t.word("Refresh preview"), .Edit(.Begin(.Push))) }
                 }
                 "dirty" => {
                     v.key(.Enter, ui.Mods {}, .CloseArea(.Sheet))
-                    ftll.design.button(mut v, t, "keep", "Keep worktree", .CloseArea(.Sheet), primary)
+                    ftll.design.button(mut v, t, "keep", t.word("Keep worktree"), .CloseArea(.Sheet), primary)
                 }
                 "conflict" => {
                     v.key(.Enter, ui.Mods {}, .Git(.Scope(.Uncommitted)))
-                    ftll.design.button(mut v, t, "review", "Review changes", .Git(.Scope(.Uncommitted)), primary)
+                    ftll.design.button(mut v, t, "review", t.word("Review changes"), .Git(.Scope(.Uncommitted)), primary)
                 }
                 "comments" => {
                     v.key(.Enter, ui.Mods { cmd: true }, .Git(.SendComments))
-                    ftll.design.button(mut v, t, "send", "Send to thread", .Git(.SendComments), ftll.design.Button { hint: "⌘ ↵", ..primary })
+                    ftll.design.button(mut v, t, "send", t.word("Send to thread"), .Git(.SendComments), ftll.design.Button { hint: "⌘ ↵", ..primary })
                 }
                 "work" => {
-                    ftll.design.button(mut v, t, "start", "Review new thread…", .Git(.Review(.Checkout(.None))), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "start", t.word("Review new thread…"), .Git(.Review(.Checkout(.None))), ftll.design.Button { tone: .Primary })
                 }
                 "commit" => {
                     v.key(.Enter, ui.Mods { cmd: true }, .Git(.Edit(.Review(.None))))
@@ -272,14 +272,14 @@ priv fn dirty_contents(app: App, mut v: ui.View<Msg>) {
     ftll.design.rule(mut v, t, "top")
     let count = if files.len() == 1 { "1 file has" } else { "${files.len()} files have" }
     if files.is_empty() {
-        if app.git.error.is_empty() { git_copy(mut v, t, "empty", "No edits to discard. Use Remove if clean in Worktrees.") }
+        if app.git.error.is_empty() { git_copy(mut v, t, "empty", t.word("No edits to discard. Use Remove if clean in Worktrees.")) }
         return
     }
     v.row("warning", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X2) }) { mut v =>
         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_ARCHIVE, t.signal_mark)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "count", "$count uncommitted changes", ftll.design.TEXT_READ_STRONG, t.ink)
-            git_copy(mut v, t, "risk", "Removing the worktree will discard these edits.")
+            git_copy(mut v, t, "risk", t.word("Removing the worktree will discard these edits."))
         }
     }
     for file in files {
@@ -301,34 +301,34 @@ priv fn comment_contents(app: App, mut v: ui.View<Msg>) {
         v.col("note-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             v.row("header", ui.Box { align: .Center }) { mut v =>
                 ftll.design.paragraph(mut v, t, "where", "You · ${note.location}", t.ink, ftll.design.TEXT_READ_STRONG)
-                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove comment", .Git(.DropComment(i)))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Remove comment"), .Git(.DropComment(i)))
             }
             ftll.design.paragraph(mut v, t, "body", note.body, t.ink, ftll.design.TEXT_UI)
             if !note.excerpt.is_empty() { ftll.design.paragraph(mut v, t, "excerpt", note.excerpt, t.ink2, ftll.design.TEXT_CODE) }
         }
     }
     v.spacer("space", .Fill, .Fixed(ftll.design.SPACE_X3))
-    ftll.design.label(mut v, t, "comment", "Comment", ftll.design.TEXT_READ_STRONG, t.ink)
+    ftll.design.label(mut v, t, "comment", t.word("Comment"), ftll.design.TEXT_READ_STRONG, t.ink)
     let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0, radius: ftll.design.RADIUS_CARD,
         pad: ui.Insets.all(ftll.design.SPACE_X3), ..ftll.design.editor_style(t, g.summary) })
-    v.field("summary", "Optional comment", g.summary, ui.FieldSpec { style, h: .Fixed(96.0) }, |move text| .Git(.Summary(move text)))
+    v.field("summary", t.word("Optional comment"), g.summary, ui.FieldSpec { style, h: .Fixed(96.0) }, |move text| .Git(.Summary(move text)))
 }
 
 priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let f = app.git.form
     v.row("heading", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "message", "Commit message", ftll.design.TEXT_READ_STRONG, t.ink)
+        ftll.design.label(mut v, t, "message", t.word("Commit message"), ftll.design.TEXT_READ_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
         if !f.message.doc.text().contains("\n") { git_button(mut v, t, "details", if f.details { "Collapse" } else { "Expand" }, .Edit(.Details)) }
-        git_button(mut v, t, "generate", if f.message.doc.text().is_empty() { "Write message" } else { "Write again" }, .Edit(.Generate))
+        git_button(mut v, t, "generate", if f.message.doc.text().is_empty() { t.word("Write message") } else { t.word("Write again") }, .Edit(.Generate))
     }
     git_editor(mut v, t, f, .Commit)
     v.spacer("before", .Fill, .Fixed(ftll.design.SPACE_X1))
     commit_paths(app, mut v)
     v.spacer("after", .Fill, .Fixed(ftll.design.SPACE_X1))
     v.row("mode", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
-        ftll.design.segmented(mut v, t, "action", ["Commit", "Commit and push"], if f.action == .Commit { 0 } else { 1 }, 400.0, |i| .Git(.Edit(.PushAfter(i == 1))))
+        ftll.design.segmented(mut v, t, "action", [t.word("Commit"), t.word("Commit and push")], if f.action == .Commit { 0 } else { 1 }, 400.0, |i| .Git(.Edit(.PushAfter(i == 1))))
     }
 }
 
@@ -351,7 +351,7 @@ priv fn commit_paths(app: App, mut v: ui.View<Msg>) {
 priv fn push_contents(app: App, mut v: ui.View<Msg>, commits: bool) {
     let t = app.theme
     let .Some(p) = app.git.form.preview else { return }
-    let fields = ["From", "To", "Commits", "Changed files"]
+    let fields = [t.word("From"), t.word("To"), "Commits", t.word("Changed files")]
     let values = [p.source.clone(), p.destination.clone(), "${p.count}", "${p.files}"]
     v.col("outgoing", ui.Box {}) { mut v =>
         for i in 0..fields.len() {
@@ -375,7 +375,7 @@ priv fn push_contents(app: App, mut v: ui.View<Msg>, commits: bool) {
                 ftll.design.label(mut v, t, "removed", "−${c.deletions}", ftll.design.TEXT_CODE, t.failure)
             }
         }
-        if p.count == 0 { git_copy(mut v, t, "empty", "This branch is up to date.") }
+        if p.count == 0 { git_copy(mut v, t, "empty", t.word("This branch is up to date.")) }
         else if p.count.to_u64() > p.commits.len() { git_copy(mut v, t, "more", "Showing ${p.commits.len()} of ${p.count} outgoing commits") }
     }
 }

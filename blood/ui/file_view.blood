@@ -42,11 +42,11 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
     pad.top += inset
     v.col("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad }) { mut v =>
         v.row("tabs", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-            icon_button(mut v, t, "folder", ftll.design.GLYPH_FOLDER, "Files", file_msg(.Folder(b.dir.clone())))
-            icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, "Go to file", .Files(.Command(3)))
-            icon_button(mut v, t, "grep", ftll.design.GLYPH_SEARCH, "Search in files", file_msg(.Grep))
+            icon_button(mut v, t, "folder", ftll.design.GLYPH_FOLDER, t.word("Files"), file_msg(.Folder(b.dir.clone())))
+            icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, t.word("Go to file"), .Files(.Command(3)))
+            icon_button(mut v, t, "grep", ftll.design.GLYPH_SEARCH, t.word("Search in files"), file_msg(.Grep))
             v.spacer("fill", .Fill, .Hug)
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close files", .CloseArea(place))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close files"), .CloseArea(place))
         }
         ftll.design.rule(mut v, t, "top")
         if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status, t.ink2, ftll.design.TEXT_UI) }
@@ -55,12 +55,12 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
             v.row("dir", ui.Box { align: .Center }) { mut v =>
                 if !b.dir.is_empty() {
                     let parent = if (try std.text.rsplit_once(b.dir, "/")) is .Ok(pair) { pair.before.clone() } else { "" }
-                    icon_button(mut v, t, "up", ftll.design.GLYPH_ARROW_UP, "Parent directory", file_msg(.Folder(parent)))
+                    icon_button(mut v, t, "up", ftll.design.GLYPH_ARROW_UP, t.word("Parent directory"), file_msg(.Folder(parent)))
                 }
                 ftll.design.paragraph(mut v, t, "path", if b.dir.is_empty() { app.project.clone() } else { b.dir.clone() }, t.ink, ftll.design.TEXT_UI_STRONG)
             }
         } else {
-            v.field("query", "Search in files", b.query,
+            v.field("query", t.word("Search in files"), b.query,
                 ui.FieldSpec { style: v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), bg: .Some(t.well), color: .Some(t.ink) }) },
                 { move text => file_msg(.Query(move text)) })
             v.on_key(.Enter, ui.Mods {}, file_msg(.Search(b.revision)))
@@ -68,8 +68,8 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
                 v.row("options", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.button(mut v, t, "regex", ".*", file_msg(.Regex), ftll.design.Button { tone: if b.regex { .Primary } else { .Secondary } })
                     ftll.design.button(mut v, t, "case", "Aa", file_msg(.Case), ftll.design.Button { tone: if b.sensitive { .Primary } else { .Secondary } })
-                    if b.grep.is_some() { ftll.design.button(mut v, t, "stop", "Stop", file_msg(.Stop)) }
-                    else { ftll.design.button(mut v, t, "search", "Search", file_msg(.Search(b.revision))) }
+                    if b.grep.is_some() { ftll.design.button(mut v, t, "stop", t.word("Stop"), file_msg(.Stop)) }
+                    else { ftll.design.button(mut v, t, "search", t.word("Search"), file_msg(.Search(b.revision))) }
                 }
             }
         }
@@ -77,7 +77,7 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
         let first = first_row(b.offset, b.rows.len())
         let last = std.num.min(b.rows.len(), first + (v.height() / height).to_u64() + 2)
         v.col("items", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if b.mode == .Folder && b.rows.is_empty() && b.request.is_none() && b.status.is_empty() { ftll.design.heading(mut v, t, "empty", "Empty folder") }
+            if b.mode == .Folder && b.rows.is_empty() && b.request.is_none() && b.status.is_empty() { ftll.design.heading(mut v, t, "empty", t.word("Empty folder")) }
             for n in first..last {
                 let file = b.rows[n]
                 let key = if b.mode == .Folder { "entry-${file.path}" } else { "row-${b.revision}-$n" }
@@ -131,31 +131,31 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
     let id = doc.serial
     if doc.file.body is .Image {
         v.row("image-actions", ui.Box { pad: ui.Insets { bottom: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Back to files", file_msg(.Folder(b.dir.clone())))
+            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Back to files"), file_msg(.Folder(b.dir.clone())))
             let name = if (try std.text.rsplit_once(doc.file.path, "/")) is .Ok(pair) { pair.after.clone() } else { doc.file.path.clone() }
             v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink) }))
-            ftll.design.button(mut v, t, "open", "Open in…", file_msg(.Editors(id)))
+            ftll.design.button(mut v, t, "open", t.word("Open in…"), file_msg(.Editors(id)))
         }
         editor_choices(app, mut v, doc)
     } else { ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE) }
     if doc.draft is .Some(d) {
         if d.conflict is .Some(other) {
-            ftll.design.heading(mut v, t, "their", "On disk")
+            ftll.design.heading(mut v, t, "their", t.word("On disk"))
             if other.body is .Text { text } {
                 code_rows(mut v, t, id, other.path, text, d.disk_offsets, d.disk_top, d.disk_left, 0, true)
-            } else { ftll.design.paragraph(mut v, t, "type", "The file is no longer editable text.", t.ink2) }
-            ftll.design.heading(mut v, t, "ours", "Your draft")
+            } else { ftll.design.paragraph(mut v, t, "type", t.word("The file is no longer editable text."), t.ink2) }
+            ftll.design.heading(mut v, t, "ours", t.word("Your draft"))
         }
         edit_lines(app, mut v, doc.serial, d)
         v.row("save", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
-            ftll.design.button(mut v, t, "copy", "Copy", file_msg(.Copy(id)))
+            ftll.design.button(mut v, t, "copy", t.word("Copy"), file_msg(.Copy(id)))
             if d.confirm {
-                ftll.design.button(mut v, t, "cancel", "Keep editing", file_msg(.Cancel(id)))
-                ftll.design.button(mut v, t, "discard", "Discard draft", file_msg(.Discard(id)), ftll.design.Button { tone: .Destructive })
+                ftll.design.button(mut v, t, "cancel", t.word("Keep editing"), file_msg(.Cancel(id)))
+                ftll.design.button(mut v, t, "discard", t.word("Discard draft"), file_msg(.Discard(id)), ftll.design.Button { tone: .Destructive })
             } else if d.saving.is_none() && d.check.is_none() {
-                ftll.design.button(mut v, t, "discard", "Discard", file_msg(.Discard(id)), ftll.design.Button { tone: .Quiet })
+                ftll.design.button(mut v, t, "discard", t.word("Discard"), file_msg(.Discard(id)), ftll.design.Button { tone: .Quiet })
                 if d.conflict.is_none() {
-                    ftll.design.button(mut v, t, "save", "Save changes", file_msg(.Save(id)), ftll.design.Button { tone: .Primary, hint: "⌘S" })
+                    ftll.design.button(mut v, t, "save", t.word("Save changes"), file_msg(.Save(id)), ftll.design.Button { tone: .Primary, hint: "⌘S" })
                     v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, file_msg(.Save(id)))
                 }
             }
@@ -181,7 +181,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
                 }
             } else { code_rows(mut v, t, b.revision, doc.file.path, text, doc.offsets, b.offset, b.left, b.line, false) }
         }
-        .Binary => ftll.design.heading(mut v, t, "binary", "Binary file")
+        .Binary => ftll.design.heading(mut v, t, "binary", t.word("Binary file"))
         .TooLarge { limit } => ftll.design.heading(mut v, t, "limit", "Preview exceeds $limit bytes")
         .Image { mime, .. } => {
             if app.files.image_serial == .Some(id) && app.files.picture is .Some(art) {
@@ -222,21 +222,21 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
                 v.row("zoom", ui.Box { pad: ui.Insets { top: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     let meta = "${app.files.image_width} × ${app.files.image_height} · $format · $size"
                     v.text_box("meta", meta, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink2) }))
-                    ftll.design.segmented(mut v, t, "scale", ["100%", "Fit"], if doc.actual { 0 } else { 1 }, 106.0, |n| file_msg(.Zoom(id, n == 0, 0.0, 0.0)))
+                    ftll.design.segmented(mut v, t, "scale", ["100%", t.word("Fit")], if doc.actual { 0 } else { 1 }, 106.0, |n| file_msg(.Zoom(id, n == 0, 0.0, 0.0)))
                 }
-            } else { ftll.design.heading(mut v, t, "image", if app.files.image_serial == .Some(id) && app.files.image_job.is_none() { "Image preview unavailable" } else { "Loading image…" }, mime) }
+            } else { ftll.design.heading(mut v, t, "image", if app.files.image_serial == .Some(id) && app.files.image_job.is_none() { t.word("Image preview unavailable") } else { t.word("Loading image…") }, mime) }
             return
         }
     }
     editor_choices(app, mut v, doc)
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
-        ftll.design.button(mut v, t, "open", "Open in…", file_msg(.Editors(id)))
+        ftll.design.button(mut v, t, "open", t.word("Open in…"), file_msg(.Editors(id)))
         if doc.file.body is .Text { text } {
             if (doc.file.path.ends_with(".md") || doc.file.path.ends_with(".markdown")) && text.len() <= 65536 {
-                ftll.design.button(mut v, t, "preview", if doc.preview.is_some() { "Source" } else { "Preview" }, file_msg(.Preview(id)))
+                ftll.design.button(mut v, t, "preview", if doc.preview.is_some() { t.word("Source") } else { t.word("Preview") }, file_msg(.Preview(id)))
             }
-            ftll.design.button(mut v, t, "copy", "Copy", file_msg(.Copy(id)))
-            if text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() { ftll.design.button(mut v, t, "edit", "Edit", file_msg(.Edit(id))) }
+            ftll.design.button(mut v, t, "copy", t.word("Copy"), file_msg(.Copy(id)))
+            if text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() { ftll.design.button(mut v, t, "edit", t.word("Edit"), file_msg(.Edit(id))) }
         }
     }
 }
@@ -252,8 +252,8 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
         v.row("line-tools", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v, t, "current", "Line ${i + 1}", ftll.design.TEXT_UI, t.ink2)
             v.spacer("fill", .Fill, .Hug)
-            icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", .Hub(.Draft(.File(id), d.generation, key, .Insert(i + 1))))
-            icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", .Hub(.Draft(.File(id), d.generation, key, .Remove(i))))
+            icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, t.word("Insert line below"), .Hub(.Draft(.File(id), d.generation, key, .Insert(i + 1))))
+            icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Delete line"), .Hub(.Draft(.File(id), d.generation, key, .Remove(i))))
         }
     }
     v.col("draft-$id-${d.generation}", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.well) }) }) { mut v =>

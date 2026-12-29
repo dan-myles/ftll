@@ -50,7 +50,7 @@ priv fn git_write(mut app: App, field: GitDocument, key: ui.Id, move event: ui.I
 
 priv fn git_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, f: GitForm, field: GitDocument) {
     let e = if field == .Commit { f.message } else { f.description }
-    let hint = if field == .Commit { "Subject, then Return for a body" } else { "Description" }
+    let hint = if field == .Commit { t.word("Subject, then Return for a body") } else { t.word("Description") }
     let id = if field == .Commit { "message-editor" } else { "pr-editor" }
     let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CONTROL,
         border: .Some(if e.focused { t.line_strong } else { t.line }), border_w: 1.0 })

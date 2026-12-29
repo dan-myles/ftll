@@ -36,7 +36,7 @@ priv fn script_button(app: App, mut v: ui.View<Msg>, project: bool) {
         }
         .Pass
     }
-    v.describe_click_label("Project scripts")
+    v.describe_click_label(t.word("Project scripts"))
 }
 
 priv fn script_menu(app: App, mut v: ui.View<Msg>, anchor: ScriptAnchor) {
@@ -57,9 +57,9 @@ priv fn script_menu(app: App, mut v: ui.View<Msg>, anchor: ScriptAnchor) {
         v.col("position", ui.Box { h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
             let card = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.scroll("items", ui.Box { w: .Fixed(width), max_h: v.height() - top, style: card, pad: ui.Insets.all(6.0) }) { mut v =>
-                if state.thread != app.thread.value { ftll.design.paragraph(mut v, t, "changed", "Thread changed. Reopen this menu.", t.ink2); return }
+                if state.thread != app.thread.value { ftll.design.paragraph(mut v, t, "changed", t.word("Thread changed. Reopen this menu."), t.ink2); return }
                 if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
-                if state.pending.is_some() { ftll.design.paragraph(mut v, t, "busy", "Loading scripts…", t.ink2); return }
+                if state.pending.is_some() { ftll.design.paragraph(mut v, t, "busy", t.word("Loading scripts…"), t.ink2); return }
                 if state.scripts is .Some(data) && data.trusted && data.error.is_none() && data.config is .Some(config) {
                     let first = for i in 0..config.scripts.len() {
                         if !config.scripts[i].run_on_worktree_create && !config.scripts[i].run_on_settle { break i }
@@ -67,18 +67,18 @@ priv fn script_menu(app: App, mut v: ui.View<Msg>, anchor: ScriptAnchor) {
                     for i in 0..config.scripts.len() {
                         let script = config.scripts[i]
                         let live = for run in data.runs { if run.script == script.id && run.status is .Running { break true } } else { false }
-                        let hint = if live { "Stop" } else if i == first { "⌘ R" } else { "" }
+                        let hint = if live { t.word("Stop") } else if i == first { "⌘ R" } else { "" }
                         ftll.design.row(mut v, t, "script-$i", script.name, ftll.design.Row { height: ftll.design.SIZE_THREAD, meta: hint })
                         v.on_click(.Files(.Script(rev, if live { .Stop(script.id.clone()) } else { .Run(script.id.clone()) })))
                         v.describe_label(script.command)
                         if i == first && !live { v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Files(.Script(rev, .Run(script.id.clone())))) }
                     }
                     ftll.design.rule(mut v, t, "line")
-                    ftll.design.row(mut v, t, "edit", "Edit scripts…", ftll.design.Row { height: ftll.design.SIZE_THREAD })
+                    ftll.design.row(mut v, t, "edit", t.word("Edit scripts…"), ftll.design.Row { height: ftll.design.SIZE_THREAD })
                     v.on_click(.Files(.Script(rev, .Config)))
                     if anchor.project { return }
                 }
-                ftll.design.row(mut v, t, "more", "Manage scripts…", ftll.design.Row { height: ftll.design.SIZE_THREAD })
+                ftll.design.row(mut v, t, "more", t.word("Manage scripts…"), ftll.design.Row { height: ftll.design.SIZE_THREAD })
                 v.on_click(.Files(.Command(6)))
             }
         }

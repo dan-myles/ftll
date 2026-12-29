@@ -71,7 +71,7 @@ priv fn finder_view(app: App, mut v: ui.View<Msg>) {
     let count = b.rows.len()
     v.row("input", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.icon(mut v, "search", ftll.design.GLYPH_SEARCH, t.ink2)
-        v.field("query", "Search files and folders", b.query,
+        v.field("query", t.word("Search files and folders"), b.query,
             ui.FieldSpec { style: v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_READ_STRONG), color: .Some(t.ink) }) },
             { move text => .Files(.Locate(id, .Query(move text))) })
         if count > 0 {
@@ -79,7 +79,7 @@ priv fn finder_view(app: App, mut v: ui.View<Msg>) {
             v.on_key(.Down, ui.Mods {}, .Files(.Locate(id, .Choose((b.selection + 1) % count))))
             v.on_key(.Up, ui.Mods {}, .Files(.Locate(id, .Choose((b.selection + count - 1) % count))))
         }
-        if !b.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, "Clear search", .Files(.Locate(id, .Query("")))) }
+        if !b.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, t.word("Clear search"), .Files(.Locate(id, .Query("")))) }
         ftll.design.key_cap(mut v, t, "esc", "esc")
         v.on_click(.CloseArea(.Sheet))
     }
@@ -106,9 +106,9 @@ priv fn finder_view(app: App, mut v: ui.View<Msg>) {
     ftll.design.rule(mut v, t, "bottom")
     v.row("keys", ui.Box { align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2), gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.key_cap(mut v, t, "enter", "↵")
-        ftll.design.label(mut v, t, "open", "Open", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.label(mut v, t, "open", t.word("Open"), ftll.design.TEXT_UI, t.ink2)
         ftll.design.key_cap(mut v, t, "arrows", "↑↓")
-        ftll.design.label(mut v, t, "choose", "Choose", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.label(mut v, t, "choose", t.word("Choose"), ftll.design.TEXT_UI, t.ink2)
         v.spacer("fill", .Fill, .Hug)
         let status = if !b.status.is_empty() { b.status.clone() } else if count == 1 { "1 result" } else { "$count results" }
         ftll.design.label(mut v, t, "count", status, ftll.design.TEXT_FIGURE, t.ink2)
