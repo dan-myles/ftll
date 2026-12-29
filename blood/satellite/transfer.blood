@@ -66,9 +66,10 @@ priv fn change_move(db: ftll.store.Db, command: ftll.protocol.TransferCommand, a
                 let found = db.thread(thread.value)?.is_some()
                 if held.is_none() && !found { return }
                 if held != .Some(transfer.clone()) { fail move_conflict("This thread isn't moving away with that move.") }
-                if found { retire_move(db,thread,at)? }
+                if found { remember_files(db,thread,transfer,false)?; retire_move(db,thread,at)? }
             }
             if held == .Some(transfer.clone()) {
+                if command is .Thaw { .. } { remember_files(db,thread,transfer,true)? }
                 let _ = append_event(db,.ThreadThawed { thread: thread.clone(), transfer: transfer.clone() },at)?
             }
         }
@@ -80,6 +81,7 @@ priv fn change_move(db: ftll.store.Db, command: ftll.protocol.TransferCommand, a
                 if db.thread(id)?.is_some() {
                     refuse_moving(db,thread)?
                     freeze_ready(db,thread)?
+                    remember_files(db,thread,transfer,false)?
                     retire_move(db,thread,at)?
                 }
                 let _ = db.execute("DELETE FROM transfer_in WHERE transfer=?1",[.Text(transfer.clone())])?

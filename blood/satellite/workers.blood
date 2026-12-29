@@ -15,6 +15,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    RetireFiles(MoveFiles)
     RetireSession(ftll.backend.SessionId)
     SetTitle(TitleWrite)
     Search(GrepJob)
@@ -45,6 +46,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    RetiredFiles(str)
     RetiredSession(str,bool)
     TitleWritten(TitleWrite,bool)
     Tool(ftll.protocol.fleet.ToolState)
@@ -89,7 +91,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             .Some(.Captured(job.clone(),move tree))
         }
         .RestorePilot(guard) => .Some(.RestoredPilot(guard.clone(),restore_pilot(data,guard)))
-        .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -200,6 +202,14 @@ priv fn work_loop(worker: Worker)
         if job is .LookScenes(adopt) {
             let ok = worker.rpc is .Some(client) && look_scenes(worker,client,adopt)
             if worker.sender.send(.Done(.ScenesChecked(ok))).is_err() { return }
+            continue
+        }
+        if job is .RetireFiles(files) {
+            // A changed checkout or an unavailable repository is retained.
+            // Only a hard exit replays the cleanup decision.
+            let kept: Option<()> = try retire_files(worker.data,files)
+            if kept.is_none() && worker.receiver.is_closed() { return }
+            if worker.sender.send(.Done(.RetiredFiles(files.transfer.clone()))).is_err() { return }
             continue
         }
         if job is .PullProjects { pull_projects(worker); continue }

@@ -14,6 +14,7 @@ priv struct Scheduler {
     shelf_wake: u64 = 0
     settle_seconds: Option<u64> = .None
     pulled: bool = false
+    removing_files: bool = false
     retiring: bool = false
     imports: u64 = 0
     retire_due: i64 = 0
@@ -101,8 +102,8 @@ priv fn complete(mut run: Scheduler, listener: Listener, request: ftll.protocol.
         let _ = run.idle.turns.remove(current.thread)
     }
     if current.call.command is .Core(.ThreadRegenerateTitle { .. } | .ThreadRename { .. }) { run.title_due = 0 }
-    if current.call.command is .Transfer(.Release { .. } | .Abandon { .. }) { run.retire_due = 0 }
     if current.scheduled.is_some() { run.resume_wake = 0 }
+    if current.call.command is .Transfer(.Release { .. } | .Abandon { .. } | .Thaw { .. }) { run.retire_due = 0 }
     run.state.release(current.thread,request)
     for (slot,rpc) in current.replies {
         if run.clients.contains(slot) { listener.deliver(.Frames(slot,[replay(rpc,outcome)?],false))? }
@@ -324,6 +325,11 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         }
         .Staged(_,_) => fail ftll.store.Error.Invalid
         .Reloaded(success) => report_restart(mut run,listener,success)?
+        .RetiredFiles(transfer) => {
+            run.removing_files = false
+            let _ = db.execute("DELETE FROM meta WHERE key=?1",[.Text("move-files:$transfer")])?
+            run.retire_due = 0
+        }
         .RetiredSession(id,success) => retired_session(mut run,db,id,success,now)?
         .TitleWritten(write,success) => title_written(mut run,db,write,success,now)?
         .BuildEnded => run.builds -= 1

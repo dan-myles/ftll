@@ -105,8 +105,8 @@ test "a retried bundle restores tracked and untracked edits without touching the
         let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p" }, name: "example", path: target.clone(), created_at: 1 }
         let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: project.id.clone(), title: "Work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
         let manifest = MoveManifest { version: 1, transfer: "travel", thread, runs: [], items: [], backend: "opencode", usage: .None, session_from: .None }
-        let first = import_tree("$root/work",project,manifest,part,bundle,"ftll/")?
-        let second = import_tree("$root/work",project,manifest,part,bundle,"ftll/")?
+        let first = import_tree("$root/$WORKTREES",project,manifest,part,bundle,"ftll/")?
+        let second = import_tree("$root/$WORKTREES",project,manifest,part,bundle,"ftll/")?
         assert first.path == second.path
         let .Some(source_branch) = part.branch else { fail ftll.store.Error.Invalid }
         assert move_git(first.path,["branch","--show-current"])? == "$source_branch-moved"
@@ -114,7 +114,24 @@ test "a retried bundle restores tracked and untracked edits without touching the
         assert ftll.worktree.capture(source)? == ftll.worktree.capture(first.path)?
         assert move_git(target,["status","--porcelain"])?.is_empty()
         std.sys.write_text("${first.path}/b","later edit")?
-        assert (try import_tree("$root/work",project,manifest,part,bundle,"ftll/")).is_err()
+        assert (try import_tree("$root/$WORKTREES",project,manifest,part,bundle,"ftll/")).is_err()
+        provide { ftll.store.Sqlite } {
+            let db = ftll.store.open("$root/$DATABASE",[satellite_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            let files = MoveFiles { transfer: "travel", projects: [target.clone()], checkout: .Some(first.clone()), thaw: false }
+            let removed: Option<()> = try retire_files(root,files)
+            assert removed.is_none()
+            assert std.sys.Fs.read_text("${first.path}/b")? == "later edit"
+            let _ = move_git(first.path,["restore","a"])?
+            std.sys.Fs.remove("${first.path}/b")?
+            retire_files(root,files)?
+            assert !std.sys.Fs.exists(first.path)?
+            assert move_git(target,["rev-parse","refs/ftll/transfer/travel/head"])? == part.head
+            files.thaw = true
+            retire_files(root,files)?
+            let hidden: Option<str> = try ftll.worktree.revision(target,"refs/ftll/transfer/travel/head")
+            assert hidden.is_none()
+        }
     }
 }
 

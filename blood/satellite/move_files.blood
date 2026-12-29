@@ -1,0 +1,73 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+priv struct MoveFiles {
+    transfer: str
+    projects: Vec<str>
+    checkout: Option<ftll.protocol.Workspace>
+    thaw: bool
+}
+
+// Decide ownership while the original thread is still present. Keep shared
+// checkouts and projects. A thaw discards only the export's temporary refs.
+priv fn remember_files(db: ftll.store.Db, thread: ftll.protocol.ThreadId, transfer: str, thaw: bool)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(raw) = db.thread(thread.value)? else { return }
+    let owner = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    let projects: Vec<str> = []
+    if owner.workspace is .Some(ws) {
+        if !thaw && (!ws.worktree || ws.parked.is_some() || db.integer("SELECT EXISTS(SELECT 1 FROM threads WHERE id<>?1 AND json_extract(json,'$.workspace.path')=?2)",
+            [.Text(thread.value.clone()),.Text(ws.path.clone())])? != 0) { return }
+        for member in ws.repositories {
+            let .Some(row) = db.project(member.project.value)? else { return }
+            let project = std.json.decode<ftll.protocol.Project>(row) catch { _ => fail ftll.store.Error.Invalid }
+            projects.push(project.path.clone())
+        }
+    } else if !thaw { return }
+    if projects.is_empty() {
+        let .Some(row) = db.project(owner.project.value)? else { return }
+        let project = std.json.decode<ftll.protocol.Project>(row) catch { _ => fail ftll.store.Error.Invalid }
+        projects.push(project.path.clone())
+    }
+    let job = MoveFiles { transfer: transfer.clone(), projects, checkout: owner.workspace.clone(), thaw }
+    let _ = db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?1,?2)",[.Text("move-files:$transfer"),.Text(std.json.encode(job))])?
+}
+
+priv fn forget_export(dir: str, transfer: str) needs { std.sys.Process, std.sys.Env } fails { ftll.protocol.RpcError } {
+    let prefix = "refs/ftll/transfer/$transfer/"
+    let refs = move_git(dir,["for-each-ref","--format=%(objectname) %(refname)",prefix.clone()])?
+    for line in refs.split("\n") {
+        let parts = line.split(" ")
+        if parts.len() != 2 || !parts[1].starts_with(prefix) { continue }
+        checked_oid(parts[0])?
+        let _ = move_git(dir,["update-ref","-d",parts[1].clone(),parts[0].clone()])?
+    }
+}
+
+priv fn retire_files(data: str, job: MoveFiles) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ftll.store.Sqlite }
+    fails { ftll.store.Error, ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    check_move_id(job.transfer)?
+    if job.projects.is_empty() { return }
+    let db = ftll.store.connect("$data/$DATABASE",false)?
+    defer ftll.store.close(move db)
+    if db.integer("SELECT EXISTS(SELECT 1 FROM transfer_out WHERE transfer=?1)",[.Text(job.transfer.clone())])? != 0 { return }
+    if job.thaw {
+        for dir in job.projects { forget_export(dir,job.transfer)? }
+        return
+    }
+    let .Some(ws) = job.checkout else { return }
+    let root = resolve_project("$data/$WORKTREES")?
+    if !ws.worktree || !ws.path.starts_with("$root/") || ws.parked.is_some() { return }
+    let guard = writer_lock(data,ws.path)?
+    defer std.os.close_quiet(move guard)
+    if db.integer("SELECT EXISTS(SELECT 1 FROM threads WHERE json_extract(json,'$.workspace.path')=?1)",[.Text(ws.path.clone())])? != 0 { return }
+    if !ws.repositories.is_empty() {
+        ftll.worktree.retire_group(root,ws,job.projects,.Clean)?
+    } else if std.sys.Fs.exists(ws.path)? {
+        if resolve_project(ws.path)? != ws.path || job.projects[0] == ws.path { return }
+        no_ignored(ws.path)?
+        let head = ftll.worktree.revision(ws.path,"HEAD")?
+        if head != ftll.worktree.revision(ws.path,"refs/ftll/transfer/${job.transfer}/head")? { return }
+        ftll.worktree.remove_worktree(job.projects[0],ws.path,false)?
+    }
+}
