@@ -68,9 +68,13 @@ pub fn Config.from_args(args: [str]) -> Config needs { std.sys.Env } fails { Rej
                 "iroh" => "iroh"
                 _ => fail bad_request()
             }
-            "--relay" => {
-                if value != "auto" && value != "commander" && value != "off" && value != "n0" && !value.starts_with("https://") && !value.starts_with("http://") { fail bad_request() }
-                config.relay = value.clone()
+            "--relay" => config.relay = match value {
+                "auto" | "commander" | "n0" | "off" => value.clone()
+                "none" => "off"
+                _ => {
+                    let .Ok(.Commander(url)) = try ftll.link.RelayHint.parse(value) else { fail bad_request() }
+                    url.clone()
+                }
             }
             _ => fail Rejected { code: "bad_request", message: "unknown argument $flag" }
         }
