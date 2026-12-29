@@ -1,0 +1,174 @@
+namespace ftll.ui
+
+pub struct SettingsServices {
+    backup: Option<ftll.protocol.backup.Status> = .None
+    update: Option<ftll.protocol.UpdateStatus> = .None
+    days: u8 = 7
+    models: Vec<ftll.protocol.Spending> = []
+    daily: Vec<ftll.protocol.UsageDay> = []
+    servers: Vec<ftll.protocol.config.Catalogued> = []
+    assignments: Map<str, Vec<ftll.protocol.settings.Level>> = Map.new()
+    form: ToolForm = ToolForm {}
+}
+
+pub enum SettingsRequest {
+    Backup(ftll.protocol.backup.Command)
+    Update(ftll.protocol.UpdateCommand)
+    Usage(u8)
+    Tools(ftll.protocol.config.Command)
+    Assignments(ftll.protocol.settings.Command)
+}
+
+priv fn load_service(mut p: Preferences) needs { Client } {
+    match p.page {
+        .Updates => service_request(mut p, .Update(.Status))
+        .Backups => service_request(mut p, .Backup(.List))
+        .Usage => { let days = p.services.days; service_request(mut p, .Usage(days)) }
+        .Tools => {
+            service_request(mut p, .Tools(.McpList))
+            if p.error.is_empty() { service_request(mut p, .Assignments(.McpAssignments)) }
+        }
+        _ => ()
+    }
+}
+
+priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs { Client } {
+    let reply = Client.preferences(.Service(move command), p) catch {
+        Unavailable { reason } => { p.error = move reason; return }
+    }
+    p.error = ""
+    match move reply {
+        .Backup(status) => p.services.backup = .Some(move status)
+        .Update(status) => p.services.update = .Some(move status)
+        .Servers(servers) => { p.services.servers = move servers; p.services.form = ToolForm {} }
+        .Settings(.Assignments { assignments }) => p.services.assignments = move assignments
+        .Settings(.Usage { days, models, daily }) => {
+            p.services.days = days
+            p.services.daily = move daily
+            p.services.models = move models
+        }
+        _ => p.error = "Unexpected reply. Reload this page."
+    }
+}
+
+priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+    match p.page {
+        .Usage => usage_view(p.services, t, mut v)
+        .Backups => {
+            if p.services.backup is .Some(status) { backups_view(status, t, mut v) }
+        }
+        .Updates => {
+            if p.services.update is .Some(status) { updates_view(status, t, mut v) }
+        }
+        .Tools => tools_view(p, t, mut v)
+        _ => return false
+    }
+    true
+}
+
+priv fn backups_view(status: ftll.protocol.backup.Status, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    ftll.design.label(mut v, t, "backup-heading", "Last backup", ftll.design.FONT_BODY_STRONG, t.ink)
+    v.row("backup", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        let name = if status.last() is .Some(entry) { entry.name.clone() } else { "No backups yet" }
+        ftll.design.row(mut v, t, "last", name, ftll.design.Row { detail: status.folder.clone() })
+        if status.running {
+            ftll.design.label(mut v, t, "progress", "Backing up", ftll.design.TEXT_UI, t.live)
+        } else { ftll.design.button(mut v, t, "now", "Back up now", .Preferences(.Service(.Backup(.Now)))) }
+    }
+    if status.progress is .Some(progress) && progress.total > 0 {
+        ftll.design.meter(mut v, t, "progress", progress.completed.to_f32() / progress.total.to_f32(), t.live, t.line)
+    }
+    if status.error is .Some(error) { ftll.design.paragraph(mut v, t, "failure", error, t.failure) }
+    if status.backups.is_empty() { return }
+    ftll.design.label(mut v, t, "kept", "Kept", ftll.design.FONT_BODY_STRONG, t.ink)
+    for entry in status.backups {
+        ftll.design.rule(mut v, t, "rule-${entry.name}")
+        v.row(entry.name, ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            ftll.design.row(mut v, t, "name", entry.name, ftll.design.Row { meta: "${entry.bytes / 1024} KB", detail: entry.reason.name() })
+            ftll.design.button(mut v, t, "export", "Export", .Preferences(.Service(.Backup(.Export { name: entry.name.clone() }))))
+        }
+    }
+}
+
+priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let periods: Vec<u8> = [7, 30, 90]
+    let choice: u64 = for i in 0..periods.len() { if periods[i] == s.days { break i } } else { 0 }
+    ftll.design.segmented(mut v, t, "period", ["7 days", "30 days", "90 days"], choice, ftll.design.SIZE_MACHINE,
+        |i| .Preferences(.Service(.Usage(periods[i]))))
+    if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No usage in this period.", t.ink2); return }
+    let peak: f32 = 1.0
+    for day in s.daily { peak = std.num.max(peak, day.input.to_f32() + day.output.to_f32()) }
+    ftll.design.label(mut v, t, "tokens", "Tokens by day", ftll.design.FONT_BODY_STRONG, t.ink)
+    for day in s.daily {
+        v.row(day.date, ui.Box { align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+            ftll.design.label(mut v, t, "date", day.date, ftll.design.FONT_META, t.ink2)
+            ftll.design.meter(mut v, t, "meter", (day.input.to_f32() + day.output.to_f32()) / peak, t.live, t.line)
+            v.describe_label("${day.input} input, ${day.output} output")
+        }
+    }
+    ftll.design.label(mut v, t, "models", "By model", ftll.design.FONT_BODY_STRONG, t.ink)
+    for i in 0..s.models.len() {
+        let model = s.models[i]
+        ftll.design.rule(mut v, t, "rule-$i")
+        ftll.design.row(mut v, t, "model-$i", model.model.clone() ?? "Unknown model",
+            ftll.design.Row { detail: "${model.runs} runs · ${model.usage.input} input · ${model.usage.output} output", meta: "USD ${model.cost}" })
+    }
+}
+
+priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let line = match status.phase {
+        .Idle => if status.available.is_some() { "Update available" } else if status.checked.is_some() { "Up to date" } else { "Not checked yet" }
+        .Checking => "Checking for updates"
+        .Downloading { version } => "Downloading $version"
+        .Waiting { running, builds, .. } => "Waiting for $running turns and $builds builds"
+        .Ready { version } => "Ready to install $version"
+        .Applying { version } => "Installing $version"
+        .Failed { error } => error.clone()
+    }
+    v.row("construct", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.row(mut v, t, "status", "Construct ${status.current}", ftll.design.Row { detail: line.clone() })
+        if status.phase is .Ready && status.unsupported.is_none() {
+            ftll.design.button(mut v, t, "now", "Update now", .Preferences(.Service(.Update(.Now))))
+        } else if status.phase is .Idle || status.phase is .Failed {
+            ftll.design.button(mut v, t, "check", "Check now", .Preferences(.Service(.Update(.Check))))
+        }
+    }
+    if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.ink2) }
+    if status.available is .Some(release) {
+        ftll.design.label(mut v, t, "version", release.version, ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "notes", release.notes, t.ink2)
+        if status.fleet.is_none() && status.unsupported.is_none() {
+            ftll.design.button(mut v, t, "all", "Update all", .Preferences(.Service(.Update(.Fleet { version: release.version.clone() }))))
+        }
+    }
+    if status.fleet is .Some(fleet) {
+        for i in 0..fleet.participants.len() {
+            let member = fleet.participants[i]
+            let detail = match member.progress {
+                .Queued => "Queued"
+                .Offline => "Offline"
+                .Waiting { threads, builds } => "Waiting for $threads threads and $builds builds"
+                .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
+                .AwaitingConsent => "Waiting for approval"
+                .Restarting => "Restarting"
+                .Current => "Up to date"
+                .Failed { reason } => reason.clone()
+            }
+            v.row("member-$i", ui.Box { align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "name", member.name, ftll.design.Row { detail })
+                if member.progress is .Failed {
+                    ftll.design.button(mut v, t, "retry", "Retry", .Preferences(.Service(.Update(.Retry {
+                        version: fleet.version.clone(), target: member.target.clone(), attempt: member.attempt
+                    }))))
+                }
+            }
+        }
+    } else {
+        for machine in status.machines {
+            ftll.design.row(mut v, t, machine.machine.value, machine.name, ftll.design.Row {
+                meta: machine.version.clone() ?? "", status: .Some(if machine.online { .Online } else { .Offline }),
+                detail: machine.error.clone() ?? if machine.updating { "Updating" } else { "" }
+            })
+        }
+    }
+}

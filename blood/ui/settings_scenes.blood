@@ -2,6 +2,7 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Service(command) => scripted_service(command, state)?
         .Device { key, value } => {
             let values = state.device.clone()
             values.put(key, .Global, value)
@@ -30,6 +31,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "forge" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "ftll" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "website" } })
+    if service_scene(mut p, name) { p.refresh_rows(); app.preferences = move p; return .Some(move app) }
     if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
     if name == "settings-search" { p.searching = true; p.query = "worktree" }
     else if name == "settings-directory" { p.directory = true }

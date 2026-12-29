@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    services: SettingsServices = SettingsServices {}
     vault: VaultEditor = VaultEditor {}
     accounts: Vec<ftll.protocol.credential.Account> = []
     secrets: Vec<ftll.protocol.secret.Info> = []
@@ -24,6 +25,7 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    Service(SettingsRequest)
     StoreValue(ftll.protocol.credential.Secret)
     RemoveSecret(str, u64)
     Account(ftll.protocol.credential.Command)
@@ -40,6 +42,9 @@ pub enum PreferenceRequest {
 }
 
 pub enum PreferenceReply {
+    Backup(ftll.protocol.backup.Status)
+    Update(ftll.protocol.UpdateStatus)
+    Servers(Vec<ftll.protocol.config.Catalogued>)
     Accounts(Vec<ftll.protocol.credential.Account>)
     Secrets(Vec<ftll.protocol.secret.Info>)
     Setup(ftll.protocol.setup.Reply)
@@ -52,6 +57,8 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Service(SettingsRequest)
+    Tool(ToolEdit)
     Vault(VaultAction)
     Onboard(SetupAction)
     Open
@@ -78,6 +85,7 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
 }
 
 priv fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page) {
+    p.services.form = ToolForm {}
     p.page = page
     p.directory = false
     p.searching = false
@@ -127,6 +135,8 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let p = std.mem.replace(mut app.preferences, Preferences {})
     match move action {
+        .Service(request) => service_request(mut p, move request)
+        .Tool(edit) => tool_edit(mut p, move edit)
         .Vault(event) => vault_update(mut p, move event)
         .Onboard(event) => onboarding_update(mut p, move event)
         .Open => { p.open = true; let page = p.page; p.select(page) }
@@ -137,7 +147,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             else if p.directory || p.searching { let page = p.page; p.select(page) }
             else { p.open = false }
         }
-        .Page(page) => p.select(page)
+        .Page(page) => { p.select(page); load_service(mut p) }
         .Directory => { let page = p.page; p.select(page); p.directory = true }
         .Search => {
             p.searching = true

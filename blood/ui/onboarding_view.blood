@@ -47,7 +47,7 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View
     let surface = v.style(ui.Style { bg: .Some(t.base) })
     v.col("onboarding", ui.Box { h: .Fill, style: surface }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
-            ftll.design.traffic_lights(mut v, "lights")
+            v.spacer("lights", .Fixed(ftll.design.SIZE_RAIL), .Hug)
             ftll.design.pixel_mark(mut v, t, "brand", ftll.design.SIZE_PIXEL)
         }
         v.row("body", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: margin * 0.5, pad: ui.Insets { right: margin, bottom: ftll.design.SIZE_BAR, left: if panel == 0.0 { margin } else { 0.0 } } }) { mut v =>

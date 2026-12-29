@@ -11,7 +11,6 @@ priv fn setting_groups() -> Vec<Vec<ftll.protocol.settings.Page>> {
 
 priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     if app.preferences.setup.open { onboarding_view(app.preferences, app.theme, mut v); return true }
-    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
     let p = app.preferences
     if !p.open { return false }
     let t = app.theme
@@ -100,6 +99,8 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
         }
     }
     if !results && (p.page == .Accounts || p.page == .Secrets) { vault_view(p, t, mut v); return }
+    let special = !results && service_view(p, t, mut v)
+    if special && p.rows.is_empty() { return }
     if p.rows.is_empty() {
         ftll.design.paragraph(mut v, t, "empty", if results { "No matching settings" } else { "This page is unavailable." }, t.ink2)
         return

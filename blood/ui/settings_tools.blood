@@ -1,0 +1,85 @@
+namespace ftll.ui
+
+pub struct ToolForm {
+    open: bool = false
+    name: str = ""
+    target: str = ""
+    manage: str = ""
+    removing: bool = false
+}
+
+pub enum ToolEdit { Add, Cancel, Name(str), Target(str), Manage(str), Save, Remove }
+
+priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
+    p.error = ""
+    match move action {
+        .Add => p.services.form = ToolForm { open: true }
+        .Cancel => p.services.form = ToolForm {}
+        .Name(text) => p.services.form.name = move text
+        .Target(text) => p.services.form.target = move text
+        .Manage(name) => p.services.form = ToolForm { manage: move name }
+        .Remove => {
+            if !p.services.form.removing { p.services.form.removing = true; return }
+            let name = p.services.form.manage.clone()
+            service_request(mut p, .Tools(.McpDelete { name }))
+        }
+        .Save => {
+            let name = p.services.form.name.trim()
+            let target = p.services.form.target.trim()
+            let transport: ftll.protocol.config.Transport = if target.starts_with("https://") || target.starts_with("http://") {
+                .Remote { url: target.clone() }
+            } else { .Local { command: std.text.split_whitespace(target), cwd: .None } }
+            let server = ftll.protocol.config.McpServer { name, transport, disabled: false, broker: [] }
+            server.validate() catch { ftll.protocol.config.Invalid { message } => { p.error = move message; return } }
+            service_request(mut p, .Tools(.McpPut { server, expect: .New }))
+        }
+    }
+}
+
+priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let form = p.services.form
+    if form.open {
+        ftll.design.card(mut v, t, "form") { mut v =>
+            ftll.design.label(mut v, t, "heading", "Add MCP server", ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.field(mut v, t, "name", "Server name", form.name, |move text| .Preferences(.Tool(.Name(move text))))
+            ftll.design.field(mut v, t, "target", "Server URL or command", form.target, |move text| .Preferences(.Tool(.Target(move text))))
+            v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "save", "Add server", .Preferences(.Tool(.Save)))
+                ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Tool(.Cancel)))
+            }
+        }
+    } else { ftll.design.button(mut v, t, "add", "Add MCP server", .Preferences(.Tool(.Add))) }
+    for entry in p.services.servers {
+        let name = entry.server.name
+        let detail = match entry.server.transport {
+            .Remote { .. } => "Remote server"
+            .Local { .. } => "Local command"
+            .Executor => "Executor"
+        }
+        ftll.design.rule(mut v, t, "rule-$name")
+        v.col(name, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.row("server", ui.Box { align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail })
+                ftll.design.button(mut v, t, "manage", "Manage", .Preferences(.Tool(.Manage(name.clone()))))
+            }
+            if form.manage == name {
+                let assigned = p.services.assignments.lookup(name) ?? []
+                for level in p.targets {
+                    let label = target_name(level)
+                    let enabled = assigned.contains(level)
+                    v.row(label, ui.Box { align: .Center }) { mut v =>
+                        ftll.design.label(mut v, t, "title", label, ftll.design.TEXT_UI, t.ink)
+                        v.spacer("space", .Fill, .Hug)
+                        ftll.design.switch(mut v, t, "assigned", "$name · $label", enabled,
+                            .Preferences(.Service(.Assignments(.McpAssign { server: name.clone(), level: level.clone(), on_: !enabled }))))
+                    }
+                }
+                v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "remove", if form.removing { "Confirm removal" } else { "Remove server" }, .Preferences(.Tool(.Remove)), ftll.design.Button { tone: .Destructive })
+                    ftll.design.button(mut v, t, "done", "Done", .Preferences(.Tool(.Cancel)))
+                }
+            }
+        }
+    }
+}

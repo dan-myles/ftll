@@ -1,0 +1,160 @@
+namespace ftll.ui
+
+priv fn sample_backups() -> ftll.protocol.backup.Status {
+    ftll.protocol.backup.Status { folder: "~/.ftll/commander/backups", keep: 14, nightly: true, backups: [
+        ftll.protocol.backup.Backup { name: "20251206-084640-manual", at_: 1765010800000, reason: .Manual, bytes: 48920576 },
+        ftll.protocol.backup.Backup { name: "20251206-030000-nightly", at_: 1764990000000, reason: .Nightly, bytes: 48234496 },
+        ftll.protocol.backup.Backup { name: "20251205-030000-nightly", at_: 1764903600000, reason: .Nightly, bytes: 46137344 },
+        ftll.protocol.backup.Backup { name: "20251204-153112-before-restore", at_: 1764862272000, reason: .BeforeRestore, bytes: 45088768 },
+        ftll.protocol.backup.Backup { name: "20251204-030000-nightly", at_: 1764817200000, reason: .Nightly, bytes: 44040192 }
+    ] }
+}
+
+priv fn sample_updates(ready: bool) -> ftll.protocol.UpdateStatus {
+    let status = ftll.protocol.UpdateStatus { current: "0.1.0", channel: "stable", auto: true, window: "idle", checked: .Some(ftll.protocol.Checked { at: 1765007200000 }) }
+    for name in ["This Mac", "studio", "pi"] {
+        status.machines.push(ftll.protocol.MachineVersion { machine: ftll.protocol.MachineId { value: name.clone() }, name: name.clone(), version: .Some("0.1.0"), online: name != "pi" })
+    }
+    if ready {
+        status.available = .Some(ftll.protocol.UpdateAvailable { tag: "v0.1.1", version: "0.1.1", notes: "Threads resume after the construct restarts. The doctor names the port another process holds." })
+        status.phase = .Ready { version: "0.1.1" }
+    }
+    move status
+}
+
+priv fn sample_spend(model: str, runs: u64, input: u64, output: u64, read: u64, written: u64, cost: f64) -> ftll.protocol.Spending {
+    ftll.protocol.Spending { model: .Some(model.clone()), runs, cost, custom: false,
+        usage: ftll.protocol.TokenUsage { input, output, cache_read: read, cache_write: written, reasoning: 0, cost } }
+}
+
+priv fn sample_usage(days: u8) -> PreferenceReply {
+    let input: Vec<u64> = [226000, 470000, 389000, 623000, 375000, 296000, 733680]
+    let output: Vec<u64> = [31000, 80000, 59000, 110000, 48000, 62000, 125671]
+    let daily: Vec<ftll.protocol.UsageDay> = []
+    for i in 0..input.len() {
+        daily.push(ftll.protocol.UsageDay { date: if i == 0 { "2026-12-09" } else { "2026-12-${i + 9}" }, input: input[i], output: output[i] })
+    }
+    .Settings(.Usage { days, daily, models: [
+        sample_spend("anthropic/claude-sonnet-4-5", 32, 2142055, 312867, 5487211, 240000, 13.67),
+        sample_spend("openai/gpt-5", 21, 876000, 194080, 2941410, 0, 3.41),
+        sample_spend("opencode/big-pickle", 6, 94625, 8724, 13216, 0, 0.0)
+    ] })
+}
+
+priv fn sample_tool(name: str, move transport: ftll.protocol.config.Transport) -> ftll.protocol.config.Catalogued {
+    ftll.protocol.config.Catalogued { server: ftll.protocol.config.McpServer { name: name.clone(), transport, disabled: false, broker: [] },
+        revision: ftll.protocol.config.Rev { value: 1 }, updated_at: 0 }
+}
+
+priv fn sample_fleet(retry: bool) -> ftll.protocol.Fleet {
+    ftll.protocol.Fleet { version: "0.1.1", participants: [
+        ftll.protocol.UpdateParticipant { name: "Iris", target: .Construct, attempt: 1, progress: .Current },
+        ftll.protocol.UpdateParticipant { name: "studio", target: .Satellite { machine: ftll.protocol.MachineId { value: "studio" } },
+            attempt: 1, progress: if retry { .Failed { reason: "Download interrupted" } } else { .Downloading { percent: .Some(60) } } }
+    ] }
+}
+
+priv fn scripted_service(command: SettingsRequest, p: Preferences) -> PreferenceReply fails { Unavailable } {
+    let s = p.services
+    match command {
+        .Usage(days) => sample_usage(days)
+        .Backup(.List) => .Backup(s.backup.clone() ?? sample_backups())
+        .Backup(.Now) => {
+            let status = s.backup.clone() ?? sample_backups()
+            if status.running { fail Unavailable { reason: "A backup is already running." } }
+            let entries: Vec<ftll.protocol.backup.Backup> = [ftll.protocol.backup.Backup { name: "manual-${status.backups.len()}", at_: 1765014400000, reason: .Manual, bytes: 48920576 }]
+            for item in status.backups { if entries.len() < status.keep.to_u64() { entries.push(item.clone()) } }
+            status.backups = move entries
+            .Backup(move status)
+        }
+        .Update(.Status) => .Update(s.update.clone() ?? sample_updates(false))
+        .Update(.Check) => .Update(sample_updates(true))
+        .Update(.Now) => {
+            let status = s.update.clone() ?? sample_updates(false)
+            let .Ready { version } = status.phase else { fail Unavailable { reason: "Check for updates first." } }
+            status.current = version.clone()
+            status.available = .None
+            status.phase = .Idle
+            .Update(move status)
+        }
+        .Update(.Fleet { version }) => {
+            let status = s.update.clone() ?? sample_updates(false)
+            if version != "0.1.1" || status.available.is_none() { fail Unavailable { reason: "Check for updates again." } }
+            status.fleet = .Some(sample_fleet(false))
+            .Update(move status)
+        }
+        .Update(.Retry { target, attempt, version }) => {
+            let status = s.update.clone() ?? sample_updates(false)
+            if status.fleet is .Some(previous) {
+                let fleet = previous.clone()
+                for member in mut fleet.participants {
+                    if fleet.version == version && member.target == target && member.attempt == attempt && member.progress is .Failed {
+                        member.attempt += 1
+                        member.progress = .Queued
+                        status.fleet = .Some(fleet.clone())
+                        return .Update(move status)
+                    }
+                }
+            }
+            fail Unavailable { reason: "That update has already changed." }
+        }
+        .Tools(.McpList) => .Servers(s.servers.clone())
+        .Tools(.McpPut { server, .. }) => {
+            let servers = s.servers.clone()
+            for entry in servers { if entry.server.name == server.name { fail Unavailable { reason: "That name is taken." } } }
+            servers.push(sample_tool(server.name, server.transport.clone()))
+            .Servers(move servers)
+        }
+        .Tools(.McpDelete { name }) => {
+            let servers = s.servers.clone()
+            servers.retain { entry => entry.server.name != name }
+            if servers.len() == s.servers.len() { fail Unavailable { reason: "Server already removed." } }
+            .Servers(move servers)
+        }
+        .Assignments(.McpAssignments) => .Settings(.Assignments { assignments: s.assignments.clone() })
+        .Assignments(.McpAssign { server, level, on_ }) => {
+            let assignments = s.assignments.clone()
+            let targets = assignments.lookup(server) ?? []
+            targets.retain { target => target != level }
+            if on_ { targets.push(level.clone()) }
+            assignments.insert(server.clone(), move targets)
+            .Settings(.Assignments { assignments })
+        }
+        _ => fail Unavailable { reason: "This action is unavailable in the scripted client." }
+    }
+}
+
+priv fn service_scene(mut p: Preferences, name: str) -> bool {
+    match name {
+        "settings-usage" | "settings-usage-empty" => {
+            p.page = .Usage
+            if name == "settings-usage" { provide { Scripted } { load_service(mut p) } }
+        }
+        "settings-backups" | "settings-backups-first" => {
+            p.page = .Backups
+            let status = sample_backups()
+            if name == "settings-backups-first" { status.backups.clear() }
+            p.synced.put("backups.keep", .Global, .Some(std.json.Value.from_i64(14)))
+            p.services.backup = .Some(move status)
+        }
+        "settings-updates" | "settings-updates-no-clock" | "settings-updates-ready" | "settings-update-all" | "settings-update-retry" => {
+            p.page = .Updates
+            let status = sample_updates(name != "settings-updates" && name != "settings-updates-no-clock")
+            if name == "settings-updates-no-clock" { status.checked = .None }
+            if name == "settings-update-all" || name == "settings-update-retry" { status.fleet = .Some(sample_fleet(name == "settings-update-retry")) }
+            p.services.update = .Some(move status)
+        }
+        "settings-tools" | "settings-tools-add" | "settings-tools-manage" => {
+            p.page = .Tools
+            p.services.servers = [
+                sample_tool("github", .Local { command: ["npx", "-y", "@modelcontextprotocol/server-github"], cwd: .None }),
+                sample_tool("linear", .Remote { url: "https://mcp.linear.app/mcp" })
+            ]
+            p.services.assignments.insert("github", [.Global])
+            if name == "settings-tools-add" { p.services.form = ToolForm { open: true, name: "sentry", target: "https://mcp.sentry.dev/mcp" } }
+            if name == "settings-tools-manage" { p.services.form.manage = "github" }
+        }
+        _ => return false
+    }
+    true
+}
