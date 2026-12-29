@@ -1,9 +1,19 @@
 namespace ftll.satellite
 
-pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
+pub fn start_role(mut config: Config, db: ftll.store.Db) -> Listener
     needs { std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
         std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite }
     fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error } {
+    // In ftll up the caller supplies the Construct's port. A standalone
+    // outbound link has no local listener for doctor to probe.
+    if config.doctor.is_none() && (try std.sys.Process.self_path()) is .Ok(program) {
+        let flags: Vec<str> = ["--data-dir",config.data_dir.clone()]
+        if config.opencode is .Some(path) && path != "opencode" {
+            flags.push("--opencode-bin")
+            flags.push(path.clone())
+        }
+        config.doctor = .Some(DiagnosisCommand { program: move program,args: move flags })
+    }
     let software = ftll.link.software()
     let machine = ftll.protocol.MachineId { value: config.machine.clone() }
     let info = registration(db,machine,software)?
@@ -17,6 +27,11 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
     let identity = ftll.link.ServerIdentity.generate()?
     let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{})?
     let bound = std.sys.Net.local_port(socket) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
+    if config.doctor is .Some(doctor) {
+        let local = doctor.clone()
+        local.port = bound
+        config.doctor = .Some(move local)
+    }
     let host = if target.is_some() {
         let relay = uplink(config.data_dir,move target,move info) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
         errdefer { let _ = Listener.close(move relay) }
@@ -65,7 +80,7 @@ pub fn run_with_home(move config: Config,move home: Option<std.sync.Shared<std.s
     if config.opencode.is_none() {
         recover_disabled(db,now) catch { _ => { std.sys.Stdio.eprintln("Cannot recover interrupted deliveries"); return 1 } }
     }
-    let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
+    let listener = start_role(mut config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }
     if home is .Some(gate) {
         let old = std.mem.replace(mut listener.home,.Some(gate.share()))
