@@ -22,7 +22,7 @@ pub fn SideList.record(mut s: SideList, record: ftll.protocol.EventRecord) {
                 s.index.insert(thread.id.clone(), i)
                 s.rows.push(SideThread { data: thread.clone() })
                 s.register_child(i)
-            } else { s.rows[i].data = thread.clone() }
+            } else { s.rows[i].branch = ""; s.rows[i].data = thread.clone() }
             s.rows[i].revision = s.revision
             s.attention(i)
             s.relocate(i)
@@ -92,7 +92,7 @@ priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64
         }
         .ThreadPlaced { place, .. } => { row.data.sidebar.place(place, at); return true }
         .ThreadUnreadSet { unread, .. } => { row.data.sidebar.unread = unread; return false }
-        .ThreadSlotWait { waiting, .. } => { row.data.sidebar.waiting_for_slot = .Some(waiting); return false }
+        .ThreadSlotWait { waiting, .. } => { row.data.sidebar.waiting_for_slot = .Some(waiting); return true }
         .ThreadResumeSet { resume, .. } => { row.data.resume_at = resume; return true }
         .ThreadGroupSet { group, .. } => { row.data.group = group.clone(); return true }
         .ThreadIssueSet { issue, .. } => { row.data.issue = issue.clone(); return true }
@@ -140,7 +140,10 @@ pub fn SideList.transfer(mut s: SideList, transfer: ftll.protocol.TransferMove) 
     }
     s.revision += 1
     s.rows[i].revision = s.revision
-    if transfer.step.switched() { s.rows[i].data.machine = .Some(transfer.to.clone()) }
+    if transfer.step.switched() && s.rows[i].data.machine != .Some(transfer.to.clone()) {
+        s.rows[i].branch = ""
+        s.rows[i].data.machine = .Some(transfer.to.clone())
+    }
     s.rows[i].moving = .Some(transfer.clone())
     s.relocate(i)
 }

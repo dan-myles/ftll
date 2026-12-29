@@ -35,6 +35,7 @@ pub struct AppOffer {
 }
 
 pub struct Connection {
+    machine: Option<ftll.protocol.MachineId> = .None
     offer: Option<AppOffer> = .None
     requested: Option<AppAction> = .None
     updating: bool = false

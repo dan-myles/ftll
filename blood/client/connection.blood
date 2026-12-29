@@ -8,6 +8,7 @@ pub struct Origin {
 }
 
 pub struct LinkInfo {
+    pub machine: Option<ftll.protocol.MachineId> = .None
     pub fingerprint: str = ""
     pub log: str = ""
     pub name: str
@@ -517,7 +518,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     let live = Session { limit: welcome.max_frame }
     defer finish_submissions(live, out)
     resume(mut state, mut live, stream, welcome, out)?
-    let info = LinkInfo { fingerprint: fingerprint.clone(), log: if welcome.log is .Some(log) { log.value.clone() } else { "" }, name: welcome.name.clone(), software: welcome.software.clone(), route }
+    let info = LinkInfo { machine: welcome.machine.clone(), fingerprint: fingerprint.clone(), log: if welcome.log is .Some(log) { log.value.clone() } else { "" }, name: welcome.name.clone(), software: welcome.software.clone(), route }
     emit(out, .Link(info.clone()))?
     let sent: Option<u64> = .None
     let idle = std.sys.Clock.now() + ftll.link.IDLE_NS

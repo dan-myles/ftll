@@ -32,7 +32,6 @@ priv fn side_title(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, strong
 }
 
 priv fn side_status(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.Thread, age: str, limited: bool) {
-    if row.sidebar.shelf is .Pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
     if !row.status.is_running() && (limited || row.sidebar.waiting_for_slot == .Some(true) || row.resume_at.is_some()) {
         ftll.design.icon(mut v, "clock", ftll.design.GLYPH_CLOCK, t.ink3)
         return
@@ -73,7 +72,7 @@ priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SideThread, 
             let checks: ftll.design.Checks = match pr.checks { .None => .None, .Pending => .Pending, .Passing => .Passing, .Failing => .Failing }
             ftll.design.pr_badge(mut v, t, "pull", pr.number, state, checks)
         }
-        if !branch.is_empty() && words.is_empty() {
+        if !branch.is_empty() && (words.is_empty() || thread.pr.is_some()) {
             let ink = if thread.pr.is_some() { t.ink3 } else { t.palette.copper }
             ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, ink, ftll.design.ICON_SMALL)
             v.text_box("checkout", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
@@ -116,8 +115,10 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let branch = ""
     if thread.workspace is .Some(w) && w.worktree {
         for part in w.path.split("/") { if !part.is_empty() { branch = part.clone() } }
-    } else if thread.pr is .Some(pr) { branch = pr.head.clone() }
-    else if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { branch = s.branch.clone() }
+    } else if thread.pr is .Some(pr) {
+        branch = if s.branch_thread == .Some(thread.id.clone()) { s.branch.clone() }
+            else if !row.branch.is_empty() { row.branch.clone() } else { pr.head.clone() }
+    } else if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { branch = s.branch.clone() }
     let key = "thread-${thread.id.value}"
     let spanish = t.language == .Spanish
     if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
@@ -149,6 +150,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                 v.col("body", ui.Box { justify: .Center }) { mut v =>
                     v.row("line", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
                         side_title(mut v, t, thread.title, selected || thread.sidebar.unread, if e.root != e.slot { 146.0 } else if e.pinned { 132.0 } else { 166.0 })
+                        if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
                         side_status(mut v, t, thread, age, row.limited && thread.status == .Failed)
                     }
                     if e.tall {
@@ -161,6 +163,8 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
             }
         }
         let label = thread.title.clone()
+        if !branch.is_empty() { label.push(" · $branch") }
+        if !machine.is_empty() { label.push(" · $machine") }
         if thread.sidebar.unread { label.push(" · ${t.word("Unread")}") }
         if row.waiting { label.push(" · ${t.word("Waiting on you")}") }
         else if row.limited || thread.resume_at.is_some() { label.push(" · ${t.word("Paused")}") }
@@ -329,7 +333,9 @@ priv fn side_shelves(app: App, mut v: ui.View<Msg>) {
         let closed = side_closed(g,s)
         side_header(app,mut v,app.theme,s,g,closed)
         if closed { continue }
-        let height = std.num.min(g.top(std.num.min(6,g.rows.len())), v.height()*0.18)
+        let other = if key == "settled" { "snoozed" } else { "settled" }
+        let both = s.sections.lookup(other) is .Some(j) && side_visible(s.groups[j],s) && !side_closed(s.groups[j],s)
+        let height = std.num.min(g.top(std.num.min(6,g.rows.len())), v.height() * (if both { 0.15 } else { 0.3 }))
         let scroll = std.num.min(g.scroll, std.num.max(0.0,g.body_height()-height))
         let first = g.first(scroll)
         let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: g.top(first)-scroll, sticky: .None }

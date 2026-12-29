@@ -144,6 +144,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                     desk.pages[i].state.preferences.connection.round_trip = rtt
                 }
                 desk.pages[i].peer = info.name.clone()
+                desk.pages[i].state.preferences.connection.machine = info.machine.clone()
                 desk.pages[i].state.preferences.connection.software = info.software.clone()
                 let offer = app_offer(desk.updater.build,desk.pages[i].state.preferences.connection)
                 desk.pages[i].state.preferences.connection.offer = move offer
@@ -167,6 +168,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 state.preferences.connection.phase = page.state.preferences.connection.phase.clone()
                 state.preferences.connection.route = page.state.preferences.connection.route
                 state.preferences.connection.visible = page.state.preferences.connection.visible
+                state.preferences.connection.machine = page.state.preferences.connection.machine.clone()
                 state.preferences.connection.software = page.state.preferences.connection.software.clone()
                 state.preferences.connection.fingerprint = page.state.preferences.connection.fingerprint.clone()
                 state.preferences.connection.offer = page.state.preferences.connection.offer.clone()

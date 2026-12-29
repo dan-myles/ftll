@@ -1732,6 +1732,7 @@ priv fn es_11(english: str) -> str {
         "Copy output" => "Copiar salida"
         "Copy secret" => "Copiar secreto"
         "Copy source" => "Copiar código fuente"
+        "Could not open the sign-in page. Copy the link and open it in your browser." => "No se pudo abrir la página de inicio de sesión. Copia el enlace y ábrelo en tu navegador."
         "Could not save stashed prompts on this Mac." => "No se pudieron guardar las instrucciones en este Mac."
         "Create file" => "Crear archivo"
         "Create link" => "Crear enlace"

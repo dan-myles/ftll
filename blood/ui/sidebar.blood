@@ -194,7 +194,9 @@ priv fn side_away(s: SideList, thread: ftll.protocol.Thread) -> bool {
 }
 
 priv fn side_branch(mut app: App) -> bool {
-    let home = if app.machines.fleet is .Some(fleet) { fleet.home.clone() } else { app.preferences.fleet.home.clone() }
+    let home = if app.machines.fleet is .Some(fleet) && fleet.home.is_some() { fleet.home.clone() }
+        else if app.preferences.fleet.loaded && app.preferences.fleet.home.is_some() { app.preferences.fleet.home.clone() }
+        else { app.preferences.connection.machine.clone() }
     let changed = app.side.list.home != home
     if changed {
         app.side.list.home = move home
@@ -377,6 +379,7 @@ priv fn SideList.refresh_held(mut s: SideList, shell: ftll.protocol.ShellSnapsho
         } else {
             s.rows[i].deleted = false
             s.rows[i].runs.clear()
+            s.rows[i].branch = ""
             s.rows[i].data = t.clone()
         }
         s.register_child(i)
