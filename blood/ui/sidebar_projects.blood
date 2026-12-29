@@ -116,7 +116,9 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             v.col("description", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "title", "Projects", ftll.design.TEXT_TITLE, t.ink)
-                ftll.design.label(mut v, t, "summary", "${page.locations.len()} repos on ${page.machines} machines", ftll.design.TEXT_UI, t.ink2)
+                let repos = if page.locations.len() == 1 { "1 repo" } else { "${page.locations.len()} repos" }
+                let machines = if page.machines == 1 { "1 machine" } else { "${page.machines} machines" }
+                ftll.design.label(mut v, t, "summary", "$repos on $machines", ftll.design.TEXT_UI, t.ink2)
             }
             side_project_button(mut v, t, "create", "New project", .Create)
             side_project_button(mut v, t, "add", "Add a repo", .Add)
