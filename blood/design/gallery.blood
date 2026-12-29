@@ -1,22 +1,26 @@
 namespace ftll.design
 
-priv enum Event { Toggle, Select(u64), Edit(str), Action }
+priv enum Event { Answer, Toggle, Select(u64), Edit(str), Input(u64, str), Action }
 priv struct Gallery {
     t: Theme
     sidebar: Theme
     art: Vec<Art> = []
     page: str
     checked: bool = true
+    pending: bool = true
     tick: u64 = 12
     selected: u64 = 0
+    inputs: Vec<str> = ["", "relay-1.tail.net", "4829"]
     value: str = ""
 }
 
 priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui.Cmds<Event> {
     match move msg {
+        .Answer => g.pending = false
         .Toggle => g.checked = !g.checked
         .Select(i) => { g.selected = i; if g.page.starts_with("dock/question/") { g.value = "" } }
         .Edit(value) => { g.value = move value; if g.page.starts_with("dock/question/") { g.selected = 2 } }
+        .Input(i, text) => g.inputs[i] = move text
         .Action => g.checked = !g.checked
     }
     move cmds
@@ -117,7 +121,10 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
         if g.page.starts_with("logo/") && !g.page.ends_with("-icon") { logo_gallery(mut v, g) }
         else if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
         else if g.page == "gallery/busy" || g.page == "backdrop/photo" { busy_gallery(mut v, g) }
-        else if g.page.starts_with("float/") || g.page.starts_with("kit/") { layer(mut v, g) }
+        else if g.page.starts_with("transcript/markdown/") || g.page.starts_with("transcript/running/") || g.page == "kit/text-input/states" || g.page == "kit/button/variants" || g.page == "kit/diff/unified" || g.page == "kit/markdown/document" || g.page == "kit/code/rust" { document_gallery(mut v, g) }
+        else if onboarding_page(g.page) { onboarding_gallery(mut v, g) }
+        else if is_screen(g.page) { screen_sample(mut v, g) }
+        else if g.page.starts_with("kit/") { layer(mut v, g) }
         else if g.page.starts_with("dock/question/") || g.page.starts_with("board/lane/") || g.page.starts_with("fleet/decision/") || g.page.starts_with("empty/") { decision_gallery(mut v, g) }
         else if g.page.starts_with("dock/") || g.page.starts_with("board/") || g.page.starts_with("transcript/") || g.page.starts_with("fleet/") { cards(mut v, g) }
         else if g.page.starts_with("pixel/") || g.page.starts_with("dither/") || g.page.starts_with("control/state/") || g.page == "control/key-cap/rest" || g.page == "pane/count/rest" { samples(mut v, g) }
@@ -160,15 +167,16 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
         i += 2
     }
     if !pages().contains(page) { std.sys.Stdio.eprintln("Unknown scene $page"); return 2 }
-    let selected: u64 = if page.ends_with("/middle") { 2 } else if page.ends_with("/last") { 3 } else if page == "control/segmented/rest" { 1 } else { 0 }
+    let selected: u64 = if page.ends_with("/middle") || page.ends_with("/nested") { 2 } else if page.ends_with("/last") { 3 } else if page == "control/segmented/rest" { 1 } else { 0 }
     let value = if page == "float/palette/open" { "out" } else if page == "float/palette/filtered" { "sqlx" }
         else if page == "float/palette/empty" { "rollback attic" } else if page.ends_with("/invalid") { "relay one" } else if page.ends_with("/empty") { "" } else { "relay-1" }
+    if is_screen(page) && !page.starts_with("float/") { value = ""; if page == "screen/project" || page == "perf/idle" { selected = 1 } }
     if page.starts_with("dock/question/") { value = ""; if page.ends_with("waiting") { selected = 2 } }
     if page.ends_with("/renaming") { value = "Right panel: diff tab" }
     if page.starts_with("transcript/user-message/") {
         value = if page.ends_with("queued") { "Then run the construct tests and open the pull request." } else { "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through." }
     }
-    if page.starts_with("dock/composer/") { value = if page.ends_with("typing") { "Run the construct tests" } else { "" } }
+    if page.starts_with("dock/composer/") { value = if page.ends_with("typing") { "Wire the answer through to the captain and add a test that" } else { "" } }
     let checked = !page.ends_with("collapsed")
     let g = Gallery { checked, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
     let w = width.to_f32()
@@ -181,7 +189,7 @@ pub fn run_gallery() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.s
     if !prepare_art(mut sh, mut g) { std.sys.Stdio.eprintln("Cannot load gallery artwork"); return 6 }
     let scene = ui.Scene.open<Event>(256, w, h)
     if bench { measure(mut sh, mut scene, mut g); return 0 }
-    if path.is_empty() && g.page.starts_with("dither/") && g.page.ends_with("/live") {
+    if path.is_empty() && (g.page == "perf/live" || g.page == "onboarding/installing" || g.page == "transcript/running/writing" || (g.page.starts_with("dither/") && g.page.ends_with("/live"))) {
         live_gallery(mut sh, mut scene, mut g)
     } else if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }
     else if !snap(mut sh, mut scene, g, path, draw) { std.sys.Stdio.eprintln("Could not save $path"); return 5 }
@@ -222,7 +230,7 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
         return
     }
     if g.page.starts_with("float/dialog/") || g.page == "kit/dialog/open" {
-        let danger = g.page.ends_with("destructive")
+        let danger = g.page.ends_with("destructive") || g.page == "kit/dialog/open"
         let title = if danger { "Delete this thread?" } else { "Route this thread to relay-1?" }
         let detail = if danger { "Its transcript and its worktree on forge are removed. The branch stays." } else { "Its worktree is copied to relay-1 and the agent continues there. forge keeps the branch." }
         dialog(mut v, g.t, "dialog", title, detail, .Toggle) { mut v =>
@@ -233,22 +241,32 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
         if g.page.ends_with("info") { toast(mut v, g.t, "toast", .Done, "Pull request 41 merged", "", "View", .Toggle) }
         else if g.page.ends_with("error") { toast(mut v, g.t, "toast", .Failed, "forge stopped answering", "Its 7 threads keep running and resume when it returns.", "Retry", .Toggle) }
         else { toast(mut v, g.t, "toast", .Waiting, "Parity is waiting on you", "Merge PR 41 now or wait for Linux?", "Open", .Toggle) }
-    } else if g.page.starts_with("float/palette/") {
-        let all: Vec<str> = ["Outbox", "Outbox answers reach the captain", "Sign out", "Run cargo sqlx migrate", "Open diff"]
+    } else if g.page.starts_with("float/palette/") || g.page == "screen/palette" {
+        let all: Vec<str> = ["Outbox answers reach the captain", "Outbox view on the Fleet screen", "Terminal over the protocol", "Construct: Outbox store", "Open Needs you", "Route this thread to another machine", "Check out a pull request", "Run cargo sqlx migrate run"]
         let results: Vec<str> = []
         for text in all {
-            if std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(g.value)) { results.push(text.clone()) }
+            if ((g.value == "out" || g.value.is_empty()) && !text.contains("sqlx")) || (!g.value.is_empty() && std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(g.value))) { results.push(text.clone()) }
+        }
+        if !results.is_empty() {
+            v.key(.Up, ui.Mods {}, .Select((g.selected + results.len() - 1) % results.len()))
+            v.key(.Down, ui.Mods {}, .Select((g.selected + 1) % results.len()))
         }
         command_palette(mut v, g.t, "palette", g.value, results, g.selected, { move s => Event.Edit(move s) }) { i => Event.Select(i) }
         v.key(.Escape, ui.Mods {}, .Toggle)
     } else if g.page == "kit/popover/open" {
-        popover(mut v, g.t, "info", true, SIZE_MACHINE, .Toggle) { mut v =>
-            label(mut v, g.t, "title", "Route this thread", FONT_LABEL, g.t.ink)
-            row(mut v, g.t, "machine", "relay-1", Row { status: .Some(.Online) })
+        v.col("anchor", ui.Box { w: ui.Sizing.fixed(SIZE_MACHINE), gap: SPACE_X1 }) { mut v =>
+            button(mut v, g.t, "machine", "forge", .Toggle)
+            popover(mut v, g.t, "info", true, SIZE_MACHINE, .Toggle) { mut v =>
+                label(mut v, g.t, "title", "forge", FONT_LABEL, g.t.ink)
+                paragraph(mut v, g.t, "description", "Linux, 32 cores. 7 threads, 1 waiting on you.", g.t.ink2, TEXT_UI)
+                paragraph(mut v, g.t, "source", "Runs FTLL 0.1.0 over SSH from Iris.", g.t.ink2, TEXT_UI)
+            }
         }
     } else if g.page == "kit/select/open" {
-        let choices: Vec<str> = ["Iris", "relay-1", "attic"]
-        select(mut v, g.t, "select", "Machine", choices, .Some(g.selected), true, .Toggle) { i => Event.Select(i) }
+        let choices: Vec<str> = ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "big-pickle"]
+        v.col("field", ui.Box { w: ui.Sizing.fixed(220.0) }) { mut v =>
+            select(mut v, g.t, "select", "Model", choices, .Some(g.selected), true, .Toggle) { i => Event.Select(i) }
+        }
     } else {
         let entries: Vec<ui.kit.MenuEntry> = [
             .Action { id: "rename", label: "Rename", shortcut: "R" },
@@ -258,8 +276,19 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
             .Separator, .Action { id: "delete", label: "Delete thread", destructive: true }
         ]
         let nested = g.page.ends_with("nested")
+        if g.page == "kit/menu/open" {
+            entries = [.Action { id: "rename", label: "Rename" }, .Action { id: "move", label: "Move to project" }, .Separator, .Action { id: "delete", label: "Delete thread", destructive: true }]
+            button(mut v, g.t, "trigger", "Thread actions", .Toggle)
+        }
+        let current = ui.kit.MenuState { open: true, highlighted: .Some(g.selected.to_u32()) }
+        let up = current
+        let down = current
+        if up.move_prev(entries) && up.highlighted is .Some(i) { v.key(.Up, ui.Mods {}, .Select(i.to_u64())) }
+        if down.move_next(entries) && down.highlighted is .Some(i) { v.key(.Down, ui.Mods {}, .Select(i.to_u64())) }
+        v.key(.Escape, ui.Mods {}, .Toggle)
+        v.key(.Enter, ui.Mods {}, .Toggle)
         v.row("menus", ui.Box { w: .Hug, gap: SPACE_X1 }) { mut v =>
-            menu(mut v, g.t, "menu", ui.kit.MenuState { open: true, highlighted: .Some(if nested { 2 } else { 0 }) }, entries, .Toggle) { _ => Event.Toggle }
+            menu(mut v, g.t, "menu", current, entries, .Toggle) { _ => Event.Toggle }
             if nested {
                 let more: Vec<ui.kit.MenuEntry> = [
                     .Action { id: "here", label: "Iris" }, .Action { id: "relay", label: "relay-1" },
@@ -328,22 +357,23 @@ priv fn cards(mut v: ui.View<Event>, g: Gallery) {
                 if mode == "hover" { button(mut v, g.t, "edit", "Edit", .Action, Button { tone: .Quiet, glyph: GLYPH_PENCIL }) }
             }
         } else if page[1] == "composer" {
-            if mode == "queued" { message(mut v, g.t, "queue", "Then run the construct tests and open the pull request.", true) }
-            if mode == "attachments" { chip(mut v, g.t, "attachment", "outbox.rs", .Rest, GLYPH_FILE_TEXT) }
-            let state: ComposerState = match mode { "running" => .Running, "disabled" => .Disabled, "drag-over" => .DragOver, _ => .Ready }
-            composer(mut v, g.t, "composer", g.value, state, { move text => Event.Edit(move text) }, .Action, "forge", .Action)
+            draft_sample(mut v, g, mode)
         } else if page[1] == "approval" {
             if mode == "allowed" || mode == "denied" {
                 tool_line(mut v, g.t, "answer", if mode == "allowed" { .Done } else { .Failed }, if mode == "allowed" { "Allowed once" } else { "Denied" }, "cargo sqlx migrate run", "")
             } else {
                 for i in 0..(if mode == "stacked" { 2u64 } else { 1u64 }) {
-                    decision(mut v, g.t, "approval-$i", Request { title: "Run a command outside the worktree?", meta: "forge, 2 min ago", detail: "cargo sqlx migrate run --database-url sqlite://$$HOME/.ftll/commander.db" }) { mut v =>
-                        if mode == "expired" { label(mut v, g.t, "expired", "No longer waiting", TEXT_UI, g.t.ink3) }
-                        else {
-                            button(mut v, g.t, "allow", "Allow once", .Action, Button { tone: .Primary, hint: "↵", look: if mode == "focused" { .Focus } else { .Rest } })
-                            button(mut v, g.t, "always", "Always in this thread", .Action)
-                            button(mut v, g.t, "deny", "Deny", .Action, Button { tone: .Quiet, hint: "esc" })
-                        }
+                    let request = if i == 0 {
+                        Request { title: "Run a command outside the worktree?", meta: if mode == "expired" { "forge, 12 min ago" } else { "forge, 2 min ago" }, detail: "cargo sqlx migrate run --database-url sqlite://$$HOME/.ftll/commander.db" }
+                    } else {
+                        Request { title: "Edit 3 files outside the project?", meta: "forge, 1 min ago", detail: "~/.cargo/git/checkouts/rune/crates/rune-kit/src/overlays/popover.rs and 2 more" }
+                    }
+                    let focused = mode == "focused" || (mode == "stacked" && i == 0)
+                    approval(mut v, g.t, "approval-$i", request, if focused { .Focused } else if mode == "expired" { .Expired } else { .Waiting }) { mut v =>
+                        button(mut v, g.t, "allow", "Allow once", .Action, Button { tone: if focused { .Primary } else { .Secondary }, hint: if focused { "↵" } else { "" } })
+                        button(mut v, g.t, "always", "Always in this thread", .Action)
+                        v.spacer("space", .Fill, .Hug)
+                        button(mut v, g.t, "deny", "Deny", .Action, Button { tone: .Quiet, hint: if focused { "esc" } else { "" } })
                     }
                 }
             }
@@ -364,4 +394,32 @@ priv fn live_gallery(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Galle
         let delay = (period - elapsed % period + 999999) / 1000000
         if !sh.poll_inputs_with(delay, mut events, mut scene, mut g, ui.OutlineText {}, draw, update) { break }
     }
+}
+
+priv fn draft_sample(mut v: ui.View<Event>, g: Gallery, mode: str) {
+    let state: ComposerState = match mode { "thread" | "running" => .Running, "disabled" => .Disabled, "drag-over" => .DragOver, _ => .Ready }
+    let hint = match mode {
+        "thread" => "Answer above, or queue a follow-up"
+        "running" => "Queue a follow-up"
+        "disabled" => "forge is offline. Messages wait until it returns."
+        "attachments" => "Say what to do with them"
+        "queued" => "Queue another"
+        _ => "Ask forge to do something"
+    }
+    let value = if mode == "thread" { g.inputs[0].clone() } else { g.value.clone() }
+    composer_with(mut v, g.t, "composer", Draft { value: move value, hint: hint.clone(), state },
+        { move text => if mode == "thread" { Event.Input(0, move text) } else { Event.Edit(move text) } }, .Action, { mut v =>
+            if mode == "attachments" {
+                v.row("attachments", ui.Box { gap: SPACE_X2 }) { mut v =>
+                    chip(mut v, g.t, "file", "outbox.rs", .Rest, "", true)
+                    chip(mut v, g.t, "image", "fleet-dark.png", .Rest, "", true)
+                }
+            }
+            if mode == "queued" {
+                v.row("queue", ui.Box { align: .Center }) { mut v =>
+                    row(mut v, g.t, "draft", "Queued: then run the Construct tests", Row { status: .Some(.Idle) })
+                    button(mut v, g.t, "now", "Send now", .Action, Button { tone: .Quiet })
+                }
+            }
+        }, ["Opus 5.5", "High", "Build", "Ask before edits", "forge"], .None, { i => .Some(Event.Select(i)) })
 }

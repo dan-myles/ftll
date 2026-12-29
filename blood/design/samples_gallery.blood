@@ -2,6 +2,13 @@ namespace ftll.design
 
 priv fn landscapes(page: str) -> Vec<Landscape> {
     match page {
+        "onboarding/hero" | "motion/onboarding/next" | "perf/hero-reveal" => [Landscape { width: 1440, height: 520, seed: 2.0, fade: 0.5, glyphs: true }]
+        "onboarding/installing" | "perf/live" => [Landscape { width: 720, height: 120, seed: 2.0, glyphs: true }]
+        "onboarding/providers" => [Landscape { width: 720, height: 120, seed: 5.0, glyphs: true }]
+        "onboarding/answered" => [Landscape { width: 720, height: 150, seed: 9.0 }]
+        "screen/settings" => [Landscape { width: 244, height: 76, seed: 3.0 }]
+        "screen/thread-presence" => [Landscape { width: 460, height: 20, seed: 17.0, fade: 0.2 }]
+        "screen/fleet-presence" => [Landscape { width: 1080, height: 64, seed: 11.0, glyphs: true }]
         "dither/glyphs/rest" => [Landscape { width: 620, height: 240, seed: 2.0, fade: 0.55, glyphs: true }]
         "dither/field/rest" => [Landscape { width: 620, height: 200 }]
         "dither/clip/rounded" => [Landscape { width: 520, height: 160, seed: 3.0, glyphs: true }]

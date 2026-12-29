@@ -146,3 +146,18 @@ Use `Choice { title, detail }` for options and `Empty { section, title, detail, 
 for empty states. The last child of a focused stack can be `ticks(mut v, "focus", t.ink2)`.
 Advance `step` through `DECODE_STEPS` at `MOTION_LIVE_FPS`. Omit it for a settled label.
 For monochrome provider marks pass the result of `provider_glyph(id)` to `icon`.
+
+## Window and dock
+
+```blood
+ftll.design.sidebar(mut v, t, "sidebar", logo, title_row, list, foot)
+ftll.design.top_bar(mut v, t, "title", title) { mut v => actions(mut v) }
+ftll.design.side_pane(mut v, t, "panel", width) { mut v => panel(mut v) }
+ftll.design.approval(mut v, t, "approval", request, .Focused) { mut v => actions(mut v) }
+ftll.design.composer_with(mut v, t, "draft", draft, { move s => Msg.Edit(move s) },
+    Msg.Send, above, choices, .None, { i => .Some(Msg.Picker(i)) })
+```
+
+The dock takes a `Draft { value, hint, state }`. Supply attachments or queued messages
+in `above`, and the current picker labels in `choices`. The short `composer` call
+uses the same dock with an attach button and a machine label.

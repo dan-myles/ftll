@@ -1,0 +1,132 @@
+namespace ftll.design
+
+priv fn onboarding_page(page: str) -> bool {
+    page.starts_with("onboarding/") || page == "motion/onboarding/next" || page == "perf/live" || page == "perf/hero-reveal"
+}
+
+priv fn setup_ledger(mut v: ui.View<Event>, g: Gallery, step: u64) {
+    let titles: [str; 6] = ["Construct", "Harness", "Models", "Project", "Thread", "Machine"]
+    let details: [str; 6] = ["Iris runs your Construct", "OpenCode 2.4.6 ready", "13 free models, no account", "ftll on main", "big-pickle answered pong", "Add one or keep it on Iris"]
+    v.col("ledger", ui.Box { w: ui.Sizing.fixed(380.0), h: .Fill, pad: ui.Insets.all(SPACE_X8) }) { mut v =>
+        artwork(mut v, "logo", g.art[1], CHROME_WIDTH)
+        v.spacer("above", .Hug, .Fill)
+        for i in 0..6 {
+            let status: Status = if i < step { .Done } else if i == step { .Running } else { .Idle }
+            let detail = if i < step { details[i].clone() } else if i == 1 { "Installing OpenCode 2.4.6" } else if i == 2 && step == 2 { "Choosing models" } else { "" }
+            row(mut v, g.t, "step-$i", titles[i], Row { status: .Some(status), detail: move detail, height: SIZE_BAR })
+        }
+        v.spacer("below", .Hug, .Fill)
+    }
+}
+
+priv fn setup_options(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    v.key(.Up, ui.Mods {}, .Select(0))
+    v.key(.Down, ui.Mods {}, .Select(1))
+    for i in 0..2 {
+        let title = if i == 0 { "Iris runs your Construct" } else { "Connect to a Construct you already run" }
+        let detail = if i == 0 { "macOS 27.0, Apple M5 Max, 64 GB. Everything stays in ~/.ftll on this Mac." } else { "Paste its pairing link or scan its code." }
+        v.stack("option-$i", ui.Box {}) { mut v =>
+            row(mut v, t, "choice", title, Row { selected: g.selected == i, detail: detail.clone(), height: SIZE_SWARM_AGENT, meta: if i == g.selected { "✓" } else { "" } })
+            if g.selected == i { ticks(mut v, "focus", t.ink2) }
+        }
+        v.on_click(.Select(i))
+        v.describe_radio(g.selected == i)
+    }
+}
+
+priv fn setup_providers(mut v: ui.View<Event>, g: Gallery) {
+    let names: [str; 3] = ["OpenCode free models", "Claude subscription", "API keys"]
+    let detail: [str; 3] = ["big-pickle, deepseek-v4.1-flash-free, flint-40b-free and 10 more. No account needed.", "Signs in through Claude's own login. Each account keeps its own folder.", "Anthropic, OpenAI, Google, OpenRouter and the rest. Several keys per provider."]
+    for i in 0..3 {
+        if i > 0 { rule(mut v, g.t, "divider-$i") }
+        v.row_ix(i, ui.Box { align: .Center, gap: SPACE_X4 }) { mut v =>
+            row(mut v, g.t, "option", names[i], Row { detail: detail[i].clone(), indent: 0.0 })
+            if i == 0 { state(mut v, g.t, "status", .Done, "Ready") }
+            else { button(mut v, g.t, "action", if i == 1 { "Sign in" } else { "Add a key" }, .Select(i)) }
+        }
+    }
+}
+
+priv fn setup_card(mut v: ui.View<Event>, g: Gallery, step: u64, w: f32) {
+    let t = g.t
+    let hero = step == 0
+    let done = step == 6
+    let section = match step { 0 => "The Construct", 1 => "The harness", 2 => "Models", _ => "The first thread" }
+    let title = match step { 0 => "Make Iris the Construct", 1 => "Installing OpenCode 2.4.6", 2 => "Free models work right\nnow", _ => "Your first thread\nanswered" }
+    let lead = match step {
+        0 => "The Construct holds your projects, captains, memory and keys. Every other machine you add only runs threads for it."
+        1 => "It goes into ~/.ftll/bin and needs no administrator password. Nothing else on this Mac changes."
+        2 => "Add your own accounts now or later in Settings. FTLL uses the account you pick and never switches on its own."
+        _ => "That was a real reply from big-pickle, running through OpenCode on Iris."
+    }
+    let next = match step { 0 => "Continue", 1 => "Continue when it finishes", 2 => "Continue with free models", _ => "Open FTLL" }
+    let note = match step { 0 => "↑ ↓ to choose", 1 => "It keeps going if you close this", 2 => "", _ => "Or add another machine first" }
+    v.col("card", ui.Box { w: ui.Sizing.fixed(w), style: v.style(surface(t, .Flat, RADIUS_STAGE)) }) { mut v =>
+        if !hero {
+            v.stack("band", ui.Box { h: ui.Sizing.fixed(if done { 150.0 } else { SIZE_BAND }), align: .Center }) { mut v =>
+                artwork(mut v, "field", g.art[0], w, if done { 0.85 } else { 0.9 })
+                if done {
+                    v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => pixel_mark(mut v, t, "ftll", SPACE_X1) }
+                }
+            }
+        }
+        v.col("body", ui.Box { pad: ui.Insets.all(SPACE_X10), gap: SPACE_X4 }) { mut v =>
+            caption(mut v, t, section)
+            paragraph(mut v, t, "title", title, t.ink, if step == 1 { ui.Font { size_pt: 50.0, ..TEXT_HERO } } else { TEXT_HERO })
+            paragraph(mut v, t, "lead", lead, t.ink2)
+            match step {
+                0 => setup_options(mut v, g)
+                1 => {
+                    progress_sample(mut v, g, w - SPACE_X10 * 2.0)
+                    v.col("steps", ui.Box {}) { mut v =>
+                        row(mut v, t, "release", "Found release 2.4.6 for darwin-arm64", Row { status: .Some(.Done), meta: "github.com" })
+                        row(mut v, t, "download", "Downloading", Row { status: .Some(.Running), meta: "5.1 MB/s" })
+                        row(mut v, t, "checksum", "Check the checksum", Row { status: .Some(.Idle) })
+                        row(mut v, t, "start", "Start it and ask its version", Row { status: .Some(.Idle) })
+                    }
+                }
+                2 => setup_providers(mut v, g)
+                _ => {
+                    message(mut v, t, "prompt", "Reply with exactly: pong")
+                    label(mut v, t, "answer", "pong", TEXT_READ_STRONG, t.ink)
+                    caption(mut v, t, "opencode/big-pickle on Iris, 1.2 s, 41 tokens")
+                }
+            }
+            v.row("footer", ui.Box { align: .Center, gap: SPACE_X3 }) { mut v =>
+                button(mut v, t, "next", next, .Action, Button { tone: if step == 1 { .Secondary } else { .Primary }, large: true, hint: if step == 1 { "" } else { "↵" } })
+                button(mut v, t, "back", "Back", .Toggle, Button { tone: .Quiet, large: true, hint: "esc" })
+                v.spacer("space", .Fill, .Hug)
+                caption(mut v, t, note)
+            }
+        }
+    }
+}
+
+priv fn onboarding_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let step: u64 = match g.page { "onboarding/providers" => 2, "onboarding/installing" | "perf/live" => 1, "onboarding/answered" => 6, _ => 0 }
+    let ledger = step != 0 && v.width() >= 1160.0
+    let width = v.width()
+    let height = v.height()
+    let w = std.num.clamp(width - (if ledger { 380.0 } else { 0.0 }) - SPACE_X8, 1.0, 720.0)
+    v.stack("setup", ui.Box.fill()) { mut v =>
+        if step == 0 {
+            artwork(mut v, "hero", g.art[0], width)
+            v.col("logo", ui.Box { pad: ui.Insets { top: std.num.min(130.0, height * 0.14) }, align: .Center }) { mut v =>
+                pixel_mark(mut v, g.t, "ftll", 6.0)
+            }
+        }
+        v.row("setup", ui.Box.fill()) { mut v =>
+            if ledger { setup_ledger(mut v, g, step) }
+            let top = if step == 0 { std.num.min(300.0, height * 0.33) } else { std.num.max(SPACE_X4, (height - SIZE_PALETTE) * 0.5) }
+            v.scroll("view", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top, left: std.num.max(0.0, (width - w - (if ledger { 380.0 } else { 0.0 })) * 0.5) } }) { mut v => setup_card(mut v, g, step, w) }
+        }
+        v.col("footer", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(SPACE_X8, SPACE_X3) }) { mut v =>
+            v.row("hints", ui.Box {}) { mut v =>
+                caption(mut v, g.t, "⌘,   Settings can run this again")
+                v.spacer("gap", .Fill, .Hug)
+                if step == 0 { caption(mut v, g.t, "FTLL 0.1.0") }
+            }
+        }
+    }
+}

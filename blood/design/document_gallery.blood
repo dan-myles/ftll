@@ -1,0 +1,107 @@
+namespace ftll.design
+
+priv const REPLY: str = "The migration adds one column, asked_by, to the decisions table, so an answer can find the captain that raised it even after the construct restarts. It is additive and safe to run while threads are live. Once you allow it I will run the"
+
+priv fn code_sample(mut v: ui.View<Event>, t: Theme, key: str, lines: [str], diff: bool) {
+    let style = v.style(ui.Style { border: .Some(t.line), border_w: 1.0, bg: .Some(t.well), clip_children: true })
+    v.col(key, ui.Box { style, pad: ui.Insets.xy(0.0, SPACE_X2) }) { mut v =>
+        for i in 0..lines.len() {
+            let line = lines[i]
+            let added = diff && line.starts_with("+")
+            let removed = diff && line.starts_with("-")
+            let ink = if line.starts_with("@@") { t.ink3 } else { t.ink }
+            let fill = if added { t.add_bg } else if removed { t.del_bg } else { ui.Color.clear() }
+            let style = v.style(ui.Style { bg: .Some(fill) })
+            v.row_ix(i, ui.Box { pad: ui.Insets.xy(SPACE_X3, 0.0), style }) { mut v =>
+                paragraph(mut v, t, "line", line, ink, TEXT_CODE)
+            }
+        }
+    }
+}
+
+priv fn diff_sample(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    v.col("diff", ui.Box { gap: SPACE_X1 }) { mut v =>
+        row(mut v, t, "file", "crates/ftll-commander/src/outbox.rs", Row { glyph: GLYPH_CHEVRON_DOWN, meta: "+6  -2" })
+        v.on_click(.Toggle)
+        if g.checked {
+            code_sample(mut v, t, "outbox", [
+                "  1   1   impl Outbox {",
+                "- 2           pub fn answer(&mut self, id: DecisionId, a: Answer) {",
+                "- 3               self.pending.remove(&id);",
+                "+     2       pub fn answer(&mut self, id: DecisionId, a: Answer) -> Effects {",
+                "+     3           let Some(asked) = self.pending.remove(&id) else {",
+                "+     4               return Effects::none();",
+                "+     5           };",
+                "+     6           Effects::one(Effect::Deliver {",
+                "+     7               to: asked.from,",
+                "+     8               answer: a,",
+                "+     9           })",
+                "  4  10       }", "  5  11", "  6  12       pub fn waiting(&self) -> usize {", "          3 unmodified lines"
+            ], true)
+        }
+        row(mut v, t, "captain", "crates/ftll-commander/src/captain.rs", Row { glyph: GLYPH_CHEVRON_DOWN, meta: "+3  -1" })
+        code_sample(mut v, t, "events", [
+            "  1   1       match event {", "- 2               Event::Answered { .. } => {}",
+            "+     2           Event::Answered { decision, answer } => {", "+     3               self.resume(decision, answer)",
+            "+     4           }", "  3   5           Event::ThreadSettled { thread } => self.settle(thread),", "  4   6       }"
+        ], true)
+    }
+}
+
+priv fn markdown_sample(mut v: ui.View<Event>, t: Theme, code: bool) {
+    if !code {
+        label(mut v, t, "heading", "Answers reach the captain", TEXT_TITLE, t.ink)
+        paragraph(mut v, t, "intro", "The answer was recorded and then went nowhere. Outbox::answer removed the pending decision and returned nothing, so the captain that asked was never resumed.", t.ink)
+        paragraph(mut v, t, "list", "   •   answer now returns the effect that delivers it.\n   •   The captain resumes on Event::Answered.\n   •   One migration adds asked_by, so delivery survives a restart.", t.ink)
+    }
+    code_sample(mut v, t, "rust", [
+        "pub fn answer(&mut self, id: DecisionId, a: Answer) -> Effects {",
+        "    let Some(asked) = self.pending.remove(&id) else {", "        return Effects::none();", "    };",
+        "    Effects::one(Effect::Deliver { to: asked.from, answer: a, attempt: 1 })", "}"
+    ], false)
+    if !code {
+        code_sample(mut v, t, "diff", [
+            "@@ -118,4 +118,6 @@ impl Captain {", "         match event {", "-            Event::Answered { .. } => {}",
+            "+            Event::Answered { decision, answer } => {", "+                self.resume(decision, answer)", "+            }"
+        ], true)
+    }
+}
+
+priv fn document_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    let compact = g.page == "kit/button/variants" || g.page == "kit/text-input/states" || g.page == "kit/diff/unified"
+    let style = if compact { v.style(surface(t, .Flat, RADIUS_CARD)) } else { ui.StyleId.none() }
+    let width = if compact { SIZE_MEASURE_MIN } else { SIZE_MEASURE }
+    v.col("document", ui.Box { w: ui.Sizing.fixed(width), gap: SPACE_X4, style, pad: ui.Insets.all(if compact { SPACE_X4 } else { 0.0 }) }) { mut v =>
+        match g.page {
+            "kit/button/variants" => {
+                v.row("buttons", ui.Box { gap: SPACE_X3 }) { mut v =>
+                    button(mut v, t, "open", "Open pull request", .Action, Button { tone: .Primary })
+                    button(mut v, t, "wait", "Wait", .Action)
+                    button(mut v, t, "cancel", "Cancel", .Action, Button { tone: .Quiet })
+                    button(mut v, t, "delete", "Delete", .Action, Button { tone: .Destructive })
+                    button(mut v, t, "disabled", "Disabled", .Action, Button { look: .Disabled })
+                }
+            }
+            "kit/text-input/states" => {
+                let names: [str; 4] = ["Machine name", "Address", "Pairing code", "Construct"]
+                v.col("fields", ui.Box { w: ui.Sizing.fixed(320.0), gap: SPACE_X2 }) { mut v =>
+                    for i in 0..4 {
+                        label(mut v, t, "label-$i", names[i], TEXT_UI_STRONG, t.ink)
+                        if i == 3 { row(mut v, t, "disabled", "Set by Iris", Row { look: .Disabled }) }
+                        else { field(mut v, t, "field-$i", "forge", g.inputs[i], { move s => Event.Input(i, move s) }, if i == 2 { .Invalid } else { .Rest }) }
+                    }
+                }
+            }
+            "kit/diff/unified" => {
+                v.col("clip", ui.Box { h: ui.Sizing.fixed(420.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => diff_sample(mut v, g) }
+            }
+            "transcript/markdown/streaming" | "transcript/running/writing" => {
+                paragraph(mut v, t, "reply", REPLY, t.ink)
+                if g.page.ends_with("writing") { running(mut v, t, "writing", "Writing", g.tick) }
+            }
+            _ => markdown_sample(mut v, t, g.page == "kit/code/rust")
+        }
+    }
+}

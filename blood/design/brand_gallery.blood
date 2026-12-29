@@ -26,6 +26,7 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         g.art.push(field)
         names.push("brand/wordmark")
     }
+    if is_screen(g.page) || onboarding_page(g.page) { names.push("brand/wordmark-small") }
     if g.page == "pixel/brand/mark" || g.page == "dither/mark/rest" || g.page == "dither/specimen" { names.push("brand/wordmark-small") }
     if g.page == "backdrop/photo" || g.page == "gallery/busy" {
         names.push(if g.t.dark { "backdrop/pillars" } else { "backdrop/sounion-sunset" })

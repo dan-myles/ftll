@@ -97,38 +97,96 @@ pub fn machine_tile<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, kind: 
 pub struct Request { pub title: str, pub meta: str, pub detail: str }
 
 pub fn decision<M>(mut v: ui.View<M>, t: Theme, key: str, request: Request, actions: |mut ui.View<M>| -> ()) {
-    let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.signal_mark.with_alpha(TINT_WAITING_EDGE)), border_w: 1.0,
+    approval(mut v, t, key, request, .Waiting, actions)
+}
+
+@derive(Copy, Eq) pub enum Approval { Waiting, Focused, Expired }
+
+pub fn approval<M>(mut v: ui.View<M>, t: Theme, key: str, request: Request, status: Approval, actions: |mut ui.View<M>| -> ()) {
+    let expired = status == .Expired
+    let wrap = v.open_stack(key, ui.Box {})
+    defer v.end(move wrap)
+    let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line), border_w: 1.0,
         transition: t.transition(ENTER), fade_enter: !t.reduced_motion })
-    v.col(key, ui.Box { style, gap: SPACE_X3, pad: ui.Insets.all(SPACE_X4) }) { mut v =>
-        row(mut v, t, "request", request.title, Row { status: .Some(.Waiting), meta: request.meta.clone() })
-        if !request.detail.is_empty() { v.text_box("detail", request.detail, .Fill, .Hug, v.style(ui.Style { font: t.font(TEXT_CODE), color: .Some(t.ink2), bg: .Some(t.well), pad: ui.Insets.all(SPACE_X3) })) }
-        v.row("actions", ui.Box { gap: SPACE_X2, align: .Center }, actions)
+    v.col("body", ui.Box { style, gap: SPACE_X3, pad: ui.Insets.all(SPACE_X5) }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            label(mut v, t, "state", t.word(if expired { "No longer waiting" } else { "Waiting on you" }), TEXT_FIGURE, if expired { t.ink3 } else { t.signal })
+            v.spacer("gap", .Fill, .Hug)
+            label(mut v, t, "meta", request.meta, TEXT_UI, t.ink3)
+        }
+        paragraph(mut v, t, "title", request.title, t.ink, TEXT_TITLE)
+        if !request.detail.is_empty() {
+            v.col("well", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), radius: RADIUS_CONTROL }), pad: ui.Insets.xy(SPACE_X3, SPACE_X2 - 2.0) }) { mut v =>
+                paragraph(mut v, t, "detail", request.detail, t.ink, TEXT_CODE)
+            }
+        }
+        if expired { paragraph(mut v, t, "expired", t.word("The agent stopped waiting. Ask it again from the composer."), t.ink2, TEXT_UI) }
+        else { v.row("actions", ui.Box { gap: SPACE_X2, align: .Center }, actions) }
     }
+    if status == .Focused { ticks(mut v, "focus", t.signal) }
 }
 
 @derive(Copy, Eq) pub enum ComposerState { Ready, Running, Disabled, DragOver }
 
 pub fn composer<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, value: str, state: ComposerState,
     edit: |move str| -> M, move send: M, machine: str, move attach: M) {
-    let edge = if state == .DragOver { t.ink2 } else { t.line_strong }
-    let style = v.style(ui.Style { radius: RADIUS_COMPOSER, bg: .Some(t.raised), border_w: 1.0, border: .Some(edge) })
+    let choices: Vec<str> = if machine.is_empty() { [] } else { [machine.clone()] }
+    composer_with(mut v, t, key, Draft { value: value.clone(), hint: t.word("Message"), state }, edit, move send,
+        { mut _v => () }, choices, .Some(attach.clone()), { _ => .None })
+}
+
+pub struct Draft { pub value: str, pub hint: str, pub state: ComposerState }
+
+pub fn composer_with<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, draft: Draft,
+    edit: |move str| -> M, move send: M, above: |mut ui.View<M>| -> (), choices: [str], move attach: Option<M>, pick: |u64| -> Option<M>) {
+    let style = v.style(ui.Style { radius: RADIUS_COMPOSER, bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line_strong) })
     let group = v.open_col(key, ui.Box { style, gap: SPACE_X2, pad: ui.Insets.all(SPACE_X3) })
-    defer v.end(move group)
-    if state == .Disabled || state == .DragOver {
-        label(mut v, t, "hint", if state == .DragOver { t.word("Drop to attach") } else { t.word("Message") }, TEXT_EDITOR, t.ink3)
-    } else {
-        let spec = ui.FieldSpec { h: ui.Sizing.fixed(SIZE_FIELD), style: v.style(ui.Style { font: t.font(TEXT_EDITOR), bg: .Some(t.raised), color: .Some(t.ink) }) }
-        v.field("message", t.word("Message"), value, spec, edit)
+    if draft.state == .DragOver {
+        v.row("drop", ui.Box { min_h: SIZE_RAIL, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.select) }) }) { mut v =>
+            label(mut v, t, "hint", t.word("Drop to attach"), TEXT_UI_STRONG, t.ink)
+        }
+        v.end(move group)
+        return
     }
+    above(mut v)
+    composer_editor(mut v, t, draft.hint, draft.value, draft.state, edit)
+    let filled = !draft.value.is_empty()
+    composer_footer(mut v, t, draft.state, filled, move send, choices, move attach, pick)
+    v.end(move group)
+}
+
+priv fn composer_footer<M: std.Clone>(mut v: ui.View<M>, t: Theme, state: ComposerState, filled: bool, move send: M, choices: [str], move attach: Option<M>, pick: |u64| -> Option<M>) {
     let bar = v.open_row("bar", ui.Box { gap: SPACE_X2, align: .Center })
     defer v.end(move bar)
-    button(mut v, t, "attach", "", move attach, Button { glyph: GLYPH_PLUS, tone: .Quiet })
-    v.describe_click_label("Attach")
-    if !machine.is_empty() { chip(mut v, t, "machine", machine) }
-    v.spacer("gap", .Fill, .Hug)
+    let controls = v.open_row("pickers", ui.Box { gap: SIZE_PIXEL, align: .Center })
+    if attach is .Some(action) {
+        button(mut v, t, "attach", "", action.clone(), Button { glyph: GLYPH_PLUS, tone: .Quiet })
+        v.describe_click_label(t.word("Attach"))
+        if !choices.is_empty() { chip(mut v, t, "machine", choices[0]) }
+    } else {
+        for i in 0..choices.len() {
+            v.row_ix(i, ui.Box { w: .Hug, gap: SPACE_X1, align: .Center, pad: ui.Insets.xy(SPACE_X1, 0.0) }) { mut v =>
+                label(mut v, t, "text", choices[i], TEXT_CAPTION, t.ink2)
+                icon(mut v, "menu", GLYPH_CHEVRON_DOWN, t.ink3, SIZE_MARK)
+            }
+            if pick(i) is .Some(msg) { v.on_click(msg.clone()) }
+        }
+    }
+    v.end(move controls)
     let stop = state == .Running
-    let enabled = stop || (state == .Ready && !value.is_empty())
-    button(mut v, t, "send", "", send.clone(), Button { glyph: if stop { GLYPH_SQUARE } else { GLYPH_ARROW_UP },
-        tone: .Primary, look: if enabled { .Rest } else { .Disabled } })
+    let enabled = stop || (state == .Ready && filled)
+    let fill = if enabled { t.action } else { t.select }
+    v.row("send", ui.Box { w: ui.Sizing.fixed(SIZE_SEND), h: ui.Sizing.fixed(SIZE_SEND), align: .Center, justify: .Center,
+        style: v.style(ui.Style { radius: SIZE_SEND / 2.0, ..t.interactive(fill, .Rest) }) }) { mut v =>
+        if stop { v.rect("stop", ui.Box { w: ui.Sizing.fixed(SIZE_MARK), h: ui.Sizing.fixed(SIZE_MARK), style: v.style(ui.Style { bg: .Some(t.on_action) }) }) }
+        else { icon(mut v, "up", GLYPH_ARROW_UP, if enabled { t.on_action } else { t.ink3 }) }
+    }
+    if enabled { v.on_click(move send) }
     v.describe_click_label(if stop { t.word("Stop") } else { t.word("Send") })
+}
+
+priv fn composer_editor<M>(mut v: ui.View<M>, t: Theme, hint: str, value: str, state: ComposerState, edit: |move str| -> M) {
+    if state == .Disabled { label(mut v, t, "hint", hint, TEXT_EDITOR, t.ink3); return }
+    let spec = ui.FieldSpec { h: ui.Sizing.fixed(SIZE_FIELD), style: v.style(ui.Style { font: t.font(TEXT_EDITOR), bg: .Some(t.raised), color: .Some(t.ink) }) }
+    v.field("message", hint, value, spec, edit)
 }
