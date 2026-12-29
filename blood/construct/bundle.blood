@@ -1,0 +1,184 @@
+namespace ftll.construct
+
+priv const BUNDLE_HEADER: str = "FTLL-BUNDLE 1\n"
+priv const SEALED: str = "secrets.sealed"
+priv const VAULT_DB: str = "vault/vault.sqlite"
+
+priv bundle BundleHost = { BundleCrypto, ftll.keychain.Security, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env }
+
+@derive(std.Json)
+pub struct BundleManifest {
+    pub format: u32
+    pub ftll: str
+    pub created_at: i64
+    pub log: str
+    pub moved: bool
+    pub kdf: BundleKdf
+    pub entries: Vec<ArchiveEntry>
+}
+
+pub struct BundleResult {
+    pub log: str
+    pub entries: u64
+    pub bytes: u64
+    pub moved: bool
+    pub keychain: Option<ftll.keychain.Store> = .None
+}
+
+@derive(std.Json)
+priv struct Identity {
+    key: Option<str> = .None
+    files: Vec<ftll.protocol.Pair<str,str>> = []
+    vault: Option<str> = .None
+    vault_sha256: Option<str> = .None
+}
+
+priv fn erase_identity(move identity: Identity) {
+    if identity.key.take() is .Some(key) { key.zeroize() }
+    if identity.vault.take() is .Some(vault) { vault.zeroize() }
+    for i in 0..identity.files.len() { identity.files[i].second.zeroize() }
+}
+
+priv fn bundle_head(input: std.os.Fd, mut total: std.crypto.Sha256) -> (BundleManifest,u64) needs { std.sys.Fs } fails { std.sys.IoError, Rejected } {
+    if std.sys.Fs.stat_fd(input)?.kind != .File { fail damaged() }
+    let (header,offset) = archive_header(input,BUNDLE_HEADER,mut total)?
+    let manifest = std.json.decode<BundleManifest>(header) catch { _ => fail damaged() }
+    validate_paths(manifest.entries,true)?
+    if manifest.format != 1 || manifest.entries.is_empty() || manifest.entries[0].path != SEALED || manifest.entries[0].size > 1048576 || manifest.entries[0].size <= 28 { fail damaged() }
+    (move manifest,offset)
+}
+
+pub fn bundle_manifest(file: str) -> BundleManifest needs { std.sys.Fs } fails { std.sys.IoError, Rejected } {
+    let input = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let total = std.crypto.Sha256.new()
+    let (manifest,_) = bundle_head(input,mut total)?
+    move manifest
+}
+
+priv fn bundle_parent(path: str) -> str {
+    let parent = std.path.parent(path) catch { std.NotFound {} => "." }
+    if parent.is_empty() { "." } else { parent.clone() }
+}
+
+priv fn key_failure() -> Rejected {
+    Rejected { code: "internal", message: "Could not access the Construct keychain" }
+}
+
+priv fn seal_identity(dir: str, stage: str, log: str, passphrase: str, kdf: BundleKdf) needs { BundleHost } fails { std.sys.IoError, ftll.store.Error, Rejected } {
+    let identity = Identity {}
+    defer erase_identity(move identity)
+    let chain = ftll.keychain.open(dir)
+    let stored = chain.get("config-secrets:$log") catch { _ => fail key_failure() }
+    if stored is .Some(bytes) {
+        defer bytes.zeroize()
+        let text = std.text.from_utf8_slice(bytes) catch { _ => fail damaged() }
+        defer text.zeroize()
+        identity.key = .Some(text.trim())
+    }
+    if std.sys.Fs.exists("$dir/$VAULT_DB")? {
+        std.sys.Fs.create_dir_mode("$stage/vault",448)?
+        let _ = online_copy("$dir/$VAULT_DB","$stage/$VAULT_DB")?
+        identity.vault_sha256 = .Some(ftll.link.file_digest("$stage/$VAULT_DB") catch { _ => fail damaged() })
+        identity.vault = .Some(std.sys.Fs.read_text("$dir/vault/key") catch { _ => fail damaged() })
+    }
+    for file in ["tls/cert.der","tls/key.der","iroh.key"] {
+        let path = "$dir/$file"
+        if !std.sys.Fs.exists(path)? { continue }
+        if std.sys.Fs.lstat(path)?.kind != .File { fail damaged() }
+        let data = std.sys.Fs.read(path)?
+        defer data.zeroize()
+        identity.files.push(ftll.protocol.Pair<str,str> { first: file.clone(), second: std.enc.hex_str(data) })
+    }
+    let plain = std.json.encode(identity)
+    defer plain.zeroize()
+    if plain.len() > 1048576-28 { fail damaged() }
+    let key = bundle_key(passphrase,kdf)?
+    defer key.zeroize()
+    let nonce = std.sys.Random.bytes(12) catch { _ => fail key_failure() }
+    let tag = Vec.zeroed_u8(16)
+    let body = bundle_cipher(key,log,plain,nonce,mut tag,true)?
+    nonce.push_bytes(body)
+    nonce.push_bytes(tag)
+    write_synced("$stage/$SEALED",nonce)?
+}
+
+priv fn staged_source(dir: str, stage: str, path: str) -> str {
+    if path.starts_with("blobs/") { "$dir/$path" } else { "$stage/$path" }
+}
+
+priv fn bundle_entries(dir: str, stage: str) -> Vec<ArchiveEntry> needs { std.sys.Fs, ftll.link.OpenSsl } fails { std.sys.IoError, Rejected } {
+    let paths: Vec<str> = [SEALED,"commander.sqlite"]
+    for file in ["reach.json",VAULT_DB] { if std.sys.Fs.exists("$stage/$file")? { paths.push(file.clone()) } }
+    for folder in ["mirrors","blobs"] {
+        let root = if folder == "blobs" { "$dir/blobs" } else { "$stage/mirrors" }
+        if !std.sys.Fs.exists(root)? { continue }
+        if std.sys.Fs.lstat(root)?.kind != .Dir { fail damaged() }
+        let names: Vec<str> = []
+        for item in std.sys.Fs.list(root)? {
+            let path = "$folder/${item.name}"
+            if item.kind == .File && snapshot_path(path) { names.push(move path) }
+        }
+        names.sort()
+        for path in names { paths.push(path.clone()) }
+    }
+    let entries: Vec<ArchiveEntry> = []
+    for path in paths {
+        let file = staged_source(dir,stage,path)
+        let size = std.sys.Fs.lstat(file)?.len
+        let sha256 = if path.starts_with("blobs/") { path[6..path.len()].clone() } else { ftll.link.file_digest(file) catch { _ => fail damaged() } }
+        entries.push(ArchiveEntry { path: path.clone(), size, sha256 })
+    }
+    validate_paths(entries,true)?
+    move entries
+}
+
+priv fn write_bundle(dir: str, out: str, passphrase: str, moved: bool) -> BundleResult needs { BundleHost } fails { Rejected, std.sys.IoError, ftll.store.Error } {
+    let parent = bundle_parent(out)
+    let stage = "$parent/.export-${fresh(16)?}"
+    defer { let _ = try std.sys.Fs.remove_tree(stage) }
+    let info = snapshot(dir,stage,"export",now_ms())?
+    let salt = std.sys.Random.bytes(16) catch { _ => fail key_failure() }
+    let kdf = BundleKdf { kind: "pbkdf2-sha256", iterations: 600000, salt: std.enc.hex_str(salt) }
+    seal_identity(dir,stage,info.log,passphrase,kdf)?
+    let entries = bundle_entries(dir,stage)?
+    let manifest = BundleManifest { format: 1, ftll: ftll.link.VERSION, created_at: now_ms(), log: info.log.clone(), moved, kdf, entries }
+    let header = std.json.encode(manifest)
+    if header.len() >= MAX_MANIFEST { fail damaged() }
+    let partial = "$stage/bundle"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(partial),.ReadWriteCreateNew,384)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let total = std.crypto.Sha256.new()
+    let head = std.bytes.of_str("$BUNDLE_HEADER$header\n")
+    total.update(head)
+    std.sys.Fs.write_all(fd,head)?
+    for entry in manifest.entries {
+        let input = std.sys.Fs.open(staged_source(dir,stage,entry.path),.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move input)
+        if std.sys.Fs.stat_fd(input)?.kind != .File || copy_range(input,.Some(fd),0,entry.size,mut total)? != entry.sha256 { fail damaged() }
+    }
+    std.sys.Fs.write_all(fd,std.bytes.of_str("END ${checksum(total)}\n"))?
+    let bytes = std.sys.Fs.stat_fd(fd)?.len
+    std.sys.Fs.sync(fd,.Stable)?
+    std.sys.Fs.rename(partial,out)?
+    sync_dir(parent)?
+    if moved {
+        ftll.link.write_private("$dir/moved.json",std.bytes.of_str("{\"at\":${now_ms()},\"to\":${std.json.encode(out)}}"))?
+        sync_dir(dir)?
+    }
+    BundleResult { log: info.log.clone(), entries: manifest.entries.len(), bytes, moved }
+}
+
+pub fn export_bundle(dir: str, out: str, passphrase: str, moved: bool) -> BundleResult needs { BundleHost } fails { Rejected, std.sys.IoError, ftll.store.Error, std.Malformed, std.json.Bad } {
+    let count: u64 = 0
+    for _ in passphrase.chars() { count += 1 }
+    if count < 12 { fail Rejected { code: "bad_request", message: "The passphrase needs at least 12 characters" } }
+    if std.sys.Fs.exists(out)? { fail Rejected { code: "conflict", message: "Export needs a new file" } }
+    if std.sys.Fs.lstat("$dir/commander.sqlite")?.kind != .File { fail damaged() }
+    if moved {
+        let guard = lock(dir)?
+        defer std.sys.Fs.close_quiet(move guard)
+        return write_bundle(dir,out,passphrase,true)?
+    }
+    write_bundle(dir,out,passphrase,false)?
+}

@@ -128,7 +128,7 @@ pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Qu
     combined_queue(db, dir, now, [])?
 }
 
-priv fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let policy = ftll.protocol.hub.outbox.Policy.resolve(settings(db)?)
     let dnd: Option<i64> = .None
     if db.optional("SELECT value FROM queue_state WHERE key='dnd_until'", [])? is .Some(text) {

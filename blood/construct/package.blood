@@ -1,7 +1,8 @@
 Package {
-    ffi: Ffi { symbols: ["recv", "dup2"] }
+    ffi: Ffi { symbols: ["recv", "dup2", "EVP_CIPHER_CTX_*", "EVP_Cipher*", "EVP_aes_256_gcm", "EVP_sha256", "PKCS5_PBKDF2_HMAC"] }
     name: "ftll.construct"
     deps: [
+        Dep { name: "ftll.keychain", allow_ffi: true }
         Dep { name: "ftll.protocol" }
         Dep { name: "ftll.retry" }
         Dep { name: "ftll.blobs" }

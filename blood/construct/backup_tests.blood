@@ -100,3 +100,20 @@ test "nightly checks resume after restart without duplicating a completed slot" 
         assert saved[0].info.reason != saved[1].info.reason
     }
 }
+
+test "bundle secrets authenticate the log and refuse damaged tags" {
+    provide { std.sys.Host, BundleCrypto } {
+        let key = std.sys.Random.bytes(32)?
+        defer key.zeroize()
+        let nonce = std.sys.Random.bytes(12)?
+        let tag = Vec.zeroed_u8(16)
+        let plain = std.bytes.of_str("bundle fixture")
+        let sealed = bundle_cipher(key,"source",plain,nonce,mut tag,true)?
+        let opened = bundle_cipher(key,"source",sealed,nonce,mut tag,false)?
+        defer opened.zeroize()
+        assert opened == plain
+        assert (try bundle_cipher(key,"other",sealed,nonce,mut tag,false)).is_err()
+        tag[0] = tag[0] ^ 1
+        assert (try bundle_cipher(key,"source",sealed,nonce,mut tag,false)).is_err()
+    }
+}

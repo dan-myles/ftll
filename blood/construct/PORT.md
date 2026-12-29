@@ -12,8 +12,8 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `auth/tests.rs` | [auth_tests.blood](auth_tests.blood), [scopes_tests.blood](scopes_tests.blood) | Coverage includes pairing replay, approvals, revocation, scope and registration checks. Live races remain. |
 | `backup.rs` | [backup.blood](backup.blood), [config.blood](config.blood) | Local snapshots, retention, restores and startup checks. Status, manual backup, archive commands and [nightly scheduling](nightly.blood) on the backup worker. |
 | `backup/archive.rs` | [archive.blood](archive.blood), [backup_tests.blood](backup_tests.blood) | Streamed export and verified restore. |
-| `backup/bundle.rs` | [archive.blood](archive.blood) | Shared manifest, path, size and checksum checks. Sealed move bundles remain. |
-| `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies and restartable restore. Bundle verification remains. |
+| `backup/bundle.rs` | [archive.blood](archive.blood) | [Export](bundle.blood), [import](bundle_import.blood) and [OpenSSL sealing](bundle_crypto.blood). Tested both ways with the Rust CLI, including file keychain, vault and TLS identity. OS keychain migration remains unverified. |
+| `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies, restartable restore, entry checksums and log verification. |
 | `blobs.rs` | [blobs.blood](blobs.blood) | Shared ftll.blobs store rooted in the construct folder. [Worker transfers](carry.blood) check size and SHA-256 and wait for acknowledgement. |
 | `config.rs` | [config.blood](config.blood) | TCP flags and paths. Full relay URL validation remains. |
 | `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live fanout through [broker.blood](broker.blood). |

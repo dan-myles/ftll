@@ -1,0 +1,54 @@
+namespace ftll.construct
+
+// Rust's bundle v1 uses a 12-byte nonce followed by AES-256-GCM ciphertext
+// and its 16-byte tag. The construct log is authenticated as associated data.
+pub extern service BundleCrypto {
+    priv fn sha() -> Option<std.ffi.Ptr<u8>> = "EVP_sha256"
+    priv fn derive(@ptr password: [u8], n: i32, @ptr salt: [u8], bytes: i32, rounds: i32, hash: std.ffi.Ptr<u8>, size: i32, @ptr mut out: [u8]) -> i32 = "PKCS5_PBKDF2_HMAC"
+    priv fn aes() -> Option<std.ffi.Ptr<u8>> = "EVP_aes_256_gcm"
+    priv fn create() -> Option<std.ffi.MutPtr<u8>> = "EVP_CIPHER_CTX_new"
+    priv fn destroy(ctx: std.ffi.MutPtr<u8>) = "EVP_CIPHER_CTX_free"
+    priv fn init(ctx: std.ffi.MutPtr<u8>, cipher: std.ffi.Ptr<u8>, engine: u64, @ptr key: [u8], @ptr iv: [u8], enc: i32) -> i32 = "EVP_CipherInit_ex"
+    priv fn tag(ctx: std.ffi.MutPtr<u8>, op: i32, n: i32, @ptr mut data: [u8]) -> i32 = "EVP_CIPHER_CTX_ctrl"
+    priv fn aad(ctx: std.ffi.MutPtr<u8>, output: u64, mut len: i32, @ptr data: [u8], n: i32) -> i32 = "EVP_CipherUpdate"
+    priv fn update(ctx: std.ffi.MutPtr<u8>, @ptr mut output: [u8], mut len: i32, @ptr data: [u8], n: i32) -> i32 = "EVP_CipherUpdate"
+    priv fn finish(ctx: std.ffi.MutPtr<u8>, @ptr mut output: [u8], mut len: i32) -> i32 = "EVP_CipherFinal_ex"
+}
+
+@derive(std.Json)
+pub struct BundleKdf {
+    pub kind: str
+    pub iterations: u32
+    pub salt: str
+}
+
+priv fn bundle_key(passphrase: str, kdf: BundleKdf) -> Vec<u8> needs { BundleCrypto } fails { Rejected } {
+    if kdf.kind != "pbkdf2-sha256" || kdf.iterations < 100000 || kdf.iterations > 10000000 || passphrase.len() > 2147483647 { fail damaged() }
+    let salt = std.enc.hex_decode_vec(kdf.salt) catch { _ => fail damaged() }
+    let .Some(hash) = BundleCrypto.sha() else { fail damaged() }
+    let key = Vec.zeroed_u8(32)
+    errdefer key.zeroize()
+    if BundleCrypto.derive(passphrase,passphrase.len().to_i32(),salt,salt.len().to_i32(),kdf.iterations.to_i32(),hash,32,mut key) != 1 { fail damaged() }
+    move key
+}
+
+priv fn bundle_cipher(key: Vec<u8>, log: str, input: [u8], nonce: [u8], mut tag: Vec<u8>, encrypt: bool) -> Vec<u8> needs { BundleCrypto } fails { Rejected } {
+    let aad = "ftll-bundle-secrets:$log"
+    if input.len() > 1048576 || key.len() != 32 || nonce.len() != 12 || tag.len() != 16 || aad.len() > 2147483647 { fail damaged() }
+    let .Some(cipher) = BundleCrypto.aes() else { fail damaged() }
+    let .Some(ctx) = BundleCrypto.create() else { fail damaged() }
+    defer BundleCrypto.destroy(ctx)
+    if BundleCrypto.init(ctx,cipher,0,key,nonce,if encrypt { 1 } else { 0 }) != 1 { fail damaged() }
+    let n: i32 = 0
+    if BundleCrypto.aad(ctx,0,mut n,aad,aad.len().to_i32()) != 1 { fail damaged() }
+    let out = Vec.zeroed_u8(input.len()+16)
+    errdefer out.zeroize()
+    if BundleCrypto.update(ctx,mut out,mut n,input,input.len().to_i32()) != 1 || n != input.len().to_i32() { fail damaged() }
+    if !encrypt && BundleCrypto.tag(ctx,0x11,16,mut tag) != 1 { fail damaged() }
+    let tail = Vec.zeroed_u8(16)
+    defer tail.zeroize()
+    if BundleCrypto.finish(ctx,mut tail,mut n) != 1 || n != 0 { fail Rejected { code: "forbidden", message: "The passphrase doesn't open this bundle's secrets" } }
+    if encrypt && BundleCrypto.tag(ctx,0x10,16,mut tag) != 1 { fail damaged() }
+    out.truncate(input.len())
+    move out
+}

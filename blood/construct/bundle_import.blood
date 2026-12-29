@@ -1,0 +1,101 @@
+namespace ftll.construct
+
+priv fn unseal_identity(input: std.os.Fd, offset: u64, manifest: BundleManifest, passphrase: str, mut total: std.crypto.Sha256) -> Identity needs { BundleCrypto, ftll.link.OpenSsl, std.sys.Fs } fails { Rejected, std.sys.IoError } {
+    let entry = manifest.entries[0]
+    let bytes = std.bytes.Bytes.with_capacity(entry.size)
+    while bytes.len() < entry.size {
+        let n = std.sys.Fs.read_at(input,offset+bytes.len(),entry.size-bytes.len(),mut bytes)?
+        if n == 0 { fail damaged() }
+    }
+    let sealed = std.bytes.Bytes.into_vec(move bytes)
+    total.update(sealed)
+    if std.enc.hex_str(ftll.link.sha256(sealed) catch { _ => fail damaged() }) != entry.sha256 { fail damaged() }
+    let key = bundle_key(passphrase,manifest.kdf)?
+    defer key.zeroize()
+    let end = sealed.len()-16
+    let tag = sealed.slice(end,sealed.len())
+    let plain = bundle_cipher(key,manifest.log,sealed[12..end],sealed[0..12],mut tag,false)?
+    defer plain.zeroize()
+    std.json.decode_bytes<Identity>(plain) catch { _ => fail damaged() }
+}
+
+priv fn install_identity(stage: str, log: str, identity: Identity) -> Option<ftll.keychain.Store> needs { BundleHost } fails { Rejected, std.sys.IoError } {
+    let paths: Set<str> = Set.new()
+    for file in identity.files {
+        let path = file.first
+        if path != "iroh.key" && path != "tls/cert.der" && path != "tls/key.der" { fail damaged() }
+        if !paths.insert(path.clone()) { fail damaged() }
+        if path.starts_with("tls/") && !std.sys.Fs.exists("$stage/tls")? { std.sys.Fs.create_dir_mode("$stage/tls",448)? }
+        let data = std.enc.hex_decode_vec(file.second) catch { _ => fail damaged() }
+        defer data.zeroize()
+        ftll.link.write_private("$stage/$path",data)?
+    }
+    let vault = std.sys.Fs.exists("$stage/$VAULT_DB")?
+    if identity.vault.is_some() != vault || identity.vault_sha256.is_some() != vault { fail damaged() }
+    if identity.vault is .Some(value) {
+        let digest = ftll.link.file_digest("$stage/$VAULT_DB") catch { _ => fail damaged() }
+        if identity.vault_sha256 != .Some(digest.clone()) { fail damaged() }
+        ftll.link.write_private("$stage/vault/key",value)?
+    }
+    let .Some(key) = identity.key else { return .None }
+    let account = "config-secrets:$log"
+    let chain = ftll.keychain.open(stage)
+    let existing = chain.get(account) catch { _ => fail key_failure() }
+    if existing is .Some(bytes) {
+        defer bytes.zeroize()
+        let text = std.text.from_utf8_slice(bytes) catch { _ => fail damaged() }
+        defer text.zeroize()
+        if text.trim_view() != key { fail Rejected { code: "conflict", message: "The keychain already holds another key for this Construct" } }
+        return .Some(chain.store)
+    }
+    .Some(chain.set(account,key) catch { _ => fail key_failure() })
+}
+
+priv fn vacant(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, Rejected } {
+    if std.sys.Fs.exists(dir)? && (std.sys.Fs.lstat(dir)?.kind != .Dir || !std.sys.Fs.list(dir)?.is_empty()) {
+        fail Rejected { code: "conflict", message: "Import needs a new or empty directory" }
+    }
+}
+
+pub fn import_bundle(file: str, dir: str, passphrase: str) -> BundleResult needs { BundleHost } fails { Rejected, std.sys.IoError, ftll.store.Error, std.Malformed, std.json.Bad } {
+    vacant(dir)?
+    let parent = bundle_parent(dir)
+    std.sys.Fs.make_dir_all(parent)?
+    let input = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let total = std.crypto.Sha256.new()
+    let (manifest,offset) = bundle_head(input,mut total)?
+    let identity = unseal_identity(input,offset,manifest,passphrase,mut total)?
+    defer erase_identity(move identity)
+    let stage = "$parent/.import-${fresh(16)?}"
+    std.sys.Fs.create_dir_mode(stage,448)?
+    errdefer { let _ = try std.sys.Fs.remove_tree(stage) }
+    let at = offset + manifest.entries[0].size
+    for i in 1..manifest.entries.len() {
+        let entry = manifest.entries[i]
+        let path = "$stage/${entry.path}"
+        let folder = bundle_parent(path)
+        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder,448)? }
+        let out = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.ReadWriteCreateNew,384)?
+        defer std.sys.Fs.close_quiet(move out)
+        if copy_range(input,.Some(out),at,entry.size,mut total)? != entry.sha256 { fail damaged() }
+        std.sys.Fs.sync(out,.Stable)?
+        at += entry.size
+    }
+    let end = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(input,at,80,mut end)?
+    if (std.bytes.to_str(end) ?? "") != "END ${checksum(total)}\n" { fail damaged() }
+    let db = ftll.store.connect("$stage/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    db.batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF")?
+    if db.strings("PRAGMA quick_check",[])? != ["ok"] || db.log()? != manifest.log { fail damaged() }
+    let keychain = install_identity(stage,manifest.log,identity)?
+    for folder in ["mirrors","blobs","vault","tls","keychain"] {
+        if std.sys.Fs.exists("$stage/$folder")? { sync_dir("$stage/$folder")? }
+    }
+    sync_dir(stage)?
+    vacant(dir)?
+    std.sys.Fs.rename(stage,dir)?
+    sync_dir(parent)?
+    BundleResult { log: manifest.log.clone(), entries: manifest.entries.len(), bytes: at-offset, moved: manifest.moved, keychain }
+}
