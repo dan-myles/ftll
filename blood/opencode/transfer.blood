@@ -1,0 +1,42 @@
+namespace ftll.opencode
+
+pub fn export_session(c: Client, id: str) -> Vec<u8> needs { Network } fails { Error } {
+    let reply = call(c, .Get, "experimental/${path_for(id)?}/export", "")?
+    let data = reply.get("data") catch { _ => fail .Invalid }
+    std.bytes.of_str(data.encode())
+}
+
+pub fn import_history(c: Client, bytes: [u8], directory: str) -> str needs { Network } fails { Error } {
+    if bytes.len() > RESPONSE_BYTES { fail .Invalid }
+    let data = std.json.Value.parse_bytes(bytes) catch { _ => fail .Invalid }
+    let messages = field(data, "messages")
+    if !messages.is_array() { fail .Invalid }
+    let info = field(data, "info")
+    let id = string(info, "id")
+    if !is_segment(id) { fail .Invalid }
+    let location = raw(std.json.encode(Location { directory: directory.clone() }))?
+    let target = std.json.object()
+    if info is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != "location" && key != "subpath" { target.push(key, values.get(i)) }
+        }
+    }
+    target.push("location", location)
+    let body = std.json.object()
+    body.push("info", target.finish())
+    body.push("messages", messages)
+    body.push("location", location)
+    let reply = call(c, .Post, "experimental/session/import", body.finish().encode()) catch {
+        Error.Http(409) => call(c, .Get, path_for(id)?, "")?,
+        e => fail e,
+    }
+    let imported = field(field(reply, "data"), "id").as_str() ?? id
+    if !is_segment(imported) { fail .Invalid }
+    imported
+}
+
+pub fn handoff(c: Client, session: str, brief: str) needs { Network } fails { Error } {
+    let text = "This conversation moved here from another machine. Its earlier turns aren't in this session's history; this brief of them is. Go on from it as if you had been there.\n\n$brief"
+    instruction(c, session, "ftll-handoff", .Some(text))?
+}

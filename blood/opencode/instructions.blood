@@ -1,0 +1,100 @@
+namespace ftll.opencode
+
+priv const ENTRY_LIMIT: u64 = 256 * 1024 - 1024
+priv const INSTRUCTIONS: str = "ftll.project-instructions"
+
+priv fn directories(directory: str, home: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let start = std.sys.Fs.resolve(directory) catch { _ => fail .Invalid }
+    let boundary = std.sys.Fs.resolve(home) ?? ""
+    let inside = !boundary.is_empty() && (start == boundary || start.starts_with("$boundary/"))
+    let folders: Vec<str> = []
+    let folder = start.clone()
+    loop {
+        folders.push(folder.clone())
+        if inside {
+            if folder == boundary { return folders }
+        } else if (std.sys.Fs.exists("$folder/.git") ?? false) || (std.sys.Fs.exists("$folder/.hg") ?? false) {
+            return folders
+        }
+        if folder == "/" { return [start] }
+        folder = std.path.parent(folder) catch { NotFound { .. } => return [start] }
+    }
+}
+
+priv fn blocks(directory: str, home: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let total: u64 = 0
+    let result: Vec<str> = []
+    for dir in directories(directory, home)? {
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            let path = "$dir/$name"
+            let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024) catch { std.sys.IoError { .. } => continue }
+            let text = std.text.from_utf8_lossy(bytes.view_of())
+            let offset: u64 = if text.starts_with("﻿") { 3 } else { 0 }
+            total += text.len() - offset
+            if total > 1024 * 1024 { return result }
+            result.push("Instructions from: $path\n${text[offset..text.len()]}")
+            break
+        }
+    }
+    result
+}
+
+priv fn chunks(files: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    let current = ""
+    for block in files {
+        let combined = if current.is_empty() { block.clone() } else { "$current\n\n$block" }
+        if std.json.encode(combined).len() <= ENTRY_LIMIT {
+            current = move combined
+            continue
+        }
+        if !current.is_empty() { result.push(move current); current = "" }
+        let at: u64 = 0
+        let size: u64 = 2
+        while at < block.len() {
+            let end = block.floor_char_boundary(std.num.min(at + ENTRY_LIMIT / 6, block.len()))
+            let piece = block[at..end]
+            let n = std.json.encode(piece).len() - 2
+            if size + n > ENTRY_LIMIT {
+                result.push(move current)
+                current = ""
+                size = 2
+            }
+            current.push(piece)
+            size += n
+            at = end
+        }
+    }
+    if !current.is_empty() { result.push(move current) }
+    result
+}
+
+priv fn replace_entries(c: Client, id: str, entries: Vec<str>) needs { Network } fails { Error } {
+    let held = list(c, "experimental/${path_for(id)?}/instructions/entries")?
+    let wanted: Set<str> = Set.new()
+    for i in 0..entries.len() {
+        let key = if i < 9 { "$INSTRUCTIONS.0${i + 1}" } else { "$INSTRUCTIONS.${i + 1}" }
+        instruction(c, id, key, .Some(entries[i].clone()))?
+        let _ = wanted.insert(move key)
+    }
+    for entry in held {
+        let key = string(entry, "key")
+        if (key == INSTRUCTIONS || key.starts_with("$INSTRUCTIONS.")) && !wanted.contains(key) {
+            instruction(c, id, key, .None)?
+        }
+    }
+}
+
+pub fn refresh(c: Client, id: str, directory: str) needs { Network, std.sys.Fs, std.sys.Env } fails { Error } {
+    let desired = chunks(blocks(directory, std.sys.Env.var("HOME") ?? "")?)
+    for attempt in 0..3 {
+        replace_entries(c, id, desired) catch {
+            e => {
+                if attempt == 2 { fail e }
+                std.sys.Clock.sleep(std.time.millis(250))
+                continue
+            },
+        }
+        return
+    }
+}

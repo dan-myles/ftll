@@ -1,0 +1,174 @@
+namespace ftll.opencode
+
+priv fn path_for(id: str) -> str fails { Error } {
+    if !is_segment(id) { fail .Invalid }
+    "session/$id"
+}
+
+priv fn raw(value: str) -> std.json.Value fails { Error } {
+    std.json.Value.parse(value) catch { _ => fail .Invalid }
+}
+
+priv fn one(key: str, value: std.json.Value) -> str {
+    let o = std.json.object()
+    o.push(key, value)
+    o.finish().encode()
+}
+
+pub fn set_rules(c: Client, id: str, rules: Vec<Rule>) needs { Network } fails { Error } {
+    let path = path_for(id)?
+    let _ = call(c, .Patch, path, one("permissions", raw(std.json.encode(rules))?))?
+    confirm_rules(c, id, rules)?
+}
+
+pub fn instruction(c: Client, session: str, key: str, value: Option<str>)
+    needs { Network } fails { Error } {
+    if !is_segment(key) { fail .Invalid }
+    let base = "experimental/${path_for(session)?}/instructions/entries"
+    for pass in 0..2 {
+        let entries = list(c, base)?
+        let held: Option<str> = .None
+        for entry in entries {
+            if string(entry, "key") == key { held = field(entry, "value").as_str() }
+        }
+        if held == value { return }
+        if pass == 1 { fail .Invalid }
+        if value is .Some(text) {
+            let _ = call(c, .Put, "$base/$key", one("value", .Str { value: text.clone() }))?
+        } else {
+            let _ = call(c, .Delete, "$base/$key", "")?
+        }
+    }
+}
+
+pub fn set_context(c: Client, session: str, context: Option<ftll.protocol.hub.project.Context>)
+    needs { Network } fails { Error } {
+    let rules = fixed_rules()
+    let value: Option<str> = .None
+    if context is .Some(ctx) {
+        value = .Some(ctx.text.clone())
+        if ctx.role is .Pm || ctx.role is .Dream || ctx.role is .Captain {
+            for action in ["shell", "edit"] {
+                rules.push(Rule { action: action.clone(), effect: "deny" })
+            }
+        }
+    }
+    set_rules(c, session, rules)?
+    instruction(c, session, "ftll-project", value)?
+}
+
+pub fn answer_form(c: Client, id: str, request_id: str, answers: Option<Map<str, Vec<str>>>)
+    needs { Network } fails { Error } {
+    if !is_segment(request_id) { fail .Invalid }
+    let path = "${path_for(id)?}/form/$request_id"
+    let .Some(values) = answers else {
+        let message = component("The user dismissed this question. Continue without an answer.")
+        let _ = call(c, .Delete, "$path?message=$message", "")?
+        return
+    }
+    let form = field(call(c, .Get, path, "")?, "data")
+    if string(field(form, "state"), "status") != "pending" { fail .Http(404) }
+    let answer = std.json.object()
+    for item in rows(form, "fields") {
+        let key = string(item, "key")
+        let .Some(given) = values.get_view(key) else { continue }
+        let trimmed: Vec<str> = []
+        for s in given {
+            let text = s.trim()
+            if !text.is_empty() { trimmed.push(move text) }
+        }
+        if string(item, "type") == "multiselect" {
+            answer.push(key, raw(std.json.encode(trimmed))?)
+        } else if !trimmed.is_empty() {
+            answer.push(key, .Str { value: std.text.join(trimmed, ", ") })
+        }
+    }
+    let _ = call(c, .Post, "$path/reply", one("answer", answer.finish()))?
+}
+
+pub fn run_command(c: Client, id: str, name: str, arguments: str) needs { Network } fails { Error } {
+    let body: Map<str, str> = Map.new()
+    body.insert("name", name.clone())
+    body.insert("text", arguments.clone())
+    let _ = call(c, .Post, "${path_for(id)?}/command", std.json.encode(body))?
+}
+
+pub fn compact(c: Client, id: str) needs { Network } fails { Error } {
+    let _ = call(c, .Post, "${path_for(id)?}/compact", "{}")?
+}
+
+pub fn rewind(c: Client, id: str, message: ftll.backend.MessageRef) needs { Network } fails { Error } {
+    let path = "${path_for(id)?}/revert"
+    let o = std.json.object()
+    o.push("messageID", .Str { value: message.value.clone() })
+    o.push("files", .Bool { value: false })
+    let _ = call(c, .Post, "$path/stage", o.finish().encode())?
+    let _ = call(c, .Post, "$path/commit", "")?
+}
+
+pub fn withdraw(c: Client, id: str, message: ftll.backend.MessageRef) needs { Network } fails { Error } {
+    if !is_segment(message.value) { fail .Invalid }
+    let _ = call(c, .Delete, "${path_for(id)?}/inbox/${message.value}", "")?
+}
+
+pub fn set_title(c: Client, id: str, title: str) needs { Network } fails { Error } {
+    let path = path_for(id)?
+    let _ = call(c, .Patch, path, one("title", .Str { value: title.clone() }))?
+    if string(field(call(c, .Get, path, "")?, "data"), "title") != title { fail .Invalid }
+}
+
+pub fn delete_session(c: Client, id: str) needs { Network } fails { Error } {
+    let _ = call(c, .Delete, path_for(id)?, "")?
+}
+
+priv fn usage(data: std.json.Value) -> Option<ftll.protocol.TokenUsage> {
+    let t = field(data, "tokens")
+    let cache = field(t, "cache")
+    .Some(ftll.protocol.TokenUsage {
+        input: field(t, "input").as_u64()?, output: field(t, "output").as_u64()?,
+        reasoning: field(t, "reasoning").as_u64()?, cache_read: field(cache, "read").as_u64()?,
+        cache_write: field(cache, "write").as_u64()?, cost: field(data, "cost").as_f64() ?? 0.0,
+    })
+}
+
+pub fn generate(c: Client, id: str, prompt: str, model: Option<str>) -> ftll.backend.Generated
+    needs { Network } fails { Error } {
+    let path = "${path_for(id)?}/generate"
+    let body = std.json.object()
+    body.push("prompt", .Str { value: prompt.clone() })
+    if model is .Some(name) {
+        path = "experimental/generate/text"
+        body.push("model", raw(std.json.encode(model_ref(name, .None)?))?)
+    }
+    let data = field(call(c, .Post, path, body.finish().encode())?, "data")
+    let .Some(text) = field(data, "text").as_str() else { fail .Invalid }
+    ftll.backend.Generated { text, usage: if model is .None { usage(data) } else { .None } }
+}
+
+pub fn fork_session(c: Client, session: str, point: ftll.backend.ForkPoint)
+    -> ftll.backend.Forked needs { Network } fails { Error } {
+    let source = history(c, session, .None)?
+    let kept: Vec<str> = []
+    let before: Option<str> = .None
+    for i in 0..source.len() {
+        let msg = source[source.len() - i - 1]
+        if string(msg, "type") != "user" { continue }
+        let id = string(msg, "id")
+        if before is .None && point.later.contains(id) { before = .Some(id.clone()) }
+        if (before is .None) != point.keep.contains(id) { fail .Invalid }
+        if before is .None { kept.push(move id) }
+    }
+    let body = one("before", raw(std.json.encode(before))?)
+    let result = call(c, .Post, "${path_for(session)?}/fork", body)?
+    let id = string(field(result, "data"), "id")
+    let copies = history(c, id, .None)?
+    let messages: Vec<(str, str)> = []
+    for i in 0..copies.len() {
+        let msg = copies[copies.len() - 1 - i]
+        if string(msg, "type") != "user" { continue }
+        if messages.len() >= kept.len() { fail .Invalid }
+        messages.push((kept[messages.len()].clone(), string(msg, "id")))
+    }
+    if messages.len() != kept.len() { fail .Invalid }
+    ftll.backend.Forked { session: ftll.backend.SessionId { value: id }, messages }
+}
