@@ -85,8 +85,8 @@ priv fn replace_entries(c: Client, id: str, entries: Vec<str>) needs { Network }
     }
 }
 
-pub fn refresh(c: Client, id: str, directory: str) needs { Network, std.sys.Fs, std.sys.Env } fails { Error } {
-    let desired = chunks(blocks(directory, std.sys.Env.var("HOME") ?? "")?)
+pub fn refresh(c: Client, id: str, directory: str, home: str) needs { Network, std.sys.Fs } fails { Error } {
+    let desired = chunks(blocks(directory, home)?)
     for attempt in 0..3 {
         replace_entries(c, id, desired) catch {
             e => {

@@ -1,6 +1,6 @@
 namespace ftll.opencode
 
-priv fn connected(c: Client) -> http.HttpStream needs { Network } fails { Error } {
+priv fn connected(c: Client) -> http.HttpStream needs { Network, http.Tls } fails { Error } {
     let stream = subscribe(c)?
     errdefer http.HttpStream.close(move stream)
     let parser = http.SseParser.new()
@@ -13,7 +13,7 @@ priv fn connected(c: Client) -> http.HttpStream needs { Network } fails { Error 
 priv enum Goal { Reply, Permission, Kill, Interrupt }
 
 priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str, text: str, goal: Goal)
-    needs { Network, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    needs { Network, http.Tls, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let parser = http.SseParser.new()
     send(c, session, id, ftll.backend.prompt(text))?
     let began = std.sys.Clock.now()
@@ -60,7 +60,7 @@ priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str,
 }
 
 priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
-    needs { Network, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random }
+    needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random }
     fails { Error, std.sys.IoError } {
     let server = start(config)?
     defer stop(move server)
@@ -81,7 +81,7 @@ priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
 }
 
 priv fn exercise(config: ServerConfig)
-    needs { Network, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs }
+    needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs }
     fails { Error, std.sys.IoError } {
     std.sys.write_text("${config.home}/sample.txt", "ORCHID")?
     let ids = Ids {}
@@ -92,7 +92,11 @@ priv fn exercise(config: ServerConfig)
     let c = replacement.api.clone()
     let stream = connected(c)?
     defer http.HttpStream.close(move stream)
-    let snapshots = recover(c, [session.clone()])?
+    let state = State { normal: c.clone(), restricted: .Some(c.clone()) }
+    let key = ftll.backend.SessionId { value: "$RESTRICTED$session" }
+    state.know(key, .None)
+    let .Some(tracked) = state.tracked.get_view(key.value) else { fail Error.Invalid }
+    let snapshots = recover(c, [tracked.root.clone()])?
     let root = snapshots[0]
     let found = false
     for message in root.history {

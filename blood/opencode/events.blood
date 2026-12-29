@@ -1,6 +1,6 @@
 namespace ftll.opencode
 
-pub fn subscribe(c: Client) -> http.HttpStream needs { Network } fails { Error } {
+pub fn subscribe(c: Client) -> http.HttpStream needs { Network, http.Tls } fails { Error } {
     let req = request(c, .Get, "event")?.with_timeout(http.ClientTimeout {
         connect_ms: 5000, headers_ms: 10000, idle_ms: 45000, total_ms: 0,
     })
@@ -13,7 +13,7 @@ pub fn subscribe(c: Client) -> http.HttpStream needs { Network } fails { Error }
 }
 
 pub fn next_event(mut stream: http.HttpStream, mut parser: http.SseParser) -> std.json.Value
-    needs { Network } fails { Error } {
+    needs { Network, http.Tls } fails { Error } {
     let item = stream.next_sse(mut parser) catch { _ => fail .Gap }
     let .Some(event) = item else { fail .Gap }
     std.json.Value.parse(event.data) catch { _ => fail .Gap }

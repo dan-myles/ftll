@@ -1,0 +1,95 @@
+namespace ftll.opencode
+
+priv fn strings(data: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for value in rows(data, key) {
+        if value.as_str() is .Some(s) { out.push(move s) }
+    }
+    out
+}
+
+priv fn questions(form: std.json.Value) -> Vec<ftll.protocol.Question> {
+    let result: Vec<ftll.protocol.Question> = []
+    for f in rows(form, "fields") {
+        if field(f, "hidden").as_bool() == .Some(true) || !rows(f, "when").is_empty() { return [] }
+        let multiple = string(f, "type") == "multiselect"
+        if !multiple && string(f, "type") != "string" { return [] }
+        let .Some(key) = field(f, "key").as_str() else { return [] }
+        let options: Vec<ftll.protocol.QuestionOption> = []
+        for opt in rows(f, "options") {
+            let .Some(value) = field(opt, "value").as_str() else { continue }
+            options.push(ftll.protocol.QuestionOption {
+                label: field(opt, "label").as_str() ?? value.clone(),
+                description: field(opt, "description").as_str(), value,
+            })
+        }
+        let header = string(f, "title").trim()
+        if header.is_empty() { header = "Question ${result.len() + 1}" }
+        let description = string(f, "description").trim()
+        result.push(ftll.protocol.Question {
+            key, multiple, question: if description.is_empty() { header.clone() } else { description },
+            header, custom: options.is_empty() || field(f, "custom").as_bool() == .Some(true),
+            required: field(f, "required").as_bool() == .Some(true)
+                || (multiple && (field(f, "minItems").as_u64() ?? 0) > 0),
+            options,
+        })
+    }
+    result
+}
+
+priv fn form_item(data: std.json.Value, answers: Option<Map<str, Vec<str>>>, subagent: Option<str>)
+    -> ftll.protocol.TurnItemBody {
+    .UserInputRequest {
+        request: ftll.protocol.ApprovalId { value: string(data, "id") },
+        title: field(data, "title").as_str() ?? "Questions", questions: questions(data),
+        answers: answers.clone(), subagent: subagent.clone(),
+    }
+}
+
+priv fn approval_item(data: std.json.Value, decision: Option<ftll.protocol.ApprovalDecision>, subagent: Option<str>)
+    -> ftll.protocol.TurnItemBody {
+    let (action, reason) = permission_action(data)
+    let metadata = field(data, "metadata")
+    let resources = strings(data, "resources")
+    let patches: Vec<str> = []
+    for file in rows(metadata, "files") {
+        if field(file, "file").as_str() is .Some(path) && !resources.contains(path) { resources.push(move path) }
+        if field(file, "patch").as_str() is .Some(patch) { patches.push(move patch) }
+    }
+    if action == "ftll_thread" && field(field(metadata, "input"), "action").as_str() is .Some(op) {
+        resources = [op]
+    }
+    let diff: Option<str> = .None
+    if !patches.is_empty() {
+        let text = std.text.join(patches, "\n")
+        if text.len() > 524288 {
+            let end: u64 = 524288
+            while end > 0 && text.byte(end) != 10 { end -= 1 }
+            text = "${text[0..end]}\n… ${(text.len() - end) / 1024} KB more of this diff not shown"
+        }
+        diff = .Some(move text)
+    }
+    let kind: ftll.protocol.ApprovalKind = match action {
+        "shell" | "bash" => .Command,
+        "edit" | "write" | "patch" | "apply_patch" | "multiedit" => .FileEdit,
+        _ => .Other,
+    }
+    .ApprovalRequest {
+        approval: ftll.protocol.ApprovalId { value: string(data, "id") },
+        action, kind, reason, decision, resources, diff, subagent: subagent.clone(), always: strings(data, "save"),
+    }
+}
+
+priv fn asker(c: Client, root: str, kind: str, id: ftll.protocol.ApprovalId) -> str
+    needs { Network } fails { Error } {
+    if !is_segment(id.value) { fail .Invalid }
+    for session in session_tree(c, root)? {
+        let response = call(c, .Get, "session/$session/$kind/${id.value}", "") catch {
+            Error.Http(404) => continue,
+            e => fail e,
+        }
+        let data = field(response, "data")
+        if string(data, "id") == id.value && string(data, "sessionID") == session { return session.clone() }
+    }
+    fail .Http(404)
+}

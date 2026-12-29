@@ -1,0 +1,221 @@
+namespace ftll.opencode
+
+pub const RESTRICTED: str = "restricted:"
+
+test "restricted sessions are known to their own server" {
+    let state = State { normal: client(1, "") }
+    state.know(ftll.backend.SessionId { value: "ses_a" }, .None)
+    state.know(ftll.backend.SessionId { value: "restricted:ses_b" }, .None)
+    let native = state.tracked.get("ses_a")?
+    let waiting = state.tracked.get("restricted:ses_b")?
+    assert !native.restricted && native.root == "ses_a"
+    assert !state.tracked.contains("ses_b")
+    assert waiting.restricted && waiting.root == "ses_b" && waiting.mark is .None
+}
+
+priv struct Request {
+    pub session: str,
+    pub form: bool,
+    pub data: std.json.Value,
+}
+
+priv struct Tool {
+    pub name: str,
+    pub input: std.json.Value = .Null,
+}
+
+pub struct Tracker {
+    pub root: str,
+    pub restricted: bool,
+    pub mark: Option<str> = .None,
+    pub run: Option<ftll.protocol.RunId> = .None,
+    pub prompt: Option<str> = .None,
+    pub children: Map<str, str> = Map.new(),
+    priv cards: Map<str, str> = Map.new(),
+    priv open: Map<str, Request> = Map.new(),
+    priv settled: Map<str, bool> = Map.new(),
+    priv text: Map<str, str> = Map.new(),
+    priv tools: Map<str, Tool> = Map.new(),
+}
+
+priv fn emit(t: Tracker, move kind: ftll.backend.BackendEventKind) needs { ftll.backend.EventSink } {
+    let value = if t.restricted { "$RESTRICTED${t.root}" } else { t.root.clone() }
+    ftll.backend.EventSink.emit(ftll.backend.BackendEvent {
+        session: ftll.backend.SessionId { value }, run: t.run.clone(), kind: move kind,
+    })
+}
+
+priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { ftll.backend.EventSink } {
+    if t.run is .None { return }
+    emit(t, .RunFinished { outcome: move outcome })
+    t.run = .None
+    t.prompt = .None
+    t.text.clear()
+    t.tools.clear()
+}
+
+priv fn item(t: Tracker, id: str, key: str, status: ftll.protocol.ItemStatus, move body: ftll.protocol.TurnItemBody)
+    needs { ftll.backend.EventSink } {
+    let child = id != t.root
+    let parent: Option<str> = if child { .Some(t.cards.lookup(id) ?? "unclaimed:$id") } else { .None }
+    emit(t, .Item {
+        key: if child { "$id/$key" } else { key.clone() }, status, body: move body, parent,
+    })
+}
+
+priv fn request_item(t: Tracker, req: Request, status: ftll.protocol.ItemStatus, response: std.json.Value)
+    needs { ftll.backend.EventSink } {
+    let data = req.data
+    let id = string(data, "id")
+    let agent = t.children.lookup(req.session)
+    if req.form {
+        let answer = field(response, "answer")
+        let given: Option<Map<str, Vec<str>>> = .None
+        if answer is .Object { keys, values } {
+            let result: Map<str, Vec<str>> = Map.new()
+            for i in 0..keys.len() {
+                let key = keys.get(i)
+                let v = values.get(i)
+                if v.is_array() { result.insert(key.clone(), strings(answer, key)) }
+                else { result.insert(key.clone(), [v.as_str() ?? v.encode()]) }
+            }
+            given = .Some(move result)
+        }
+        item(t, req.session, "question:$id", status, form_item(data, given, agent))
+    } else {
+        let decision: Option<ftll.protocol.ApprovalDecision> = match string(response, "reply") {
+            "once" => .Some(.Once), "always" => .Some(.Always), "reject" => .Some(.Reject), _ => .None,
+        }
+        item(t, req.session, "approval:$id", status, approval_item(data, decision, agent))
+    }
+}
+
+priv fn ask(mut t: Tracker, id: str, data: std.json.Value, form: bool, confirmed: bool)
+    needs { ftll.backend.EventSink } {
+    let key = string(data, "id")
+    if !is_segment(key) || t.open.contains(key) { return }
+    if confirmed { let _ = t.settled.remove(key) }
+    if t.settled.contains(key) { return }
+    let req = Request { session: id.clone(), form, data: data.clone() }
+    request_item(t, req, .Running, .Null)
+    t.open.insert(move key, move req)
+}
+
+priv fn settle(mut t: Tracker, key: str, data: std.json.Value, status: ftll.protocol.ItemStatus)
+    needs { ftll.backend.EventSink } {
+    if t.open.remove(key) is .Some(req) { request_item(t, req, status, data) }
+    t.settled.insert(key.clone(), true)
+    if t.settled.len() > 4096 {
+        let oldest = t.settled.keys_view()[0].clone()
+        let _ = t.settled.shift_remove(oldest)
+    }
+}
+
+priv fn text_item(t: Tracker, id: str, key: str, text: str, reasoning: bool, streaming: bool)
+    needs { ftll.backend.EventSink } {
+    let status: ftll.protocol.ItemStatus = if streaming { .Running } else { .Completed }
+    if reasoning { item(t, id, key, status, .Reasoning { text: text.clone(), streaming }) }
+    else { item(t, id, key, status, .AssistantMessage { text: text.clone(), streaming }) }
+}
+
+priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.Value,
+    status: ftll.protocol.ItemStatus) needs { ftll.backend.EventSink } {
+    let input = tool.input
+    let output = field(data, "output").as_str()
+    let meta = field(data, "metadata")
+    let body: ftll.protocol.TurnItemBody = match tool.name {
+        "shell" | "bash" => .CommandExecution {
+            command: string(input, "command"), output, exit_code: .None,
+        },
+        "edit" | "write" | "patch" | "apply_patch" | "multiedit" => .FileChange {
+            path: field(input, "filePath").as_str() ?? string(input, "path"), diffs: [],
+        },
+        "subagent" | "task" => {
+            let child = string(meta, "sessionID")
+            let agent = string(input, "subagent_type")
+            if is_segment(child) {
+                t.children.insert(child.clone(), agent.clone())
+                t.cards.insert(child.clone(), key.clone())
+            }
+            .Subagent { session: child, agent, description: string(input, "description"),
+                prompt: string(input, "prompt"), result: output }
+        },
+        _ => .Tool { name: tool.name.clone(), input: input.encode(), output, images: [], metadata: .None },
+    }
+    item(t, id, key, status, body)
+}
+
+pub fn Tracker.apply(mut t: Tracker, event: std.json.Value) needs { ftll.backend.EventSink } {
+    let kind = string(event, "type")
+    let data = field(event, "data")
+    let form = field(data, "form")
+    let id = if kind == "form.created" { string(form, "sessionID") } else { string(data, "sessionID") }
+    if kind == "session.created" {
+        let parent = string(data, "parentID")
+        if (parent == t.root || t.children.contains(parent)) && is_segment(id) {
+            t.children.insert(id.clone(), string(data, "agent"))
+        }
+        return
+    }
+    if kind == "permission.replied" { settle(mut t, string(data, "requestID"), data, .Completed); return }
+    if kind == "form.replied" || kind == "form.cancelled" { settle(mut t, string(data, "id"), data, .Completed); return }
+    if id != t.root && !t.children.contains(id) { return }
+    let prefix = if id == t.root { "" } else { "$id/" }
+    match kind {
+        "permission.asked" => ask(mut t, id, data, false, false),
+        "form.created" => ask(mut t, id, form, true, false),
+        "session.renamed" if id == t.root => emit(t, .Renamed { title: string(data, "title") }),
+        "session.execution.succeeded" if id == t.root => finish(mut t, .Completed),
+        "session.execution.failed" if id == t.root => finish(mut t, .Failed { message: "OpenCode execution failed" }),
+        "session.execution.interrupted" if id == t.root => finish(mut t, .Interrupted { reason: "Interrupted" }),
+        "session.execution.started" if id == t.root && t.run is .None => {
+            let event_id = string(event, "id")
+            if !event_id.is_empty() {
+                t.run = .Some(ftll.protocol.RunId { value: "opencode:$event_id" })
+                emit(t, .RunStarted)
+            }
+        },
+        "session.step.ended" => {
+            if usage(data) is .Some(count) {
+                emit(t, .Usage { context_tokens: count.input + count.output + count.cache_read + count.cache_write })
+            }
+        },
+        _ if kind.starts_with("session.text.") || kind.starts_with("session.reasoning.") => {
+            let reasoning = kind.starts_with("session.reasoning.")
+            let what = if reasoning { "reasoning" } else { "text" }
+            let message = string(data, "assistantMessageID")
+            let ordinal = field(data, "ordinal").as_u64() ?? 0
+            let key = "$what:$message:$ordinal"
+            let full = "$prefix$key"
+            if kind.ends_with(".ended") {
+                let text = field(data, "text").as_str() ?? (t.text.lookup(full) ?? "")
+                let _ = t.text.remove(full)
+                text_item(t, id, key, text, reasoning, false)
+            } else {
+                if !t.text.contains(full) {
+                    text_item(t, id, key, "", reasoning, true)
+                    t.text.insert(full.clone(), "")
+                }
+                if kind.ends_with(".delta") {
+                    let text = string(data, "delta")
+                    let accumulated = t.text.remove(full) ?? ""
+                    accumulated.push(text)
+                    t.text.insert(full.clone(), move accumulated)
+                    emit(t, .TextDelta { key: full, text })
+                }
+            }
+        },
+        _ if kind.starts_with("session.tool.") => {
+            let key = "tool:${string(data, "id")}"
+            let full = "$prefix$key"
+            let tool = t.tools.remove(full) ?? Tool { name: field(data, "name").as_str() ?? "tool" }
+            if kind == "session.tool.called" { tool.input = field(data, "input") }
+            let status: ftll.protocol.ItemStatus = match kind {
+                "session.tool.success" => .Completed, "session.tool.failed" => .Failed, _ => .Running,
+            }
+            tool_item(mut t, id, key, tool, data, status)
+            if status == .Running { t.tools.insert(move full, move tool) }
+        },
+        _ => (),
+    }
+}

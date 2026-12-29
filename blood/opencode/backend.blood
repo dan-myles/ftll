@@ -1,0 +1,281 @@
+namespace ftll.opencode
+
+pub struct State {
+    pub normal: Client,
+    pub restricted: Option<Client> = .None,
+    pub tracked: Map<str, Tracker> = Map.new(),
+    priv ids: Ids = Ids {},
+}
+
+pub fn State.know(mut s: State, session: ftll.backend.SessionId, mark: Option<str>) {
+    let restricted = session.value.starts_with(RESTRICTED)
+    let root = if restricted { session.value[RESTRICTED.len()..session.value.len()].clone() }
+        else { session.value.clone() }
+    s.tracked.insert(session.value.clone(), Tracker { root, restricted, mark: mark.clone() })
+}
+
+priv fn backend_error(e: Error) -> ftll.backend.BackendError {
+    match e {
+        .Http(code) => .Refused("OpenCode returned HTTP $code"),
+        .Busy => .Busy,
+        .Version => .Other("FTLL requires OpenCode $OPENCODE_VERSION"),
+        .Startup => .NotRunning("OpenCode"),
+        .Transport | .Gap => .Io("OpenCode connection lost"),
+        .Invalid => .Other("Invalid OpenCode request or response"),
+        .Entropy => .Other("Could not create an OpenCode ID"),
+        .Unsupported => .Unsupported { backend: "opencode", feature: "provider usage" },
+        .Login => .Refused("OpenCode could not confirm this thread’s login."),
+    }
+}
+
+priv fn answer_error(e: Error, id: ftll.protocol.ApprovalId) -> ftll.backend.BackendError {
+    if e is .Http(404) { return .RequestGone(id.clone()) }
+    backend_error(e)
+}
+
+priv fn release_state(move state: std.sync.Shared<std.sync.Mutex<State>>) {
+    std.sync.Shared.release_mutex(move state)
+}
+
+priv struct Route { pub api: Client, pub id: str, pub restricted: bool }
+
+priv fn route(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId)
+    -> Route fails { ftll.backend.BackendError } {
+    let restricted = session.value.starts_with(RESTRICTED)
+    let id = if restricted { session.value[RESTRICTED.len()..session.value.len()].clone() } else { session.value.clone() }
+    if !is_segment(id) { fail .UnknownSession(session.clone()) }
+    let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
+        if restricted { s.restricted.clone() } else { .Some(s.normal.clone()) }
+    }
+    let .Some(client) = api else { fail .NotRunning("restricted OpenCode") }
+    Route { api: client, id, restricted }
+}
+
+priv fn begin(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
+    run: ftll.protocol.RunId, prompt: Option<str>) fails { ftll.backend.BackendError } {
+    let conflict = std.sync.Shared.with_mutex(shared) { mut s =>
+        if !s.tracked.contains(session.value) { s.know(session, .None) }
+        let .Some(tracker) = s.tracked.remove(session.value) else { return true }
+        let busy = tracker.run is .Some(previous) && previous != run
+        if !busy {
+            tracker.run = .Some(run.clone())
+            if prompt is .Some(_) { tracker.prompt = prompt.clone() }
+        }
+        s.tracked.insert(session.value.clone(), move tracker)
+        busy
+    }
+    if conflict { fail .Busy }
+}
+
+priv fn rejected(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
+    run: ftll.protocol.RunId, e: Error) -> ftll.backend.BackendError {
+    if e is .Transport || e is .Gap { return .InDoubt }
+    std.sync.Shared.with_mutex(shared) { mut s =>
+        if s.tracked.remove(session.value) is .Some(t) {
+            if t.run == .Some(run.clone()) { t.run = .None; t.prompt = .None }
+            s.tracked.insert(session.value.clone(), move t)
+        }
+    }
+    backend_error(e)
+}
+
+pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<State>>): ftll.backend.Backend
+    needs { Network, std.sys.Random, std.sys.Fs } {
+    let shared: std.sync.Shared<std.sync.Mutex<State>> = move handle
+    defer release_state(move shared)
+
+    fn id() -> str { "opencode" }
+
+    fn capabilities() -> ftll.backend.Capabilities {
+        ftll.backend.Capabilities {
+            interrupt: true, permissions: true, multiple_accounts: true,
+            thread_login: .None, custom_mcp_tools: false, generate_title: true, fork: true,
+            generate_text: true, candidate_turns: false, session_context: true, providers: true,
+            steer: true, compact: true, rewind: true, slash_commands: true, persistent_goals: false,
+            skills: true, usage_limits: true, credentials: false, session_transfer: true,
+        }
+    }
+
+    fn version() -> str fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.version(c) catch { e => fail backend_error(e) }
+    }
+
+    fn start_session(request: ftll.backend.StartSession) -> ftll.backend.SessionId fails { ftll.backend.BackendError } {
+        let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
+            if request.project_config { .Some(s.normal.clone()) } else { s.restricted.clone() }
+        }
+        let .Some(c) = api else { fail .NotRunning("restricted OpenCode") }
+        let id = create_session(c, request.directory, request.config) catch { e => fail backend_error(e) }
+        if !request.project_config { refresh(c, id, request.directory, home) catch { e => fail backend_error(e) } }
+        let session = ftll.backend.SessionId { value: if request.project_config { id } else { "$RESTRICTED$id" } }
+        std.sync.Shared.with_mutex(shared) { mut s => s.know(session, .Some("")) }
+        session
+    }
+
+    fn new_message_ref() -> ftll.backend.MessageRef {
+        let value = std.sync.Shared.with_mutex(shared) { mut s => s.ids.next("msg") ?? "" }
+        ftll.backend.MessageRef { value }
+    }
+
+    fn send(session: ftll.backend.SessionId, run: ftll.protocol.RunId, message: ftll.backend.MessageRef,
+        prompt: ftll.backend.Prompt) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        begin(shared, session, run, .Some(message.value.clone()))?
+        ftll.opencode.send(r.api, r.id, message.value, prompt) catch { e => fail rejected(shared, session, run, e) }
+    }
+
+    fn interrupt(session: ftll.backend.SessionId, run: ftll.protocol.RunId) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        let current = std.sync.Shared.with_mutex(shared) { mut s =>
+            if s.tracked.get_view(session.value) is .Some(t) { t.run == .Some(run.clone()) } else { false }
+        }
+        if !current { return }
+        let tree = session_tree(r.api, r.id) catch { e => fail backend_error(e) }
+        for id in tree { let _ = ftll.opencode.interrupt(r.api, id) catch { e => fail backend_error(e) } }
+    }
+
+    fn answer_approval(session: ftll.backend.SessionId, approval: ftll.protocol.ApprovalId,
+        decision: ftll.protocol.ApprovalDecision) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        let id = asker(r.api, r.id, "permission", approval) catch { e => fail answer_error(e, approval) }
+        reply(r.api, id, approval.value, decision != .Reject) catch { e => fail answer_error(e, approval) }
+    }
+
+    fn answer_question(session: ftll.backend.SessionId, request: ftll.protocol.ApprovalId,
+        answers: Option<Map<str, Vec<str>>>) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        let id = asker(r.api, r.id, "form", request) catch { e => fail answer_error(e, request) }
+        answer_form(r.api, id, request.value, answers) catch { e => fail answer_error(e, request) }
+    }
+
+    fn prepare_session(session: ftll.backend.SessionId) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        set_rules(r.api, r.id, fixed_rules()) catch {
+            Error.Http(404) => fail .UnknownSession(session.clone()),
+            e => fail backend_error(e),
+        }
+    }
+
+    fn run_command(session: ftll.backend.SessionId, run: ftll.protocol.RunId, name: str, arguments: str)
+        fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        begin(shared, session, run, .None)?
+        ftll.opencode.run_command(r.api, r.id, name, arguments) catch { e => fail rejected(shared, session, run, e) }
+    }
+
+    fn compact(session: ftll.backend.SessionId, run: ftll.protocol.RunId) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        begin(shared, session, run, .None)?
+        ftll.opencode.compact(r.api, r.id) catch { e => fail rejected(shared, session, run, e) }
+    }
+
+    fn forget_session(session: ftll.backend.SessionId) {
+        std.sync.Shared.with_mutex(shared) { mut s => let _ = s.tracked.remove(session.value) }
+    }
+
+    fn fork_session(session: ftll.backend.SessionId, at: ftll.backend.ForkPoint)
+        -> ftll.backend.Forked fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        let forked = ftll.opencode.fork_session(r.api, r.id, at) catch { e => fail backend_error(e) }
+        if r.restricted { forked.session.value = "$RESTRICTED${forked.session.value}" }
+        std.sync.Shared.with_mutex(shared) { mut s => s.know(forked.session, .None) }
+        forked
+    }
+
+    fn generate_title(session: ftll.backend.SessionId) -> str fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        let prompt = "Write a title for this conversation so far: at most six words, sentence case, no quotes, no trailing punctuation. Reply with the title only."
+        let generated = generate(r.api, r.id, prompt, .None) catch { e => fail backend_error(e) }
+        for line in generated.text.lines() {
+            let title = line.trim()
+            if !title.is_empty() { return title[0..title.floor_char_boundary(std.num.min(80, title.len()))].clone() }
+        }
+        fail .Other("The model gave no title")
+    }
+
+    fn withdraw(session: ftll.backend.SessionId, message: ftll.backend.MessageRef) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.withdraw(r.api, r.id, message) catch { e => fail backend_error(e) }
+    }
+
+    fn rewind(session: ftll.backend.SessionId, message: ftll.backend.MessageRef) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.rewind(r.api, r.id, message) catch { e => fail backend_error(e) }
+    }
+
+    fn delete_session(session: ftll.backend.SessionId) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.delete_session(r.api, r.id) catch { e => fail backend_error(e) }
+    }
+
+    fn set_title(session: ftll.backend.SessionId, title: str) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.set_title(r.api, r.id, title) catch { e => fail backend_error(e) }
+    }
+
+    fn generate_text(session: ftll.backend.SessionId, prompt: str, model: Option<str>) -> ftll.backend.Generated fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.generate(r.api, r.id, prompt, model) catch { e => fail backend_error(e) }
+    }
+
+    fn export_session(session: ftll.backend.SessionId) -> Vec<u8> fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.export_session(r.api, r.id) catch { e => fail backend_error(e) }
+    }
+
+    fn providers() -> ftll.backend.Providers fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.providers(c) catch { e => fail backend_error(e) }
+    }
+
+    fn sign_in(step: ftll.backend.SignInStep) -> ftll.backend.SignInOutcome fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.sign_in(c, step) catch { e => fail backend_error(e) }
+    }
+
+    fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.account(c, provider, account, action) catch { e => fail backend_error(e) }
+    }
+
+    fn set_context(session: ftll.backend.SessionId, context: Option<ftll.protocol.hub.project.Context>) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.set_context(r.api, r.id, context) catch { e => fail backend_error(e) }
+    }
+
+    fn configure(session: ftll.backend.SessionId, config: ftll.backend.SessionUpdate) fails { ftll.backend.BackendError } {
+        let r = route(shared, session)?
+        ftll.opencode.configure(r.api, r.id, config) catch { e => fail backend_error(e) }
+    }
+
+    fn credentials(op: ftll.backend.CredentialOp) -> ftll.backend.CredentialAnswer fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.credentials(c, op) catch { e => fail backend_error(e) }
+    }
+
+    fn commands(directory: str) -> Vec<ftll.protocol.SlashCommand> fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.commands(c, directory) catch { e => fail backend_error(e) }
+    }
+
+    fn models(directory: str) -> ftll.backend.Models fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.models(c, directory) catch { e => fail backend_error(e) }
+    }
+
+    fn usage_limits(directory: str) -> Option<ftll.protocol.UsageLimits> fails { ftll.backend.BackendError } {
+        let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        ftll.opencode.usage_limits(c, directory) catch { e => fail backend_error(e) }
+    }
+
+    fn import_session(request: ftll.backend.ImportSession) -> ftll.backend.ImportedSession fails { ftll.backend.BackendError } {
+        let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut s =>
+            if request.project_config { .Some(s.normal.clone()) } else { s.restricted.clone() }
+        }
+        let .Some(c) = api else { fail .NotRunning("restricted OpenCode") }
+        let result = transfer(c, request) catch { e => fail backend_error(e) }
+        std.sync.Shared.with_mutex(shared) { mut s => s.know(result.session, .None) }
+        result
+    }
+}

@@ -28,10 +28,13 @@ priv fn model_ref(name: str, variant: Option<str>) -> Model fails { Error } {
 
 pub fn create_session(c: Client, directory: str, config: ftll.backend.SessionConfig) -> str
     needs { Network } fails { Error } {
+    let model: Option<Model> = .None
+    if config.model is .Some(name) { model = .Some(model_ref(name, config.variant)?) }
+    else if default_model(c, directory)? is .None { model = .Some(model_ref(FALLBACK_MODEL, config.variant)?) }
     let body = SessionBody {
         location: Location { directory: directory.clone() },
         permissions: fixed_rules(),
-        model: .Some(model_ref(config.model ?? FALLBACK_MODEL, config.variant)?),
+        model,
     }
     let created = call(c, .Post, "session", std.json.encode(body))?
     let id = string(field(created, "data"), "id")
@@ -116,4 +119,105 @@ pub fn send(c: Client, session: str, id: str, prompt: ftll.backend.Prompt)
         Error.Http(status) if status == 409 => return,
         e => fail e,
     }
+}
+
+priv fn located(endpoint: str, directory: str) -> str {
+    "$endpoint?location%5Bdirectory%5D=${component(directory)}"
+}
+
+priv fn default_model(c: Client, directory: str) -> Option<str> needs { Network } fails { Error } {
+    let data = field(call(c, .Get, located("model/default", directory), "")?, "data")
+    let name = model_name(data)
+    if name == "/" || name.starts_with("ftll-pin-") { return .None }
+    .Some(name)
+}
+
+pub fn models(c: Client, directory: str) -> ftll.backend.Models needs { Network } fails { Error } {
+    let started = std.sys.Clock.now()
+    loop {
+        let names: Map<str, str> = Map.new()
+        for provider in list(c, located("provider", directory))? {
+            names.insert(string(provider, "id"), string(provider, "name"))
+        }
+        let available: Vec<ftll.protocol.ModelInfo> = []
+        for model in list(c, located("model", directory))? {
+            if field(model, "enabled").as_bool() == .Some(false) || string(model, "status") == "deprecated" { continue }
+            let .Some(provider) = field(model, "providerID").as_str() else { continue }
+            if provider.starts_with("ftll-pin-") || field(model, "id").as_str() is .None { continue }
+            let variants: Vec<str> = []
+            for variant in rows(model, "variants") {
+                if field(variant, "id").as_str() is .Some(v) { variants.push(move v) }
+            }
+            available.push(ftll.protocol.ModelInfo {
+                id: model_name(model), name: string(model, "name"),
+                provider_name: names.lookup(provider) ?? provider.clone(), provider,
+                context: field(field(model, "limit"), "context").as_u64(), variants,
+                images: strings(field(model, "capabilities"), "input").contains("image"),
+            })
+        }
+        if !available.is_empty() || std.sys.Clock.now() - started > 3000000000 {
+            available.sort_by { a, b =>
+                if a.provider_name == b.provider_name { std.text.cmp(a.name, b.name) }
+                else { std.text.cmp(a.provider_name, b.provider_name) }
+            }
+            return ftll.backend.Models { models: available, default_model: default_model(c, directory)? }
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+pub fn commands(c: Client, directory: str) -> Vec<ftll.protocol.SlashCommand> needs { Network } fails { Error } {
+    let result: Vec<ftll.protocol.SlashCommand> = []
+    for endpoint in ["command", "skill"] {
+        let path = located(endpoint, directory)
+        let items = list(c, path)?
+        if endpoint == "command" && items.is_empty() { items = list(c, path)? }
+        for entry in items {
+            let .Some(name) = field(entry, "name").as_str() else { continue }
+            let description = field(entry, "description").as_str()
+            let skill: Option<str> = .None
+            if endpoint == "skill" {
+                skill = field(entry, "id").as_str()
+                if skill is .None { continue }
+                if (description ?? "").trim().is_empty() { description = .None }
+            }
+            result.push(ftll.protocol.SlashCommand { name, description, skill })
+        }
+    }
+    result
+}
+
+priv fn percent(n: f64) -> f32 {
+    if n < 0.0 { return 0.0 }
+    if n > 100.0 { return 100.0 }
+    n.to_f32()
+}
+
+pub fn usage_limits(c: Client, directory: str) -> Option<ftll.protocol.UsageLimits> needs { Network } fails { Error } {
+    let data = field(call(c, .Get, located("experimental/usage/limits", directory), "")?, "data")
+    if data.is_null() { return .None }
+    let workspace = field(data, "workspace")
+    let meters: Vec<ftll.protocol.UsageMeter> = []
+    for label in ["Rolling", "Weekly", "Monthly"] {
+        let meter = field(field(data, "go"), std.text.ascii_lower_str(label))
+        if !meter.is_object() { continue }
+        meters.push(ftll.protocol.UsageMeter {
+            label: label.clone(), percent: percent(field(meter, "percent").as_f64() ?? 0.0),
+            limited: field(meter, "limited").as_bool() ?? false,
+            resets_at: field(meter, "resetsAt").as_i64(),
+        })
+    }
+    for budget in rows(data, "budgets") {
+        let .Some(limit) = field(budget, "limit").as_f64() else { continue }
+        let .Some(spent) = field(budget, "spent").as_f64() else { continue }
+        meters.push(ftll.protocol.UsageMeter {
+            label: "Budget $$${limit.to_i64()}", limited: spent >= limit,
+            percent: if limit > 0.0 { percent(spent / limit * 100.0) } else { 100.0 },
+            resets_at: field(budget, "resetsAt").as_i64(),
+        })
+    }
+    .Some(ftll.protocol.UsageLimits {
+        account: field(workspace, "name").as_str() ?? (field(workspace, "id").as_str() ?? "OpenCode"),
+        meters, url: field(workspace, "usageURL").as_str(),
+    })
 }

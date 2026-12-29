@@ -40,3 +40,37 @@ pub fn handoff(c: Client, session: str, brief: str) needs { Network } fails { Er
     let text = "This conversation moved here from another machine. Its earlier turns aren't in this session's history; this brief of them is. Go on from it as if you had been there.\n\n$brief"
     instruction(c, session, "ftll-handoff", .Some(text))?
 }
+
+priv fn kept_ids(c: Client, id: str, bytes: [u8]) -> bool needs { Network } fails { Error } {
+    let source = std.json.Value.parse_bytes(bytes) catch { _ => fail .Invalid }
+    let ids: Set<str> = Set.new()
+    for msg in rows(source, "messages") {
+        let _ = ids.insert(field(msg, "id").as_str() ?? string(field(msg, "info"), "id"))
+    }
+    for msg in history(c, id, .None)? {
+        if string(msg, "type") == "user" && !ids.contains(string(msg, "id")) { return false }
+    }
+    true
+}
+
+priv fn transfer(c: Client, request: ftll.backend.ImportSession) -> ftll.backend.ImportedSession
+    needs { Network } fails { Error } {
+    let prefix = if request.project_config { "" } else { RESTRICTED }
+    let note = "the session came from another harness"
+    if request.export is .Some(bytes) {
+        let imported = try import_history(c, bytes, request.directory)
+        if imported is .Ok(id) {
+            set_rules(c, id, fixed_rules())?
+            return ftll.backend.ImportedSession {
+                session: ftll.backend.SessionId { value: "$prefix$id" }, carried: .Session, note: .None,
+                kept_ids: kept_ids(c, id, bytes) ?? false,
+            }
+        }
+        note = "OpenCode couldn't import the session"
+    }
+    let id = create_session(c, request.directory, request.config)?
+    handoff(c, id, request.brief)?
+    ftll.backend.ImportedSession {
+        session: ftll.backend.SessionId { value: "$prefix$id" }, carried: .Brief, note: .Some(note), kept_ids: false,
+    }
+}
