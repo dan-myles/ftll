@@ -187,3 +187,8 @@ priv fn dispatch_ports(db: ftll.store.Db, mut calls: Vec<LiveCall>, mut state: B
         finish_live(move answer,move result)
     }
 }
+
+pub fn Live.check_origin(live: Live, machine: str, generation: u64) needs { std.sys.Clock } fails { Rejected } {
+    let .Some((source,serial)) = live.origin else { fail offline() }
+    if source != machine || serial != generation || pin_feed(live,machine)?.generation != generation { fail offline() }
+}

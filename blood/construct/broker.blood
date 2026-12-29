@@ -125,6 +125,10 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
                     std.sys.IoError { .. } => { frames.push(error_frame(id, "internal", "File transfer failed")); true }
                 }
                 if file { return .Frames(move frames) }
+                if remirror_request(mut state,db,listener.dir,session.caller,id,bytes) is .Some(reply) {
+                    frames.push(reply.clone())
+                    return .Frames(move frames)
+                }
                 let routed = forward(mut state, db, listener.dir, session.slot, id, timeout, session.caller, bytes, mut frames) catch {
                     Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
                     _ => ?

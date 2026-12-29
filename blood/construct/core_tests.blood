@@ -4,7 +4,7 @@ test "construct opens the log and migrates every subject once" {
     provide { ftll.store.Sqlite, std.sys.Host } {
         let db = open(":memory:", Subjects.new())?
         defer ftll.store.close(move db)
-        assert db.integer("SELECT sum(version) FROM schema_versions WHERE subject != 'log'", [])? == 28
+        assert db.integer("SELECT sum(version) FROM schema_versions WHERE subject != 'log'", [])? == 29
         assert machines(db)?.is_empty()
     }
 }

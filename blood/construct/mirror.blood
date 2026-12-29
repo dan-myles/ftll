@@ -126,6 +126,7 @@ pub fn Feeds.ingest(mut feeds: Feeds, db: ftll.store.Db, mirror: ftll.store.Db, 
 
 pub fn recover(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Fs } fails { ftll.store.Error, Rejected, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$dir/mirrors")?
+    resume_mirrors(db,dir)?
     for row in db.query("SELECT log,relayed FROM mirrors ORDER BY log", [])? {
         let log = row[0].text()?
         let path = mirror_path(dir, log)?

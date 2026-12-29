@@ -30,6 +30,7 @@ priv struct Feed {
 priv fn start_feed(db: ftll.store.Db, dir: str, name: str, reg: ftll.protocol.machine.Registration, mut feeds: Feeds, id: u64, mut frames: Vec<ftll.link.Frame>) -> Feed needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let log = reg.log.value
     let machine = reg.machine.value
+    if db.integer("SELECT count(*) FROM mirror_resets WHERE log=?1 AND pending=1",[.Text(log.clone())])? != 0 { fail bad_request() }
     let path = mirror_path(dir, log)?
     let create = db.integer("SELECT count(*) FROM mirrors WHERE log=?1 AND relayed>0", [.Text(log.clone())])? == 0
     let mirror = ftll.store.open_mirror(path, log, create)?

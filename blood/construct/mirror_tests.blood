@@ -26,3 +26,36 @@ test "recovery relays a committed mirror batch once and rejects a superseded fee
         assert db.events_after(0, .None)?.len() == 1
     }
 }
+
+test "remirror recovers a committed reset, retains the old log and fences old subscriber cursors" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open("$dir/commander.sqlite",Subjects.new())?
+        defer ftll.store.close(move db)
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let path = mirror_path(dir,"log_a")?
+        let state = Broker { feeds: Feeds.new(), sessions: Map.new() }
+        let machine = std.json.decode<ftll.protocol.machine.Machine>(r#"{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":1,"load":{"running_runs":0}}"#)?
+        {
+            let mirror = ftll.store.open_mirror(path,"log_a",true)?
+            defer ftll.store.close(move mirror)
+            let first = state.feeds.register(db,mirror,machine,1)?
+            let event = std.json.decode<ftll.protocol.EventRecord>(r#"{"seq":1,"at":2,"event":"thread.deleted","thread":"old"}"#)?
+            let _ = state.feeds.ingest(db,mirror,first.generation,[event],2)?
+        }
+        let mismatch = ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: 1 }, reason: "different log" }
+        record_machine(db,.Diverged { machine: machine.id.clone(), diverged: mismatch },3)?
+        let _ = begin_remirror(db,dir,machine.id,"again",4)?
+        recover(db,dir,5)?
+        remirror(mut state,db,dir,machine.id,"again",6)?
+        let old = ftll.store.connect("$path.diverged-4",false)?
+        defer ftll.store.close(move old)
+        let empty = ftll.store.connect(path,false)?
+        defer ftll.store.close(move empty)
+        assert old.last_seq()? == 1 && empty.last_seq()? == 0
+        assert db.integer("SELECT count(*) FROM mirrors WHERE relayed=0 AND floor=1",[])? == 1
+        assert machines(db)?[0].diverged.is_none() && machines(db)?[0].status == .Offline
+    }
+}

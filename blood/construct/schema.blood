@@ -13,6 +13,10 @@ pub fn core_subjects() -> Vec<Subject> {
         dream_schema()
         transfer_schema()
         devices_schema()
+        Subject { name: "mirror_resets", steps: [
+            "CREATE TABLE mirror_resets(request TEXT PRIMARY KEY, log TEXT NOT NULL, at INTEGER NOT NULL, pending INTEGER NOT NULL);
+             CREATE UNIQUE INDEX pending_mirror_reset ON mirror_resets(log) WHERE pending=1;"
+        ], commands: [], events: [], jobs: [] }
         Subject { name: "subject_events", steps: [
             "CREATE TABLE subject_cursors(subject TEXT NOT NULL,source TEXT NOT NULL,sent INTEGER NOT NULL,PRIMARY KEY(subject,source));"
         ], commands: [], events: [], jobs: [] }
