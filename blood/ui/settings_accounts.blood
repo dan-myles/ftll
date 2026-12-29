@@ -1,0 +1,182 @@
+namespace ftll.ui
+
+priv fn account_title(a: ftll.protocol.credential.Account) -> str {
+    if a.kind == .Endpoint { return a.label.clone() }
+    let name = if a.integration == "anthropic" && a.kind == .Key { "Anthropic" } else { subscription_provider(a.integration) }
+    if a.label.is_empty() || name == a.label { name } else { "$name · ${a.label}" }
+}
+
+priv fn account_mark(id: str, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if ftll.design.provider_glyph(id) is .Some(glyph) { ftll.design.icon(mut v, "provider", glyph, t.ink, ftll.design.SIZE_ICON_BUTTON) }
+    else { v.spacer("provider", .Fixed(ftll.design.SIZE_ICON_BUTTON), .Hug) }
+}
+
+priv fn account_line() -> ui.Box {
+    ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_SWARM_AGENT,
+        pad: ui.Insets { top: ftll.design.SPACE_X4, bottom: ftll.design.SPACE_X4 } }
+}
+
+priv fn account_row(p: Preferences, a: ftll.protocol.credential.Account, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let title = account_title(a)
+    let es = t.language == .Spanish
+    let setup = p.setup.open
+    let renew = a.kind == .Oauth && (a.state is .NeedsSignIn || a.state is .Expiring)
+    v.row(a.id.value, account_line()) { mut v =>
+        if a.kind != .Endpoint { account_mark(a.integration, t, mut v) }
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v, t, "title", title, ftll.design.FONT_SUBHEAD, t.ink)
+                if !setup && a.active == .Some(true) { ftll.design.chip(mut v, t, "active", if es { "Activa" } else { "Active" }) }
+            }
+            if setup && a.machines.is_empty() && a.state is .Ok {
+                ftll.design.label(mut v, t, "saved", if es { "Guardada" } else { "Saved" }, ftll.design.TEXT_UI, t.ink2)
+            } else if !setup || a.state is .Ok {
+                account_reading(p, a, now, t, mut v)
+            }
+            let warning = match a.state {
+                .NeedsSignIn { reason } | .Rejected { reason } => reason.clone()
+                .Expiring => if es { "La sesión está por caducar" } else { "Sign-in expiring" }
+                .Ok => ""
+            }
+            if !warning.is_empty() { ftll.design.paragraph(mut v, t, "warning", warning, t.signal, ftll.design.TEXT_UI) }
+            for item in a.machines {
+                let detail = match item.applied {
+                    .Applied => continue
+                    .Pending => if es { "Esperando al equipo" } else { "Waiting for machine" }
+                    .Failed { reason } => reason.clone()
+                }
+                ftll.design.paragraph(mut v, t, "machine-${item.machine.value}", "${item.machine.value} · $detail", t.ink2, ftll.design.TEXT_UI)
+            }
+        }
+        if renew {
+            ftll.design.button(mut v, t, "renew", if es { "Volver a iniciar sesión" } else { "Sign in again" }, login_msg(.Renew(a.id.clone())))
+            v.describe_label(if es { "Volver a iniciar sesión en $title" } else { "Sign in to $title again" })
+        }
+        if !setup && a.active != .Some(true) {
+            ftll.design.button(mut v, t, "activate", if es { "Activar" } else { "Make active" }, vault_msg(.Activate(a.id.clone())), ftll.design.Button { tone: .Quiet })
+            v.describe_label(if es { "Activar $title" } else { "Make $title active" })
+        }
+        if !setup || !renew {
+            ftll.design.button(mut v, t, "manage", if es { "Gestionar" } else { "Manage" }, vault_msg(.Manage(a.id.clone())), ftll.design.Button { tone: .Quiet })
+            v.describe_label(if es { "Gestionar $title" } else { "Manage $title" })
+        }
+    }
+    ftll.design.rule(mut v, t, "after-${a.id.value}")
+}
+
+priv fn account_reading(p: Preferences, a: ftll.protocol.credential.Account, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let summary = if es { "Uso no disponible" } else { "Usage not reported" }
+    let color = t.ink2
+    let score = 0
+    for report in p.allowance {
+        if report.id != a.id || report.version != a.version { continue }
+        for meter in report.meters {
+            match meter.reading {
+                .Allowance { percent, limited } => {
+                    let rank = if limited { 102 } else { percent.to_i64() + 1 }
+                    if rank <= score { continue }
+                    score = rank
+                    if limited {
+                        color = t.signal
+                        summary = if es { "Límite alcanzado" } else { "Limit reached" }
+                        if meter.resets_at is .Some(at) && at > now && now >= 0 {
+                            let m = (at - now) / 60000
+                            let delay = if m >= 60 { "${m / 60} h" } else if m > 0 { "$m min" } else { "< 1 min" }
+                            summary.push(if es { " · Se restablece en $delay" } else { " · Resets in $delay" })
+                        }
+                    } else if percent >= 80 { summary = if es { "Cerca del límite · $percent% usado" } else { "Near limit · $percent% used" } }
+                    else if p.setup.open { summary = if es { "Disponible" } else { "Available" } }
+                    else { summary = if es { "$percent% usado" } else { "$percent% used" } }
+                }
+                .Spend { usd_micros } => if score == 0 { summary = "USD ${usd_micros.to_f64() / 1000000.0}" }
+            }
+        }
+    }
+    ftll.design.paragraph(mut v, t, "usage", summary, color, ftll.design.TEXT_UI)
+}
+
+priv fn accounts_page(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let empty = p.accounts.is_empty()
+    let add = if es { "Añadir cuenta" } else { "Add account" }
+    v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", settings_word(t, "Accounts"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            let detail = if empty || p.construct.is_empty() { if es { "Suscripciones, claves y endpoints." } else { "Subscriptions, keys and endpoints." } }
+                else if es { "${p.construct} comparte estas cuentas con tus equipos." } else { "${p.construct} shares these accounts across your fleet." }
+            ftll.design.paragraph(mut v, t, "detail", detail, t.ink2)
+        }
+        if !empty { ftll.design.button(mut v, t, "add", add, vault_msg(.AddAccount), ftll.design.Button { tone: .Primary }) }
+    }
+    if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", if es { "Los hilos nuevos usan ${p.first_model}." } else { "New threads use ${p.first_model}." }, t.ink2) }
+    v.col("accounts", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
+        ftll.design.rule(mut v, t, "before")
+        if empty {
+            v.row("empty", account_line()) { mut v =>
+                let title = if !p.accounts_loaded && p.remote.live { if es { "Leyendo cuentas…" } else { "Reading accounts…" } }
+                    else if es { "No hay cuentas conectadas" } else { "No accounts connected" }
+                ftll.design.row(mut v, t, "copy", title, ftll.design.Row { detail: if es { "Añade una suscripción o usa modelos gratuitos con OpenCode." } else { "Add a subscription or use free models through OpenCode." } })
+                ftll.design.button(mut v, t, "add", add, vault_msg(.AddAccount), ftll.design.Button { tone: .Primary })
+            }
+            ftll.design.rule(mut v, t, "after")
+        }
+        for a in p.accounts { account_row(p, a, now, t, mut v) }
+    }
+    if !empty {
+        v.row("selection", ui.Box { align: .Center }) { mut v =>
+            ftll.design.row(mut v, t, "copy", if es { "Selección de cuenta" } else { "Account selection" }, ftll.design.Row { detail: if es { "Tú decides cuándo cambiar de cuenta, incluso al alcanzar un límite." } else { "You choose when to switch accounts, including when you reach a limit." } })
+            ftll.design.button(mut v, t, "subscriptions", if es { "Suscripciones" } else { "Subscriptions" }, .Preferences(.Subscriptions(true)), ftll.design.Button { tone: .Quiet })
+        }
+    }
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.button(mut v, t, "import", if es { "Importar de un equipo" } else { "Import from a machine" }, vault_msg(.Import), ftll.design.Button { tone: .Quiet })
+        if !empty { ftll.design.button(mut v, t, "allowance", if es { "Actualizar uso" } else { "Refresh usage" }, vault_msg(.Allowance), ftll.design.Button { tone: .Quiet }) }
+    }
+}
+
+priv fn account_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    if p.vault.choosing is .Some(path) { account_paths(path, t, mut v); return }
+    if p.setup.open && p.login.provider.is_empty() && p.vault.managing.is_none() {
+        v.row("paths", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.button(mut v, t, "sign-in", if es { "Iniciar sesión" } else { "Sign in" }, login_msg(.List), ftll.design.Button { tone: if p.login.listing { .Secondary } else { .Quiet } })
+            if p.vault.importing || p.vault.endpoint || p.login.listing {
+                ftll.design.button(mut v, t, "key", if es { "Pegar clave" } else { "Paste a key" }, vault_msg(.Add), ftll.design.Button { tone: .Quiet })
+            }
+            if !p.vault.endpoint { ftll.design.button(mut v, t, "endpoint", "Custom endpoint", vault_msg(.Endpoint), ftll.design.Button { tone: .Quiet }) }
+            if !p.vault.importing { ftll.design.button(mut v, t, "import", if es { "Importar" } else { "Import" }, vault_msg(.Import), ftll.design.Button { tone: .Quiet }) }
+        }
+    }
+    if p.login.listing { login_view(p, t, mut v) }
+    else { vault_form(p, t, mut v) }
+}
+
+priv fn account_paths(path: AccountPath, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    ftll.design.label(mut v, t, "title", if es { "Añadir una cuenta" } else { "Add an account" }, ftll.design.TEXT_SHEET_TITLE, t.ink)
+    v.describe_heading()
+    let paths: [AccountPath; 4] = [.Subscription, .Key, .Endpoint, .Import]
+    for i in 0..paths.len() {
+        let selected = path == paths[i]
+        if selected {
+            if i > 0 { v.key(.Up, ui.Mods {}, vault_msg(.Path(paths[i-1]))) }
+            if i + 1 < paths.len() { v.key(.Down, ui.Mods {}, vault_msg(.Path(paths[i+1]))) }
+        }
+        let option = match paths[i] {
+            .Subscription => ftll.design.Choice { title: if es { "Iniciar sesión con una suscripción" } else { "Sign in with a subscription" }, detail: if es { "Continuar en el navegador" } else { "Continue in a browser" } }
+            .Key => ftll.design.Choice { title: if es { "Pegar una clave de API" } else { "Paste an API key" }, detail: if es { "Guardar una clave en la bóveda del constructo" } else { "Store a key in your construct’s vault" } }
+            .Endpoint => ftll.design.Choice { title: if es { "Añadir un endpoint" } else { "Add an endpoint" }, detail: if es { "Conectar una pasarela de empresa" } else { "Connect a company gateway" } }
+            .Import => ftll.design.Choice { title: if es { "Importar cuentas" } else { "Import accounts" }, detail: if es { "Buscar sesiones locales de OpenCode" } else { "Find local OpenCode logins" } }
+        }
+        ftll.design.choice(mut v, t, "path-$i", option, "", selected, vault_msg(.Path(paths[i])))
+        v.describe_click_label("${option.title}. ${option.detail}")
+    }
+    v.key(.Enter, ui.Mods {}, vault_msg(.Continue))
+    v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "cancel", if es { "Cancelar" } else { "Cancel" }, vault_msg(.Cancel), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "continue", if es { "Continuar" } else { "Continue" }, vault_msg(.Continue), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
+    }
+}

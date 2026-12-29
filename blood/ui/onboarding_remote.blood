@@ -81,6 +81,9 @@ priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress, 
         }
         .Agent => ask_setup(mut p, .Setup(.Doctor {}), .Doctor, "Checking OpenCode")
         .Accounts => {
+            p.setup.more_accounts = false
+            p.providers.clear()
+            p.remote.queue(.Provider(.List { machine: .None }), .Providers)
             p.accounts_loaded = false
             ask_setup(mut p, .Account(.List), .Accounts, "Reading accounts")
         }

@@ -5,7 +5,10 @@ priv fn editing_account(p: Preferences) -> bool {
     p.page == .Accounts
 }
 
+@derive(Copy, Eq) pub enum AccountPath { Subscription, Key, Endpoint, Import }
+
 pub struct VaultEditor {
+    choosing: Option<AccountPath> = .None
     history: str = ""
     options: bool = false
     recovery: bool = false
@@ -31,6 +34,9 @@ pub struct VaultEditor {
 }
 
 pub enum VaultAction {
+    AddAccount
+    Path(AccountPath)
+    Continue
     Add
     Endpoint
     Import
@@ -131,7 +137,33 @@ priv fn stale_secret(mut p: Preferences) {
 }
 
 priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client } {
+    if event is .Rename || event is .ApplyScope || (event is .Remove && editing_account(p)) {
+        let .Some(id) = p.vault.managing else { return }
+        if !editing_account(p) || !(p.accounts.any { a => a.id == id && p.vault.version == .Some(a.version) }) {
+            clear_vault(mut p.vault)
+            p.error = "This account changed. Review it again."
+            return
+        }
+    }
     match move event {
+        .AddAccount => {
+            if !p.open || p.page != .Accounts || p.setup.open { return }
+            clear_vault(mut p.vault)
+            p.error = ""
+            p.vault.open = true
+            p.vault.choosing = .Some(.Subscription)
+        }
+        .Path(path) => if p.vault.choosing.is_some() { p.vault.choosing = .Some(path) }
+        .Continue => {
+            let .Some(path) = p.vault.choosing else { return }
+            clear_vault(mut p.vault)
+            match path {
+                .Subscription => login_update(mut p, .List)
+                .Key => vault_update(mut p, .Add)
+                .Endpoint => vault_update(mut p, .Endpoint)
+                .Import => vault_update(mut p, .Import)
+            }
+        }
         .Import => {
             clear_vault(mut p.vault)
             p.vault.open = true
@@ -167,6 +199,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 if a.id != id { continue }
                 p.vault.open = true
                 p.vault.managing = .Some(id.clone())
+                p.vault.version = .Some(a.version)
                 p.vault.label = a.label.clone()
                 if a.scope is .Machines { machines } { p.vault.machines = machines.clone() }
                 return
@@ -234,7 +267,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .Label(label) => p.vault.label = move label
         .Input(text) => {
             defer text.zeroize()
-            if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() || text.is_empty() { return }
+            if !p.vault.open || p.vault.choosing.is_some() || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() || text.is_empty() { return }
             let max = masked_limit(p)
             if text.len() > max - p.vault.bytes.len() || text.contains("\n") || text.contains("\r") {
                 p.vault.bytes.zeroize()
@@ -263,7 +296,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 answer_question(mut p, index, .None)
                 return
             }
-            if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() { return }
+            if !p.vault.open || p.vault.choosing.is_some() || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() { return }
             if p.rent.is_some() && p.page == .Machines && !p.setup.open {
                 if p.vault.bytes.is_empty() { p.error = "Enter a Boat API key."; return }
                 let value = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
@@ -344,9 +377,10 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .Activate(id) => vault_reply(mut p, .Account(.Activate { id }))
         .Remove(name) => {
             if name.is_empty() { return }
+            if p.vault.managing is .Some(id) && id.value != name { return }
             if p.vault.removing != name {
-                clear_vault(mut p.vault)
                 if !editing_account(p) {
+                    clear_vault(mut p.vault)
                     if p.page != .Secrets { return }
                     let info = for entry in p.secrets { if entry.name == name { break entry.clone() } } else { return }
                     p.vault.version = .Some(info.version)
@@ -384,7 +418,16 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let editor = p.vault
     let account = editing_account(p)
     if editor.importing { local_accounts(p, t, mut v); return }
-    if editor.managing.is_some() {
+    if editor.managing is .Some(id) {
+        for a in p.accounts {
+            if a.id != id { continue }
+            ftll.design.label(mut v, t, "title", account_title(a), ftll.design.TEXT_SHEET_TITLE, t.ink)
+            v.describe_heading()
+            if a.last_used_at is .Some(at) { ftll.design.paragraph(mut v, t, "used", "Last used ${backup_date(at)}", t.ink2) }
+            if a.expires_at is .Some(at) { ftll.design.paragraph(mut v, t, "expires", "Expires ${backup_date(at)}", t.ink2) }
+            account_meters(p, a, t, mut v)
+            if a.active != .Some(true) { ftll.design.button(mut v, t, "activate", "Make active", vault_msg(.Activate(id.clone()))) }
+        }
         ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
         v.describe_label("Account name")
         ftll.design.button(mut v, t, "rename", "Rename", vault_msg(.Rename))
@@ -400,28 +443,47 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             }
         }
         ftll.design.button(mut v, t, "assign", "Save machines", vault_msg(.ApplyScope))
-        ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+        remove_value(editor, t, mut v, id.value)
+        if editor.removing.is_empty() { ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel)) }
         return
     }
     if !account {
         secret_form(p, t, mut v)
         return
     }
-    ftll.design.card(mut v, t, "edit") { mut v =>
-        ftll.design.field(mut v, t, "name", "Provider ID", editor.name, |move name| vault_msg(.Name(move name)))
-        v.describe_label("Provider ID")
-        ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
-        v.describe_label("Account name")
+    let es = t.language == .Spanish
+    if !p.setup.open {
+        let title = if editor.endpoint { if es { "Añadir un endpoint" } else { "Add an endpoint" } }
+            else if es { "Añadir una clave de API" } else { "Add an API key" }
+        ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
+        v.describe_heading()
+    }
+    v.col("edit", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "provider", if es { "Proveedor" } else { "Provider" }, ftll.design.TEXT_UI, t.ink2)
+        let provider = if es { "ID del proveedor" } else { "Provider ID" }
+        ftll.design.field(mut v, t, "name", provider, editor.name, |move name| vault_msg(.Name(move name)))
+        v.describe_label(provider)
+        let label = if es { "Nombre de cuenta" } else { "Account name" }
+        ftll.design.label(mut v, t, "account", label, ftll.design.TEXT_UI, t.ink2)
+        ftll.design.field(mut v, t, "label", label, editor.label, |move label| vault_msg(.Label(move label)))
+        v.describe_label(label)
         if editor.endpoint {
             ftll.design.field(mut v, t, "url", "Base URL", editor.address, |move url| vault_msg(.Address(move url)))
             v.describe_label("Base URL")
             ftll.design.field(mut v, t, "models", "Space-separated model IDs", editor.models, |move ids| vault_msg(.Models(move ids)))
             v.describe_label("Model IDs")
         }
-        masked_field(editor, t, mut v, "API key")
-        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "save", "Save", vault_msg(.Save), ftll.design.Button { tone: .Primary })
-            ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+        let key = if es { "Clave API" } else { "API key" }
+        ftll.design.label(mut v, t, "key", key, ftll.design.TEXT_UI, t.ink2)
+        masked_field(editor, t, mut v, key)
+        if !p.construct.is_empty() {
+            ftll.design.paragraph(mut v, t, "detail", if es { "Se guarda en ${p.construct} y se comparte con los equipos que permitas." } else { "Stored on ${p.construct} and shared with the machines you allow." }, t.ink2, ftll.design.TEXT_UI)
+        }
+        let submit = if editor.endpoint { if es { "Añadir endpoint" } else { "Add endpoint" } } else if es { "Añadir clave" } else { "Add key" }
+        v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
+            v.spacer("space", .Fill, .Hug)
+            ftll.design.button(mut v, t, "cancel", if es { "Cancelar" } else { "Cancel" }, vault_msg(.Cancel), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "save", submit, vault_msg(.Save), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
         }
     }
 }
@@ -440,62 +502,31 @@ priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    if !editing_account(p) && !store_controls(p, t, mut v) { return }
-    let account = editing_account(p)
-    if account { ftll.design.button(mut v, t, "subscription", "Add a subscription", login_msg(.List)) }
-    if account || (p.blocked.is_empty() && p.previous_host.is_empty()) {
-        ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })
+    if !store_controls(p, t, mut v) { return }
+    if p.blocked.is_empty() && p.previous_host.is_empty() {
+        ftll.design.button(mut v, t, "add", "Add secret", vault_msg(.Add), ftll.design.Button { tone: .Primary })
     }
-    if account {
-        ftll.design.button(mut v, t, "import", "Import from a machine", vault_msg(.Import))
-        ftll.design.button(mut v, t, "endpoint", "Custom endpoint", vault_msg(.Endpoint))
-        if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", "New threads use ${p.first_model}. Change it in Chat.", t.ink2) }
-        if !p.accounts.is_empty() { ftll.design.button(mut v, t, "allowance", "Refresh usage", vault_msg(.Allowance)) }
-        if p.accounts.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No accounts yet.", t.ink2) }
-        if !p.setup.open { ftll.design.button(mut v, t, "subscriptions", "Subscriptions", .Preferences(.Subscriptions(true))) }
-        for a in p.accounts {
-            ftll.design.rule(mut v, t, "rule-${a.id.value}")
-            v.row(a.id.value, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                let kind = match a.kind { .Oauth => "Subscription", .Key => "API key", .Endpoint => "Custom endpoint" }
-                ftll.design.row(mut v, t, "account", a.label, ftll.design.Row { detail: "${a.integration} · $kind" })
-                if a.active == .Some(true) { ftll.design.label(mut v, t, "active", "Default", ftll.design.TEXT_UI, t.live) }
-                else { ftll.design.button(mut v, t, "use", "Make default", vault_msg(.Activate(a.id.clone()))) }
-                ftll.design.button(mut v, t, "manage", "Manage", vault_msg(.Manage(a.id.clone())))
-                remove_value(p.vault, t, mut v, a.id.value)
+    for info in p.secrets {
+        ftll.design.rule(mut v, t, "rule-${info.name}")
+        v.row(info.name, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            let state = match info.readable { .Ok => "", .Elsewhere => " · In another vault", .Missing => " · Missing", .Blocked { .. } => " · Unavailable" }
+            let about = if info.revision.is_some() { "Agent secret" } else { info.label.clone() }
+            ftll.design.row(mut v, t, "name", info.name, ftll.design.Row { detail: "$about · Version ${info.version}$state" })
+            if info.revision.is_some() && ftll.protocol.config.is_secret_name(info.name) {
+                ftll.design.button(mut v, t, "access", "Access", vault_msg(.Access(info.name.clone())))
             }
-            for item in a.machines {
-                let detail = match item.applied {
-                    .Applied => if item.active { "Default" } else { "Available" }
-                    .Pending => "Waiting for machine"
-                    .Failed { reason } => reason.clone()
-                }
-                ftll.design.row(mut v, t, "machine-${a.id.value}-${item.machine.value}", item.machine.value, ftll.design.Row { meta: detail })
-            }
-            account_meters(p, a, t, mut v)
-        }
-    } else {
-        for info in p.secrets {
-            ftll.design.rule(mut v, t, "rule-${info.name}")
-            v.row(info.name, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                let state = match info.readable { .Ok => "", .Elsewhere => " · In another vault", .Missing => " · Missing", .Blocked { .. } => " · Unavailable" }
-                let about = if info.revision.is_some() { "Agent secret" } else { info.label.clone() }
-                ftll.design.row(mut v, t, "name", info.name, ftll.design.Row { detail: "$about · Version ${info.version}$state" })
-                if info.revision.is_some() && ftll.protocol.config.is_secret_name(info.name) {
-                    ftll.design.button(mut v, t, "access", "Access", vault_msg(.Access(info.name.clone())))
-                }
-                if p.store_locked && (!p.external_store || info.revision.is_none()) {
-                    ftll.design.label(mut v, t, "locked", "Vault locked", ftll.design.TEXT_UI, t.ink2)
-                } else {
-                    ftll.design.button(mut v, t, "replace", "Replace…", vault_msg(.Replace(info.name.clone(), info.version)))
-                    remove_value(p.vault, t, mut v, info.name)
-                }
+            if p.store_locked && (!p.external_store || info.revision.is_none()) {
+                ftll.design.label(mut v, t, "locked", "Vault locked", ftll.design.TEXT_UI, t.ink2)
+            } else {
+                ftll.design.button(mut v, t, "replace", "Replace…", vault_msg(.Replace(info.name.clone(), info.version)))
+                remove_value(p.vault, t, mut v, info.name)
             }
         }
-        v.row("history", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.field(mut v, t, "name", "Name of a removed secret", p.vault.history, |move s| .Preferences(.Store(.History(move s))))
-            v.describe_label("Secret name")
-            ftll.design.button(mut v, t, "view", "View history", vault_msg(.Access(p.vault.history.clone())))
-        }
+    }
+    v.row("history", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.field(mut v, t, "name", "Name of a removed secret", p.vault.history, |move s| .Preferences(.Store(.History(move s))))
+        v.describe_label("Secret name")
+        ftll.design.button(mut v, t, "view", "View history", vault_msg(.Access(p.vault.history.clone())))
     }
 }
 
@@ -541,7 +572,7 @@ priv fn masked_limit(p: Preferences) -> u64 {
 // Only the focused masked control sends PasteMasked. The message itself
 // contains no text, and the app never puts the paste in a field's undo log.
 priv fn paste_masked(mut p: Preferences, host: u64) needs { Client, ui.WindowHost } {
-    if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() { return }
+    if !p.vault.open || p.vault.choosing.is_some() || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() { return }
     if host == 0 { p.error = "Clipboard unavailable."; return }
     let raw = std.bytes.Bytes.new()
     defer raw.zeroize()

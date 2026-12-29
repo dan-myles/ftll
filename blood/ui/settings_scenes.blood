@@ -220,8 +220,13 @@ priv fn vault_scene(mut p: Preferences, name: str, now: i64) -> bool {
                     sample_account("acc_work", "anthropic", "Work", .Key, true),
                     sample_account("acc_pro", "openai", "ChatGPT Pro", .Oauth, false),
                     sample_account("acc_chatgpt", "openai", "ChatGPT Plus", .Oauth, true),
-                    sample_account("acc_copilot", "github-copilot", "Work", .Oauth, true)
+                    sample_account("acc_copilot", "github-copilot", "Work", .Oauth, true),
+                    sample_account("acc_gateway", "gateway", "Company gateway", .Endpoint, true)
                 ]
+                p.accounts[1].method = .Some("device")
+                p.accounts[1].state = .NeedsSignIn { reason: "OpenAI refused the refresh token on every machine." }
+                p.accounts[2].machines = [ftll.protocol.credential.OnMachine { machine: ftll.protocol.MachineId { value: "studio" },
+                    active: false, applied: .Failed { reason: "Its OpenCode is 2.3.1, and this login needs 2.4." } }]
             }
         }
         "settings-secrets-access" | "settings-secrets-moved" | "settings-secrets-locked" | "settings-secrets-helper" | "settings-secrets" | "settings-secrets-add" => {
@@ -297,6 +302,7 @@ priv fn vault_scene(mut p: Preferences, name: str, now: i64) -> bool {
     if name == "settings-accounts-key" || name == "settings-secrets-add" {
         provide { Scripted } { vault_update(mut p, .Add) }
         if name == "settings-secrets-add" { p.vault.name = "RELEASE_KEY" }
+        else { p.vault.name = "anthropic"; p.vault.label = "Work" }
     }
     true
 }
@@ -417,8 +423,11 @@ priv fn sample_providers() -> ftll.protocol.provider.Catalog {
         let id = match name { "GitHub Copilot" => "github-copilot", "Codex" => "openai", _ => std.text.lower(name) }
         let models: Vec<ftll.protocol.provider.Model> = []
         if id == "openai" { models.push(ftll.protocol.provider.Model { id: "gpt-5", name: "GPT-5", context: .None, status: .None, free: .Some(false) }) }
+        let label = match name {
+            "OpenCode" => "Sign in with OpenCode account", "GitHub Copilot" => "Sign in with GitHub", "Codex" => "Sign in with ChatGPT", _ => "Sign in with Poe"
+        }
         providers.push(ftll.protocol.provider.Provider { id, models, name: name.clone(), ready: false, disabled: .None,
-            methods: [ftll.protocol.provider.Method { id: .Some("device"), kind: .Oauth, label: "Sign in with $name", startable: .Some(true) }] })
+            methods: [ftll.protocol.provider.Method { id: .Some("device"), kind: .Oauth, label, startable: .Some(true) }] })
     }
     ftll.protocol.provider.Catalog { machine: ftll.protocol.MachineId { value: "Iris" }, harness: "OpenCode", server: .Managed, default_model: .None, providers }
 }

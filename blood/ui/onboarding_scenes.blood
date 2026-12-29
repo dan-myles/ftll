@@ -110,13 +110,25 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             }
             "ob-accounts" | "ob-accounts-key" | "ob-accounts-choose" | "ob-accounts-more" | "ob-account-usage" => {
                 ob.step = .Accounts
-                if name == "ob-accounts-key" || name == "ob-accounts-more" {
+                ob.more_accounts = name == "ob-accounts-more"
+                app.preferences.providers = sample_providers().providers
+                ob.report = .Some(example_report("ob-agent"))
+                if name == "ob-accounts-key" {
                     provide { Scripted } { vault_update(mut app.preferences, .Add) }
-                    if name == "ob-accounts-key" { app.preferences.vault.name = "openai" }
+                    app.preferences.vault.name = "openai"
+                    app.preferences.vault.label = "OpenAI key"
                 }
                 if name != "ob-accounts" && name != "ob-accounts-key" {
                     app.preferences.accounts = [sample_account("work", "openai", "Work", .Oauth, true), sample_account("personal", "openai", "Personal", .Oauth, false)]
-                    if name == "ob-account-usage" { app.preferences.allowance = sample_allowance(app.preferences.accounts) }
+                    for account in mut app.preferences.accounts {
+                        account.machines = [ftll.protocol.credential.OnMachine { machine: ftll.protocol.MachineId { value: "Iris" }, active: account.active == .Some(true), applied: .Applied }]
+                        if name == "ob-account-usage" {
+                            let limited = account.id.value == "work"
+                            app.preferences.allowance.push(ftll.protocol.credential.Usage { id: account.id.clone(), version: account.version,
+                                meters: [ftll.protocol.credential.Meter { window: .Weekly, resets_at: .Some(app.now_ms + 5160000),
+                                    reading: .Allowance { percent: if limited { 100 } else { 86 }, limited } }] })
+                        }
+                    }
                 }
             }
             "ob-import" | "ob-import-done" | "ob-import-copying" | "ob-import-empty" => {

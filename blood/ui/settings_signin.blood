@@ -69,7 +69,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             } else { p.error = "Provider list unavailable." }
         }
         .Renew(id) => {
-            if p.login.listing || p.vault.open || !p.open || p.page != .Accounts { return }
+            if p.login.listing || p.vault.open || !(p.open || p.setup.open) || !editing_account(p) { return }
             for a in p.accounts {
                 if a.id != id || a.kind != .Oauth { continue }
                 let method = a.method.clone()
@@ -229,7 +229,10 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 }
                 return
             }
-            else { ftll.design.button(mut v, t, "wait", "Check sign-in", login_msg(.Wait)) }
+            else {
+                v.key(.Enter, ui.Mods {}, login_msg(.Wait))
+                ftll.design.button(mut v, t, "wait", "Check sign-in", login_msg(.Wait))
+            }
         } else if form.busy {
             ftll.design.paragraph(mut v, t, "starting", "Requesting sign-in details…", t.ink2)
         } else if !form.result.is_empty() {
@@ -239,10 +242,12 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             question_view(p, t, mut v)
         } else {
             if !form.questions.is_empty() { ftll.design.button(mut v, t, "restart", "Change answers", login_msg(.Restart)) }
+            v.key(.Enter, ui.Mods {}, login_msg(.Start))
             ftll.design.field(mut v, t, "name", "Account name", p.vault.label, |move s| vault_msg(.Label(move s)))
             v.describe_label("Account name")
             ftll.design.button(mut v, t, "start", "Sign in", login_msg(.Start))
         }
     }
+    if form.done { v.key(.Enter, ui.Mods {}, login_msg(.Cancel)) }
     ftll.design.button(mut v, t, "cancel", if form.done { "Done" } else { "Cancel" }, login_msg(.Cancel))
 }

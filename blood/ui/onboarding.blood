@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct Onboarding {
     open: bool = false
+    more_accounts: bool = false
     folder: Option<str> = .None
     scanning: bool = false
     copying: bool = false
@@ -53,6 +54,7 @@ pub enum SetupAction {
     StopWaiting
     ShowCode
     Another
+    MoreAccounts
     Workspace(bool)
     Again
     Begin
@@ -83,6 +85,9 @@ priv fn setup_step(mut p: Preferences, step: ftll.protocol.setup.Step) needs { C
         p.setup.report = .Some(move report)
     }
     if step == .Accounts {
+        p.setup.more_accounts = false
+        p.providers.clear()
+        if (try setup_request(p, .Provider(.List { machine: .None }))) is .Ok(.Provider(.Catalog { catalog })) { p.providers = catalog.providers.clone() }
         let result = try setup_request(p, .Account(.List))
         if result is .Ok(.Accounts(accounts)) { received_accounts(mut p, accounts.clone()) }
         else { p.accounts_loaded = false; p.error = "Could not read accounts." }
@@ -336,6 +341,9 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             if result is .Ok(.Setup(.Progress { progress: saved })) && saved.finished { p.setup.open = false }
             else { p.error = "Setup was not saved." }
         }
+        .MoreAccounts => {
+            if p.setup.step == .Accounts && !p.accounts.is_empty() && !p.vault.open && !p.login.listing { p.setup.more_accounts = true }
+        }
         .Another => {
             if p.setup.step != .Project || p.host.saving || p.setup.project.is_empty() || p.setup.previous_repo.is_some() { return }
             p.setup.previous_repo = .Some(std.mem.replace(mut p.setup.repo, ""))
@@ -399,6 +407,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             } else if p.setup.step == .Done && !p.setup.login { p.setup.tour = .Some(0) }
         }
         .Back => {
+            if p.setup.step == .Accounts && p.setup.more_accounts { p.setup.more_accounts = false; return }
             if p.setup.step == .Project && p.setup.previous_repo.is_some() && p.setup.busy.is_empty() { restore_repository(mut p.setup); return }
             if p.setup.step == .Import && p.setup.imported.is_some() && p.setup.busy.is_empty() {
                 p.setup.imported = .None

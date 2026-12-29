@@ -289,3 +289,18 @@ test "Boat key review ends when the account or administrator changes" {
         assert p.host.submission.is_none() && p.remote.outbox.is_empty()
     }
 }
+
+test "account removal can only confirm the reviewed identity and version" {
+    provide { Scripted } {
+        let p = Preferences { page: .Accounts, accounts: [sample_account("work", "openai", "Work", .Oauth, true)] }
+        p.remote.live = true
+        vault_update(mut p, .Manage(p.accounts[0].id.clone()))
+        vault_update(mut p, .Remove("other"))
+        assert p.vault.removing.is_empty()
+        vault_update(mut p, .Remove("work"))
+        assert p.vault.open && p.vault.removing == "work" && p.remote.outbox.is_empty()
+        p.accounts[0].version += 1
+        vault_update(mut p, .Remove("work"))
+        assert !p.error.is_empty() && !p.vault.open && p.remote.outbox.is_empty()
+    }
+}

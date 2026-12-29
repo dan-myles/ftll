@@ -1,0 +1,56 @@
+namespace ftll.ui
+
+priv fn setup_accounts(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
+    let es = t.language == .Spanish
+    if p.vault.open || p.login.listing {
+        if p.vault.managing.is_none() && !p.login.listing { setup_copy(t, mut v, width, if es { "Conecta una cuenta" } else { "Connect an account" }, "") }
+        account_form(p, t, mut v)
+        return
+    }
+    if p.accounts.is_empty() {
+        if es { setup_copy(t, mut v, width, "Añade una suscripción.", "Añade las cuentas que quieras usar. Tú eliges qué cuenta usa cada hilo.") }
+        else { setup_copy(t, mut v, width, "Add a subscription.", "Add the accounts you want to use. You choose which account each thread uses.") }
+    } else if p.setup.more_accounts {
+        if es { setup_copy(t, mut v, width, "Añade otra cuenta.", "Añade otra cuenta a tu constructo. Puedes cambiar de cuenta cuando quieras.") }
+        else { setup_copy(t, mut v, width, "Add another account.", "Add another account to your construct. You can switch accounts when you choose.") }
+    } else {
+        let subscriptions = p.accounts.all { a => a.kind == .Oauth }
+        if es { setup_copy(t, mut v, width, if subscriptions { "Tus suscripciones." } else { "Tus cuentas." }, "Tú eliges qué cuenta usar. Si alcanzas un límite, cambia de cuenta o espera a que se restablezca.") }
+        else { setup_copy(t, mut v, width, if subscriptions { "Your subscriptions." } else { "Your accounts." }, "You choose which account to use. If you reach a limit, switch accounts or wait for it to reset.") }
+    }
+    v.col("accounts", ui.Box {}) { mut v =>
+        ftll.design.rule(mut v, t, "before")
+        for a in p.accounts { account_row(p, a, now, t, mut v) }
+        if p.accounts.is_empty() || p.setup.more_accounts { setup_providers(p, t, mut v) }
+    }
+}
+
+priv fn setup_providers(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let offered = false
+    for provider in p.providers {
+        if provider.disabled == .Some(true) { continue }
+        for method in provider.methods {
+            if method.kind != .Oauth || method.startable == .Some(false) || method.questions.len() > ftll.protocol.credential.MAX_ANSWERS { continue }
+            let .Some(id) = method.id else { continue }
+            offered = true
+            v.row("offer-${provider.id}", account_line()) { mut v =>
+                account_mark(provider.id, t, mut v)
+                v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    ftll.design.label(mut v, t, "title", provider.name, ftll.design.FONT_SUBHEAD, t.ink)
+                    ftll.design.paragraph(mut v, t, "method", method.label, t.ink2, ftll.design.TEXT_UI)
+                }
+                ftll.design.button(mut v, t, "choose", if es { "Iniciar sesión" } else { "Sign in" }, login_msg(.Choose(provider.id.clone(), id.clone())))
+                v.describe_label("${provider.name}. ${method.label}")
+            }
+            ftll.design.rule(mut v, t, "after-offer-${provider.id}")
+            break
+        }
+    }
+    if !offered {
+        let loading = p.remote.latest.lookup("providers") is .Some(id) && p.remote.pending.get_view(id).is_some()
+        let message = if loading { if es { "Consultando proveedores de OpenCode…" } else { "Asking OpenCode for its providers…" } }
+            else if es { "OpenCode no ofrece inicios de sesión con suscripción aquí." } else { "OpenCode has no subscription sign-ins available here." }
+        ftll.design.paragraph(mut v, t, "methods", message, t.ink2)
+    }
+}
