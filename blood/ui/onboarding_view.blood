@@ -2,8 +2,27 @@ namespace ftll.ui
 
 priv fn setup_msg(move action: SetupAction) -> Msg { .Preferences(.Onboard(move action)) }
 
-priv fn setup_copy(t: ftll.design.Theme, mut v: ui.View<Msg>, title: str, body: str, tour: bool = false) {
-    ftll.design.paragraph(mut v, t, "title", title, t.ink, if tour { ftll.design.TOUR_TITLE } else { ftll.design.SETUP_HEADING })
+priv fn setup_copy(t: ftll.design.Theme, mut v: ui.View<Msg>, title: str, body: str, tour_width: f32 = 0.0) {
+    if tour_width > 0.0 {
+        let font = t.font(ftll.design.TOUR_TITLE)
+        let lines: Vec<str> = []
+        for part in title.split("\n") {
+            let line = ""
+            for word in part.split(" ") {
+                let next = if line.is_empty() { word.clone() } else { "$line $word" }
+                if !line.is_empty() && v.measure_text(next, font) > tour_width {
+                    lines.push(move line)
+                    line = word.clone()
+                } else { line = move next }
+            }
+            lines.push(move line)
+        }
+        v.col("title", ui.Box {}) { mut v =>
+            for i in 0..lines.len() {
+                ftll.design.paragraph(mut v, t, "line-$i", lines[i], t.ink, ftll.design.TOUR_TITLE)
+            }
+        }
+    } else { ftll.design.paragraph(mut v, t, "title", title, t.ink, ftll.design.SETUP_HEADING) }
     v.describe_heading()
     if !body.is_empty() { ftll.design.paragraph(mut v, t, "lead", body, t.ink2, ftll.design.BRAND_BODY) }
 }
@@ -103,15 +122,15 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
                 }
             }
             v.scroll("form", ui.Box { max_w: column, h: .Fill }) { mut v =>
-                v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
-                    setup_form(p, t, mut v)
+                v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: if ob.tour.is_some() { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X4 } }) { mut v =>
+                    setup_form(p, t, mut v, std.num.min(column, width - margin * 2.0))
                 }
             }
         }
     }
 }
 
-priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
     let ob = p.setup
     let primary = "Continue"
     let skip = ""
@@ -119,9 +138,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         let pages = tour_pages()
         let page = pages[i]
         if page.art == .Sharing { ftll.design.label(mut v, t, "soon", "Coming soon", ftll.design.TEXT_CODE, t.live) }
-        setup_copy(t, mut v, page.title, page.body, true)
+        setup_copy(t, mut v, page.title, page.body, form_width)
         primary = if i + 1 < pages.len() { "Next" } else { "Open FTLL" }
-        skip = "Skip tour"
     } else if ob.pairing && p.connection.phase is .Upgrade { version, installing, .. } {
         setup_copy(t, mut v, "Update this app to connect.", "This construct needs FTLL $version.")
         if installing { ftll.design.paragraph(mut v, t, "install", "Installing FTLL", t.ink2) }
@@ -239,7 +257,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
         else {
-            ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
+            ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: if ob.tour.is_some() { "" } else { "↵" } })
             if !skip.is_empty() { ftll.design.button(mut v, t, "skip", skip, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
             if ob.step == .Done && !ob.login && ob.tour.is_none() { ftll.design.button(mut v, t, "tour", "Take the tour", setup_msg(.Tour)) }
         }
