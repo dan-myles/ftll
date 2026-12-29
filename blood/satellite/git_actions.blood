@@ -160,6 +160,19 @@ priv fn write_git(data: str, job: GitJob) -> GitResult
     write_connected(data,job,disconnected)?
 }
 
+// Preserve the confirmed steps even when the Construct refuses a later
+// publication. A failed request cannot tell us whether the forge received it.
+priv fn partly_done(done: ftll.protocol.GitActionDone, move error: ftll.protocol.RpcError) -> ftll.protocol.RpcError {
+    let steps = ""
+    if done.commit is .Some(oid) { steps = "Committed $oid" }
+    if done.pushed is .Some(target) {
+        if steps.is_empty() { steps = "Pushed to $target" }
+        else { steps.push(" and pushed to $target") }
+    }
+    if !steps.is_empty() { error.message = "$steps. ${error.message}" }
+    move error
+}
+
 priv fn write_connected(data: str, job: GitJob, link: view Option<ConstructRpc>) -> GitResult
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
     let project = resolve_project(job.project.path)?
@@ -214,13 +227,10 @@ priv fn write_connected(data: str, job: GitJob, link: view Option<ConstructRpc>)
     if saved is .Some(value) { return value.clone() }
     let done = ftll.protocol.GitActionDone {}
     let result = execute_git_job(data,dir,job,managed,link,tip,mut done) catch {
-        ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        ftll.protocol.RpcError { code,message } => fail partly_done(done, ftll.protocol.RpcError { code,message: message.clone() })
         ftll.worktree.Error.Failed(reason) if reason == ftll.protocol.DIRTY_WORKTREE => fail move_conflict(reason.clone())
         ftll.worktree.Error.Failed(reason) if job.command is .Core(.GitSwitch { .. }) && (reason == ftll.protocol.DIRTY_SWITCH || reason.contains("would be overwritten")) => fail move_conflict(ftll.protocol.DIRTY_SWITCH.clone())
-        _ => {
-            if done.commit is .Some(oid) { fail move_conflict("Committed $oid, but the subsequent Git operation failed. Check the branch before retrying.") }
-            fail move_conflict("Git could not complete the request. Check the selected changes, branch and Git configuration.")
-        }
+        _ => fail partly_done(done, move_conflict("Git could not complete the request. Check the selected changes, branch and Git configuration."))
     }
     let record = GitRecord { input, result: .Some(result.clone()) }
     atomic_config(home,key,std.bytes.of_str(std.json.encode(record)),false) catch { _ => fail blocked }

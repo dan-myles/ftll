@@ -160,6 +160,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
     }
     let height: f32 = match path {
         "pr" => if g.form.action.commits() { if g.form.details { 684.0 } else { 590.0 } } else { 540.0 }
+        "retry" => 388.0
         "create" => 384.0
         "branches" => if !g.error.is_empty() && g.workspace.refs.is_empty() { 180.0 } else { 556.0 }
         "work" => 456.0
@@ -175,6 +176,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
     if g.proposal.is_some() { height = if path == "remove" { 340.0 } else { 440.0 } }
     v.col("git-sheet", ui.Box { h: .Fixed(std.num.min(v.height(), height)), pad: ui.Insets.xy(28.0, if combined { 22.0 } else { 28.0 }), gap: if combined { ftll.design.SPACE_X3 } else { ftll.design.SPACE_X4 } }) { mut v =>
         if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
+        if path == "retry" { git_retry_sheet(app, mut v); return }
         if path == "branches" && g.pending.is_none() { branch_picker(app, mut v); return }
         ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
         if g.pending.is_some() {

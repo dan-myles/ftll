@@ -4,6 +4,7 @@ pub struct GitForm {
     action: ftll.protocol.GitAction = .Commit
     generated: GitDraft = GitDraft {}
     details: bool = false
+    reselect: bool = false
     loading_files: bool = false
     message: PromptEditor = PromptEditor {}
     title: str = ""
@@ -53,6 +54,7 @@ pub enum GitField { Branch, From, Title, Base, Link }
 pub enum GitEdit {
     Text(GitField, str)
     Begin(ftll.protocol.GitAction)
+    Retry(bool)
     Details
     Bases
     PushAfter(bool)
@@ -190,6 +192,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
     let action = app.git.form.action
     match move edit {
         .Text(field, text) => git_field(mut app.git, field, move text)
+        .Retry(files) => git_retry(mut app, files)
         .Begin(kind) => {
             app.git.form = GitForm { action: kind }
             if kind.opens_pr() {

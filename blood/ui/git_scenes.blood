@@ -1,6 +1,13 @@
 namespace ftll.ui
 
 fn git_scene(name: str, dark: bool) -> Option<App> {
+    if name == "git-action-retry" {
+        let app = git_scene("git-draft-unavailable", dark)?
+        app.git.form.title = "Deliver answers through the outbox"
+        app.git.form.generated = GitDraft {}
+        git_failed_action(mut app, "Committed 3df9b55. The remote rejected the push.")
+        return .Some(move app)
+    }
     let names: Vec<str> = ["git-actions-no-gh", "git-branch-failed", "git-diff-commits", "git-draft-unavailable", "git-worktree-question", "git-committed", "git-forge", "git-plan", "git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-50k", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff", "git-actions-menu", "git-branch-picker", "git-branch-create", "git-branch-conflict", "git-commit-changes", "git-actions-sheet", "git-pr-create", "git-worktree-bar", "git-worktree-dirty", "git-push-preview", "git-push-hooks", "git-hook-preview", "git-restore"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }

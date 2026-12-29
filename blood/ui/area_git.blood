@@ -412,6 +412,11 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                     old.remote != status.remote || old.base != status.base || old.ahead != status.ahead || old.behind != status.behind ||
                     old.staged != status.staged || old.unstaged != status.unstaged || old.untracked != status.untracked || old.conflicted != status.conflicted) {
                     app.git.push_due = .None
+                    if app.nav.sheet is .Some(s) && s.area == .Git && s.path == "retry" &&
+                        (old.branch != status.branch || old.workspace != status.workspace || old.remote != status.remote) {
+                        git_dismiss(mut app)
+                        app.git.error = "Checkout changed. Review the new branch before retrying."
+                    }
                     // Drop reads already in flight. A write still needs its machine receipt.
                     if app.git.sent.is_none() && (git_checkout_sheet(app) || app.git.screen == .Restore || app.git.proposal.is_some()) {
                         git_dismiss(mut app)
@@ -489,6 +494,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                 app.git.form.loading_files = false
             }
             let sent = std.mem.replace(mut app.git.sent, .None)
+            if sent is .Some(.Core(.GitAction { .. })) { git_failed_action(mut app, reason); return }
             if sent.is_some() {
                 app.git.form.hooks = .None
                 if app.nav.sheet is .Some(route) && route.area == .Git && route.path == "hooks" { git_dismiss(mut app) }
@@ -526,6 +532,11 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                     }
                 }
                 .Core(.Diff { diff }) if diff.kind == app.git.scope => {
+                    if app.git.form.loading_files && app.git.form.reselect {
+                        app.git.form.excluded.clear()
+                        for file in diff.files { let _ = app.git.form.excluded.insert(file.path.clone()) }
+                        app.git.form.reselect = false
+                    }
                     app.git.form.loading_files = false
                     if app.git.reader.files == diff.files && diff.blob.is_none() { return }
                     app.git.reader = PatchReader { split: app.git.reader.split, files: diff.files.clone() }
