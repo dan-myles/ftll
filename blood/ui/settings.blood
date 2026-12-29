@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    catalog: CatalogEdit = CatalogEdit {}
     fleet: FleetPreferences = FleetPreferences {}
     connection: Connection = Connection {}
     services: SettingsServices = SettingsServices {}
@@ -80,6 +81,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Catalog(CatalogAction)
     Diagnose(ftll.protocol.MachineId)
     Swarm(ftll.protocol.hub.Command)
     Duty(str, ftll.protocol.settings.Level, Option<bool>)
@@ -103,6 +105,7 @@ pub enum PreferenceAction {
 
 pub fn Preferences.refresh_rows(mut p: Preferences) {
     clear_vault(mut p.vault)
+    p.catalog = CatalogEdit {}
     p.menu = ""
     p.editing = ""
     p.draft = ""
@@ -121,7 +124,7 @@ priv fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page
     p.refresh_rows()
 }
 
-priv fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value>) needs { Client } {
+fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value>) needs { Client } {
     p.menu = ""
     p.editing = ""
     p.draft = ""
@@ -162,6 +165,7 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let p = std.mem.replace(mut app.preferences, Preferences {})
     match move action {
+        .Catalog(event) => catalog_update(mut p, move event)
         .Diagnose(machine) => diagnose(mut p, move machine)
         .Swarm(command) => change_swarm(mut p, move command)
         .Duty(key, level, on) => {
@@ -177,7 +181,8 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Onboard(event) => onboarding_update(mut p, move event)
         .Open => { p.open = true; let page = p.page; p.select(page) }
         .Close => {
-            if p.services.form.open || !p.services.form.manage.is_empty() { p.services.form = ToolForm {} }
+            if !p.catalog.key.is_empty() { p.catalog = CatalogEdit {}; p.error = "" }
+            else if p.services.form.open || !p.services.form.manage.is_empty() { p.services.form = ToolForm {} }
             else if p.vault.open || !p.vault.removing.is_empty() { clear_vault(mut p.vault); p.error = "" }
             else if !p.menu.is_empty() { p.menu = "" }
             else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }

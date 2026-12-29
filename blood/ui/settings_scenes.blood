@@ -47,7 +47,22 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     })
     if service_scene(mut p, name) { p.refresh_rows(); app.preferences = move p; return .Some(move app) }
     if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
-    if name == "settings-search" { p.searching = true; p.query = "worktree" }
+    if name == "settings-diffs-split" {
+        p.page = .Diffs
+        p.device.put("diffs.layout", .Global, .Some(.Str { value: "split" }))
+    } else if name == "settings-repositories" {
+        p.page = .Worktrees
+        p.level = .Project { project: ftll.protocol.ProjectId { value: "website" } }
+        let layout = std.json.Value.parse(r#"[{"project":"website","folder":"apps/website"},{"project":"ftll","folder":"crates/ftll"}]"#) ?? .Null
+        p.synced.put(ftll.protocol.settings.REPOSITORIES, p.level, .Some(move layout))
+    } else if name == "settings-notifications-hours" {
+        p.page = .Notifications
+        p.synced.put("attention.quiet_hours", .Global, .Some(.Bool { value: true }))
+    } else if name == "settings-prices" {
+        p.page = .Usage
+        provide { Scripted } { load_service(mut p) }
+    } else if name == "settings-providers-text" { p.page = .Providers }
+    else if name == "settings-search" { p.searching = true; p.query = "worktree" }
     else if name == "settings-directory" { p.directory = true }
     else {
         let found = for page in ftll.protocol.settings.pages() {
@@ -56,6 +71,12 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         if !found { return .None }
     }
     p.refresh_rows()
+    if name == "settings-prices" {
+        provide { Scripted } { catalog_update(mut p, .Open("usage.prices")) }
+        p.catalog.rows[0][0] = "anthropic/claude-sonnet-4-5"
+    }
+    if name == "settings-notifications-hours" { p.editing = "attention.quiet_from"; p.draft = "22:00" }
+    if name == "settings-providers-text" { p.editing = "models.text"; p.draft = "openai/gpt-5" }
     app.preferences = move p
     .Some(move app)
 }

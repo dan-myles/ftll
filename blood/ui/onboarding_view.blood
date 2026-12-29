@@ -67,7 +67,18 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View
                         if !ob.here {
                             nodes.push(ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.83, y: ftll.design.DIAGRAM_HEIGHT * 0.46, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" })
                         }
-                        ftll.design.topology(mut v, t, "art", size, if ob.here { .None } else { ob.strand }, nodes)
+                        let scale = std.num.min(size.w / ftll.design.DIAGRAM_WIDTH, size.h / ftll.design.DIAGRAM_HEIGHT)
+                        let w = ftll.design.DIAGRAM_WIDTH * scale
+                        let h = ftll.design.DIAGRAM_HEIGHT * scale
+                        v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                            if !ob.here && ob.strand is .Some(frame) {
+                                let length = w * 0.28
+                                v.col("link", ui.Box { pad: ui.Insets { left: w * 0.52, top: h * 0.46 - length * frame.aspect * 0.5 } }) { mut v =>
+                                    ftll.design.artwork(mut v, "strand", frame, length)
+                                }
+                            }
+                            ftll.design.topology(mut v, t, "nodes", size, .None, nodes)
+                        }
                     }
                 }
             }

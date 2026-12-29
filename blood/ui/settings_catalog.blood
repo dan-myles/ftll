@@ -1,0 +1,137 @@
+namespace ftll.ui
+
+pub struct CatalogEdit {
+    key: str = ""
+    rows: Vec<Vec<str>> = []
+    revision: u64 = 0
+}
+
+pub enum CatalogAction {
+    Open(str)
+    Change(u64, u64, str)
+    Add
+    Remove(u64)
+    Save
+    Cancel
+}
+
+priv fn columns(key: str) -> Vec<str> {
+    match key {
+        "worktrees.repositories" => ["project", "folder"]
+        "providers.disabled" => ["provider"]
+        "models.custom" => ["provider", "id", "name"]
+        "usage.prices" => ["model", "input", "output", "cache_read", "cache_write"]
+        _ => []
+    }
+}
+
+priv fn catalog_fields(key: str, entry: std.json.Value) -> Vec<str> {
+    if key == "providers.disabled" { return [entry.as_str() ?? ""] }
+    let values: Vec<str> = []
+    for column in columns(key) {
+        let val = entry.get(column) ?? .Null
+        values.push(if val.is_number() { val.encode() } else { val.as_str() ?? "" })
+    }
+    move values
+}
+
+priv fn add_entry(mut form: CatalogEdit) {
+    let empty: Vec<str> = []
+    for col in columns(form.key) {
+        empty.push(if form.key == "usage.prices" && col != "model" { "0" } else { "" })
+    }
+    form.rows.push(move empty)
+}
+
+priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { Client } {
+    p.error = ""
+    match move action {
+        .Cancel => p.catalog = CatalogEdit {}
+        .Open(key) => {
+            if columns(key).is_empty() { return }
+            let data = p.synced.get(key, p.level) ?? p.synced.get(key, .Global) ?? .Null
+            let form = CatalogEdit { key: key.clone(), revision: p.synced.rev }
+            for i in 0..data.len() {
+                if data.at_view(i) is .Some(entry) { form.rows.push(catalog_fields(key, entry)) }
+            }
+            if form.rows.is_empty() { add_entry(mut form) }
+            p.catalog = move form
+        }
+        .Change(i, j, text) => {
+            if i < p.catalog.rows.len() && j < p.catalog.rows[i].len() { p.catalog.rows[i][j] = move text }
+        }
+        .Add => { if !p.catalog.key.is_empty() { add_entry(mut p.catalog) } }
+        .Remove(i) => { let _ = p.catalog.rows.remove(i) catch { std.NotFound {} => return } }
+        .Save => {
+            if p.catalog.key.is_empty() { return }
+            if p.catalog.revision != p.synced.rev { p.error = "Settings changed. Reopen the editor."; return }
+            let key = p.catalog.key.clone()
+            let fields = columns(key)
+            let rows: Vec<std.json.Value> = []
+            for row in p.catalog.rows {
+                if key == "providers.disabled" { rows.push(.Str { value: row[0].trim() }); continue }
+                let obj = std.json.object()
+                for i in 0..fields.len() {
+                    let text = row[i].trim()
+                    if key == "usage.prices" && i > 0 {
+                        let n = std.json.Value.parse(text) ?? .Null
+                        if !n.is_number() { p.error = "Enter a price in dollars per million tokens."; return }
+                        obj.push(fields[i], n)
+                    } else { obj.push(fields[i], .Str { value: move text }) }
+                }
+                rows.push(obj.finish())
+            }
+            let value = std.json.Value.parse(std.json.encode(rows)) catch { std.json.Bad { .. } => { p.error = "Invalid list."; return } }
+            p.submit(key, .Some(move value))
+            if p.error.is_empty() {
+                p.catalog = CatalogEdit {}
+                if key == "usage.prices" { load_service(mut p) }
+            }
+        }
+    }
+}
+
+priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.json.Value, changed: bool, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    v.col(d.key, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "name", d.title, ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "help", d.about, t.ink2)
+        if d.control is .Repositories && !(p.level is .Project) {
+            ftll.design.paragraph(mut v, t, "choose", "Choose a project above to edit its repositories.", t.ink3)
+        } else if p.catalog.key != d.key {
+            for i in 0..value.len() {
+                if value.at_view(i) is .Some(item) {
+                    let fields = catalog_fields(d.key, item)
+                    ftll.design.label(mut v, t, "entry-$i", std.text.join(fields, " · "), ftll.design.TEXT_UI, t.ink2)
+                }
+            }
+            v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "edit", "Edit", .Preferences(.Catalog(.Open(d.key.clone()))))
+                v.describe_label("Edit ${d.title}")
+                if changed { ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(d.key.clone(), .None))) }
+            }
+        } else {
+            let keys = columns(d.key)
+            for i in 0..p.catalog.rows.len() {
+                v.col("entry-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    for j in 0..keys.len() {
+                        let label = match keys[j] {
+                            "cache_read" => "Cache read", "cache_write" => "Cache write", "model" => "Model", "input" => "Input", "output" => "Output",
+                            "project" => "Project", "folder" => "Folder", "provider" => "Provider", "id" => "Model ID", _ => "Display name"
+                        }
+                        v.row(keys[j], ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                            ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI, t.ink2)
+                            ftll.design.field(mut v, t, "field", label, p.catalog.rows[i][j], |move value| .Preferences(.Catalog(.Change(i, j, move value))))
+                            v.describe_label("$label · ${i + 1}")
+                        }
+                    }
+                    ftll.design.button(mut v, t, "remove", "Remove", .Preferences(.Catalog(.Remove(i))))
+                }
+            }
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "add", "Add", .Preferences(.Catalog(.Add)))
+                ftll.design.button(mut v, t, "save", "Save", .Preferences(.Catalog(.Save)), ftll.design.Button { tone: .Primary })
+                ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Catalog(.Cancel)))
+            }
+        }
+    }
+}

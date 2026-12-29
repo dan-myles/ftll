@@ -160,6 +160,10 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
     let current = if d.scope == .Device { p.device.get(d.key, .Global) } else { p.synced.get(d.key, p.level) }
     let changed = current.is_some()
     let value = current ?? p.synced.get(d.key, .Global) ?? d.default_value.clone()
+    if d.control is .Repositories || d.control is .Models || d.control is .Providers || d.control is .Prices {
+        catalog_view(p, d, value, changed, t, mut v)
+        return
+    }
     v.row(d.key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "title", d.title, ftll.design.FONT_BODY_STRONG, t.ink)

@@ -27,18 +27,23 @@ priv fn sample_spend(model: str, runs: u64, input: u64, output: u64, read: u64, 
         usage: ftll.protocol.TokenUsage { input, output, cache_read: read, cache_write: written, reasoning: 0, cost } }
 }
 
-priv fn sample_usage(days: u8) -> PreferenceReply {
+priv fn sample_usage(days: u8, p: Preferences) -> PreferenceReply {
     let input: Vec<u64> = [226000, 470000, 389000, 623000, 375000, 296000, 733680]
     let output: Vec<u64> = [31000, 80000, 59000, 110000, 48000, 62000, 125671]
     let daily: Vec<ftll.protocol.UsageDay> = []
     for i in 0..input.len() {
         daily.push(ftll.protocol.UsageDay { date: if i == 0 { "2026-12-09" } else { "2026-12-${i + 9}" }, input: input[i], output: output[i] })
     }
-    .Settings(.Usage { days, daily, models: [
+    let models: Vec<ftll.protocol.Spending> = [
         sample_spend("anthropic/claude-sonnet-4-5", 32, 2142055, 312867, 5487211, 240000, 13.67),
         sample_spend("openai/gpt-5", 21, 876000, 194080, 2941410, 0, 3.41),
         sample_spend("opencode/big-pickle", 6, 94625, 8724, 13216, 0, 0.0)
-    ] })
+    ]
+    if p.synced.get("usage.prices", .Global) is .Some(value) {
+        let prices = std.json.decode<Vec<ftll.protocol.UsagePrice>>(value.encode()) ?? []
+        for model in mut models { model.apply(prices) }
+    }
+    .Settings(.Usage { days, daily, models: move models })
 }
 
 priv fn sample_tool(name: str, move transport: ftll.protocol.config.Transport) -> ftll.protocol.config.Catalogued {
@@ -57,7 +62,7 @@ priv fn sample_fleet(retry: bool) -> ftll.protocol.Fleet {
 priv fn scripted_service(command: SettingsRequest, p: Preferences) -> PreferenceReply fails { Unavailable } {
     let s = p.services
     match command {
-        .Usage(days) => sample_usage(days)
+        .Usage(days) => sample_usage(days, p)
         .Backup(.List) => .Backup(s.backup.clone() ?? sample_backups())
         .Backup(.Now) => {
             let status = s.backup.clone() ?? sample_backups()
