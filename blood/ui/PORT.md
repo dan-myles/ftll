@@ -24,7 +24,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs | references.blood, mentions.blood | Linked and open pull requests, past requests and local filtering by number, branch, author or title. |
 | composer/scenes.rs | scenes.blood | Partial |
-| composer/send_options.rs | send_options.blood, ack.blood | Partial. Send and move after acceptance. Multi-model comparison missing. |
+| composer/send_options.rs | send_options.blood, ack.blood, compare_models.blood | Send and move after acceptance. Model comparison launches one literal prompt in separate worktrees. Verified with scripted acknowledgements only. |
 | composer/suggestion.rs | suggestion.blood, chrome.blood, ../desktop/suggestion.blood | One immediate request per completed run across watching windows. Tab or Right accepts the hint. Verified on scripted events only, without spending model quota. |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | copy.rs | sidebar_view.blood, swarms.blood | Partial. Both use Swarms. The label is still repeated. |

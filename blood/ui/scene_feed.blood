@@ -14,6 +14,7 @@ priv fn motion_scene(name: str, dark: bool) -> Option<App> {
         "motion-approval" => { times = [400]; "approval-command" }
         "motion-mentions" => { times = [300, 600, 1200, 1900]; "composer-idle" }
         "motion-references" => { times = [300, 1100]; "composer-idle" }
+        "motion-compare" => { times = [300, 1000]; "composer-compare" }
         "motion-composer" => { times = [400, 530, 1100]; "composer-idle" }
         "motion-pickers" => { times = [400, 1100, 1800, 2500, 3200, 3350, 3900, 4600, 5300, 6000]; "composer-idle" }
         "motion-thread" => { times = [300, 700, 1400, 1800, 2400, 2700, 3200]; "streaming" }
@@ -114,6 +115,7 @@ priv fn feed_event(mut app: App, step: u64) {
             apply(mut app, .Core(.ThreadStatusChanged { thread, status: .Running }))
         }
         "motion-references" | "motion-mentions" => provide { Scripted } { feed_completion(mut app, step) }
+        "motion-compare" => compare_pick(mut app,"opencode/deepseek-v4.1-flash-free")
         "motion-sidebar" => feed_sidebar(mut app, step)
         "motion-thread" => feed_thread(mut app, step)
         "motion-pickers" => feed_picker(mut app, step)

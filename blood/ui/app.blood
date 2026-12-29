@@ -81,6 +81,7 @@ pub struct App {
     prompt_editor: PromptEditor = PromptEditor {}
     draft: str = ""
     allowance: Allowance = Allowance {}
+    comparison: Option<Comparison> = .None
     suggestion: Option<Suggestion> = .None
     prompts: PromptPrefs = PromptPrefs {}
     conversations: Map<ftll.protocol.ThreadId, LocalConversation> = Map.new()
@@ -138,6 +139,8 @@ pub enum Msg {
     FailureDetails(u64,u64)
     ScheduleRetry(u64, i64, bool)
     Suggestions
+    CompareModels
+    CompareSend
     AcceptSuggestion(u64)
     DismissSuggestion
     SuggestionStep(u64)
@@ -447,6 +450,14 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             }
         }
         .ScheduleRetry(after, at, cancel) => schedule_retry(mut app, after, at, cancel)
+        .CompareModels => {
+            if compare_ready(mut app) {
+                app.models.picker = .Closed
+                open_picker(mut app,.Model,mut cmds)
+                if app.models.picker == .Model { app.models.compare = .Some([]) }
+            }
+        }
+        .CompareSend => compare_send(mut app)
         .Suggestions => toggle_suggestions(mut app)
         .DismissSuggestion => app.suggestion = .None
         .AcceptSuggestion(serial) => accept_suggestion(mut app, serial)

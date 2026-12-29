@@ -1,0 +1,102 @@
+namespace ftll.ui
+
+pub struct Comparison {
+    batch: str
+    serial: u64
+    thread: ftll.protocol.ThreadId
+    revision: u64
+    draft: str
+}
+
+priv fn comparing(app: App) -> bool {
+    app.comparison is .Some(sent) && sent.thread == app.thread && sent.revision == app.prompts.revision && sent.draft == app.draft
+}
+
+priv fn compare_ready(mut app: App) -> bool {
+    if app.comparison.is_some() || app.pending_submit.is_some() || app.delivery.checking || app.thread.value.is_empty() { return false }
+    let enabled = for hub in app.hub.snapshot.hubs { if hub.project == app.project_id && hub.enabled { break true } } else { false }
+    if !enabled { app.problem = "Start this project's swarm before comparing models."; return false }
+    let skills: Vec<ftll.protocol.Attachment> = []
+    named_skills(app,mut skills)
+    let text = app.draft.trim()
+    let command = false
+    if text.starts_with("/") {
+        let word = std.text.split_whitespace(text)[0]
+        let name = word[1..word.len()]
+        command = name == "model" || name == "compact" || name == "clear" || name == "side" || name == "btw" || slash_available(app,name)
+    }
+    if text.is_empty() || side_context(app) || !skills.is_empty() || app.editing.is_some() || command {
+        app.problem = "Write a text-only prompt to compare models in separate worktrees."
+        return false
+    }
+    if app.draft.len() > ftll.protocol.swarm.MAX_INPUT {
+        app.problem = "A comparison prompt can contain up to ${ftll.protocol.swarm.MAX_INPUT} bytes."
+        return false
+    }
+    true
+}
+
+priv fn compare_pick(mut app: App, model: str) {
+    let .Some(ids) = std.mem.replace(mut app.models.compare,.None) else { return }
+    if ids.contains(model) {
+        let keep: Vec<str> = []
+        for id in ids { if id != model { keep.push(id.clone()) } }
+        ids = move keep
+    } else if ids.len() < ftll.protocol.swarm.MAX_MODELS { ids.push(model.clone()) }
+    else { app.problem = "Choose up to ${ftll.protocol.swarm.MAX_MODELS} models." }
+    app.models.compare = .Some(move ids)
+}
+
+priv fn compare_send(mut app: App) {
+    if app.models.picker != .Model || !compare_ready(mut app) { return }
+    let .Some(ids) = app.models.compare else { return }
+    if ids.len() < 2 { return }
+    for id in ids {
+        let found = for m in app.models.available { if m.id == id { break true } } else { false }
+        if !found { app.problem = "A selected model is no longer available."; return }
+    }
+    let batch = "compare-${app.window_id}-${std.perf.now_ns()}"
+    let title = ""
+    let count: u64 = 0
+    for c in app.draft.trim().chars() {
+        if count >= ftll.protocol.swarm.MAX_TITLE { break }
+        if c <= 32 { title.push(" ") } else { std.text.push_char(mut title,c) }
+        count += 1
+    }
+    let value = ftll.protocol.swarm.Launch {
+        batch: ftll.protocol.swarm.BatchId { value: batch.clone() }, project: app.project_id.clone(), owner: .Project,
+        title, brief: "{input}", items: [ftll.protocol.swarm.ItemSpec { key: "Compare", input: .Some(app.draft.clone()) }],
+        models: ids.clone(), max_parallel: ids.len().to_u32(), placement: .Any, worktree: .Some(true),
+        retry: ftll.protocol.swarm.Retry { attempts: 1 }, collect: .Report, stages: []
+    }
+    if (try value.planned()) is .Err(reason) { app.problem = reason.message.clone(); return }
+    let serial = area_request(mut app,.Construct,.Swarm(.Launch { value: move value }))
+    app.comparison = .Some(Comparison { batch, serial, thread: app.thread.clone(), revision: app.prompts.revision, draft: app.draft.clone() })
+    app.models.compare = .None
+    app.models.picker = .Closed
+}
+
+priv fn compare_result(mut app: App, input: AreaInput) -> bool {
+    let .Some(sent) = app.comparison else { return false }
+    let error = match input {
+        .Reply(serial,.Core(.Accepted)) if serial == sent.serial => ""
+        .Reply(serial,_) if serial == sent.serial => "Could not confirm the model comparison."
+        .Failed(serial,reason) if serial == sent.serial => reason.clone()
+        _ => return false
+    }
+    let same = comparing(app) && !side_context(app) && app.editing.is_none()
+    let .Some(done) = std.mem.replace(mut app.comparison,.None) else { return false }
+    if !error.is_empty() { app.problem = move error; return true }
+    if !same { return true }
+    app.draft = ""
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+    if app.nav.sheet.is_none() && app.nav.page.is_none() && !app.preferences.open {
+        leave_areas(mut app)
+        let route = Route { area: .Construct, path: "swarms-view/${done.batch}" }
+        let cmds = ui.Cmds.new<Msg>()
+        construct_area_update(mut app,.Open(route.clone()),mut cmds)
+        app.nav.page = .Some(move route)
+    }
+    true
+}

@@ -289,6 +289,14 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         composer_login_scene(mut app, name)
         return .Some(move app)
     }
+    if name == "composer-compare" {
+        composer_scene(mut app,"composer-models")
+        app.draft = "Find a smaller fix for the replay race."
+        app.models.compare = .Some([app.models.available[0].id.clone(),app.models.available[1].id.clone()])
+        app.hub.snapshot.hubs.push(ftll.protocol.hub.project.Hub { project: app.project_id.clone(), enabled: true, state: .Working,
+            settings: ftll.protocol.hub.project.Settings {}, workers: [], turns: 0, session_started_at: 0 })
+        return .Some(move app)
+    }
     if name == "composer-suggestion" || name == "motion-suggestion" {
         composer_scene(mut app, "composer-idle")
         app.draft = ""
