@@ -384,6 +384,7 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
 pub const BRIDGE_FIRST: u64 = 9223372036854775808
 
 pub enum BridgeEvent {
+    Check(u64, Vec<u8>, Option<str>, bool)
     Hello(u64, ftll.protocol.Hello, Vec<u8>)
     Message(u64, Frame)
     Paused(u64)
@@ -392,12 +393,13 @@ pub enum BridgeEvent {
 }
 
 pub enum BridgeOutput {
+    Checked(u64, bool)
     Admit(u64, Option<ftll.protocol.Refusal>)
     Send(u64, Frame)
     Disconnect(u64)
 }
 
-pub linear struct HostBridge {
+pub struct HostBridge {
     pub ingress: std.sync.Channel<BridgeEvent>
     pub egress: std.sync.Channel<BridgeOutput>
     pub waker: std.sys.Waker
@@ -418,4 +420,16 @@ pub fn HostBridge.release(move bridge: HostBridge) {
     std.sync.Channel.release(move ingress)
     std.sync.Channel.release(move egress)
     std.sys.Waker.release(move waker)
+}
+
+// Register first so a failed rebind leaves the old listener usable. Connected
+// sockets keep their registrations and their peer ids through the switch.
+pub fn Host.replace_listener(mut host: Host, mut socket: std.os.Fd, move new: std.os.Fd) needs { std.os.Libc, std.sys.Poll } fails { std.os.Errno, std.sys.IoError } {
+    errdefer std.os.close_quiet(move new)
+    std.os.set_nonblocking(new)?
+    std.sys.Poll.register_fd(mut host.poll, new.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    if host.retry_accept == 0 { std.sys.Poll.deregister_fd(mut host.poll, socket.borrow()) ?? () }
+    host.retry_accept = 0
+    let old = std.mem.replace(mut socket, move new)
+    std.os.close_quiet(move old)
 }
