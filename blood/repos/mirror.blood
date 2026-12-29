@@ -1,0 +1,133 @@
+namespace ftll.repos
+
+pub struct Mirror {
+    priv path: str
+    priv url: str
+    priv key: ftll.protocol.RepoKey
+}
+
+priv fn reject(message: str) -> ftll.construct.Rejected { ftll.construct.Rejected { code: "conflict", message: message.clone() } }
+
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    run_git(dir,args,.None)?
+}
+
+priv fn input(dir: str, args: Vec<str>, path: str, text: str) -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    let fd = std.sys.Fs.open(path,.ReadWriteCreateNew) catch { _ => fail reject("Cannot stage Git input.") }
+    defer { std.sys.Fs.remove(path) ?? () }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd,std.bytes.of_str(text)) catch { _ => fail reject("Cannot write Git input.") }
+    run_git(dir,args,.Some(path.clone()))?
+}
+
+priv fn run_git(dir: str, args: Vec<str>, stdin: Option<str>) -> str needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 600000000000
+    cmd.args = ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
+        "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "http.followRedirects=false"]
+    for arg in args {
+        if arg.contains("\0") { fail reject("Invalid Git argument.") }
+        cmd.args.push(arg.clone())
+    }
+    if stdin is .Some(path) {
+        let flags = cmd.args.clone()
+        cmd.program = "/bin/sh"
+        cmd.args = ["-c",r#"exec git "$@" < "$0""#,path.clone()]
+        for flag in flags { cmd.args.push(flag.clone()) }
+    }
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0","GIT_ASKPASS=","SSH_ASKPASS=","LC_ALL=C"]
+    for (key, value) in std.sys.Env.vars() {
+        if !key.starts_with("GIT_") && key != "SSH_ASKPASS" && key != "LC_ALL" { env.push("$key=$value") }
+    }
+    cmd.env = .Some(env)
+    let out = std.sys.run_bytes(cmd, 4194304) catch { _ => fail reject("Cannot run Git.") }
+    if out.timed_out || out.truncated { fail reject("Git exceeded its time or output limit.") }
+    if out.status != (.Code { code: 0 }) {
+        if args[0] == "bundle" && std.text.from_utf8_lossy(out.stderr).contains("Refusing to create empty bundle") { return "empty" }
+        fail reject("Git ${args[0]} failed. Check the remote and credentials on the Construct.")
+    }
+    std.text.from_utf8_lossy(out.stdout).trim().clone()
+}
+
+pub fn open(root: str, url: str) -> Mirror needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    let .Some(key) = ftll.protocol.RepoKey.remote(url) else { fail reject("Invalid remote.") }
+    if !root.starts_with("/") || url != url.trim() { fail reject("Invalid repository path.") }
+    let path = "$root/repos/${key.as_str().to_owned().replace(":","_")}.git"
+    std.sys.Fs.make_dir_all(path) catch { _ => fail reject("Cannot create mirror.") }
+    if !(std.sys.Fs.exists("$path/HEAD") ?? false) {
+        let _ = git(path, ["init", "--bare", "--quiet"])?
+        let _ = git(path, ["remote","add","origin",url.clone()])?
+    }
+    let mirror = Mirror { path, url: url.clone(), key }
+    mirror.verify()?
+    mirror
+}
+
+pub fn Mirror.verify(m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if git(m.path, ["config","--get-all","remote.origin.url"])? != m.url ||
+        git(m.path, ["remote","get-url","--all","origin"])? != m.url ||
+        git(m.path, ["remote","get-url","--push","--all","origin"])? != m.url ||
+        git(m.path, ["ls-remote","--get-url","--",m.url.clone()])? != m.url {
+        fail reject("The effective remote differs from the registered repository.")
+    }
+}
+
+pub fn Mirror.refresh(m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    m.verify()?
+    let args: Vec<str> = ["fetch","--atomic","--prune","--quiet","--no-tags","--",m.url.clone(),"+refs/heads/*:refs/heads/*","+refs/tags/*:refs/tags/*"]
+    if m.key.parts()[0] == "github.com" { args.push("+refs/pull/*/head:refs/remotes/origin/pr/*") }
+    let _ = git(m.path, args)?
+    let head = git(m.path, ["ls-remote","--symref","--",m.url.clone(),"HEAD"])?
+    for line in head.lines() {
+        if line.starts_with("ref: refs/heads/") && line.ends_with("\tHEAD") {
+            let branch = line[16..line.len()-5].clone()
+            if ftll.protocol.branch_ok(branch) { let _ = git(m.path, ["symbolic-ref","HEAD","refs/heads/$branch"])? }
+        }
+    }
+}
+
+priv fn oid(value: str) -> bool {
+    if value.len() != 40 && value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_digit(c) && (c < 97 || c > 102) { return false }
+    }
+    true
+}
+
+pub enum Extra { Pull(u64), Candidate(str) }
+
+pub fn Mirror.bundle(m: Mirror, staged: str, heads: Vec<str>, extra: Option<Extra>) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    if !staged.starts_with("/") || heads.len() > ftll.protocol.MAX_HEADS { fail reject("Invalid bundle request.") }
+    let revs = "--branches\n--tags\n"
+    if extra is .Some(value) {
+        match value {
+            .Pull(n) if n > 0 && m.key.parts()[0] == "github.com" => revs.push("refs/ftll/pr/$n\n")
+            .Candidate(commit) if oid(commit) => revs.push("refs/ftll/candidates/$commit\n")
+            _ => fail reject("Invalid additional revision.")
+        }
+    }
+    if !heads.is_empty() {
+        let listed = ""
+        for head in heads {
+            if !oid(head) { fail reject("Invalid checkout revision.") }
+            listed.push("$head^{commit}\n")
+        }
+        let known = input(m.path,["cat-file","--batch-check=%(objectname)"],"$staged.heads",listed)?
+        for item in known.lines() { if oid(item) { revs.push("^$item\n") } }
+    }
+    input(m.path,["bundle","create","--quiet",staged.clone(),"--stdin"],"$staged.revs",revs)? != "empty"
+}
+
+pub fn Mirror.tip(m: Mirror, branch: str) -> str needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if !ftll.protocol.branch_ok(branch) { fail reject("Invalid branch.") }
+    let name = "refs/heads/$branch"
+    let refs = git(m.path, ["for-each-ref","--format=%(refname) %(objectname)",name.clone()])?
+    for line in refs.lines() {
+        let parts = line.split(" ")
+        if parts.len() == 2 && parts[0] == name && oid(parts[1]) { return parts[1].clone() }
+    }
+    ""
+}

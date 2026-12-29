@@ -1,0 +1,41 @@
+namespace ftll.repos
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "repos"
+        steps: []
+        commands: ["placement.repo_add","placement.github_repos","placement.github_budget","git.publish_owners","issue.list","issue.view","issue.act","pr.list","pr.view","pr.diff","pr.act"]
+        events: []
+        jobs: ["refresh"]
+    }
+}
+
+pub fn github_publications_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "github_publications"
+        steps: ["\n        CREATE TABLE github_publications(\n            machine TEXT NOT NULL, project TEXT NOT NULL, repo TEXT NOT NULL,\n            github_id INTEGER NOT NULL, private INTEGER NOT NULL,\n            PRIMARY KEY(machine,project)\n        );\n    "]
+        commands: []
+        events: []
+        jobs: []
+    }
+}
+
+pub fn forge_edits_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "forge_edits"
+        steps: ["\n        CREATE TABLE forge_edits (\n            request TEXT PRIMARY KEY, intent BLOB NOT NULL, outcome TEXT, at INTEGER NOT NULL\n        );\n        CREATE INDEX forge_edits_by_age ON forge_edits(at);\n    "]
+        commands: []
+        events: []
+        jobs: []
+    }
+}
+
+pub fn github_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "github"
+        steps: ["\n        CREATE TABLE github_revisions (scope BLOB PRIMARY KEY, revision INTEGER NOT NULL);\n        CREATE TABLE github_cache (\n            key BLOB PRIMARY KEY, scope BLOB NOT NULL, at INTEGER NOT NULL,\n            etag TEXT, modified TEXT, body BLOB NOT NULL\n        );\n        CREATE INDEX github_by_time ON github_cache(at);\n    ", "\n        ALTER TABLE github_cache ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;\n        ALTER TABLE github_cache ADD COLUMN poll_after INTEGER NOT NULL DEFAULT 0;\n    "]
+        commands: []
+        events: []
+        jobs: []
+    }
+}

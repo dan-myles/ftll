@@ -1,0 +1,63 @@
+namespace ftll.repos
+
+priv fn repository(id: ftll.protocol.ProjectId) -> Option<ftll.protocol.RepoKey> needs { Checkouts } fails { ftll.construct.Rejected } {
+    for p in Checkouts.projects()? {
+        if p.id != id { continue }
+        let .Some(key) = p.repo else { return .None }
+        if key.parts()[0] != "github.com" { return .None }
+        if p.sidebar.scratch || ftll.protocol.RepoKey.remote(p.remote.clone().unwrap_or("")) != .Some(key.clone()) {
+            fail reject("Check the GitHub origin for this project.")
+        }
+        return .Some(key.clone())
+    }
+    fail reject("This project no longer exists.")
+}
+
+priv fn pulls(key: ftll.protocol.RepoKey, read: ftll.protocol.PullsRequest) -> ftll.protocol.PullsReply needs { GitHub } fails { ftll.construct.Rejected } {
+    match read {
+        .List { filter, query, limit, .. } => {
+            let .List { rows, login } = review(key,.List { filter,query: query.clone(),limit })? else { fail incomplete() }
+            let parsed = ftll.worktree.review_rows(rows) catch { _ => fail incomplete() }
+            .List { rows: parsed, me: login.clone() }
+        }
+        .View { number, .. } => {
+            let data = review(key,.Page { number })?
+            let page = ftll.worktree.review_source(data,number) catch { _ => fail incomplete() }
+            .View { view_: page }
+        }
+        .Diff { number,head,.. } => {
+            let .Head { oid: before } = review(key,.Head { number })? else { fail incomplete() }
+            if !oid(before) || (head is .Some(h) && h != before) { fail reject("Refresh this pull request.") }
+            let .Diff { text } = review(key,.Diff { number })? else { fail incomplete() }
+            let .Head { oid: after } = review(key,.Head { number })? else { fail incomplete() }
+            if before != after { fail reject("The pull request changed while reading the diff.") }
+            let (files,cut) = ftll.worktree.review_patches(text,false) catch { _ => fail incomplete() }
+            .Diff { files,cut: .Some(cut) }
+        }
+        .Guide { .. } => fail reject("Review guides require a thread.")
+    }
+}
+
+priv fn route(request: str, cmd: ftll.protocol.Command) -> str needs { Checkouts, GitHub, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let id = match cmd {
+        .Issues(.Plain(.List { project,.. })) => project.clone()
+        .Issues(.Plain(.View { project,.. })) => project.clone()
+        .Issues(.Act { project,.. }) => project.clone()
+        .Pulls(.Plain(.List { project,captain,.. })) if captain.is_none() => project.clone()
+        .Pulls(.Plain(.View { project,.. })) => project.clone()
+        .Pulls(.Plain(.Diff { project,.. })) => project.clone()
+        .Pulls(.Act { project,.. }) => project.clone()
+        _ => return Checkouts.forward(request,cmd)?
+    }
+    let .Some(key) = repository(id)? else { return Checkouts.forward(request,cmd)? }
+    match cmd {
+        .Issues(.Plain(read)) => std.json.encode(issues(key,read)?)
+        .Pulls(.Plain(read)) => std.json.encode(pulls(key,read)?)
+        _ => {
+            let db = ftll.store.connect(Checkouts.database(),false)?
+            defer ftll.store.close(move db)
+            edit(db,request,key,cmd,Checkouts.now())?
+            std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+    }
+}

@@ -1,0 +1,60 @@
+namespace ftll.builds
+
+priv layer Local: Fleet {
+    fn database() -> str { ":memory:" }
+    fn now() -> i64 { 12 }
+    fn candidates() -> Vec<Candidate> { [] }
+    fn wake(_build: str) {}
+    fn wanted(_thread: ftll.protocol.ThreadId) -> bool fails { ftll.construct.Rejected } { true }
+    fn follow(_build: str) {}
+    fn log_dir() -> str { "" }
+    fn carry(_source: str, _destination: str, _blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected } { fail refused("Unexpected transfer.") }
+    fn call(machine: str, request: str, command: ftll.protocol.BuildCommand) -> ftll.protocol.BuildReply fails { ftll.construct.Rejected } {
+        match command {
+            .Snapshot { .. } if machine == "source" => .Snapshot { commit: "abc" }
+            .Have { .. } if machine == "host" => .Have { has: true, heads: [] }
+            .Start { value } if machine == "host" && value.slot == 0 => { assert request == "${value.build}/start"
+                .Status { value: ftll.protocol.HostStatus { build: value.build.clone(), running: true, log_len: 0 } } }
+            .Status { build } if machine == "host" =>
+                .Status { value: ftll.protocol.HostStatus { build: build.clone(), running: false, exit_code: .Some(0), log_len: 80 } }
+            _ => fail refused("Unexpected build operation.")
+        }
+    }
+}
+
+test "reopen a placed build without freeing its slot or resubmitting the command" {
+    provide { std.sys.Host, ftll.store.Sqlite, Local } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let path = "${tmp.path()}/build.db"
+        let host = Candidate { machine: ftll.protocol.MachineId { value: "host" }, name: "builder", dedicated: true,
+            labels: [ftll.protocol.fleet.Label.new("xcode",.Some("16.1"))], slots: 1 }
+        let item = Submit { request: "one", key: .Some("tests"), thread: ftll.protocol.ThreadId { value: "thread" },
+            project: ftll.protocol.ProjectId { value: "project" }, caller: ftll.protocol.MachineId { value: "source" },
+            spec: ftll.protocol.BuildSpec { command: "make", labels: ["xcode>=16"], timeout_secs: 100 } }
+        let id = {
+            let db = ftll.store.connect(path,true)?
+            defer ftll.store.close(move db)
+            for step in subject().steps { db.batch(step)? }
+            let first = submit(db,item,1)?
+            item.request = "two"
+            assert submit(db,item,2)?.id == first.id
+            item.key = .None
+            let _ = submit(db,item,3)?
+            assert place(db,[host.clone()],4)?.len() == 1
+            drive(db,first.id)?
+            assert get(db,first.id)?.state == .Running
+            first.id.clone()
+        }
+        let db = ftll.store.connect(path,false)?
+        defer ftll.store.close(move db)
+        assert place(db,[host.clone()],5)?.is_empty()
+        drive(db,id)?
+        assert get(db,id)?.state == .Succeeded
+        assert place(db,[host.clone()],13)?.len() == 1
+        let dir = tmp.path()
+        assert append(dir,id,0,std.bytes.of_str("abc"))? == 3
+        let .Log { text, next, .. } = logs(dir,id,1)? else { fail refused("Missing log.") }
+        assert next == 3 && text == "bc"
+    }
+}

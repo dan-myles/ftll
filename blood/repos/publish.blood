@@ -1,0 +1,81 @@
+namespace ftll.repos
+
+pub struct Approval {
+    priv machine: str
+    priv url: str
+    priv step: ftll.protocol.Publish
+    priv expected: str
+    priv directory: str
+}
+
+priv fn approve(m: Mirror, machine: str, step: ftll.protocol.Publish) -> Approval needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if machine.is_empty() || !ftll.protocol.is_plain(machine) || machine.starts_with(".") || machine.ends_with(".lock") || machine.contains("..") ||
+        !ftll.protocol.branch_ok(step.source) || !oid(step.commit) || step.base is .Some(_) ||
+        step.request.value.is_empty() || step.thread.value.is_empty() { fail reject("Invalid publish request.") }
+    Approval { directory: m.path.clone(), machine: machine.clone(), url: m.url.clone(), step: step.clone(), expected: m.tip(step.branch)? }
+}
+
+priv fn Approval.receive(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if approval.directory != m.path || authenticated != approval.machine || step != approval.step || m.url != approval.url {
+        fail reject("No matching publish approval.")
+    }
+    claim(m,approval.machine,approval.step.request.value,"push")?
+    let ours = "refs/ftll/machines/$authenticated/heads/${step.branch}"
+    let commit = step.commit
+    let expected = approval.expected
+    if bundle is .Some(file) {
+        if !file.starts_with("/") { fail reject("Invalid staged bundle.") }
+        let _ = git(m.path, ["bundle","verify",file.clone()])?
+        let _ = git(m.path, ["fetch","--quiet","--no-tags","--",file.clone(),"+refs/heads/${step.source}:$ours"])?
+    } else {
+        let _ = git(m.path, ["update-ref",ours.clone(),commit.clone()])?
+    }
+    if git(m.path, ["rev-parse","--verify","$ours^{commit}"])? != commit || m.tip(step.branch)? != expected {
+        fail reject("The branch changed. Review it again.")
+    }
+    if !expected.is_empty() { let _ = git(m.path, ["merge-base","--is-ancestor",expected.clone(),commit.clone()])? }
+}
+
+priv fn Approval.send(approval: Approval, m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    let target = "refs/heads/${approval.step.branch}"
+    let expected = approval.expected
+    let commit = approval.step.commit
+    m.verify()?
+    let _ = git(m.path, ["-c","remote.origin.mirror=false","push","--quiet","--force-with-lease=$target:$expected","--","origin","$commit:$target"])?
+    let _ = git(m.path, ["update-ref",target,commit.clone(),expected.clone()])?
+}
+
+pub fn Approval.push(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    approval.receive(m,authenticated,step,bundle)?
+    approval.send(m)?
+}
+
+pub fn Publication.repository(p: Publication) -> ftll.protocol.RepoKey { p.repo.clone() }
+
+priv fn first_push(p: Publication, m: Mirror, authenticated: str, project: ftll.protocol.ProjectId,
+    request: ftll.protocol.RequestId, branch: str, commit: str, bundle: Option<str>)
+    needs { GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if p.machine != authenticated || p.project != project.value || p.request != request.value ||
+        p.repo != m.key || m.url != "https://${p.repo.as_str()}.git" { fail reject("Mismatched publication.") }
+    let step = ftll.protocol.Publish { request: request.clone(), thread: ftll.protocol.ThreadId { value: project.value.clone() },
+        source: branch.clone(), branch: branch.clone(), commit: commit.clone() }
+    let approval = approve(m,authenticated,step)?
+    approval.receive(m,authenticated,step,bundle)?
+    p.verify()?
+    approval.send(m)?
+}
+
+// Exclusive creation also covers cloned tickets and simultaneous workers.
+// Keep the claim on failure. A lost push response has an unknown outcome.
+priv fn claim(m: Mirror, machine: str, request: str, phase: str)
+    needs { std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let parts: Vec<str> = [machine.clone(),request.clone(),phase.clone()]
+    let identity = std.json.encode(parts)
+    let digest = ftll.link.sha256(std.bytes.of_str(identity)) catch { _ => fail reject("Cannot identify publish request.") }
+    let dir = "${m.path}/ftll-claims"
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail reject("Cannot record approval.") }
+    let fd = std.sys.Fs.open("$dir/${std.enc.hex_str(digest)}",.ReadWriteCreateNew) catch { _ => fail reject("Cannot claim this approval again.") }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd,.Stable) catch { _ => fail reject("Cannot save approval.") }
+}

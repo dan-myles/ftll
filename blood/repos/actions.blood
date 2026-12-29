@@ -1,0 +1,60 @@
+namespace ftll.repos
+
+// The construct owns this registry on the satellite link. Retire the entry
+// on completion and discard the whole registry when the link goes away.
+pub struct Actions {
+    priv machine: str
+    priv generation: u64
+    priv pending: Map<str,Pending>
+}
+
+priv struct Pending {
+    approval: Approval
+    text: Option<ftll.protocol.PrText>
+    pushed: bool = false
+}
+
+pub fn Actions.new(machine: ftll.protocol.MachineId, generation: u64) -> Actions {
+    Actions { machine: machine.value.clone(), generation, pending: Map.new() }
+}
+
+pub fn Actions.forward(mut actions: Actions, m: Mirror, request: ftll.protocol.RequestId, command: ftll.protocol.CoreCommand, approved: ftll.protocol.Publish)
+    needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    let .GitAction { action, thread, pr, .. } = command else { fail reject("Expected a Git action.") }
+    if !action.pushes() || request != approved.request || thread != approved.thread || actions.pending.get_view(request.value).is_some() {
+        fail reject("No matching Git action.")
+    }
+    let text: Option<ftll.protocol.PrText> = if action.opens_pr() { pr.clone() } else { .None }
+    let ticket = approve(m,actions.machine,approved)?
+    actions.pending.insert(request.value.clone(),Pending { approval: ticket, text })
+}
+
+pub fn Actions.finish(mut actions: Actions, request: ftll.protocol.RequestId) {
+    let _ = actions.pending.remove(request.value)
+}
+
+pub fn Actions.take(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, step: ftll.protocol.Publish) -> Approval fails { ftll.construct.Rejected } {
+    if generation != actions.generation || machine.value != actions.machine { fail reject("This satellite link was replaced.") }
+    let .Some(p) = actions.pending.get_cloned(step.request.value) else { fail reject("No pending action.") }
+    if p.pushed || p.approval.step != step { fail reject("The approved push changed or was already taken.") }
+    p.pushed = true
+    let ticket = p.approval.clone()
+    actions.pending.insert(step.request.value.clone(),p)
+    ticket
+}
+
+pub fn Actions.pull(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, m: Mirror, step: ftll.protocol.Publish)
+    -> ftll.protocol.ThreadPr needs { GitHub, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if generation != actions.generation || machine.value != actions.machine { fail reject("This satellite link was replaced.") }
+    let .Some(p) = actions.pending.get_cloned(step.request.value) else { fail reject("No pending action.") }
+    let .Some(input) = p.text else { fail reject("No approved pull request.") }
+    let .Some(base) = step.base else { fail reject("Missing pull request base.") }
+    let expected = p.approval.step.clone()
+    expected.base = step.base.clone()
+    if expected != step || m.path != p.approval.directory || m.url != p.approval.url || (input.base is .Some(b) && b != base) {
+        fail reject("The approved pull request changed.")
+    }
+    actions.finish(step.request)
+    claim(m,actions.machine,step.request.value,"pr")?
+    pull_request(m.key,step.branch,base,step.commit,input)?
+}

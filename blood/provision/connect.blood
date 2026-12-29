@@ -1,0 +1,48 @@
+namespace ftll.provision
+
+pub const BOAT_KEY: str = "provider/boat/api-key"
+
+@derive(std.Json)
+pub struct Connected {
+    pub secret: ftll.secrets.SecretRef
+    pub account: Option<str> = .None
+    pub scope: Option<str> = .None
+    pub connected_at: i64
+}
+
+pub service Keys {
+    fn validate(key: ftll.protocol.credential.Secret) -> Option<str> fails { ftll.construct.Rejected }
+    fn store(name: str, key: ftll.protocol.credential.Secret, previous: Option<ftll.secrets.SecretRef>) -> ftll.secrets.SecretRef fails { ftll.construct.Rejected }
+    fn delete(reference: ftll.secrets.SecretRef) fails { ftll.construct.Rejected }
+}
+
+pub fn connection(db: ftll.store.Db) -> Option<Connected> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT secret,key_info FROM provision_providers WHERE name='boat' AND secret IS NOT NULL",[])?
+    if rows.is_empty() { return .None }
+    let .Text(reference) = rows[0][0] else { fail ftll.store.Error.Invalid }
+    let .Text(data) = rows[0][1] else { fail ftll.store.Error.Invalid }
+    let info = std.json.decode<Connected>(data) catch { _ => fail refuse("Invalid Boat connection.") }
+    if info.secret.name != BOAT_KEY || std.json.encode(info.secret) != reference { fail refuse("Boat key reference changed.") }
+    .Some(info)
+}
+
+pub fn connect(db: ftll.store.Db, key: ftll.protocol.credential.Secret, now: i64) needs { ftll.store.Sqlite, Keys } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if key.is_empty() { fail refuse("Missing Boat key.") }
+    let account = Keys.validate(key)?
+    let previous: Option<ftll.secrets.SecretRef> = match connection(db)? {
+        .Some(info) => .Some(info.secret.clone())
+        .None => .None
+    }
+    let secret = Keys.store(BOAT_KEY,key,previous)?
+    if secret.name != BOAT_KEY { fail refuse("Incorrect Boat key reference.") }
+    let info = Connected { secret, account, connected_at: now }
+    let _ = db.execute("INSERT INTO provision_providers(name,secret,key_info,guard,connected_at) VALUES('boat',?,?,?,?) ON CONFLICT(name) DO UPDATE SET secret=excluded.secret,key_info=excluded.key_info,connected_at=excluded.connected_at",
+        [.Text(std.json.encode(info.secret)),.Text(std.json.encode(info)),.Text(std.json.encode(defaults())),.Integer(now)])?
+}
+
+pub fn disconnect(db: ftll.store.Db) needs { ftll.store.Sqlite, Keys } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if connection(db)? is .Some(info) {
+        Keys.delete(info.secret)?
+        let _ = db.execute("UPDATE provision_providers SET secret=NULL,key_info=NULL,connected_at=NULL WHERE name='boat' AND secret=?", [.Text(std.json.encode(info.secret))])?
+    }
+}

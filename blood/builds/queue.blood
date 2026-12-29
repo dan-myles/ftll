@@ -1,0 +1,138 @@
+namespace ftll.builds
+
+pub struct Candidate {
+    pub machine: ftll.protocol.MachineId
+    pub name: str
+    pub slots: u32
+    pub labels: Vec<ftll.protocol.fleet.Label>
+    pub dedicated: bool
+}
+
+pub struct Submit {
+    pub request: str
+    pub key: Option<str> = .None
+    pub thread: ftll.protocol.ThreadId
+    pub project: ftll.protocol.ProjectId
+    pub caller: ftll.protocol.MachineId
+    pub spec: ftll.protocol.BuildSpec
+}
+
+priv fn refused(message: str) -> ftll.construct.Rejected { ftll.construct.Rejected { code: "conflict", message: message.clone() } }
+
+priv fn decode(value: ftll.store.Value) -> ftll.protocol.fleet.Build fails { ftll.store.Error } {
+    let .Text(json) = value else { fail .Invalid }
+    std.json.decode<ftll.protocol.fleet.Build>(json) catch { _ => fail .Invalid }
+}
+
+pub fn get(db: ftll.store.Db, id: str) -> ftll.protocol.fleet.Build needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT json FROM builds WHERE id=?", [.Text(id.clone())])?
+    if rows.is_empty() { fail refused("No such build.") }
+    decode(rows[0][0])?
+}
+
+pub fn submit(db: ftll.store.Db, item: Submit, now: i64) -> ftll.protocol.fleet.Build needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let key: ftll.store.Value = match item.key {
+        .Some(k) => {
+            if k.is_empty() || k.len() > ftll.protocol.MAX_BUILD_KEY { fail refused("Invalid build key.") }
+            .Text(k.clone())
+        }
+        .None => .Null
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT thread,json FROM builds WHERE request=?1 OR (thread=?2 AND key=?3) ORDER BY request=?1 DESC LIMIT 1", [.Text(item.request.clone()),.Text(item.thread.value.clone()),key.clone()])?
+    if !rows.is_empty() {
+        let .Text(owner) = rows[0][0] else { fail ftll.store.Error.Invalid }
+        if owner != item.thread.value { fail refused("This request belongs to another thread.") }
+        let original = decode(rows[0][1])?
+        db.commit()?
+        return original
+    }
+    item.spec.check() catch { why => fail refused(why.message) }
+    if db.integer("SELECT count(*) FROM builds WHERE thread=? AND state IN ('queued','syncing','running')", [.Text(item.thread.value.clone())])? >= ftll.protocol.MAX_BUILDS_PER_THREAD.to_i64() { fail refused("Thread build limit reached.") }
+    if db.integer("SELECT count(*) FROM builds WHERE state='queued'", [])? >= ftll.protocol.MAX_QUEUED_BUILDS.to_i64() { fail refused("Build queue full.") }
+    let random = std.Uuid.v4() catch { _ => fail refused("Cannot allocate a build id.") }
+    let id = random.text().replace("-","")
+    let build = ftll.protocol.fleet.Build { id: "b_${id[0..16]}", thread: item.thread.clone(), project: item.project.clone(),
+        command: item.spec.command.clone(), target: item.spec.target.clone(), labels: item.spec.labels.clone(), state: .Queued, queued_at: now }
+    let _ = db.execute("INSERT INTO builds(id,request,key,thread,project,caller,spec,state,json,queued_at) VALUES(?,?,?,?,?,?,?,'queued',?,?)",
+        [.Text(build.id.clone()),.Text(item.request.clone()),key,.Text(item.thread.value.clone()),.Text(item.project.value.clone()),
+        .Text(item.caller.value.clone()),.Text(std.json.encode(item.spec)),.Text(std.json.encode(build)),.Integer(now)])?
+    db.commit()?
+    build
+}
+
+priv struct Slot {
+    host: ftll.protocol.MachineId
+    number: u32
+    preference: u32
+    busy: u64
+}
+
+priv fn choose(db: ftll.store.Db, hosts: Vec<Candidate>, caller: str, project: str, spec: ftll.protocol.BuildSpec) -> Option<Slot>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let best: Option<Slot> = .None
+    let wants = spec.wants()
+    for host in hosts {
+        if spec.host is .Some(named) && named != host.machine && named.value != host.name { continue }
+        if !ftll.protocol.fleet.matches(wants, host.labels) { continue }
+        let used: Set<u32> = Set.new()
+        let warm: Set<u32> = Set.new()
+        for row in db.query("SELECT slot,0 FROM builds WHERE host=?1 AND state IN ('syncing','running') UNION ALL SELECT slot,1 FROM build_slots WHERE host=?1 AND project=?2", [.Text(host.machine.value.clone()),.Text(project.clone())])? {
+            let .Integer(n) = row[0] else { fail .Invalid }
+            let .Integer(kind) = row[1] else { fail .Invalid }
+            if kind == 0 { let _ = used.insert(n.to_u32()) } else { let _ = warm.insert(n.to_u32()) }
+        }
+        let rank: u32 = 0
+        if host.machine.value != caller { rank += 4 }
+        if host.dedicated { rank += 2 }
+        for slot in 0..host.slots {
+            if used.contains(slot) { continue }
+            let score = rank
+            if warm.contains(slot) { score += 1 }
+            if best is .Some(top) && (top.preference > score || (top.preference == score && top.busy <= used.len())) { continue }
+            best = .Some(Slot { host: host.machine.clone(), number: slot, preference: score, busy: used.len() })
+        }
+    }
+    best
+}
+
+pub fn place(db: ftll.store.Db, hosts: Vec<Candidate>, now: i64) -> Vec<ftll.protocol.fleet.Build> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let placed: Vec<ftll.protocol.fleet.Build> = []
+    for row in db.query("SELECT json,spec,caller FROM builds WHERE state='queued' ORDER BY seq", [])? {
+        let build = decode(row[0])?
+        let .Text(data) = row[1] else { fail ftll.store.Error.Invalid }
+        let .Text(caller) = row[2] else { fail ftll.store.Error.Invalid }
+        let spec = std.json.decode<ftll.protocol.BuildSpec>(data) catch { _ => fail ftll.store.Error.Invalid }
+        let .Some(slot) = choose(db, hosts, caller, build.project.value, spec)? else { continue }
+        build.state = .Syncing
+        build.host = .Some(slot.host.clone())
+        build.started_at = .Some(now)
+        let _ = db.execute("UPDATE builds SET state='syncing',host=?,slot=?,json=? WHERE id=?", [.Text(slot.host.value.clone()),.Integer(slot.number.to_i64()),.Text(std.json.encode(build)),.Text(build.id.clone())])?
+        let _ = db.execute("INSERT OR REPLACE INTO build_slots(host,slot,project,at) VALUES(?,?,?,?)", [.Text(slot.host.value.clone()),.Integer(slot.number.to_i64()),.Text(build.project.value.clone()),.Integer(now)])?
+        placed.push(build)
+    }
+    db.commit()?
+    placed
+}
+
+priv fn save(db: ftll.store.Db, build: ftll.protocol.fleet.Build) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("UPDATE builds SET state=json_extract(?1,'$.state'),json=?1 WHERE id=?2", [.Text(std.json.encode(build)),.Text(build.id.clone())])?
+}
+
+pub fn cancel(db: ftll.store.Db, id: str, now: i64) -> ftll.protocol.fleet.Build needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let build = get(db, id)?
+    if !build.state.is_done() {
+        if build.state == .Queued {
+            build.state = .Cancelled
+            build.ended_at = .Some(now)
+        } else { build.cancelling = .Some(true) }
+        save(db, build)?
+    }
+    db.commit()?
+    build
+}

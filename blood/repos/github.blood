@@ -1,0 +1,119 @@
+namespace ftll.repos
+
+pub service GitHub {
+    fn budget() -> ftll.protocol.GitHubBudget
+    fn diff(path: str) -> str fails { ftll.construct.Rejected }
+    fn request(method: str, path: str, body: str, fresh: bool) -> str fails { ftll.construct.Rejected }
+}
+
+@derive(std.Json)
+priv struct Account { login: str }
+
+@derive(std.Json)
+priv struct Remote {
+    id: i64
+    full_name: str
+    @std.Json(rename: "private") visibility_flag: bool
+    visibility: Option<str> = .None
+    clone_url: str = ""
+    description: Option<str> = .None
+    updated_at: Option<str> = .None
+    default_branch: Option<str> = .None
+}
+
+priv fn repositories() -> ftll.protocol.ReposReply needs { GitHub } fails { ftll.construct.Rejected } {
+    let json = GitHub.request("GET","/user/repos?per_page=100&sort=pushed","",false)?
+    let found = std.json.decode<Vec<Remote>>(json) catch { _ => fail reject("Invalid GitHub repository list.") }
+    let repos: Vec<ftll.protocol.HostRepo> = []
+    for item in found {
+        if repos.len() == ftll.protocol.MAX_GITHUB_REPOS { break }
+        let .Some(key) = ftll.protocol.RepoKey.remote(item.clone_url) else { continue }
+        if key.as_str() != std.text.ascii_lower_str("github.com/${item.full_name}") || item.clone_url.len() > 512 { continue }
+        let updated: Option<i64> = .None
+        if item.updated_at is .Some(date) {
+            if (try std.time.parse_rfc3339(date)) is .Ok(t) { updated = .Some(t.ns / 1000000) }
+        }
+        repos.push(ftll.protocol.HostRepo { name: item.full_name.clone(), url: item.clone_url.clone(), private: item.visibility_flag,
+            default_branch: item.default_branch.clone(), description: item.description.clone().unwrap_or(""), updated_at: updated })
+    }
+    .GitHub { repos, budget: GitHub.budget() }
+}
+
+priv fn owners() -> ftll.protocol.RepoReply needs { GitHub } fails { ftll.construct.Rejected } {
+    let me = GitHub.request("GET","/user","",true)?
+    let login = std.json.decode<Account>(me) catch { _ => fail reject("GitHub account unavailable.") }
+    let listed = GitHub.request("GET","/user/orgs?per_page=100","",true)?
+    let organizations = std.json.decode<Vec<Account>>(listed) catch { _ => fail reject("Cannot list organizations.") }
+    let orgs: Vec<str> = []
+    for item in organizations {
+        if orgs.len() == ftll.protocol.MAX_OWNERS { break }
+        orgs.push(item.login.clone())
+    }
+    .PublishOwners { login: .Some(login.login.clone()), orgs }
+}
+
+pub struct Publication {
+    priv machine: str
+    priv request: str
+    priv project: str
+    priv repo: ftll.protocol.RepoKey
+    priv private_: bool
+    priv id: i64
+}
+
+priv fn confirmed(data: str, repo: ftll.protocol.RepoKey, private_: bool) -> i64 fails { ftll.construct.Rejected } {
+    let remote = std.json.decode<Remote>(data) catch { _ => fail reject("Invalid GitHub repository.") }
+    let expected = if private_ { "private" } else { "public" }
+    if remote.id <= 0 || std.text.ascii_lower_str(remote.full_name) != repo.short() || remote.visibility_flag != private_ ||
+        remote.visibility.clone().unwrap_or(expected.clone()) != expected { fail reject("GitHub repository or visibility changed.") }
+    remote.id
+}
+
+pub fn Publication.verify(p: Publication) needs { GitHub } fails { ftll.construct.Rejected } {
+    let data = GitHub.request("GET","/repos/${p.repo.short()}","",true)?
+    if confirmed(data,p.repo,p.private_)? != p.id { fail reject("GitHub repository was replaced.") }
+}
+
+@derive(std.Json)
+priv struct Create { name: str, @std.Json(rename: "private") private_: bool }
+
+priv fn create(db: ftll.store.Db, machine: str, request: str, project: ftll.protocol.Project, cmd: ftll.protocol.RepoCommand, origin: Option<ftll.protocol.RepoKey>)
+    -> Publication needs { ftll.store.Sqlite, GitHub } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .GitPublish { project: id, name, private: hidden, .. } = cmd else { fail reject("Expected a publish request.") }
+    if id != project.id || project.sidebar.scratch || request.is_empty() { fail reject("Invalid project.") }
+    let path = for checkout in project.checkouts {
+        if checkout.machine.value == machine { break checkout.path.clone() }
+    } else { fail reject("No checkout on this machine.") }
+    let pieces = path.replace("\\","/").split("/")
+    let wanted = name.clone().unwrap_or(pieces[pieces.len()-1].clone())
+    let .PublishOwners { login: .Some(login), orgs, .. } = owners()? else { fail reject("Unknown GitHub login.") }
+    let parts = wanted.trim().split("/")
+    let owner = if parts.len() == 1 { login.clone() } else { parts[0].clone() }
+    let leaf = parts[parts.len()-1].clone()
+    if parts.len() > 2 || leaf.starts_with("-") || leaf.ends_with(".git") || leaf.len() > ftll.protocol.MAX_PROJECT_NAME { fail reject("Invalid repository name.") }
+    let .Some(repo) = ftll.protocol.RepoKey.parse("github.com/$owner/$leaf") else { fail reject("Invalid repository.") }
+    if repo.short() != std.text.ascii_lower_str("$owner/$leaf") || (origin is .Some(old) && old != repo) ||
+        (project.repo is .Some(known) && known != repo) { fail reject("Repository does not match the project.") }
+    let rows = db.query("SELECT repo,private,github_id FROM github_publications WHERE machine=? AND project=?", [.Text(machine.clone()),.Text(id.value.clone())])?
+    let flag: i64 = if hidden { 1 } else { 0 }
+    let github_id = if rows.is_empty() {
+        if origin.is_some() || project.repo.is_some() { fail reject("Cannot adopt an existing origin.") }
+        let endpoint = if std.text.ascii_lower_str(owner) == std.text.ascii_lower_str(login) { "/user/repos" }
+            else if orgs.contains(owner) { "/orgs/$owner/repos" } else { fail reject("Unknown GitHub organization.") }
+        let body = std.json.encode(Create { name: leaf, private_: hidden })
+        let data = GitHub.request("POST",endpoint,body,true)?
+        let number = confirmed(data,repo,hidden)?
+        let _ = db.execute("INSERT INTO github_publications(machine,project,repo,github_id,private) VALUES(?,?,?,?,?)",
+            [.Text(machine.clone()),.Text(id.value.clone()),.Text(repo.as_str().to_owned()),.Integer(number),.Integer(flag)])?
+        number
+    } else {
+        let .Text(saved) = rows[0][0] else { fail ftll.store.Error.Invalid }
+        let .Integer(visibility) = rows[0][1] else { fail ftll.store.Error.Invalid }
+        let .Integer(number) = rows[0][2] else { fail ftll.store.Error.Invalid }
+        if saved != repo.as_str() || flag != visibility { fail reject("The publication has a different name or visibility.") }
+        number
+    }
+    let result = Publication { machine: machine.clone(), request: request.clone(), project: id.value.clone(), repo, private_: hidden, id: github_id }
+    result.verify()?
+    result
+}

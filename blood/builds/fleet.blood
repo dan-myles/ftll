@@ -1,0 +1,34 @@
+namespace ftll.builds
+
+pub fn candidates(snapshot: ftll.protocol.machine.Fleet) -> Vec<Candidate> {
+    let result: Vec<Candidate> = []
+    for item in snapshot.machines {
+        let .Some(host) = item.host else { continue }
+        if item.machine.status != .Online || !host.roles.build || host.roles.cordon == .Some(true) { continue }
+        result.push(Candidate { machine: item.machine.id.clone(),name: item.machine.name.clone(),slots: host.roles.build_slots,
+            labels: host.labels.clone(),dedicated: host.roles.dedicated() })
+    }
+    result
+}
+
+pub fn contribute(db: ftll.store.Db, mut snapshot: ftll.protocol.machine.Fleet) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT json FROM builds WHERE state IN ('queued','syncing','running') OR seq IN (SELECT seq FROM builds WHERE state IN ('succeeded','failed','cancelled','lost') ORDER BY seq DESC LIMIT 50) ORDER BY queued_at DESC,seq DESC",[])?
+    let activity = snapshot.activity.clone().unwrap_or(ftll.protocol.fleet.Activity {})
+    activity.builds = []
+    let busy: Map<str,u32> = Map.new()
+    for row in rows {
+        let build = decode(row[0])?
+        if !build.state.is_done() && build.host is .Some(host) {
+            let count = busy.get_cloned(host.value).unwrap_or(0)
+            busy.insert(host.value.clone(),count+1)
+        }
+        activity.builds.push(build)
+    }
+    snapshot.activity = .Some(activity)
+    for i in 0..snapshot.machines.len() {
+        if snapshot.machines[i].host.clone() is .Some(host) {
+            host.builds_running = busy.get_cloned(snapshot.machines[i].machine.id.value).unwrap_or(0)
+            snapshot.machines[i].host = .Some(host)
+        }
+    }
+}

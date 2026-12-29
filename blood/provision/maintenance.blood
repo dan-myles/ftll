@@ -1,0 +1,76 @@
+namespace ftll.provision
+
+// Reserve the later deadline under the same lock as a new rental. If the
+// request fails, the next provider observation will settle the reservation.
+priv fn reserve_extension(db: ftll.store.Db, vm: Vm, size: str, now: i64) -> u64 needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(stop) = vm.stops_at else { return 0 }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let guard = guard_of(db)?
+    let ttl = guard.ttl_max_secs
+    if !guard.auto_extend || ttl == 0 || ttl > 2592000 || !guard.sizes.contains(size) ||
+        stop <= now || stop - now >= ttl.to_i64()*250 {
+        db.rollback()
+        return 0
+    }
+    let until = now + ttl.to_i64()*1000
+    let changed = db.execute("UPDATE provision_intents SET stops_at=?1 WHERE id=?2 AND provider_id=?3 AND provider_state='running' AND stops_at=?4 AND op IS NULL AND health='healthy' AND EXISTS(SELECT 1 FROM provision_providers WHERE name='boat' AND secret IS NOT NULL)", [.Integer(until),.Text(vm.intent.clone()),.Text(vm.id.clone()),.Integer(stop)])?
+    if changed != 1 || spend(db,now,true)? > guard.monthly_cap_micro_dollars {
+        db.rollback()
+        return 0
+    }
+    db.commit()?
+    ttl
+}
+
+priv fn maintain(db: ftll.store.Db, owner: str, now: i64) needs { ftll.store.Sqlite, Provider, Satellites } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT id,spec,provider_id,provider_state FROM provision_intents WHERE json_extract(spec,'$.labels.\"ftll.commander\"')=? AND ((provider_state='deleted' AND error='Satellite removal pending') OR (provider_state='running' AND health='healthy' AND op IS NULL AND stops_at IS NOT NULL))", [.Text(owner.clone())])?
+    for row in rows {
+        let .Text(id) = row[0] else { fail ftll.store.Error.Invalid }
+        let .Text(raw) = row[1] else { fail ftll.store.Error.Invalid }
+        let spec = std.json.decode<Spec>(raw) catch { _ => fail ftll.store.Error.Invalid }
+        let machine = spec.satellite.clone().unwrap_or(spec.name.clone())
+        if row[3] is .Text(state) && state == "deleted" {
+            Satellites.forget(machine)?
+            let _ = db.execute("UPDATE provision_intents SET error=NULL WHERE id=? AND provider_state='deleted'",[.Text(id.clone())])?
+            continue
+        }
+        if !guard_of(db)?.auto_extend || Satellites.inspect(machine)?.busy == 0 { continue }
+        let .Text(provider) = row[2] else { fail ftll.store.Error.Invalid }
+        let .Some(vm) = Provider.get(provider)? else { continue }
+        if vm.id != provider || vm.owner != owner || vm.intent != id || vm.state != "running" { continue }
+        let ttl = reserve_extension(db,vm,spec.size,now)?
+        if ttl == 0 { continue }
+        let updated = Provider.change(vm,"extend",ttl)?
+        if updated.owner != owner || updated.intent != id || updated.id != provider { fail refuse("Boat ownership changed.") }
+        if updated.stops_at is .Some(stop) && stop >= now + ttl.to_i64()*1000 { observe(db,updated,now)? }
+    }
+}
+
+// Recover a drain from its persisted target. The provider sees the stop or
+// delete only after the scheduler has stopped assigning new work.
+priv fn drain_pending(db: ftll.store.Db, owner: str) needs { ftll.store.Sqlite, Satellites, Runtime } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT id,machine,provider_status FROM provision_intents WHERE op='drain' AND json_extract(spec,'$.labels.\"ftll.commander\"')=?",[.Text(owner.clone())])?
+    for row in rows {
+        let .Text(id) = row[0] else { fail ftll.store.Error.Invalid }
+        let action = match row[2] {
+            .Text("draining for stop") => "stop"
+            .Text("draining for delete") => "delete"
+            _ => {
+                let _ = db.execute("UPDATE provision_intents SET op=NULL,error='Drain interrupted. Review before trying again.' WHERE id=? AND op='drain'",[.Text(id.clone())])?
+                continue
+            }
+        }
+        if row[1] is .Text(machine) {
+            Satellites.cordon(machine,true)?
+            Satellites.drain(machine,3600) catch {
+                _ => {
+                    Satellites.cordon(machine,false)?
+                    let _ = db.execute("UPDATE provision_intents SET op=NULL,error='Could not drain the machine.' WHERE id=? AND op='drain'",[.Text(id.clone())])?
+                    continue
+                }
+            }
+        }
+        let _ = db.execute("UPDATE provision_intents SET op=?,updated_at=? WHERE id=? AND op='drain'",[.Text(action),.Integer(Runtime.now()),.Text(id.clone())])?
+    }
+}

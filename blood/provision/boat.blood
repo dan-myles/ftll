@@ -1,0 +1,190 @@
+namespace ftll.provision
+
+pub const API: str = "https://boat.dev/api/v1"
+
+pub service Transport {
+    fn request(method: str, path: str, body: str, idempotency: Option<str>, confirm_delete: Option<str>) -> Option<str> fails { ftll.construct.Rejected }
+    fn wait(seconds: u64) fails { ftll.construct.Rejected }
+}
+
+@derive(std.Json)
+priv struct Create {
+    @std.Json(rename: "type") size: str
+    @std.Json(rename: "ttlSeconds") ttl: u64
+    labels: Map<str,str>
+    name: str
+    @std.Json(rename: "noEnv") no_env: bool = true
+}
+
+@derive(std.Json)
+priv struct Sandbox {
+    id: str
+    state: str
+    labels: Map<str,str>
+    @std.Json(rename: "archiveAfter") until: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Answer { sandbox: Sandbox }
+
+@derive(std.Json)
+priv struct PageInfo {
+    @std.Json(rename: "hasMore") more: bool
+    @std.Json(rename: "nextCursor") cursor: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Page {
+    sandboxes: Vec<Sandbox>
+    @std.Json(rename: "pageInfo") info: Option<PageInfo> = .None
+}
+
+priv fn checked(id: str) fails { ftll.construct.Rejected } {
+    if id.len() != 11 || !id.starts_with("bx_") { fail refuse("Invalid Boat id.") }
+    for i in 3..11 {
+        let b = id.byte(i)
+        if !std.text.is_ascii_alnum(b) || !"23456789abcdefghjkmnpqrstuvwxyz".contains(id[i..i+1]) { fail refuse("Invalid Boat id.") }
+    }
+}
+
+priv fn vm(item: Sandbox) -> Vm fails { ftll.construct.Rejected } {
+    checked(item.id)?
+    let state = match item.state {
+        "init" | "provisioning" | "provisioned" | "cloning" => "starting"
+        "ready" | "idle" | "running" => "running"
+        "archiving" => "stopping"
+        "archived" => "stopped"
+        "error" => "errored"
+        "cancelled" => "deleted"
+        _ => fail refuse("Unknown Boat state.")
+    }
+    let stops_at: Option<i64> = .None
+    if item.until is .Some(text) {
+        let stamp = std.time.parse_rfc3339(text) catch { _ => fail refuse("Invalid Boat auto-stop.") }
+        stops_at = .Some(stamp.ns / 1000000)
+    }
+    Vm { id: item.id.clone(), owner: item.labels.get_cloned("ftll.commander").unwrap_or(""),
+        intent: item.labels.get_cloned("ftll.intent").unwrap_or(""), state, status: item.state.clone(), stops_at }
+}
+
+priv fn answer(data: str) -> Vm fails { ftll.construct.Rejected } {
+    if data.len() > 4194304 { fail refuse("Boat response too large.") }
+    let result = std.json.decode<Answer>(data) catch { _ => fail refuse("Invalid Boat response.") }
+    vm(result.sandbox)?
+}
+
+priv fn lookup(id: str) -> Option<Vm> needs { Transport } fails { ftll.construct.Rejected } {
+    checked(id)?
+    let .Some(data) = Transport.request("GET","/sandboxes/$id","",.None,.None)? else { return .None }
+    let found = answer(data)?
+    if found.id != id { fail refuse("Boat returned another machine.") }
+    .Some(found)
+}
+
+priv fn escape(value: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if std.text.is_ascii_alnum(b) || b == 45 || b == 95 || b == 46 { bytes.push_byte(b) }
+        else {
+            bytes.push_byte(37)
+            bytes.push_byte(std.enc.hex_digit_upper(b.to_u64() >> 4))
+            bytes.push_byte(std.enc.hex_digit_upper(b.to_u64() & 15))
+        }
+    }
+    bytes.into_str_lossy()
+}
+
+pub layer Boat: Provider needs { Transport } {
+    fn owned(commander: str) -> Vec<Vm> fails { ftll.construct.Rejected } {
+        let result: Vec<Vm> = []
+        let cursor = ""
+        for _ in 0..25 {
+            let path = "/sandboxes?limit=200&label=ftll.commander%3D${escape(commander)}&state=init,provisioning,provisioned,cloning,ready,idle,running,archiving,archived,error$cursor"
+            let .Some(data) = Transport.request("GET",path,"",.None,.None)? else { fail refuse("Missing Boat list.") }
+            if data.len() > 4194304 { fail refuse("Boat response too large.") }
+            let page = std.json.decode<Page>(data) catch { _ => fail refuse("Invalid Boat list.") }
+            for sandbox in page.sandboxes {
+                if sandbox.labels.get_cloned("ftll.commander") == .Some(commander.clone()) { result.push(vm(sandbox)?) }
+            }
+            let .Some(info) = page.info else { return result }
+            if !info.more { return result }
+            let .Some(next) = info.cursor else { fail refuse("Incomplete Boat list.") }
+            cursor = "&cursor=${escape(next)}"
+        }
+        fail refuse("Boat list exceeds 25 pages.")
+    }
+
+    fn get(id: str) -> Option<Vm> fails { ftll.construct.Rejected } { lookup(id)? }
+
+    fn create(key: str, spec: Spec) -> Vm fails { ftll.construct.Rejected } {
+        let .Some(intent) = spec.labels.get_view("ftll.intent") else { fail refuse("Missing intent.") }
+        if key != "ftll-$intent" || !ftll.protocol.is_plain(key) { fail refuse("Invalid create key.") }
+        let body = std.json.encode(Create { size: spec.size.clone(), ttl: spec.ttl_secs, labels: spec.labels.clone(), name: spec.name.clone(), no_env: true })
+        let .Some(data) = Transport.request("POST","/sandboxes",body,.Some(key.clone()),.None)? else { fail refuse("Boat create failed.") }
+        answer(data)?
+    }
+
+    fn change(observed: Vm, op: str, ttl: u64) -> Vm fails { ftll.construct.Rejected } {
+        let id = observed.id
+        checked(id)?
+        let .Some(before) = lookup(id)? else { fail refuse("Machine unavailable.") }
+        if before.owner.is_empty() || before.intent.is_empty() || before.owner != observed.owner || before.intent != observed.intent ||
+            before.state != observed.state { fail refuse("Boat ownership or state changed.") }
+        let path = "/sandboxes/$id"
+        let result_ = match op {
+            "delete" => Transport.request("DELETE",path,"",.None,.Some(id.clone()))?
+            "stop" => Transport.request("POST","$path/stop","{}",.None,.None)?
+            "resume" => Transport.request("POST","$path/resume","{\"ttlSeconds\":$ttl}",.None,.None)?
+            "extend" => Transport.request("PATCH",path,"{\"ttlSeconds\":$ttl,\"extendOnly\":true}",.None,.None)?
+            _ => fail refuse("Unknown Boat operation.")
+        }
+        if op == "delete" {
+            let gone = before.clone()
+            gone.state = "deleted"
+            gone.status = "deleted"
+            return gone
+        }
+        if result_.is_none() { fail refuse("Boat operation failed.") }
+        let .Some(after) = lookup(id)? else { fail refuse("Boat machine disappeared.") }
+        after
+    }
+
+    fn setup(observed: Vm, stdin: str) fails { ftll.construct.Rejected } {
+        let id = observed.id
+        let .Some(current) = lookup(id)? else { fail refuse("Missing setup machine.") }
+        if current.state != "running" || current.owner != observed.owner || current.intent != observed.intent ||
+            current.owner.is_empty() || current.intent.is_empty() { fail refuse("Boat setup destination changed.") }
+        let path = "/sandboxes/$id/commands"
+        let body = "{\"command\":\"bash -s\",\"detached\":true,\"stdin\":${std.json.encode(stdin)}}"
+        defer body.zeroize()
+        let .Some(data) = Transport.request("POST",path,body,.None,.None)? else { fail refuse("Boat did not start setup.") }
+        let started = std.json.Value.parse(data) catch { _ => fail refuse("Invalid Boat setup reply.") }
+        let .Ok(pid) = try started.get("processId") else { fail refuse("Missing Boat process.") }
+        let token = if pid.as_u64() is .Some(n) { "$n" } else { pid.as_str().unwrap_or("") }
+        if token.is_empty() || token.len() > 128 { fail refuse("Invalid Boat process.") }
+        for i in 0..token.len() {
+            let b = token.byte(i)
+            if !std.text.is_ascii_alnum(b) && b != 95 && b != 45 { fail refuse("Invalid Boat process.") }
+        }
+        let remaining: u64 = 1200
+        let delay: u64 = 2
+        while remaining > 0 {
+            let pause = std.num.min(remaining,delay)
+            Transport.wait(pause)?
+            remaining -= pause
+            delay = std.num.min(delay*2,15)
+            let .Some(raw) = Transport.request("GET","$path/$token","",.None,.None)? else { fail refuse("Missing Boat process.") }
+            let state = std.json.Value.parse(raw) catch { _ => fail refuse("Invalid Boat process reply.") }
+            let running = state.get("running") ?? .Null
+            if running.as_bool() == .Some(false) {
+                let code = state.get("exitCode") ?? .Null
+                let timeout = state.get("timedOut") ?? .Null
+                if code.as_u64() != .Some(0) || timeout.as_bool() == .Some(true) { fail refuse("Boat satellite setup failed.") }
+                return
+            }
+        }
+        let _ = Transport.request("DELETE","$path/$token","",.None,.None)?
+        fail refuse("Boat setup timed out.")
+    }
+}

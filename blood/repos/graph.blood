@@ -1,0 +1,137 @@
+namespace ftll.repos
+
+priv fn incomplete() -> ftll.construct.Rejected { reject("GitHub returned an incomplete response.") }
+
+priv fn field(value: std.json.Value, path: str) -> std.json.Value {
+    let cursor = value.clone()
+    for key in path.split(".") {
+        if key == "0" { cursor = cursor.at(0) ?? .Null }
+        else { cursor = cursor.get(key) ?? .Null }
+    }
+    cursor
+}
+
+priv fn text(value: std.json.Value, path: str) -> str fails { ftll.construct.Rejected } {
+    let .Some(result) = field(value,path).as_str() else { fail incomplete() }
+    result
+}
+
+priv fn number_of(value: std.json.Value) -> u64 fails { ftll.construct.Rejected } {
+    let .Some(number) = field(value,"number").as_u64() else { fail incomplete() }
+    if number == 0 || number > 2147483647 { fail incomplete() }
+    number
+}
+
+priv fn object(fields: Vec<(str,std.json.Value)>) -> std.json.Value {
+    let obj = std.json.object()
+    for pair in fields {
+        let (name,value) = pair
+        obj.push(name,value)
+    }
+    obj.finish()
+}
+
+priv fn string(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+priv fn values(value: std.json.Value, path: str) -> Vec<std.json.Value> fails { ftll.construct.Rejected } {
+    let items = field(value,path)
+    if !items.is_array() { fail incomplete() }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..items.len() { rows.push(items.at(i) catch { _ => fail incomplete() }) }
+    rows
+}
+
+priv fn graph(query: str, vars: std.json.Value) -> std.json.Value needs { GitHub } fails { ftll.construct.Rejected } {
+    let payload = object([("query",string(query)),("variables",vars.clone())])
+    let result = GitHub.request("POST","/graphql",payload.encode(),true)?
+    if result.len() > 8388608 { fail reject("GitHub response too large.") }
+    let json = std.json.Value.parse(result) catch { _ => fail incomplete() }
+    let data = field(json,"data")
+    if field(json,"errors").len() > 0 || !data.is_object() { fail incomplete() }
+    data
+}
+
+priv fn variables(key: ftll.protocol.RepoKey, number: u64) -> Vec<(str,std.json.Value)> fails { ftll.construct.Rejected } {
+    let parts = key.parts()
+    if parts[0] != "github.com" || number == 0 || number > 2147483647 { fail reject("Invalid GitHub repository or number.") }
+    [("owner",string(parts[1])),("repo",string(parts[2])),("number",std.json.Value.from_u64(number))]
+}
+
+priv fn search(key: ftll.protocol.RepoKey, kind: str, filter: str, query: str, limit: u32) -> (Option<str>,Vec<std.json.Value>)
+    needs { GitHub } fails { ftll.construct.Rejected } {
+    if key.parts()[0] != "github.com" || query.len() > ftll.protocol.MAX_PULL_QUERY { fail reject("Invalid repository or search.") }
+    for c in query.chars() { if c < 32 || (c >= 127 && c <= 159) { fail reject("Use a single line for search.") } }
+    let q = "repo:${key.short()} is:$kind $filter sort:updated-desc ${query.trim()}"
+    let max = std.num.clamp(limit,1,100).to_u64()
+    let document = if kind == "issue" { "$ISSUE_LIST\n$ISSUE_ROW" } else { REVIEW_LIST }
+    let data = graph(document,object([("query",string(q)),("limit",std.json.Value.from_u64(max))]))?
+    let rows: Vec<std.json.Value> = []
+    for row in values(data,"search.nodes")? {
+        if rows.len() == max { break }
+        if field(row,"repository.nameWithOwner").as_str() is .Some(repo) && std.text.ascii_lower_str(repo) == key.short() { rows.push(row.clone()) }
+    }
+    (field(data,"viewer.login").as_str(),rows)
+}
+
+priv fn at(value: std.json.Value, path: str) -> i64 fails { ftll.construct.Rejected } {
+    let stamp = std.time.parse_rfc3339(text(value,path)?) catch { _ => fail incomplete() }
+    stamp.ns / 1000000
+}
+
+priv fn issue(item: std.json.Value) -> ftll.protocol.IssuesRow fails { ftll.construct.Rejected } {
+    let state: ftll.protocol.IssueState = match text(item,"state")? {
+        "OPEN" => .Open
+        "CLOSED" => if field(item,"stateReason").as_str() == .Some("NOT_PLANNED") { .NotPlanned } else { .Completed }
+        _ => fail incomplete()
+    }
+    let row = ftll.protocol.IssuesRow { number: number_of(item)?, title: text(item,"title")?, author: field(item,"author.login").as_str(), state, updated: at(item,"updatedAt")? }
+    for label in values(item,"labels.nodes")? {
+        row.labels.push(ftll.protocol.PullsLabel { name: text(label,"name")?, color: text(label,"color")? })
+    }
+    for person in values(item,"assignees.nodes")? {
+        if field(person,"login").as_str() is .Some(login) { row.assignees.push(login.clone()) }
+    }
+    row
+}
+
+pub fn issues(key: ftll.protocol.RepoKey, request: ftll.protocol.IssuesRequest) -> ftll.protocol.IssuesReply needs { GitHub } fails { ftll.construct.Rejected } {
+    match request {
+        .List { filter,query,limit,.. } => {
+            let word = match filter {
+                .Open => "is:open"
+                .Closed => "is:closed"
+                .Assigned => "is:open assignee:@me"
+                .Created => "is:open author:@me"
+            }
+            let (me,found) = search(key,"issue",word,query,limit)?
+            let rows: Vec<ftll.protocol.IssuesRow> = []
+            for item in found { rows.push(issue(item)?) }
+            .List { rows,me }
+        }
+        .View { number,.. } => {
+            let vars = variables(key,number)?
+            let doc = "$ISSUE_PAGE\n$ISSUE_ROW"
+            let data = graph(doc,object(vars))?
+            let item = field(data,"repository.issue")
+            if number_of(item)? != number { fail incomplete() }
+            let page = ftll.protocol.IssuesView { row: issue(item)?, url: text(item,"url")?, body: text(item,"body")?, me: field(data,"viewer.login").as_str() }
+            let connection = field(item,"comments")
+            for _ in 0..2 {
+                let notes: Vec<ftll.protocol.IssuesComment> = []
+                for note in values(connection,"nodes")? {
+                    if notes.len() == 100 { fail incomplete() }
+                    notes.push(ftll.protocol.IssuesComment { id: text(note,"id")?, author: field(note,"author.login").as_str(), body: text(note,"body")?, at: at(note,"createdAt")? })
+                }
+                for note in page.comments { notes.push(note.clone()) }
+                page.comments = notes
+                if page.comments.len() >= ftll.protocol.MAX_COMMENTS || field(connection,"pageInfo.hasPreviousPage").as_bool() != .Some(true) || vars.len() > 3 { break }
+                vars.push(("before",string(text(connection,"pageInfo.startCursor")?)))
+                let next = graph(doc,object(vars))?
+                if number_of(field(next,"repository.issue"))? != number { fail incomplete() }
+                connection = field(next,"repository.issue.comments")
+            }
+            .View { view_: page }
+        }
+        .Link { .. } => fail reject("Issue linking requires a thread.")
+    }
+}

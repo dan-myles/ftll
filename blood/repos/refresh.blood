@@ -1,0 +1,54 @@
+namespace ftll.repos
+
+@derive(Copy)
+pub struct FetchState {
+    priv fetched: Option<i64> = .None
+    priv retry: i64 = 0
+    priv wait_ms: i64 = 0
+}
+
+// The caller holds the mirror lock. Checkouts holds the timestamps for the
+// life of the construct and limits concurrent upstream fetches to two.
+priv fn refresh(m: Mirror, force: bool) needs { Checkouts, std.sys.Env, std.sys.Process } fails { ftll.construct.Rejected } {
+    let state = Checkouts.last_fetch(m.key)
+    let now = Checkouts.now()
+    if !force && state.fetched is .Some(at) && now >= at && now-at < 30000 { return }
+    if !force && state.retry > now { fail reject("Upstream fetch failed recently. Try again later.") }
+    m.refresh() catch {
+        ftll.construct.Rejected { code,message } => {
+            let wait_ms = std.num.clamp(state.wait_ms*2,60000,1800000)
+            Checkouts.save_fetch(m.key,FetchState { wait_ms,retry: Checkouts.now()+wait_ms })
+            fail ftll.construct.Rejected { code,message }
+        }
+    }
+    Checkouts.save_fetch(m.key,FetchState { fetched: .Some(Checkouts.now()) })
+}
+
+pub struct Clone {
+    pub machine: ftll.protocol.MachineId
+    pub job: str
+    priv key: ftll.protocol.RepoKey
+    priv url: str
+}
+
+pub fn Clone.run(task: Clone)
+    needs { Checkouts, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    defer Checkouts.complete(task.machine,task.job)
+    if !Checkouts.pending(task.machine,task.job) { return }
+    let data: ftll.protocol.CloneResult = match try initial(task) {
+        .Ok(value) => .Ok(value.clone())
+        .Err(error) => .Err(error.message.clone())
+    }
+    if !Checkouts.pending(task.machine,task.job) { return }
+    let finish = ftll.protocol.ReposCommand.FinishClone { job: task.job.clone(),source: data }
+    let .Clone { job } = Checkouts.ask(task.machine,finish)? else { fail reject("Missing clone receipt.") }
+    if job.id != task.job { fail reject("Mismatched clone receipt.") }
+    if job.project is .Some(project) { Checkouts.mirrored(task.machine,project)? }
+}
+
+priv fn initial(task: Clone) -> ftll.protocol.CloneSource
+    needs { Checkouts, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    Checkouts.lock(task.key)?
+    defer Checkouts.unlock(task.key)
+    source(task.machine,task.url,task.key,true)?
+}

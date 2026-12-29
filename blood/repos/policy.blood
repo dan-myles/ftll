@@ -1,0 +1,102 @@
+namespace ftll.repos
+
+@derive(Copy,Eq,Hash)
+pub enum Resource { Core, Graphql, Search }
+
+@derive(Copy,Eq,Hash)
+pub enum Class { Interactive, Action, Watch, Sync, Prefetch }
+
+@derive(Copy)
+pub struct Quota { pub remaining: u64, pub limit: u64, pub reset: i64 }
+
+pub struct Policy {
+    priv quotas: Map<Resource,Quota>
+    priv calls: Map<Resource,Map<Class,Vec<i64>>>
+    priv last: Option<Resource> = .None
+    priv generation: u64 = 0
+    priv strikes: u32 = 0
+    priv until: i64 = 0
+    priv hard_until: i64 = 0
+}
+
+pub fn Policy.new() -> Policy { Policy { quotas: Map.new(),calls: Map.new() } }
+
+pub fn Policy.budget(p: Policy, authenticated: bool, now: i64) -> ftll.protocol.GitHubBudget {
+    let result = ftll.protocol.GitHubBudget { authenticated }
+    if p.last is .Some(resource) && p.quotas.get_cloned(resource) is .Some(q) {
+        result.remaining = .Some(q.remaining)
+        result.limit = .Some(q.limit)
+        result.reset = .Some(q.reset)
+    }
+    if p.until > now { result.waiting_until = .Some(p.until) }
+    result
+}
+
+priv fn low(q: Quota, percent: u64) -> bool {
+    q.remaining <= q.limit / 100 * percent + (q.limit % 100) * percent / 100
+}
+
+pub fn Policy.scale(p: Policy, resource: Resource, now: i64) -> i64 {
+    if p.quotas.get_cloned(resource) is .Some(q) && q.reset > now {
+        if q.remaining < q.limit/4 + (q.limit%4+3)/4 { return 4 }
+        if low(q,50) { return 2 }
+    }
+    1
+}
+
+priv fn limited(until: i64) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "limited",message: "GitHub request limit reached until $until." }
+}
+
+// One mutable policy per credential scope. The host only holds its lock
+// during admission and settlement, never during the HTTP request.
+pub fn Policy.admit(mut p: Policy, resource: Resource, class: Class, now: i64, jitter: i64) -> u64 fails { ftll.construct.Rejected } {
+    let until = if class == .Interactive { p.hard_until } else if p.until > 0 { p.until + std.num.clamp(jitter,0,60000) } else { 0 }
+    if until > now { fail limited(until) }
+    let (cap,floor) = match class {
+        .Interactive => (5000u64,0u64)
+        .Action => (2000u64,10u64)
+        .Watch => (1500u64,12u64)
+        .Sync => (750u64,15u64)
+        .Prefetch => (250u64,25u64)
+    }
+    if p.quotas.get_cloned(resource) is .Some(q) && q.reset > now && low(q,floor) { fail limited(q.reset) }
+    let groups: Map<Class,Vec<i64>> = p.calls.remove(resource).unwrap_or(Map.new())
+    let times: Vec<i64> = groups.remove(class).unwrap_or([])
+    times.retain { at => at > now-3600000 }
+    let blocked = times.len() >= cap
+    let reset = if blocked { times[0]+3600000 } else { 0 }
+    if !blocked { times.push(now) }
+    groups.insert(class,times)
+    p.calls.insert(resource,groups)
+    if blocked { fail limited(reset) }
+    p.generation
+}
+
+pub fn Policy.observe(mut p: Policy, resource: Resource, q: Quota, now: i64) {
+    if q.limit == 0 || q.reset <= now || q.reset > 253402300799999 { return }
+    if p.quotas.get_cloned(resource) is .Some(old) && (q.reset < old.reset || (q.reset == old.reset && q.remaining > old.remaining)) { return }
+    p.quotas.insert(resource,q)
+    p.last = .Some(resource)
+}
+
+pub fn Policy.settle(mut p: Policy, generation: u64, status: u16, restricted: bool, retry_at: Option<i64>, reset: Option<i64>, now: i64) fails { ftll.construct.Rejected } {
+    if status != 429 && !restricted {
+        if generation == p.generation && ((status >= 200 && status < 300) || status == 304) {
+            p.strikes = 0
+            p.until = 0
+            p.hard_until = 0
+        }
+        return
+    }
+    let delay: i64 = 30000
+    for _ in 0..std.num.min(p.strikes,5) { delay = std.num.min(delay*2,900000) }
+    let until = now+delay
+    if reset is .Some(t) && t > now && t <= 253402300799999 { until = t }
+    if retry_at is .Some(t) && t > now && t <= 253402300799999 { until = t }
+    p.until = std.num.max(p.until,until)
+    if retry_at.is_some() || status == 429 { p.hard_until = std.num.max(p.hard_until,until) }
+    p.strikes = std.num.min(p.strikes+1,6)
+    p.generation += 1
+    fail limited(p.until)
+}

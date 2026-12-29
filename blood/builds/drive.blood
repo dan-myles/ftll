@@ -1,0 +1,147 @@
+namespace ftll.builds
+
+pub service Fleet {
+    fn database() -> str
+    fn now() -> i64
+    fn candidates() -> Vec<Candidate>
+    fn wake(build: str)
+    fn wanted(thread: ftll.protocol.ThreadId) -> bool fails { ftll.construct.Rejected }
+    fn follow(build: str)
+    fn call(machine: str, request: str, command: ftll.protocol.BuildCommand) -> ftll.protocol.BuildReply fails { ftll.construct.Rejected }
+    fn carry(source: str, destination: str, blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected }
+    fn log_dir() -> str
+}
+
+priv fn carry(source: str, destination: str, file: Option<ftll.protocol.BlobRef>) -> Option<ftll.protocol.BlobId>
+    needs { Fleet } fails { ftll.construct.Rejected } {
+    if file is .Some(blob) {
+        Fleet.carry(source, destination, blob)?
+        return .Some(blob.blob.clone())
+    }
+    .None
+}
+
+priv fn prepare(build: ftll.protocol.fleet.Build, caller: str, host: str, spec: ftll.protocol.BuildSpec, slot: u32)
+    -> ftll.protocol.BuildStart needs { Fleet } fails { ftll.construct.Rejected } {
+    let id = build.id
+    let .Snapshot { commit, diff, untracked } = Fleet.call(caller, "$id/snapshot", .Snapshot { thread: build.thread.clone(), build: id.clone() })? else { fail refused("Missing build snapshot.") }
+    let .Have { has, heads } = Fleet.call(host, "$id/have", .Have { project: build.project.clone(), commit: commit.clone() })? else { fail refused("Missing host revisions.") }
+    let bundle: Option<ftll.protocol.BlobId> = .None
+    if !has {
+        let .Bundle { bundle: file } = Fleet.call(caller, "$id/bundle", .Bundle { thread: build.thread.clone(), build: id.clone(), commit: commit.clone(), excluded: heads.clone() })? else { fail refused("Missing Git bundle.") }
+        Fleet.carry(caller, host, file)?
+        bundle = .Some(file.blob.clone())
+    }
+    ftll.protocol.BuildStart { build: id.clone(), project: build.project.clone(), slot, commit: commit.clone(), bundle,
+        diff: carry(caller,host,diff)?, untracked: carry(caller,host,untracked)?, spec: spec.clone() }
+}
+
+priv fn finish(db: ftll.store.Db, id: str, status: ftll.protocol.HostStatus, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if status.build != id { fail refused("Build status belongs to a different build.") }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let build = get(db,id)?
+    if !build.state.is_done() {
+        build.log_len = std.num.max(build.log_len,status.log_len)
+        if status.running { build.state = .Running } else {
+            build.state = if status.cancelled { .Cancelled } else if status.exit_code == .Some(0) { .Succeeded } else { .Failed }
+            build.exit_code = status.exit_code
+            build.error = status.error.clone()
+            build.artifacts = status.artifacts.clone()
+            build.ended_at = .Some(now)
+        }
+        save(db,build)?
+    }
+    db.commit()?
+}
+
+pub fn drive(db: ftll.store.Db, id: str) needs { ftll.store.Sqlite, Fleet } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let build = get(db,id)?
+    if build.state.is_done() || build.state == .Queued { return }
+    let .Some(host) = build.host else { fail refused("Build has no host.") }
+    let rows = db.query("SELECT spec,caller,slot FROM builds WHERE id=?", [.Text(id.clone())])?
+    let .Text(data) = rows[0][0] else { fail ftll.store.Error.Invalid }
+    let .Text(caller) = rows[0][1] else { fail ftll.store.Error.Invalid }
+    let .Integer(slot) = rows[0][2] else { fail ftll.store.Error.Invalid }
+    let spec = std.json.decode<ftll.protocol.BuildSpec>(data) catch { _ => fail ftll.store.Error.Invalid }
+    let now = Fleet.now()
+    if build.started_at is .Some(start) && now - start > (spec.timeout_secs.to_i64()+60)*1000 {
+        let stopped = try Fleet.call(host.value,"$id/stop",.Stop { build: id.clone() })
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        let current = get(db,id)?
+        if !current.state.is_done() {
+            current.state = .Lost
+            current.ended_at = .Some(now)
+            current.error = .Some(if stopped.is_err() { "Build host missed the deadline. Could not confirm cancellation." } else { "Build host did not report a result before the deadline." })
+            save(db,current)?
+        }
+        db.commit()?
+        return
+    }
+    let reply = if build.state == .Syncing {
+        if build.cancelling == .Some(true) {
+            finish(db,id,ftll.protocol.HostStatus { build: id.clone(), running: false, cancelled: true, log_len: 0 },now)?
+            return
+        }
+        let start = prepare(build,caller,host.value,spec,slot.to_u32())?
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        let current = get(db,id)?
+        if current.state != .Syncing || current.cancelling == .Some(true) { db.commit()?; return }
+        // Persist dispatch before sending. After a lost reply, query the
+        // same build instead of taking a different snapshot and running twice.
+        current.state = .Running
+        current.commit = start.commit.clone()
+        current.dirty = start.diff.is_some() || start.untracked.is_some()
+        save(db,current)?
+        db.commit()?
+        Fleet.call(host.value,"$id/start",.Start { value: start })?
+    } else {
+        if build.cancelling == .Some(true) { let _ = Fleet.call(host.value,"$id/stop",.Stop { build: id.clone() })? }
+        Fleet.call(host.value,"$id/status",.Status { build: id.clone() })?
+    }
+    let .Status { value } = reply else { fail refused("Missing host status.") }
+    finish(db,id,value,Fleet.now())?
+    if value.running || value.log_len > 0 { Fleet.follow(id) }
+}
+
+priv fn dispatch(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Fleet, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
+    let db = ftll.store.connect(Fleet.database(),false)?
+    defer ftll.store.close(move db)
+    match work {
+        .Job { name } if name == "place" => {
+            for row in db.query("SELECT id,thread FROM builds WHERE state IN ('queued','syncing','running')",[])? {
+                let .Text(id) = row[0] else { fail ftll.store.Error.Invalid }
+                let .Text(thread) = row[1] else { fail ftll.store.Error.Invalid }
+                if !Fleet.wanted(ftll.protocol.ThreadId { value: thread.clone() })? { let _ = cancel(db,id,Fleet.now())? }
+            }
+            let _ = place(db,Fleet.candidates(),Fleet.now())?
+            for row in db.query("SELECT id FROM builds WHERE state IN ('syncing','running') ORDER BY seq", [])? {
+                if row[0] is .Text(id) { Fleet.wake(id) }
+            }
+            ""
+        }
+        .Command { json, .. } => {
+            let cmd = std.json.decode<ftll.protocol.BuildCommand>(json) catch { _ => fail refused("Invalid build request.") }
+            let reply: ftll.protocol.BuildReply = match cmd {
+                .Cancel { build } => {
+                    let updated = cancel(db,build,Fleet.now())?
+                    if !updated.state.is_done() { Fleet.wake(build) }
+                    .One { build: updated }
+                }
+                .Logs { build, after } => {
+                    let _ = get(db,build)?
+                    logs(Fleet.log_dir(),build,after)?
+                }
+                _ => fail refused("Unsupported build request.")
+            }
+            std.json.encode(reply)
+        }
+        _ => fail refused("Unknown build operation.")
+    }
+}
+
+pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Fleet, std.sys.Fs } fails { ftll.construct.Rejected } {
+    dispatch(work) catch { ftll.construct.Rejected { code, message } => fail ftll.construct.Rejected { code, message }, _ => fail refused("Cannot read the build queue or logs.") }
+}

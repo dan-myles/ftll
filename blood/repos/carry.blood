@@ -1,0 +1,121 @@
+namespace ftll.repos
+
+pub service Checkouts {
+    fn database() -> str
+    fn now() -> i64
+    fn forward(request: str, cmd: ftll.protocol.Command) -> str fails { ftll.construct.Rejected }
+    fn root() -> str
+    fn blobs() -> ftll.blobs.Blobs
+    fn home() -> ftll.protocol.MachineId fails { ftll.construct.Rejected }
+    fn projects() -> Vec<ftll.protocol.Project> fails { ftll.construct.Rejected }
+    fn lock(key: ftll.protocol.RepoKey) fails { ftll.construct.Rejected }
+    fn unlock(key: ftll.protocol.RepoKey)
+    fn ask(machine: ftll.protocol.MachineId, cmd: ftll.protocol.ReposCommand) -> ftll.protocol.ReposReply fails { ftll.construct.Rejected }
+    fn receive(machine: ftll.protocol.MachineId, blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected }
+    fn checkout(machine: ftll.protocol.MachineId, thread: ftll.protocol.ThreadId) -> ftll.protocol.Project fails { ftll.construct.Rejected }
+    fn send(machine: ftll.protocol.MachineId, blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected }
+    fn attach(machine: ftll.protocol.MachineId, path: str, existing: Option<ftll.protocol.ProjectId>) -> ftll.protocol.Project fails { ftll.construct.Rejected }
+    fn enqueue(task: Clone) fails { ftll.construct.Rejected }
+    fn pending(machine: ftll.protocol.MachineId, job: str) -> bool
+    fn complete(machine: ftll.protocol.MachineId, job: str)
+    fn mirrored(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId) fails { ftll.construct.Rejected }
+    fn last_fetch(key: ftll.protocol.RepoKey) -> FetchState
+    fn save_fetch(key: ftll.protocol.RepoKey, state: FetchState)
+    fn recent() -> Vec<str> fails { ftll.construct.Rejected }
+}
+
+pub fn Mirror.source(m: Mirror, machine: ftll.protocol.MachineId, heads: Vec<str>, extra: Option<Extra>) -> ftll.protocol.CloneSource
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    let blobs = Checkouts.blobs()
+    let file = blobs.staged_file("repo") catch { _ => fail reject("Cannot stage bundle.") }
+    defer { std.sys.Fs.remove(file) ?? () }
+    let bundle: Option<ftll.protocol.BlobRef> = .None
+    if m.bundle(file,heads,extra)? {
+        let (id,size) = blobs.store_file(file) catch { _ => fail reject("Cannot store bundle.") }
+        let blob = ftll.protocol.BlobRef { blob: id, size }
+        Checkouts.send(machine,blob)?
+        bundle = .Some(blob)
+    }
+    let branch = git(m.path,["symbolic-ref","--short","HEAD"]) ?? ""
+    let default_branch: Option<str> = if ftll.protocol.branch_ok(branch) && !m.tip(branch)?.is_empty() { .Some(branch) } else { .None }
+    ftll.protocol.CloneSource { bundle, default_branch }
+}
+
+priv fn source(machine: ftll.protocol.MachineId, url: str, key: ftll.protocol.RepoKey, initial: bool) -> ftll.protocol.CloneSource
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    let m = open(Checkouts.root(),url)?
+    refresh(m,false)?
+    let heads: Vec<str> = []
+    if !initial {
+        let .Heads { heads: known } = Checkouts.ask(machine,.Heads { repo: key.clone() })? else { fail reject("Missing checkout revisions.") }
+        heads = known.clone()
+    }
+    m.source(machine,heads,.None)?
+}
+
+pub fn add(request: str, url: str, named: Option<ftll.protocol.MachineId>, destination: Option<ftll.protocol.placement.CloneDestination>) -> str
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    let .Some(key) = ftll.protocol.RepoKey.remote(url) else { fail reject("Use a repository address without credentials.") }
+    let machine = match named { .Some(value) => value.clone(), .None => Checkouts.home()? }
+    Checkouts.lock(key)?
+    defer Checkouts.unlock(key)
+    let existing: Option<ftll.protocol.ProjectId> = .None
+    for project in Checkouts.projects()? {
+        if project.sidebar.scratch || project.repo != .Some(key.clone()) { continue }
+        for checkout in project.checkouts {
+            if checkout.machine == machine { return std.json.encode(ftll.protocol.CoreReply.Project { project: project.clone() }) }
+        }
+        existing = .Some(project.id.clone())
+    }
+    if destination is .Some(dest) {
+        let prepare = ftll.protocol.ReposCommand.PrepareClone { request: ftll.protocol.RequestId { value: request.clone() }, url: url.clone(), destination: dest.clone(), project: existing }
+        let .Clone { job } = Checkouts.ask(machine,prepare)? else { fail reject("Missing checkout reservation.") }
+        let result = job.clone()
+        if !job.state.ended() {
+            Checkouts.enqueue(Clone { machine: machine.clone(),job: job.id.clone(),key: key.clone(),url: url.clone() })?
+        }
+        result.machine = .Some(machine.clone())
+        return std.json.encode(ftll.protocol.RepoReply.Clone { job: result })
+    }
+    let data = source(machine,url,key,false)?
+    let receive = ftll.protocol.ReposCommand.Receive { repo: key.clone(), url: url.clone(), bundle: data.bundle.clone(), default_branch: data.default_branch.clone() }
+    let .Checkout { path } = Checkouts.ask(machine,receive)? else { fail reject("Missing checkout path.") }
+    let project = Checkouts.attach(machine,path,existing)?
+    std.json.encode(ftll.protocol.CoreReply.Project { project })
+}
+
+pub fn handle(work: ftll.construct.Work) -> str
+    needs { Checkouts, GitHub, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    match work {
+        .Job { name } if name == "refresh" => {
+            for url in Checkouts.recent()? {
+                let .Some(key) = ftll.protocol.RepoKey.remote(url) else { continue }
+                Checkouts.lock(key)?
+                defer Checkouts.unlock(key)
+                let m = open(Checkouts.root(),url)?
+                refresh(m,false)?
+            }
+            ""
+        }
+        .Command { request, json, .. } => {
+            if (try std.json.decode<ftll.protocol.placement.Command>(json)) is .Ok(cmd) {
+                match cmd {
+                    .RepoAdd { url, machine, destination } => return add(request,url.trim(),machine,destination)?
+                    .GitHubBudget => return std.json.encode(ftll.protocol.ReposReply.Budget { budget: GitHub.budget() })
+                    .GitHubRepos => return std.json.encode(repositories()?)
+                    _ => fail reject("Unknown repository request.")
+                }
+            }
+            if (try std.json.decode<ftll.protocol.Command>(json)) is .Ok(forge) && (forge is .Issues(_) || forge is .Pulls(_)) {
+                return route(request,forge) catch { ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }, _ => fail reject("Cannot save the GitHub edit.") }
+            }
+            let cmd = std.json.decode<ftll.protocol.RepoCommand>(json) catch { _ => fail reject("Invalid repository request.") }
+            let .GitPublishOwners { project } = cmd else { fail reject("Expected publish owners.") }
+            for item in Checkouts.projects()? {
+                if item.id == project && !item.sidebar.scratch { return std.json.encode(owners()?) }
+            }
+            fail reject("Unknown project.")
+        }
+        _ => fail reject("Unknown repository operation.")
+    }
+}

@@ -1,0 +1,59 @@
+namespace ftll.repos
+
+test "publish consumes a matching approval and never replaces a concurrent push" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let temp = std.r#test.TempDir.with_prefix("ftll-mirror")?
+        defer temp.close_quiet()
+        let root = temp.path()
+        let remote = "$root/org/source.git"
+        std.sys.Fs.make_dir_all(remote)?
+        let _ = git(remote, ["init","--bare","-b","main"])?
+        let _ = git(root, ["init","-b","main"])?
+        let commit: Vec<str> = ["-c","user.name=Fixture","-c","user.email=test@example.com","commit","--allow-empty","-m","change"]
+        let _ = git(root, commit)?
+        let url = "file://$remote"
+        let _ = git(root, ["push",url.clone(),"main"])?
+        let mirror = open(root, url)?
+        mirror.refresh()?
+        let redirect = "url.file://$root/other.git.pushInsteadOf"
+        let _ = git(mirror.path,["config",redirect.clone(),url.clone()])?
+        assert (try mirror.verify()).is_err()
+        let _ = git(mirror.path,["config","--unset",redirect.clone()])?
+        let base = mirror.tip("main")?
+        assert mirror.bundle("$root/initial", [], .None)?
+        assert !mirror.bundle("$root/next", [base.clone()], .None)?
+        let worker = "$root/worker"
+        std.sys.Fs.make_dir_all(worker)?
+        ftll.worktree.apply_bundle(worker,mirror.key,url,.Some("$root/initial"),.Some("main"),true)?
+        assert git(worker,["rev-parse","HEAD"])? == base
+        let _ = git(worker, commit)?
+        let tip = git(worker, ["rev-parse","HEAD"])?
+        let step = ftll.protocol.Publish { request: ftll.protocol.RequestId { value: "r" }, thread: ftll.protocol.ThreadId { value: "t" }, branch: "main", source: "main", commit: tip.clone() }
+        let machine = ftll.protocol.MachineId { value: "worker" }
+        let actions = Actions.new(machine,7)
+        actions.forward(mirror,step.request,.GitAction { action: .Push, thread: step.thread.clone() },step)?
+        assert (try actions.take(8,machine,step)).is_err()
+        let changed = step.clone()
+        changed.branch = "elsewhere"
+        assert (try actions.take(7,machine,changed)).is_err()
+        let ticket = actions.take(7,machine,step)?
+        assert (try actions.take(7,machine,step)).is_err()
+        let file = "$root/send"
+        let (sent,created) = ftll.worktree.send_bundle(worker,"main",[base.clone()],file)?
+        assert created && sent == tip
+        assert (try ticket.push(mirror, "other", step, .Some(file.clone()))).is_err()
+        ticket.push(mirror, "worker", step, .Some(file.clone()))?
+        assert (try ticket.push(mirror, "worker", step, .None)).is_err()
+        assert git(remote, ["rev-parse","main"])? == tip
+        let duplicate = approve(mirror,"worker",step)?
+        assert (try duplicate.push(mirror,"worker",step,.None)).is_err()
+        let _ = git(worker, commit)?
+        step.commit = git(worker, ["rev-parse","HEAD"])?
+        step.request.value = "r2"
+        let race = approve(mirror,"worker", step)?
+        let _ = git(worker, ["bundle","create","$root/race","refs/heads/main"])?
+        let _ = git(remote, ["update-ref","refs/heads/main",base.clone()])?
+        assert (try race.push(mirror, "worker", step, .Some("$root/race"))).is_err()
+        assert git(remote, ["rev-parse","main"])? == base
+    }
+}

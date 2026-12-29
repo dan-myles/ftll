@@ -1,0 +1,132 @@
+namespace ftll.repos
+
+priv fn array(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for item in items { out.push(item.clone()) }
+    .List { items: out }
+}
+
+priv fn flatten(pr: std.json.Value, files: Vec<std.json.Value>, list: bool) -> std.json.Value fails { ftll.construct.Rejected } {
+    let obj = std.json.object()
+    let .Object { keys, values: fields } = pr else { fail incomplete() }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        match key {
+            "files" | "commits" | "repository" => ()
+            "labels" | "comments" | "reviews" => obj.push(key,field(fields.get(i),"nodes"))
+            "reviewRequests" => {
+                let reviewers: Vec<std.json.Value> = []
+                for item in values(fields.get(i),"nodes")? {
+                    let who = field(item,"requestedReviewer")
+                    if who.is_object() { reviewers.push(who) }
+                }
+                obj.push(key,array(reviewers))
+            }
+            _ => obj.push(key,fields.get(i))
+        }
+    }
+    let checks = field(pr,"commits.nodes.0.commit.statusCheckRollup")
+    if list {
+        if field(checks,"state").is_str() { obj.push("statusCheckRollup",array([checks])) }
+    } else {
+        obj.push("files",array(files))
+        obj.push("statusCheckRollup",field(checks,"contexts.nodes"))
+        if field(checks,"contexts.pageInfo.hasNextPage").as_bool() == .Some(true) { obj.push("checkState",field(checks,"state")) }
+    }
+    obj.finish()
+}
+
+priv fn bounded(data: std.json.Value) -> str fails { ftll.construct.Rejected } {
+    let raw = data.encode()
+    if raw.len() > 4194304 { fail reject("Review is too large to send.") }
+    raw
+}
+
+pub fn review(key: ftll.protocol.RepoKey, read: ftll.protocol.ReviewRead) -> ftll.protocol.ReviewData needs { GitHub } fails { ftll.construct.Rejected } {
+    match read {
+        .List { filter,query,limit } => {
+            let word = match filter {
+                .Open => "is:open"
+                .Closed => "is:closed"
+                .Mine => "is:open author:@me"
+                .ReviewRequested => "is:open review-requested:@me"
+            }
+            let (login,found) = search(key,"pr",word,query,limit)?
+            let items: Vec<std.json.Value> = []
+            for pr in found { items.push(flatten(pr,[],true)?) }
+            .List { login, rows: bounded(array(items))? }
+        }
+        .Head { number } => {
+            let data = graph(REVIEW_HEAD,object(variables(key,number)?))?
+            .Head { oid: text(data,"repository.pullRequest.headRefOid")? }
+        }
+        .Diff { number } => {
+            let _ = variables(key,number)?
+            let diff = GitHub.diff("/repos/${key.short()}/pulls/$number")?
+            if diff.len() > 4194304 { fail reject("Diff too large.") }
+            .Diff { text: diff }
+        }
+        .Page { number } => {
+            let vars = variables(key,number)?
+            let data = graph(REVIEW_PAGE,object(vars))?
+            let pr = field(data,"repository.pullRequest")
+            if number_of(pr)? != number { fail incomplete() }
+            let head = text(pr,"headRefOid")?
+            if !oid(head) { fail incomplete() }
+            let connection = field(pr,"files")
+            let files: Vec<std.json.Value> = []
+            let notes: Vec<str> = []
+            let seen: Set<str> = Set.new()
+            let bytes: u64 = 0
+            for page in 0..30 {
+                let batch = values(connection,"nodes")?
+                bytes += std.json.encode(batch).len()
+                if batch.len() > 100 || bytes > 4194304 { fail incomplete() }
+                for file in batch { files.push(file.clone()) }
+                let .Some(more) = field(connection,"pageInfo.hasNextPage").as_bool() else { fail incomplete() }
+                if !more { break }
+                if files.len() >= ftll.protocol.MAX_PULL_FILES { notes.push("Showing the first 3000 files."); break }
+                let cursor = text(connection,"pageInfo.endCursor")?
+                if page == 29 || !seen.insert(cursor.clone()) { fail incomplete() }
+                let params = vars.clone()
+                params.push(("after",string(cursor)))
+                let next = graph(REVIEW_MORE,object(params))?
+                if text(next,"repository.pullRequest.headRefOid")? != head { fail reject("Pull request changed. Refresh the review.") }
+                connection = field(next,"repository.pullRequest.files")
+            }
+            let path = "/repos/${key.short()}"
+            let inline: Option<str> = try GitHub.request("GET","$path/pulls/$number/comments?sort=created&direction=desc&per_page=100","",false)
+            if inline.is_none() { notes.push("Could not load line comments.") }
+            let stack: Option<str> = try stack_for(path,number)
+            .Page { login: field(data,"viewer.login").as_str(), view_: bounded(flatten(pr,files,false)?)?, stack, inline, notes }
+        }
+    }
+}
+
+priv fn stack_for(path: str, number: u64) -> str needs { GitHub } fails { ftll.construct.Rejected } {
+    let raw = GitHub.request("GET","$path/stacks?pull_request=$number","",false)?
+    let items = std.json.Value.parse(raw) catch { _ => fail incomplete() }
+    let id = number_of(field(items,"0"))?
+    GitHub.request("GET","$path/stacks/$id","",false)?
+}
+
+pub fn pull_request(key: ftll.protocol.RepoKey, branch: str, base: str, commit: str, input: ftll.protocol.PrText)
+    -> ftll.protocol.ThreadPr needs { GitHub } fails { ftll.construct.Rejected } {
+    if !ftll.protocol.branch_ok(branch) || !ftll.protocol.branch_ok(base) || !oid(commit) || key.parts()[0] != "github.com" ||
+        (input.base is .Some(chosen) && chosen != base) { fail reject("Invalid pull request destination.") }
+    let parts = key.parts()
+    let found = graph(PR_FIND,object([("owner",string(parts[1])),("repo",string(parts[2])),("branch",string(branch)),("ref",string("refs/heads/$branch"))]))?
+    if text(found,"repository.ref.target.oid")? != commit { fail reject("Push the reviewed commit first.") }
+    let existing: Option<std.json.Value> = .None
+    for row in values(found,"repository.pullRequests.nodes")? {
+        if field(row,"isCrossRepository").as_bool() == .Some(false) && text(row,"headRefName")? == branch { existing = .Some(row.clone()); break }
+    }
+    let pr = if existing is .Some(row) { row.clone() } else {
+        let params = object([("repositoryId",string(text(found,"repository.id")?)),("headRefName",string(branch)),("baseRefName",string(base)),
+            ("title",string(input.title.trim())),("body",string(input.body.trim())),("draft",.Bool { value: input.draft })])
+        field(graph(PR_CREATE,object([("input",params)]))?,"createPullRequest.pullRequest")
+    }
+    if text(pr,"headRefName")? != branch || text(pr,"baseRefName")? != base { fail reject("Pull request branches changed.") }
+    ftll.protocol.ThreadPr { number: number_of(pr)?, url: text(pr,"url")?, title: text(pr,"title")?, head: branch.clone(), base: base.clone(),
+        state: if field(pr,"isDraft").as_bool() == .Some(true) { .Draft } else { .Open }, checks: .None, review: .None }
+}

@@ -1,0 +1,168 @@
+namespace ftll.builds
+
+@derive(Copy)
+pub enum Permission { Once, Always, Decline }
+
+pub struct Caller {
+    pub thread: ftll.protocol.ThreadId
+    pub project: ftll.protocol.ProjectId
+    pub machine: ftll.protocol.MachineId
+    pub full_access: bool
+}
+
+pub service Agent {
+    fn caller() -> Caller fails { ftll.construct.Rejected }
+    fn approve(request: str, spec: ftll.protocol.BuildSpec) -> Permission fails { ftll.construct.Rejected }
+    fn wait(build: str, seconds: u64) fails { ftll.construct.Rejected }
+}
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+priv enum Action {
+    Hosts
+    Run { command: str, target: Option<str> = .None, labels: Vec<str> = [], host: Option<ftll.protocol.MachineId> = .None,
+        dir: Option<str> = .None, env: Option<Map<str,str>> = .None, artifacts: Vec<str> = [],
+        timeout: Option<u64> = .None, key: Option<str> = .None, wait: u64 = 0 }
+    Status { build: str, wait: u64 = 0 }
+    Logs { build: str, after: u64 = 0 }
+    Cancel { build: str }
+    Artifacts { build: str, into: str }
+    List
+}
+
+@derive(std.Json)
+priv struct File { path: str, size: u64, folder: bool }
+
+@derive(std.Json)
+priv struct Shown {
+    build: str
+    state: ftll.protocol.fleet.BuildState
+    host: Option<ftll.protocol.MachineId>
+    command: str
+    target: Option<str>
+    progress: Option<ftll.protocol.fleet.BuildProgress>
+    labels: Vec<str>
+    commit: str
+    dirty: bool
+    exit_code: Option<i32>
+    error: Option<str>
+    cancelling: bool
+    queued_at: i64
+    started_at: Option<i64>
+    ended_at: Option<i64>
+    log_bytes: u64
+    artifacts: Vec<File> = []
+    @std.Json(omit_empty) log_tail: Option<str> = .None
+}
+
+priv fn shown(b: ftll.protocol.fleet.Build) -> Shown {
+    let row = Shown { build: b.id.clone(), state: b.state, host: b.host.clone(), command: b.command.clone(), target: b.target.clone(),
+        progress: b.progress, labels: b.labels.clone(), commit: b.commit.clone(), dirty: b.dirty, exit_code: b.exit_code,
+        error: b.error.clone(), cancelling: b.cancelling == .Some(true), queued_at: b.queued_at, started_at: b.started_at, ended_at: b.ended_at, log_bytes: b.log_len }
+    for file in b.artifacts { row.artifacts.push(File { path: file.path.clone(), size: file.size, folder: file.dir == .Some(true) }) }
+    row
+}
+
+priv fn authorize(db: ftll.store.Db, caller: Caller, request: str, spec: ftll.protocol.BuildSpec) needs { Agent, ftll.store.Sqlite, Fleet } fails { ftll.store.Error, ftll.construct.Rejected } {
+    spec.check() catch { why => fail refused(why.message) }
+    if caller.full_access || db.integer("SELECT count(*) FROM build_grants WHERE thread=?",[.Text(caller.thread.value.clone())])? == 1 { return }
+    match Agent.approve(request,spec)? {
+        .Once => ()
+        .Always => { let _ = db.execute("INSERT OR IGNORE INTO build_grants VALUES(?,?)",[.Text(caller.thread.value.clone()),.Integer(Fleet.now())])? }
+        .Decline => fail refused("Build declined.")
+    }
+}
+
+@derive(std.Json)
+priv struct Host { host: str, name: str, online: bool, labels: Vec<str>, slots: u32, running: i64 }
+
+priv fn hosts(db: ftll.store.Db) -> str needs { Fleet, ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<Host> = []
+    for h in Fleet.candidates() {
+        let labels: Vec<str> = []
+        for label in h.labels {
+            if label.value is .Some(value) { labels.push("${label.key}=$value") } else { labels.push(label.key.clone()) }
+        }
+        let running = db.integer("SELECT count(*) FROM builds WHERE host=? AND state IN ('syncing','running')",[.Text(h.machine.value.clone())])?
+        result.push(Host { host: h.machine.value.clone(), name: h.name.clone(), online: true, labels, slots: h.slots, running })
+    }
+    let queued = db.integer("SELECT count(*) FROM builds WHERE state='queued'",[])?
+    "{\"hosts\":${std.json.encode(result)},\"queued\":$queued}"
+}
+
+@derive(std.Json)
+priv struct Placed { path: str, size: u64 }
+
+priv fn artifacts(caller: Caller, request: str, build: ftll.protocol.fleet.Build, into: str) -> str needs { Fleet } fails { ftll.construct.Rejected } {
+    ftll.protocol.relative(into) catch { why => fail refused(why.message) }
+    if !build.state.is_done() || build.artifacts.is_empty() { fail refused("No completed artifacts.") }
+    let .Some(host) = build.host else { fail refused("No build host.") }
+    for file in build.artifacts {
+        Fleet.carry(host.value,caller.machine.value,ftll.protocol.BlobRef { blob: file.blob.clone(), size: file.size })?
+    }
+    let .Placed { files } = Fleet.call(caller.machine.value,"$request/place",.Place { thread: caller.thread.clone(), into: into.clone(), files: build.artifacts.clone() })? else { fail refused("Missing artifact receipt.") }
+    let placed: Vec<Placed> = []
+    for file in files { placed.push(Placed { path: file.first.clone(), size: file.second }) }
+    "{\"build\":${std.json.encode(build.id)},\"into\":${std.json.encode(into)},\"files\":${std.json.encode(placed)}}"
+}
+
+pub fn tool(db: ftll.store.Db, request: str, arguments: str) -> str
+    needs { Agent, Fleet, ftll.store.Sqlite, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected, ftll.store.Error, std.sys.IoError } {
+    let caller = Agent.caller()?
+    let action = std.json.decode<Action>(arguments) catch { _ => fail refused("Invalid build arguments.") }
+    let seconds: u64 = 0
+    let id = match action {
+        .Hosts => return hosts(db)?
+        .List => {
+            let rows: Vec<Shown> = []
+            let active: u64 = 0
+            for row in db.query("SELECT json FROM builds WHERE thread=? ORDER BY seq DESC LIMIT 50",[.Text(caller.thread.value.clone())])? {
+                let item = decode(row[0])?
+                if !item.state.is_done() { active += 1 }
+                rows.push(shown(item))
+            }
+            return "{\"builds\":${std.json.encode(rows)},\"open\":$active}"
+        }
+        .Run { command, target, labels, host, dir, env, artifacts: globs, timeout, key, wait } => {
+            let spec = ftll.protocol.BuildSpec { command: command.clone(), target: target.clone(), labels: labels.clone(), host: host.clone(),
+                dir: dir.clone(), artifacts: globs.clone(), timeout_secs: timeout.unwrap_or(ftll.protocol.DEFAULT_TIMEOUT_SECS) }
+            if env is .Some(vars) {
+                for name in vars.keys() {
+                    let .Some(value) = vars.get_cloned(name) else { fail refused("Invalid environment.") }
+                    spec.env.push(ftll.protocol.Pair { first: name.clone(), second: value })
+                }
+            }
+            authorize(db,caller,request,spec)?
+            let item = Submit { request: request.clone(), key: key.clone(), thread: caller.thread.clone(), project: caller.project.clone(), caller: caller.machine.clone(), spec }
+            let queued = submit(db,item,Fleet.now())?
+            Fleet.wake(queued.id)
+            seconds = wait
+            queued.id.clone()
+        }
+        .Status { build,wait } => { seconds = wait; build.clone() }
+        .Logs { build,.. } | .Cancel { build } | .Artifacts { build,.. } => build.clone()
+    }
+    let build = get(db,id)?
+    if build.thread != caller.thread { fail refused("No such build in this thread.") }
+    match action {
+        .Cancel { .. } => {
+            let updated = cancel(db,id,Fleet.now())?
+            if !updated.state.is_done() { Fleet.wake(id) }
+            return std.json.encode(shown(updated))
+        }
+        .Artifacts { into,.. } => return artifacts(caller,request,build,into)?
+        .Logs { after,.. } => {
+            let .Log { text, from_, next, len, .. } = logs(Fleet.log_dir(),id,after)? else { fail refused("Missing log.") }
+            let more = next < len || !build.state.is_done()
+            return "{\"build\":${std.json.encode(id)},\"state\":${std.json.encode(build.state)},\"from\":$from_,\"next\":$next,\"length\":$len,\"more\":$more,\"text\":${std.json.encode(text)}}"
+        }
+        _ => ()
+    }
+    if seconds > 0 && !build.state.is_done() { Agent.wait(id,std.num.min(seconds,600))? }
+    let result = shown(get(db,id)?)
+    if result.state.is_done() {
+        let start = std.num.max(result.log_bytes,ftll.protocol.LOG_PAGE)-ftll.protocol.LOG_PAGE
+        if logs(Fleet.log_dir(),id,start)? is .Log { text,.. } { result.log_tail = .Some(text.clone()) }
+    }
+    std.json.encode(result)
+}

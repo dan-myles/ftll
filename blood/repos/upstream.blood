@@ -1,0 +1,95 @@
+namespace ftll.repos
+
+priv fn receive(m: Mirror, machine: ftll.protocol.MachineId, source: str, commit: str)
+    -> Option<str> needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    if !ftll.protocol.branch_ok(source) || !oid(commit) { fail reject("Invalid source revision.") }
+    let heads: Vec<str> = []
+    let tips = git(m.path,["for-each-ref","--count=4096","--format=%(objectname)","refs/heads/"])?
+    for tip in tips.lines() { if oid(tip) { heads.push(tip.clone()) } }
+    let send = ftll.protocol.ReposCommand.Send { repo: m.key.clone(), branch: source.clone(), excluded: heads }
+    let .Bundle { commit: sent, bundle } = Checkouts.ask(machine,send)? else { fail reject("Missing push bundle.") }
+    if sent != commit { fail reject("The checkout changed. Review this branch again.") }
+    let .Some(blob) = bundle else { return .None }
+    if blob.size > ftll.protocol.MAX_BLOB { fail reject("Push bundle is too large.") }
+    Checkouts.receive(machine,blob)?
+    let path = Checkouts.blobs().path(blob.blob)
+    let stat = std.sys.Fs.stat(path) catch { _ => fail reject("Missing received bundle.") }
+    if stat.len != blob.size { fail reject("Incomplete push bundle.") }
+    .Some(path)
+}
+
+pub fn Actions.publish(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, step: ftll.protocol.Publish)
+    -> ftll.protocol.GitActionDone needs { Checkouts, GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if actions.machine != machine.value || actions.generation != generation { fail reject("Satellite link changed.") }
+    let project = Checkouts.checkout(machine,step.thread)?
+    let .Some(key) = project.repo else { fail reject("Missing managed repository.") }
+    let .Some(url) = project.remote else { fail reject("No project remote.") }
+    if project.sidebar.scratch || ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) { fail reject("Project remote changed.") }
+    Checkouts.lock(key)?
+    defer Checkouts.unlock(key)
+    let mirror = open(Checkouts.root(),url)?
+    if step.base.is_some() {
+        mirror.refresh()?
+        if mirror.tip(step.branch)? != step.commit { fail reject("Push this revision first.") }
+        let result = actions.pull(generation,machine,mirror,step)?
+        return ftll.protocol.GitActionDone { pr: .Some(result) }
+    }
+    let approval = actions.take(generation,machine,step)?
+    if approval.url != url || approval.directory != mirror.path { fail reject("Destination changed.") }
+    let file = receive(mirror,machine,step.source,step.commit)?
+    approval.push(mirror,machine.value,step,file)?
+    ftll.protocol.GitActionDone { pushed: .Some("origin/${step.branch}") }
+}
+
+// Each forward owns a separate instance. A late reply from a superseded
+// link cannot complete the creation phase for a new forward.
+pub struct Creation {
+    priv generation: u64
+    priv machine: ftll.protocol.MachineId
+    priv request: ftll.protocol.RequestId
+    priv project: ftll.protocol.ProjectId
+    priv command: ftll.protocol.RepoCommand
+    priv receipt: Option<Publication> = .None
+    priv claimed: bool = false
+}
+
+pub fn Creation.forward(generation: u64, machine: ftll.protocol.MachineId, request: ftll.protocol.RequestId, command: ftll.protocol.RepoCommand) -> Creation fails { ftll.construct.Rejected } {
+    let .GitPublish { project,.. } = command else { fail reject("Expected a publication.") }
+    Creation { generation,machine: machine.clone(),request: request.clone(),project: project.clone(),command: command.clone() }
+}
+
+pub fn Creation.run(mut pending: Creation, generation: u64, machine: ftll.protocol.MachineId, request: ftll.protocol.RequestId, id: ftll.protocol.ProjectId, step: ftll.protocol.CreateStep)
+    -> ftll.protocol.RepoKey needs { ftll.store.Sqlite, Checkouts, GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if pending.generation != generation || pending.machine != machine || pending.request != request || pending.project != id {
+        fail reject("No matching publication on this link.")
+    }
+    let project = for p in Checkouts.projects()? {
+        if p.id == id && !p.sidebar.scratch { break p.clone() }
+    } else { fail reject("Missing project.") }
+    let owns = for c in project.checkouts { if c.machine == machine { break true } } else { false }
+    if !owns { fail reject("This machine no longer holds the project.") }
+    match step {
+        .Create { origin } => {
+            if pending.claimed { fail reject("Creation was already requested.") }
+            pending.claimed = true
+            let db = ftll.store.connect(Checkouts.database(),false)?
+            defer ftll.store.close(move db)
+            let receipt = create(db,machine.value,request.value,project,pending.command,origin)?
+            let key = receipt.repository()
+            pending.receipt = .Some(receipt)
+            key
+        }
+        .Push { branch,commit } => {
+            let .Some(receipt) = pending.receipt.clone() else { fail reject("Missing publication receipt.") }
+            pending.receipt = .None
+            let key = receipt.repository()
+            if project.repo is .Some(other) && other != key { fail reject("Project repository changed.") }
+            Checkouts.lock(key)?
+            defer Checkouts.unlock(key)
+            let mirror = open(Checkouts.root(),"https://${key.as_str()}.git")?
+            let file = receive(mirror,machine,branch,commit)?
+            first_push(receipt,mirror,machine.value,id,request,branch,commit,file)?
+            key
+        }
+    }
+}

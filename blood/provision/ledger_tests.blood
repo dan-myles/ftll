@@ -1,0 +1,71 @@
+namespace ftll.provision
+
+priv layer LostReply: Provider {
+    fn setup(_observed: Vm, _stdin: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected setup.") }
+    fn owned(_owner: str) -> Vec<Vm> fails { ftll.construct.Rejected } { [] }
+    fn get(_id: str) -> Option<Vm> fails { ftll.construct.Rejected } { .None }
+    fn create(key: str, spec: Spec) -> Vm fails { ftll.construct.Rejected } {
+        let .Some(id) = spec.labels.get_view("ftll.intent") else { fail refuse("Missing intent.") }
+        assert key == "ftll-$id"
+        fail refuse("Reply lost.")
+    }
+    fn change(_observed: Vm, _op: str, _ttl: u64) -> Vm fails { ftll.construct.Rejected } { fail refuse("Unexpected mutation.") }
+}
+
+test "pending requests reserve spend and a lost create can be adopted only once" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live, LostReply } {
+        let db = ftll.store.connect(":memory:", true)?
+        defer ftll.store.close(move db)
+        for step in subject().steps { db.batch(step)? }
+        let guard = defaults()
+        guard.monthly_cap_micro_dollars = 18000
+        set_guard(db, guard)?
+        let secret = ftll.secrets.SecretRef { scheme: .Memory, name: BOAT_KEY, version: 1, metadata: ftll.secrets.Metadata {} }
+        let info = Connected { secret, connected_at: 0 }
+        let _ = db.execute("UPDATE provision_providers SET secret=?,key_info=?", [.Text(std.json.encode(info.secret)),.Text(std.json.encode(info))])?
+        let cmd = ftll.protocol.provision.Command.Add { provider: "boat", size: "small" }
+        let now: i64 = 1706743800000
+        let id = record(db, "owner", "a", cmd, now)?
+        assert record(db, "owner", "a", cmd, now)? == id
+        let conflict: Option<str> = try record(db,"owner","a",.Add { provider: "boat", size: "default" },now)
+        assert conflict.is_none()
+        let blocked: Option<str> = try record(db, "owner", "b", cmd, now)
+        assert blocked is .None
+        let lost: Option<Vec<str>> = try reconcile(db, "owner", now)
+        assert lost is .None
+        assert spend(db, now, true)? == 18000
+        let vm = Vm { owner: "owner", intent: id, id: "vm", state: "running", status: "ready" }
+        provide { Adopt(vm.clone()) } {
+            assert reconcile(db,"owner",now)?.is_empty()
+        }
+        assert db.integer("SELECT count(*) FROM provision_intents WHERE provider_id='vm' AND op='bootstrap'",[])? == 1
+        vm.id = "other"
+        let invalid: Option<()> = try observe(db, vm, now)
+        assert invalid is .None
+        vm.id = "vm"
+        vm.state = "stopped"
+        observe(db, vm, now + 3600000)?
+        assert db.integer("SELECT count(*) FROM provision_usage", [])? == 2
+        assert spend(db, now + 3600000, false)? == 9000
+        let .Status { machines, .. } = status(db, now + 3600000, [])? else { fail refuse("No status.") }
+        assert machines[0].session_micro_dollars == .Some(18000)
+        let second = record(db,"owner","cancel",.Add { provider: "boat", size: "small", ttl_secs: .Some(60) },now+3600000)?
+        schedule(db,second,"cancel",now+3600000)?
+        let _ = reconcile(db,"owner",now+3600000)?
+        assert db.integer("SELECT count(*) FROM provision_intents WHERE request_id='cancel' AND provider_state='deleted'",[])? == 1
+        let late = record(db,"owner","late",.Add { provider: "boat", size: "small", ttl_secs: .Some(60) },now+3600000)?
+        let missing: Option<Vec<str>> = try reconcile(db,"owner",now+3600000)
+        assert missing.is_none()
+        schedule(db,late,"cancel",now+3600000)?
+        let _ = reconcile(db,"owner",now+3600000)?
+        assert db.integer("SELECT count(*) FROM provision_intents WHERE request_id='late' AND op='cancel' AND provider_state='requested'",[])? == 1
+    }
+}
+
+priv layer Adopt(move vm: Vm): Provider {
+    fn setup(_observed: Vm, _stdin: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected setup.") }
+    fn owned(_owner: str) -> Vec<Vm> fails { ftll.construct.Rejected } { [vm.clone()] }
+    fn get(_id: str) -> Option<Vm> fails { ftll.construct.Rejected } { .Some(vm.clone()) }
+    fn create(_key: str, _spec: Spec) -> Vm fails { ftll.construct.Rejected } { fail refuse("Duplicate create.") }
+    fn change(_observed: Vm, _op: str, _ttl: u64) -> Vm fails { ftll.construct.Rejected } { fail refuse("Unexpected mutation.") }
+}

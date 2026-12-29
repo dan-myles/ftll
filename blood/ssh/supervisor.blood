@@ -1,0 +1,42 @@
+namespace ftll.ssh
+
+// The session adapter checks the first Hello against the named satellite,
+// serves that link until EOF or removal, and never logs the child's output.
+pub service Sessions {
+    fn active(machine: ftll.protocol.MachineId, generation: u64) -> bool
+    fn ended(machine: ftll.protocol.MachineId, generation: u64, failed: bool)
+    fn now_ms() -> i64
+    fn serve(machine: ftll.protocol.MachineId, generation: u64, command: std.sys.Command, hello_ms: u64) fails { ftll.construct.Rejected }
+    fn wait(machine: ftll.protocol.MachineId, generation: u64, delay_ms: u64) -> bool
+}
+
+pub fn supervise(remote: Kept, generation: u64) needs { Sessions, std.sys.Env } fails { ftll.construct.Rejected } {
+    let delay: u64 = 1000
+    while Sessions.active(remote.machine,generation) {
+        let cmd = satellite(remote)?
+        let opened = Sessions.now_ms()
+        let result = try Sessions.serve(remote.machine,generation,cmd,120000)
+        Sessions.ended(remote.machine,generation,result.is_err())
+        if !Sessions.active(remote.machine,generation) { return }
+        if Sessions.now_ms() - opened >= 30000 { delay = 1000 }
+        if !Sessions.wait(remote.machine,generation,delay) { return }
+        delay = std.num.min(60000,delay*2)
+    }
+}
+
+pub fn remember(dir: str, remote: Kept) needs { std.sys.Fs, std.sys.Env } fails { ftll.construct.Rejected, std.sys.IoError } {
+    let _ = satellite(remote)?
+    let entries = read(dir)?
+    entries.retain { item => item.machine != remote.machine }
+    entries.push(remote.clone())
+    write(dir,entries)?
+}
+
+pub fn forget(dir: str, machine: ftll.protocol.MachineId) -> bool needs { std.sys.Fs } fails { ftll.construct.Rejected, std.sys.IoError } {
+    let entries = read(dir)?
+    let count = entries.len()
+    entries.retain { item => item.machine != machine }
+    if count == entries.len() { return false }
+    write(dir,entries)?
+    true
+}

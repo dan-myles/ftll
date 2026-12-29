@@ -1,0 +1,120 @@
+namespace ftll.provision
+
+pub service Runtime {
+    fn path() -> str
+    fn commander() -> str
+    fn now() -> i64
+    fn save_orphans(ids: Vec<str>)
+    fn orphans() -> Vec<str>
+    fn begin_reconcile() -> bool
+    fn end_reconcile()
+    fn wake()
+}
+
+priv fn machines(db: ftll.store.Db, id: Option<str>, now: i64) -> Vec<ftll.protocol.provision.Rented> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let filter: ftll.store.Value = match id { .Some(value) => .Text(value.clone()), .None => .Null }
+    let rows = db.query("SELECT json_object('id',id,'provider',provider,'name',json_extract(spec,'$.name'),'size',json_extract(spec,'$.size'),'duties',json(duties),'provider_id',provider_id,'provider_state',provider_state,'provider_status',provider_status,'health',health,'op',op,'machine',machine,'error',error,'stops_at',stops_at,'created_at',created_at,'ready',json(CASE WHEN health='healthy' AND provider_state='running' THEN 'true' ELSE 'false' END),'cost_micro_dollars',0),coalesce((SELECT sum(run_ms) FROM provision_usage WHERE intent=id),0)+max(0,?2-coalesce(running_since,?2)),CASE WHEN running_since IS NULL THEN last_session_ms ELSE max(0,?2-running_since) END FROM provision_intents WHERE (?1 IS NULL AND provider_state!='deleted') OR id=?1 ORDER BY created_at,id LIMIT 200", [filter,.Integer(now)])?
+    let out: Vec<ftll.protocol.provision.Rented> = []
+    for row in rows {
+        let .Text(text) = row[0] else { fail refuse("Invalid rental.") }
+        let .Integer(total) = row[1] else { fail refuse("Invalid usage.") }
+        let item = std.json.decode<ftll.protocol.provision.Rented>(text) catch { _ => fail refuse("Invalid rental data.") }
+        item.cost_micro_dollars = cost(item.size, total)?
+        if row[2] is .Integer(ms) { item.session_micro_dollars = .Some(cost(item.size, ms)?) }
+        out.push(item)
+    }
+    out
+}
+
+pub fn status(db: ftll.store.Db, now: i64, orphans: Vec<str>) -> ftll.protocol.provision.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let guard = guard_of(db)?
+    let spent = spend(db, now, false)?
+    let cap = guard.monthly_cap_micro_dollars
+    let connected = db.integer("SELECT count(*) FROM provision_providers WHERE name='boat' AND secret IS NOT NULL", [])? > 0
+    let provider = ftll.protocol.provision.Provider { name: "boat", connected, guard, spent_micro_dollars: spent, warn: cap > 0 && spent >= cap - cap / 5 }
+    if connection(db)? is .Some(info) {
+        provider.reference = .Some("${info.secret.scheme.name()}:${info.secret.name}@${info.secret.version}")
+        provider.account = info.account.clone()
+        provider.scope = info.scope.clone()
+    }
+    .Status { providers: [provider], machines: machines(db, .None, now)?, orphans: orphans.clone() }
+}
+
+priv fn command(db: ftll.store.Db, request: str, cmd: ftll.protocol.provision.Command, now: i64) -> ftll.protocol.provision.Reply
+    needs { ftll.store.Sqlite, std.sys.Random, Runtime, Keys } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if cmd.provider() is .Some(name) && name != "boat" { fail refuse("Unknown provider.") }
+    let wanted = match cmd {
+        .Status => return status(db, now, Runtime.orphans())?
+        .Connect { key, .. } => {
+            connect(db,key,now)?
+            Runtime.wake()
+            return status(db, now, Runtime.orphans())?
+        }
+        .Disconnect { .. } => {
+            disconnect(db)?
+            let count = db.integer("SELECT count(*) FROM provision_intents WHERE provider_state!='deleted'", [])?
+            return .Disconnected { remaining: count.to_u32(), message: "Disconnected. $count rentals remain at Boat." }
+        }
+        .SetGuard { guard, .. } => {
+            set_guard(db, guard)?
+            return status(db, now, Runtime.orphans())?
+        }
+        .Add { .. } => record(db, Runtime.commander(), request, cmd, now)?
+        .Cancel { id } => { schedule(db, id, "cancel", now)?; id.clone() }
+        .Delete { id } => { schedule(db, id, "delete", now)?; id.clone() }
+        .Stop { id } => { schedule(db, id, "stop", now)?; id.clone() }
+        .Resume { id } => { schedule(db, id, "resume", now)?; id.clone() }
+        .Retry { id } => {
+            if db.execute("UPDATE provision_intents SET health='pending',op=CASE WHEN provider_id IS NULL THEN 'create' ELSE 'bootstrap' END,error=NULL WHERE id=? AND provider_state IN ('starting','running','requested') AND health IN ('pending','pairing') AND coalesce(op,'') IN ('','create','bootstrap')", [.Text(id.clone())])? == 0 { fail refuse("This setup cannot be retried.") }
+            id.clone()
+        }
+        .Drain { id, then } => {
+            let marker = if then == .Stop { "draining for stop" } else { "draining for delete" }
+            if db.execute("UPDATE provision_intents SET op='drain',provider_status=?,updated_at=?,error=NULL WHERE id=? AND provider_state='running' AND op IS NULL", [.Text(marker),.Integer(now),.Text(id.clone())])? != 1 {
+                fail refuse("This rental cannot start draining.")
+            }
+            id.clone()
+        }
+    }
+    let items = machines(db, .Some(wanted), now)?
+    if items.is_empty() { fail refuse("Unknown rental.") }
+    Runtime.wake()
+    .Machine { machine: items[0].clone() }
+}
+
+priv fn run(work: ftll.construct.Work) -> str needs { Runtime, Satellites, Keys, Provider, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect(Runtime.path(), false)?
+    defer ftll.store.close(move db)
+    match work {
+        .Command { request, json, .. } => {
+            let cmd = std.json.decode<ftll.protocol.provision.Command>(json) catch { _ => fail refuse("Invalid rental request.") }
+            std.json.encode(command(db, request, cmd, Runtime.now())?)
+        }
+        .Job { name } if name == "reconcile" => {
+            if db.integer("SELECT count(*) FROM provision_providers WHERE name='boat' AND secret IS NOT NULL", [])? > 0 {
+                if !Runtime.begin_reconcile() { return "" }
+                defer Runtime.end_reconcile()
+                drain_pending(db,Runtime.commander())?
+                let result: Option<Vec<str>> = try reconcile(db, Runtime.commander(), Runtime.now())
+                if result is .Some(orphans) { Runtime.save_orphans(orphans) }
+                update_health(db,Runtime.commander(),Runtime.now())?
+                if result.is_none() { fail refuse("Could not reconcile all rentals.") }
+                maintain(db,Runtime.commander(),Runtime.now())?
+            }
+            ""
+        }
+        _ => fail refuse("Unknown rental operation.")
+    }
+}
+
+pub fn handle(work: ftll.construct.Work) -> str needs { Runtime, Satellites, Keys, Provider, ftll.store.Sqlite, std.sys.Random } fails { ftll.construct.Rejected } {
+    run(work) catch { ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail refuse("Rental ledger unavailable."), _ => ? }
+}
+
+pub fn contribute(db: ftll.store.Db, mut snapshot: ftll.protocol.machine.Fleet, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    snapshot.rent = .None
+    if !snapshot.admin { return }
+    let .Status { providers,machines,.. } = status(db,now,[])? else { fail refuse("Missing provider status.") }
+    snapshot.rent = .Some(ftll.protocol.provision.Rent { provider: providers[0].clone(),machines: machines.clone() })
+}

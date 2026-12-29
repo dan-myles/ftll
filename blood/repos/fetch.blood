@@ -1,0 +1,52 @@
+namespace ftll.repos
+
+priv fn copy_refs(m: Mirror, machine: ftll.protocol.MachineId, extra: Option<Extra>) -> str
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    let .Heads { heads } = Checkouts.ask(machine,.Heads { repo: m.key.clone() })? else { fail reject("Missing checkout revisions.") }
+    let source = m.source(machine,heads,extra)?
+    let cmd = ftll.protocol.ReposCommand.Receive { repo: m.key.clone(),url: m.url.clone(),bundle: source.bundle.clone(),default_branch: source.default_branch.clone() }
+    let .Checkout { path } = Checkouts.ask(machine,cmd)? else { fail reject("Missing checkout path.") }
+    path.clone()
+}
+
+pub fn fetch(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId, reference: ftll.protocol.FetchRef) -> str
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    let p = for item in Checkouts.projects()? {
+        if item.id == project && !item.sidebar.scratch { break item.clone() }
+    } else { fail reject("Missing project.") }
+    let present = for checkout in p.checkouts { if checkout.machine == machine { break true } } else { false }
+    let .Some(url) = p.remote else { fail reject("No upstream.") }
+    let .Some(key) = p.repo else { fail reject("Missing repository.") }
+    if !present || ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) { fail reject("Checkout or upstream changed.") }
+    let name = match reference {
+        .Default => "HEAD"
+        .Branch(branch) if ftll.protocol.branch_ok(branch) => "refs/heads/$branch"
+        .Pull(n) if n > 0 && key.parts()[0] == "github.com" => "refs/remotes/origin/pr/$n"
+        _ => fail reject("Invalid upstream ref.")
+    }
+    Checkouts.lock(key)?
+    defer Checkouts.unlock(key)
+    let m = open(Checkouts.root(),url)?
+    refresh(m,true)?
+    let tip = git(m.path,["rev-parse","--verify","$name^{commit}"])?
+    if !oid(tip) { fail reject("Invalid upstream revision.") }
+    let extra: Option<Extra> = .None
+    if reference is .Pull(n) {
+        let _ = git(m.path,["update-ref","refs/ftll/pr/$n",tip.clone()])?
+        extra = .Some(.Pull(n))
+    }
+    let _ = copy_refs(m,machine,extra)?
+    tip
+}
+
+pub fn candidate(m: Mirror, machine: ftll.protocol.MachineId, commit: str)
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    if !oid(commit) { fail reject("Invalid candidate.") }
+    Checkouts.lock(m.key)?
+    defer Checkouts.unlock(m.key)
+    let name = "refs/ftll/candidates/$commit"
+    let _ = git(m.path,["update-ref",name.clone(),commit.clone()])?
+    let result = try copy_refs(m,machine,.Some(.Candidate(commit.clone())))
+    let _ = git(m.path,["update-ref","-d",name.clone(),commit.clone()])?
+    let _ = result?
+}

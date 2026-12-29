@@ -1,0 +1,89 @@
+namespace ftll.provision
+
+priv layer MockBoat: Transport {
+    fn wait(_seconds: u64) fails { ftll.construct.Rejected } { fail refuse("Unexpected retry.") }
+    fn request(method: str, path: str, body: str, key: Option<str>, confirm: Option<str>) -> Option<str> fails { ftll.construct.Rejected } {
+        if method == "POST" && path == "/sandboxes" {
+            assert key == .Some("ftll-a") && confirm.is_none()
+            let sent = std.json.decode<Create>(body) catch { _ => fail refuse("Invalid create.") }
+            assert sent.no_env && sent.ttl == 60 && sent.size == "small"
+            return .Some(r#"{"sandbox":{"id":"bx_23456789","state":"ready","labels":{"ftll.commander":"owner","ftll.intent":"a"}}}"#)
+        }
+        if method == "GET" && path == "/sandboxes/bx_23456789" {
+            return .Some(r#"{"sandbox":{"id":"bx_23456789","state":"ready","labels":{"ftll.commander":"other","ftll.intent":"a"}}}"#)
+        }
+        fail refuse("Unexpected mutation.")
+    }
+}
+
+test "Boat creation sends noEnv and an ownership change blocks deletion" {
+    provide { MockBoat, Boat } {
+        let labels: Map<str,str> = Map.new()
+        labels.insert("ftll.intent","a")
+        labels.insert("ftll.commander","owner")
+        let created = Provider.create("ftll-a",Spec { name: "worker",size: "small",ttl_secs: 60,labels })?
+        let .Err(why) = try Provider.change(created,"delete",60) else { fail refuse("Deletion succeeded.") }
+        assert why.message.contains("ownership")
+        assert (try Provider.get("bx_../badid")).is_err()
+    }
+}
+
+priv layer LocalVault(move dir: str): Credentials {
+    fn data() -> str { dir.clone() }
+    fn check(key: ftll.protocol.credential.Secret) -> Option<str> fails { ftll.construct.Rejected } {
+        if key.expose() == "refused" { fail refuse("Rejected fixture.") }
+        .Some("mock")
+    }
+}
+
+test "provider key rotation keeps values out of the ledger and disconnect revokes the reference" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.secrets.Sodium } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        for step in subject().steps { db.batch(step)? }
+        provide { LocalVault(dir.path().clone()), VaultKeys } {
+            connect(db,ftll.protocol.credential.Secret.new("synthetic-first"),1)?
+            let .Some(initial) = connection(db)? else { fail refuse("No key.") }
+            let invalid: Option<()> = try connect(db,ftll.protocol.credential.Secret.new("refused"),2)
+            assert invalid.is_none()
+            connect(db,ftll.protocol.credential.Secret.new("synthetic-replacement"),3)?
+            let .Some(current) = connection(db)? else { fail refuse("Missing replacement.") }
+            assert current.secret.version > initial.secret.version
+            assert db.integer("SELECT count(*) FROM provision_providers WHERE secret LIKE '%synthetic%' OR key_info LIKE '%synthetic%'",[])? == 0
+            disconnect(db)?
+            assert connection(db)?.is_none()
+            let vault = ftll.secrets.open(dir.path())?
+            defer ftll.secrets.close(move vault)
+            assert vault.list()?.is_empty()
+        }
+    }
+}
+
+priv layer MockCommands: Transport {
+    fn wait(seconds: u64) fails { ftll.construct.Rejected } { assert seconds == 2 }
+    fn request(method: str, path: str, body: str, _key: Option<str>, _confirm: Option<str>) -> Option<str> fails { ftll.construct.Rejected } {
+        if method == "GET" && path == "/sandboxes/bx_23456789" {
+            return .Some(r#"{"sandbox":{"id":"bx_23456789","state":"ready","labels":{"ftll.commander":"owner","ftll.intent":"a"}}}"#)
+        }
+        if method == "POST" && path == "/sandboxes/bx_23456789/commands" {
+            assert body.contains("bash -s") && body.contains("stdin")
+            if body.contains("invalid") { return .Some(r#"{"processId":"../unexpected"}"#) }
+            return .Some(r#"{"processId":42}"#)
+        }
+        if method == "GET" && path == "/sandboxes/bx_23456789/commands/42" {
+            return .Some(r#"{"running":false,"exitCode":0}"#)
+        }
+        fail refuse("Unexpected Boat request.")
+    }
+}
+
+test "only a validated process id can be polled during setup" {
+    provide { MockCommands,Boat } {
+        let vm = Vm { id: "bx_23456789",owner: "owner",intent: "a",state: "running",status: "ready" }
+        Provider.setup(vm,"fixture")?
+        let .Err(why) = try Provider.setup(vm,"invalid") else { fail refuse("Invalid process accepted.") }
+        assert why.message.contains("Invalid Boat process")
+    }
+}

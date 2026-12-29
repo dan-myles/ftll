@@ -1,0 +1,11 @@
+namespace ftll.ssh
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "ssh"
+        steps: []
+        commands: ["machine.ssh_add", "machine.ssh_remove"]
+        events: []
+        jobs: []
+    }
+}

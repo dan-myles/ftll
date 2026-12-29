@@ -1,0 +1,141 @@
+namespace ftll.repos
+
+priv fn write(method: str, path: str, body: std.json.Value) needs { GitHub } fails { ftll.construct.Rejected } {
+    let _ = GitHub.request(method,path,body.encode(),true)?
+}
+
+priv fn names(items: Vec<str>) -> std.json.Value {
+    let result: Vec<std.json.Value> = []
+    for item in items { result.push(string(item.trim())) }
+    array(result)
+}
+
+priv fn reviews(key: ftll.protocol.RepoKey, names_: Vec<str>) -> std.json.Value fails { ftll.construct.Rejected } {
+    let users: Vec<str> = []
+    let teams: Vec<str> = []
+    for item in names_ {
+        let parts = item.trim().split("/")
+        if parts.len() == 1 { users.push(parts[0].clone()) }
+        else if parts.len() == 2 && std.text.ascii_lower_str(parts[0]) == key.parts()[1] && !parts[1].is_empty() { teams.push(parts[1].clone()) }
+        else { fail reject("Choose a team from the repository organization.") }
+    }
+    object([("reviewers",names(users)),("team_reviewers",names(teams))])
+}
+
+priv fn labels(path: str, add: Vec<str>, remove: Vec<str>) needs { GitHub } fails { ftll.construct.Rejected } {
+    if !add.is_empty() { write("POST","$path/labels",object([("labels",names(add))]))? }
+    for item in remove {
+        let bytes = std.bytes.Bytes.new()
+        for b in std.bytes.of_str(item.trim()) {
+            bytes.push_byte(37)
+            bytes.push_byte(std.enc.hex_digit_upper(b.to_u64() >> 4))
+            bytes.push_byte(std.enc.hex_digit_upper(b.to_u64() & 15))
+        }
+        let encoded = bytes.into_str_lossy()
+        let _ = GitHub.request("DELETE","$path/labels/$encoded","",true)?
+    }
+}
+
+priv fn issue_change(key: ftll.protocol.RepoKey, number: u64, act: ftll.protocol.IssuesAct) needs { GitHub } fails { ftll.construct.Rejected } {
+    if act.invalid() is .Some(why) { fail reject(why) }
+    let data = graph(ISSUE_LINK,object(variables(key,number)?))?
+    if number_of(field(data,"repository.issue"))? != number { fail incomplete() }
+    let path = "/repos/${key.short()}/issues/$number"
+    match act {
+        .Comment { body } => write("POST","$path/comments",object([("body",string(body))]))?
+        .Close { reason } => write("PATCH",path,object([("state",string("closed")),("state_reason",string(if reason == .Completed { "completed" } else { "not_planned" }))]))?
+        .Reopen => write("PATCH",path,object([("state",string("open"))]))?
+        .Labels { add,remove } => labels(path,add,remove)?
+        .Assignees { add,remove } => {
+            if !add.is_empty() { write("POST","$path/assignees",object([("assignees",names(add))]))? }
+            if !remove.is_empty() { write("DELETE","$path/assignees",object([("assignees",names(remove))]))? }
+        }
+    }
+}
+
+priv fn pull_change(key: ftll.protocol.RepoKey, number: u64, act: ftll.protocol.PullsAct) needs { GitHub } fails { ftll.construct.Rejected } {
+    if act.invalid() is .Some(why) { fail reject(why) }
+    let data = graph(ACTION_FIND,object(variables(key,number)?))?
+    let pr = field(data,"repository.pullRequest")
+    if number_of(pr)? != number { fail incomplete() }
+    let id = text(pr,"id")?
+    let tip = text(pr,"headRefOid")?
+    let path = "/repos/${key.short()}/pulls/$number"
+    let issue_path = "/repos/${key.short()}/issues/$number"
+    match act {
+        .Labels { add,remove } => labels(issue_path,add,remove)?
+        .Reviewers { add,remove } => {
+            let additions = reviews(key,add)?
+            let removals = reviews(key,remove)?
+            if !add.is_empty() { write("POST","$path/requested_reviewers",additions)? }
+            if !remove.is_empty() { write("DELETE","$path/requested_reviewers",removals)? }
+        }
+        .Close | .Reopen => write("PATCH",path,object([("state",string(if act is .Close { "closed" } else { "open" }))]))?
+        .Comment { body } => write("POST","$issue_path/comments",object([("body",string(body))]))?
+        .LineReply { parent,body } => write("POST","$path/comments/$parent/replies",object([("body",string(body))]))?
+        .LineComment { head,path: file,side,line,start,body } => {
+            if head != tip { fail reject("Refresh the diff before commenting.") }
+            let where_ = string(if side == .Left { "LEFT" } else { "RIGHT" })
+            let params: Vec<(str,std.json.Value)> = [("body",string(body)),("commit_id",string(head)),("path",string(file)),("side",where_.clone()),("line",std.json.Value.from_u64(line.to_u64()))]
+            if start is .Some(n) { params.push(("start_line",std.json.Value.from_u64(n.to_u64()))); params.push(("start_side",where_)) }
+            write("POST","$path/comments",object(params))?
+        }
+        .Review { verdict,body } => {
+            let name = match verdict { .Approve => "APPROVE", .RequestChanges => "REQUEST_CHANGES", .Comment => "COMMENT" }
+            write("POST","$path/reviews",object([("event",string(name)),("commit_id",string(tip)),("body",string(body))]))?
+        }
+        .Ready => {
+            if field(pr,"isDraft").as_bool() == .Some(false) { return }
+            let answer = graph(ACTION_READY,object([("input",object([("pullRequestId",string(id))]))]))?
+            if field(answer,"markPullRequestReadyForReview.pullRequest.isDraft").as_bool() != .Some(false) { fail incomplete() }
+        }
+        .Merge { method,head,delete_branch } => {
+            if head != tip { fail reject("Refresh the pull request before merging.") }
+            if text(pr,"state")? == "MERGED" { return }
+            let style = match method { .Merge => "MERGE", .Squash => "SQUASH", .Rebase => "REBASE" }
+            let params = object([("pullRequestId",string(id)),("expectedHeadOid",string(head)),("mergeMethod",string(style))])
+            let answer = graph(ACTION_MERGE,object([("input",params)]))?
+            if field(answer,"mergePullRequest.pullRequest.merged").as_bool() != .Some(true) { fail incomplete() }
+            if delete_branch && field(pr,"isCrossRepository").as_bool() == .Some(false) {
+                let branch = text(pr,"headRefName")?
+                if ftll.protocol.branch_ok(branch) && branch != text(pr,"baseRefName")? && branch != text(data,"repository.defaultBranchRef.name")? {
+                    let change = object([("name",string("refs/heads/$branch")),("beforeOid",string(head)),("afterOid",string("0000000000000000000000000000000000000000"))])
+                    let input = object([("repositoryId",string(text(data,"repository.id")?)),("refUpdates",array([change]))])
+                    let _ = graph(ACTION_DELETE,object([("input",input)]))?
+                }
+            }
+        }
+    }
+}
+
+priv fn perform(key: ftll.protocol.RepoKey, cmd: ftll.protocol.Command) needs { GitHub } fails { ftll.construct.Rejected } {
+    match cmd {
+        .Issues(.Act { number,act,.. }) => issue_change(key,number,act)?
+        .Pulls(.Act { number,act,.. }) => pull_change(key,number,act)?
+        _ => fail reject("Expected a GitHub edit.")
+    }
+}
+
+pub fn edit(db: ftll.store.Db, request: str, key: ftll.protocol.RepoKey, cmd: ftll.protocol.Command, now: i64)
+    needs { ftll.store.Sqlite, ftll.link.OpenSsl, GitHub } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if request.is_empty() || key.parts()[0] != "github.com" { fail reject("Invalid GitHub edit.") }
+    let identity = "[${std.json.encode(key)},${std.json.encode(cmd)}]"
+    let hash = ftll.link.sha256(std.bytes.of_str(identity)) catch { _ => fail reject("Cannot identify this edit.") }
+    let inserted = db.execute("INSERT INTO forge_edits(request,intent,at) VALUES(?,?,?) ON CONFLICT(request) DO NOTHING",[.Text(request.clone()),.Blob(hash.clone()),.Integer(now)])?
+    if inserted == 0 {
+        let rows = db.query("SELECT outcome FROM forge_edits WHERE request=? AND intent=?", [.Text(request.clone()),.Blob(hash.clone())])?
+        if rows.is_empty() { fail reject("Request already used for a different change.") }
+        let .Text(json) = rows[0][0] else { fail reject("GitHub may have applied the change. Refresh before trying again.") }
+        if json == r#"{"Ok":null}"# { return }
+        let saved = std.json.Value.parse(json) catch { _ => fail ftll.store.Error.Invalid }
+        let err = std.json.decode<ftll.construct.Rejected>(field(saved,"Err").encode()) catch { _ => fail ftll.store.Error.Invalid }
+        fail err
+    }
+    let outcome = try perform(key,cmd)
+    let json = match outcome {
+        .Ok(_) => r#"{"Ok":null}"#
+        .Err(why) => "{\"Err\":${std.json.encode(why)}}"
+    }
+    let _ = db.execute("UPDATE forge_edits SET outcome=? WHERE request=? AND intent=? AND outcome IS NULL",[.Text(json),.Text(request.clone()),.Blob(hash)])?
+    outcome?
+}

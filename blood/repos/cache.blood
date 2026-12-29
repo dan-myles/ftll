@@ -1,0 +1,95 @@
+namespace ftll.repos
+
+pub struct Response {
+    pub status: u16
+    pub body: str
+    pub etag: Option<str> = .None
+    pub modified: Option<str> = .None
+    pub poll_after: i64 = 0
+}
+
+// One account per operation, including every page and any follow-up write.
+// The host supplies the hash of base URL, NUL and credential, never the key.
+pub service AccountHttp {
+    fn scope() -> Vec<u8>
+    fn base() -> str
+    fn database() -> str
+    fn now() -> i64
+    fn budget() -> ftll.protocol.GitHubBudget
+    fn send(method: str, path: str, body: str, diff: bool, etag: Option<str>, modified: Option<str>) -> Response fails { ftll.construct.Rejected }
+}
+
+priv fn invalidate(db: ftll.store.Db, scope: Vec<u8>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let _ = db.execute("INSERT INTO github_revisions VALUES(?,1) ON CONFLICT(scope) DO UPDATE SET revision=revision+1",[.Blob(scope.clone())])?
+    let _ = db.execute("DELETE FROM github_cache WHERE scope=?",[.Blob(scope.clone())])?
+    db.commit()?
+}
+
+priv fn revision(db: ftll.store.Db, scope: Vec<u8>) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT coalesce((SELECT revision FROM github_revisions WHERE scope=?),0)",[.Blob(scope.clone())])?
+}
+
+priv fn put(db: ftll.store.Db, scope: Vec<u8>, key: Vec<u8>, expected: i64, now: i64, result: Response) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if revision(db,scope)? != expected { db.rollback(); return }
+    let etag: ftll.store.Value = match result.etag { .Some(e) => .Text(e.clone()), .None => .Null }
+    let modified: ftll.store.Value = match result.modified { .Some(m) => .Text(m.clone()), .None => .Null }
+    let _ = db.execute("INSERT INTO github_cache(key,scope,at,etag,modified,body,verified,poll_after) VALUES(?1,?2,?3,?4,?5,?6,?3,?7) ON CONFLICT(key) DO UPDATE SET at=excluded.at,etag=excluded.etag,modified=excluded.modified,body=excluded.body,verified=excluded.verified,poll_after=excluded.poll_after WHERE excluded.at>=github_cache.at AND excluded.scope=github_cache.scope",
+        [.Blob(key.clone()),.Blob(scope.clone()),.Integer(now),etag,modified,.Blob(std.bytes.of_str(result.body)),.Integer(result.poll_after)])?
+    let _ = db.execute("DELETE FROM github_cache WHERE at<=? OR rowid IN (SELECT id FROM (SELECT rowid id,row_number() OVER recent AS n,sum(length(body)) OVER recent AS bytes FROM github_cache WINDOW recent AS (ORDER BY at DESC,rowid DESC)) WHERE n>512 OR bytes>16777216)",[.Integer(now-3600000)])?
+    db.commit()?
+}
+
+priv fn request_cached(method: str, path: str, body: str, fresh: bool, diff: bool)
+    -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, AccountHttp } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let scope = AccountHttp.scope()
+    if scope.len() != 32 || !path.starts_with("/") || path.starts_with("//") { fail reject("Invalid GitHub request.") }
+    let db = ftll.store.connect(AccountHttp.database(),false)?
+    defer ftll.store.close(move db)
+    let now = AccountHttp.now()
+    let read = method == "GET" && !fresh && !diff
+    let mutate = method != "GET" && (path != "/graphql" || body.contains("mutation"))
+    let bytes = scope.clone()
+    for b in std.bytes.of_str("${AccountHttp.base()}$path") { bytes.push(b) }
+    let key = ftll.link.sha256(bytes) catch { _ => fail reject("Cannot identify GitHub request.") }
+    let expected = revision(db,scope)?
+    let prior: Option<Response> = .None
+    if read {
+        let rows = db.query("SELECT etag,modified,body FROM github_cache WHERE scope=?1 AND key=?2 AND at>?3 AND at<=?4 AND length(body)<=16777216",
+            [.Blob(scope.clone()),.Blob(key.clone()),.Integer(now-3600000),.Integer(now)])?
+        if !rows.is_empty() && rows[0][2] is .Blob(data) {
+            let saved = Response { status: 200, body: std.text.from_utf8(data) catch { _ => fail ftll.store.Error.Invalid } }
+            if rows[0][0] is .Text(e) { saved.etag = .Some(e.clone()) }
+            if rows[0][1] is .Text(m) { saved.modified = .Some(m.clone()) }
+            prior = .Some(saved)
+        }
+    }
+    let etag: Option<str> = .None
+    let modified: Option<str> = .None
+    if prior is .Some(saved) { etag = saved.etag.clone(); modified = saved.modified.clone() }
+    if mutate { invalidate(db,scope)? }
+    let answer = try AccountHttp.send(method,path,body,diff,etag,modified)
+    if mutate { invalidate(db,scope)? }
+    let result = answer?
+    if result.status == 304 && prior is .Some(saved) && revision(db,scope)? == expected { return saved.body.clone() }
+    if result.status < 200 || result.status >= 300 || result.body.len() > 16777216 { fail reject("GitHub request failed or exceeded the response limit.") }
+    if read { put(db,scope,key,expected,now,result)? }
+    result.body.clone()
+}
+
+priv fn cached(method: str, path: str, body: str, fresh: bool, diff: bool)
+    -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, AccountHttp } fails { ftll.construct.Rejected } {
+    request_cached(method,path,body,fresh,diff) catch {
+        ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
+        _ => fail reject("Cannot access the GitHub cache.")
+    }
+}
+
+pub layer CachedGitHub: GitHub needs { ftll.store.Sqlite, ftll.link.OpenSsl, AccountHttp } {
+    fn budget() -> ftll.protocol.GitHubBudget { AccountHttp.budget() }
+    fn diff(path: str) -> str fails { ftll.construct.Rejected } { cached("GET",path,"",true,true)? }
+    fn request(method: str, path: str, body: str, fresh: bool) -> str fails { ftll.construct.Rejected } { cached(method,path,body,fresh,false)? }
+}

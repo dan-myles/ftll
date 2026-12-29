@@ -1,0 +1,141 @@
+namespace ftll.provision
+
+pub const OPENCODE: str = "2.4.6"
+priv const ASSET: str = "ftll-x86_64-unknown-linux-gnu.tar.gz"
+priv const OC_URL: str = "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.6.tgz"
+priv const OC_HASH: str = "yTgIhVV52NAgbbRQZ+p/Y7nhGIXLuqJQXjE6LpVXjll77YsjFdpOrx1wXWHfswXoZHnwpY4MEKf5Kz40eBBU6g=="
+
+pub struct Pins { priv url: str, priv sum: str }
+
+pub fn pins(release: ftll.release.Release, version: str) -> Pins needs { ftll.release.Verify, std.sys.Process } fails { ftll.construct.Rejected } {
+    if release.tag_name != "v$version" || release.draft { fail refuse("Release version mismatch.") }
+    let sums = release.sums() catch { _ => fail refuse("Release signature verification failed.") }
+    let sum = sums.get(ASSET) catch { _ => fail refuse("Signed Linux checksum missing.") }
+    let asset = release.asset(ASSET) catch { _ => fail refuse("Linux release missing.") }
+    if !asset.browser_download_url.starts_with("https://") { fail refuse("Expected HTTPS release.") }
+    Pins { url: asset.browser_download_url.clone(), sum }
+}
+
+priv fn script(release: Pins, machine: str, link: str) -> str fails { ftll.construct.Rejected } {
+    if !ftll.protocol.provision.valid_name(machine) || !link.starts_with("ftll://") || ftll.protocol.BlobId.parse(release.sum).is_none() { fail refuse("Invalid setup data.") }
+    for text in [release.url.clone(),link.clone()] {
+        for c in text.chars() {
+            if c < 33 || c > 126 || c == 39 { fail refuse("Invalid setup data.") }
+        }
+    }
+    let body = "set -euo pipefail\numask 077\nexport LC_ALL=C\nDATA=/home/user/.ftll\nBIN=/home/user/.local/bin\nNAME='$machine'\nPROTO='=https'\n"
+    body.push("FTLL_URL='${release.url}'\nFTLL_SHA256='${release.sum}'\nOC_URL='$OC_URL'\nOC_SHA512='$OC_HASH'\nOC_VERSION='$OPENCODE'\n")
+    body.push(DOWNLOAD)
+    body.push("export FTLL_DATA_DIR=\"$$DATA\"\nLINK='$link'\n")
+    body.push(JOIN)
+    body.push("U=user\n")
+    body.push(SERVICE)
+    body
+}
+
+pub struct View {
+    pub registered: bool
+    pub online: bool
+    pub ftll: str
+    pub opencode: str
+    pub healthy: bool
+    pub busy: u32
+}
+
+pub service Satellites {
+    fn version() -> str
+    fn verified() -> Pins fails { ftll.construct.Rejected }
+    fn pair(machine: str, duties: Vec<str>, ttl: u64) -> str fails { ftll.construct.Rejected }
+    fn inspect(machine: str) -> View fails { ftll.construct.Rejected }
+    fn cordon(machine: str, enabled: bool) fails { ftll.construct.Rejected }
+    fn forget(machine: str) fails { ftll.construct.Rejected }
+    fn drain(machine: str, seconds: u64) fails { ftll.construct.Rejected }
+}
+
+priv fn bootstrap(db: ftll.store.Db, id: str, provider: str, spec: Spec, now: i64) needs { ftll.store.Sqlite, Satellites, Provider } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let machine = spec.satellite.clone().unwrap_or(spec.name.clone())
+    let state = Satellites.inspect(machine)?
+    if state.registered {
+        if db.integer("SELECT count(*) FROM provision_intents WHERE id=? AND op='resume' AND provider_state='running'",[.Text(id.clone())])? == 1 {
+            Satellites.cordon(machine,false)?
+        }
+        let health = if !state.online { "offline" }
+            else if state.healthy && state.ftll == Satellites.version() && state.opencode == OPENCODE { "healthy" }
+            else { "degraded" }
+        let _ = db.execute("UPDATE provision_intents SET machine=?2,health=?3,op=CASE WHEN ?3='healthy' AND op IN ('create','bootstrap','resume') THEN NULL ELSE op END,error=CASE WHEN ?3!='healthy' THEN error END,updated_at=?4 WHERE id=?1 AND provider_state='running' AND coalesce(op,'') NOT IN ('delete','cancel')", [.Text(id.clone()),.Text(machine.clone()),.Text(health),.Integer(now)])?
+        return
+    }
+    let rows = db.query("SELECT duties FROM provision_intents WHERE id=? AND op='bootstrap' AND health='pending' AND provider_state='running' AND error IS NULL", [.Text(id.clone())])?
+    if rows.is_empty() { return }
+    let .Text(data) = rows[0][0] else { fail ftll.store.Error.Invalid }
+    let duties = std.json.decode<Vec<str>>(data) catch { _ => fail ftll.store.Error.Invalid }
+    let release = Satellites.verified()?
+    let link = Satellites.pair(machine,duties,1800)?
+    defer link.zeroize()
+    let body = script(release,machine,link)?
+    defer body.zeroize()
+    if db.execute("UPDATE provision_intents SET health='pairing',updated_at=? WHERE id=? AND health='pending' AND op='bootstrap' AND provider_state='running'", [.Integer(now),.Text(id.clone())])? != 1 { return }
+    let .Some(owner) = spec.labels.get_cloned("ftll.commander") else { fail refuse("Missing Boat owner.") }
+    Provider.setup(Vm { id: provider.clone(), intent: id.clone(), owner, state: "running", status: "ready" },body) catch {
+        _ => {
+            let _ = db.execute("UPDATE provision_intents SET error='Setup was interrupted. Check the satellite before retrying.' WHERE id=? AND op='bootstrap'", [.Text(id.clone())])?
+            fail refuse("Satellite setup failed.")
+        }
+    }
+}
+
+priv const DOWNLOAD: str = r#"mkdir -p "$DATA/logs" "$BIN"
+chmod 700 "$DATA"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+fetch() { curl -fsSL --proto "$PROTO" --retry 3 --max-time 900 -o "$2" "$1" || exit 40; }
+sha256_of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+sha512_of() { openssl dgst -sha512 -binary "$1" | openssl base64 -A; }
+
+echo "ftll: downloading the pinned release"
+fetch "$FTLL_URL" "$WORK/ftll.tar.gz"
+[ "$(sha256_of "$WORK/ftll.tar.gz")" = "$FTLL_SHA256" ] || { echo "ftll: the release doesn't match its signed checksum" >&2; exit 41; }
+mkdir "$WORK/ftll"
+tar -xzf "$WORK/ftll.tar.gz" -C "$WORK/ftll" --no-same-owner || exit 46
+[ -f "$WORK/ftll/ftll" ] || exit 46
+install -m 0755 "$WORK/ftll/ftll" "$BIN/ftll"
+
+echo "ftll: downloading the pinned OpenCode"
+fetch "$OC_URL" "$WORK/opencode.tgz"
+[ "$(sha512_of "$WORK/opencode.tgz")" = "$OC_SHA512" ] || { echo "ftll: OpenCode doesn't match its pinned checksum" >&2; exit 42; }
+mkdir "$WORK/oc"
+tar -xzf "$WORK/opencode.tgz" -C "$WORK/oc" --no-same-owner package/bin/opencode || exit 42
+install -m 0755 "$WORK/oc/package/bin/opencode" "$BIN/opencode"
+export PATH="$BIN:$PATH"
+"$BIN/opencode" --version 2>/dev/null | grep -Eq "(^|[^0-9.])v?$(printf '%s' "$OC_VERSION" | sed 's/[.]/[.]/g')([^0-9.]|$)" || { echo "ftll: OpenCode reports another version" >&2; exit 43; }
+"#
+
+priv const JOIN: str = r#""$BIN/ftll" join "$LINK" --name "$NAME" --data-dir "$DATA" >"$DATA/logs/join.log" 2>&1 || { echo "ftll: pairing failed; see $DATA/logs/join.log" >&2; exit 44; }
+unset LINK
+"#
+
+priv const SERVICE: str = r#"echo "ftll: installing the service"
+sudo -n loginctl enable-linger "$U"
+UID_N="$(id -u "$U")"
+for _ in $(seq 1 120); do [ -S "/run/user/$UID_N/bus" ] && break; sleep 1; done
+[ -S "/run/user/$UID_N/bus" ] || { echo "ftll: the user's systemd didn't start" >&2; exit 45; }
+export XDG_RUNTIME_DIR="/run/user/$UID_N"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_N/bus"
+"$BIN/ftll" service install --role satellite --data-dir "$DATA" || exit 45
+"$BIN/ftll" service status --role satellite || exit 45
+"#
+
+priv fn update_health(db: ftll.store.Db, owner: str, now: i64) needs { ftll.store.Sqlite, Satellites, Provider } fails { ftll.store.Error } {
+    for row in db.query("SELECT id,provider_id,spec FROM provision_intents WHERE provider_state='running' AND provider_id IS NOT NULL AND json_extract(spec,'$.labels.\"ftll.commander\"')=?", [.Text(owner.clone())])? {
+        let .Text(id) = row[0] else { fail ftll.store.Error.Invalid }
+        let .Text(provider) = row[1] else { fail ftll.store.Error.Invalid }
+        let .Text(data) = row[2] else { fail ftll.store.Error.Invalid }
+        let spec = std.json.decode<Spec>(data) catch { _ => fail ftll.store.Error.Invalid }
+        bootstrap(db,id,provider,spec,now) catch {
+            ftll.construct.Rejected { .. } => {
+                let _ = db.execute("UPDATE provision_intents SET error=coalesce(error,'Unable to verify the satellite. Check setup before retrying.') WHERE id=? AND op='bootstrap'", [.Text(id.clone())])?
+            }
+            _ => ?
+        }
+    }
+}

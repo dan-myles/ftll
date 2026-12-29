@@ -1,0 +1,111 @@
+namespace ftll.provision
+
+@derive(std.Json)
+pub struct Spec {
+    pub size: str
+    pub ttl_secs: u64
+    pub name: str
+    @std.Json(omit_empty) pub satellite: Option<str> = .None
+    pub labels: Map<str, str>
+}
+
+priv fn refuse(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "bad_request", message: message.clone() }
+}
+
+pub fn defaults() -> ftll.protocol.provision.Guard {
+    ftll.protocol.provision.Guard { ttl_default_secs: 3600, ttl_max_secs: 28800, auto_extend: false,
+        sizes: ["small", "default"], max_running: 2, monthly_cap_micro_dollars: 20000000 }
+}
+
+priv fn rate(size: str) -> u64 fails { ftll.construct.Rejected } {
+    match size {
+        "small" => 18000
+        "default" => 36000
+        "large" => 72000
+        "xlarge" => 200000
+        _ => fail refuse("Unknown Boat size.")
+    }
+}
+
+pub fn set_guard(db: ftll.store.Db, guard: ftll.protocol.provision.Guard) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if guard.ttl_default_secs == 0 || guard.ttl_default_secs > guard.ttl_max_secs || guard.ttl_max_secs > 2592000 || guard.max_running > 100 {
+        fail refuse("Check the auto-stop times and running limit.")
+    }
+    for size in guard.sizes { let _ = rate(size)? }
+    let _ = db.execute("INSERT INTO provision_providers(name,guard) VALUES('boat',?) ON CONFLICT(name) DO UPDATE SET guard=excluded.guard", [.Text(std.json.encode(guard))])?
+}
+
+priv fn guard_of(db: ftll.store.Db) -> ftll.protocol.provision.Guard needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT guard FROM provision_providers WHERE name='boat'", [])?
+    if rows.is_empty() { return defaults() }
+    let .Text(data) = rows[0][0] else { fail refuse("Missing guardrails.") }
+    std.json.decode<ftll.protocol.provision.Guard>(data) catch { _ => fail refuse("Invalid guardrails.") }
+}
+
+priv fn cost(size: str, ms: i64) -> u64 fails { ftll.construct.Rejected } {
+    if ms < 0 || ms > 253402300799999 { fail refuse("Invalid billing interval.") }
+    let price = rate(size)?
+    ms.to_u64() / 3600000 * price + ms.to_u64() % 3600000 * price / 3600000
+}
+
+pub fn spend(db: ftll.store.Db, now: i64, reserve: bool) -> u64 needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let total: u64 = 0
+    let rows = db.query("SELECT size,run_ms,0 FROM provision_usage WHERE month=strftime('%Y-%m',?1/1000,'unixepoch') UNION ALL SELECT json_extract(spec,'$.size'),max(0,?1-max(coalesce(running_since,?1),unixepoch(?1/1000,'unixepoch','start of month')*1000)),CASE WHEN provider_state IN ('requested','starting','running','stopping') THEN max(0,coalesce(stops_at,coalesce(running_since,?1)+json_extract(spec,'$.ttl_secs')*1000)-?1) ELSE 0 END FROM provision_intents WHERE running_since IS NOT NULL OR provider_state IN ('requested','starting','running','stopping')", [.Integer(now)])?
+    for row in rows {
+        let .Text(size) = row[0] else { fail refuse("Missing rental size.") }
+        let .Integer(ms) = row[1] else { fail refuse("Missing usage.") }
+        let .Integer(left) = row[2] else { fail refuse("Missing auto-stop.") }
+        total += cost(size, ms)?
+        if reserve { total += cost(size, left)? }
+    }
+    total
+}
+
+priv fn admit(db: ftll.store.Db, guard: ftll.protocol.provision.Guard, size: str, ttl: u64, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.integer("SELECT count(*) FROM provision_providers WHERE name='boat' AND secret IS NOT NULL", [])? != 1 { fail refuse("Connect Boat first.") }
+    if !guard.sizes.contains(size) { fail refuse("Size disabled in Settings.") }
+    if ttl == 0 || ttl > guard.ttl_max_secs || ttl > 2592000 { fail refuse("Auto-stop exceeds the limit.") }
+    let count = db.integer("SELECT count(*) FROM provision_intents WHERE provider='boat' AND provider_state IN ('requested','starting','running','stopping')", [])?
+    if count >= guard.max_running.to_i64() { fail refuse("Running machine limit reached.") }
+    if spend(db, now, true)? + rate(size)? * ttl / 3600 > guard.monthly_cap_micro_dollars { fail refuse("Monthly spend cap exceeded.") }
+}
+
+pub fn record(db: ftll.store.Db, commander: str, request: str, command: ftll.protocol.provision.Command, now: i64) -> str
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Add { provider, name, size, ttl_secs, duties } = command else { fail refuse("Expected provision.add.") }
+    if provider != "boat" || request.is_empty() || request.len() > 256 || commander.is_empty() { fail refuse("Invalid rental request.") }
+    for duty in duties {
+        if duty != "threads" && duty != "builds" && duty != "devices" { fail refuse("Unsupported Boat role.") }
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT id,spec,duties FROM provision_intents WHERE request_id=?", [.Text(request.clone())])?
+    if !rows.is_empty() {
+        let .Text(id) = rows[0][0] else { fail refuse("Invalid intent.") }
+        let .Text(raw) = rows[0][1] else { fail ftll.store.Error.Invalid }
+        let .Text(saved) = rows[0][2] else { fail ftll.store.Error.Invalid }
+        let prior = std.json.decode<Spec>(raw) catch { _ => fail ftll.store.Error.Invalid }
+        if id.len() < 16 || prior.size != size || prior.labels.get_cloned("ftll.commander") != .Some(commander.clone()) ||
+            prior.name != name.clone().unwrap_or("boat-${id[0..16]}") || (ttl_secs is .Some(t) && t != prior.ttl_secs) ||
+            saved != std.json.encode(duties) { fail refuse("Request already used for a different rental.") }
+        db.commit()?
+        return id.clone()
+    }
+    let guard = guard_of(db)?
+    let ttl = ttl_secs.unwrap_or(guard.ttl_default_secs)
+    admit(db, guard, size, ttl, now)?
+    let uuid = std.Uuid.v4() catch { _ => fail refuse("Cannot allocate a rental id.") }
+    let id = uuid.text().replace("-", "")
+    let satellite = "boat-${id[0..16]}"
+    let label = name.clone().unwrap_or(satellite.clone())
+    if !ftll.protocol.provision.valid_name(label) { fail refuse("Invalid rental name.") }
+    if db.integer("SELECT count(*) FROM provision_intents WHERE provider_state!='deleted' AND json_extract(spec,'$.name')=?", [.Text(label.clone())])? != 0 { fail refuse("Rental name already in use.") }
+    let labels: Map<str, str> = Map.new()
+    labels.insert("ftll.commander", commander.clone())
+    labels.insert("ftll.intent", id.clone())
+    let spec = Spec { size: size.clone(), ttl_secs: ttl, name: label, satellite: if name is .Some(_) { .Some(satellite) } else { .None }, labels }
+    let _ = db.execute("INSERT INTO provision_intents(id,provider,idempotency_key,spec,duties,provider_state,health,op,created_at,updated_at,request_id) VALUES(?1,'boat',?2,?3,?4,'requested','pending','create',?5,?5,?6)", [.Text(id.clone()), .Text("ftll-$id"), .Text(std.json.encode(spec)), .Text(std.json.encode(duties)), .Integer(now), .Text(request.clone())])?
+    db.commit()?
+    id
+}

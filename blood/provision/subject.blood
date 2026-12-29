@@ -1,0 +1,11 @@
+namespace ftll.provision
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "provision"
+        steps: ["\n    CREATE TABLE provision_intents (\n        id TEXT PRIMARY KEY,\n        provider TEXT NOT NULL,\n        idempotency_key TEXT NOT NULL UNIQUE,\n        spec TEXT NOT NULL,\n        duties TEXT NOT NULL,\n        provider_id TEXT UNIQUE,\n        provider_state TEXT NOT NULL,\n        provider_status TEXT NOT NULL DEFAULT '',\n        health TEXT NOT NULL,\n        op TEXT,\n        machine TEXT,\n        error TEXT,\n        stops_at INTEGER,\n        running_since INTEGER,\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL\n    );\n    CREATE TABLE provision_usage (\n        intent TEXT NOT NULL,\n        month TEXT NOT NULL,\n        size TEXT NOT NULL,\n        run_ms INTEGER NOT NULL,\n        PRIMARY KEY (intent, month)\n    );\n    CREATE TABLE provision_providers (\n        name TEXT PRIMARY KEY,\n        secret TEXT,\n        key_info TEXT,\n        guard TEXT NOT NULL,\n        connected_at INTEGER\n    );\n    ", "ALTER TABLE provision_intents ADD COLUMN request_id TEXT;\n         CREATE UNIQUE INDEX provision_request ON provision_intents(request_id);", "ALTER TABLE provision_intents ADD COLUMN last_session_ms INTEGER;"]
+        commands: ["provision.status", "provision.connect", "provision.disconnect", "provision.guard", "provision.add", "provision.cancel", "provision.stop", "provision.resume", "provision.drain", "provision.delete", "provision.retry"]
+        events: []
+        jobs: ["reconcile"]
+    }
+}

@@ -1,0 +1,146 @@
+namespace ftll.provision
+
+pub struct Vm {
+    pub id: str
+    pub owner: str
+    pub intent: str
+    pub state: str
+    pub status: str
+    pub stops_at: Option<i64> = .None
+}
+
+pub service Provider {
+    fn setup(observed: Vm, stdin: str) fails { ftll.construct.Rejected }
+    fn owned(commander: str) -> Vec<Vm> fails { ftll.construct.Rejected }
+    fn get(id: str) -> Option<Vm> fails { ftll.construct.Rejected }
+    fn create(key: str, spec: Spec) -> Vm fails { ftll.construct.Rejected }
+    fn change(observed: Vm, op: str, ttl: u64) -> Vm fails { ftll.construct.Rejected }
+}
+
+priv fn observe(db: ftll.store.Db, vm: Vm, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if vm.id.is_empty() { fail refuse("Missing provider id.") }
+    let billed = match vm.state {
+        "starting" | "running" => true
+        "stopping" | "stopped" | "errored" | "deleted" => false
+        _ => fail refuse("Unknown provider state.")
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT running_since,json_extract(spec,'$.size') FROM provision_intents WHERE id=?1 AND json_extract(spec,'$.labels.\"ftll.commander\"')=?2 AND (provider_id IS NULL OR provider_id=?3) AND provider_state!='deleted' AND updated_at<=?4", [.Text(vm.intent.clone()),.Text(vm.owner.clone()),.Text(vm.id.clone()),.Integer(now)])?
+    if rows.is_empty() { fail refuse("Stale or mismatched provider response.") }
+    if !billed {
+        if rows[0][0] is .Integer(start) {
+            let .Text(size) = rows[0][1] else { fail refuse("Missing size.") }
+            let pos = start
+            while pos < now {
+                let end = db.integer("SELECT min(?1,unixepoch(?2/1000,'unixepoch','start of month','+1 month')*1000)", [.Integer(now),.Integer(pos)])?
+                if end <= pos { fail refuse("Invalid billing month.") }
+                let _ = db.execute("INSERT INTO provision_usage VALUES(?1,strftime('%Y-%m',?2/1000,'unixepoch'),?3,?4) ON CONFLICT(intent,month) DO UPDATE SET run_ms=run_ms+excluded.run_ms", [.Text(vm.intent.clone()),.Integer(pos),.Text(size.clone()),.Integer(end-pos)])?
+                pos = end
+            }
+        }
+    }
+    let stop: ftll.store.Value = match vm.stops_at { .Some(t) => .Integer(t), .None => .Null }
+    let _ = db.execute("UPDATE provision_intents SET provider_id=?2,provider_state=?3,error=CASE WHEN ?3='deleted' THEN 'Satellite removal pending' WHEN error='Provider state could not be confirmed. Check Boat before retrying.' THEN NULL ELSE error END,provider_status=CASE WHEN op='drain' THEN provider_status ELSE ?4 END,stops_at=?5,updated_at=?6,last_session_ms=CASE WHEN NOT ?7 AND running_since IS NOT NULL THEN ?6-running_since ELSE last_session_ms END,running_since=CASE WHEN ?7 THEN coalesce(running_since,?6) END,health=CASE WHEN NOT ?7 AND health NOT IN ('pending','pairing') THEN 'offline' ELSE health END,op=CASE WHEN ?3='deleted' THEN NULL WHEN op='cancel' THEN op WHEN op IN ('create','bootstrap') AND ?3='running' THEN 'bootstrap' WHEN op IN ('create','bootstrap') AND ?3 IN ('stopped','errored') THEN NULL WHEN op='resume' AND ?3='running' AND health='pending' THEN 'bootstrap' WHEN op='stop' AND ?3='stopped' THEN NULL ELSE op END WHERE id=?1", [.Text(vm.intent.clone()),.Text(vm.id.clone()),.Text(vm.state.clone()),.Text(vm.status.clone()),stop,.Integer(now),.Integer(if billed { 1 } else { 0 })])?
+    db.commit()?
+}
+
+pub fn schedule(db: ftll.store.Db, id: str, op: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT spec,provider_state,op,health FROM provision_intents WHERE id=? AND provider_state!='deleted'", [.Text(id.clone())])?
+    if rows.is_empty() { fail refuse("No live rental.") }
+    let .Text(data) = rows[0][0] else { fail refuse("Invalid intent.") }
+    let .Text(state) = rows[0][1] else { fail refuse("Invalid state.") }
+    if op == "cancel" {
+        let .Text(active) = rows[0][2] else { fail refuse("Setup has ended. Review before deleting.") }
+        if active != "create" && active != "bootstrap" && active != "cancel" { fail refuse("Setup has ended. Review before deleting.") }
+        if rows[0][3] is .Text(health) && health == "healthy" { fail refuse("Review this machine before deleting it.") }
+    } else if !(rows[0][2] is .Null) { fail refuse("Operation in progress.") }
+    match op {
+        "resume" => {
+            if state != "stopped" && state != "errored" { fail refuse("Stop this machine before resuming.") }
+            let spec = std.json.decode<Spec>(data) catch { _ => fail refuse("Invalid spec.") }
+            let guard = guard_of(db)?
+            admit(db, guard, spec.size, std.num.min(spec.ttl_secs, guard.ttl_max_secs), now)?
+        }
+        "stop" | "delete" | "cancel" => ()
+        _ => fail refuse("Unsupported operation.")
+    }
+    let _ = db.execute("UPDATE provision_intents SET op=?2,updated_at=?3,error=NULL,provider_state=CASE WHEN ?2='resume' THEN 'starting' ELSE provider_state END,stops_at=CASE WHEN ?2!='resume' THEN stops_at END WHERE id=?1", [.Text(id.clone()),.Text(op.clone()),.Integer(now)])?
+    db.commit()?
+}
+
+pub fn reconcile(db: ftll.store.Db, owner: str, now: i64) -> Vec<str> needs { ftll.store.Sqlite, Provider } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let listed = Provider.owned(owner)?
+    let orphans: Vec<str> = []
+    for vm in listed {
+        if vm.owner != owner { continue }
+        if db.integer("SELECT count(*) FROM provision_intents WHERE id=?1 AND provider_state!='deleted' AND (provider_id IS NULL OR provider_id=?2)", [.Text(vm.intent.clone()),.Text(vm.id.clone())])? == 0 { orphans.push(vm.id.clone()) }
+    }
+    let rows = db.query("SELECT id,idempotency_key,spec,provider_id,coalesce(op,''),created_at,provider_status FROM provision_intents WHERE provider_state!='deleted' AND json_extract(spec,'$.labels.\"ftll.commander\"')=? ORDER BY created_at", [.Text(owner.clone())])?
+    let failed = false
+    for row in rows {
+        let .Text(id) = row[0] else { fail refuse("Invalid intent.") }
+        reconcile_one(db,owner,now,id,row,listed) catch {
+            ftll.construct.Rejected { .. } => {
+                let _ = db.execute("UPDATE provision_intents SET error='Provider state could not be confirmed. Check Boat before retrying.' WHERE id=? AND provider_state!='deleted' AND error IS NULL",[.Text(id.clone())])?
+                failed = true
+            }
+            _ => ?
+        }
+    }
+    if failed { fail refuse("Could not confirm one or more rentals.") }
+    orphans
+}
+
+priv fn reconcile_one(db: ftll.store.Db, owner: str, now: i64, id: str, row: Vec<ftll.store.Value>, listed: Vec<Vm>)
+    needs { ftll.store.Sqlite, Provider } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Text(key) = row[1] else { fail refuse("Missing request key.") }
+    let .Text(data) = row[2] else { fail refuse("Missing spec.") }
+    let .Text(op) = row[4] else { fail refuse("Missing operation.") }
+    let spec = std.json.decode<Spec>(data) catch { _ => fail refuse("Invalid spec.") }
+    let vm = if row[3] is .Text(saved) {
+        match Provider.get(saved)? {
+            .Some(found) => found
+            .None => Vm { id: saved.clone(), intent: id.clone(), owner: owner.clone(), state: "deleted", status: "deleted" }
+        }
+    } else {
+        let found: Option<Vm> = .None
+        for item in listed {
+            if item.owner == owner && item.intent == id {
+                if found is .Some(_) { fail refuse("Multiple machines claim one intent.") }
+                found = .Some(item.clone())
+            }
+        }
+        match found {
+            .Some(existing) => existing
+            .None => {
+                if op == "cancel" || op == "delete" {
+                    let _ = db.execute("UPDATE provision_intents SET provider_state='deleted',provider_status='deleted',health='offline',op=NULL,updated_at=? WHERE id=? AND provider_id IS NULL AND provider_status='' AND op IN ('cancel','delete')", [.Integer(now),.Text(id.clone())])?
+                    return
+                }
+                // A cancel may arrive during create, even before the provider
+                // lists the machine. Only an unsent request is safe to retire.
+                if row[5] is .Integer(created) && row[6] is .Text(previous) && previous == "creating" && now-created >= 86400000 {
+                    fail refuse("The creation key expired. Check Boat before requesting another machine.")
+                }
+                if op != "create" || db.execute("UPDATE provision_intents SET provider_status='creating' WHERE id=? AND op='create' AND provider_id IS NULL", [.Text(id.clone())])? != 1 { return }
+                Provider.create(key, spec)?
+            }
+        }
+    }
+    if vm.owner != owner || vm.intent != id || (row[3] is .Text(bound) && bound != vm.id) { fail refuse("Provider labels changed.") }
+    if op != "resume" || (vm.state != "stopped" && vm.state != "errored") { observe(db, vm, now)? }
+    if vm.state == "deleted" { return }
+    let action = match op {
+        "cancel" | "delete" => "delete"
+        "stop" if vm.state == "running" => "stop"
+        "resume" if vm.state == "stopped" || vm.state == "errored" => "resume"
+        _ => return
+    }
+    if db.integer("SELECT count(*) FROM provision_intents WHERE id=? AND op=?", [.Text(id.clone()),.Text(op.clone())])? == 0 { return }
+    let changed = Provider.change(vm, action, std.num.min(spec.ttl_secs, guard_of(db)?.ttl_max_secs))?
+    if changed.owner != owner || changed.intent != id || changed.id != vm.id { fail refuse("Mismatched provider response.") }
+    if action != "resume" || (changed.state != "stopped" && changed.state != "errored") { observe(db, changed, now)? }
+}

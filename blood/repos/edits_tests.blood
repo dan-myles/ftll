@@ -1,0 +1,100 @@
+namespace ftll.repos
+
+priv layer Fixture: GitHub {
+    fn budget() -> ftll.protocol.GitHubBudget { ftll.protocol.GitHubBudget {} }
+    fn diff(_path: str) -> str fails { ftll.construct.Rejected } { fail incomplete() }
+    fn request(method: str, path: str, body: str, _fresh: bool) -> str fails { ftll.construct.Rejected } {
+        if method == "POST" && path == "/graphql" {
+            if body.contains("ThreadIssue") { return r#"{"data":{"repository":{"issue":{"number":3}}}}"# }
+            if body.contains("ReviewPage") { return r#"{"data":{"repository":{"pullRequest":{"number":3,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","files":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}}}}"# }
+            if body.contains("ReviewFiles") { return r#"{"data":{"repository":{"pullRequest":{"headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","files":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}"# }
+        }
+        if path == "/repos/org/app/issues/3/comments" && method == "POST" && body == r#"{"body":"hello"}"# { return "{}" }
+        fail incomplete()
+    }
+}
+
+priv layer Offline: GitHub {
+    fn budget() -> ftll.protocol.GitHubBudget { ftll.protocol.GitHubBudget {} }
+    fn diff(_path: str) -> str fails { ftll.construct.Rejected } { fail incomplete() }
+    fn request(_method: str, _path: str, _body: str, _fresh: bool) -> str fails { ftll.construct.Rejected } {
+        fail reject("Unexpected network request.")
+    }
+}
+
+test "forge edits replay committed outcomes and refuse ambiguous or changed requests" {
+    provide { ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        for sql in forge_edits_subject().steps { db.batch(sql)? }
+        let .Some(key) = ftll.protocol.RepoKey.parse("github.com/org/app") else { fail incomplete() }
+        let cmd = ftll.protocol.Command.Issues(.Act { project: ftll.protocol.ProjectId { value: "p" }, number: 3, act: .Comment { body: "hello" } })
+        provide { Fixture } {
+            edit(db,"r",key,cmd,1)?
+            let .Err(error) = try review(key,.Page { number: 3 }) else { fail incomplete() }
+            assert error.message.contains("changed")
+        }
+        provide { Offline } {
+            edit(db,"r",key,cmd,2)?
+            let changed = ftll.protocol.Command.Issues(.Act { project: ftll.protocol.ProjectId { value: "p" }, number: 4, act: .Comment { body: "hello" } })
+            let replay: Option<()> = try edit(db,"r",key,changed,2)
+            assert replay.is_none()
+            db.batch("UPDATE forge_edits SET outcome=NULL")?
+            edit(db,"r",key,cmd,3) catch {
+                ftll.construct.Rejected { message, .. } => { assert message.contains("Refresh"); return }
+                _ => ?
+            }
+            assert false
+        }
+    }
+}
+
+priv layer AccountFixture(move id: i64): GitHub {
+    fn budget() -> ftll.protocol.GitHubBudget { ftll.protocol.GitHubBudget {} }
+    fn diff(_path: str) -> str fails { ftll.construct.Rejected } { fail incomplete() }
+    fn request(method: str, path: str, body: str, fresh: bool) -> str fails { ftll.construct.Rejected } {
+        assert fresh
+        if method == "GET" && path == "/user" { return r#"{"login":"org"}"# }
+        if method == "GET" && path == "/user/orgs?per_page=100" { return "[]" }
+        if method == "POST" && path == "/user/repos" {
+            assert id == 7 && body == r#"{"name":"app","private":true}"#
+        } else if method != "GET" || path != "/repos/org/app" { fail incomplete() }
+        "{\"id\":$id,\"full_name\":\"org/app\",\"private\":true,\"visibility\":\"private\"}"
+    }
+}
+
+test "first publish receipt pins the numeric repository identity and visibility" {
+    provide { ftll.store.Sqlite } {
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        for step in github_publications_subject().steps { db.batch(step)? }
+        let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p" }, name: "app", path: "/app", created_at: 1,
+            checkouts: [ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: "worker" },path: "/app" }] }
+        let cmd = ftll.protocol.RepoCommand.GitPublish { project: project.id.clone(), private: true }
+        provide { AccountFixture(7) } {
+            let receipt = create(db,"worker","r",project,cmd,.None)?
+            let public_: Option<Publication> = try create(db,"worker","s",project,.GitPublish { project: project.id.clone(), private: false },.Some(receipt.repository()))
+            assert public_.is_none()
+            provide { AccountFixture(8) } {
+                assert (try receipt.verify()).is_err()
+            }
+        }
+    }
+}
+
+test "mutations prevent old reads from repopulating the account cache" {
+    provide { ftll.store.Sqlite } {
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        for sql in github_subject().steps { db.batch(sql)? }
+        let scope: Vec<u8> = [1]
+        let key: Vec<u8> = [2]
+        let pending = revision(db,scope)?
+        let reply = Response { status: 200,body: "old" }
+        put(db,scope,key,pending,10,reply)?
+        assert db.integer("SELECT count(*) FROM github_cache",[])? == 1
+        invalidate(db,scope)?
+        put(db,scope,key,pending,11,reply)?
+        assert db.integer("SELECT count(*) FROM github_cache",[])? == 0
+    }
+}

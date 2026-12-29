@@ -1,0 +1,10 @@
+namespace ftll.ssh
+
+test "probe refuses injected machine names, duplicate keys and partial output" {
+    let valid = "os=Linux\narch=x86_64\nhost=box.example\n"
+    assert parse("${valid}probed=1\n",.None)?.name == "box"
+    for suffix in ["machine=-x\nprobed=1", "machine=../x\nprobed=1", "os=Darwin\nprobed=1", "probed=0", "probed=1\ntext"] {
+        assert (try parse("$valid$suffix",.None)).is_err()
+    }
+    assert quote("a'b") == r#"'a'"'"'b'"#
+}

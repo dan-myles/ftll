@@ -1,0 +1,162 @@
+namespace ftll.ssh
+
+priv const DIR: str = r#"D="${1:-$HOME/.ftll}"; case "$D" in "~/"*) D="$HOME/${D#??}";; esac; "#
+
+priv const PROBE_SCRIPT: str = r#"echo "os=$(uname -s)"; echo "arch=$(uname -m)"; echo "host=$(hostname 2>/dev/null || uname -n)"; if [ -f "$D/machine" ]; then echo "machine=$(head -n 1 "$D/machine")"; fi; B="$D/bin/ftll"; if [ -f "$B" ]; then S=$(sha256sum "$B" 2>/dev/null || shasum -a 256 "$B" 2>/dev/null); echo "sha256=${S%% *}"; echo "version=$("$B" --version 2>/dev/null)"; fi; echo "probed=1""#
+
+priv const PUSH_SCRIPT: str = r#"[ -d "$D" ] || mkdir -p -m 700 "$D" || exit 3; mkdir -p "$D/bin" || exit 3; T=$(mktemp "$D/bin/.ftll.XXXXXXXX") || exit 3; if cat > "$T" && chmod 755 "$T" && S=$(sha256sum "$T" 2>/dev/null || shasum -a 256 "$T" 2>/dev/null) && [ "${S%% *}" = "$2" ]; then mv -f "$T" "$D/bin/ftll"; else rm -f "$T"; echo "the copy of ftll did not arrive whole" >&2; exit 3; fi"#
+
+priv const SATELLITE_SCRIPT: str = r#"[ -f "$D/machine" ] || echo "$2" > "$D/machine"; exec "$D/bin/ftll" satellite --stdio --data-dir "$D" --name "$2""#
+
+priv const INSTALL_SCRIPT: str = r#"read -r L; [ -f "$D/machine" ] || echo "$2" > "$D/machine"; "$D/bin/ftll" join "$L" --data-dir "$D" --name "$2" 1>&2 && "$D/bin/ftll" service install --role satellite --data-dir "$D" --label "$3" -- --name "$2" 1>&2"#
+
+@derive(std.Json)
+pub struct Kept {
+    pub machine: ftll.protocol.MachineId
+    pub target: str
+    @std.Json(omit_empty) pub port: Option<u16> = .None
+    @std.Json(omit_empty) pub dir: Option<str> = .None
+}
+
+pub struct Probe {
+    pub triple: str
+    pub name: str
+    pub sha256: str
+    pub version: str
+}
+
+priv fn bad(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "bad_request", message: message.clone() }
+}
+
+priv fn name_ok(name: str) -> bool {
+    !name.is_empty() && name.len() <= 64 && !name.starts_with("-") && !name.starts_with(".") && ftll.protocol.is_plain(name)
+}
+
+priv fn quote(arg: str) -> str {
+    let escaped = arg.replace("'", r#"'"'"'"#)
+    "'$escaped'"
+}
+
+priv fn command(remote: Kept, script: str, args: Vec<str>, timeout: u64) -> std.sys.Command
+    needs { std.sys.Env } fails { ftll.construct.Rejected } {
+    let target = ftll.protocol.machine.ssh_target(remote.target) catch { _ => fail bad("Invalid SSH target.") }
+    if target.first != remote.target || target.second.is_some() || remote.port == .Some(0) { fail bad("Invalid SSH destination.") }
+    let dir = remote.dir.clone().unwrap_or("")
+    if dir.len() > ftll.protocol.machine.MAX_SSH_DIR || dir.starts_with("-") { fail bad("Invalid SSH folder.") }
+    for c in dir.chars() { if c < 32 || (c >= 127 && c <= 159) { fail bad("Invalid SSH folder.") } }
+    let program = std.sys.Env.var("FTLL_SSH") ?? "ssh"
+    let cmd = std.sys.command(program)
+    cmd.timeout_ns = timeout * 1000000000
+    cmd.args = ["-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=10",
+        "-o","RemoteCommand=none","-o","RequestTTY=no","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3",
+        "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ForwardX11=no","-o","ControlPath=none"]
+    if remote.port is .Some(port) { cmd.args.push("-p"); cmd.args.push("$port") }
+    cmd.args.push("--")
+    cmd.args.push(remote.target.clone())
+    let body = "$DIR$script"
+    let line = "sh -c ${quote(body)} ftll-ssh ${quote(dir)}"
+    for arg in args { line.push(" ${quote(arg)}") }
+    cmd.args.push(line)
+    cmd
+}
+
+priv fn parse(out: str, chosen: Option<str>) -> Probe fails { ftll.construct.Rejected } {
+    if out.len() > 65536 || !out.trim().ends_with("\nprobed=1") { fail bad("Incomplete SSH probe.") }
+    let fields: Map<str,str> = Map.new()
+    for line in out.lines() {
+        let .Ok(i) = try line.find("=") else { continue }
+        let key = line[0..i].clone()
+        match key {
+            "os" | "arch" | "host" | "machine" | "sha256" | "version" | "probed" => ()
+            _ => continue
+        }
+        if fields.get_view(key).is_some() { fail bad("Ambiguous SSH probe.") }
+        fields.insert(key,line[i+1..line.len()].trim().clone())
+    }
+    let os = match fields.get_cloned("os") {
+        .Some("Darwin") => "apple-darwin"
+        .Some("Linux") => "unknown-linux-gnu"
+        _ => fail bad("FTLL requires macOS or Linux.")
+    }
+    let arch = match fields.get_cloned("arch") {
+        .Some("arm64") | .Some("aarch64") => "aarch64"
+        .Some("amd64") | .Some("x86_64") => "x86_64"
+        _ => fail bad("Unsupported SSH architecture.")
+    }
+    let host = fields.get_cloned("host").unwrap_or("")
+    let name = chosen.clone().unwrap_or(fields.get_cloned("machine").unwrap_or(host.split(".")[0].clone()))
+    if !name_ok(name) || (chosen.is_none() && std.text.ascii_lower_str(name) == "localhost") { fail bad("Supply a valid machine name.") }
+    let digest = fields.get_cloned("sha256").unwrap_or("")
+    if !digest.is_empty() && ftll.protocol.BlobId.parse(digest).is_none() { fail bad("Invalid remote digest.") }
+    let version = fields.get_cloned("version").unwrap_or("")
+    if !version.is_empty() && (!version.starts_with("ftll ") || version.len() > 128) { fail bad("Invalid FTLL version.") }
+    Probe { triple: "$arch-$os", name, sha256: digest, version }
+}
+
+pub fn probe(remote: Kept, name: Option<str>) -> Probe needs { std.sys.Env, std.sys.Process } fails { ftll.construct.Rejected } {
+    let cmd = command(remote,PROBE_SCRIPT,[],45)?
+    let out = std.sys.run_bytes(cmd,65536) catch { _ => fail bad("Cannot run SSH.") }
+    if out.timed_out || out.truncated { fail bad("SSH exceeded the probe limit.") }
+    if out.status != (.Code { code: 0 }) {
+        let said = std.text.ascii_lower_str(std.text.from_utf8_lossy(out.stderr))
+        if said.contains("host key verification failed") || said.contains("remote host identification has changed") { fail bad("SSH host key verification failed.") }
+        if said.contains("permission denied") { fail bad("SSH login refused.") }
+        fail bad("SSH could not reach the machine.")
+    }
+    let text = std.text.from_utf8(out.stdout) catch { _ => fail bad("Invalid SSH output.") }
+    parse(text,name)?
+}
+
+priv fn send(cmd: std.sys.Command, bytes: [u8]) needs { std.sys.Process } fails { ftll.construct.Rejected } {
+    let silent = cmd.clone()
+    silent.program = "/bin/sh"
+    silent.args = ["-c",r#"exec "$@" >/dev/null 2>&1"#,"ftll-ssh",cmd.program.clone()]
+    for arg in cmd.args { silent.args.push(arg.clone()) }
+    let child = std.sys.spawn_stdin(silent) catch { _ => fail bad("Cannot run SSH.") }
+    child.write_all(bytes) catch { _ => { child.abort(); fail bad("SSH transfer interrupted.") } }
+    let status = child.close_exit() catch { _ => fail bad("SSH transfer failed.") }
+    if status != (.Code { code: 0 }) { fail bad("Remote installation failed.") }
+}
+
+priv fn digest(data: [u8]) -> str needs { ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let sum = ftll.link.sha256(data) catch { _ => fail bad("Cannot verify FTLL.") }
+    ftll.blobs.hex(sum)
+}
+
+pub fn copy(remote: Kept, binary: [u8], seen: Probe, ours: str, no_copy: bool)
+    needs { ftll.link.OpenSsl, std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if binary.is_empty() { fail bad("Missing satellite executable.") }
+    let sum = digest(binary)?
+    if sum == seen.sha256 { return }
+    if no_copy { fail bad("The installed FTLL differs and copying is disabled.") }
+    if !seen.version.is_empty() && ftll.protocol.fleet.compare_versions(version(seen.version)?,version(ours)?) == .Greater {
+        fail bad("Update this Construct before replacing a newer remote FTLL.")
+    }
+    send(command(remote,PUSH_SCRIPT,[sum],60 + binary.len()/524288)?,binary)?
+}
+
+priv fn version(text: str) -> str fails { ftll.construct.Rejected } {
+    if !text.starts_with("ftll ") { fail bad("Unknown FTLL version.") }
+    let number = text[5..text.len()].clone().split(" ")[0].split("-")[0].split("+")[0].clone()
+    let parts = number.split(".")
+    if parts.len() != 3 { fail bad("Unknown FTLL version.") }
+    for part in parts { let _ = std.num.parse_u64(part) catch { _ => fail bad("Invalid version.") } }
+    number
+}
+
+pub fn install(remote: Kept, link: str) needs { ftll.link.OpenSsl, std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if !name_ok(remote.machine.value) || link.is_empty() || link.contains("\n") || link.contains("\r") { fail bad("Invalid SSH pairing.") }
+    let label = "dev.ftll.satellite"
+    if remote.dir is .Some(dir) && !dir.is_empty() {
+        let sum = digest(std.bytes.of_str(dir))?
+        label.push(".${sum[0..8]}")
+    }
+    let cmd = command(remote,INSTALL_SCRIPT,[remote.machine.value.clone(),label],120)?
+    send(cmd,std.bytes.of_str("$link\n"))?
+}
+
+pub fn satellite(remote: Kept) -> std.sys.Command needs { std.sys.Env } fails { ftll.construct.Rejected } {
+    if !name_ok(remote.machine.value) { fail bad("Invalid machine name.") }
+    command(remote,SATELLITE_SCRIPT,[remote.machine.value.clone()],0)?
+}

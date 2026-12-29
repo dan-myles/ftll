@@ -1,0 +1,159 @@
+namespace ftll.ssh
+
+pub service Links {
+    fn reserve(target: str, request: str, add: ftll.protocol.machine.SshAdd) -> bool fails { ftll.construct.Rejected }
+    fn release(target: str)
+    fn enqueue(add: ftll.protocol.machine.SshAdd) fails { ftll.construct.Rejected }
+    fn now() -> i64
+    fn progress(job: ftll.protocol.machine.SshJob)
+    fn claim(machine: ftll.protocol.MachineId) fails { ftll.construct.Rejected }
+    fn binary(triple: str) -> Vec<u8> fails { ftll.construct.Rejected }
+    fn software() -> str
+    fn pair(machine: ftll.protocol.MachineId, ttl: u32) -> str fails { ftll.construct.Rejected }
+    fn attach(remote: Kept, command: std.sys.Command) fails { ftll.construct.Rejected }
+    fn remove(machine: ftll.protocol.MachineId) fails { ftll.construct.Rejected }
+    fn wait_online(machine: ftll.protocol.MachineId, seconds: u64) fails { ftll.construct.Rejected }
+}
+
+pub fn read(dir: str) -> Vec<Kept> needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    let path = "$dir/ssh.json"
+    if !(std.sys.Fs.exists(path) catch { _ => fail bad("Cannot read SSH settings.") }) { return [] }
+    let json = std.sys.Fs.read_text(path) catch { _ => fail bad("Cannot read SSH settings.") }
+    std.json.decode<Vec<Kept>>(json) catch { _ => fail bad("Invalid SSH settings.") }
+}
+
+pub fn write(dir: str, links: Vec<Kept>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$dir/ssh.json.tmp"
+    if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
+    let fd = std.sys.Fs.open(tmp,.ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd,std.bytes.of_str(std.json.encode(links)))?
+    std.sys.Fs.sync(fd,.Stable)?
+    std.sys.Fs.rename(tmp,"$dir/ssh.json")?
+}
+
+priv fn prepare(plan: ftll.protocol.machine.SshAdd) -> (Kept,Option<str>) needs { std.sys.Env } fails { ftll.construct.Rejected } {
+    let dest = ftll.protocol.machine.ssh_target(plan.target) catch { why => fail bad(why.message) }
+    let name: Option<str> = .None
+    if plan.name is .Some(wanted) && !wanted.trim().is_empty() {
+        if !name_ok(wanted.trim()) { fail bad("Invalid machine name.") }
+        name = .Some(wanted.trim().clone())
+    }
+    let remote = Kept { target: dest.first.clone(), port: dest.second, dir: plan.dir.clone(), machine: ftll.protocol.MachineId { value: "" } }
+    let _ = command(remote,PROBE_SCRIPT,[],45)?
+    (remote,name)
+}
+
+pub fn add(request: str, plan: ftll.protocol.machine.SshAdd) needs { Links, std.sys.Env } fails { ftll.construct.Rejected } {
+    let _ = prepare(plan)?
+    if !Links.reserve(plan.target.trim(),request,plan)? { return }
+    errdefer Links.release(plan.target.trim())
+    Links.enqueue(plan)?
+}
+
+priv fn step(mut job: ftll.protocol.machine.SshJob, stage: ftll.protocol.machine.SshStep, message: str) needs { Links } {
+    let i = job.steps.len()
+    if i > 0 { job.steps[i-1].state = .Done }
+    job.steps.push(ftll.protocol.machine.SshLine { step: stage,state: .Running,text: message.clone() })
+    Links.progress(job)
+}
+
+priv fn setup(mut job: ftll.protocol.machine.SshJob, plan: ftll.protocol.machine.SshAdd)
+    needs { Links, std.sys.Process, std.sys.Env, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let (remote,name) = prepare(plan)?
+    step(mut job,.Reach,"Connecting over SSH")
+    let seen = probe(remote,name)?
+    remote.machine.value = seen.name.clone()
+    job.machine = .Some(remote.machine.clone())
+    Links.claim(remote.machine)?
+    step(mut job,.Copy,"Checking the remote FTLL installation")
+    let bytes = Links.binary(seen.triple)?
+    if digest(bytes)? == seen.sha256 && !bytes.is_empty() {
+        job.steps[1].step = .Verified
+        job.steps[1].text = "Verified the installed FTLL"
+    } else {
+        job.steps[1].text = "Copying FTLL"
+        Links.progress(job)
+        copy(remote,bytes,seen,Links.software(),plan.no_copy == .Some(true))?
+    }
+    if plan.install == .Some(true) {
+        step(mut job,.Install,"Installing the satellite service")
+        let link = Links.pair(remote.machine,300)?
+        defer link.zeroize()
+        install(remote,link)?
+    } else {
+        step(mut job,.Link,"Starting the satellite over SSH")
+        Links.attach(remote,satellite(remote)?)?
+    }
+    step(mut job,.Online,"Waiting for registration")
+    Links.wait_online(remote.machine,120)?
+    job.steps[job.steps.len()-1].text = "Machine online"
+}
+
+pub fn run(plan: ftll.protocol.machine.SshAdd)
+    needs { Links, std.sys.Process, std.sys.Env, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let target = plan.target.trim().clone()
+    defer Links.release(target)
+    let job = ftll.protocol.machine.SshJob { target: target.clone(), install: plan.install == .Some(true), no_copy: plan.no_copy, steps: [], started: Links.now() }
+    let outcome = try setup(mut job,plan)
+    job.done = .Some(true)
+    let n = job.steps.len()
+    if outcome is .Err(why) {
+        if n > 0 { job.steps[n-1].state = .Failed }
+        job.failure = .Some(diagnose(why))
+    } else if n > 0 { job.steps[n-1].state = .Done }
+    Links.progress(job)
+    outcome?
+}
+
+pub fn handle(work: ftll.construct.Work) -> str
+    needs { Links, std.sys.Env } fails { ftll.construct.Rejected } {
+    let .Command { request, json, .. } = work else { fail bad("Expected SSH command.") }
+    let cmd = std.json.decode<ftll.protocol.machine.Command>(json) catch { _ => fail bad("Invalid SSH command.") }
+    match cmd {
+        .SshAdd { value } => add(request,value)?
+        .SshRemove { machine } => Links.remove(machine)?
+        _ => fail bad("Expected SSH command.")
+    }
+    std.json.encode(ftll.protocol.CoreReply.Accepted)
+}
+
+priv fn diagnose(why: ftll.construct.Rejected) -> ftll.protocol.machine.SshFailure {
+    let message = why.message
+    let problem: ftll.protocol.machine.SshProblem = match message {
+        "SSH host key verification failed." => .HostKey
+        "SSH login refused." => .AuthRefused
+        "SSH could not reach the machine." => .Unreachable
+        "FTLL requires macOS or Linux." | "Unsupported SSH architecture." => .UnsupportedPlatform
+        "Missing satellite executable." | "The installed FTLL differs and copying is disabled." => .NoBinary
+        "Update this Construct before replacing a newer remote FTLL." => .RemoteNewer
+        _ if why.code == "name_taken" => .NameTaken
+        _ if why.code == "never_online" => .NeverOnline
+        _ => .Other
+    }
+    let fix = match problem {
+        .HostKey => "Verify the host fingerprint with the machine owner before trusting the key."
+        .AuthRefused => "Check that your SSH key can log in without a password prompt."
+        .Unreachable => "Check the address, port and network connection."
+        .UnsupportedPlatform => "Choose a Linux or macOS machine running on Arm64 or x86-64."
+        .NoBinary => "Provide a matching FTLL build for this machine."
+        .RemoteNewer => "Update the Construct first."
+        .NameTaken => "Choose a different name."
+        .NeverOnline => "Check the satellite service and connection."
+        .Other => "Check the SSH settings and try again."
+    }
+    ftll.protocol.machine.SshFailure { problem,message: message.clone(),fix }
+}
+
+pub fn contribute(mut snapshot: ftll.protocol.machine.Fleet, jobs: Vec<ftll.protocol.machine.SshJob>) {
+    snapshot.ssh = []
+    if !snapshot.admin { return }
+    let finished: u64 = 0
+    for job in jobs { if job.done == .Some(true) { finished += 1 } }
+    let excess = jobs.len() - std.num.min(jobs.len(),ftll.protocol.machine.MAX_SSH_JOBS)
+    let skip = std.num.min(finished,excess)
+    for job in jobs {
+        if skip > 0 && job.done == .Some(true) { skip -= 1; continue }
+        snapshot.ssh.push(job.clone())
+    }
+}

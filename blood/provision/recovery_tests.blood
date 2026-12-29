@@ -1,0 +1,53 @@
+namespace ftll.provision
+
+priv layer LocalRuntime(move file: str): Runtime {
+    fn path() -> str { file.clone() }
+    fn commander() -> str { "owner" }
+    fn now() -> i64 { 1706743800000 }
+    fn save_orphans(ids: Vec<str>) { assert ids.is_empty() }
+    fn orphans() -> Vec<str> { [] }
+    fn begin_reconcile() -> bool { true }
+    fn end_reconcile() {}
+    fn wake() {}
+}
+
+priv layer Registered: Satellites {
+    fn version() -> str { "fixture" }
+    fn verified() -> Pins fails { ftll.construct.Rejected } { fail refuse("Unexpected download.") }
+    fn pair(_machine: str, _duties: Vec<str>, _ttl: u64) -> str fails { ftll.construct.Rejected } { fail refuse("Unexpected pairing.") }
+    fn inspect(_machine: str) -> View fails { ftll.construct.Rejected } {
+        View { registered: true,online: true,ftll: "fixture",opencode: OPENCODE,healthy: true,busy: 0 }
+    }
+    fn cordon(_machine: str, _enabled: bool) fails { ftll.construct.Rejected } { fail refuse("Unexpected cordon.") }
+    fn forget(_machine: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected revocation.") }
+    fn drain(_machine: str, _seconds: u64) fails { ftll.construct.Rejected } { fail refuse("Unexpected drain.") }
+}
+
+test "a reopened provision job adopts the labelled machine and refuses to cancel it once ready" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.secrets.Sodium } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let file = "${tmp.path()}/ledger.sqlite"
+        {
+            let db = ftll.store.connect(file,true)?
+            defer ftll.store.close(move db)
+            for step in subject().steps { db.batch(step)? }
+        }
+        provide { LocalRuntime(file.clone()),LocalVault(tmp.path().clone()),VaultKeys,Registered,LostReply } {
+            let _ = handle(.Command { request: "connect",device: .None,json: r#"{"kind":"command","command":"provision.connect","provider":"boat","key":"synthetic"}"# })?
+            let cmd = ftll.construct.Work.Command { request: "create",device: .None,json: r#"{"kind":"command","command":"provision.add","provider":"boat","size":"small"}"# }
+            let response = handle(cmd)?
+            let .Machine { machine } = std.json.decode<ftll.protocol.provision.Reply>(response)? else { fail refuse("No rental.") }
+            let job = ftll.construct.Work.Job { name: "reconcile" }
+            assert (try handle(job)).is_err()
+            let vm = Vm { owner: "owner",intent: machine.id.clone(),id: "vm",state: "running",status: "ready" }
+            provide { Adopt(move vm) } {
+                let _ = handle(job)?
+                let .Machine { machine: ready } = std.json.decode<ftll.protocol.provision.Reply>(handle(cmd)?)? else { fail refuse("No rental.") }
+                assert ready.ready && ready.id == machine.id
+                let cancel = ftll.protocol.provision.Command.Cancel { id: ready.id.clone() }
+                assert (try handle(.Command { request: "cancel",device: .None,json: std.json.encode(cancel) })).is_err()
+            }
+        }
+    }
+}

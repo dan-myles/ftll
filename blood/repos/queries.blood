@@ -1,0 +1,150 @@
+namespace ftll.repos
+
+priv const ISSUE_ROW: str = r#"fragment Row on Issue {
+    number title state stateReason updatedAt author { login }
+    labels(first:100) { nodes { name color } }
+    assignees(first:100) { nodes { login } }
+}"#
+
+priv const ISSUE_LIST: str = r#"query IssueList($query:String!, $limit:Int!) {
+    viewer { login }
+    search(type:ISSUE, query:$query, first:$limit) {
+        nodes { ... on Issue { repository { nameWithOwner } ...Row } }
+    }
+}"#
+
+priv const ISSUE_PAGE: str = r#"query IssuePage($owner:String!, $repo:String!, $number:Int!, $before:String) {
+    viewer { login }
+    repository(owner:$owner, name:$repo) { issue(number:$number) {
+        ...Row url body comments(last:100, before:$before) {
+            pageInfo { hasPreviousPage startCursor }
+            nodes { id body createdAt author { login } }
+        }
+    } }
+}"#
+
+priv const ISSUE_LINK: str = r#"query ThreadIssue($owner:String!, $repo:String!, $number:Int!) {
+    repository(owner:$owner, name:$repo) { issue(number:$number) { number title url } }
+}"#
+
+priv const REVIEW_LIST: str = r#"query ReviewList($query:String!, $limit:Int!) {
+    viewer { login }
+    search(type:ISSUE, query:$query, first:$limit) {
+        nodes { ... on PullRequest {
+            repository { nameWithOwner }
+            number title state isDraft author { login } headRefName baseRefName
+            updatedAt reviewDecision additions deletions labels(first:20) { nodes { name color } }
+            commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
+        } }
+    }
+}"#
+
+priv const REVIEW_PAGE: str = r#"query ReviewPage($owner:String!, $repo:String!, $number:Int!) {
+    viewer { login }
+    repository(owner:$owner,name:$repo) { pullRequest(number:$number) {
+        number title state isDraft author { login } headRefName baseRefName updatedAt
+        reviewDecision additions deletions labels(first:100) { nodes { name color } }
+        url body headRefOid isCrossRepository mergeable mergeStateStatus
+        reviewRequests(first:100) { nodes { requestedReviewer {
+            ... on User { login }
+            ... on Team { slug }
+        } } }
+        reviews(last:100) { nodes { id author { login } body state submittedAt } }
+        comments(last:100) { nodes { id author { login } body createdAt } }
+        commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100) {
+            pageInfo { hasNextPage }
+            nodes {
+                ... on CheckRun { name status conclusion detailsUrl startedAt completedAt summary }
+                ... on StatusContext { context state targetUrl }
+            }
+        } } } } }
+        files(first:100) { pageInfo { hasNextPage endCursor } nodes { path changeType additions deletions } }
+    } }
+}"#
+
+priv const REVIEW_HEAD: str = r#"query ReviewHead($owner:String!, $repo:String!, $number:Int!) {
+    repository(owner:$owner,name:$repo) { pullRequest(number:$number) { headRefOid } }
+}"#
+
+priv const REVIEW_MORE: str = r#"query ReviewFiles($owner:String!, $repo:String!, $number:Int!, $after:String!) {
+    repository(owner:$owner,name:$repo) { pullRequest(number:$number) {
+        headRefOid files(first:100, after:$after) {
+            pageInfo { hasNextPage endCursor } nodes { path changeType additions deletions }
+        }
+    } }
+}"#
+
+priv const ACTION_FIND: str = r#"query ReviewedHead($owner:String!, $repo:String!, $number:Int!) {
+    repository(owner:$owner,name:$repo) {
+        id defaultBranchRef { name }
+        pullRequest(number:$number) {
+            id number headRefOid headRefName baseRefName isCrossRepository isDraft state
+        }
+    }
+}"#
+
+priv const ACTION_READY: str = r#"mutation Ready($input:MarkPullRequestReadyForReviewInput!) {
+    markPullRequestReadyForReview(input:$input) { pullRequest { isDraft } }
+}"#
+
+priv const ACTION_MERGE: str = r#"mutation Merge($input:MergePullRequestInput!) {
+    mergePullRequest(input:$input) { pullRequest { merged } }
+}"#
+
+priv const ACTION_DELETE: str = r#"mutation DeleteBranch($input:UpdateRefsInput!) {
+    updateRefs(input:$input) { __typename }
+}"#
+
+priv const PR_FIND: str = r#"query($owner:String!, $repo:String!, $branch:String!, $ref:String!) {
+  repository(owner:$owner,name:$repo) { id ref(qualifiedName:$ref) { target { oid } }
+    pullRequests(states:OPEN, headRefName:$branch, first:20) {
+      nodes { number url title isDraft headRefName baseRefName isCrossRepository }
+    }
+  }
+}"#
+
+priv const PR_CREATE: str = r#"mutation($input:CreatePullRequestInput!) {
+  createPullRequest(input:$input) { pullRequest { number url title isDraft headRefName baseRefName } }
+}"#
+
+priv const THREAD: str = r#"query ThreadPull($owner:String!, $repo:String!, $number:Int!) {
+  viewer { login }
+  repository(owner:$owner,name:$repo) {
+    pullRequest(number:$number) { ...ThreadFields }
+  }
+}
+fragment ThreadFields on PullRequest {
+  number url title state closedAt isDraft headRefName baseRefName headRefOid reviewDecision
+  author { login } body isCrossRepository
+  commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt }
+    ... on StatusContext { context state targetUrl }
+  } } } } } }
+  reviewRequests(first:8) { nodes { requestedReviewer {
+    ... on User { login }
+    ... on Team { slug }
+  } } }
+  reviews(last:50) { nodes { id author { login } body state submittedAt } }
+  comments(last:50) { nodes { id author { login } body createdAt url } }
+}"#
+
+priv const INSPECT: str = r#"query ThreadPull($owner:String!, $repo:String!, $number:Int!) {
+  viewer { login }
+  repository(owner:$owner,name:$repo) {
+    pullRequest(number:$number) { ...ThreadFields additions deletions changedFiles }
+  }
+}
+fragment ThreadFields on PullRequest {
+  number url title state closedAt isDraft headRefName baseRefName headRefOid reviewDecision
+  author { login } body isCrossRepository
+  commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt }
+    ... on StatusContext { context state targetUrl }
+  } } } } } }
+  reviewRequests(first:8) { nodes { requestedReviewer {
+    ... on User { login }
+    ... on Team { slug }
+  } } }
+  reviews(last:50) { nodes { id author { login } body state submittedAt } }
+  comments(last:50) { nodes { id author { login } body createdAt url } }
+}"#

@@ -1,0 +1,28 @@
+namespace ftll.provision
+
+pub service Credentials {
+    fn data() -> str
+    fn check(key: ftll.protocol.credential.Secret) -> Option<str> fails { ftll.construct.Rejected }
+}
+
+pub layer VaultKeys: Keys needs { Credentials, ftll.secrets.Sodium, ftll.store.Sqlite, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    fn validate(key: ftll.protocol.credential.Secret) -> Option<str> fails { ftll.construct.Rejected } { Credentials.check(key)? }
+    fn store(name: str, key: ftll.protocol.credential.Secret, previous: Option<ftll.secrets.SecretRef>) -> ftll.secrets.SecretRef fails { ftll.construct.Rejected } {
+        if name != BOAT_KEY { fail refuse("Incorrect provider key name.") }
+        let vault = ftll.secrets.open(Credentials.data()) catch { _ => fail refuse("Cannot open the vault.") }
+        defer ftll.secrets.close(move vault)
+        let value = ftll.secrets.secret(std.bytes.of_str(key.expose())) catch { _ => fail refuse("Invalid Boat key.") }
+        defer ftll.secrets.wipe(move value)
+        if previous is .Some(reference) {
+            if reference.name != name { fail refuse("Incorrect provider key reference.") }
+            return vault.rotate(reference,value) catch { _ => fail refuse("Cannot replace the Boat key.") }
+        }
+        vault.put(BOAT_KEY,value,ftll.secrets.Metadata { label: "Boat API key", owner: "provision" }) catch { _ => fail refuse("Cannot store the Boat key.") }
+    }
+    fn delete(reference: ftll.secrets.SecretRef) fails { ftll.construct.Rejected } {
+        if reference.name != BOAT_KEY { fail refuse("Incorrect provider key reference.") }
+        let vault = ftll.secrets.open(Credentials.data()) catch { _ => fail refuse("Cannot open the vault.") }
+        defer ftll.secrets.close(move vault)
+        vault.delete(reference) catch { _ => fail refuse("Cannot delete the Boat key.") }
+    }
+}

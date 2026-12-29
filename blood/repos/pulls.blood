@@ -1,0 +1,59 @@
+namespace ftll.repos
+
+priv const BY_BRANCH: str = r#"query Branch($owner:String!, $repo:String!, $branch:String!) {
+  viewer { login }
+  repository(owner:$owner,name:$repo) {
+    pullRequests(states:OPEN,headRefName:$branch,first:5) { nodes { number headRefName isCrossRepository } }
+  }
+}"#
+
+pub fn thread_issue(key: ftll.protocol.RepoKey, number: u64) -> ftll.protocol.ThreadIssue needs { GitHub } fails { ftll.construct.Rejected } {
+    let result = graph(ISSUE_LINK,object(variables(key,number)?))?
+    let item = field(result,"repository.issue")
+    if number_of(item)? != number { fail incomplete() }
+    ftll.protocol.ThreadIssue { number,url: text(item,"url")?,title: text(item,"title")? }
+}
+
+pub fn thread_pull(key: ftll.protocol.RepoKey, selector: ftll.protocol.PullSelector, fresh: bool)
+    -> ftll.protocol.PullRead needs { GitHub } fails { ftll.construct.Rejected } {
+    let parts = key.parts()
+    if parts[0] != "github.com" { fail reject("Expected a GitHub repository.") }
+    let branch: Option<str> = .None
+    let number = match selector {
+        .Url(url) => {
+            let segments = url.split("/pull/")
+            if segments.len() != 2 || ftll.protocol.RepoKey.parse(segments[0]) != .Some(key.clone()) { fail reject("Pull request belongs to another project.") }
+            std.num.parse_u64(segments[1].split("?")[0].split("#")[0].split("/")[0]) ?? 0
+        }
+        .Number(value) => value
+        .Branch(name) => {
+            if !ftll.protocol.branch_ok(name) { fail reject("Invalid branch.") }
+            branch = .Some(name.clone())
+            0
+        }
+    }
+    let result = if branch is .Some(name) {
+        try graph(BY_BRANCH,object([("owner",string(parts[1])),("repo",string(parts[2])),("branch",string(name))]))
+    } else {
+        let document = if fresh { INSPECT } else { THREAD }
+        let vars = variables(key,number)?
+        try graph(document,object(vars))
+    }
+    if result is .Err(why) && why.code == "limited" { return .Limited }
+    let data = result?
+    let login = field(data,"viewer.login").as_str()
+    if branch is .Some(name) {
+        for pr in values(data,"repository.pullRequests.nodes")? {
+            if field(pr,"isCrossRepository").as_bool() == .Some(false) && text(pr,"headRefName")? == name {
+                return .Found { login,view_: bounded(pr)? }
+            }
+        }
+        return .Missing
+    }
+    let pr = field(data,"repository.pullRequest")
+    if pr is .Null { return .Missing }
+    if number_of(pr)? != number { fail incomplete() }
+    let view_ = bounded(flatten(pr,[],false)?)?
+    if view_.len() > 2097152 { fail reject("Pull request too large to sync.") }
+    .Found { login,view_ }
+}

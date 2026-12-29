@@ -1,0 +1,58 @@
+namespace ftll.builds
+
+priv fn counter(bytes: Vec<u8>) -> Option<ftll.protocol.fleet.BuildProgress> {
+    let .Ok(raw) = try std.text.from_utf8(bytes) else { return .None }
+    let line = raw.trim_start()
+    let .Ok(end) = try line.find("]") else { return .None }
+    let pair = if line.starts_with("[") { line[1..end].clone() }
+        else if line.starts_with("Building [") {
+            let rest = line[end+1..line.len()].trim_start()
+            rest.split(":")[0].split(" ")[0].clone()
+        } else { return .None }
+    let pieces = pair.split("/")
+    if pieces.len() != 2 { return .None }
+    let parsed_done: Option<u64> = try std.num.parse_u64(pieces[0].trim())
+    let .Some(done) = parsed_done else { return .None }
+    let parsed_total: Option<u64> = try std.num.parse_u64(pieces[1].trim())
+    let .Some(total) = parsed_total else { return .None }
+    if total == 0 || total > 4294967295 || done > total { return .None }
+    .Some(ftll.protocol.fleet.BuildProgress { completed: done.to_u32(), total: total.to_u32() })
+}
+
+pub service Tail {
+    fn read(host: ftll.protocol.MachineId, ticket: ftll.protocol.LaneTicket) -> Option<Vec<u8>> fails { ftll.construct.Rejected }
+    fn close(host: ftll.protocol.MachineId, ticket: ftll.protocol.LaneTicket)
+}
+
+// Run on the build's log worker, independently of cancellation and status.
+pub fn watch(db: ftll.store.Db, id: str) needs { Fleet, Tail, ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
+    let build = get(db,id)?
+    let .Some(host) = build.host else { fail refused("No log host.") }
+    let dir = Fleet.log_dir()
+    let (_,base,len) = latest(dir,id)?
+    let after = base+len
+    let .Watching { ticket } = Fleet.call(host.value,"$id/watch/$after",.Watch { build: id.clone(),after })? else { fail refused("No build log.") }
+    defer Tail.close(host,ticket)
+    if ticket.kind != .Tail { fail refused("Unexpected build lane.") }
+    let line: Vec<u8> = []
+    while true {
+        let .Some(bytes) = Tail.read(host,ticket)? else { return }
+        if bytes.is_empty() || bytes.len() > ftll.protocol.DATA_CHUNK { fail refused("Invalid build log frame.") }
+        after = append(dir,id,after,bytes)?
+        let progress: Option<ftll.protocol.fleet.BuildProgress> = .None
+        for b in bytes {
+            if b == 10 || b == 13 {
+                if counter(line) is .Some(value) { progress = .Some(value) }
+                line = []
+            } else if line.len() < 256 { line.push(b) }
+        }
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        let current = get(db,id)?
+        if current.host != build.host { fail refused("Build host changed.") }
+        current.log_len = std.num.max(current.log_len,after)
+        if progress.is_some() { current.progress = progress }
+        save(db,current)?
+        db.commit()?
+    }
+}

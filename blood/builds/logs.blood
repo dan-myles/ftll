@@ -1,0 +1,60 @@
+namespace ftll.builds
+
+priv const KEEP: u64 = 1048576
+
+priv fn latest(dir: str, id: str) -> (str,u64,u64) needs { std.sys.Fs } fails { std.sys.IoError, ftll.construct.Rejected } {
+    if !id.starts_with("b_") || !ftll.protocol.is_plain(id) || id.contains(".") { fail refused("Invalid build id.") }
+    let base: u64 = 0
+    std.sys.Fs.make_dir_all(dir)?
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind != .File || !entry.name.starts_with("$id.") || !entry.name.ends_with(".log") { continue }
+        let parts = entry.name.split(".")
+        if parts.len() == 3 { base = std.num.max(base, std.num.parse_u64(parts[1]) ?? 0) }
+    }
+    let path = "$dir/$id.$base.log"
+    let len = if std.sys.Fs.exists(path)? { std.sys.Fs.stat(path)?.len } else { 0 }
+    (path,base,len)
+}
+
+pub fn append(dir: str, id: str, offset: u64, bytes: [u8]) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, ftll.construct.Rejected } {
+    let (path,base,len) = latest(dir,id)?
+    if offset != base + len { fail refused("Resume at the last received log byte.") }
+    let fd = std.sys.Fs.open(path,.ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let n = std.sys.Fs.write_at(fd,len+pos,bytes[pos..bytes.len()])?
+        if n == 0 { fail refused("Cannot write build log.") }
+        pos += n
+    }
+    let end = offset + pos
+    if end - base > 2*KEEP {
+        let tail = std.bytes.Bytes.with_capacity(KEEP)
+        while tail.len() < KEEP {
+            let n = std.sys.Fs.read_at(fd,end-base-KEEP+tail.len(),KEEP-tail.len(),mut tail)?
+            if n == 0 { fail refused("Cannot rotate build log.") }
+        }
+        let tmp = "$dir/$id.tmp"
+        if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
+        let out = std.sys.Fs.open(tmp,.ReadWriteCreateNew)?
+        defer std.sys.Fs.close_quiet(move out)
+        std.sys.Fs.write_all(out,tail.view_of())?
+        std.sys.Fs.sync(out,.Stable)?
+        std.sys.Fs.rename(tmp,"$dir/$id.${end-KEEP}.log")?
+        std.sys.Fs.remove(path)?
+    }
+    end
+}
+
+pub fn logs(dir: str, id: str, after: u64) -> ftll.protocol.BuildReply needs { std.sys.Fs } fails { std.sys.IoError, ftll.construct.Rejected } {
+    let (path,base,len) = latest(dir,id)?
+    let start = std.num.max(base,std.num.min(after,base+len))
+    let bytes = std.bytes.Bytes.with_capacity(ftll.protocol.LOG_PAGE)
+    if start < base + len {
+        let fd = std.sys.Fs.open(path,.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.read_at(fd,start-base,std.num.min(ftll.protocol.LOG_PAGE,base+len-start),mut bytes)?
+    }
+    let next = start + bytes.len()
+    .Log { build: id.clone(), text: bytes.into_str_lossy(), from_: start, next, len: base+len }
+}
