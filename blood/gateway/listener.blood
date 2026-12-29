@@ -195,16 +195,22 @@ pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks
     defer release_bridges(move pool)
     let stop = std.sync.Channel.new<bool>(1)
     defer stop.release()
-    let _ = std.tasks.for_n_bounded(65,65) { i =>
-        if i == 64 {
+    // Blood caps a bounded loop at 64 workers. The accept loops can run
+    // for the lifetime of the gateway, so a 65th iteration never starts.
+    scope {
+        let sweep = fork {
             while !std.tasks.scope_cancelled() {
                 if !(stop.recv_timeout(30000000000) is .Err(.Timeout)) { break }
                 let now = std.sys.Clock.now()
                 std.sync.Shared.with_mutex(pool) { mut table => expire(mut table,now) }
             }
-        } else {
-            accept_loop(pool,dir,listener,env,turn)
+        }
+        defer {
             stop.close()
+            std.tasks.Task.join_ok(move sweep)
+        }
+        let _ = std.tasks.for_n_bounded(64,64) { _ =>
+            accept_loop(pool,dir,listener,env,turn)
         }
     }
 }
