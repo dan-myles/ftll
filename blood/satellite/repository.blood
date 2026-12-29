@@ -24,7 +24,7 @@ priv fn repository(data: str, registered: Option<str>, command: ftll.protocol.Re
     let parent = "$data/repos/${parts[0].replace(":","_")}/${parts[1]}"
     let path = registered.clone() ?? "$parent/${parts[2]}"
     // Publish already holds the checkout lock while asking for this bundle.
-    let held = writer_lock(data,"transfer/${key.as_str()}") catch { _ => fail move_conflict("Cannot lock the repository") }
+    let held = writer_lock("$data/transfers","transfer/${key.as_str()}") catch { _ => fail move_conflict("Cannot lock the repository") }
     defer std.os.close_quiet(move held)
     if registered.is_some() && !(std.sys.Fs.exists("$path/.git") ?? false) { fail move_conflict("The registered checkout is missing") }
     if command is .Heads { .. } {

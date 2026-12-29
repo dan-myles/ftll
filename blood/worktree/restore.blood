@@ -5,7 +5,7 @@ priv fn changes(dir: str, from_tree: str, to_tree: str) -> Vec<ftll.protocol.Res
     check_oid(from_tree)?
     check_oid(to_tree)?
     let raw = execute(dir, ["diff", "--name-status", "--no-renames", "-z", from_tree.clone(), to_tree.clone(), "--"],
-        60, [], ftll.protocol.DIFF_MAX_BYTES, true)?
+        60, [], ftll.protocol.DIFF_MAX_BYTES, false)?
     let fields = raw.split("\0")
     let rows: Vec<ftll.protocol.RestoreFile> = []
     let i: u64 = 0
@@ -80,4 +80,54 @@ pub fn put_back(dir: str, expect: str, target: str) -> u32
         remove_leaf(root, names, 0)?
     }
     rows.len().to_u32()
+}
+
+pub fn restore_ref(thread: ftll.protocol.ThreadId, n: i64) -> str {
+    let name = std.bytes.Bytes.new()
+    for c in thread.value.chars() {
+        if c <= 127 && (std.text.is_ascii_alnum(c.to_u8()) || c == 45) { name.push_byte(c.to_u8()) }
+        else { name.push_byte(95) }
+    }
+    let id = std.text.from_utf8_lossy(name.view_of())
+    "${ftll.protocol.RESTORE_REFS}$id/$n"
+}
+
+pub fn pin_restore(dir: str, kept: str, now: str, target: str)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    if !kept.starts_with(ftll.protocol.RESTORE_REFS) { fail .Invalid }
+    check_oid(now)?
+    check_oid(target)?
+    for (name,tree) in [(kept.clone(),now.clone()),("$kept-applied",target.clone())] {
+        let existing = execute(dir, ["rev-parse","--verify","--quiet",name.clone()],20,[],1024,true)?.trim()
+        if existing == tree { continue }
+        if !existing.is_empty() { fail .Invalid }
+        let _ = git(dir, ["update-ref",name.clone(),tree.clone(),""],60,[])?
+    }
+}
+
+pub fn restore_files(dir: str, current: str, before: str, last: str) -> Vec<ftll.protocol.RestoreFile>
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    let personal = Set.new<str>()
+    for row in changes(dir,last,current)? { let _ = personal.insert(row.path.clone()) }
+    let rows = changes(dir,current,before)?
+    for i in 0..rows.len() { rows[i].yours = personal.contains(rows[i].path) }
+    move rows
+}
+
+pub fn undo_tree(dir: str, current: str, applied: str, saved: str) -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
+    if current == applied { return saved.clone() }
+    let touched = Set.new<str>()
+    for file in changes(dir,applied,saved)? { let _ = touched.insert(file.path.clone()) }
+    let paths: Vec<str> = []
+    for file in changes(dir,current,saved)? {
+        if touched.contains(file.path) { paths.push(file.path.clone()) }
+    }
+    if paths.is_empty() { return current.clone() }
+    selected_tree(dir,current,saved,paths)?
+}
+
+pub fn restore_count(dir: str, now: str, target: str) -> u32
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    changes(dir,now,target)?.len().to_u32()
 }

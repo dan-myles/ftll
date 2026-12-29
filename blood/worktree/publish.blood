@@ -34,7 +34,8 @@ priv fn origin_key(dir: str) -> Option<ftll.protocol.RepoKey>
     let saved = execute(dir, ["config", "--get", "remote.origin.url"], 20, [], 1048576, true)?.trim()
     if saved.is_empty() { return .None }
     let .Some(key) = ftll.protocol.RepoKey.remote(saved) else { fail .Invalid }
-    if key.parts()[0] != "github.com" || !upstream(dir, false)? { fail .Invalid }
+    let _ = check_origin(dir,saved)?
+    if key.parts()[0] == "github.com" && !upstream(dir, false)? { fail .Invalid }
     .Some(key)
 }
 
@@ -51,6 +52,7 @@ pub fn prepare_publication(dir: str, project: ftll.protocol.ProjectId, thread: O
         branch = remote_branch
     }
     let origin = origin_key(dir)?
+    if thread.is_none() && origin is .Some(key) && key.parts()[0] != "github.com" { fail .Invalid }
     if thread.is_some() && (origin.is_none() || state.remote != .Some("origin")) { fail .Invalid }
     let id = execute(dir, ["rev-parse", "--verify", "--quiet", "HEAD"], 20, [], 1024, true)?.trim()
     let head: Option<str> = if id.is_empty() { .None } else { .Some(id) }
@@ -97,6 +99,7 @@ pub fn check_origin(dir: str, expected: str) -> ftll.protocol.RepoKey
     let saved = read(dir, ["config","--get-all","remote.origin.url"])?.trim()
     let pushes = read(dir, ["remote","get-url","--push","--all","origin"])?.trim()
     let .Some(key) = ftll.protocol.RepoKey.remote(expected) else { fail .Invalid }
+    if expected.starts_with("file://") && pushes != expected { fail .Invalid }
     if saved != expected || pushes.contains("\n") || ftll.protocol.RepoKey.remote(pushes) != .Some(key.clone()) { fail .Invalid }
     move key
 }

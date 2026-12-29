@@ -14,6 +14,18 @@ pub struct GitResult {
     remember: Vec<str> = []
 }
 
+priv fn checkout_free(db: ftll.store.Db, thread: ftll.protocol.Thread)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    for row in db.query("SELECT json FROM threads WHERE json_extract(json,'$.status') IN ('running','needs_approval','needs_input')" ,[])? {
+        let other = std.json.decode<ftll.protocol.Thread>(row[0].text()?) catch { _ => fail ftll.store.Error.Invalid }
+        let same = match thread.workspace {
+            .None => other.workspace.is_none() && other.project == thread.project
+            .Some(w) => other.workspace is .Some(b) && b.path == w.path
+        }
+        if same { fail move_conflict("A thread is still working in this checkout") }
+    }
+}
+
 priv fn plan_git_write(db: ftll.store.Db, call: MachineCall, id: ftll.protocol.ThreadId) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     let thread = changing(db,id)?
@@ -23,14 +35,7 @@ priv fn plan_git_write(db: ftll.store.Db, call: MachineCall, id: ftll.protocol.T
         if w.parked.is_some() { fail move_conflict("Restore the parked worktree first") }
     }
     if !(call.command is .Core(.GitAction { .. })) {
-        for row in db.query("SELECT json FROM threads WHERE json_extract(json,'$.status') IN ('running','needs_approval','needs_input')" ,[])? {
-            let other = std.json.decode<ftll.protocol.Thread>(row[0].text()?) catch { _ => fail ftll.store.Error.Invalid }
-            let same = match thread.workspace {
-                .None => other.workspace.is_none() && other.project == thread.project
-                .Some(w) => other.workspace is .Some(b) && b.path == w.path
-            }
-            if same { fail move_conflict("A thread is still working in this checkout") }
-        }
+        checkout_free(db,thread)?
     }
     let job = GitJob { request: call.request.clone(), project: move project, thread: move thread, command: call.command.clone() }
     for row in db.query("SELECT hash FROM push_hook_approvals WHERE project=?1",[.Text(job.project.id.value.clone())])? {
@@ -72,7 +77,7 @@ priv fn execute_git_job(dir: str, job: GitJob, managed: bool, link: view Option<
                 let _ = ftll.worktree.check_origin(dir,url)?
                 if action.opens_pr() {
                     let .Core(.Forge { forge }) = rpc.call(.Request(.RepoForge),30000)? else { fail move_conflict("Missing GitHub status") }
-                    if forge.why() is .Some(reason) { fail unsupported_feature(reason.clone()) }
+                    if forge.why() is .Some(reason) { fail unsupported_feature(reason) }
                 }
             } else if action.opens_pr() { fail unsupported_feature("This checkout needs a pull request provider") }
             let opening: Option<ftll.worktree.NewPull> = match ftll.worktree.run_approved(dir,steps,mut done,mut hashes)? {

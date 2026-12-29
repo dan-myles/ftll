@@ -27,3 +27,50 @@ test "An interrupted Git request never commits subsequent edits on replay" {
         assert ftll.worktree.status(dir,false,0).untracked == 1
     }
 }
+
+test "Restore rejects stale review, recovers after applying, and undo keeps unrelated edits" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+        std.sys.Fs.make_dir_all(dir)?
+        ftll.worktree.initialize(dir,.None)?
+        let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let run = ftll.protocol.RunId { value: "r1" }
+        std.sys.write_text("$dir/file","before")?
+        save_capture(db,GitCapture { thread: thread.clone(), seq: 1 },ftll.worktree.capture(dir)?)?
+        std.sys.write_text("$dir/file","after")?
+        let after = ftll.worktree.capture(dir)?
+        save_capture(db,GitCapture { thread: thread.clone(), seq: 2, run: .Some(run.clone()) },after)?
+        let request = ftll.protocol.RequestId { value: "restore" }
+        let call = MachineCall { peer: .Client, request, command: .Repo(.GitRestore { thread: thread.clone(), run, expect: after.clone(), paths: .Some(["file"]) }) }
+        let .Restore(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+        std.sys.write_text("$dir/file","mine")?
+        let stale: Option<Prepared> = try prepare_restore(tmp.path(),job)
+        assert stale.is_none()
+        std.sys.write_text("$dir/file","after")?
+        let .Pinned(write) = prepare_restore(tmp.path(),job)? else { fail ftll.store.Error.Invalid }
+        journal_restore(db,call.request,write,3)?
+        let _ = apply_restore(tmp.path(),write)?
+        assert std.sys.Fs.read_text("$dir/file")? == "before"
+        let .Restore(recovery) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+        let .Pinned(again) = prepare_restore(tmp.path(),recovery)? else { fail ftll.store.Error.Invalid }
+        let .Restored(saved,notice) = apply_restore(tmp.path(),again)? else { fail ftll.store.Error.Invalid }
+        let _ = finish_restore(db,call.request,saved,notice,4)?
+        std.sys.write_text("$dir/other","mine")?
+        let undo = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "undo" },
+            command: .Repo(.GitRestoreUndo { thread, kept: job.kept.clone() }) }
+        let .Restore(reverse) = plan_call(db,undo)? else { fail ftll.store.Error.Invalid }
+        let .Pinned(back) = prepare_restore(tmp.path(),reverse)? else { fail ftll.store.Error.Invalid }
+        journal_restore(db,undo.request,back,5)?
+        let .Restored(done,item) = apply_restore(tmp.path(),back)? else { fail ftll.store.Error.Invalid }
+        let _ = finish_restore(db,undo.request,done,item,6)?
+        assert std.sys.Fs.read_text("$dir/file")? == "after"
+        assert std.sys.Fs.read_text("$dir/other")? == "mine"
+        assert db.integer("SELECT undone FROM git_restores WHERE request='restore'",[])? == 1
+    }
+}

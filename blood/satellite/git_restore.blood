@@ -1,0 +1,191 @@
+namespace ftll.satellite
+
+pub struct RestoreJob {
+    query: GitQuery
+    thread: ftll.protocol.ThreadId
+    run: ftll.protocol.RunId
+    kept: str
+    before: str
+    last: str
+    later: u32 = 0
+    expect: Option<str> = .None
+    paths: Option<Vec<str>> = .None
+    undoes: Option<str> = .None
+    resume: bool = false
+}
+
+pub struct RestoreWrite {
+    job: RestoreJob
+    current: str
+    target: str
+    files: u32
+}
+
+priv fn restore_job(db: ftll.store.Db, call: MachineCall, thread: ftll.protocol.ThreadId) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Git(query) = thread_git(db,thread,.Diff(.Uncommitted))? else { fail ftll.store.Error.Invalid }
+    let id = thread.value
+    let preview = call.command is .Repo(.GitRestorePlan { .. })
+    if !preview {
+        let current = changing(db,thread)?
+        checkout_free(db,current)?
+        for row in db.query("SELECT run,kept,now,tree,coalesce(undoes,'') FROM git_restores WHERE request=?1 AND thread=?2",
+            [.Text(call.request.value.clone()),.Text(id.clone())])? {
+            let undo = row[4].text()?
+            let resume = RestoreJob { query: query.clone(), thread: thread.clone(), run: ftll.protocol.RunId { value: row[0].text()? },
+                kept: row[1].text()?, before: row[3].text()?, last: row[2].text()?, resume: true,
+                undoes: if undo.is_empty() { .None } else { .Some(move undo) } }
+            return .Restore(move resume)
+        }
+    }
+    let n = db.integer("SELECT count(*)+1 FROM git_restores WHERE thread=?1",[.Text(id.clone())])?
+    let kept = ftll.worktree.restore_ref(thread,n)
+    if call.command is .Repo(.GitRestoreUndo { kept: refname, .. }) {
+        for row in db.query("SELECT run,now,tree,undone FROM git_restores WHERE thread=?1 AND kept=?2 AND done=1",
+            [.Text(id.clone()),.Text(refname.clone())])? {
+            if row[3].integer()? != 0 { fail move_conflict("This restore was already undone") }
+            return .Restore(RestoreJob { query: query.clone(), thread: thread.clone(), run: ftll.protocol.RunId { value: row[0].text()? },
+                kept: kept.clone(), before: row[1].text()?, last: row[2].text()?, undoes: .Some(refname.clone()) })
+        }
+        fail ftll.protocol.RpcError { code: .NotFound, message: "No restore of this thread saved those files" }
+    }
+    let run = match call.command {
+        .Repo(.GitRestorePlan { run, .. } | .GitRestore { run, .. }) => run.clone()
+        _ => fail ftll.store.Error.Invalid
+    }
+    let args: Vec<ftll.store.Value> = [.Text(id.clone()),.Text(run.value.clone())]
+    let .Some(before) = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 AND seq<(SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2) ORDER BY seq DESC LIMIT 1",args)? else {
+        fail ftll.protocol.RpcError { code: .NotFound, message: "No checkpoint from before this turn" }
+    }
+    let .Some(last) = db.optional("SELECT tree FROM git_checkpoints WHERE thread=?1 ORDER BY seq DESC LIMIT 1",[.Text(id.clone())])? else { fail ftll.store.Error.Invalid }
+    let later = db.integer("SELECT count(run) FROM git_checkpoints WHERE thread=?1 AND seq>(SELECT min(seq) FROM git_checkpoints WHERE thread=?1 AND run=?2)",args)?
+    let job = RestoreJob { query: move query, thread: thread.clone(), run, kept, before, last, later: later.to_u32() }
+    if call.command is .Repo(.GitRestore { expect,paths,.. }) {
+        job.expect = .Some(expect.clone())
+        job.paths = paths.clone()
+    }
+    .Restore(move job)
+}
+
+priv fn prepare_restore(data: str, job: RestoreJob) -> Prepared
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, std.os.Libc }
+    fails { ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    let dir = job.query.checkout ?? resolve_project(job.query.project)?
+    let lock = writer_lock(data,dir)?
+    defer std.os.close_quiet(move lock)
+    let targets = git_targets(job.query,dir)?
+    let members = job.query.members
+    let before = ftll.worktree.decode_trees(members,job.before)?
+    let last = ftll.worktree.decode_trees(members,job.last)?
+    let current: Vec<str> = []
+    let desired: Vec<str> = []
+    let files: Map<str,ftll.protocol.RestoreFile> = Map.new()
+    let names: Vec<str> = []
+    let yours: u32 = 0
+    let selected: u64 = 0
+    let count: u32 = 0
+    for i in 0..targets.len() {
+        let path = targets[i].dir
+        let now = if job.resume { last[i].clone() } else { ftll.worktree.capture(path)? }
+        let target = before[i].clone()
+        if !job.resume {
+            if job.undoes is .Some(kept) {
+                if ftll.worktree.revision(path,kept)? != target { fail move_conflict("The saved versions have changed") }
+                target = ftll.worktree.undo_tree(path,now,last[i],target)?
+            } else {
+                let local: Vec<str> = []
+                for row in ftll.worktree.restore_files(path,now,target,last[i])? {
+                    let entry = row.clone()
+                    if !members[i].folder.is_empty() { entry.path = "${members[i].folder}/${row.path}" }
+                    if job.paths is .Some(paths) && paths.contains(entry.path) { local.push(row.path.clone()); selected += 1 }
+                    if entry.yours { yours += 1 }
+                    names.push(entry.path.clone())
+                    files.insert(entry.path.clone(),entry.clone())
+                }
+                if job.paths.is_some() {
+                    target = if local.is_empty() { now.clone() } else { ftll.worktree.selected_tree(path,now,target,local)? }
+                }
+            }
+        }
+        count += ftll.worktree.restore_count(path,now,target)?
+        current.push(move now)
+        desired.push(move target)
+    }
+    let now = ftll.worktree.encode_trees(members,current)?
+    if !job.resume && job.undoes.is_none() && job.expect.is_none() {
+        names.sort()
+        let rows: Vec<ftll.protocol.RestoreFile> = []
+        for first in [true,false] {
+            for name in names {
+                if rows.len() >= ftll.protocol.MAX_RESTORE_FILES { break }
+                if files.get_view(name) is .Some(row) && row.yours == first { rows.push(row.to_owned()) }
+            }
+        }
+        let more = (names.len()-rows.len()).to_u32()
+        let plan = ftll.protocol.RestorePlan { run: job.run.clone(), now, files: move rows, more, yours, later_turns: job.later }
+        return .Git(.Repo(.RestorePlan { plan: move plan }))
+    }
+    if job.expect is .Some(expected) && expected != now { fail move_conflict("The files changed since you reviewed this restore. Review it again.") }
+    if job.paths is .Some(paths) && (selected == 0 || selected != paths.len() || selected > ftll.protocol.MAX_RESTORE_FILES) {
+        fail ftll.protocol.RpcError.bad_request("Choose files from this restore plan")
+    }
+    let target = ftll.worktree.encode_trees(members,desired)?
+    for i in 0..targets.len() { ftll.worktree.pin_restore(targets[i].dir,job.kept,current[i],desired[i])? }
+    .Pinned(RestoreWrite { job: job.clone(), current: move now, target, files: count })
+}
+
+// Both refs are durable before this row commits. Only then can the scheduler
+// dispatch the filesystem change, retaining the thread reservation.
+priv fn journal_restore(db: ftll.store.Db, request: ftll.protocol.RequestId, write: RestoreWrite, at: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let job = write.job
+    if job.resume { return }
+    let undo: ftll.store.Value = if job.undoes is .Some(refname) { .Text(refname.clone()) } else { .Null }
+    let _ = db.execute("INSERT INTO git_restores(request,thread,run,kept,now,tree,undoes,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        [.Text(request.value.clone()),.Text(job.thread.value.clone()),.Text(job.run.value.clone()),.Text(job.kept.clone()),
+        .Text(write.current.clone()),.Text(write.target.clone()),move undo,.Integer(at)])?
+}
+
+priv fn apply_restore(data: str, write: RestoreWrite) -> Prepared
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc }
+    fails { ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    let query = write.job.query
+    let dir = query.checkout ?? resolve_project(query.project)?
+    let lock = writer_lock(data,dir)?
+    defer std.os.close_quiet(move lock)
+    let targets = git_targets(query,dir)?
+    if targets.len() == 1 {
+        let current = ftll.worktree.capture(dir)?
+        if current != write.target {
+            if current != write.current { fail move_conflict("The files changed since you reviewed this restore. Review it again.") }
+            let _ = ftll.worktree.put_back(dir,write.current,write.target)?
+            if ftll.worktree.capture(dir)? != write.target { fail move_conflict("Check the restored files. The saved versions remain at ${write.job.kept}") }
+        }
+    } else {
+        let _ = ftll.worktree.exchange_group(dir,query.members,write.current,write.target)?
+    }
+    .Restored(write.clone(),new_item_id()?)
+}
+
+priv fn finish_restore(db: ftll.store.Db, request: ftll.protocol.RequestId, write: RestoreWrite, notice: ftll.protocol.TurnItemId, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let kept = write.job.kept
+        let n = write.files
+        let thread = write.job.thread
+        let count = if n == 1 { "1 file" } else { "$n files" }
+        let message = "Restored $count to before that turn. Your versions from before the restore are saved at $kept. Undo restore puts them back."
+        let _ = db.execute("UPDATE git_restores SET done=1,files=?2 WHERE request=?1",
+            [.Text(request.value.clone()),.Integer(n.to_i64())]) catch { e => return .Err(.Store(e)) }
+        if write.job.undoes is .Some(refname) {
+            let _ = db.execute("UPDATE git_restores SET undone=1 WHERE kept=?1 AND thread=?2",
+                [.Text(refname.clone()),.Text(thread.value.clone())]) catch { e => return .Err(.Store(e)) }
+            message = "Undid the restore. Put $count back as they were. The restored versions are saved at $kept. Undo restore puts them back."
+        }
+        let next = db.next_ordinal(thread.value) catch { e => return .Err(.Store(e)) }
+        let item = ftll.protocol.TurnItem { id: notice.clone(), thread: thread.clone(), ordinal: next.to_u64(),
+            status: .Completed, started_at: .Some(now), ended_at: .Some(now), body: .SystemNotice { message: move message } }
+        let _ = append_event(db,.ItemUpserted(move item),now) catch { e => return .Err(.Store(e)) }
+        .Ok(.Repo(.Restored { restored: ftll.protocol.Restored { kept: kept.clone(), files: n } }))
+    })?
+}
