@@ -17,14 +17,16 @@ pub fn read_local(path: str, left: u64) -> ftll.protocol.Attachment needs { std.
     .Inline { name, mime, data: ftll.protocol.InlineBytes { bytes: std.bytes.Bytes.into_vec(move data) } }
 }
 
-priv fn prepare(move command: ftll.protocol.CoreCommand) -> ftll.protocol.CoreCommand needs { std.sys.Fs } fails { ftll.link.LinkError } {
+// Only the leading picker, drop and paste paths belong to this Mac.
+// A workspace mention can have the same name as a private local file.
+priv fn prepare(move command: ftll.protocol.CoreCommand, local_files: u64) -> ftll.protocol.CoreCommand needs { std.sys.Fs } fails { ftll.link.LinkError } {
     let .MessageSend { thread, text, attachments, delivery } = command else { return move command }
     if attachments.len() > ftll.protocol.MAX_ATTACHMENTS { fail .Protocol("Too many attachments") }
     let files: Vec<ftll.protocol.Attachment> = []
     let left = ftll.protocol.MAX_MESSAGE_BYTES
     for file in attachments {
         let value = match file {
-            .Path { path } => read_local(path, left) catch { std.sys.IoError { .. } => fail .Protocol("Cannot read attachment"), _ => ? }
+            .Path { path } if files.len() < local_files => read_local(path, left) catch { std.sys.IoError { .. } => fail .Protocol("Cannot read attachment"), _ => ? }
             _ => file.clone()
         }
         if value is .Inline { data, .. } {
@@ -147,5 +149,21 @@ pub fn device(config: Launch, work: std.sync.Channel<DeviceRequest>, events: std
             }
             if events.send(move event).is_err() { return }
         }
+    }
+}
+
+test "workspace mentions never open the same path on this Mac" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move tmp) ?? () }
+        let path = "${tmp.path()}/private.txt"
+        ftll.link.write_private(path, [65])?
+        let thread = ftll.protocol.ThreadId { value: "test" }
+        let command: ftll.protocol.CoreCommand = .MessageSend {
+            thread, text: "@$path", attachments: [.Path { path: path.clone() }, .Path { path: path.clone() }]
+        }
+        let .MessageSend { attachments, .. } = prepare(move command, 1)? else { fail ftll.link.LinkError.Closed }
+        assert attachments[0] is .Inline { data, .. } && data.bytes == [65]
+        assert attachments[1] is .Path { path: remote } && remote == path
     }
 }

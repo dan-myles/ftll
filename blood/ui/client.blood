@@ -8,6 +8,7 @@ pub service Client {
 pub struct Unavailable { reason: str }
 
 pub struct RequestContext {
+    local_files: u64 = 0
     window: u64 = 0
     thread: ftll.protocol.ThreadId = ftll.protocol.ThreadId { value: "" }
     running: bool
@@ -76,6 +77,7 @@ pub layer Scripted: Client {
 priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool needs { Client } {
     app.serial += 1
     let ctx = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: app.items.len(), serial: app.serial }
+    if command is .MessageSend { ctx.local_files = app.attachments.len() }
     if command is .QueueSendNow { id, .. } {
         for row in app.composer.queue { if row.id == id { ctx.queued = .Some(row.clone()); break } }
     }

@@ -35,6 +35,7 @@ pub enum Op {
     ScreenInput(str, ftll.protocol.fleet.Input)
     StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Send(Origin, ftll.protocol.CoreCommand)
+    Compose(Origin, ftll.protocol.CoreCommand, u64)
     Sensitive(Origin, ftll.protocol.Command)
     Command(Origin, ftll.protocol.Command)
     Request(Origin, ftll.protocol.RequestId, ftll.protocol.Command, ftll.protocol.placement.Delivery)
@@ -282,6 +283,7 @@ priv fn unwatch(mut state: State, mut live: Session, stream: ftll.link.Stream, t
 }
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    let local_files = if op is .Compose(_, _, count) { count } else { ftll.protocol.MAX_ATTACHMENTS }
     match move op {
         .PauseConnecting => ()
         .Reconnect => fail .Closed
@@ -354,8 +356,8 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             state.watched.insert(thread.clone(), Cursor {})
             subscribe(mut live, stream, .Thread(move thread), Cursor {})?
         }
-        .Send(origin, cmd) => {
-            let command = prepare(move cmd) catch {
+        .Send(origin, cmd) | .Compose(origin, cmd, _) => {
+            let command = prepare(move cmd, local_files) catch {
                 ftll.link.LinkError.Protocol(reason) => { emit(out, .Failed(move origin, reason.clone()))?; return }
                 _ => ?
             }
@@ -764,7 +766,7 @@ priv fn wait_retry(mut state: State, ops: std.sync.Channel<Op>, out: std.sync.Ch
             .Ok(op) if state.offline.len() >= 64 => {
                 let problem = "Connection queue full. Reconnect and try again"
                 let failure: Update = match op {
-                    .Send(origin, _) | .Request(origin, _, _, _) | .Command(origin, _) | .Transfer(origin, _) |
+                    .Send(origin, _) | .Compose(origin, _, _) | .Request(origin, _, _, _) | .Command(origin, _) | .Transfer(origin, _) |
                     .ListTerminals(origin) | .CloseTerminal(origin, _) => .Failed(origin.clone(), problem.clone())
                     .Follow(handle, _) => .FeedStopped(handle, problem.clone())
                     _ => .Problem(problem.clone())

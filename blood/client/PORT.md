@@ -223,3 +223,8 @@ returned the same PNG and copying it wrote a second clipboard image.
 The free Big Pickle quota prevented a reply in this run. This checked
 separate processes on one Mac. A physical second Mac and the live system
 pasteboard remain unverified.
+
+For a composer message use Op.Compose with the number of leading local
+files. Append remote workspace mentions after those files. They travel
+as Path and never open a matching file on this Mac. Op.Send retains its
+original behavior for callers sending only local files.
