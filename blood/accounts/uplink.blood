@@ -1,0 +1,125 @@
+namespace ftll.accounts
+
+priv fn report(db: ftll.store.Db, machine: ftll.protocol.MachineId, message: ftll.protocol.credential.Uplink, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let all = rows(db)?
+    match message {
+        .Broken { id,version, .. } => {
+            for row in all {
+                if row.id != id || row.version != version || !row.scope.includes(machine) { continue }
+                let reason = "Sign in again to use this account"
+                let failed = ftll.protocol.credential.Applied.Failed { reason: reason.clone() }
+                let _ = db.execute("INSERT OR REPLACE INTO credential_machines(account,machine,version,state,at) VALUES(?1,?2,?3,?4,?5)",
+                    [.Text(id.value.clone()),.Text(machine.value.clone()),.Integer(version.to_i64()),.Text(std.json.encode(failed)),.Integer(now)])?
+                let healthy = false
+                for other in db.strings("SELECT machine FROM credential_machines WHERE account=?1 AND version=?2 AND json_extract(state,'$.state')<>'failed'",[.Text(id.value.clone()),.Integer(version.to_i64())])? {
+                    if row.scope.includes(ftll.protocol.MachineId { value: other.clone() }) { healthy = true }
+                }
+                if !healthy {
+                    let state: ftll.protocol.credential.State = if row.kind == .Oauth { .NeedsSignIn { reason: reason.clone() } } else { .Rejected { reason: reason.clone() } }
+                    let _ = db.execute("UPDATE credentials SET state=?1 WHERE id=?2",[.Text(std.json.encode(state)),.Text(id.value.clone())])?
+                }
+            }
+        }
+        .Used { used } => {
+            let count: u64 = 0
+            for pair in used {
+                if count == ftll.protocol.credential.MAX_USED { break }
+                count += 1
+                for row in all {
+                    if row.id != pair.first || !row.scope.includes(machine) { continue }
+                    let at = if pair.second > now { now } else { pair.second }
+                    let _ = db.execute("UPDATE credentials SET last_used_at=?1 WHERE id=?2 AND (last_used_at IS NULL OR last_used_at<?1)",[.Integer(at),.Text(row.id.value.clone())])?
+                }
+            }
+        }
+        _ => fail .Invalid
+    }
+    db.commit()?
+}
+
+priv fn incoming(state: view Session, db: ftll.store.Db, dir: str, caller: ftll.construct.Caller, machine: str, json: str)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let source = peer(db,caller,machine) catch { _ => fail refused() }
+    if source.value != machine { fail refused() }
+    let now = std.sys.Clock.wall().ns/1000000
+    let message = std.json.decode<ftll.protocol.credential.Uplink>(json) catch { _ => fail refused() }
+    match move message {
+        .Captured { captured,attempt } => {
+            let pending = take(state,machine,attempt,now) catch { e => { captured.value.value.zeroize(); fail e } }
+            if captured.integration != pending.provider { captured.value.value.zeroize(); fail refused() }
+            if pending.label is .Some(label) { captured.label = label.clone() }
+            let key = sealer(db,dir,true) catch { e => { captured.value.value.zeroize(); fail e } }
+            defer ftll.vaults.clear(move key)
+            let kept = capture(db,key,caller,machine,move captured,pending.scope,pending.account,now) catch { _ => fail refused() }
+            std.json.encode(kept)
+        }
+        .Rotated { id,base_version,value } => {
+            let key = sealer(db,dir,false) catch { e => { value.value.zeroize(); fail e } }
+            defer ftll.vaults.clear(move key)
+            let result = rotate(db,key,caller,machine,id,base_version,move value,now) catch { _ => fail refused() }
+            std.json.encode(result)
+        }
+        other => {
+            report(db,source,other,now) catch { _ => fail refused() }
+            r#"{"reply":"accepted"}"#
+        }
+    }
+}
+
+priv fn import_accounts(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: str, ids: Vec<str>, scope: ftll.protocol.credential.Scope)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let key = sealer(db,dir,true)?
+    defer ftll.vaults.clear(move key)
+    let bytes = ask(live,machine,.Export { ids: ids.clone() },60000)?
+    defer bytes.zeroize()
+    let reply = std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) catch { _ => fail refused() }
+    let .Exported { captured } = move reply else { fail refused() }
+    defer { for i in 0..captured.len() { captured[i].value.value.zeroize() } }
+    let kept: Set<str> = Set.new()
+    for login in captured {
+        if !ids.contains(login.origin) { fail refused() }
+        let answer = capture(db,key,.Owner,machine,login.clone(),scope,.None,std.sys.Clock.wall().ns/1000000) catch { _ => fail refused() }
+        if answer is .Kept { id, .. } { let _ = kept.insert(id.value.clone()) }
+    }
+    let accounts: Vec<ftll.protocol.credential.Account> = []
+    let all = list(db) catch { _ => fail refused() }
+    for row in all { if kept.contains(row.id.value) { accounts.push(row.clone()) } }
+    std.json.encode(ftll.protocol.credential.Reply.Accounts { accounts: move accounts })
+}
+
+priv fn usage(db: ftll.store.Db, live: ftll.construct.Live) -> str needs { Host } fails { ftll.construct.Rejected } {
+    let online = live.online()?
+    let all = list(db) catch { _ => fail refused() }
+    let reports: Vec<ftll.protocol.credential.Usage> = []
+    let seen: Set<str> = Set.new()
+    let start = std.sys.Clock.now()
+    for machine in online {
+        let elapsed = (std.sys.Clock.now()-start)/1000000
+        if elapsed >= 15000 { break }
+        let wanted: Vec<ftll.protocol.Pair<ftll.protocol.credential.AccountId,u64>> = []
+        for row in all {
+            let selected = ""
+            for copy in row.machines {
+                if copy.applied is .Applied && online.contains(copy.machine.value) && (selected.is_empty() || copy.active) { selected = copy.machine.value.clone() }
+            }
+            if selected == machine { wanted.push(ftll.protocol.Pair { first: row.id.clone(),second: row.version }) }
+        }
+        if wanted.is_empty() { continue }
+        let timeout: u32 = if elapsed < 3000 { 12000 } else { (15000-elapsed).to_u32() }
+        let .Ok(bytes) = try ask(live,machine,.Usage { accounts: wanted.clone() },timeout) else { continue }
+        defer bytes.zeroize()
+        let .Ok(.Usage { reports: batch }) = try std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) else { continue }
+        for row in batch {
+            if row.meters.is_empty() || row.meters.len() > ftll.protocol.credential.MAX_METERS { continue }
+            let valid = true
+            for meter in row.meters { if !meter.reading.valid() { valid = false } }
+            for pair in wanted {
+                if valid && row.id == pair.first && row.version == pair.second && seen.insert(row.id.value.clone()) { reports.push(row.clone()) }
+            }
+        }
+    }
+    std.json.encode(ftll.protocol.credential.Reply.Usage { reports: move reports })
+}

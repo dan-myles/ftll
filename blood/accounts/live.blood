@@ -1,0 +1,180 @@
+namespace ftll.accounts
+
+pub bundle Host = { ftll.store.Sqlite,ftll.vaults.Aes,ftll.keychain.Security,std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Random,std.sys.Clock }
+
+priv fn refused() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "internal",message: "Account operation failed" }
+}
+
+priv fn unavailable() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "unreachable",message: "No authenticated satellite available" }
+}
+
+priv fn ask(live: ftll.construct.Live, machine: str, push: ftll.protocol.credential.Push, timeout: u32) -> Vec<u8>
+    needs { std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
+    let id = std.sys.Random.bytes(16) catch { _ => fail refused() }
+    let json = std.json.encode(push)
+    defer json.zeroize()
+    let payload = std.bytes.of_str("{\"id\":\"credentials:${std.enc.hex_str(id)}\",\"request\":{\"kind\":\"command\",")
+    payload.push_bytes(json[1..json.len()])
+    payload.push(125)
+    live.request(machine,move payload,timeout)?
+}
+
+priv fn sealer(db: ftll.store.Db, dir: str, create: bool) -> ftll.vaults.Sealer needs { Host } fails { ftll.construct.Rejected } {
+    let log = db.log() catch { _ => fail refused() }
+    let empty = db.integer("SELECT count(*) FROM credentials",[]) catch { _ => fail refused() }
+    ftll.vaults.load(ftll.keychain.open(dir),log,create && empty == 0) catch { _ => fail refused() }
+}
+
+priv fn acknowledge(db: ftll.store.Db, machine: ftll.protocol.MachineId, push: ftll.protocol.credential.Push,
+    reply: ftll.protocol.credential.Reply, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Apply { accounts,hash,release, .. } = push else { fail .Invalid }
+    let .Applied { hash: got,results,released } = reply else { fail .Invalid }
+    if got != hash || results.len() != accounts.len() { fail .Invalid }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let complete = true
+    let sent: Map<str,u64> = Map.new()
+    for account in accounts { sent.insert(account.id.value.clone(),account.version) }
+    let current: Map<str,u64> = Map.new()
+    for row in rows(db)? {
+        if row.scope.includes(machine) { current.insert(row.id.value.clone(),row.version) }
+        else { let _ = db.execute("DELETE FROM credential_machines WHERE account=?1 AND machine=?2",[.Text(row.id.value.clone()),.Text(machine.value.clone())])? }
+    }
+    if current.len() != sent.len() { complete = false }
+    for result in results {
+        if sent.remove(result.id.value) != .Some(result.version) { fail .Invalid }
+        if current.lookup(result.id.value) != .Some(result.version) { complete = false; continue }
+        let state: ftll.protocol.credential.Applied = match result.applied {
+            .Applied => .Applied
+            .Pending => { complete = false; .Pending }
+            .Failed { .. } => { complete = false; .Failed { reason: "Machine could not apply account" } }
+        }
+        let _ = db.execute("INSERT INTO credential_machines(account,machine,version,state,at) VALUES(?1,?2,?3,?4,?5)
+            ON CONFLICT(account,machine) DO UPDATE SET version=?3,state=?4,at=?5 WHERE version<>?3 OR json_extract(state,'$.state')<>'failed' OR json_extract(?4,'$.state')<>'applied'",
+            [.Text(result.id.value.clone()),.Text(machine.value.clone()),.Integer(result.version.to_i64()),.Text(std.json.encode(state)),.Integer(now)])?
+    }
+    for local in released {
+        if !release.contains(local) { fail .Invalid }
+        let _ = db.execute("DELETE FROM credential_releases WHERE machine=?1 AND local=?2",[.Text(machine.value.clone()),.Text(local.clone())])?
+    }
+    if released.len() != release.len() { complete = false }
+    if complete {
+        let _ = db.execute("INSERT OR REPLACE INTO credential_pushed(machine,hash,at) VALUES(?1,?2,?3)",[.Text(machine.value.clone()),.Text(hash.clone()),.Integer(now)])?
+    }
+    db.commit()?
+    complete
+}
+
+pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: str, first: bool)
+    needs { Host } fails { ftll.construct.Rejected } {
+    let id = ftll.protocol.MachineId { value: machine.clone() }
+    let push = if (db.integer("SELECT count(*) FROM credentials",[]) catch { _ => fail refused() }) == 0 {
+        let release = db.strings("SELECT local FROM credential_releases WHERE machine=?1 ORDER BY local",[.Text(machine.clone())]) catch { _ => fail refused() }
+        let hash = ftll.protocol.credential.push_hash([],[],release)
+        ftll.protocol.credential.Push.Apply { hash: move hash,accounts: [],release: move release }
+    } else {
+        let key = sealer(db,dir,false)?
+        defer ftll.vaults.clear(move key)
+        plan(db,key,id) catch { _ => fail refused() }
+    }
+    defer clear_push(move push)
+    if !first && push is .Apply { hash, .. } {
+        let previous = db.optional("SELECT hash FROM credential_pushed WHERE machine=?1",[.Text(machine.clone())]) catch { _ => fail refused() }
+        if previous == .Some(hash.clone()) { return }
+    }
+    let bytes = ask(live,machine,push,120000)?
+    defer bytes.zeroize()
+    let response = std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) catch { _ => fail refused() }
+    let complete = acknowledge(db,id,push,response,std.sys.Clock.wall().ns/1000000) catch { _ => fail refused() }
+    if !complete { fail ftll.construct.Rejected { code: "unreachable",message: "Account sync incomplete" } }
+}
+
+priv fn check_key(live: ftll.construct.Live, integration: str, key: ftll.protocol.credential.Secret, scope: ftll.protocol.credential.Scope,
+    endpoint: Option<ftll.protocol.credential.Endpoint>) -> Vec<str> needs { Host } fails { ftll.construct.Rejected } {
+    for machine in live.online()? {
+        if !scope.includes(ftll.protocol.MachineId { value: machine.clone() }) { continue }
+        let push = ftll.protocol.credential.Push.Check { integration: integration.clone(),value: ftll.protocol.credential.Value.key(key.expose().trim()),endpoint: endpoint.clone() }
+        defer clear_push(move push)
+        let .Ok(bytes) = try ask(live,machine,push,60000) else { return [] }
+        defer bytes.zeroize()
+        let reply = std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) catch { _ => fail refused() }
+        match reply {
+            .Checked { check: .Accepted { models } } => return models.clone()
+            .Checked { check: .Unchecked { .. } } => return []
+            _ => fail ftll.construct.Rejected { code: "bad_request",message: "Provider rejected the key" }
+        }
+    }
+    []
+}
+
+priv fn client(state: view Session, db: ftll.store.Db, dir: str, live: ftll.construct.Live, request: str, move cmd: ftll.protocol.credential.Command)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    cmd.validate() catch { _ => { clear_command(move cmd); fail ftll.construct.Rejected { code: "bad_request",message: "Invalid account request" } } }
+    let now = std.sys.Clock.wall().ns/1000000
+    let chain = ftll.keychain.open(dir)
+    match move cmd {
+        .Usage => usage(db,live)?
+        .Local { machine } => {
+            let bytes = ask(live,machine.value,.Local,60000)?
+            defer bytes.zeroize()
+            let reply = std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) catch { _ => fail refused() }
+            if !(reply is .Local { .. }) { fail refused() }
+            std.json.encode(reply)
+        }
+        .SignIn { machine,method,integration,answers,label,scope,account } => {
+            let push = ftll.protocol.credential.Push.SignIn { integration: integration.clone(),method: move method,answers: move answers,label: move label }
+            check_scope(db,scope) catch { _ => { clear_push(move push); fail refused() } }
+            let id = if machine is .Some(target) { target.value.clone() } else {
+                let machines = ftll.construct.machines(db) catch { _ => { clear_push(move push); fail refused() } }
+                ftll.construct.home_machine(machines,.None) catch { e => { clear_push(move push); fail e } }
+            }
+            if account is .Some(existing) {
+                let found = db.integer("SELECT count(*) FROM credentials WHERE id=?1 AND integration=?2",[.Text(existing.value.clone()),.Text(integration.clone())]) ?? 0
+                if found == 0 { clear_push(move push); fail refused() }
+            }
+            sign_in(state,live,id,move push,scope,account)?
+        }
+        .Import { machine,credentials,scope } => import_accounts(db,dir,live,machine.value,credentials,scope)?
+        .AddKey { key,integration,label,scope } => {
+            let _ = check_key(live,integration,key,scope,.None) catch { e => { key.zeroize(); fail e } }
+            command(db,chain,request,.AddKey { key: move key,integration: move integration,label: move label,scope: move scope },now) catch { _ => fail refused() }
+        }
+        .AddEndpoint { endpoint,key,scope } => {
+            let models = check_key(live,endpoint.id,key,scope,.Some(endpoint.clone())) catch { e => { key.zeroize(); fail e } }
+            if endpoint.models.is_empty() {
+                for model in models { endpoint.models.push(ftll.protocol.credential.EndpointModel { id: model.clone() }) }
+            }
+            command(db,chain,request,.AddEndpoint { key: move key,endpoint: move endpoint,scope: move scope },now) catch { _ => fail refused() }
+        }
+        other => command(db,chain,request,move other,now) catch { _ => fail refused() }
+    }
+}
+
+pub fn serve(state: view Session, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let .Some(live) = link else { return handle_at(dir,move work)? }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail refused() }
+    defer ftll.store.close(move db)
+    let response = match move work {
+        .Uplink { tag,machine,caller,json, .. } => {
+            defer json.zeroize()
+            if tag == "machine.ready" { deliver(db,dir,live,machine,true)?; return "" }
+            let result = incoming(state,db,dir,caller,machine,json)?
+            if tag == "credential.used" || tag == "credential.broken" { return move result }
+            move result
+        }
+        .Command { request,json, .. } => {
+            defer json.zeroize()
+            let cmd = std.json.decode<ftll.protocol.credential.Command>(json) catch { _ => fail refused() }
+            let changed = cmd.changes() && !(cmd is .SignIn { .. })
+            let result = client(state,db,dir,live,request,move cmd)?
+            if !changed { return move result }
+            move result
+        }
+        _ => fail unavailable()
+    }
+    for machine in live.online()? { deliver(db,dir,live,machine,false)? }
+    move response
+}

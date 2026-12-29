@@ -1,0 +1,66 @@
+namespace ftll.accounts
+
+priv struct Attempt {
+    machine: str
+    provider: str
+    attempt: str
+    expires: i64
+    scope: ftll.protocol.credential.Scope
+    label: Option<str>
+    account: Option<ftll.protocol.credential.AccountId>
+}
+
+pub linear struct Session {
+    priv pending: std.sync.Mutex<Vec<Attempt>>
+}
+
+pub fn session() -> Session { Session { pending: std.sync.Mutex.new<Vec<Attempt>>([]) } }
+
+pub fn close(move session: Session) {
+    let Session { pending } = move session
+    let _ = std.sync.Mutex.into_inner(move pending)
+}
+
+priv fn remember(state: view Session, entry: Attempt, now: i64) fails { ftll.construct.Rejected } {
+    let added = std.sync.Mutex.with(state.pending) { mut attempts =>
+        let i = attempts.len()
+        while i > 0 {
+            i -= 1
+            if attempts[i].expires <= now { let _ = attempts.try_remove(i) }
+        }
+        let unique = true
+        for old in attempts { if old.machine == entry.machine && old.attempt == entry.attempt { unique = false } }
+        if unique && attempts.len() < 64 { attempts.push(entry.clone()); true } else { false }
+    }
+    if !added { fail refused() }
+}
+
+priv fn take(state: view Session, machine: str, attempt: str, now: i64) -> Attempt fails { ftll.construct.Rejected } {
+    let result = std.sync.Mutex.with(state.pending) { mut attempts =>
+        let found: Option<Attempt> = .None
+        for i in 0..attempts.len() {
+            if attempts[i].machine == machine && attempts[i].attempt == attempt {
+                found = attempts.try_remove(i)
+                break
+            }
+        }
+        move found
+    }
+    let .Some(entry) = move result else { fail refused() }
+    if entry.expires <= now { fail refused() }
+    move entry
+}
+
+priv fn sign_in(state: view Session, live: ftll.construct.Live, machine: str, move push: ftll.protocol.credential.Push,
+    scope: ftll.protocol.credential.Scope, account: Option<ftll.protocol.credential.AccountId>) -> str
+    needs { std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
+    defer clear_push(move push)
+    let .SignIn { integration,label, .. } = push else { fail refused() }
+    let bytes = ask(live,machine,push,60000)?
+    defer bytes.zeroize()
+    let reply = std.json.decode_bytes<ftll.protocol.provider.Reply>(bytes) catch { _ => fail refused() }
+    let .SignIn { sign_in } = reply else { fail refused() }
+    if sign_in.machine.value != machine || sign_in.provider != integration || sign_in.attempt.is_empty() { fail refused() }
+    remember(state,Attempt { machine: machine.clone(),provider: integration.clone(),attempt: sign_in.attempt.clone(),expires: sign_in.expires_at,scope: scope.clone(),label: label.clone(),account: account.clone() },std.sys.Clock.wall().ns/1000000)?
+    std.json.encode(reply)
+}
