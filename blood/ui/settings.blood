@@ -78,6 +78,7 @@ pub enum PreferenceReply {
     Backup(ftll.protocol.backup.Status)
     Update(ftll.protocol.UpdateStatus)
     Servers(Vec<ftll.protocol.config.Catalogued>)
+    Local(ftll.protocol.MachineId, Vec<ftll.protocol.credential.Local>)
     Allowance(Vec<ftll.protocol.credential.Usage>)
     Accounts(Vec<ftll.protocol.credential.Account>)
     Policy(ftll.protocol.secret.Reply)
@@ -129,6 +130,8 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
     p.disconnecting = false
     p.slack = .None
     let _ = p.remote.latest.remove("slack")
+    let _ = p.remote.latest.remove("policy")
+    let _ = p.remote.latest.remove("local")
     p.catalog = CatalogEdit {}
     p.menu = ""
     p.editing = ""

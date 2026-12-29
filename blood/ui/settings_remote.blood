@@ -9,6 +9,10 @@ pub enum SettingsAwait {
     Network(Option<ftll.protocol.machine.Reach>)
     Diagnose(ftll.protocol.MachineId)
     Accounts
+    ChangeAccount
+    RemoveSecret
+    Policy(str, Option<u64>)
+    Local(ftll.protocol.MachineId)
     Allowance
     Secrets
     Usage(u8)
@@ -29,6 +33,7 @@ pub struct SettingsCall {
 pub struct RemoteSettings {
     live: bool = false
     loaded: bool = false
+    changing_account: bool = false
     saving: bool = false
     outbox: Vec<SettingsCall> = []
     pending: Map<u64, SettingsAwait> = Map.new()
@@ -65,6 +70,8 @@ priv fn stream_key(asked: SettingsAwait) -> str {
     match asked {
         .Read => "settings"
         .Machines => "machines"
+        .Local(_) => "local"
+        .Policy(_, _) => "policy"
         .Accounts => "accounts"
         .Allowance => "allowance"
         .Secrets => "secrets"
@@ -103,6 +110,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
     if asked is .Write { app.preferences.remote.saving = false }
+    if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
         app.preferences.error = reason.clone()
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
@@ -139,7 +147,24 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             if asked is .Diagnose(id) && diagnosis.machine == id { p.fleet.diagnoses.insert(id.value.clone(), diagnosis.clone()) }
             else { p.error = "No report for this machine." }
         }
-        .Account(.Accounts { accounts }) if asked is .Accounts => { p.accounts = accounts.clone(); p.accounts_loaded = true }
+        .Account(.Local { machine, credentials }) => {
+            if asked is .Local(id) && id == machine { local_result(mut p, machine, credentials) }
+            else { p.error = "No account list for this machine." }
+        }
+        .Account(_) | .Core(.Accepted) if asked is .ChangeAccount => p.remote.queue(.Account(.List), .Accounts)
+        .Core(.Accepted) | .Secret(.Overview { .. }) | .Config(.Changed { .. }) if asked is .RemoveSecret => p.remote.queue(.Secret(.Overview), .Secrets)
+        .Secret(.Policy { name, revision: .Some(rev), scope: .Some(scope), recent }) => {
+            if asked is .Policy(id, previous) && id == name && p.page == .Secrets && p.open {
+                if previous.is_some() && (p.vault.name != id || p.vault.access.revision != previous) { return }
+                if previous.is_none() && p.vault.open { return }
+                policy_result(mut p, id, previous.is_some(), name, rev, scope, recent)
+            }
+        }
+        .Account(.Accounts { accounts }) if asked is .Accounts => {
+            p.accounts = accounts.clone()
+            p.accounts_loaded = true
+            if !accounts.is_empty() { p.remote.queue(.Account(.Usage), .Allowance) }
+        }
         .Account(.Usage { reports }) if asked is .Allowance => p.allowance = reports.clone()
         .Secret(.Overview { value }) if asked is .Secrets => {
             p.secrets = value.secrets.clone()

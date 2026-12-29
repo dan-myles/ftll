@@ -237,6 +237,21 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
             if secrets.len() == p.secrets.len() { fail missing }
             .Secrets(move secrets)
         }
+        .Account(.Local { machine }) => .Local(machine.clone(), [
+            ftll.protocol.credential.Local { id: "personal", integration: "openai", label: "ChatGPT", kind: .Oauth },
+            ftll.protocol.credential.Local { id: "work", integration: "anthropic", label: "Work", kind: .Key }
+        ])
+        .Account(.Import { machine, credentials, .. }) if p.vault.source == .Some(machine.clone()) => {
+            let accounts = p.accounts.clone()
+            for id in credentials {
+                let account = for item in p.vault.candidates {
+                    if item.id == id && item.unsupported.is_none() { break sample_account("local_$id", item.integration, item.label, item.kind, false) }
+                } else { fail missing }
+                for a in accounts { if a.id == account.id { fail missing } }
+                accounts.push(move account)
+            }
+            .Accounts(move accounts)
+        }
         .Account(.Usage) => .Allowance(sample_allowance(p.accounts))
         .Account(.Remove { id }) => {
             let accounts = p.accounts.clone()

@@ -10,7 +10,7 @@ priv fn setting_groups() -> Vec<Vec<ftll.protocol.settings.Page>> {
 }
 
 priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
-    if app.preferences.setup.open { onboarding_view(app.preferences, app.theme, mut v); return true }
+    if app.preferences.setup.open { onboarding_view(app.preferences, app.theme, app.headless, mut v); return true }
     let p = app.preferences
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
     if !p.open {
@@ -65,7 +65,7 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
                                 ftll.design.rule(mut v, t, "after-${command.id}")
                             }
                         }
-                        else { settings_page(p, t, mut v) }
+                        else { settings_page(p, t, app.construct_mark, mut v) }
                     }
                 }
                 if sheet { settings_sheet(p, t, mut v) }
@@ -97,7 +97,7 @@ priv fn target_name(level: ftll.protocol.settings.Level) -> str {
     }
 }
 
-priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn settings_page(p: Preferences, t: ftll.design.Theme, mark: Option<ftll.design.Art>, mut v: ui.View<Msg>) {
     if p.rent is .Some(rent) { boat_view(p, rent, t, mut v); return }
     let results = p.searching && !p.query.trim().is_empty()
     let title = if results { "Search results" } else { p.page.title() }
@@ -107,7 +107,8 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
         ftll.design.paragraph(mut v, t, "about", p.page.about(), t.ink2)
         if p.page == .General && !p.construct.is_empty() {
             v.row("connection", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
-                ftll.design.icon(mut v, "mark", ftll.design.GLYPH_BOT, t.live, ftll.design.SIZE_THREAD_TWO)
+                if mark is .Some(art) { ftll.design.artwork(mut v, "mark", art, ftll.design.SIZE_THREAD_TWO) }
+                else { ftll.design.icon(mut v, "mark", ftll.design.GLYPH_BOT, t.live, ftll.design.SIZE_THREAD_TWO) }
                 v.col("machine", ui.Box {}) { mut v =>
                     ftll.design.label(mut v, t, "name", p.construct, ftll.design.TEXT_CONTACT, t.ink)
                     ftll.design.label(mut v, t, "role", if p.local { "This Mac runs your construct" } else { "Connected to your construct" }, ftll.design.TEXT_UI, t.ink2)
@@ -115,6 +116,20 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
                 ftll.design.button(mut v, t, "manage", "This Mac", .Preferences(.Page(.ThisMac)))
             }
         }
+    }
+    if results {
+        let found = false
+        let words = std.text.split_whitespace(std.text.lower(p.query.trim()))
+        for page in ftll.protocol.settings.pages() {
+            let text = std.text.lower("${page.title()} ${page.about()}")
+            let matches = for word in words { if !text.contains(word) { break false } } else { true }
+            if !matches { continue }
+            found = true
+            ftll.design.row(mut v, t, "result-${page.slug()}", page.title(), ftll.design.Row { detail: page.about() })
+            v.on_click(.Preferences(.Page(page)))
+            v.describe_click_label("Open ${page.title()} settings")
+        }
+        if found && p.rows.is_empty() { return }
     }
     if !results && p.page == .Accounts { vault_list(p, t, mut v); return }
     if !results && p.page == .Secrets { vault_view(p, t, mut v); return }

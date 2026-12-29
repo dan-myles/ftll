@@ -1,0 +1,50 @@
+namespace ftll.ui
+
+// The machine returns descriptions and opaque IDs. It keeps all key material.
+priv fn inspect_local(mut p: Preferences, move machine: ftll.protocol.MachineId) needs { Client } {
+    if !editing_account(p) || !p.vault.importing { return }
+    p.error = ""
+    p.vault.source = .Some(machine.clone())
+    p.vault.candidates.clear()
+    p.vault.picked.clear()
+    if p.remote.live {
+        p.remote.queue(.Account(.Local { machine: machine.clone() }), .Local(move machine))
+        return
+    }
+    let reply = Client.preferences(.Account(.Local { machine: machine.clone() }), p) catch {
+        Unavailable { reason } => { p.error = move reason; return }
+    }
+    if reply is .Local(id, credentials) && machine == id { local_result(mut p, id, credentials) }
+    else { p.error = "No account list for this machine." }
+}
+
+priv fn local_result(mut p: Preferences, machine: ftll.protocol.MachineId, credentials: Vec<ftll.protocol.credential.Local>) {
+    if !p.vault.importing || p.vault.source != .Some(machine.clone()) { return }
+    p.vault.candidates = credentials.clone()
+    p.vault.picked.clear()
+    for item in credentials { if item.unsupported.is_none() { p.vault.picked.push(item.id.clone()) } }
+    if credentials.is_empty() { p.error = "No accounts found on this machine." }
+}
+
+priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    ftll.design.paragraph(mut v, t, "intro", "Choose a machine to look for existing agent accounts.", t.ink2)
+    let machines: Vec<ftll.protocol.MachineId> = []
+    for level in p.targets { if level is .Machine { machine } { machines.push(machine.clone()) } }
+    if p.setup.open && p.setup.report is .Some(report) && !machines.contains(report.machine) { machines.push(report.machine.clone()) }
+    if machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines available.", t.ink2) }
+    for machine in machines {
+        ftll.design.button(mut v, t, "from-${machine.value}", machine.value, vault_msg(.Inspect(machine.clone())))
+    }
+    for item in p.vault.candidates {
+        v.row(item.id, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.row(mut v, t, "label", item.label, ftll.design.Row { detail: item.integration.clone() })
+            if item.unsupported is .Some(reason) { ftll.design.paragraph(mut v, t, "reason", reason, t.ink2) }
+            else { ftll.design.switch(mut v, t, "choice", "Import ${item.label}", p.vault.picked.contains(item.id), vault_msg(.Pick(item.id.clone()))) }
+        }
+    }
+    if !p.vault.picked.is_empty() {
+        ftll.design.paragraph(mut v, t, "scope", "Imported accounts will be available on all machines.", t.ink2)
+        ftll.design.button(mut v, t, "import", "Import selected accounts", vault_msg(.ConfirmImport), ftll.design.Button { tone: .Primary })
+    }
+    ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+}

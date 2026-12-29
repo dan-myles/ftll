@@ -34,7 +34,7 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool, mut v: ui.View<Msg>) {
     let t = ftll.design.setup_theme(theme)
     let ob = p.setup
     if ob.launch && !t.reduced_motion && ob.wind is .Some(field) && ob.word is .Some(mark) {
@@ -65,7 +65,9 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View
     let surface = v.style(ui.Style { bg: .Some(t.base) })
     v.col("onboarding", ui.Box { h: .Fill, style: surface }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
-            v.spacer("lights", .Fixed(ftll.design.SIZE_RAIL), .Hug)
+            v.col("chrome", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill }) { mut v =>
+                if headless { ftll.design.traffic_lights(mut v, "lights") }
+            }
             ftll.design.pixel_mark(mut v, t, "brand", ftll.design.SIZE_PIXEL)
         }
         v.row("body", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: margin * 0.5, pad: ui.Insets { right: margin, bottom: ftll.design.SIZE_BAR, left: if panel == 0.0 { margin } else { 0.0 } } }) { mut v =>
@@ -76,22 +78,22 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View
                         let page = tour_pages()[i].art
                         let _ = ftll.design.tour_picture(mut v, t, "art", page, size, "This Mac", ob.artwork, ob.strand)
                     } else if ob.artwork.len() >= 2 {
-                        let x = if ob.here { 0.50 } else { 0.40 }
+                        let x = if ob.here { 0.50 } else { 0.44 }
                         let nodes: Vec<ftll.design.Node> = [
-                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * x, y: ftll.design.DIAGRAM_HEIGHT * 0.46, size: ftll.design.SIZE_MACHINE,
+                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * x, y: ftll.design.DIAGRAM_HEIGHT * 0.50, size: ftll.design.SIZE_MACHINE,
                                 image: ob.artwork[0], title: if ob.here { "This Mac" } else if p.construct.is_empty() { "Construct" } else { p.construct.clone() },
-                                detail: if ob.here { "Construct" } else { "On another machine" }, signal: true }
+                                detail: if ob.here { "Construct" } else { "Construct · Another machine" }, signal: true }
                         ]
                         if !ob.here {
-                            nodes.push(ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.83, y: ftll.design.DIAGRAM_HEIGHT * 0.46, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" })
+                            nodes.push(ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.83, y: ftll.design.DIAGRAM_HEIGHT * 0.50, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" })
                         }
                         let scale = std.num.min(size.w / ftll.design.DIAGRAM_WIDTH, size.h / ftll.design.DIAGRAM_HEIGHT)
                         let w = ftll.design.DIAGRAM_WIDTH * scale
                         let h = ftll.design.DIAGRAM_HEIGHT * scale
                         v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
                             if !ob.here && ob.strand is .Some(frame) {
-                                let length = w * 0.28
-                                v.col("link", ui.Box { pad: ui.Insets { left: w * 0.52, top: h * 0.46 - length * frame.aspect * 0.5 } }) { mut v =>
+                                let length = w * 0.42
+                                v.col("link", ui.Box { pad: ui.Insets { left: w * 0.48, top: h * 0.50 - length * frame.aspect * 0.5 } }) { mut v =>
                                     ftll.design.artwork(mut v, "strand", frame, length)
                                 }
                             }

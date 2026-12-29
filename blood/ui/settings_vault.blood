@@ -14,6 +14,10 @@ pub struct VaultEditor {
     endpoint: bool = false
     address: str = ""
     models: str = ""
+    importing: bool = false
+    source: Option<ftll.protocol.MachineId> = .None
+    candidates: Vec<ftll.protocol.credential.Local> = []
+    picked: Vec<str> = []
     managing: Option<ftll.protocol.credential.AccountId> = .None
     machines: Vec<ftll.protocol.MachineId> = []
     access: Access = Access {}
@@ -24,6 +28,10 @@ pub struct VaultEditor {
 pub enum VaultAction {
     Add
     Endpoint
+    Import
+    Inspect(ftll.protocol.MachineId)
+    Pick(str)
+    ConfirmImport
     Address(str)
     Models(str)
     Manage(ftll.protocol.credential.AccountId)
@@ -51,6 +59,22 @@ priv fn clear_vault(mut editor: VaultEditor) {
 }
 
 priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs { Client } {
+    if p.remote.live {
+        if request is .Account(command) && (command is .Rename || command is .SetMachines || command is .Activate || command is .Remove || command is .Import) {
+            if p.remote.changing_account { p.error = "Wait for the previous account change."; return }
+            p.remote.changing_account = true
+            p.remote.queue(.Account(command.clone()), .ChangeAccount)
+            clear_vault(mut p.vault)
+            p.error = ""
+            return
+        }
+        if request is .Policy(.Remove { name, expect: .Some(version) }) {
+            p.remote.queue(.Secret(.Remove { name: name.clone(), expect: .Some(version) }), .RemoveSecret)
+            clear_vault(mut p.vault)
+            p.error = ""
+            return
+        }
+    }
     let reply = try Client.preferences(request, p)
     match move request {
         .Account(.AddKey { key, .. }) | .Account(.AddEndpoint { key, .. }) => key.zeroize()
@@ -71,6 +95,23 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
 
 priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client } {
     match move event {
+        .Import => {
+            clear_vault(mut p.vault)
+            p.vault.open = true
+            p.vault.importing = true
+        }
+        .Inspect(machine) => inspect_local(mut p, move machine)
+        .Pick(id) => {
+            for item in p.vault.candidates {
+                if item.id == id && item.unsupported.is_none() { toggle_scope(mut p.vault.picked, id); return }
+            }
+        }
+        .ConfirmImport => {
+            let .Some(machine) = p.vault.source.clone() else { return }
+            if !editing_account(p) || !p.vault.importing || p.vault.picked.is_empty() { return }
+            let credentials = p.vault.picked.clone()
+            vault_reply(mut p, .Account(.Import { machine, credentials }))
+        }
         .Endpoint => {
             clear_vault(mut p.vault)
             p.vault.open = true
@@ -136,7 +177,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .Label(label) => p.vault.label = move label
         .Input(text) => {
             defer text.zeroize()
-            if !p.vault.open || text.is_empty() { return }
+            if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.revision.is_some() || text.is_empty() { return }
             let max = if p.login.wait.is_some() { ftll.protocol.provider.MAX_CODE } else if editing_account(p) { ftll.protocol.credential.MAX_VALUE } else { ftll.protocol.config.MAX_SECRET }
             if text.len() > max - p.vault.bytes.len() || text.contains("\n") || text.contains("\r") {
                 clear_vault(mut p.vault)
@@ -152,7 +193,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             p.vault.bytes.truncate_zeroize(index)
         }
         .Save => {
-            if !p.vault.open || p.vault.access.revision.is_some() { return }
+            if !p.vault.open || p.vault.importing || p.vault.managing.is_some() || p.vault.access.revision.is_some() { return }
             if p.rent.is_some() && p.page == .Machines && !p.setup.open {
                 if p.vault.bytes.is_empty() { p.error = "Enter a Boat API key."; return }
                 let value = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
@@ -248,6 +289,7 @@ priv fn masked_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
 priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let editor = p.vault
     let account = editing_account(p)
+    if editor.importing { local_accounts(p, t, mut v); return }
     if editor.managing.is_some() {
         ftll.design.field(mut v, t, "label", "Account name", editor.label, |move label| vault_msg(.Label(move label)))
         v.describe_label("Account name")
@@ -321,6 +363,7 @@ priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if account { ftll.design.button(mut v, t, "subscription", "Add a subscription", login_msg(.List)) }
     ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })
     if account {
+        ftll.design.button(mut v, t, "import", "Import from a machine", vault_msg(.Import))
         ftll.design.button(mut v, t, "endpoint", "Custom endpoint", vault_msg(.Endpoint))
         if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", "New threads use ${p.first_model}. Change it in Chat.", t.ink2) }
         if !p.accounts.is_empty() { ftll.design.button(mut v, t, "allowance", "Refresh usage", vault_msg(.Allowance)) }
@@ -334,6 +377,14 @@ priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 else { ftll.design.button(mut v, t, "use", "Make default", vault_msg(.Activate(a.id.clone()))) }
                 ftll.design.button(mut v, t, "manage", "Manage", vault_msg(.Manage(a.id.clone())))
                 remove_value(p.vault, t, mut v, a.id.value)
+            }
+            for item in a.machines {
+                let detail = match item.applied {
+                    .Applied => if item.active { "Default" } else { "Available" }
+                    .Pending => "Waiting for machine"
+                    .Failed { reason } => reason.clone()
+                }
+                ftll.design.row(mut v, t, "machine-${a.id.value}-${item.machine.value}", item.machine.value, ftll.design.Row { meta: detail })
             }
             account_meters(p, a, t, mut v)
         }

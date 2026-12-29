@@ -14,11 +14,20 @@ priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client 
         scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = move message; return } }
         .SetScope { name: name.clone(), scope, expect }
     } else { .Policy { name: name.clone() } }
+    if p.remote.live {
+        let previous: Option<u64> = if save { p.vault.access.revision } else { .None }
+        p.remote.queue(.Secret(move request), .Policy(name.clone(), previous))
+        return
+    }
     let result = Client.preferences(.Policy(move request), p) catch { Unavailable { reason } => { p.error = move reason; return } }
     let .Policy(.Policy { name: id, revision: .Some(rev), scope: .Some(scope), recent }) = result else {
         p.error = "Access policy unavailable."
         return
     }
+    policy_result(mut p, name, save, id, rev, scope, recent)
+}
+
+priv fn policy_result(mut p: Preferences, name: str, save: bool, id: str, rev: u64, scope: ftll.protocol.secret.Scope, recent: Vec<ftll.protocol.secret.Use>) {
     if id != name || (save && rev <= (p.vault.access.revision ?? 0)) { p.error = "The policy changed. Open it again."; return }
     clear_vault(mut p.vault)
     p.error = ""
