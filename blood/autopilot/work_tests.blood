@@ -51,6 +51,9 @@ test "publication consumes exactly the checked candidate and loses authority on 
         defer ftll.store.close(move db)
         let thread = ftll.protocol.ThreadId { value: "t" }
         let on = ftll.protocol.autopilot.Command.On { thread: thread.clone() }
+        let wire = std.json.encode(ftll.protocol.Request.Command(.Autopilot(on.clone())))
+        assert owner_command(wire)? is .On { thread: t } && t == thread
+        assert (try owner_command(r#"{"kind":"command","command":"autopilot.on","thread":"t","merge":true}"#)) is .Err(_)
         let first = control(db,"on",on,false,100)?
         db.batch("UPDATE autopilot_delivery SET due=NULL")?
         let j = job(db,thread,100)?

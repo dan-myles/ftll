@@ -74,6 +74,15 @@ test "inbox and settlement roll back together and queued briefs survive replay" 
         assert ftll.construct.delivered(db,"auto/created/brief/1",.Ok { reply },10)?
         tick(db,"",11)?
         assert db.integer("SELECT count(*) FROM automation_fires WHERE state='done'",[])? == 2
+        db.batch(r#"INSERT INTO automation_fires(key,automation,project,at,reason,action,state,thread,machine)
+            VALUES('refused','job','p',12,'now','{"kind":"start_thread","template":{"brief":"work"}}','pending','t','m');"#)?
+        tick(db,"",12)?
+        let stopped = std.json.Value.parse(r#"{"code":"backend","message":"The agent is not running"}"#)?
+        assert ftll.construct.delivered(db,"auto/refused/brief/0",.Err { error: stopped },13)?
+        tick(db,"",14)?
+        tick(db,"",15)?
+        assert db.strings("SELECT state FROM automation_fires WHERE key='refused'",[])? == ["failed"]
+        assert db.integer("SELECT count(*) FROM outbox WHERE state='queued'",[])? == 0
     }
 }
 

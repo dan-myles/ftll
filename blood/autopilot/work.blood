@@ -273,12 +273,18 @@ pub fn tick(db: ftll.store.Db, now: i64) needs { Host, Remote, ftll.store.Sqlite
     }
 }
 
+priv fn owner_command(json: str) -> ftll.protocol.autopilot.Command fails { ftll.construct.Rejected } {
+    let fields = std.json.decode<Map<str,std.json.Value>>(json) catch { _ => fail conflict("Invalid Autopilot command") }
+    if fields.remove("kind") is .Some(tag) && tag.as_str() != .Some("command") { fail conflict("Invalid command envelope") }
+    std.json.decode<ftll.protocol.autopilot.Command>(std.json.encode(fields)) catch { _ => fail conflict("Invalid Autopilot command") }
+}
+
 priv fn local(dir: str, work: ftll.construct.Work) -> str needs { Host, Git, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
     let .Command { request, json, .. } = work else { fail conflict("Autopilot jobs require repository transport") }
     let db = ftll.store.connect(Host.path(),false)?
     defer ftll.store.close(move db)
     db.busy_timeout(5000)?
-    let cmd = std.json.decode<ftll.protocol.autopilot.Command>(json) catch { _ => fail conflict("Invalid Autopilot command") }
+    let cmd = owner_command(json)?
     if cmd is .Candidate { thread, entry } { return preview(db,dir,thread,entry)? }
     control(db,request,cmd,false,std.time.wall_ns()/1000000)?
 }
