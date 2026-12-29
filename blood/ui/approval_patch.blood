@@ -4,24 +4,74 @@ namespace ftll.ui
 // +++ and --- are never counted as changes before the first hunk.
 priv struct ApprovalPatch {
     lines: Vec<PatchLine> = []
-    added: u64 = 0
-    removed: u64 = 0
-    start: u64 = 0
+    pages: Vec<ApprovalPage> = []
+    page: u64 = 0
+    paths: Vec<str> = []
+}
+
+priv struct ApprovalPage {
+    file: u64
+    start: u64
+    end: u64
+    added: u64
+    removed: u64
 }
 
 priv const REVIEW_LINES: u64 = 12
 
 priv fn approval_patch(source: str) -> Option<ApprovalPatch> {
-    if source.is_empty() || source.len() > 524288 || source.contains("\ndiff --git ") || source.contains("\nIndex: ") { return .None }
-    let index = patch_index(source)
-    let result = ApprovalPatch {}
-    for line in index.lines {
-        if line.kind == .Hunk { continue }
-        if line.kind == .Add { result.added += 1 }
-        if line.kind == .Remove { result.removed += 1 }
-        result.lines.push(line)
+    if source.is_empty() || source.len() > 524288 { return .None }
+    let starts: Vec<u64> = [0]
+    let at: u64 = 0
+    let active = false
+    while at < source.len() {
+        let end = source.find_from("\n", at) ?? source.len()
+        let line = source[at..end]
+        if line.starts_with("@@ -") { active = true }
+        if at > 0 && (line.starts_with("diff --git ") || line.starts_with("Index: ") ||
+            (active && line.starts_with("--- ") && end < source.len() && source[end+1..source.len()].starts_with("+++ "))) {
+            starts.push(at)
+            active = false
+        }
+        at = end + 1
     }
-    if result.added + result.removed == 0 { return .None }
+    let count = starts.len()
+    let result = ApprovalPatch {}
+    starts.push(source.len())
+    for n in 0..count {
+        let base = starts[n]
+        let section = source[base..starts[n+1]]
+        let index = patch_index(section)
+        let start = result.lines.len()
+        let added: u64 = 0
+        let removed: u64 = 0
+        let path = ""
+        let cursor: u64 = 0
+        while cursor < section.len() {
+            let end = section.find_from("\n", cursor) ?? section.len()
+            let line = section[cursor..end]
+            if line.starts_with("@@ -") { break }
+            if line.starts_with("Index: ") { path = line[7..line.len()].trim().clone() }
+            if line.starts_with("--- ") && path.is_empty() { path = line[4..line.len()].trim().clone() }
+            if line.starts_with("+++ ") && line.trim() != "+++ /dev/null" { path = line[4..line.len()].trim().clone() }
+            cursor = end + 1
+        }
+        for line in index.lines {
+            if line.kind == .Hunk { continue }
+            if line.kind == .Add { added += 1 }
+            if line.kind == .Remove { removed += 1 }
+            result.lines.push(PatchLine { start: base + line.start, end: base + line.end, ..line })
+        }
+        // Keep the complete raw patch when any file cannot be represented.
+        if added + removed == 0 || (count > 1 && path.is_empty()) { return .None }
+        result.paths.push(move path)
+        let first = start
+        while first < result.lines.len() {
+            let end = std.num.min(first + REVIEW_LINES, result.lines.len())
+            result.pages.push(ApprovalPage { file: n, start: first, end, added, removed })
+            first = end
+        }
+    }
     .Some(move result)
 }
 
@@ -40,16 +90,17 @@ priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     let .Some(patch) = row.patch else { return }
     let .Some(item) = row.item else { return }
     let .ApprovalRequest { diff: .Some(source), resources, .. } = item.body else { return }
-    let title = if resources.is_empty() { "Proposed changes" } else { std.text.join(resources, ", ") }
-    let end = std.num.min(patch.lines.len(), patch.start + REVIEW_LINES)
+    let page = patch.pages[patch.page]
+    let path = patch.paths[page.file]
+    let title = if !path.is_empty() { path.clone() } else if resources.is_empty() { "Proposed changes" } else { std.text.join(resources, ", ") }
     v.row("summary", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.ink2)
         ftll.design.paragraph(mut v, t, "path", title, t.ink, ftll.design.TEXT_CODE)
-        ftll.design.label(mut v, t, "added", "+${patch.added}", ftll.design.TEXT_UI_STRONG, t.ok)
-        ftll.design.label(mut v, t, "removed", "−${patch.removed}", ftll.design.TEXT_UI_STRONG, t.failure)
+        ftll.design.label(mut v, t, "added", "+${page.added}", ftll.design.TEXT_UI_STRONG, t.ok)
+        ftll.design.label(mut v, t, "removed", "−${page.removed}", ftll.design.TEXT_UI_STRONG, t.failure)
     }
     v.col("changes", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
-        for i in patch.start..end {
+        for i in page.start..page.end {
             let line = patch.lines[i]
             let fill = match line.kind { .Add => t.add_bg, .Remove => t.del_bg, _ => t.well }
             let ink = match line.kind { .Add => t.ok, .Remove => t.failure, _ => t.ink2 }
@@ -62,11 +113,13 @@ priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
             }
         }
     }
-    if patch.lines.len() > REVIEW_LINES {
+    if patch.pages.len() > 1 {
         v.row("pages", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            if patch.start > 0 { ftll.design.button(mut v, t, "back", "Previous", respond(inbox, row.revision, .Patch(patch.start - REVIEW_LINES))) }
-            ftll.design.label(mut v, t, "range", "${patch.start + 1}–$end of ${patch.lines.len()}", ftll.design.TEXT_UI, t.ink2)
-            if end < patch.lines.len() { ftll.design.button(mut v, t, "next", "Next", respond(inbox, row.revision, .Patch(end))) }
+            if patch.page > 0 { ftll.design.button(mut v, t, "back", "Previous", respond(inbox, row.revision, .Patch(patch.page - 1))) }
+            let range = "Page ${patch.page + 1} of ${patch.pages.len()}"
+            if patch.paths.len() > 1 { range.push(" · File ${page.file + 1} of ${patch.paths.len()}") }
+            ftll.design.label(mut v, t, "range", range, ftll.design.TEXT_UI, t.ink2)
+            if patch.page + 1 < patch.pages.len() { ftll.design.button(mut v, t, "next", "Next", respond(inbox, row.revision, .Patch(patch.page + 1))) }
         }
     }
 }

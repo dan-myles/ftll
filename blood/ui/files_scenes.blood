@@ -80,9 +80,41 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     } else {
         .ApprovalRequest { approval: approval.clone(), kind: if edit { .FileEdit } else { .Command },
             action: if edit { "Edit the workspace file" } else { "Run this command now" },
-            resources: if edit { ["src/store.rs"] } else { ["git push -u origin feat/wal"] },
+            resources: if edit { ["apps/daemon/src/store/mod.rs", "apps/daemon/src/store/checkpoint.rs"] } else { ["git push -u origin feat/wal"] },
             always: if edit { ["*"] } else { ["git push *"] },
-            diff: if edit { .Some("Index: src/store.rs\n===================================\n--- src/store.rs\n+++ src/store.rs\n@@ -12,2 +12,2 @@\n fn configure() {\n-    journal_mode = DELETE;\n+    journal_mode = WAL;") } else { .None }
+            diff: if edit { .Some(r#"Index: apps/daemon/src/store/mod.rs
+===================================================================
+--- apps/daemon/src/store/mod.rs
++++ apps/daemon/src/store/mod.rs
+@@ -64,4 +64,5 @@
+     fn init(mut conn: Connection) -> Result<Self> {
+-        conn.pragma_update(None, "journal_mode", "DELETE")?;
++        conn.pragma_update(None, "journal_mode", "WAL")?;
++        conn.pragma_update(None, "synchronous", "NORMAL")?;
+         conn.pragma_update(None, "foreign_keys", "ON")?;
+         migrations::migrate(&mut conn)?;
+Index: apps/daemon/src/store/checkpoint.rs
+===================================================================
+--- /dev/null
++++ apps/daemon/src/store/checkpoint.rs
+@@ -0,0 +1,16 @@
++//! Folds the write-ahead log back into the database at startup.
++
++use rusqlite::Connection;
++/// Checkpoints the WAL so it doesn't grow across restarts.
++pub fn on_start(conn: &Connection) -> rusqlite::Result<()> {
++    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn a_fresh_database_checkpoints() {
++        let conn = rusqlite::Connection::open_in_memory().unwrap();
++        super::on_start(&conn).unwrap();
++    }
++}
+"#) } else { .None }
         }
     }
     let request = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "decision" }, thread: app.thread.clone(), ordinal: 2, status: .Running, body }

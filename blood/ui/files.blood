@@ -46,6 +46,7 @@ priv struct FileRow {
 
 priv struct Browser {
     scope: Option<ftll.protocol.FilesScope> = .None
+    favorite: Option<(u64, u64)> = .None
     mode: BrowserMode = .Folder
     dir: str = ""
     query: str = ""
@@ -86,6 +87,7 @@ pub enum FileAction {
     Save(u64)
     Discard(u64)
     Cancel(u64)
+    Favorite(u64)
     Editors(u64)
     External(u64, str)
     Copy(u64)
@@ -106,6 +108,7 @@ priv fn file_query(mut app: App, move command: ftll.protocol.FilesCommand) {
 }
 
 priv fn browser_reset(mut b: Browser, mode: BrowserMode) {
+    b.favorite = .None
     b.expanding = .None
     b.restoring = .None
     b.mode = mode
@@ -141,7 +144,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         if !(action is .Folder || action is .Grep || action is .Config) { return }
     }
     if action is .Zoom || action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Copy
-        || action is .Save || action is .Discard || action is .Cancel || action is .Editors || action is .External {
+        || action is .Save || action is .Discard || action is .Cancel || action is .Favorite || action is .Editors || action is .External {
         edit_document(mut app, move action)
         return
     }
@@ -247,8 +250,14 @@ priv fn edit_document(mut app: App, move action: FileAction) {
                 app.files.browser.status = ""
             }
         }
+        .Favorite(serial) if serial == id && doc.draft.is_none() => {
+            file_query(mut app, .Editors { scope })
+            app.files.browser.favorite = .Some((app.serial, id))
+        }
         .Editors(serial) if serial == id => file_query(mut app, .Editors { scope })
-        .External(serial, editor) if serial == id => {
+        .External(serial, editor) if serial == id && doc.draft.is_none() => {
+            app.files.last_editor = editor.clone()
+            doc.editors.clear()
             let line = app.files.browser.line
             file_query(mut app, .Open { scope, path, editor, line: if line == 0 { .None } else { .Some(line) } })
         }
@@ -292,6 +301,12 @@ priv fn edit_document(mut app: App, move action: FileAction) {
     app.files.browser.doc = .Some(move doc)
 }
 
+priv fn favorite_editor(editors: Vec<ftll.protocol.Editor>, chosen: str, last: str) -> Option<str> {
+    for editor in editors { if editor.id == chosen { return .Some(editor.id.clone()) } }
+    for editor in editors { if editor.id == last { return .Some(editor.id.clone()) } }
+    if editors.is_empty() { .None } else { .Some(editors[0].id.clone()) }
+}
+
 priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Reply>, error: str) {
     if app.files.browser.doc is .Some(doc) && doc.draft is .Some(d) && (d.saving == .Some(id) || d.check == .Some(id)) {
         let .Some(owned) = std.mem.replace(mut app.files.browser.doc, .None) else { return }
@@ -330,6 +345,17 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
     if app.files.browser.request != .Some(id) { return }
     app.files.browser.request = .None
     app.files.browser.status = error.clone()
+    let favorite = std.mem.replace(mut app.files.browser.favorite, .None)
+    if favorite is .Some((request, serial)) && request == id && reply is .Some(.Workspace(.Editors { editors })) {
+        if app.files.browser.mode != .Document || app.files.browser.scope != .Some(browser_scope(app))
+            || !(app.nav.panel is .Some(panel) && panel.area == .Files) || app.nav.sheet.is_some()
+            || !(app.files.browser.doc is .Some(doc) && doc.serial == serial && doc.draft.is_none()) { return }
+        let chosen = device_selection(app.preferences, "editor.default")
+        if favorite_editor(editors, chosen, app.files.last_editor) is .Some(editor) {
+            edit_document(mut app, .External(serial, editor))
+        } else { app.files.browser.status = "No editors available on this machine" }
+        return
+    }
     let .Some(value) = reply else { app.files.browser.expanding = .None; return }
     let pending = std.mem.replace(mut app.files.browser.restoring, .None)
     browser_reply(mut app.files.browser, id, value)

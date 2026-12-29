@@ -659,6 +659,10 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             return 0
         }
         for event in desktop_events(registered == 0, windows != r.open_count(), probe) {
+            if event is .Files(handle, x, y, paths) {
+                route_file_drop(mut desk, mut r, handle, x, y, paths)
+                continue
+            }
             if event is .Pinch(handle, amount) {
                 for i in 0..desk.pages.len() {
                     let id = desk.pages[i].id
@@ -672,7 +676,6 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             }
             let .Text(value) = event else { continue }
             let action: Action = if value == "new-window" { .Open(focused) }
-                else if value.starts_with("/") { .Page { id: focused, msg: .Drop(value.clone()) } }
                 else { continue }
             let _ = r.send(mut desk, focused, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
             r.wake_now()

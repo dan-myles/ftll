@@ -150,6 +150,7 @@ priv fn suspend_requests(mut requests: Requests, mut revision: u64) {
         requests.rows[i].choice = .None
         requests.rows[i].highlight = .None
         requests.rows[i].reading = .None
+        requests.rows[i].drops.clear()
         if selected { requests.selected = .Some(revision) }
     }
 }

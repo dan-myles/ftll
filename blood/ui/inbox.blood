@@ -81,7 +81,7 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
     if action is .Patch(start) {
         if r.selected == .Some(revision) && std.mem.replace(mut r.rows[i].patch, .None) is .Some(patch) {
-            if start < patch.lines.len() && start % REVIEW_LINES == 0 { patch.start = start }
+            if start < patch.pages.len() { patch.page = start }
             r.rows[i].patch = .Some(move patch)
         }
         return .None

@@ -37,7 +37,7 @@ priv fn decision_visible(app: App) -> bool {
 priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
     let t = app.theme
     let id = row.revision
-    let keys = app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
+    let keys = !app.preferences.connection.card && app.side.menu == .None && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
         && app.models.picker == .Closed && !app.find.open && (inbox || (decision_visible(app) && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
     if inbox && row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(thread.clone())) }
     if row.sending.is_some() { ftll.design.label(mut v, t, "sending", "Sending…", ftll.design.TEXT_UI, t.ink2); return }
@@ -92,30 +92,32 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
             let cursor: u64 = 0
             for i in 0..questions.len() {
                 let q = questions[i]
-                if !q.question.is_empty() { ftll.design.paragraph(mut v, t, "question-$i", q.question, t.ink, ftll.design.TEXT_READ_STRONG) }
-                if q.multiple { ftll.design.label(mut v, t, "multiple-$i", "Pick any", ftll.design.TEXT_UI, t.ink2) }
-                for n in 0..q.options.len() {
-                    let option = q.options[n]
-                    if row.review.candidate && row.review.oid.is_empty() && option.value == ftll.protocol.autopilot.ALLOW { continue }
-                    let focused = row.highlight == .Some((i, n))
-                    if focused { cursor = stops.len() }
-                    stops.push((i, n))
-                    option_row(mut v, t, "option-$i-$n", if focused { "›  ${option.label}" } else { option.label.clone() }, option.description.clone() ?? "", row.fields[i].picked.contains(n), respond(inbox, id, .Choose(i, n)), q.multiple)
-                    if row.card is .Some(card) && n < card.options.len() && card.options[n].label == option.label
-                        && card.options[n].diagram is .Some(diagram) {
-                        let compared = v.width() >= 800.0 && diagram is .Mermaid { source } && !decision_flow(source).is_empty()
-                        if !compared {
-                            v.col("evidence-$i-$n", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                                decision_diagram(mut v, t, diagram)
+                v.col("answer-$i", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    if !q.question.is_empty() { ftll.design.paragraph(mut v, t, "question-$i", q.question, t.ink, ftll.design.TEXT_READ_STRONG) }
+                    if q.multiple { ftll.design.label(mut v, t, "multiple-$i", "Pick any", ftll.design.TEXT_UI, t.ink2) }
+                    for n in 0..q.options.len() {
+                        let option = q.options[n]
+                        if row.review.candidate && row.review.oid.is_empty() && option.value == ftll.protocol.autopilot.ALLOW { continue }
+                        let focused = row.highlight == .Some((i, n))
+                        if focused { cursor = stops.len() }
+                        stops.push((i, n))
+                        option_row(mut v, t, "option-$i-$n", if focused { "›  ${option.label}" } else { option.label.clone() }, option.description.clone() ?? "", row.fields[i].picked.contains(n), respond(inbox, id, .Choose(i, n)), q.multiple)
+                        if row.card is .Some(card) && n < card.options.len() && card.options[n].label == option.label
+                            && card.options[n].diagram is .Some(diagram) {
+                            let compared = v.width() >= 800.0 && diagram is .Mermaid { source } && !decision_flow(source).is_empty()
+                            if !compared {
+                                v.col("evidence-$i-$n", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                                    decision_diagram(mut v, t, diagram)
+                                }
                             }
                         }
+                        if keys && i == 0 && n < 9 { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods { ctrl: true }, respond(inbox, id, .Choose(i, n))) }
                     }
-                    if keys && i == 0 && n < 9 { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods { ctrl: true }, respond(inbox, id, .Choose(i, n))) }
-                }
-                if q.custom {
-                    if row.item.is_some() { answer_files(mut v, t, row, inbox, i) }
-                    ftll.design.field(mut v, t, "custom-$i", "Or type your own", row.fields[i].custom, { move s => respond(inbox, id, .Write(i, move s)) })
-                    v.on_key(.Enter, ui.Mods {}, respond(inbox, id, .Submit))
+                    if q.custom {
+                        if row.item.is_some() { answer_files(mut v, t, row, inbox, i) }
+                        ftll.design.field(mut v, t, "custom-$i", "Or type your own", row.fields[i].custom, { move s => respond(inbox, id, .Write(i, move s)) })
+                        v.on_key(.Enter, ui.Mods {}, respond(inbox, id, .Submit))
+                    }
                 }
             }
             if keys && !stops.is_empty() {
@@ -290,7 +292,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
 }
 
 pub fn files_composer_enter(app: App) -> Msg {
-    if !files_waiting(app) || !decision_visible(app) || app.connection != "Connected" || !app.draft.is_empty() || !app.attachments.is_empty()
+    if app.terminal.is_some() || app.preferences.connection.card || app.side.menu != .None || !files_waiting(app) || !decision_visible(app) || app.connection != "Connected" || !app.draft.is_empty() || !app.attachments.is_empty()
         || !app.quote.is_empty() || has_conversation(app) || app.editing.is_some() || app.palette.open || app.review.is_some()
         || app.models.picker != .Closed || app.find.open || app.nav.sheet.is_some() || app.nav.page.is_some() || app.nav.panel.is_some() { return .Submit }
     let .Some(i) = decision_current(app.files.inline) else { return .Submit }

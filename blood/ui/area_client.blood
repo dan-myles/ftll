@@ -15,6 +15,7 @@ pub fn area_import(mut app: App, area: Area) -> u64 {
 
 pub enum AreaOp {
     ChooseAnswerFile(u64, u64)
+    ReadAnswerFile(u64, u64, str)
     Import(u64)
     Command(u64, ftll.protocol.Command)
     Get(u64, ftll.protocol.BlobId)

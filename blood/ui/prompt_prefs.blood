@@ -135,7 +135,15 @@ priv fn send_action(app: App, alternate: bool) -> Msg {
 
 priv fn prompt_keys(app: App, mut v: ui.View<Msg>) {
     let enter = files_composer_enter(app)
-    if !(enter is .Submit) { v.on_key(.Enter, ui.Mods {}, move enter) }
+    if !(enter is .Submit) {
+        if enter is .Files(.Answer(false, rev, .Permit(_))) {
+            v.on_key(.Escape, ui.Mods {}, respond(false, rev, .Deny))
+            if decision_index(app.files.inline, rev) is .Some(i) && app.files.inline.rows[i].ask is .Permit { always, .. } && !always.is_empty() {
+                v.on_key(.Enter, ui.Mods { shift: true }, respond(false, rev, .Permit(.Always)))
+            }
+        }
+        v.on_key(.Enter, ui.Mods {}, move enter)
+    }
     else if !app.prompts.mod_enter { v.on_key(.Enter, ui.Mods {}, send_action(app, false)) }
     v.on_key(.Enter, ui.Mods { cmd: true }, send_action(app, !app.prompts.mod_enter))
     if app.prompts.mod_enter { v.on_key(.Enter, ui.Mods { cmd: true, shift: true }, send_action(app, true)) }

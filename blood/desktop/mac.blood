@@ -64,6 +64,11 @@ pub extern service Cocoa {
     @objc("delegate") fn delegate(obj: Object) -> Object
     @objc("windows") fn windows(obj: Object) -> Object
     @objc("registerForDraggedTypes:") fn register(obj: Object, types: Object)
+    @objc("draggingDestinationWindow") fn drop_window(info: Object) -> Object
+    fn drop_point(info: Object, sel: Selector) -> Point = "objc_msgSend"
+    @objc_class("NSNumber") fn number() -> Class
+    @objc("numberWithDouble:") fn decimal(cls: Class, value: f64) -> Object
+    @objc("doubleValue") fn double_value(obj: Object) -> f64
     @objc("draggingPasteboard") fn pasteboard(obj: Object) -> Object
     @objc("propertyListForType:") fn property(obj: Object, kind: Object) -> Object
     @objc("mainMenu") fn bar(obj: Object) -> Object
@@ -101,7 +106,7 @@ pub fn magnify_map(_receiver: Object, _cmd: Selector, event: Object) {
     provide { Cocoa } { Cocoa.push(queue(), event) }
 }
 
-priv enum DesktopEvent { Text(str), Pinch(u64, f32) }
+priv enum DesktopEvent { Text(str), Pinch(u64, f32), Files(u64, f32, f32, Vec<str>) }
 
 @c_fn("ftll_enter")
 pub fn enter_files(_receiver: Object, _cmd: Selector, info: Object) -> u64 {
@@ -122,7 +127,16 @@ pub fn drop_files(_receiver: Object, _cmd: Selector, info: Object) -> u8 {
         for i in 0..count {
             if Cocoa.instance(Cocoa.get(paths, i), Cocoa.string()) == 0 { return 0 }
         }
-        for i in 0..count { Cocoa.push(pending, Cocoa.get(paths, i)) }
+        // Preserve the destination and point before AppKit retires the drag.
+        let window = Cocoa.drop_window(info)
+        let point = Cocoa.drop_point(info, Cocoa.sel_register(c"draggingLocation"))
+        let frame = Cocoa.frame(Cocoa.content(window), Cocoa.sel_register(c"bounds"))
+        let batch = Cocoa.empty(Cocoa.queue())
+        Cocoa.push(batch, Cocoa.delegate(window))
+        Cocoa.push(batch, Cocoa.decimal(Cocoa.number(), point.x))
+        Cocoa.push(batch, Cocoa.decimal(Cocoa.number(), frame.h - point.y))
+        Cocoa.push(batch, paths)
+        Cocoa.push(pending, batch)
         1
     }
 }
@@ -192,6 +206,16 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<DesktopEv
             let event = Cocoa.get(pending, i)
             if Cocoa.instance(event, Cocoa.string()) != 0 {
                 events.push(.Text(Cocoa.bytes(event).to_str() ?? ""))
+            } else if Cocoa.instance(event, Cocoa.array()) != 0 {
+                let files = Cocoa.get(event, 3)
+                let paths: Vec<str> = []
+                for n in 0..Cocoa.count(files) {
+                    let path = Cocoa.bytes(Cocoa.get(files, n)).to_str() ?? ""
+                    if path.starts_with("/") { paths.push(move path) }
+                }
+                let x = Cocoa.double_value(Cocoa.get(event, 1)).to_f32()
+                let y = Cocoa.double_value(Cocoa.get(event, 2)).to_f32()
+                events.push(.Files(Cocoa.handle(Cocoa.get(event, 0)), x, y, move paths))
             } else if Cocoa.get_class(c"UiWinDelegate") is .Some(cls) {
                 let target = Cocoa.delegate(Cocoa.event_window(event))
                 if Cocoa.instance(target, cls) != 0 {

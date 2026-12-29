@@ -47,11 +47,96 @@ priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inb
     if row.reading is .Some((_, active)) {
         if field == active { ftll.design.label(mut v, t, "reading-$field", "Reading file…", ftll.design.TEXT_UI, t.ink2) }
     } else {
-        ftll.design.button(mut v, t, "add-$field", "Attach file", respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "add-$field", "Attach file or drop here", respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet })
     }
     for n in 0..row.fields[field].files.len() {
         if row.fields[field].files[n] is .Inline { name, .. } {
             ftll.design.button(mut v, t, "remove-$field-$n", "Remove $name", respond(inbox, row.revision, .RemoveFile(field, n)))
         }
     }
+}
+
+// Hit-test the presented request, including its revision and scroll clips.
+// A drop over the composer still belongs to the composer.
+pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec<str>) -> Option<Msg> {
+    let shell = ui.key("page").child("layers").child("shell")
+    if app.preferences.connection.card || app.side.menu != .None || app.nav.sheet.is_some() || app.palette.open || app.preferences.open || app.review.is_some() || app.models.picker != .Closed { return .None }
+    let inbox = app.nav.page is .Some(page) && page.area == .Files && page.path == "inbox"
+    if !inbox && app.nav.page.is_some() { return .None }
+    let r = if inbox { app.files.inbox } else { app.files.inline }
+    let .Some(i) = decision_current(r) else { return .None }
+    let row = r.rows[i]
+    let .Questions(questions) = row.ask else { return .None }
+    if row.item.is_none() || row.stale || row.sending.is_some() { return .None }
+    let rev = row.revision
+    let clip = if inbox {
+        shell.child("area-page").child("inbox").child("detail-$rev")
+    } else {
+        let viewport = shell.child("thread").child("body").child("viewport")
+        if !(scene.rect_of(viewport) is .Some(rect) && rect.contains(x, y)) { return .None }
+        let list = if app.transcript.messages.is_empty() || app.transcript.scroll >= app.transcript.heights.total() { "decision" } else { "messages" }
+        viewport.child(list).child("inline-$rev").child("content")
+    }
+    if !(scene.rect_of(clip) is .Some(rect) && rect.contains(x, y)) { return .None }
+    let card = clip.child("request-$rev")
+    for n in 0..questions.len() {
+        if !questions[n].custom { continue }
+        if scene.rect_of(card.child("answer-$n")) is .Some(box) && box.contains(x, y) {
+            return .Some(respond(inbox, rev, .DropFiles(n, paths.clone())))
+        }
+    }
+    .None
+}
+
+priv fn drop_answer_files(mut app: App, inbox: bool, rev: u64, field: u64, paths: Vec<str>) {
+    if paths.is_empty() { return }
+    let serial = app.serial + 1
+    let left = if inbox { begin_drop(mut app.files.inbox, rev, field, serial, paths) }
+        else { begin_drop(mut app.files.inline, rev, field, serial, paths) }
+    if left is .Some(room) {
+        app.serial = serial
+        app.area_pending.insert(serial, .Files)
+        app.area_ops.push(.ReadAnswerFile(serial, room, paths[0].clone()))
+    }
+}
+
+priv fn begin_drop(mut r: Requests, rev: u64, field: u64, serial: u64, paths: Vec<str>) -> Option<u64> {
+    let .Some(i) = decision_current(r) else { return .None }
+    if r.rows[i].revision != rev { return .None }
+    let count = paths.len()
+    for answer in r.rows[i].fields { count += answer.files.len() }
+    if count > ftll.protocol.MAX_ATTACHMENTS { r.rows[i].error = "Too many attachments."; return .None }
+    let left = begin_file(mut r, rev, field, serial)?
+    r.rows[i].drops = [paths[n].clone() for n in 1..paths.len()]
+    .Some(left)
+}
+
+// Serialize device reads so each one uses the remaining byte allowance.
+priv fn answer_file_result(mut app: App, serial: u64, file: Option<ftll.protocol.Attachment>, reason: str) -> bool {
+    for inbox in [false, true] {
+        let next = if inbox { finish_drop(mut app.files.inbox, serial, file, reason) }
+            else { finish_drop(mut app.files.inline, serial, file, reason) }
+        if next is .Some((rev, field, paths)) {
+            if !paths.is_empty() { drop_answer_files(mut app, inbox, rev, field, paths) }
+            return true
+        }
+    }
+    false
+}
+
+priv fn finish_drop(mut r: Requests, serial: u64, file: Option<ftll.protocol.Attachment>, reason: str) -> Option<(u64, u64, Vec<str>)> {
+    for i in 0..r.rows.len() {
+        let .Some((read, field)) = r.rows[i].reading else { continue }
+        if read != serial { continue }
+        let paths = std.mem.replace(mut r.rows[i].drops, [])
+        let _ = finish_file(mut r, serial, file, reason)
+        if !r.rows[i].error.is_empty() || file.is_none() { paths.clear() }
+        return .Some((r.rows[i].revision, field, move paths))
+    }
+    .None
+}
+
+pub fn composer_drop_allowed(app: App, inside: bool) -> bool {
+    app.nav.sheet.is_none() && app.nav.page.is_none() && !app.palette.open && !app.preferences.open && app.review.is_none()
+        && !app.preferences.connection.card && app.side.menu == .None && (inside || !files_waiting(app))
 }

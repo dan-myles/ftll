@@ -18,6 +18,7 @@ pub struct FilesArea {
     image_serial: Option<u64> = .None
     picture: Option<ftll.design.Art> = .None
     finder: Browser = Browser {}
+    last_editor: str = ""
     browser: Browser = Browser {}
     revision: u64 = 0
     inline: Requests = Requests {}
@@ -55,6 +56,10 @@ priv fn files_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "feedback.open", title: "Feedback", command: .Area(.Files, 8) })
     entries.push(CommandEntry { id: "repo.scripts", title: "Project scripts", command: .Area(.Files, 6) })
     entries.push(CommandEntry { id: "repo.clone", title: "Clone repository", command: .Area(.Files, 7) })
+    if app.nav.panel is .Some(panel) && panel.area == .Files && app.nav.sheet.is_none()
+        && app.files.browser.mode == .Document && app.files.browser.doc is .Some(doc) && doc.draft.is_none() {
+        entries.push(CommandEntry { id: "editor.openFavorite", title: "Open file in favorite editor", command: .Area(.Files, 11), chord: 'o', shortcut: "⌘O" })
+    }
     entries.push(CommandEntry { id: "files.tree", title: "Show files", command: .Area(.Files, 2) })
     entries.push(CommandEntry { id: "files.goto", title: "Go to file", command: .Area(.Files, 3), chord: 'p', shortcut: "⌘P" })
     entries.push(CommandEntry { id: "files.grep", title: "Search in files", command: .Area(.Files, 4), chord: 'f', shift: true, shortcut: "⇧⌘F" })
@@ -84,6 +89,10 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
     let review = action is .Patch || action is .Select || action is .Next || action is .Choose || action is .Write
     if !review && app.connection != "Connected" { return }
     if !inbox && app.files.thread != app.thread.value { return }
+    if action is .DropFiles(field, paths) {
+        drop_answer_files(mut app, inbox, id, field, paths)
+        return
+    }
     if action is .Attach(field) {
         let serial = app.serial + 1
         let room = if inbox { begin_file(mut app.files.inbox, id, field, serial) }
@@ -108,6 +117,12 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
     match move msg {
         .Recovery(rev, i, .Resume) => resume_copy(mut app, rev, i, mut cmds)
         .Recovery(rev, i, action) => recovery_action(mut app, rev, i, action)
+        .Command(11) => {
+            if app.nav.panel is .Some(panel) && panel.area == .Files && app.nav.sheet.is_none()
+                && app.files.browser.mode == .Document && app.files.browser.doc is .Some(doc) && doc.draft.is_none() {
+                browse(mut app, .Favorite(doc.serial), mut cmds)
+            }
+        }
         .Command(10) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "recover" }))
         .Overview(action) => queue_overview(mut app, action)
         .Review(rev, action) => request_review(mut app, rev, move action)
@@ -258,8 +273,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.inbox = Requests { notice: reason.clone() }
         }
         .AnswerFile(id, file) => {
-            let _ = finish_file(mut app.files.inline, id, file, "")
-            let _ = finish_file(mut app.files.inbox, id, file, "")
+            let _ = answer_file_result(mut app, id, file, "")
         }
         .Failed(id, reason) if app.files.finder.request == .Some(id) => {
             app.files.finder.request = .None
@@ -271,7 +285,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             browser_reply(mut app.files.finder, id, reply)
         }
         .Failed(id, reason) => {
-            if finish_file(mut app.files.inline, id, .None, reason) || finish_file(mut app.files.inbox, id, .None, reason) { return }
+            if answer_file_result(mut app, id, .None, reason) { return }
             if trust_result(mut app, id, reason) { return }
             if app.files.overview.pending == .Some(id) { app.files.overview.pending = .None; app.files.overview.error = reason.clone(); return }
             if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = reason.clone(); return }

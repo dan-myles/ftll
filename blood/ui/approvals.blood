@@ -35,6 +35,7 @@ priv struct Ticket {
     choice: Option<u64> = .None
     stale: bool = false
     reading: Option<(u64, u64)> = .None
+    drops: Vec<str> = []
     sending: Option<u64> = .None
     error: str = ""
 }
@@ -53,6 +54,7 @@ pub enum DecisionAction {
     Choose(u64, u64)
     Write(u64, str)
     Attach(u64)
+    DropFiles(u64, Vec<str>)
     RemoveFile(u64, u64)
     Submit
     Deny
