@@ -8,7 +8,7 @@ shell routes these to Construct pages `construct`, `swarms` and
 | Rust under ftll-ui/src | Blood under blood/ui | Remaining work |
 | --- | --- | --- |
 | chief/mod, shell, view, pause | area_construct, construct_view | Editor formatting. The shared footer opens the existing Scripts restore review for the selected turn. Verify applying and undoing a restore in a disposable checkout. |
-| chief/canvas and children | ftll.canvas.Session, construct_live and construct_view | Verify pointer resizing in a window. Run and swarm cost history, image bindings and the remaining motion differences in the canvas port. |
+| chief/canvas and children | ftll.canvas.Session, construct_live, construct_history and construct_view | Verify pointer resizing in a window. Image bindings and the remaining motion differences in the canvas port. |
 | chief/brief, scenes | construct_scenes, construct_brief, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
 | captains/mod, directory, view, form, create, repositories | swarms, captain_settings | Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
@@ -17,6 +17,12 @@ shell routes these to Construct pages `construct`, `swarms` and
 | details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Child forks, change history and linked task navigation remain. |
 | visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. Expanded HTML scales the cached render. The desktop writer checks the PNG and uses an atomic replacement. |
 | three_d/mod, view, scenes | construct_stage | Verify reopening and orbit with a live renderer. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
+
+The canvas reads run measurements and swarm costs from the last 64 items of
+up to 128 recently viewed threads in this window. It counts the latest reported
+cost per run once, even if a worker is also a captain session. A thread never
+loaded on this device contributes no readings. An isolated probe exercised
+repeated reports, overlapping crew and session IDs, and the 64-item cutoff.
 
 The desktop image worker builds the canvas background, lays out charts and decodes visual and
 scene PNGs off the UI thread. Snapshots run the same work synchronously.

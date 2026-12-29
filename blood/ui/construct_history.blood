@@ -1,0 +1,176 @@
+namespace ftll.ui
+
+// Retain the measurements for the last 64 items of each recently viewed
+// thread. Text, tool inputs and attachments stay in the active transcript.
+pub struct CanvasHistory {
+    threads: Map<ftll.protocol.ThreadId,RunWindow> = Map.new()
+    order: Vec<ftll.protocol.ThreadId> = []
+    dirty: bool = false
+    second: i64 = 0
+}
+
+pub struct RunWindow {
+    run: Option<ftll.protocol.Run> = .None
+    samples: Vec<RunSample> = []
+}
+
+pub struct RunSample {
+    ordinal: u64
+    run: str = ""
+    progress: Option<f32> = .None
+    tokens: Option<f32> = .None
+    cost: Option<f64> = .None
+    time: i64 = 0
+}
+
+priv fn run_sample(item: ftll.protocol.TurnItem) -> RunSample {
+    let sample = RunSample { ordinal: item.ordinal }
+    if item.parent.is_some() { return sample }
+    let .Some(run) = item.run else { return sample }
+    match item.body {
+        .Usage { usage } => {
+            sample.run = run.value.clone()
+            sample.tokens = .Some(usage.input.to_f32() + usage.output.to_f32() + usage.cache_read.to_f32() +
+                usage.cache_write.to_f32() + usage.reasoning.to_f32())
+            if usage.cost.is_finite() && usage.cost >= 0.0 { sample.cost = .Some(usage.cost) }
+            sample.time = item.ended_at ?? (item.started_at ?? 0)
+        }
+        .TodoList { todos } if !todos.is_empty() => {
+            let done: u64 = 0
+            for todo in todos { if todo.status == .Completed { done += 1 } }
+            sample.run = run.value.clone()
+            sample.progress = .Some(done.to_f32() / todos.len().to_f32())
+        }
+        _ => ()
+    }
+    move sample
+}
+
+priv fn history_load(mut h: CanvasHistory, snapshot: ftll.protocol.ThreadSnapshot) {
+    let thread = snapshot.thread.id
+    let w = RunWindow {}
+    let n = snapshot.items.len()
+    for i in (if n > 64 { n - 64 } else { 0 })..n { w.samples.push(run_sample(snapshot.items[i])) }
+    if !snapshot.runs.is_empty() { w.run = .Some(snapshot.runs[snapshot.runs.len() - 1].clone()) }
+    for i in 0..h.order.len() {
+        if h.order[i] == thread && (try h.order.remove(i)).is_ok() { break }
+    }
+    if h.order.len() >= 128 && (try h.order.remove(0)) is .Ok(old) { let _ = h.threads.remove(old) }
+    h.order.push(thread.clone())
+    h.threads.insert(thread.clone(), move w)
+    h.dirty = true
+}
+
+priv fn history_apply(mut h: CanvasHistory, event: ftll.protocol.Event, now: i64) {
+    let id = match event {
+        .Core(.RunStarted { run }) => run.thread.clone()
+        .Core(.RunFinished { thread, .. }) => thread.clone()
+        .Core(.ItemUpserted { item }) => item.thread.clone()
+        .Core(.ThreadDeleted { thread }) => { if h.threads.remove(thread).is_some() { h.dirty = true }; return }
+        _ => return
+    }
+    let .Some(w) = h.threads.remove(id) else { return }
+    match event {
+        .Core(.RunStarted { run }) => { w.run = .Some(run.clone()); h.dirty = true }
+        .Core(.RunFinished { run, outcome_, .. }) => {
+            if w.run is .Some(last) && run == last.id {
+                w.run = .Some(ftll.protocol.Run { status: outcome_.status(), ended_at: .Some(now), ..last.clone() })
+                h.dirty = true
+            }
+        }
+        .Core(.ItemUpserted { item }) => {
+            let i = w.samples.len()
+            while i > 0 && w.samples[i - 1].ordinal >= item.ordinal { i -= 1 }
+            if i < w.samples.len() && w.samples[i].ordinal == item.ordinal {
+                if !w.samples[i].run.is_empty() || item.body is .Usage || item.body is .TodoList {
+                    w.samples[i] = run_sample(item)
+                    h.dirty = true
+                }
+            } else if i > 0 || w.samples.len() < 64 {
+                let sample = run_sample(item)
+                if !sample.run.is_empty() { h.dirty = true }
+                w.samples.push(move sample)
+                if i + 1 < w.samples.len() { w.samples.sort_by { a,b => a.ordinal.cmp(b.ordinal) } }
+                if w.samples.len() > 64 && (try w.samples.remove(0)) is .Ok(old) && !old.run.is_empty() { h.dirty = true }
+            }
+        }
+        _ => ()
+    }
+    h.threads.insert(move id, move w)
+}
+
+@derive(Copy) priv struct CostPoint { at: i64, cost: f64, order: u64 }
+
+priv fn cost_samples(h: CanvasHistory, thread: ftll.protocol.ThreadId, mut seen: Set<ftll.protocol.ThreadId>, mut points: Vec<CostPoint>) {
+    if seen.contains(thread) { return }
+    let _ = seen.insert(thread.clone())
+    let .Some(w) = h.threads.get_view(thread) else { return }
+    let runs: Set<str> = Set.new()
+    for i in 0..w.samples.len() {
+        let s = w.samples[w.samples.len() - i - 1]
+        if s.cost is .Some(cost) && !runs.contains(s.run) {
+            let _ = runs.insert(s.run.clone())
+            points.push(CostPoint { at: s.time, cost, order: points.len() })
+        }
+    }
+}
+
+priv fn swarm_costs(mut live: ftll.canvas.Live, h: CanvasHistory, cap: ftll.protocol.captain.Captain) {
+    let seen: Set<ftll.protocol.ThreadId> = Set.new()
+    let points: Vec<CostPoint> = []
+    if cap.thread is .Some(thread) { cost_samples(h, thread, mut seen, mut points) }
+    for i in 0..std.num.min(16, cap.sessions.len()) { cost_samples(h, cap.sessions[cap.sessions.len() - 1 - i], mut seen, mut points) }
+    for i in 0..std.num.min(50, cap.crew.len()) { cost_samples(h, cap.crew[i].thread, mut seen, mut points) }
+    if points.is_empty() { return }
+    points.sort_by { a,b => a.at.cmp(b.at).then(b.order.cmp(a.order)) }
+    let limit = ftll.protocol.canvas.MAX_LIST
+    let sum: f64 = 0.0
+    let values: Vec<f32> = []
+    for i in (if points.len() > limit { points.len() - limit } else { 0 })..points.len() {
+        sum += points[i].cost
+        values.push(sum.to_f32())
+    }
+    live.numbers.insert("swarm:${cap.id.value}.spend", sum.to_f32())
+    live.series.insert("swarm:${cap.id.value}.history", move values)
+}
+
+priv fn forget_run(mut live: ftll.canvas.Live, id: ftll.protocol.ThreadId) {
+    for field in ["tokens", "elapsed", "progress"] { let _ = live.numbers.remove("run:${id.value}.$field") }
+}
+
+priv fn canvas_history(mut c: ConstructArea, now: i64) -> bool {
+    let refresh = c.history.dirty
+    if !refresh && (c.references.runs.is_empty() || now / 1000 == c.history.second) { return false }
+    c.history.second = now / 1000
+    c.history.dirty = false
+    let changed = false
+    for id in c.references.runs.items_view() {
+        if refresh { forget_run(mut c.session.state.live, id); changed = true }
+        let .Some(w) = c.history.threads.get_view(id) else { continue }
+        let .Some(run) = w.run else { continue }
+        if !refresh && run.ended_at.is_some() { continue }
+        let key = "run:${id.value}"
+        let elapsed = std.num.max(0, (run.ended_at ?? now) - run.started_at)
+        c.session.state.live.numbers.insert("$key.elapsed", elapsed.to_f32() / 1000.0)
+        changed = true
+        if !refresh { continue }
+        for sample in w.samples {
+            if sample.run != run.id.value { continue }
+            if sample.tokens is .Some(n) { c.session.state.live.numbers.insert("$key.tokens", n) }
+            if sample.progress is .Some(n) { c.session.state.live.numbers.insert("$key.progress", n) }
+        }
+        if run.status == .Completed { c.session.state.live.numbers.insert("$key.progress", 1.0) }
+    }
+    if refresh && !c.references.costs.is_empty() {
+        for id in c.references.costs.items_view() {
+            let _ = c.session.state.live.numbers.remove("swarm:$id.spend")
+            let _ = c.session.state.live.series.remove("swarm:$id.history")
+        }
+        for cap in c.hubs.captains {
+            if c.references.costs.contains(cap.id.value) { swarm_costs(mut c.session.state.live, c.history, cap) }
+        }
+        changed = true
+    }
+    if changed { c.session.state.observe(std.perf.now_ns() / 1000000) }
+    changed
+}

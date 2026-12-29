@@ -10,6 +10,7 @@ pub struct ConstructArea {
     details: Option<ftll.protocol.Thread> = .None
     size: ui.Size = ui.Size.new(0.0, 0.0)
     grip: Option<f32> = .None
+    history: CanvasHistory = CanvasHistory {}
     references: CanvasThreads = CanvasThreads {}
     session: ftll.canvas.Session = ftll.canvas.session()
     fleet_feed: u64 = 0
@@ -319,6 +320,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
 }
 
 priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
+    history_apply(mut app.construct.history, event, app.now_ms)
     if event is .Core(.ItemUpserted { item }) && item.thread == app.thread {
         visual_record(mut app, item, true)
         add_detail(mut app.construct.totals, item)
@@ -365,6 +367,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                     }
                 }
                 if app.construct.active { canvas_captains(mut app.construct.session.state.live, app.construct.hubs, value) }
+                app.construct.history.dirty = true
                 app.construct.hubs = value.clone()
             }
             if id == app.construct.queue_feed && item is .Plain(.Queue { value }) && !app.construct.pending.is_empty() {
@@ -409,6 +412,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             app.construct.swarm.projects = snapshot.projects.clone()
         }
         .Thread(snapshot) => {
+            history_load(mut app.construct.history, snapshot)
             if snapshot.thread.id == app.thread {
                 app.construct.details = .Some(snapshot.thread.clone())
                 visual_reset(mut app)

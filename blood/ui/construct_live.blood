@@ -4,19 +4,30 @@ namespace ftll.ui
 // indexed reads of the threads on this canvas.
 pub struct CanvasThreads {
     revision: Option<u64> = .None
+    costs: Set<str> = Set.new()
+    runs: Set<ftll.protocol.ThreadId> = Set.new()
     pulls: Set<str> = Set.new()
     refresh_pulls: bool = true
     ids: Set<ftll.protocol.ThreadId> = Set.new()
 }
 
+priv fn canvas_binding(mut refs: CanvasThreads, b: ftll.protocol.canvas.Binding) {
+    match b.source {
+        .Thread => { let _ = refs.ids.insert(ftll.protocol.ThreadId { value: b.id.clone() }) }
+        .Pr => { let _ = refs.pulls.insert(b.id.clone()) }
+        .Run => { let _ = refs.runs.insert(ftll.protocol.ThreadId { value: b.id.clone() }) }
+        .Swarm if b.field == "spend" || b.field == "history" => { let _ = refs.costs.insert(b.id.clone()) }
+        _ => ()
+    }
+}
+
 priv fn canvas_thread_refs(mut refs: CanvasThreads, value: ftll.protocol.canvas.Value) {
     match value {
-        .Live(b) if b.source == .Thread => { let _ = refs.ids.insert(ftll.protocol.ThreadId { value: b.id.clone() }) }
-        .Live(b) if b.source == .Pr => { let _ = refs.pulls.insert(b.id.clone()) }
+        .Live(b) => canvas_binding(mut refs, b)
         .Expr(src) => {
             if (try ftll.canvas.compile_expr(src)) is .Ok(program) {
                 for b in program.bindings {
-                    if b.source == .Thread { let _ = refs.ids.insert(ftll.protocol.ThreadId { value: b.id.clone() }) }
+                    canvas_binding(mut refs, b)
                 }
             }
         }
@@ -30,6 +41,12 @@ priv fn canvas_index(mut c: ConstructArea) {
         canvas_forget_thread(mut c.session.state.live, id)
     }
     for id in c.references.pulls.items_view() { canvas_forget_pull(mut c.session.state.live, id) }
+    for id in c.references.runs.items_view() { forget_run(mut c.session.state.live, id) }
+    for id in c.references.costs.items_view() {
+        let _ = c.session.state.live.numbers.remove("swarm:$id.spend")
+        let _ = c.session.state.live.series.remove("swarm:$id.history")
+    }
+    c.history.dirty = true
     c.references = CanvasThreads {}
     for node in c.session.state.doc.nodes {
         for key in node.props.keys_view() {

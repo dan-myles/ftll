@@ -245,6 +245,7 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
         return resized
     }
     let updated = canvas_threads(mut app.construct, app.side.list)
+    if canvas_history(mut app.construct, app.now_ms) { updated = true }
     app.construct.session.state.reduced_motion = app.theme.reduced_motion
     let (chat, _) = ftll.canvas.chat_place(app.construct.session.state.doc.chat, app.construct.session.state.hold, size)
     let scale = conversation_theme(app.theme)
