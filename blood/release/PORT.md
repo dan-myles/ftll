@@ -5,6 +5,7 @@
 | Cargo.toml | package.blood |
 | src/lib.rs | source.blood and verify.blood |
 | src/source.rs | source.blood and install.blood |
+| src/service.rs | service.blood |
 | src/install.rs | install.blood |
 | src/unpack.rs | install.blood and verify_tests.blood |
 | src/sign.rs | verify_tests.blood uses the real signed fixture. Dropped test-only signer |

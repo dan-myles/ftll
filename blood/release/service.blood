@@ -1,0 +1,138 @@
+namespace ftll.release
+
+pub const LOG_VAR: str = "FTLL_SERVICE_LOG"
+
+pub struct Installed {
+    pub argv: Vec<str> = []
+    pub data_dir: Option<str> = .None
+    pub log: Option<str> = .None
+    pub path: Option<str> = .None
+}
+
+priv fn env(mut spec: Installed, key: str, value: str) {
+    if key == "FTLL_DATA_DIR" { spec.data_dir = .Some(value.clone()) }
+    if key == "PATH" { spec.path = .Some(value.clone()) }
+}
+
+priv fn unescape(text: str) -> str {
+    text.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'").replace("&amp;","&")
+}
+
+pub fn parse_plist(text: str) -> Option<Installed> {
+    let spec = Installed {}
+    let depth: u64 = 0
+    let cursor: u64 = 0
+    let section = ""
+    let key = ""
+    while cursor < text.len() {
+        let .Ok(open) = try text.find_from("<",cursor) else { break }
+        let .Ok(end) = try text.find_from(">",open+1) else { break }
+        let tag = text[open+1..end].trim()
+        cursor = end+1
+        if tag == "array" || tag == "dict" { depth += 1; continue }
+        if tag == "/array" || tag == "/dict" {
+            if depth == 0 { return .None }
+            depth -= 1
+            if depth == 1 { section = "" }
+            continue
+        }
+        if tag != "string" && tag != "key" { continue }
+        let closing = "</$tag>"
+        let .Ok(stop) = try text.find_from(closing,cursor) else { return .None }
+        let value = unescape(text[cursor..stop].clone())
+        cursor = stop+closing.len()
+        if tag == "key" {
+            if depth == 1 { section = move value }
+            else if depth == 2 { key = move value }
+        } else if depth == 1 && section == "StandardOutPath" { spec.log = .Some(move value) }
+        else if depth == 2 && section == "ProgramArguments" { spec.argv.push(move value) }
+        else if depth == 2 && section == "EnvironmentVariables" { env(mut spec,key,value) }
+    }
+    if spec.argv.is_empty() && spec.log.is_none() { return .None }
+    .Some(move spec)
+}
+
+pub fn unit_words(text: str, dollars: bool) -> Vec<str> {
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let first = std.text.decode_char(text,i)
+        if std.text.is_whitespace(first.c) { i += first.len; continue }
+        let quoted = first.c == '"'
+        if quoted { i += 1 }
+        let word = ""
+        while i < text.len() {
+            let d = std.text.decode_char(text,i)
+            i += d.len
+            if quoted && d.c == '"' || !quoted && std.text.is_whitespace(d.c) { break }
+            if d.c == '\\' {
+                if i == text.len() { break }
+                let escape = std.text.decode_char(text,i)
+                i += escape.len
+                if escape.c == 'n' { word.push("\n") }
+                else if escape.c == 't' { word.push("\t") }
+                else if escape.c == 'x' && i+2 <= text.len() {
+                    let .Some(a) = std.enc.hex_nibble(text.byte(i)) else { continue }
+                    let .Some(b) = std.enc.hex_nibble(text.byte(i+1)) else { continue }
+                    std.text.push_char(mut word,std.text.Char(a.to_u32()*16+b.to_u32()))
+                    i += 2
+                } else { std.text.push_char(mut word,escape.c) }
+            } else {
+                if (d.c == '%' || dollars && d.c == '$') && i < text.len() && text.byte(i).to_u32() == d.c { i += 1 }
+                std.text.push_char(mut word,d.c)
+            }
+        }
+        words.push(move word)
+    }
+    move words
+}
+
+pub fn parse_unit(text: str) -> Option<Installed> {
+    let spec = Installed {}
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("ExecStart=") { spec.argv = unit_words(line[10..line.len()].clone(),true) }
+        else if line.starts_with("Environment=") {
+            for pair in unit_words(line[12..line.len()],false) {
+                if (try pair.find("=")) is .Ok(pos) { env(mut spec,pair[0..pos].clone(),pair[pos+1..pair.len()].clone()) }
+            }
+        } else if line.starts_with("StandardOutput=append:") {
+            spec.log = .Some(line[22..line.len()].clone().replace("%%","%"))
+        }
+    }
+    if spec.argv.is_empty() { return .None }
+    .Some(move spec)
+}
+
+pub fn owner(root: str) -> Option<str> needs { std.sys.Env,std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let mac = std.os.target() is .MacOs
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"
+    let dir = if mac { "$home/Library/LaunchAgents" } else { "$config/systemd/user" }
+    let suffix = if mac { ".plist" } else { ".service" }
+    if !std.sys.Fs.exists(dir)? { return .None }
+    for entry in std.sys.Fs.list(dir)? {
+        if !entry.name.ends_with(suffix) || entry.kind != .File { continue }
+        let path = "$dir/${entry.name}"
+        let .Ok(data) = try std.sys.Fs.read_regular_bounded(path,65536) else { continue }
+        let .Ok(text) = try data.to_str() else { continue }
+        let found = if mac { parse_plist(text) } else { parse_unit(text) }
+        let .Some(spec) = found else { continue }
+        if spec.argv.len() < 2 { continue }
+        let role = spec.argv[1]
+        if role != "up" && role != "commander" && role != "construct" { continue }
+        let .Some(data_dir) = spec.data_dir else { continue }
+        if data_dir == root || same_dir(data_dir,root) { return .Some(entry.name[0..entry.name.len()-suffix.len()].clone()) }
+    }
+    .None
+}
+
+priv fn same_dir(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let .Ok(first) = try std.sys.Fs.open(a,.ReadNonBlock) else { return false }
+    defer std.sys.Fs.close_quiet(move first)
+    let .Ok(second) = try std.sys.Fs.open(b,.ReadNonBlock) else { return false }
+    defer std.sys.Fs.close_quiet(move second)
+    let .Ok(x) = try std.sys.Fs.stat_fd(first) else { return false }
+    let .Ok(y) = try std.sys.Fs.stat_fd(second) else { return false }
+    x.file_id().is_some() && x.file_id() == y.file_id()
+}
