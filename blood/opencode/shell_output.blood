@@ -36,7 +36,9 @@ priv fn poll_shells(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
             if key.starts_with(RESTRICTED) != restricted { continue }
             if state.tracked.get_view(key) is .Some(tracker) && tracker.waiting.is_empty() { continue }
             if state.tracked.remove(key) is .Some(t) {
+                t.secrets = std.mem.take(mut state.secrets)
                 expire_claims(mut t, now)
+                state.secrets = std.mem.take(mut t.secrets)
                 state.tracked.insert(key.clone(), move t)
             }
         }

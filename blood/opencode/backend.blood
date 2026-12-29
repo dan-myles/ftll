@@ -4,6 +4,7 @@ pub struct State {
     pub normal: Client,
     pub restricted: Option<Client> = .None,
     pub tracked: Map<str, Tracker> = Map.new(),
+    priv secrets: Vec<ftll.protocol.credential.Secret> = [],
     priv desired_env: Option<Map<str,str>> = .None,
     priv generation: u64 = 0,
     priv normal_generation: u64 = 0,
@@ -442,7 +443,9 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn sign_in(step: ftll.backend.SignInStep) -> ftll.backend.SignInOutcome fails { ftll.backend.BackendError } {
         let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
-        ftll.opencode.sign_in(c, step) catch { e => fail backend_error(e) }
+        let outcome = ftll.opencode.sign_in(c, step) catch { e => fail backend_error(e) }
+        if outcome is .State(.Complete) { load_redactions(shared, c) catch { e => fail backend_error(e) } }
+        outcome
     }
 
     fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) fails { ftll.backend.BackendError } {
@@ -462,6 +465,9 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn credentials(op: ftll.backend.CredentialOp) -> ftll.backend.CredentialAnswer fails { ftll.backend.BackendError } {
         let c = std.sync.Shared.with_mutex(shared) { mut s => s.normal.clone() }
+        if op is .Create { value, .. } {
+            std.sync.Shared.with_mutex(shared) { mut s => remember(mut s.secrets, value) }
+        }
         let write = op is .Create { .. } || op is .Delete { .. } || op is .Activate { .. }
         let restricted = std.sync.Shared.with_mutex(shared) { mut s => s.restricted.clone() }
         if write && restricted is .Some(other) {

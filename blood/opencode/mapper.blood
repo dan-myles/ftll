@@ -37,6 +37,7 @@ pub struct Tracker {
     pub run: Option<ftll.protocol.RunId> = .None,
     pub prompt: Option<str> = .None,
     priv title: str = "",
+    priv secrets: Vec<ftll.protocol.credential.Secret> = [],
     priv parents: Map<str, str> = Map.new(),
     priv period: Option<Period> = .None,
     priv queued: Map<str, str> = Map.new(),
@@ -90,6 +91,11 @@ priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { f
 
 priv fn item(mut t: Tracker, id: str, key: str, status: ftll.protocol.ItemStatus, move body: ftll.protocol.TurnItemBody)
     needs { ftll.backend.EventSink } {
+    body = match body {
+        .Error { message } => .Error { message: diagnostic(t, message) },
+        .SystemNotice { message } => .SystemNotice { message: diagnostic(t, message) },
+        _ => move body,
+    }
     let child = id != t.root
     if child { keep_body(mut t, id, "$id/$key", status, body) }
     let parent: Option<str> = .None
@@ -181,6 +187,11 @@ priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.
     reported: ftll.protocol.ItemStatus) needs { ftll.backend.EventSink } {
     let input = tool.input
     let (output, images) = tool_output(data)
+    if reported == .Failed {
+        let error = field(field(data, "error"), "message").as_str()
+        if error is .Some(message) { output = .Some(diagnostic(t, message)) }
+        else if output is .Some(text) { output = .Some(diagnostic(t, text)) }
+    }
     let meta = field(data, "metadata")
     let status = if reported == .Completed && (tool.name == "task" || tool.name == "subagent") &&
         string(meta, "status") == "running" { ftll.protocol.ItemStatus.Running } else { reported }
@@ -284,9 +295,24 @@ priv fn map_event(mut t: Tracker, event: std.json.Value) needs { ftll.backend.Ev
         "permission.asked" => ask(mut t, id, data, false, false),
         "form.created" => ask(mut t, id, form, true, false),
         "session.renamed" if id == t.root => rename(mut t, string(data, "title")),
-        "session.execution.succeeded" if id == t.root => live_end(mut t, .Completed),
-        "session.execution.failed" if id == t.root => live_end(mut t, .Failed { message: "OpenCode execution failed" }),
-        "session.execution.interrupted" if id == t.root => live_end(mut t, .Interrupted { reason: "user" }),
+        "session.compaction.started" | "session.compaction.ended" | "session.compaction.failed" => {
+            let reason = diagnostic(t, field(data, "reason").as_str() ?? "auto")
+            let status: ftll.protocol.ItemStatus = match kind {
+                "session.compaction.started" => .Running,
+                "session.compaction.ended" => .Completed,
+                _ => .Failed,
+            }
+            let summary: Option<str> = .None
+            if status == .Completed { summary = field(data, "text").as_str() }
+            if status == .Failed && field(field(data, "error"), "message").as_str() is .Some(msg) {
+                summary = .Some(diagnostic(t, msg))
+            }
+            item(mut t, id, "compaction", status, .Compaction { reason, summary })
+        },
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" if id == t.root => {
+            let outcome = terminal(t, kind, data)
+            live_end(mut t, move outcome)
+        },
         "session.execution.started" if id == t.root && t.run is .None => {
             let event_id = string(event, "id")
             if !event_id.is_empty() {
@@ -399,7 +425,12 @@ priv fn inbox_event(mut t: Tracker, id: str, cancelled: bool) needs { ftll.backe
 
 
 priv fn rename(mut t: Tracker, title: str) needs { ftll.backend.EventSink } {
-    if title == t.title || title.is_empty() { return }
-    t.title = title.clone()
-    emit(t, .Renamed { title: title.clone() })
+    if title.is_empty() { return }
+    let safe = diagnostic(t, title)
+    if safe == t.title { return }
+    t.title = safe.clone()
+    let run = t.run.clone()
+    t.run = .None
+    emit(t, .Renamed { title: safe })
+    t.run = run
 }

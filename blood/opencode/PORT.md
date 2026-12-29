@@ -2,7 +2,7 @@
 
 | ftll-opencode | Blood | Coverage |
 |---|---|---|
-| Cargo.toml | package.blood | Blood HTTP client |
+| Cargo.toml | package.blood | Blood HTTP client and regex |
 | openapi/supported-versions.txt | http.blood | Version pin |
 | src/ids.rs | events.blood, http.blood | Ascending IDs and URL segment validation |
 | src/http.rs | http.blood, recovery.blood | Authenticated, bounded requests, version check, history |
@@ -17,7 +17,7 @@
 | src/requests.rs | approvals.blood, requests.blood, mapper.blood | Live approvals, forms, settlement and web method classification |
 | src/lib.rs | backend.blood | Backend layer, restricted session routing and capability reporting. Initial and replacement server supervision in pump.blood |
 | src/api.rs | http.blood, session.blood | Direct HTTP and Blood services replace Rust futures |
-| src/mapper.rs | mapper.blood | Live text, tool, usage, request and execution events. Recovery, images, patches and todos in pump.blood and attachments.blood |
+| src/mapper.rs | mapper.blood, diagnostics.blood | Live text, tool, usage, request and execution events. Recovery, images, patches and todos in pump.blood and attachments.blood |
 | src/credentials.rs | credentials.blood | Credential operations and login confirmation. Managed key mirroring and bounded checks in probe.blood |
 | src/pump.rs | events.blood, recovery.blood | pump.blood reconnects and reconciles roots and descendants |
 | openapi/opencode-2.4.6.json | openapi/opencode-2.4.6.json | Pinned API copied intact for cutover |
@@ -88,6 +88,11 @@ the reference Session and Mapper. It repeats the durable prefix at every cut,
 including the duplicate upserts before a child has a read floor. It checks
 checkpoint order across completed, active and lost periods with the user send
 queued or delivered.
+The diagnostics_tests.blood trace checks complete titles, messages, notices,
+failed command output, compaction summaries and interruption reasons against
+Rust Session.live. It also checks synthetic credential echoes. The stream loads
+credential redactions before subscribing. Delayed errors can still mention
+rotated keys, so redactions live as long as the backend state.
 The live check separately breaks the real stream and kills the server.
 
 ## Live check

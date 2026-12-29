@@ -69,15 +69,15 @@ priv fn period_event(mut t: Tracker, event: std.json.Value, kind: str) needs { f
     t.prompt = prompt
     if end {
         t.period = .None
-        if joined { finish(mut t, terminal(kind)) }
+        if joined { let outcome = terminal(t, kind, data); finish(mut t, move outcome) }
     }
 }
 
-priv fn terminal(kind: str) -> ftll.protocol.RunOutcome {
+priv fn terminal(t: Tracker, kind: str, data: std.json.Value) -> ftll.protocol.RunOutcome {
     match kind {
         "session.execution.succeeded" => .Completed,
-        "session.execution.interrupted" => .Interrupted { reason: "user" },
-        _ => .Failed { message: "OpenCode execution failed" },
+        "session.execution.interrupted" => .Interrupted { reason: diagnostic(t, field(data, "reason").as_str() ?? "user") },
+        _ => .Failed { message: diagnostic(t, field(field(data, "error"), "message").as_str() ?? "The run failed.") },
     }
 }
 
@@ -89,7 +89,7 @@ priv fn enqueue(mut q: Queue, move text: str) {
 }
 
 priv fn missed_items(mut t: Tracker, id: str, count: u64) needs { ftll.backend.EventSink } {
-    item(mut t, id, "missed:$count", .Failed, .SystemNotice { message: "Missed $count events while waiting for the subagent." })
+    item(mut t, id, "missed:$count", .Failed, .SystemNotice { message: "$count earlier events of this session were lost while FTLL worked out where it belongs." })
 }
 
 // The sequence floor covers the open messages too. Keep them until either

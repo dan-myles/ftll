@@ -1,0 +1,52 @@
+namespace ftll.opencode
+
+// Provider messages can include the rejected credential. Only show the
+// diagnostic string, never the response body, headers or error object.
+priv fn diagnostic(t: Tracker, text: str) -> str {
+    if text.len() > 65536 { return "[redacted]" }
+    let values: Vec<str> = []
+    defer { for i in 0..values.len() { values[i].zeroize() } }
+    for key in t.secrets { values.push(key.expose().to_owned()) }
+    let result = if values.is_empty() { text.clone() } else { ftll.protocol.secret.scrub(text, values) }
+    // Also cover provider-managed keys and tokens supplied outside FTLL.
+    let pattern = r#"(?i)\b(?:(?:bearer|basic)\s+[^\s"',;]+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|token|authorization)"?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)|(?:sk-|rk-|github_pat_|gh[pousr]_|AIza|eyJ)[a-z0-9_.\-]{8,})"#
+    let .Ok(matcher) = try regex.Matcher.compile(pattern, regex.CompileOptions {}) else { return "[redacted]" }
+    let clean = ""
+    let at: u64 = 0
+    for hit in matcher.captures_all(result) {
+        let .Some(span) = hit.get(0) else { return "[redacted]" }
+        clean.push(result[at..span.lo])
+        clean.push("[redacted]")
+        at = span.hi
+    }
+    clean.push(result[at..result.len()])
+    clean
+}
+
+priv fn remember(mut keys: Vec<ftll.protocol.credential.Secret>, value: ftll.protocol.credential.Value) {
+    let login = raw(value.expose()) ?? std.json.Value.Null
+    for name in ["key", "access", "refresh"] {
+        let .Some(text) = field(login, name).as_str() else { continue }
+        if text.is_empty() { continue }
+        let known = for key in keys { if key.expose() == text { break true } } else { false }
+        if !known { keys.push(ftll.protocol.credential.Secret.new(move text)) }
+    }
+}
+
+// Fetch before accepting events, outside the state lock. Only keep values
+// needed for redaction. An old key can still appear in a delayed reply.
+priv fn load_redactions(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client)
+    needs { Network } fails { Error } {
+    let logins = stored(c)?
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        for login in logins { remember(mut state.secrets, login.value) }
+    }
+}
+
+// The state lock serializes mapping. Lend one set of redactions to the
+// current tracker, avoiding copies of every credential per session or delta.
+priv fn map_live(mut s: State, mut t: Tracker, event: std.json.Value, now: u64) needs { ftll.backend.EventSink } {
+    t.secrets = std.mem.take(mut s.secrets)
+    apply_at(mut t, event, now)
+    s.secrets = std.mem.take(mut t.secrets)
+}

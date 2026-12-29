@@ -1,0 +1,103 @@
+namespace ftll.opencode
+
+// The ordered display strings from Rust Session.live. Keep punctuation,
+// Unicode and empty fallbacks intact, including the reason on the last event.
+priv fn displayed(e: ftll.backend.BackendEvent) -> Option<str> {
+    match e.kind {
+        .RunStarted | .Checkpoint { .. } => .None,
+        .Renamed { title } if e.run.is_none() => .Some("title $title"),
+        .RunFinished { outcome: .Failed { message } } => .Some("failed $message"),
+        .RunFinished { outcome: .Interrupted { reason } } => .Some("stopped $reason"),
+        .Item { body, .. } => match body {
+            .Error { message } => .Some("error $message"),
+            .SystemNotice { message } => .Some("notice $message"),
+            .CommandExecution { command, output, .. } => .Some("command $command/${output ?? ""}"),
+            .Compaction { reason, summary } => .Some("compact $reason/${summary ?? ""}"),
+            _ => .Some("unexpected item"),
+        },
+        _ => .Some("unexpected event"),
+    }
+}
+
+priv fn send_fixture(mut state: State, mut t: Tracker, kind: str, fields: str, mut seq: u64)
+    needs { ftll.backend.EventSink } fails { Error } {
+    seq += 1
+    let suffix = if fields.is_empty() { "" } else { ",$fields" }
+    let event = raw("{\"id\":\"e$seq\",\"type\":\"session.$kind\",\"durable\":{\"seq\":$seq},\"data\":{\"sessionID\":\"root\"$suffix}}")?
+    map_live(mut state, mut t, event, 0)
+}
+
+test "OpenCode failures preserve the complete diagnostic and hide credentials" {
+    let state = State.new()
+    let t = Tracker { root: "root", restricted: false, mark: .Some("") }
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    let seq: u64 = 0
+    let want: Vec<str> = []
+    provide { ftll.backend.Events(move sink) } {
+        let number: u64 = 0
+        for msg in [
+            "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+            "The provider rejected your API key. Check the key and try again.",
+            "Model example/missing does not exist.",
+            "Unable to connect. Is the computer online?",
+            "",
+        ] {
+            number += 1
+            let title = "Turn $number — why it failed"
+            let extra = if msg.is_empty() { "" } else { ",\"message\":${std.json.encode(msg)}" }
+            let err = "\"error\":{\"type\":\"provider\"$extra}"
+            send_fixture(mut state, mut t, "execution.started", "", mut seq)?
+            send_fixture(mut state, mut t, "renamed", "\"title\":${std.json.encode(title)}", mut seq)?
+            send_fixture(mut state, mut t, "step.failed", err, mut seq)?
+            send_fixture(mut state, mut t, "retry.scheduled", "\"attempt\":2,\"assistantMessageID\":\"m\",$err", mut seq)?
+            send_fixture(mut state, mut t, "execution.failed", err, mut seq)?
+            want.push("title $title")
+            want.push(if msg.is_empty() { "error The step failed." } else { "error $msg" })
+            want.push(if msg.is_empty() { "notice Retrying (attempt 2): the provider failed" } else { "notice Retrying (attempt 2): $msg" })
+            want.push(if msg.is_empty() { "failed The run failed." } else { "failed $msg" })
+        }
+        send_fixture(mut state, mut t, "execution.started", "", mut seq)?
+        send_fixture(mut state, mut t, "tool.input.started", r#""name":"shell","id":"t""#, mut seq)?
+        send_fixture(mut state, mut t, "tool.called", r#""id":"t","input":{"command":"make check"}"#, mut seq)?
+        send_fixture(mut state, mut t, "tool.failed", r#""id":"t","error":{"message":"make: no rule to make target ‘check’."},"content":[{"type":"text","text":"unused"}]"#, mut seq)?
+        send_fixture(mut state, mut t, "compaction.started", r#""reason":"overflow""#, mut seq)?
+        send_fixture(mut state, mut t, "compaction.failed", r#""reason":"overflow","error":{"message":"The context window is full."}"#, mut seq)?
+        send_fixture(mut state, mut t, "step.failed", r#""error":{"type":"aborted","message":"Cancelled"}"#, mut seq)?
+        send_fixture(mut state, mut t, "execution.interrupted", r#""reason":"cancelled by parent""#, mut seq)?
+        for value in ["command /", "command make check/", "command make check/make: no rule to make target ‘check’.",
+            "compact overflow/", "compact overflow/The context window is full.", "stopped cancelled by parent"] { want.push(value.clone()) }
+
+        // Synthetic secrets only. Never print the original response on failure.
+        remember(mut state.secrets, ftll.protocol.credential.Value {
+            value: ftll.protocol.credential.Secret.new(r#"{"key":"fixture-private-value"}"#) })
+        send_fixture(mut state, mut t, "execution.started", "", mut seq)?
+        send_fixture(mut state, mut t, "step.failed", r#""error":{"message":"Rejected fixture-private-value"}"#, mut seq)?
+        send_fixture(mut state, mut t, "retry.scheduled", r#""error":{"message":"Invalid Bearer dummy-token"}"#, mut seq)?
+        send_fixture(mut state, mut t, "execution.failed", r#""error":{"message":"Rejected fixture-private-value","body":"unused"}"#, mut seq)?
+        want.push("error Rejected [redacted]")
+        want.push("notice Retrying (attempt 1): Invalid [redacted]")
+        want.push("failed Rejected [redacted]")
+        send_fixture(mut state, mut t, "execution.started", "", mut seq)?
+        send_fixture(mut state, mut t, "execution.failed", r#""error":{"message":"Invalid Authorization: Bearer dummy-token"}"#, mut seq)?
+        want.push("failed Invalid [redacted]")
+        // Once a request announced an independent run, a delivered prompt
+        // joins it. The same terminal message must reach both owners.
+        t.run = .Some(ftll.protocol.RunId { value: "user" })
+        t.prompt = .Some("mine")
+        t.period = .Some(Period { id: "other", announced: true })
+        send_fixture(mut state, mut t, "inbox.delivered", r#""inboxID":"mine""#, mut seq)?
+        send_fixture(mut state, mut t, "execution.failed", r#""error":{"message":"The network is down."}"#, mut seq)?
+        want.push("failed The network is down.")
+        want.push("failed The network is down.")
+    }
+    let i: u64 = 0
+    while events.try_recv() is .Ok(event) {
+        if displayed(event) is .Some(text) {
+            assert i < want.len() && text == want[i]
+            i += 1
+        }
+    }
+    assert i == want.len()
+}

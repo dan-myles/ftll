@@ -312,7 +312,9 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                         return true
                     }
                     t.unconfirmed = .None
+                    t.secrets = std.mem.take(mut s.secrets)
                     reconcile(mut t, batch)
+                    s.secrets = std.mem.take(mut t.secrets)
                     if t.restart_pending && !t.stopping && !t.uncertain_stop {
                         for entry in batch[0].inbox {
                             let id = string(entry, "id")
@@ -368,6 +370,7 @@ priv fn retire_if_idle(shared: view std.sync.Shared<std.sync.Mutex<State>>, rest
 
 priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
     needs { std.tasks.Tasks, Network, http.Tls, ftll.backend.EventSink } fails { Error } {
+    load_redactions(shared, c)?
     let stream = subscribe(c)?
     defer http.HttpStream.close(move stream)
     let pending = std.sync.Shared.new_mutex(Held {})

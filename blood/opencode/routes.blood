@@ -75,7 +75,7 @@ priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, restric
             for key in s.tracked.keys() {
                 if key.starts_with(RESTRICTED) != restricted { continue }
                 if s.tracked.remove(key) is .Some(t) {
-                    apply_at(mut t, event, now)
+                    map_live(mut s, mut t, event, now)
                     s.tracked.insert(key.clone(), move t)
                 }
             }
@@ -96,7 +96,7 @@ priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, restric
     if known is .Some(key) {
         std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(key) is .Some(t) {
-                apply_at(mut t, event, now)
+                map_live(mut s, mut t, event, now)
                 s.tracked.insert(key.clone(), move t)
             }
         }
@@ -155,7 +155,7 @@ priv fn lookup_worker(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                     }
                     let events = queue.events.clone()
                     while events.pop_front() is .Some(text) {
-                        apply_at(mut t, std.json.Value.parse(text) ?? .Null, now)
+                        map_live(mut s, mut t, std.json.Value.parse(text) ?? .Null, now)
                     }
                     s.tracked.insert(key.clone(), move t)
                 }
