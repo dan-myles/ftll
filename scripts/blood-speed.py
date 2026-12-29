@@ -253,23 +253,6 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1):
                                  model="speed/local", workspace={"mode": "local"})
                 threads.append(reply["thread"]["id"])
         wire["wait_for_mirror"](client, stream, 5, "thread", threads[-1])
-        port = client.getpeername()[1]
-        env = dict(isolated(home), FTLL_PORT=str(port), FTLL_PROFILE_SHELL="1")
-        if desktop:
-            args = []
-            if side == "rust":
-                script = home / "ready.json"
-                script.write_text(json.dumps([dict(t=0.017, type="move",
-                                                  key="project-header-" + projects[0], wait_s=15)]))
-                args = ["--realtime", "--script", script, "--at", "0.034"]
-            png = home / "live.png"
-            output = measure(side, "live launch through PNG", [desktop, "--snap", png, *args],
-                             env=env)
-            if side == "blood" and "projects=50 threads=400" not in output:
-                raise RuntimeError("live launch did not receive the populated shell")
-            check_png(png)
-        if window and side == "blood":
-            roles["desktop"], rendered, first_word = window_sample(stack, desktop, dict(env, FTLL_PROFILE_THREAD=threads[1], FTLL_PROFILE_PREFIX="ORCHID"))
         before = {k: usage(p) for k, p in roles.items()}
         started = time.monotonic()
         call(kind="subscribe_shell")
@@ -289,6 +272,23 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1):
         record(side, "open 512 messages", wall_ms=1000 * (time.monotonic() - started))
         for name, child in roles.items():
             record(side, name + " open", **delta(before[name], usage(child)))
+        port = client.getpeername()[1]
+        env = dict(isolated(home), FTLL_PORT=str(port), FTLL_PROFILE_SHELL="1")
+        if desktop:
+            args = []
+            if side == "rust":
+                script = home / "ready.json"
+                script.write_text(json.dumps([dict(t=0.017, type="move",
+                                                  key="project-header-" + shell["projects"][0]["id"], wait_s=15)]))
+                args = ["--realtime", "--script", script, "--at", "0.034"]
+            png = home / "live.png"
+            output = measure(side, "live launch through PNG", [desktop, "--snap", png, *args],
+                             env=env)
+            if side == "blood" and "projects=50 threads=400" not in output:
+                raise RuntimeError("live launch did not receive the populated shell")
+            check_png(png)
+        if window and side == "blood":
+            roles["desktop"], rendered, first_word = window_sample(stack, desktop, dict(env, FTLL_PROFILE_THREAD=threads[1], FTLL_PROFILE_PREFIX="ORCHID"))
         before = {k: usage(p) for k, p in roles.items()}
         started = time.monotonic()
         if "desktop" in roles:
