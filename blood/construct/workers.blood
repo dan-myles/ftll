@@ -3,6 +3,7 @@ namespace ftll.construct
 priv enum Input {
     Hello(ftll.protocol.Hello, Peer)
     Frame(ftll.link.Frame)
+    Records(Vec<ftll.protocol.EventRecord>)
     Tick
     Left
 }
@@ -185,7 +186,10 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
         }
         read_network(mut listener, bridge)
         let previous = state.revision
-        for event in move events {
+        let at: u64 = 0
+        while at < events.len() {
+            let event = std.mem.replace(mut events[at], .Drained(0))
+            at += 1
             let slot = match event {
                 .Hello(id, _, _, _) | .Message(id, _) | .Left(id) | .Drained(id) => id
             }
@@ -280,6 +284,10 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                         disconnect_peer(mut host, mut transport, slot)
                     }
                     continue
+                }
+                if feed_record(feed, bytes) is .Some(first) {
+                    let batch = feed_batch(feed, slot, move first, mut events, mut at, state, mut transport)
+                    erase_input(std.mem.replace(mut input, move batch))
                 }
             }
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()

@@ -75,21 +75,45 @@ priv fn receipt(db: ftll.store.Db, request: str, text: str, error_frame: bool) n
     }
 }
 
+priv fn feed_record(feed: Feed, bytes: Vec<u8>) -> Option<ftll.protocol.EventRecord> {
+    if feed.cursor.diverged { return .None }
+    let .Ok(.Stream { subscription, item: .Event(record) }) = try std.json.decode_bytes<ftll.protocol.Notification>(bytes) else { return .None }
+    if subscription.value != feed.subscription { return .None }
+    .Some(move record)
+}
+
+// Consume only adjacent notifications already in this host turn. A reply,
+// different peer or control notice must see the preceding events committed.
+priv fn feed_batch(feed: Feed, slot: u64, move first: ftll.protocol.EventRecord, mut events: Vec<ftll.link.HostEvent>, mut at: u64, state: Broker, mut transport: Transport) -> Input {
+    let records: Vec<ftll.protocol.EventRecord> = [move first]
+    while records.len() < 64 && at < events.len() {
+        let .Message(peer, frame) = events[at] else { break }
+        if peer != slot { break }
+        let .Notify(bytes) = frame else { break }
+        if (try std.json.decode_bytes<ftll.protocol.machine.UplinkNotice>(bytes)) is .Ok(_) { break }
+        let .Some(record) = feed_record(feed, bytes) else { break }
+        meter(mut transport, state, slot, frame, false)
+        records.push(move record)
+        let event = std.mem.replace(mut events[at], .Drained(0))
+        if move event is .Message(_, data) { erase_input(.Frame(move data)) }
+        at += 1
+    }
+    .Records(move records)
+}
+
 priv fn Feed.step(mut f: Feed, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if feeds.links.lookup(f.machine) != .Some(f.cursor.generation) { fail bad_request() }
+    if input is .Records(records) {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, f.log)?, f.log, false)?
+        defer ftll.store.close(move mirror)
+        let _ = feeds.ingest(db, mirror, f.cursor.generation, records, now_ms())?
+    }
     if input is .Frame(frame) {
         match frame {
             .Request(id, _, _) => frames.push(.Error(id, std.bytes.of_str(std.json.encode(unsupported()))))
             .Notify(bytes) => {
-                let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
-                let .Ok(notice) = try std.json.decode<ftll.protocol.Notification>(text) else { return }
-                if notice is .Stream { subscription, item: .Event(record) } {
-                    if subscription.value == f.subscription && !f.cursor.diverged {
-                        let mirror = ftll.store.open_mirror(mirror_path(dir, f.log)?, f.log, false)?
-                        defer ftll.store.close(move mirror)
-                        let _ = feeds.ingest(db, mirror, f.cursor.generation, [record.clone()], now_ms())?
-                    }
-                }
+                std.bytes.validate_utf8(bytes) catch { _ => fail bad_request() }
+                return
             }
             .Reply(id, bytes) | .Error(id, bytes) => {
                 let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }

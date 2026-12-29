@@ -86,7 +86,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
         if db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(id.clone())])? == 0 { return .Stop }
     }
     let frames: Vec<ftll.link.Frame> = []
-    if input is .Frame(.Request(_, _, _) | .Notify(_) | .Reply(_, _) | .Error(_, _)) {
+    if input is .Records(_) | .Frame(.Request(_, _, _) | .Notify(_) | .Reply(_, _) | .Error(_, _)) {
         state.revision += 1
         state.fleet = .None
     }
