@@ -1,9 +1,9 @@
 namespace ftll.provision
 
-priv layer LocalRuntime(move file: str): Runtime {
+priv layer LocalRuntime(move file: str, move at: i64): Runtime {
     fn path() -> str { file.clone() }
     fn commander() -> str { "owner" }
-    fn now() -> i64 { 1706743800000 }
+    fn now() -> i64 { at }
     fn save_orphans(ids: Vec<str>) { assert ids.is_empty() }
     fn orphans() -> Vec<str> { [] }
     fn begin_reconcile() -> bool { true }
@@ -33,7 +33,7 @@ test "a reopened provision job adopts the labelled machine and refuses to cancel
             defer ftll.store.close(move db)
             for step in subject().steps { db.batch(step)? }
         }
-        provide { LocalRuntime(file.clone()),LocalVault(tmp.path().clone()),VaultKeys,Registered,LostReply } {
+        provide { LocalRuntime(file.clone(),1706743800000),LocalVault(tmp.path().clone()),VaultKeys,Registered,LostReply } {
             let _ = handle(.Command { request: "connect",device: .None,json: r#"{"kind":"command","command":"provision.connect","provider":"boat","key":"synthetic"}"# })?
             let cmd = ftll.construct.Work.Command { request: "create",device: .None,json: r#"{"kind":"command","command":"provision.add","provider":"boat","size":"small"}"# }
             let response = handle(cmd)?
@@ -41,7 +41,7 @@ test "a reopened provision job adopts the labelled machine and refuses to cancel
             let job = ftll.construct.Work.Job { name: "reconcile" }
             assert (try handle(job)).is_err()
             let vm = Vm { owner: "owner",intent: machine.id.clone(),id: "vm",state: "running",status: "ready" }
-            provide { Adopt(move vm) } {
+            provide { LocalRuntime(file.clone(),1706743802000),Adopt(move vm) } {
                 let _ = handle(job)?
                 let .Machine { machine: ready } = std.json.decode<ftll.protocol.provision.Reply>(handle(cmd)?)? else { fail refuse("No rental.") }
                 assert ready.ready && ready.id == machine.id

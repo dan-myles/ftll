@@ -1,0 +1,87 @@
+namespace ftll.provision
+
+// A separate in-memory provider survives a ledger reopen. No wall clock or
+// credentials. Consume one injected failure per request, including after writes.
+priv fn faults(db: ftll.store.Db, point: str) needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
+    let hit = db.execute("DELETE FROM faults WHERE rowid=(SELECT min(rowid) FROM faults WHERE point=?)",[.Text(point.clone())]) catch { _ => fail refuse("Fixture unavailable.") }
+    if hit == 1 { fail refuse("Injected failure at $point.") }
+}
+
+priv fn state(db: ftll.store.Db, id: str) -> Option<Vm> needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
+    let rows = db.query("SELECT owner,intent,state,reads,expiry FROM machines WHERE id=?",[.Text(id.clone())]) catch { _ => fail refuse("Mock read failed.") }
+    if rows.is_empty() { return .None }
+    let .Text(owner) = rows[0][0] else { fail refuse("Invalid owner.") }
+    let .Text(intent) = rows[0][1] else { fail refuse("Invalid intent.") }
+    let .Text(current) = rows[0][2] else { fail refuse("Invalid state.") }
+    let .Integer(reads) = rows[0][3] else { fail refuse("Invalid delay.") }
+    let .Integer(stop) = rows[0][4] else { fail refuse("Invalid deadline.") }
+    if reads > 0 { let _ = db.execute("UPDATE machines SET reads=reads-1 WHERE id=?",[.Text(id.clone())]) catch { _ => fail refuse("Mock update failed.") } }
+    let observed = if current == "running" && reads != 0 { "starting" } else { current.clone() }
+    .Some(Vm { owner: owner.clone(),intent: intent.clone(),id: id.clone(),state: observed.clone(),status: observed,stops_at: .Some(stop) })
+}
+
+priv layer Faults(db: ftll.store.Db, now: i64, delay: i64): Provider needs { ftll.store.Sqlite } {
+    fn owned(owner: str) -> Vec<Vm> fails { ftll.construct.Rejected } {
+        faults(db,"list")?
+        let ids = db.strings("SELECT id FROM machines WHERE owner=?",[.Text(owner.clone())]) catch { _ => fail refuse("Mock list failed.") }
+        let rows: Vec<Vm> = []
+        for id in ids { if state(db,id)? is .Some(vm) { rows.push(vm.clone()) } }
+        rows
+    }
+    fn get(id: str) -> Option<Vm> fails { ftll.construct.Rejected } {
+        faults(db,"get")?
+        state(db,id)?
+    }
+    fn create(key: str, spec: Spec) -> Vm fails { ftll.construct.Rejected } {
+        faults(db,"create")?
+        let .Some(owner) = spec.labels.get_cloned("ftll.commander") else { fail refuse("Missing owner.") }
+        let .Some(intent) = spec.labels.get_cloned("ftll.intent") else { fail refuse("Missing intent.") }
+        let raw = std.json.encode(spec)
+        let _ = db.execute("INSERT OR IGNORE INTO machines VALUES(?,?,?,?,'running',?,?)",[.Text(key.clone()),.Text(owner),.Text(intent),.Text(raw.clone()),.Integer(delay),.Integer(now+spec.ttl_secs.to_i64()*1000)]) catch { _ => fail refuse("Mock create failed.") }
+        if (db.optional("SELECT spec FROM machines WHERE id=?",[.Text(key.clone())]) ?? .None) != .Some(raw.clone()) { fail refuse("Conflicting create.") }
+        faults(db,"lost reply")?
+        let .Some(vm) = state(db,key)? else { fail refuse("Missing result.") }
+        vm
+    }
+    fn setup(_observed: Vm,_stdin: str) fails { ftll.construct.Rejected } { faults(db,"setup")? }
+    fn change(vm: Vm, op: str, ttl: u64) -> Vm fails { ftll.construct.Rejected } {
+        faults(db,op)?
+        let next = match op { "stop" => "stopped", "delete" => "deleted", "resume" | "extend" => "running", _ => fail refuse("Unexpected action.") }
+        let changed = db.execute("UPDATE machines SET state=?,expiry=?,reads=0 WHERE id=? AND owner=? AND intent=?",[.Text(next),.Integer(now+ttl.to_i64()*1000),.Text(vm.id.clone()),.Text(vm.owner.clone()),.Text(vm.intent.clone())]) catch { _ => fail refuse("Mock change failed.") }
+        if changed != 1 { fail refuse("Unowned machine.") }
+        let .Some(after) = state(db,vm.id)? else { fail refuse("Missing result.") }
+        after
+    }
+}
+
+test "a lost reply, delayed start and missed stop deadline recover without another rental" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let mock = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move mock)
+        mock.batch("CREATE TABLE machines(id TEXT PRIMARY KEY,owner TEXT,intent TEXT,spec TEXT,state TEXT,reads INTEGER,expiry INTEGER); CREATE TABLE faults(point TEXT); INSERT INTO faults VALUES('lost reply'),('stop')")?
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        for step in subject().steps { db.batch(step)? }
+        set_guard(db,defaults())?
+        db.batch("UPDATE provision_providers SET secret='fixture'")?
+        let now: i64 = 1706743800000
+        let id = record(db,"owner","one",.Add { provider: "boat",size: "small",ttl_secs: .Some(60) },now)?
+        provide { Faults(mock,now,1),LocalRuntime("",now),Registered } {
+            let lost: Option<()> = try poll(db)
+            assert lost.is_none()
+            assert db.integer("SELECT due FROM provision_poll",[])? == now+2000
+            poll(db)?
+            assert mock.integer("SELECT count(*) FROM machines",[])? == 1
+            let _ = reconcile(db,"owner",now+2000)?
+            assert db.integer("SELECT count(*) FROM provision_intents WHERE provider_state='starting'",[])? == 1
+            let missed: Option<Vec<str>> = try reconcile(db,"owner",now+70000)
+            assert missed.is_none()
+            assert db.optional("SELECT op FROM provision_intents WHERE id=?",[.Text(id.clone())])? == .Some("stop")
+            let _ = reconcile(db,"owner",now+72000)?
+            assert db.integer("SELECT count(*) FROM provision_intents WHERE provider_state='stopped' AND op IS NULL",[])? == 1
+            mock.batch("DELETE FROM machines")?
+            let _ = reconcile(db,"owner",now+74000)?
+            assert db.integer("SELECT count(*) FROM provision_intents WHERE provider_state='deleted'",[])? == 1
+        }
+    }
+}

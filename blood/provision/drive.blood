@@ -133,13 +133,20 @@ priv fn reconcile_one(db: ftll.store.Db, owner: str, now: i64, id: str, row: Vec
     if vm.owner != owner || vm.intent != id || (row[3] is .Text(bound) && bound != vm.id) { fail refuse("Provider labels changed.") }
     if op != "resume" || (vm.state != "stopped" && vm.state != "errored") { observe(db, vm, now)? }
     if vm.state == "deleted" { return }
-    let action = match op {
+    // Boat normally archives at its deadline. After sleep, a still-running
+    // VM past that deadline must be stopped before attempting a bootstrap.
+    let op_now = op.clone()
+    if vm.state == "running" && vm.stops_at is .Some(stop) && stop <= now && op != "delete" && op != "cancel" {
+        if db.execute("UPDATE provision_intents SET op='stop',updated_at=?1 WHERE id=?2 AND provider_id=?3 AND stops_at<=?1 AND coalesce(op,'') IN ('','bootstrap','resume','stop')",[.Integer(now),.Text(id.clone()),.Text(vm.id.clone())])? != 1 { return }
+        op_now = "stop"
+    }
+    let action = match op_now {
         "cancel" | "delete" => "delete"
         "stop" if vm.state == "running" => "stop"
         "resume" if vm.state == "stopped" || vm.state == "errored" => "resume"
         _ => return
     }
-    if db.integer("SELECT count(*) FROM provision_intents WHERE id=? AND op=?", [.Text(id.clone()),.Text(op.clone())])? == 0 { return }
+    if db.integer("SELECT count(*) FROM provision_intents WHERE id=? AND op=?", [.Text(id.clone()),.Text(op_now.clone())])? == 0 { return }
     let changed = Provider.change(vm, action, std.num.min(spec.ttl_secs, guard_of(db)?.ttl_max_secs))?
     if changed.owner != owner || changed.intent != id || changed.id != vm.id { fail refuse("Mismatched provider response.") }
     if action != "resume" || (changed.state != "stopped" && changed.state != "errored") { observe(db, changed, now)? }

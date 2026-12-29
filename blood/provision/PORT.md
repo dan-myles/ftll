@@ -14,7 +14,7 @@ the services and verifies restart, cancellation and pairing together.
 | reconcile.rs, drive.rs | drive.blood, maintenance.blood, bootstrap.blood | Adoption, orphan reporting, pinned identity, operation recovery, health, extension for busy machines and deferred satellite removal. |
 | connect.rs, secret.rs | connect.blood, vault.blood | Validation before storage, reference-only ledger, rotation and disconnect. |
 | bootstrap.rs, pin.rs | bootstrap.blood | Signed release checksums, pinned OpenCode, restricted setup script, join and service installation. |
-| mock.rs | ledger_tests.blood, boat_tests.blood | Lost reply, adoption, ownership and transport fixtures. Full fault injector remains. |
+| mock.rs | ledger_tests.blood, boat_tests.blood | Lost reply, adoption, ownership and transport fixtures. Operation faults and delayed starts. |
 
 The host supplies `Runtime` with one reconciliation lease, wakeups, clock
 and orphan state. Use `VaultKeys` with `Credentials` for the data directory
@@ -28,7 +28,7 @@ provider client or live service install in this package.
 An ambiguous create keeps its reservation after cancellation until the machine
 is found. After the provider's 24-hour idempotency window it needs manual
 reconciliation. A persisted pairing interrupted by a crash can require Retry.
-Periodic dispatch, retry timing, cancellation during blocking setup, detailed
+Detailed
 failure reporting, and fleet integration remain. A failed drain may leave a
 machine cordoned. Verify old vault references before cutover. Use `contribute`
 for the admin fleet snapshot.
@@ -39,3 +39,11 @@ processes racing for the last slot or the remaining hourly allowance each
 produced one accepted request and one refusal. Rust opened a temporary ledger
 and recorded a request. Blood added another, Rust read both as active, and
 Blood joined a replay and refused a third request at the limit.
+
+The construct's one-second job checks the persisted poll deadline. Active
+operations poll every two seconds and idle machines every thirty seconds.
+Failures back off up to one minute. A command advances the generation and
+wakes the job. A late wake checks overdue provider deadlines before setup.
+Bind Transport.setting_up to setting_up on the ledger and the current clock.
+Detached setup checks it every second between requests. The SQLite mock
+injects lost replies, slow or stuck starts, and failures by operation.

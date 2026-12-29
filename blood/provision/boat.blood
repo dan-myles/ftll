@@ -4,6 +4,7 @@ pub const API: str = "https://boat.dev/api/v1"
 
 pub service Transport {
     fn request(method: str, path: str, body: str, idempotency: Option<str>, confirm_delete: Option<str>) -> Option<str> fails { ftll.construct.Rejected }
+    fn setting_up(observed: Vm) -> bool fails { ftll.construct.Rejected }
     fn wait(seconds: u64) fails { ftll.construct.Rejected }
 }
 
@@ -155,6 +156,7 @@ pub layer Boat: Provider needs { Transport } {
         let .Some(current) = lookup(id)? else { fail refuse("Missing setup machine.") }
         if current.state != "running" || current.owner != observed.owner || current.intent != observed.intent ||
             current.owner.is_empty() || current.intent.is_empty() { fail refuse("Boat setup destination changed.") }
+        if !Transport.setting_up(observed)? { fail refuse("Setup cancelled.") }
         let path = "/sandboxes/$id/commands"
         let body = "{\"command\":\"bash -s\",\"detached\":true,\"stdin\":${std.json.encode(stdin)}}"
         defer body.zeroize()
@@ -171,7 +173,16 @@ pub layer Boat: Provider needs { Transport } {
         let delay: u64 = 2
         while remaining > 0 {
             let pause = std.num.min(remaining,delay)
-            Transport.wait(pause)?
+            for _ in 0..pause {
+                Transport.wait(1)?
+                if !Transport.setting_up(observed)? {
+                    let .Some(latest) = lookup(id)? else { fail refuse("Setup machine disappeared.") }
+                    if latest.owner == observed.owner && latest.intent == observed.intent {
+                        let _ = Transport.request("DELETE","$path/$token","",.None,.None)?
+                    }
+                    fail refuse("Setup cancelled.")
+                }
+            }
             remaining -= pause
             delay = std.num.min(delay*2,15)
             let .Some(raw) = Transport.request("GET","$path/$token","",.None,.None)? else { fail refuse("Missing Boat process.") }
@@ -184,7 +195,9 @@ pub layer Boat: Provider needs { Transport } {
                 return
             }
         }
-        let _ = Transport.request("DELETE","$path/$token","",.None,.None)?
+        if lookup(id)? is .Some(latest) && latest.owner == observed.owner && latest.intent == observed.intent {
+            let _ = Transport.request("DELETE","$path/$token","",.None,.None)?
+        }
         fail refuse("Boat setup timed out.")
     }
 }

@@ -1,6 +1,7 @@
 namespace ftll.provision
 
 priv layer MockBoat: Transport {
+    fn setting_up(_observed: Vm) -> bool fails { ftll.construct.Rejected } { true }
     fn wait(_seconds: u64) fails { ftll.construct.Rejected } { fail refuse("Unexpected retry.") }
     fn request(method: str, path: str, body: str, key: Option<str>, confirm: Option<str>) -> Option<str> fails { ftll.construct.Rejected } {
         if method == "POST" && path == "/sandboxes" {
@@ -62,7 +63,8 @@ test "provider key rotation keeps values out of the ledger and disconnect revoke
 }
 
 priv layer MockCommands: Transport {
-    fn wait(seconds: u64) fails { ftll.construct.Rejected } { assert seconds == 2 }
+    fn setting_up(_observed: Vm) -> bool fails { ftll.construct.Rejected } { true }
+    fn wait(seconds: u64) fails { ftll.construct.Rejected } { assert seconds == 1 }
     fn request(method: str, path: str, body: str, _key: Option<str>, _confirm: Option<str>) -> Option<str> fails { ftll.construct.Rejected } {
         if method == "GET" && path == "/sandboxes/bx_23456789" {
             return .Some(r#"{"sandbox":{"id":"bx_23456789","state":"ready","labels":{"ftll.commander":"owner","ftll.intent":"a"}}}"#)

@@ -47,6 +47,7 @@ priv fn command(db: ftll.store.Db, request: str, cmd: ftll.protocol.provision.Co
         .Status => return status(db, now, Runtime.orphans())?
         .Connect { key, .. } => {
             connect(db,key,now)?
+            wake(db)?
             Runtime.wake()
             return status(db, now, Runtime.orphans())?
         }
@@ -78,6 +79,7 @@ priv fn command(db: ftll.store.Db, request: str, cmd: ftll.protocol.provision.Co
     }
     let items = machines(db, .Some(wanted), now)?
     if items.is_empty() { fail refuse("Unknown rental.") }
+    wake(db)?
     Runtime.wake()
     .Machine { machine: items[0].clone() }
 }
@@ -94,12 +96,7 @@ priv fn run(work: ftll.construct.Work) -> str needs { Runtime, Satellites, Keys,
             if db.integer("SELECT count(*) FROM provision_providers WHERE name='boat' AND secret IS NOT NULL", [])? > 0 {
                 if !Runtime.begin_reconcile() { return "" }
                 defer Runtime.end_reconcile()
-                drain_pending(db,Runtime.commander())?
-                let result: Option<Vec<str>> = try reconcile(db, Runtime.commander(), Runtime.now())
-                if result is .Some(orphans) { Runtime.save_orphans(orphans) }
-                update_health(db,Runtime.commander(),Runtime.now())?
-                if result.is_none() { fail refuse("Could not reconcile all rentals.") }
-                maintain(db,Runtime.commander(),Runtime.now())?
+                poll(db)?
             }
             ""
         }

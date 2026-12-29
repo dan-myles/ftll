@@ -1,0 +1,32 @@
+namespace ftll.provision
+
+// A command bumps the generation. An older poll must not postpone its wake.
+priv fn wake(db: ftll.store.Db) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("UPDATE provision_poll SET generation=generation+1,due=0,delay=0")?
+}
+
+priv fn poll(db: ftll.store.Db) needs { Runtime, Satellites, Provider, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let now = Runtime.now()
+    let rows = db.query("SELECT generation,delay FROM provision_poll WHERE due<=?1 OR due>?1+60000",[.Integer(now)])?
+    if rows.is_empty() { return }
+    let .Integer(generation) = rows[0][0] else { fail ftll.store.Error.Invalid }
+    let .Integer(previous) = rows[0][1] else { fail ftll.store.Error.Invalid }
+    let owner = Runtime.commander()
+    drain_pending(db,owner)?
+    let result: Option<Vec<str>> = try reconcile(db,owner,Runtime.now())
+    if result is .Some(orphans) { Runtime.save_orphans(orphans) }
+    if result.is_some() { update_health(db,owner,Runtime.now())? }
+    let end = Runtime.now()
+    let delay = if result.is_none() { std.num.clamp(previous*2,2000,60000) } else { 0 }
+    let interval = if delay > 0 { delay } else if db.integer("SELECT count(*) FROM provision_intents WHERE op IS NOT NULL",[])? > 0 { 2000 } else { 30000 }
+    let _ = db.execute("UPDATE provision_poll SET delay=?1,due=min(?2,coalesce((SELECT min(stops_at) FROM provision_intents WHERE provider_state='running' AND stops_at>?3),?2)) WHERE generation=?4",[.Integer(delay),.Integer(end+interval),.Integer(end),.Integer(generation)])?
+    if result.is_none() { fail refuse("Could not reconcile all rentals.") }
+    maintain(db,owner,end)?
+}
+
+// Re-read the durable intent between setup polls. The request handling a
+// cancellation uses another connection and never waits for this worker.
+pub fn setting_up(db: ftll.store.Db, vm: Vm, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
+    let count = db.integer("SELECT count(*) FROM provision_intents WHERE id=?1 AND provider_id=?2 AND op='bootstrap' AND health='pairing' AND provider_state='running' AND (stops_at IS NULL OR stops_at>?3) AND json_extract(spec,'$.labels.\"ftll.commander\"')=?4",[.Text(vm.intent.clone()),.Text(vm.id.clone()),.Integer(now),.Text(vm.owner.clone())]) catch { _ => fail refuse("Cannot verify setup intent.") }
+    count == 1
+}
