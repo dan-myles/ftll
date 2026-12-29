@@ -3,6 +3,7 @@ namespace ftll.worktree
 @derive(std.Json)
 priv struct ReviewNote {
     id: str = "",
+    url: Option<str> = .None,
     author: Option<Reviewer> = .None,
     state: str = "",
     body: str = "",
@@ -59,6 +60,19 @@ priv fn remarks(mut page: ftll.protocol.PullsView, items: Vec<ReviewNote>, revie
 }
 
 pub fn review_page(raw: str) -> (ftll.protocol.PullsView, bool) fails { ForgeError } {
+    let detail = review_detail(raw)?
+    (detail.page, detail.same_repo)
+}
+
+// Protocol 156 omits comment URLs. Retain them alongside the wire page
+// for watch notifications and local review links.
+pub struct ReviewDetail {
+    pub page: ftll.protocol.PullsView,
+    pub same_repo: bool,
+    pub links: Map<str, str> = Map.new(),
+}
+
+pub fn review_detail(raw: str) -> ReviewDetail fails { ForgeError } {
     if raw.len() > 8388608 { fail .TooLarge }
     let pr = std.json.decode<Pull>(raw) catch { _ => fail .Invalid }
     let row = pull_row(pr)
@@ -91,12 +105,26 @@ pub fn review_page(raw: str) -> (ftll.protocol.PullsView, bool) fails { ForgeErr
         }
         page.files.push(ftll.protocol.PullsFile { path: file.path.clone(), change, additions: file.additions, deletions: file.deletions })
     }
-    (page, !pr.fork)
+    let detail = ReviewDetail { page: move page, same_repo: !pr.fork }
+    let kept = Set.new<str>()
+    for note in detail.page.remarks { let _ = kept.insert(note.id.clone()) }
+    for note in pr.comments ?? [] {
+        if kept.contains(note.id) && note.url is .Some(url) && url.starts_with("https://") &&
+            url.len() <= 4096 && std.text.split_whitespace(url).len() == 1 && url.trim() == url {
+            detail.links.insert(note.id.clone(), url.clone())
+        }
+    }
+    detail
 }
 
 pub fn review_source(data: ftll.protocol.ReviewData, number: u64) -> ftll.protocol.PullsView fails { ForgeError } {
+    linked_source(data, number)?.page
+}
+
+pub fn linked_source(data: ftll.protocol.ReviewData, number: u64) -> ReviewDetail fails { ForgeError } {
     let .Page { login, view_, stack, inline, notes } = data else { fail .Invalid }
-    let (page, _) = review_page(view_)?
+    let detail = review_detail(view_)?
+    let page = move detail.page
     if page.row.number != number { fail .Invalid }
     page.me = login.clone()
     page.notes = notes.clone()
@@ -115,5 +143,5 @@ pub fn review_source(data: ftll.protocol.ReviewData, number: u64) -> ftll.protoc
             .Err(_) => page.notes.push("Couldn’t load line comments."),
         }
     }
-    page
+    ReviewDetail { page, same_repo: detail.same_repo, links: detail.links }
 }

@@ -42,3 +42,12 @@ test "GitHub comment text cannot become an option and merges bind the reviewed h
     assert merge[4] == "--match-head-commit=$head"
     assert (try gh_action_args(23, .Merge { method: .Squash, head: "--help" })).is_err()
 }
+
+test "watch reports retain comment links outside protocol 156" {
+    let raw = r#"{"number":8,"comments":[{"id":"a","body":"change","url":"https://example.com/#a"},{"id":"b","body":"unsafe","url":"file:///unexpected"}]}"#
+    let detail = linked_source(.Page { view_: raw, notes: [] }, 8)?
+    let update = detail.report(Set.new<str>(), 0)
+    assert std.text.join(update.lines, " ").contains("https://example.com/#a")
+    assert !std.text.join(update.lines, " ").contains("file:///")
+    assert !std.json.encode(detail.page).contains("example.com")
+}

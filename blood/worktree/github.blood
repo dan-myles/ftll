@@ -37,8 +37,16 @@ priv fn gh_stack(dir: str, number: u64) -> Option<ftll.protocol.Stack>
 pub fn gh_page(dir: str, number: u64) -> (ftll.protocol.PullsView, bool)
     needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     if number == 0 { fail .Invalid }
+    let detail = gh_detail(dir, number)?
+    (detail.page, detail.same_repo)
+}
+
+pub fn gh_detail(dir: str, number: u64) -> ReviewDetail
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
     let fields = "$GH_LIST,url,body,headRefOid,isCrossRepository,mergeable,mergeStateStatus,reviewRequests,reviews,comments,files"
-    let (page, same) = review_page(gh(dir, ["pr", "view", "$number", "--json=$fields"])?)?
+    let detail = review_detail(gh(dir, ["pr", "view", "$number", "--json=$fields"])?)?
+    let page = move detail.page
     if page.row.number != number { fail .Invalid }
     match try gh_stack(dir, number) {
         .Ok(stack) => page.stack = stack.clone(),
@@ -53,7 +61,7 @@ pub fn gh_page(dir: str, number: u64) -> (ftll.protocol.PullsView, bool)
         },
         .Err(_) => page.notes.push("Couldn’t load line comments."),
     }
-    (page, same)
+    ReviewDetail { page, same_repo: detail.same_repo, links: detail.links }
 }
 
 pub fn gh_diff(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {

@@ -7,6 +7,14 @@ pub struct PullReport {
 
 // Core commits marks together with a queued wake. A rerun has its own URL.
 pub fn report(page: ftll.protocol.PullsView, seen: Set<str>, since: i64) -> PullReport {
+    summarize_updates(page, Map.new<str, str>(), seen, since)
+}
+
+pub fn ReviewDetail.report(detail: ReviewDetail, seen: Set<str>, since: i64) -> PullReport {
+    summarize_updates(detail.page, detail.links, seen, since)
+}
+
+priv fn summarize_updates(page: ftll.protocol.PullsView, links: Map<str, str>, seen: Set<str>, since: i64) -> PullReport {
     let result = PullReport {}
     let key = "seen:${page.row.number}:"
     let count: u64 = 0
@@ -46,7 +54,8 @@ pub fn report(page: ftll.protocol.PullsView, seen: Set<str>, since: i64) -> Pull
         let said = if body.is_empty() && !state.is_empty() { state.clone() }
             else if state.is_empty() || state == "commented" { "\"$body\"" }
             else { "\"$body\" ($state)" }
-        lines.push("  - $who: $said")
+        let link = if links.lookup(note.id) is .Some(url) { " $url" } else { "" }
+        lines.push("  - $who: $said$link")
     }
     if count > 0 {
         let noun = if count == 1 { "comment" } else { "comments" }
