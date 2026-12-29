@@ -8,7 +8,10 @@ test "build packs round trip and never write through a symlink" {
         std.sys.Fs.make_dir_all("$base/from/a/b")?
         std.sys.Fs.make_dir_all("$base/to")?
         std.sys.write_text("$base/from/a/b/c.txt", "hello")?
-        std.sys.write_text("$base/to/top", "old")?
+        std.sys.write_text("$base/to/a", "old")?
+        std.sys.Fs.make_dir_all("$base/to/top/sub")?
+        std.sys.write_text("$base/sentinel", "keep")?
+        std.os.symlink("$base/sentinel", "$base/to/top/sub/link")?
         std.sys.Fs.write("$base/from/top", Vec.filled<u8>(100000, 7))?
         std.os.symlink("b/c.txt", "$base/from/a/link")?
         let src = std.os.DirFd.open_dir_nofollow("$base/from")?
@@ -22,6 +25,7 @@ test "build packs round trip and never write through a symlink" {
         assert std.sys.Fs.read_text("$base/to/a/b/c.txt")? == "hello"
         assert std.sys.Fs.read_text("$base/to/a/link")? == "hello"
         assert std.sys.Fs.read("$base/to/top")?.len() == 100000
+        assert std.sys.Fs.read_text("$base/sentinel")? == "keep"
         std.sys.Fs.make_dir_all("$base/outside")?
         std.os.symlink("$base/outside", "$base/from/out")?
         std.os.symlink("$base/outside", "$base/to/out")?

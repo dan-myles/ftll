@@ -15,6 +15,11 @@ priv fn parts(path: str) -> Vec<str> fails { std.os.Errno } {
 
 priv fn parent(root: std.os.DirFd, names: Vec<str>, create: bool) -> std.os.DirFd
     needs { std.os.Libc } fails { std.os.Errno } {
+    walk_parents(root, names, create, false)?
+}
+
+priv fn walk_parents(root: std.os.DirFd, names: Vec<str>, create: bool, replace: bool) -> std.os.DirFd
+    needs { std.os.Libc } fails { std.os.Errno } {
     let dir = root.open_dir_at_nofollow(".")?
     errdefer dir.close_quiet()
     for i in 0..(names.len() - 1) {
@@ -23,6 +28,10 @@ priv fn parent(root: std.os.DirFd, names: Vec<str>, create: bool) -> std.os.DirF
             dir.mkdir_at_bytes(name, 493) catch {
                 std.os.Errno { code } => {
                     if code != std.os.EEXIST { fail std.os.Errno { code } }
+                    if replace && std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?).kind == .File {
+                        dir.unlink_at(name, 0)?
+                        dir.mkdir_at_bytes(name, 493)?
+                    }
                 }
             }
         }
@@ -37,12 +46,14 @@ priv fn put(root: std.os.DirFd, path: str, mode: u32, data: [u8], link: bool)
     needs { std.os.Libc } fails { std.os.Errno } {
     let names = parts(path)?
     let leaf = names[names.len() - 1].clone()
-    let dir = parent(root, names, true)?
+    let dir = walk_parents(root, names, true, true)?
     defer dir.close_quiet()
-    dir.unlink_at(leaf, 0) catch {
-        std.os.Errno { code } => {
-            if code != std.os.ENOENT { fail std.os.Errno { code } }
-        }
+    match try dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW) {
+        .Ok(st) => {
+            if std.sys.stat_meta(st).kind == .Dir { dir.remove_tree_at_bytes(leaf)? }
+            else { dir.unlink_at(leaf, 0)? }
+        },
+        .Err(error) => { if error.code != std.os.ENOENT { fail error } },
     }
     if link {
         std.os.symlinkat(std.text.from_utf8_lossy(data), dir, leaf)?
