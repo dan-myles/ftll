@@ -10,6 +10,10 @@ priv struct FileDraft {
     sent: str = ""
     check: Option<u64> = .None
     conflict: Option<ftll.protocol.FileContent> = .None
+    disk_offsets: Vec<u64> = [0]
+    disk_indexed: u64 = 0
+    disk_top: u64 = 0
+    disk_left: f32 = 0.0
 }
 
 priv struct Document {
@@ -18,6 +22,7 @@ priv struct Document {
     draft: Option<FileDraft> = .None
     offsets: Vec<u64> = [0]
     indexed: u64 = 0
+    preview: Option<Message> = .None
     editors: Vec<ftll.protocol.Editor> = []
 }
 
@@ -36,6 +41,7 @@ priv struct Browser {
     query: str = ""
     rows: Vec<FileRow> = []
     offset: u64 = 0
+    left: f32 = 0.0
     request: Option<u64> = .None
     grep: Option<u64> = .None
     pending_path: str = ""
@@ -57,7 +63,9 @@ pub enum FileAction {
     Case
     Search(u64)
     Stop
-    Offset(u64, u64)
+    Offset(u64, u64, f32)
+    Disk(u64, u64, f32)
+    Preview(u64)
     Highlight(u64, u64)
     Pick(u64, u64)
     Edit(u64)
@@ -91,14 +99,15 @@ priv fn browser_reset(mut b: Browser, mode: BrowserMode) {
     b.revision += 1
     b.rows.clear()
     b.offset = 0
+    b.left = 0.0
     b.selection = 0
     b.request = .None
     b.status = ""
 }
 
 priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
-    if action is .Offset(rev, offset) {
-        if rev == app.files.browser.revision { app.files.browser.offset = offset }
+    if action is .Offset(rev, offset, left) {
+        if rev == app.files.browser.revision { app.files.browser.offset = offset; app.files.browser.left = left }
         return
     }
     if action is .Highlight(rev, n) {
@@ -125,7 +134,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
         if !(action is .Folder || action is .Grep || action is .Find) { return }
     }
-    if action is .Edit || action is .Line || action is .Insert || action is .Remove || action is .Copy
+    if action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Insert || action is .Remove || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Editors || action is .External {
         edit_document(mut app, move action)
         return
@@ -190,12 +199,17 @@ priv fn edit_document(mut app: App, move action: FileAction) {
     let id = doc.serial
     let path = doc.file.path.clone()
     match move action {
+        .Preview(serial) if serial == id && doc.draft.is_none() => {
+            if doc.preview.is_some() { doc.preview = .None }
+            else if doc.file.body is .Text { text } && text.len() <= 65536 { doc.preview = .Some(markdown(text)) }
+        }
         .Copy(serial) if serial == id => {
             if doc.draft is .Some(d) { app.clipboard = .Some(std.text.join(d.lines, "\n")) }
             else if doc.file.body is .Text { text } { app.clipboard = .Some(text.clone()) }
         }
         .Edit(serial) if serial == id && doc.draft.is_none() => {
             if doc.file.body is .Text { text } && text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() {
+                doc.preview = .None
                 doc.draft = .Some(FileDraft { lines: text.split("\n") })
                 app.files.browser.status = ""
             }
@@ -209,6 +223,7 @@ priv fn edit_document(mut app: App, move action: FileAction) {
             if std.mem.replace(mut doc.draft, .None) is .Some(d) {
                 let keep = true
                 match move other {
+                    .Disk(serial, top, left) if serial == id => { d.disk_top = top; d.disk_left = left }
                     .Line(serial, gen, i, text) if serial == id && gen == d.generation && i < d.lines.len() => {
                         let cr = d.lines[i].ends_with("\r")
                         d.lines[i] = move text

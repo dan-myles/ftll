@@ -22,7 +22,8 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name.starts_with("files-") { return workspace_scene(name, dark) }
-    let inbox = name == "inbox-queue" || name == "inbox-question"
+    let inbox = name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
+        || name == "git-push-inbox" || name == "autopilot-decision" || name == "inbox-private"
     let question = name == "question" || name == "question-single" || name == "inbox-question"
     if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
     let app = App {
@@ -59,8 +60,26 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     if inbox {
         app.nav.page = .Some(Route { area: .Files, path: "inbox" })
         app.files.loaded = true
+        app.recent.clear()
+        let first = if name == "git-push-inbox" {
+            ftll.protocol.QueueEntry { key: "push:1", at: 0, title: "Push feat/wal to origin", kind: .Approval,
+                push_hooks: .Some(ftll.protocol.PushHooks { destination: "origin/feat/wal", project: app.project_id.clone(), names: ["pre-push"], digest: "preview" }) }
+        } else if name == "autopilot-decision" {
+            ftll.protocol.QueueEntry { key: "autopilot:1", at: 0, title: "Merge the event log changes?", kind: .Question,
+                thread: .Some(app.thread.clone()), options: [ftll.protocol.autopilot.ALLOW, "Keep working"] }
+        } else if name == "inbox-private" {
+            ftll.protocol.QueueEntry { key: "ask:1", at: 0, title: "Connect the preview environment", kind: .Question, secret_name: .Some("Preview token") }
+        } else {
+            ftll.protocol.QueueEntry { key: "first", at: 0, title: "Run this command?", machine: .Some(ftll.protocol.MachineId { value: "studio" }), thread: .Some(app.thread.clone()), kind: if question { .Question } else { .Approval }, item: .Some(request) }
+        }
+        if name == "inbox-brief" {
+            app.files.overview.open = true
+            app.files.overview.brief = .Some(ftll.protocol.QueueBrief { from_: 1, to: 2,
+                blocked: [ftll.protocol.QueueLine { text: "Event log in SQLite needs permission to push.", thread: .Some(app.thread.clone()) }],
+                completed: [ftll.protocol.QueueLine { text: "Split the protocol into modules" }] })
+        }
         refresh_inbox(mut app.files.inbox, mut app.files.revision, [
-            ftll.protocol.QueueEntry { key: "first", at: 0, title: "Run this command?", machine: .Some(ftll.protocol.MachineId { value: "studio" }), thread: .Some(app.thread.clone()), kind: if question { .Question } else { .Approval }, item: .Some(request) },
+            first,
             ftll.protocol.QueueEntry { key: "second", at: 1, title: "Which lands first?", kind: .Question, options: ["Protocol", "Client"], other: .Some(true) },
             ftll.protocol.QueueEntry { key: "third", at: 2, title: "Offline, 2 messages waiting", kind: .Notice }
         ])
@@ -75,7 +94,12 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
     item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
     item(mut app, .AssistantMessage { streaming: false, text: "Deltas are joined on the daemon before they reach the app.\n\n1. The coalescer appends to the last delta for the same item.\n2. Anything else flushes the held delta first.\n3. The pump flushes every 33 ms." })
     app.files.browser.scope = .Some(browser_scope(app))
-    if name == "files-tree" {
+    if name == "files-markdown" {
+        let text = "# Event log\n\nStream replies into the transcript.\n\n## Storage\n\nUse a write-ahead log to keep readers moving while a turn is saved.\n\n> Back up the database before migrating."
+        app.files.browser.pending_path = "README.md"
+        browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "README.md", hash: "opened", size: text.len(), body: .Text { text } } }))
+        edit_document(mut app, .Preview(1))
+    } else if name == "files-tree" {
         let entries: Vec<ftll.protocol.FilesEntry> = []
         for dir in ["assets", "blood", "docs", "native", "scripts", "web"] { entries.push(ftll.protocol.FilesEntry { name: dir.clone(), kind: .Dir }) }
         for file in ["AGENTS.md", "Cargo.lock", "Cargo.toml", "README.md"] { entries.push(ftll.protocol.FilesEntry { name: file.clone(), kind: .File }) }

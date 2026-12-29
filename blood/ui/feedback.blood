@@ -20,6 +20,7 @@ pub enum FeedbackAction {
     Scope(ftll.protocol.feedback.Scope)
     Sort
     Filter
+    ByStatus(ftll.protocol.feedback.Status)
     Read(u64)
     Back
     Text(u64, str)
@@ -57,7 +58,13 @@ priv fn feedback_update(mut app: App, action: FeedbackAction) {
     if app.files.feedback.request.is_some() { return }
     match action {
         .Page(offset) => feedback_list(mut app, offset)
-        .Scope(scope) => { app.files.feedback.query.scope = scope; feedback_list(mut app, 0) }
+        .ByStatus(status) => {
+            let clear = app.files.feedback.query.statuses.contains(status)
+            app.files.feedback.query.statuses = if clear { [] } else { [status] }
+            app.files.feedback.query.scope = .All
+            feedback_list(mut app, 0)
+        }
+        .Scope(scope) => { app.files.feedback.query.statuses.clear(); app.files.feedback.query.scope = scope; feedback_list(mut app, 0) }
         .Filter => { app.files.feedback.query.workarounds = !app.files.feedback.query.workarounds; feedback_list(mut app, 0) }
         .Sort => {
             app.files.feedback.query.sort = if app.files.feedback.query.sort == .Newest { .Priority } else { .Newest }
@@ -122,6 +129,16 @@ priv fn feedback_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
     }
 }
 
+priv fn feedback_status(status: ftll.protocol.feedback.Status) -> str {
+    match status {
+        .Triage => "Triage"
+        .Todo => "To do"
+        .InProgress => "In progress"
+        .Blocked => "Blocked"
+        .Closed => "Closed"
+    }
+}
+
 priv fn feedback_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, move action: FeedbackAction, active: bool = false) {
     ftll.design.button(mut v, t, key, title, .Files(.Feedback(move action)), ftll.design.Button { tone: if active { .Primary } else { .Secondary } })
 }
@@ -148,11 +165,18 @@ priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
             feedback_button(mut v, t, "sort", if f.query.sort == .Priority { "Priority" } else { "Newest" }, .Sort)
         }
         if f.page is .Some(page) {
-            ftll.design.heading(mut v, t, "stats", "${page.total} issues", "${page.stats.open} open · ${page.stats.closed} closed")
+            v.row("statuses", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                for status in ftll.protocol.feedback.Status.all() {
+                    let count = page.stats.statuses.lookup(status.name()) ?? 0
+                    feedback_button(mut v, t, status.name(), "${feedback_status(status)}  $count", .ByStatus(status), f.query.statuses.contains(status))
+                }
+            }
+            let total = if page.total == 1 { "1 issue" } else { "${page.total} issues" }
+            ftll.design.heading(mut v, t, "stats", total, "${page.stats.open} open · ${page.stats.closed} closed · ${page.stats.reports} reports · ${page.stats.with_workaround} with workarounds")
             v.scroll("results-${page.query.offset}", ui.Box { h: .Fill }) { mut v =>
                 for issue in page.issues {
                     ftll.design.row(mut v, t, "issue-${issue.seq}", issue.title, ftll.design.Row {
-                        meta: "P${issue.priority} · ${issue.status.name()}",
+                        meta: "P${issue.priority} · ${feedback_status(issue.status)}",
                         detail: "#${issue.seq} · ${issue.reporter} · ${issue.reports} reports · ${issue.comments} comments",
                         height: ftll.design.SIZE_THREAD_TWO
                     })
@@ -178,10 +202,16 @@ priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, 
         for i in 0..issue.filed.len() {
             let report = issue.filed[i]
             ftll.design.button(mut v, t, "report-$i", report.who(), .WatchThread(report.thread.clone()))
+            ftll.design.paragraph(mut v, t, "machine-$i", "${report.machine.value} · ${report.backend} · ${report.health}", t.ink2)
+            if report.checkout is .Some(checkout) {
+                let branch = checkout.branch.clone() ?? ""
+                let revision = checkout.revision.clone() ?? ""
+                ftll.design.paragraph(mut v, t, "checkout-$i", "${checkout.workspace}  $branch  $revision", t.ink2, ftll.design.TEXT_CODE)
+            }
         }
         v.row("status", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             for status in ftll.protocol.feedback.Status.all() {
-                feedback_button(mut v, t, status.name(), std.text.replace(status.name(), "_", " "), .Status(id, status), status == info.status)
+                feedback_button(mut v, t, status.name(), feedback_status(status), .Status(id, status), status == info.status)
             }
         }
         v.row("priority", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>

@@ -20,6 +20,8 @@ priv struct Ticket {
     meta: str
     detail: str
     ask: Ask
+    project: Option<ftll.protocol.ProjectId> = .None
+    machine: Option<ftll.protocol.MachineId> = .None
     thread: Option<ftll.protocol.ThreadId> = .None
     review: ReviewData = ReviewData {}
     secret: Option<str> = .None

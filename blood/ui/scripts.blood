@@ -14,6 +14,7 @@ priv struct ScriptPanel {
     parent: str = ""
     clones: Vec<ftll.protocol.CloneJob> = []
     cloning: bool = false
+    polling: bool = false
 }
 
 pub enum ScriptAction {
@@ -43,6 +44,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
     if action is .URL(text) { app.files.scripts.url = text.clone(); return }
     if action is .Parent(text) { app.files.scripts.parent = text.clone(); return }
     if action is .Poll {
+        app.files.scripts.polling = false
         if !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && (sheet.path == "scripts" || sheet.path == "clone")) { return }
         if app.files.scripts.plan.is_some() || !app.files.scripts.note.is_empty() { return }
         let running = if app.files.scripts.cloning {
@@ -51,6 +53,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             for run in data.runs { if run.status is .Running { break true } } else { false }
         } else { false }
         if !running && app.files.scripts.pending.is_none() { return }
+        app.files.scripts.polling = true
         cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
     }
     if app.files.scripts.pending.is_some() { return }
@@ -97,7 +100,10 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
         .Cancel(id) => .CloneCancel { job: id.clone() }
         _ => return
     }
-    if action is .Run || action is .Clone { cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll))) }
+    if !app.files.scripts.polling && (action is .Run || action is .Clone || action is .Refresh) {
+        app.files.scripts.polling = true
+        cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
+    }
     script_request(mut app, move command)
 }
 
@@ -154,7 +160,9 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                 }
             } else if state.plan is .Some(plan) {
                 ftll.design.heading(mut v, t, "restore", "Restore files before this turn")
-                ftll.design.paragraph(mut v, t, "warning", "These changes include ${plan.later_turns} later turns and ${plan.yours} files you edited. Only selected files will be restored.", t.ink2)
+                let turns = if plan.later_turns == 1 { "1 later turn" } else { "${plan.later_turns} later turns" }
+                let files = if plan.yours == 1 { "1 file you edited" } else { "${plan.yours} files you edited" }
+                ftll.design.paragraph(mut v, t, "warning", "These changes include $turns and $files. Only selected files will be restored.", t.ink2)
                 for file in plan.files {
                     ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { glyph: if state.excluded.contains(file.path) { ftll.design.GLYPH_SQUARE } else { ftll.design.GLYPH_CHECK }, meta: if file.yours { "Your edits" } else { "" } })
                     v.on_click(.Files(.Script(rev, .Toggle(file.path.clone()))))

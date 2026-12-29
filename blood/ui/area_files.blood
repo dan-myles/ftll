@@ -8,6 +8,8 @@ pub struct FilesArea {
     feedback: FeedbackPanel = FeedbackPanel {}
     scripts: ScriptPanel = ScriptPanel {}
     lookup: ThreadLookup = ThreadLookup {}
+    image_serial: Option<u64> = .None
+    picture: Option<ftll.design.Art> = .None
     browser: Browser = Browser {}
     revision: u64 = 0
     inline: Requests = Requests {}
@@ -51,6 +53,18 @@ priv fn follow_inbox(mut app: App) {
     }
 }
 
+priv fn share_pending(mut files: FilesArea) {
+    for i in 0..files.inline.rows.len() {
+        let .Some(a) = files.inline.rows[i].item else { continue }
+        for j in 0..files.inbox.rows.len() {
+            let .Some(b) = files.inbox.rows[j].item else { continue }
+            if a.thread != b.thread || a.id != b.id || a.body.request() != b.body.request() { continue }
+            if files.inline.rows[i].sending.is_some() { files.inbox.rows[j].sending = files.inline.rows[i].sending }
+            else { files.inline.rows[i].sending = files.inbox.rows[j].sending }
+        }
+    }
+}
+
 priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: DecisionAction) {
     let review = action is .Select || action is .Next || action is .Choose || action is .Write
     if !review && app.connection != "Connected" { return }
@@ -58,20 +72,10 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
     let result = if inbox { decide(mut app.files.inbox, id, move action) } else { decide(mut app.files.inline, id, move action) }
     let .Some(command) = result else { return }
     let serial = area_request(mut app, .Files, move command)
-    for i in 0..app.files.inline.rows.len() {
-        if app.files.inline.rows[i].item is .Some(a) {
-            for j in 0..app.files.inbox.rows.len() {
-                if app.files.inbox.rows[j].item is .Some(b) && a.thread == b.thread && a.id == b.id &&
-                    (app.files.inline.rows[i].revision == id || app.files.inbox.rows[j].revision == id) {
-                    app.files.inline.rows[i].sending = .Some(serial)
-                    app.files.inbox.rows[j].sending = .Some(serial)
-                }
-            }
-        }
-    }
     if inbox {
         if decision_index(app.files.inbox, id) is .Some(i) { app.files.inbox.rows[i].sending = .Some(serial) }
     } else if decision_index(app.files.inline, id) is .Some(i) { app.files.inline.rows[i].sending = .Some(serial) }
+    share_pending(mut app.files)
 }
 
 priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Msg>) {
@@ -102,7 +106,6 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 let kept = if app.files.scripts.thread == app.thread.value { app.files.scripts.kept.clone() } else { "" }
                 app.files.scripts = ScriptPanel { thread: app.thread.value.clone(), revision: rev, cloning: route.path == "clone", run, kept }
                 script_action(mut app, rev, .Refresh, mut cmds)
-                cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
                 return
             }
             if route.path == "search" { return }
@@ -174,9 +177,11 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
                     thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
                 }
             }
+            share_pending(mut app.files)
         }
         .Feed(id, .Plain(.Queue { value })) if app.files.feed == .Some(id) => {
             refresh_inbox(mut app.files.inbox, mut app.files.revision, value.entries)
+            share_pending(mut app.files)
             app.files.overview.brief = value.brief.clone()
             app.files.overview.digest = value.digest.clone()
             app.files.overview.pause = value.dnd_until
@@ -243,12 +248,21 @@ priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
                 app.files.agent = app.model.clone()
             }
             thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
+            if waiting(item) { share_pending(mut app.files) }
         }
         .Core(.RunStarted { run }) if run.thread == app.thread => app.files.scripts.run = .Some(run.id.clone())
         .Queue(.Answered { entry, .. }) => {
             for i in 0..app.files.inbox.rows.len() {
                 if app.files.inbox.rows[i].source == entry {
                     if app.files.private_reply.revision == app.files.inbox.rows[i].revision { clear_private(mut app.files.private_reply) }
+                    if app.files.inbox.rows[i].item is .Some(old) {
+                        for n in 0..app.files.inline.rows.len() {
+                            if app.files.inline.rows[n].item is .Some(item) && item.thread == old.thread && item.id == old.id && item.body.request() == old.body.request() {
+                                decision_retire(mut app.files.inline, n, "Answered elsewhere.")
+                                break
+                            }
+                        }
+                    }
                     decision_retire(mut app.files.inbox, i, "Answered elsewhere.")
                     break
                 }
@@ -259,15 +273,36 @@ priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 
 priv fn files_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
-priv fn files_area_window(mut app: App, mut _window: ui.Window) -> bool {
-    if !(app.files.browser.mode is .Document) { return false }
-    if app.files.browser.doc is .Some(d) && d.file.body is .Text { text } && d.indexed < text.len() {
-        let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return false }
-        index_document(mut doc)
-        app.files.browser.doc = .Some(move doc)
+priv fn files_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let b = app.files.browser
+    let picture: Option<u64> = if b.mode == .Document && b.doc is .Some(doc) && doc.file.body is .Image { .Some(doc.serial) } else { .None }
+    if app.files.image_serial != picture {
+        if app.files.picture is .Some(old) { window.release_image(old.id) }
+        app.files.picture = .None
+        app.files.image_serial = picture
+        if picture.is_some() && b.doc is .Some(d) && d.file.body is .Image { base64, .. }
+            && base64.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
+            && (try std.enc.base64_decode_vec(base64, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE
+            && (try image.decode(bytes, image.Caps { max_pixels: 16000000 })) is .Ok(pixels) {
+            app.files.picture = ftll.design.upload(mut window, pixels)
+        }
         return true
     }
-    false
+    if b.mode != .Document { return false }
+    let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return false }
+    let changed = false
+    if std.mem.replace(mut doc.draft, .None) is .Some(d) {
+        if d.conflict is .Some(other) && other.body is .Text { text } && d.disk_indexed < text.len() {
+            index_lines(text, mut d.disk_indexed, mut d.disk_offsets)
+            changed = true
+        }
+        doc.draft = .Some(move d)
+    } else if doc.file.body is .Text { text } && doc.indexed < text.len() {
+        index_document(mut doc)
+        changed = true
+    }
+    app.files.browser.doc = .Some(move doc)
+    changed
 }
 
 priv fn files_waiting(app: App) -> bool { app.files.thread == app.thread.value && !app.files.inline.rows.is_empty() }

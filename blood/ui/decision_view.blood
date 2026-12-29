@@ -101,12 +101,35 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
     }
 }
 
+priv fn request_origin(side: SideList, row: Ticket) -> str {
+    let .Some(thread) = row.thread else { return row.meta.clone() }
+    let .Some(index) = side.index.lookup(thread) else { return row.meta.clone() }
+    let data = side.rows[index].data
+    let labels: Vec<str> = []
+    if row.item is .Some(item) {
+        match item.body {
+            .ApprovalRequest { subagent: .Some(agent), .. } => labels.push(agent.clone())
+            .UserInputRequest { subagent: .Some(agent), .. } => labels.push(agent.clone())
+            _ => ()
+        }
+    }
+    if !data.backend.is_empty() { labels.push(data.backend.clone()) }
+    if row.machine is .Some(machine) { labels.push(machine.value.clone()) }
+    else if data.machine is .Some(machine) { labels.push(machine.value.clone()) }
+    let project = row.project.clone() ?? data.project.clone()
+    if side.project_index.lookup(project) is .Some(i) { labels.push(side.projects[i].name.clone()) }
+    else { labels.push(project.value.clone()) }
+    labels.push(if data.title.is_empty() { thread.value.clone() } else { data.title.clone() })
+    std.text.join(labels, " · ")
+}
+
 priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
     let t = app.theme
     let st = if !inbox && row.ask is .Permit { ftll.design.code_approval(t) } else { ui.Style { bg: .Some(t.base) } }
     v.col("request-${row.revision}", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X4), style: v.style(st) }) { mut v =>
         ftll.design.paragraph(mut v, t, "title", row.title, t.ink, if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
-        if !row.meta.is_empty() { ftll.design.paragraph(mut v, t, "meta", row.meta, t.ink2, ftll.design.TEXT_UI) }
+        let origin = if inbox { request_origin(app.side.list, row) } else { row.meta.clone() }
+        if !origin.is_empty() { ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI) }
         if row.card is .Some(card) {
             ftll.design.paragraph(mut v, t, "context", card.context, t.ink2)
             ftll.design.paragraph(mut v, t, "why", card.why_human, t.ink)
@@ -207,7 +230,7 @@ priv fn inbox_rows(app: App, mut v: ui.View<Msg>) {
         for row in r.rows {
             ftll.design.row(mut v, t, "entry-${row.revision}", row.title, ftll.design.Row {
                 status: if row.ask is .Notice { .None } else { .Some(.Waiting) }, selected: r.selected == .Some(row.revision),
-                detail: row.meta.clone(), height: ftll.design.SIZE_THREAD_TWO
+                detail: request_origin(app.side.list, row), height: ftll.design.SIZE_THREAD_TWO
             })
             v.on_click(respond(true, row.revision, .Select))
         }
