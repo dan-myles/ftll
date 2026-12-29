@@ -100,7 +100,7 @@ priv fn side_import_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply)
     if d.include && !attach_conversation(mut app, thread.id, move d.body) {
         app.problem = "Imported the conversation but couldn’t attach it to the draft"
     }
-    app.nav.page = .None
+    leave_areas(mut app)
     app.watch = .Some(thread.id.clone())
 }
 

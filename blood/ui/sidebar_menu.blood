@@ -58,8 +58,10 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Copy => "Copy"
         .New => "New thread"
         .Move => "Move to project"
+        .MoveReview => "Move this thread?"
         .Project(p) => s.projects[p].name.clone()
         .EditProject => "Edit project"
+        .Attach => "Attach checkout"
         .Add => "Add project"
         .Create => "Create project"
         .Clone => "Clone repository"
@@ -93,6 +95,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 let project = s.projects[p]
                 side_option(mut v, t, "New thread", .New(p, false))
                 if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
+                side_option(mut v, t, "Attach checkout", .Show(.Attach(p)))
                 side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
                 if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, "Publish to GitHub", .Show(.Publish(p))) }
                 side_option(mut v, t, "Import conversation…", .Import(p))
@@ -100,6 +103,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
                 side_option(mut v, t, "Archive project", .ProjectArchive(p))
             }
+            .MoveReview => side_move_view(app, mut v)
             .Move | .New => {
                 for p in 0..s.projects.len() {
                     let project = s.projects[p]
@@ -143,16 +147,16 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, "Cancel", .Cancel)
             }
             _ => {
-                let hint = match menu { .Clone => "Repository URL", .Add => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
+                let hint = match menu { .Clone => "Repository URL", .Add | .Attach => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
                 ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) })
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
                 if menu == .Create || menu == .Clone {
                     ftll.design.field(mut v, t, "parent", "Parent folder (optional)", app.side.setup.parent, { move text => .Side(.Parent(move text)) })
                 }
-                if menu == .Add || menu == .Clone || menu == .Create { side_machines(app, mut v, .None) }
+                if menu == .Add || menu is .Attach || menu == .Clone || menu == .Create { side_machines(app, mut v, .None) }
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
                 if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
-                let submit = match menu { .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
+                let submit = match menu { .Attach => "Attach checkout", .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
                 ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
                 if menu == .Add {
                     side_option(mut v, t, "Create a new project", .Show(.Create))

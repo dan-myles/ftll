@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["sidebar", "sidebar-swarms", "sidebar-tabs", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
+    let names: Vec<str> = ["sidebar", "projects-index", "projects-filter", "sidebar-swarms", "sidebar-tabs", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
         "sidebar-working", "sidebar-groups", "sidebar-confirm", "sidebar-rename", "sidebar-grouped", "sidebar-toast"]
     if !names.contains(name) { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
@@ -57,6 +57,12 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         app.sidebar = false
         app.side.tabs.clear()
         for i in [1u64, 2, 5] { let id = app.side.list.rows[i].data.id.clone(); side_remember_tab(mut app.side, id) }
+    }
+    if name == "projects-index" || name == "projects-filter" {
+        app.nav.page = .Some(Route { area: .Side, path: "projects" })
+        app.side.projects = SideProjects { machines: 1, query: if name == "projects-filter" { "ftll" } else { "" }, locations: [
+            SideLocation { project: 0, machine: .None, name: "Local", path: "/src/ftll", branch: "main", threads: 11, latest: app.now_ms }
+        ] }
     }
     if name == "sidebar-toast" { app.side.undo.push(SideUndo { thread: app.thread.clone(), before: ftll.protocol.Placement {}, revision: 1 }) }
     app.side.filter_text = app.side.list.query.clone()

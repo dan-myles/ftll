@@ -96,6 +96,7 @@ priv fn side_create(mut app: App) {
     let path = app.side.setup.parent.trim()
     let parent: Option<str> = if path.is_empty() { .None } else { .Some(path.clone()) }
     let command: ftll.protocol.Command = match app.side.menu {
+        .Attach(p) => .Placement(.ProjectAdd { project: .Some(app.side.list.projects[p].id.clone()), path: text.clone(), machine: move machine })
         .Add if machine.is_none() => .Core(.ProjectAdd { path: text.clone() })
         .Add => .Placement(.ProjectAdd { path: text.clone(), machine: move machine })
         .Clone => .Repo(.CloneStart { url: text.clone(), parent: move parent, machine: move machine })
@@ -123,7 +124,7 @@ priv fn side_jobs(mut app: App, cancel: Option<u64>) {
 priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) {
     if app.side.setup.pending != .Some(serial) { return }
     app.side.setup.pending = .None
-    if app.side.menu != .Create && app.side.menu != .Add && app.side.menu != .Clone && app.side.menu != .Jobs { return }
+    if app.side.menu != .Create && app.side.menu != .Add && app.side.menu != .Clone && app.side.menu != .Jobs && !(app.side.menu is .Attach) { return }
     match reply {
         .Repo(.Clones { jobs }) => app.side.setup.jobs = jobs.clone()
         .Repo(.Clone { job }) => {

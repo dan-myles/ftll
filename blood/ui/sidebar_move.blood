@@ -1,0 +1,87 @@
+namespace ftll.ui
+
+pub struct SideMove {
+    source: ftll.protocol.ThreadId
+    target: ftll.protocol.ProjectId
+    machine: Option<ftll.protocol.MachineId>
+    path: str
+    follow: bool
+    pending: Option<u64> = .None
+}
+
+priv fn side_move_path(project: ftll.protocol.Project, machine: Option<ftll.protocol.MachineId>) -> Option<str> {
+    let .Some(id) = machine else { return .Some(project.path.clone()) }
+    for checkout in project.checkouts { if checkout.machine == id { return .Some(checkout.path.clone()) } }
+    .None
+}
+
+priv fn side_move_draft(app: App, id: ftll.protocol.ThreadId) -> bool {
+    if app.conversations.contains(id) { return true }
+    if app.thread == id {
+        return !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() ||
+            app.editing.is_some() || app.pending_submit.is_some() || !app.saved_draft.is_empty()
+    }
+    if app.drafts.get_view(id) is .Some(old) { return !old.draft.is_empty() || !old.quote.is_empty() || !old.files.is_empty() }
+    false
+}
+
+priv fn side_move_pick(mut app: App, p: u64) {
+    if !side_can_move(app.side.list, p) { app.problem = "Choose a checkout on the same machine after the turn finishes"; return }
+    if app.side.relocate is .Some(old) && old.pending.is_some() { app.problem = "Wait for the current move to finish"; return }
+    let source = app.side.list.selected.keys_view()[0].clone()
+    let .Some(i) = app.side.list.index.lookup(source) else { return }
+    let machine = app.side.list.rows[i].data.machine.clone()
+    let project = app.side.list.projects[p]
+    let .Some(path) = side_move_path(project, machine) else { return }
+    app.side.relocate = .Some(SideMove { source: source.clone(), target: project.id.clone(), machine: move machine, path: move path, follow: source == app.thread })
+    app.side.menu = .MoveReview
+}
+
+priv fn side_move_submit(mut app: App) {
+    let .Some(choice) = std.mem.replace(mut app.side.relocate, .None) else { return }
+    if choice.pending.is_some() { app.side.relocate = .Some(move choice); return }
+    app.side.menu = .None
+    let .Some(p) = app.side.list.project_index.lookup(choice.target) else { app.problem = "Project no longer available"; return }
+    let .Some(i) = app.side.list.index.lookup(choice.source) else { app.problem = "Thread no longer available"; return }
+    if !app.side.list.selected.contains(choice.source) || !side_can_move(app.side.list, p) ||
+        app.side.list.rows[i].data.machine != choice.machine || side_move_path(app.side.list.projects[p], choice.machine) != .Some(choice.path.clone()) {
+        app.problem = "The checkout changed. Choose a project again."
+        return
+    }
+    if side_move_draft(app, choice.source) { app.problem = "Send or put aside your draft before moving this thread"; return }
+    let command: ftll.protocol.CoreCommand = .ThreadMoveProject { thread: choice.source.clone(), project: choice.target.clone(), machine: choice.machine.clone() }
+    let serial = area_request(mut app, .Side, .Core(move command))
+    choice.pending = .Some(serial)
+    app.side.relocate = .Some(move choice)
+    app.side.menu = .MoveReview
+}
+
+priv fn side_move_finish(mut app: App, serial: u64, result: Option<ftll.protocol.Thread>) {
+    let .Some(choice) = app.side.relocate else { return }
+    if choice.pending != .Some(serial) { return }
+    if result is .Some(thread) && choice.target == thread.project && choice.follow &&
+        (app.thread == choice.source || app.thread.value.is_empty()) && !side_move_draft(app, choice.source) && app.watch.is_none() {
+        app.watch = .Some(thread.id.clone())
+    }
+    app.side.relocate = .None
+    app.side.menu = .None
+    app.side.list.selected.clear()
+    app.side.list.release_order()
+}
+
+priv fn side_move_view(app: App, mut v: ui.View<Msg>) {
+    let .Some(choice) = app.side.relocate else { return }
+    let t = app.theme
+    if app.side.list.index.lookup(choice.source) is .Some(i) {
+        ftll.design.heading(mut v, t, "thread", app.side.list.rows[i].data.title)
+    }
+    if app.side.list.project_index.lookup(choice.target) is .Some(p) {
+        ftll.design.paragraph(mut v, t, "project", app.side.list.projects[p].name, t.ink)
+    }
+    ftll.design.paragraph(mut v, t, "checkout", choice.path, t.ink2, ftll.design.TEXT_UI)
+    if choice.pending.is_some() { ftll.design.label(mut v, t, "busy", "Moving thread…", ftll.design.TEXT_UI, t.ink2) }
+    else {
+        ftll.design.button(mut v, t, "move", "Move thread", .Side(.Submit), ftll.design.Button { tone: .Primary })
+        side_option(mut v, t, "Cancel", .Cancel)
+    }
+}

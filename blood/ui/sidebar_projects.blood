@@ -1,0 +1,163 @@
+namespace ftll.ui
+
+pub struct SideLocation {
+    project: u64
+    machine: Option<ftll.protocol.MachineId>
+    name: str
+    path: str
+    branch: str = "…"
+    threads: u64 = 0
+    latest: i64 = 0
+}
+
+pub struct SideProjects {
+    query: str = ""
+    locations: Vec<SideLocation> = []
+    next: u64 = 0
+    pending: Map<u64, Option<u64>> = Map.new()
+    machines: u64 = 0
+}
+
+priv fn side_index_open(app: App) -> bool {
+    app.nav.page is .Some(route) && route.area == .Side && route.path == "projects"
+}
+
+priv fn side_checkout(mut page: SideProjects, p: u64, machine: Option<ftll.protocol.MachineId>, path: str, fleet: Option<ftll.protocol.machine.Fleet>) {
+    let name = "Local"
+    let offline = false
+    if machine is .Some(id) {
+        name = id.value.clone()
+        if fleet is .Some(list) {
+            for entry in list.machines {
+                if entry.machine.id != id { continue }
+                name = entry.machine.label.clone() ?? entry.machine.name.clone()
+                offline = entry.machine.status is .Offline
+                break
+            }
+        }
+    }
+    page.locations.push(SideLocation { project: p, machine: machine.clone(), name: move name, path: path.clone(), branch: if offline { "Offline" } else { "…" } })
+}
+
+priv fn side_index_sync(mut app: App) {
+    let page = SideProjects { query: app.side.projects.query.clone() }
+    // Old reads still occupy a slot until their reply arrives.
+    for id in app.side.projects.pending.keys_view() { page.pending.insert(id, .None) }
+    if !side_index_open(app) { app.side.projects = move page; return }
+    let machines: Set<str> = Set.new()
+    let by_path: Map<(u64, str), u64> = Map.new()
+    for p in 0..app.side.list.projects.len() {
+        let project = app.side.list.projects[p]
+        if project.sidebar.scratch || project.sidebar.archived { continue }
+        if project.checkouts.is_empty() {
+            let _ = machines.insert("")
+            by_path.insert((p, ""), page.locations.len())
+            side_checkout(mut page, p, .None, project.path, app.machines.fleet)
+        }
+        for c in project.checkouts {
+            let _ = machines.insert(c.machine.value.clone())
+            by_path.insert((p, c.machine.value.clone()), page.locations.len())
+            side_checkout(mut page, p, .Some(c.machine.clone()), c.path, app.machines.fleet)
+        }
+    }
+    page.machines = machines.len()
+    for row in app.side.list.rows {
+        if row.deleted || row.data.sidebar.shelf is .Archived { continue }
+        let .Some(p) = app.side.list.project_index.lookup(row.data.project) else { continue }
+        let machine = if row.data.machine is .Some(id) { id.value.clone() } else { "" }
+        let .Some(at) = by_path.lookup((p, machine)) else { continue }
+        page.locations[at].threads += 1
+        page.locations[at].latest = std.num.max(page.locations[at].latest, row.data.updated_at)
+    }
+    app.side.projects = move page
+    side_index_read(mut app)
+}
+
+priv fn side_index_read(mut app: App) {
+    while app.side.projects.pending.len() < 4 && app.side.projects.next < app.side.projects.locations.len() {
+        let n = app.side.projects.next
+        app.side.projects.next += 1
+        let row = app.side.projects.locations[n]
+        if row.branch != "…" { continue }
+        let command: ftll.protocol.CoreCommand = .GitWorktrees { project: app.side.list.projects[row.project].id.clone(), machine: row.machine.clone() }
+        let serial = area_request(mut app, .Side, .Core(move command))
+        app.side.projects.pending.insert(serial, .Some(n))
+    }
+}
+
+priv fn side_index_reply(mut app: App, serial: u64, trees: [ftll.protocol.WorktreeInfo]) {
+    let .Some(target) = app.side.projects.pending.remove(serial) else { return }
+    if target is .Some(n) && side_index_open(app) {
+        let branch = for tree in trees {
+            if tree.path == app.side.projects.locations[n].path { break tree.branch.clone() ?? "Detached" }
+        } else { "Unavailable" }
+        app.side.projects.locations[n].branch = move branch
+    }
+    side_index_read(mut app)
+}
+
+priv fn side_cell(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str, width: f32, strong: bool = false) {
+    let style = v.style(ui.Style { font: t.font(if strong { ftll.design.TEXT_UI_STRONG } else { ftll.design.TEXT_UI }), color: .Some(if strong { t.ink } else { t.ink2 }), clip_children: true })
+    v.text_box(key, text, .Fixed(width), .Fixed(ftll.design.SIZE_THREAD), style)
+}
+
+priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let page = app.side.projects
+    let query = std.text.lower(page.query.trim())
+    let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })
+    let unit = std.num.max(24.0, (width - ftll.design.SPACE_X6 * 2.0) / 10.0)
+    v.col("projects-index", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X6, 0.0), gap: ftll.design.SPACE_X4 }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center }) { mut v =>
+            icon_button(mut v, t, "close", ftll.design.GLYPH_CHEVRON_LEFT, "Back", .CloseArea(.Page))
+            ftll.design.label(mut v, t, "title", "Projects", ftll.design.TEXT_UI_STRONG, t.ink)
+        }
+        ftll.design.rule(mut v, t, "line")
+        v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.col("description", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v, t, "title", "Projects", ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.label(mut v, t, "summary", "${page.locations.len()} repos on ${page.machines} machines", ftll.design.TEXT_UI, t.ink2)
+            }
+            side_project_button(mut v, t, "create", "New project", .Create)
+            side_project_button(mut v, t, "add", "Add a repo", .Add)
+        }
+        ftll.design.field(mut v, t, "query", "Find a project", page.query, { move text => .Side(.ProjectsQuery(move text)) })
+        v.key(.Escape, ui.Mods {}, .CloseArea(.Page))
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            v.row("columns", ui.Box {}) { mut v =>
+                side_cell(mut v, t, "name", "Project", unit * 3.0)
+                side_cell(mut v, t, "machine", "Machine", unit * 2.0)
+                side_cell(mut v, t, "branch", "Branch", unit * 2.0)
+                side_cell(mut v, t, "count", "Threads", unit * 1.5)
+                side_cell(mut v, t, "age", "Last active", unit * 1.5)
+            }
+            for i in 0..page.locations.len() {
+                let row = page.locations[i]
+                let project = app.side.list.projects[row.project]
+                if !query.is_empty() && !std.text.lower("${project.name} ${row.name} ${row.path} ${row.branch}").contains(query) { continue }
+                ftll.design.rule(mut v, t, "line-$i")
+                v.row("checkout-$i", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, style: v.style(t.interactive(t.row_ground, .Rest)) }) { mut v =>
+                    side_cell(mut v, t, "name", project.name, unit * 3.0, true)
+                    side_cell(mut v, t, "machine", row.name, unit * 2.0)
+                    side_cell(mut v, t, "branch", row.branch, unit * 2.0)
+                    side_cell(mut v, t, "count", "${row.threads}", unit * 1.5)
+                    side_cell(mut v, t, "age", if row.latest == 0 { "–" } else { side_age(app.now_ms, row.latest) }, unit * 1.5)
+                }
+                v.on_click(.Side(.Checkout(i)))
+                v.on_right_click(.Side(.Show(.Project(row.project))))
+                v.describe_click_label(row.path)
+            }
+            let heading = false
+            for p in 0..app.side.list.projects.len() {
+                let project = app.side.list.projects[p]
+                if !project.sidebar.archived || !std.text.lower(project.name).contains(query) { continue }
+                if !heading { ftll.design.heading(mut v, t, "archived", "Recently archived"); heading = true }
+                side_link(mut v, t, "archive-$p", project.name, .ProjectArchive(p), ftll.design.GLYPH_FOLDER, "Restore")
+            }
+        }
+    }
+}
+
+priv fn side_project_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, menu: SideMenu) {
+    ftll.design.button(mut v, t, key, label, .Side(.Show(menu)), ftll.design.Button { tone: if menu == .Add { .Primary } else { .Secondary } })
+}

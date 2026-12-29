@@ -111,6 +111,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         }
         v.row("projects", ui.Box { h: .Fixed(58.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
             ftll.design.label(mut v, t, "title", if s.order == .Project { "Projects" } else { "Threads" }, ftll.design.TEXT_SECTION, t.ink2)
+            v.on_click(.Side(.Projects))
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "add", ftll.design.GLYPH_RAIL_ADD_FOLDER, "Add project", .Side(.Show(.Add)))
         }
