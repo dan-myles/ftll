@@ -1,5 +1,0 @@
-# Matches Rune's pinned toolchain. Bump together with the Rune rev in Cargo.toml.
-[toolchain]
-channel = "1.99.1"
-components = ["clippy", "rustfmt"]
-targets = ["wasm32-unknown-unknown"]

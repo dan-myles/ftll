@@ -1,7 +1,0 @@
-[net]
-git-fetch-with-cli = true
-
-[alias]
-desktop = "run -p ftll-desktop --bin ftll-desktop"
-ftll = "run -p ftll-cli --bin ftll --"
-lint = "clippy --workspace --all-targets -- -D warnings"

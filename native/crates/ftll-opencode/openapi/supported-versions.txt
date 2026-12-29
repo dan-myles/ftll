@@ -1,3 +1,0 @@
-# OpenCode versions FTLL speaks to, checked against the OpenAPI file beside this one. One per line;
-# a machine may install only these (`update.opencode`).
-2.4.6
