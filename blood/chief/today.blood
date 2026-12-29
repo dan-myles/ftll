@@ -39,7 +39,7 @@ pub fn today(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.chief.Today
     if db.integer("SELECT count(*) FROM sqlite_master WHERE name='swarm_batches'", [])? != 0 {
         t.batches = db.integer("SELECT count(*) FROM swarm_batches WHERE state='running'", [])?.to_u32()
     }
-    t.waiting_on_you = ftll.construct.queue_snapshot(db, dir, now)?.total + entries(db)?.len().to_u32()
+    t.waiting_on_you = ftll.construct.queue_count(db, dir, now)? + entries(db)?.len().to_u32()
     t.ideas_today = db.integer("SELECT count(*) FROM chief_ideas WHERE state='routed' AND routed BETWEEN unixepoch(?1/1000,'unixepoch','localtime','start of day','utc')*1000 AND ?1", [.Integer(now)])?.to_u32()
     if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issues'", [])? != 0 {
         t.open_issues = db.integer("SELECT count(*) FROM issues WHERE status!='closed' AND merged_into IS NULL", [])?.to_u32()

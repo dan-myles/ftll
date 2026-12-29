@@ -219,9 +219,12 @@ test "a notice answer follows the Construct across sessions exactly once" {
         }
         db.batch("UPDATE chief SET paused=1")?
         assert (try { let _ = ftll.construct.notify(db, "two", thread, machine, project, ask.clone(), 11)?; false } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? })
+        db.batch(r#"INSERT INTO chief_choices(request,question,options,state,at) VALUES('pick','Continue?','[{"title":"Yes"},{"title":"No"}]','waiting',11)"#)?
+        assert today(db, "", 11)?.waiting_on_you == 2
         db.batch("DELETE FROM captain_sessions")?
         ftll.construct.answer_notice(db, "notice:n:one", .Dismiss, 12)?
         ftll.construct.answer_notice(db, "notice:n:one", .Dismiss, 13)?
+        assert today(db, "", 13)?.waiting_on_you == 1
         assert db.integer("SELECT count(*) FROM chief_audit WHERE action='notify_user'", [])? == 1
         assert db.integer("SELECT count(*) FROM captain_inbox WHERE captain='chief' AND kind='outbox_answered'", [])? == 1
         assert db.integer("SELECT count(*) FROM hub_inbox", [])? == 0
