@@ -26,7 +26,7 @@ priv fn sidebar_sample(mut v: ui.View<Event>, g: Gallery, here: str) {
         row(mut v, t, "relay", "relay-1", Row { status: .Some(.Online), meta: "3" })
         row(mut v, t, "attic", "attic", Row { status: .Some(.Offline), meta: "offline" })
         row(mut v, t, "settings", "Settings", Row { selected: here == "settings", meta: "⌘," })
-    }, g.headless)
+    }, WindowLook { headless: g.headless })
 }
 
 priv fn transcript_sample(mut v: ui.View<Event>, g: Gallery) {

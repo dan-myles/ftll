@@ -200,3 +200,15 @@ animations, call `flow(move bytes)` on a worker and advance with `animation.adva
 Upload `animation.frame` once, then replace that image at each `animation.delay_ms`.
 Stop advancing when hidden or when the user requests reduced motion. See
 `gallery/network`, `gallery/connect`, `gallery/glass`, `gallery/chrome` and `gallery/cover`.
+
+## Indicators
+
+```blood
+ftll.design.lamp(mut v, t, "link", .Live, ftll.design.SIZE_MARK)
+ftll.design.pr_badge(mut v, t, "pr", 193, .Open, .Passing)
+ftll.design.cursor(mut v, t, "cursor", ftll.design.SIZE_GLYPH)
+ftll.design.ellipsis(mut v, "working", t.ink)
+```
+
+Use `GLYPH_INLINE_*` for the small 14 pt paths inside controls.
+`gallery/indicators` shows the lamp, check and pull request states in both themes.

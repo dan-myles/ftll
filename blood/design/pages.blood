@@ -178,6 +178,7 @@ priv fn pages() -> Vec<str> {
         "gallery/glass",
         "gallery/chrome",
         "gallery/cover",
+        "gallery/indicators",
         "gallery/pairing",
         "gallery/batch",
         "gallery/dream",

@@ -56,3 +56,24 @@ pub fn room(width: f32, side: f32 = SIZE_SIDEBAR) -> Room {
     let spare = width - (if sidebar { side } else { 0.0 }) - SIZE_MAIN_MIN
     Room { sidebar, panel: if spare >= SIZE_PANEL_MIN { .Some(std.num.min(spare, SIZE_PANEL)) } else { .None } }
 }
+
+@derive(Copy, Eq) pub enum PrState { Open, Draft, Merged, Closed }
+@derive(Copy, Eq) pub enum Checks { None, Pending, Passing, Failing }
+
+pub fn pr_badge<M>(mut v: ui.View<M>, t: Theme, key: str, number: u64, state: PrState, checks: Checks) {
+    let ink = match state { .Open => t.ok, .Draft => t.ink3, .Merged => t.merged, .Closed => t.failure }
+    let status = match state { .Open => "open", .Draft => "draft", .Merged => "merged", .Closed => "closed" }
+    let result = match checks { .None => "", .Pending => ", checks running", .Passing => ", checks passing", .Failing => ", checks failing" }
+    v.row(key, ui.Box { gap: SPACE_X1, w: .Hug, align: .Center }) { mut v =>
+        icon(mut v, "pr", GLYPH_GIT_PULL_REQUEST, ink, SIZE_GLYPH)
+        label(mut v, t, "number", "#$number", TEXT_FIGURE, ink)
+        if checks != .None {
+            let d = SIZE_PIXEL * 3.0
+            let style = if checks == .Pending { ui.Style { border: .Some(t.ink3), border_w: 1.0, radius: d/2.0 } }
+                else { ui.Style { bg: .Some(if checks == .Passing { t.ok } else { t.failure }), radius: d/2.0 } }
+            v.rect("checks", ui.Box { w: ui.Sizing.fixed(d), h: ui.Sizing.fixed(d), style: v.style(style) })
+        }
+    }
+    let name = t.word("Pull request")
+    v.describe_image("$name $number, ${t.word(status)}${t.word(result)}")
+}

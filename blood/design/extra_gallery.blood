@@ -6,7 +6,21 @@ priv fn additional_gallery(mut v: ui.View<Event>, g: Gallery) {
     let t = g.t
     let w = SIZE_MEASURE_MIN
     v.col("sample", ui.Box { w: ui.Sizing.fixed(w), gap: SPACE_X4, align: .Center }) { mut v =>
-        if g.page == "gallery/pairing" {
+        if g.page == "gallery/indicators" {
+            let lamps: [Lamp; 7] = [.Live,.On,.Off,.Unavailable,.Signal,.Fault,.Offline]
+            let states: [PrState; 4] = [.Open,.Draft,.Merged,.Closed]
+            let checks: [Checks; 4] = [.Pending,.None,.Passing,.Failing]
+            v.row("lamps", ui.Box { gap: SPACE_X4, w: .Hug, align: .Center }) { mut v =>
+                for i in 0..7 { lamp(mut v, t, "lamp-$i", lamps[i], SIZE_MARK) }
+                cursor(mut v, t, "cursor", SIZE_GLYPH)
+                ellipsis(mut v, "busy", t.ink)
+            }
+            v.row("states", ui.Box { gap: SPACE_X4, w: .Hug }) { mut v =>
+                for i in 0..4 { pr_badge(mut v, t, "pr-$i", 193+i, states[i], checks[i]) }
+            }
+            button(mut v, t, "tip", "Copy link", .Toggle)
+            tooltip(mut v, t, "help", "Copy a link to this thread", g.checked)
+        } else if g.page == "gallery/pairing" {
             if g.code is .Some(code) { qr(mut v, t, "qr", code) }
             phrase(mut v, t, "phrase", "atlas grove cabin river planet paper")
             link_text(mut v, t, "link", PAIRING_EXAMPLE)

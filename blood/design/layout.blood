@@ -1,11 +1,11 @@
 namespace ftll.design
 
-pub fn sidebar<M>(mut v: ui.View<M>, t: Theme, key: str, logo: Art, title_row: bool, list: |mut ui.View<M>| -> (), foot: |mut ui.View<M>| -> (), headless: bool = false) {
+pub fn sidebar<M>(mut v: ui.View<M>, t: Theme, key: str, logo: Art, title_row: bool, list: |mut ui.View<M>| -> (), foot: |mut ui.View<M>| -> (), host: WindowLook = WindowLook {}) {
     let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line), border_w: 1.0, clip_children: true })
     let side = v.open_col(key, ui.Box { w: ui.Sizing.fixed(SIZE_SIDEBAR), h: .Fill, style })
     defer v.end(move side)
     v.row("chrome", ui.Box { h: ui.Sizing.fixed(if title_row { SIZE_BAR } else { SIZE_CONTROL }), gap: SPACE_X2 }) { mut v =>
-        if headless { traffic_lights(mut v, "lights") }
+        if host.headless { traffic_lights(mut v, "lights") }
         else { v.spacer("clear", ui.Sizing.fixed(TITLE_INSET), .Hug) }
         if title_row {
             v.col("title", ui.Box { pad: ui.Insets { top: SPACE_X4 } }) { mut v => artwork(mut v, "logo", logo, CHROME_WIDTH) }
