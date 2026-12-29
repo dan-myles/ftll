@@ -38,5 +38,12 @@ test "attachment bytes and folder names are resolved inside the project" {
         assert resolved.files[1] == items[2]
         let refused: Option<Resolved> = try attachments(root, "", [.Path { path: "out" }])
         assert refused.is_none()
+        let absolute = attachments(root, "", [.Path { path: "$dir/link" }, .Path { path: "$dir/src/file" }, .Path { path: dir.clone() }])?
+        assert absolute.folders == ["src", "."]
+        assert absolute.files[0].meta().name == "src/file"
+        for path in ["$dir/out", "$dir/.."] {
+            let outside: Option<Resolved> = try attachments(root, "", [.Path { path: path.clone() }])
+            assert outside.is_none()
+        }
     }
 }

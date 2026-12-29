@@ -33,13 +33,35 @@ pub fn check_message(text: str, items: [ftll.protocol.Attachment]) -> u64 fails 
     total
 }
 
+// A picker returns an absolute path, possibly through a symlink to the
+// checkout. Use file identity to locate the root, then open only the suffix
+// through the held directory descriptor, just like a workspace mention.
+priv fn attachment_path(root: std.os.DirFd, path: str) -> str needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno } {
+    if !path.starts_with("/") { return path.clone() }
+    if path.len() > 4096 || path.contains("\0") { fail denied() }
+    let identity = std.sys.stat_meta(root.fstatat(".", 0)?)
+    let target = std.sys.Fs.resolve(path) catch { _ => fail denied() }
+    let parent = target.clone()
+    loop {
+        let info = std.sys.Fs.stat(parent) catch { _ => fail denied() }
+        if info.dev == identity.dev && info.inode == identity.inode && info.kind == .Dir {
+            if parent == target { return "." }
+            let start = if parent == "/" { 1u64 } else { parent.len() + 1 }
+            return target[start..target.len()].clone()
+        }
+        if parent == "/" { fail denied() }
+        parent = std.path.parent(parent) catch { _ => fail denied() }
+    }
+}
+
 pub fn attachments(root: std.os.DirFd, text: str, items: [ftll.protocol.Attachment]) -> Resolved
-    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    needs { std.os.Libc, std.sys.Fs } fails { Error, std.os.Errno } {
     let left = ftll.protocol.MAX_MESSAGE_BYTES - check_message(text, items)?
     let result = Resolved {}
     for item in items {
         let .Path { path } = item else { result.files.push(item.clone()); continue }
-        let target = resolve(root, path)?
+        let relative = attachment_path(root, path)?
+        let target = resolve(root, relative)?
         defer close_target(move target)
         let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
         let file = target.dir.open_at_bytes(target.leaf, flags, 0)?
@@ -52,7 +74,7 @@ pub fn attachments(root: std.os.DirFd, text: str, items: [ftll.protocol.Attachme
         if kind != .File { fail denied() }
         let bytes = bounded(file, std.num.min(left, ftll.protocol.MAX_ATTACHMENT_BYTES))?
         left -= bytes.len()
-        let name = path.replace("\\", "/")
+        let name = relative.replace("\\", "/")
         let mime = ftll.protocol.mime_for(name, bytes)
         result.files.push(.Inline { name, mime, data: ftll.protocol.InlineBytes { bytes: move bytes } })
     }
