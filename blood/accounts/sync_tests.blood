@@ -81,15 +81,30 @@ test "capture is restricted to one pending attempt on its authenticated feed" {
         assert !may_create(db)?
         let state = session()
         defer close(move state)
-        let pending = Attempt { machine: "one",provider: "openai",attempt: "flow",expires: std.i64.MAX,scope: .Machines { machines: [ftll.protocol.MachineId { value: "one" }] },label: .None,account: .None }
-        remember(state,pending,1)?
-        assert (try take(state,"two","flow",1)).is_err()
-        let held = take(state,"one","flow",1)?
-        assert (try take(state,"one","flow",1)).is_err()
+        let scope = ftll.protocol.credential.Scope.Machines { machines: [ftll.protocol.MachineId { value: "one" }] }
+        let start = ftll.protocol.credential.Push.SignIn { integration: "openai",method: "oauth",answers: Map.new(),label: .None }
+        let reply = ftll.protocol.provider.Reply.SignIn { sign_in: ftll.protocol.provider.SignIn {
+            machine: ftll.protocol.MachineId { value: "one" },provider: "openai",attempt: "flow",expires_at: std.i64.MAX,
+            url: "http://127.0.0.1/authorize",instructions: "",code: .None,paste: .None } }
+        let _ = accept_attempt(state,"one",start,scope,.None,std.bytes.of_str(std.json.encode(reply)))?
+        clear_push(move start)
         let seal = ftll.vaults.load(ftll.keychain.file(dir.path()),db.log()?,true)?
         defer ftll.vaults.clear(move seal)
         let login = ftll.protocol.credential.Captured { origin: "local",integration: "openai",label: "test",value: sample(1) }
-        let _ = capture(db,seal,.Owner,"one",move login,held.scope,held.account,1)?
+        let message = ftll.protocol.credential.Uplink.Captured { captured: move login,attempt: "flow" }
+        let raw = std.json.encode(message)
+        defer raw.zeroize()
+        let .Captured { captured, .. } = move message else { fail refused() }
+        captured.value.value.zeroize()
+        let env = std.sys.EnvMap.empty().set("FTLL_KEYCHAIN","file")?
+        provide { std.sys.Env.Fixed(move env) } {
+            assert (try incoming(state,db,dir.path(),.Owner,"two",raw)).is_err()
+            let kept = incoming(state,db,dir.path(),.Owner,"one",raw)?
+            assert std.json.decode<ftll.protocol.credential.Reply>(kept)? is .Kept { version: 1, .. }
+            assert (try incoming(state,db,dir.path(),.Owner,"one",raw)).is_err()
+        }
+        assert display(db,[],7200000)?[0].state is .Expiring
+        assert display(db,["one"],7200000)?[0].state is .Ok
         let push = snapshot(db,seal,.Owner,"one")?
         defer clear_push(move push)
         let .Apply { accounts,hash,release, .. } = push else { fail ftll.store.Error.Invalid }
@@ -104,5 +119,41 @@ test "capture is restricted to one pending attempt on its authenticated feed" {
         let .Apply { accounts: omitted,release: none, .. } = other else { fail ftll.store.Error.Invalid }
         assert omitted.is_empty() && none.is_empty()
         assert db.integer("SELECT count(*) FROM credential_releases",[])? == 0
+        report(db,ftll.protocol.MachineId { value: "one" },.Broken { id: accounts[0].id.clone(),version: 1,reason: "synthetic-1" },3)?
+        let notes = alerts(db)?
+        assert notes.len() == 1 && !std.json.encode(notes).contains("synthetic-1")
+    }
+}
+
+test "custom endpoint metadata never carries a key and empty snapshots still release a local login" {
+    provide { std.sys.Host,ftll.store.Sqlite,ftll.vaults.Aes,ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(dir.join("registry")?,subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO machines(id,json) VALUES('one','{}')")?
+        let chain = ftll.keychain.file(dir.path())
+        let endpoint = ftll.protocol.credential.Endpoint { id: "example",name: "Example",base_url: "https://example.invalid/v1?token=synthetic-key",models: [ftll.protocol.credential.EndpointModel { id: "model" }] }
+        let bad = ftll.protocol.credential.Command.AddEndpoint { endpoint: endpoint.clone(),key: ftll.protocol.credential.Secret.new("synthetic-key"),scope: .All }
+        let rejected: Option<str> = try command(db,chain,"bad",move bad,1)
+        assert rejected.is_none()
+        endpoint.base_url = "http://127.0.0.1:12345/v1"
+        let cmd = ftll.protocol.credential.Command.AddEndpoint { endpoint: move endpoint,key: ftll.protocol.credential.Secret.new("synthetic-key"),scope: .All }
+        let result = command(db,chain,"ok",move cmd,2)?
+        assert !result.contains("synthetic-key")
+        let seal = ftll.vaults.load(chain,db.log()?,false)?
+        defer ftll.vaults.clear(move seal)
+        let apply = snapshot(db,seal,.Owner,"one")?
+        defer clear_push(move apply)
+        let .Apply { accounts,endpoints, .. } = apply else { fail refused() }
+        assert endpoints.len() == 1 && accounts.len() == 1 && accounts[0].kind == .Endpoint
+        let _ = command(db,chain,"remove",.Remove { id: accounts[0].id.clone() },3)?
+        db.batch("INSERT INTO credential_releases VALUES('one','local','removed',4)")?
+        let empty = snapshot(db,seal,.Owner,"one")?
+        defer clear_push(move empty)
+        let .Apply { accounts: rest,endpoints: erased,release, .. } = empty else { fail refused() }
+        assert rest.is_empty() && erased.is_empty() && release == ["local"]
     }
 }

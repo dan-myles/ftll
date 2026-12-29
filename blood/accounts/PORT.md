@@ -9,7 +9,7 @@ Consume each snapshot with clear_push. Never save a snapshot or capture to retry
 | Rust credentials | Blood | Remaining |
 | --- | --- | --- |
 | store.rs | credentials.blood, store.blood, live.blood | |
-| mod.rs | commands.blood, store.blood, live.blood, attempts.blood | host registration for alerts(db) |
+| mod.rs | commands.blood, store.blood, live.blood, attempts.blood | alerts(db) registered by ftll.swarm |
 | vault.rs | commands.blood, sync.blood, uplink.blood | |
 | push.rs | sync.blood, live.blood | background retry, verify remote forgetting |
 | usage.rs | uplink.blood | requests are sequential within the time limit |
@@ -17,5 +17,5 @@ Consume each snapshot with clear_push. Never save a snapshot or capture to retry
 An unsolicited login is refused, including a pending login lost on restart.
 Identity, version and scope are checked before accepting a refresh. A failed
 satellite operation returns a generic error, never the provider's message.
-Capture and rotation tests use synthetic local credentials. Live interoperability,
+Capture uses local protocol fixtures. Two concurrent uplinks use separate database connections. Live interoperability,
 end-to-end erasure of decoder copies and crash reporting remain unverified.

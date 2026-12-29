@@ -52,12 +52,19 @@ priv fn sign_in(state: view std.sync.Shared<std.sync.Mutex<Session>>, live: ftll
     scope: ftll.protocol.credential.Scope, account: Option<ftll.protocol.credential.AccountId>) -> str
     needs { std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
     defer clear_push(move push)
-    let .SignIn { integration,label, .. } = push else { fail refused() }
     let bytes = ask(live,machine,push,60000)?
     defer bytes.zeroize()
+    accept_attempt(state,machine,push,scope,account,bytes)?
+}
+
+priv fn accept_attempt(state: view std.sync.Shared<std.sync.Mutex<Session>>, machine: str, push: ftll.protocol.credential.Push,
+    scope: ftll.protocol.credential.Scope, account: Option<ftll.protocol.credential.AccountId>, bytes: Vec<u8>)
+    -> str needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let .SignIn { integration,label, .. } = push else { fail refused() }
     let reply = std.json.decode_bytes<ftll.protocol.provider.Reply>(bytes) catch { _ => fail refused() }
     let .SignIn { sign_in } = reply else { fail refused() }
     if sign_in.machine.value != machine || sign_in.provider != integration || sign_in.attempt.is_empty() { fail refused() }
+    if sign_in.expires_at <= std.sys.Clock.wall().ns/1000000 { fail refused() }
     remember(state,Attempt { machine: machine.clone(),provider: integration.clone(),attempt: sign_in.attempt.clone(),expires: sign_in.expires_at,scope: scope.clone(),label: label.clone(),account: account.clone() },std.sys.Clock.wall().ns/1000000)?
     std.json.encode(reply)
 }
