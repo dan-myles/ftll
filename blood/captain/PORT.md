@@ -2,8 +2,8 @@
 
 - mod.rs and repositories.rs map to subject.blood, commands.blood, snapshot.blood and context.blood. Deletion records outstanding threads. The tick queues satellite deletion. Linked pull filtering remains.
 - drive/mod.rs and drive/tool.rs map to drive.blood and tool.blood. SQLite is authoritative. disk.blood projects the current files. Call reconcile on a single disk worker at startup and after changes, keeping its returned DriveCursor until restart. Leaves unrecognized files and empty directories alone.
-- inbox.rs maps to inbox.blood and feed.blood. Each mirror cursor advances with its effects. Cleanup worker accounting and question routing remain.
-- wake.rs maps to wake.blood, batch.blood and satellite.blood. The worker claims under BEGIN IMMEDIATE and hands commands to the construct outbox. Automatic model/layout resolution for new sessions, queued run recovery and live satellite verification remain.
+- inbox.rs maps to inbox.blood and feed.blood. Each mirror cursor advances with its effects. Call question(db, asked) inside the tool question transaction. Cleanup worker accounting remains.
+- wake.rs maps to wake.blood, batch.blood and satellite.blood. The worker claims under BEGIN IMMEDIATE and hands commands to the construct outbox. New sessions use construct.destination. Queued run recovery and live satellite verification remain.
 - context.rs maps to context.blood. The host needs to request context for every turn and enforce the planner profile.
 
 Register all three subjects (captain, chief, swarm) before recovery. Call handle(work) on the default data directory or run(db, dir, work, now) on an isolated worker connection. Schedule each job repeatedly. The captain job reads mirrors from durable cursors. Include snapshot in the hub response. The tool takes a verified thread and project, request id, arguments JSON and time in milliseconds.

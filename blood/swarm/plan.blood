@@ -58,7 +58,7 @@ priv fn complete(db: ftll.store.Db, item: Attempt, spec: ftll.protocol.swarm.Lau
     let _ = db.execute("INSERT INTO swarm_items(batch,idx,key,model,brief,state,project) VALUES(?1,?2,substr(?3,1,?7),?4,?5,'queued',?6)", [.Text(item.batch.clone()), .Integer(item.idx + offset), .Text(key), ftll.captain.nullable(item.model), .Text(brief), .Text(item.project.clone()), .Integer(ftll.protocol.swarm.MAX_KEY.to_i64())])?
 }
 
-priv fn create(db: ftll.store.Db, item: Attempt, spec: ftll.protocol.swarm.Launch, worktree: bool, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn create(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol.swarm.Launch, worktree: bool, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let request = item.key_for("create")
     let title = item.key.clone()
     if item.model is .Some(m) && spec.models.len() > 1 {
@@ -72,7 +72,7 @@ priv fn create(db: ftll.store.Db, item: Attempt, spec: ftll.protocol.swarm.Launc
     args.push(.Text(item.machine.clone()))
     args.push(.Integer(now))
     let _ = db.execute("INSERT OR IGNORE INTO swarm_sent(request,batch,idx,attempt,machine,at) VALUES(?4,?1,?2,?3,?5,?6)", args)?
-    let result = ftll.captain.dispatch(db, request, item.machine, cmd, now)?
+    let result = ftll.captain.create_at(db, dir, request, item.machine, cmd, now)?
     if result is .Pending { return }
     let _ = db.execute("DELETE FROM swarm_sent WHERE request=?1", [.Text(request.clone())])?
     let .Reply(.Thread { thread }) = result else { give_up(db, item, "Thread creation failed", false, now)?; return }
@@ -121,7 +121,7 @@ priv fn progress(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol
             if lost { give_up(db, item, "Machine went offline", retry, now)? }
             return
         }
-        let .Some(t) = item.thread else { create(db, item, spec, worktree, now)?; return }
+        let .Some(t) = item.thread else { create(db, dir, item, spec, worktree, now)?; return }
         let cmd = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: t.clone() }, text: item.brief.clone() }
         match ftll.captain.dispatch(db, item.key_for("brief"), item.machine, cmd, now)? {
             .Pending => return

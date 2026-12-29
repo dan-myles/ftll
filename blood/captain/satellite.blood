@@ -98,3 +98,19 @@ pub fn queue(db: ftll.store.Db, request: str, machine: str, encoded: str, now: i
     emit(db, now, "{\"event\":\"placement.queued\",\"request\":${std.json.encode(request)},\"machine\":${std.json.encode(machine)},\"expires_at\":$expires}")?
     .Queued { machine: machine.clone(), expires_at: expires }
 }
+
+// Resolve defaults, provider policy and repository layout only on first
+// dispatch. An outstanding claim keeps the original resolved command.
+pub fn create_at(db: ftll.store.Db, dir: str, request: str, machine: str, create: ftll.protocol.CoreCommand, now: i64) -> Delivery needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .ThreadCreate { project, title, model, workspace } = create else { fail .Invalid }
+    if db.optional("SELECT command FROM outbox WHERE request=?1", [.Text(request.clone())])? is .Some(raw) {
+        let saved = std.json.decode<ftll.protocol.CoreCommand>(raw) catch { _ => fail .Invalid }
+        let .ThreadCreate { project: original, .. } = saved else { fail .Invalid }
+        if original != project { fail reject("conflict", "That request already names another project") }
+        return dispatch(db, request, machine, saved, now)?
+    }
+    let cmd = ftll.protocol.Command.Placement(.ThreadCreate { project: project.clone(), title: title.clone(), model: model.clone(), workspace: workspace.clone(), on_: .Machine { machine: ftll.protocol.MachineId { value: machine.clone() } } })
+    if ftll.construct.destination(db, dir, mut cmd)? != .Some(machine.clone()) { fail .Invalid }
+    let .Core(resolved) = cmd else { fail .Invalid }
+    dispatch(db, request, machine, resolved, now)?
+}

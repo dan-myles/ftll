@@ -50,3 +50,15 @@ priv fn start_feeds(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.
         let _ = db.execute("INSERT INTO captain_feeds(log,fed) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed", [.Text(log.clone()), .Integer(mirror.last_seq()?)])?
     }
 }
+
+// Called in the same transaction that files a new tool question.
+pub fn question(db: ftll.store.Db, asked: ftll.protocol.ToolQuestion) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let thread = asked.thread.value
+    let .Some(id) = crew_of(db, thread)? else { return }
+    let machine = asked.machine.value
+    let summary = "A crew thread on $machine is waiting for the user's answer"
+    let detail = "thread $thread. Only the user can answer in their Inbox."
+    let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,thread,machine,summary,detail,origin,at)
+        SELECT id,'thread_waiting',?2,?3,?4,?5,?6,?7 FROM captains WHERE id=?1 AND archived=0 AND NOT EXISTS(SELECT 1 FROM swarm_threads WHERE thread=?2)",
+        [.Text(id.clone()), .Text(thread.clone()), .Text(machine.clone()), .Text(summary), .Text(detail), .Text("question:${asked.id.value}"), .Integer(asked.asked_at)])?
+}

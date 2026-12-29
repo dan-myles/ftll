@@ -1,12 +1,10 @@
 namespace ftll.captain
 
-priv fn create(db: ftll.store.Db, id: str, placing: Placing, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn create(db: ftll.store.Db, dir: str, id: str, placing: Placing, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let row = db.query("SELECT project,name,sessions FROM captains WHERE id=?1", [.Text(id.clone())])?
-    let request_args: Vec<ftll.store.Value> = [.Text(placing.request.clone())]
-    let title = db.optional("SELECT json_extract(command,'$.title') FROM outbox WHERE request=?1", request_args)? ?? row[0][1].text()?
-    let command = ftll.protocol.CoreCommand.ThreadCreate { project: ftll.protocol.ProjectId { value: row[0][0].text()? }, title: .Some(title), model: placing.model.clone() }
+    let command = ftll.protocol.CoreCommand.ThreadCreate { project: ftll.protocol.ProjectId { value: row[0][0].text()? }, title: .Some(row[0][1].text()?), model: placing.model.clone() }
     let machine = placing.machine.value
-    match dispatch(db, placing.request, machine, command, now)? {
+    match create_at(db, dir, placing.request, machine, command, now)? {
         .Pending => return
         .Reply(.Thread { thread }) => {
             let args: Vec<ftll.store.Value> = [.Text(id.clone()), .Text(thread.id.value.clone()), .Text(machine.clone()), nullable(placing.model), .Integer(now)]
@@ -119,7 +117,7 @@ priv fn plan(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.
     }
     if row[4] is .Text(raw) {
         let placing = std.json.decode<Placing>(raw) catch { _ => fail .Invalid }
-        create(db, id, placing, now)?
+        create(db, dir, id, placing, now)?
         return
     }
     let settings = std.json.decode<ftll.protocol.hub.project.Settings>(row[1].text()?) catch { _ => fail .Invalid }
@@ -129,7 +127,7 @@ priv fn plan(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.
         let .Some(host) = place(db, dir, row[0].text()?, allowed)? else { return }
         let placing = Placing { request: next_pm(id, row[3].integer()?, 0), machine: ftll.protocol.MachineId { value: host.clone() }, model: settings.model.clone(), reason: "start" }
         let _ = db.execute("UPDATE captains SET placing=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(placing))])?
-        create(db, id, placing, now)?
+        create(db, dir, id, placing, now)?
         return
     }
     let .Some(found) = locate(db, dir, pm)? else { return }

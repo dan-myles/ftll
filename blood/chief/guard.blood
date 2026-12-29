@@ -23,8 +23,8 @@ pub fn tokens(db: ftll.store.Db, now: i64) -> Tokens needs { ftll.store.Sqlite }
 pub enum Launch { Threads(u32), Batch(u32) }
 
 pub fn reserve(db: ftll.store.Db, request: str, launch: Launch, running: u32, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
-    if db.integer("SELECT count(*) FROM chief_reservations WHERE request=?1", [.Text(request.clone())])? != 0 { return }
     if paused(db)?.is_some() { fail ftll.captain.reject("conflict", "Construct is paused") }
+    if db.integer("SELECT count(*) FROM chief_reservations WHERE request=?1", [.Text(request.clone())])? != 0 { return }
     let count = match launch {
         .Threads(n) => {
             if n > 6 || running > 6 - n { fail ftll.captain.reject("conflict", "Construct can run six threads at once") }
@@ -63,6 +63,21 @@ priv fn control(db: ftll.store.Db, dir: str, request: str, pause: bool, until: O
     let timer: ftll.store.Value = if until is .Some(deadline) { .Integer(deadline) } else { .Null }
     let _ = db.execute("UPDATE chief SET paused=?1,pause_reason=CASE WHEN ?1 THEN 'a person paused it' END,resume_at=?2,updated=?3 WHERE id=1", [.Integer(if pause { 1 } else { 0 }), timer, .Integer(now)])?
     audit(db, Audit { request: request.clone(), action: if pause { "chief.pause" } else { "chief.resume" }, outcome: "done" }, now)?
+    if pause {
+        // No satellite has seen these commands. Keep the claims so resuming
+        // can issue them again. An uncertain send must keep its receipt.
+        db.batch("DELETE FROM outbox WHERE state='queued' AND sent=0 AND
+            (request IN (SELECT 'captain/chief/wake/'||id||'/'||attempt FROM captain_wakes WHERE captain='chief' AND state='sending')
+            OR request IN (SELECT json_extract(placing,'$.request') FROM captains WHERE id='chief' AND placing IS NOT NULL)
+            OR request IN (SELECT 'chief/errand/'||id||'/brief' FROM chief_errands WHERE settled IS NULL)
+            OR request IN (SELECT 'chief/errand/'||id||'/create' FROM chief_errands WHERE settled IS NULL))")?
+        if db.integer("SELECT count(*) FROM sqlite_master WHERE name='swarm_batches'", [])? > 0 {
+            db.batch("DELETE FROM outbox WHERE state='queued' AND sent=0 AND request IN (
+                SELECT 'swarm/'||i.batch||'/'||i.idx||'/'||i.attempt||'/brief' FROM swarm_items i
+                JOIN swarm_batches b ON b.id=i.batch JOIN captain_sessions s ON s.thread=b.by
+                WHERE s.captain='chief' AND i.state='starting')")?
+        }
+    }
     if !stop { return }
     for row in db.query("SELECT log,machine FROM mirrors", [])? {
         let log = row[0].text()?

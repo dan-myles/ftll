@@ -88,7 +88,15 @@ priv fn advance(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.sto
     let job = Job { id: id.clone(), machine: row[0].text()?, thread: ftll.captain.optional(row[1]), brief: row[2].text()?, output: ftll.captain.optional(row[3]), deadline: row[4].integer()?, turns: row[5].integer()?, state: row[6].text()? }
     let key = "chief/errand/$id"
     if job.state == "deleted" { finish(db, job, "failed", "Errand thread deleted", now)?; return }
-    if job.state == "starting" && now >= job.deadline { finish(db, job, "partial", "Deadline passed before delivery", now)?; return }
+    if now >= job.deadline && (job.state == "starting" || job.state == "sending") {
+        let request = if job.state == "starting" { "$key/create" } else { "$key/brief" }
+        let pending = db.integer("SELECT count(*) FROM outbox WHERE request=?1 AND sent>0", [.Text(request.clone())])?
+        if pending == 0 {
+            let _ = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE request=?1 AND sent=0 AND state='queued'", [.Text(request), .Integer(now)])?
+            finish(db, job, "partial", "Deadline passed before delivery", now)?
+            return
+        }
+    }
     if (job.state == "starting" || job.state == "sending") && now < job.deadline && paused(db)?.is_some() { return }
     let .Some(t) = job.thread else {
         match ftll.captain.dispatch(db, "$key/create", job.machine, .ScratchCreate { model: ftll.captain.optional(row[7]) }, now)? {

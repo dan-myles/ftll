@@ -65,7 +65,7 @@ priv fn step(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.
             params.push(.Integer(now))
             if db.execute("UPDATE swarm_items SET state='starting',machine=?4,started=coalesce(started,?5) WHERE batch=?1 AND idx=?2 AND attempt=?3 AND state='queued'", params)? == 1 {
                 working += 1
-                create(db, item, spec, worktree, now)?
+                create(db, dir, item, spec, worktree, now)?
             }
         }
     }

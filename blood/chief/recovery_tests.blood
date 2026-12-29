@@ -14,7 +14,12 @@ test "control replay, stale proposal and a refused errand survive later changes"
         assert tool_at(db, "", "worker", "p", "new", args, 2)?.error == .Some(true)
         assert tool_at(db, "", "leader", "p", "new", args, 2)?.error.is_none()
         assert tool_at(db, "", "leader", "p", "new", args, 3)?.error.is_none()
+        db.batch("INSERT INTO captain_wakes(captain,pm,at,sources,events,churn,text,state) VALUES('chief','leader',3,'[]',1,0,'hello','sending')")?
+        let _ = ftll.captain.dispatch(db, "captain/chief/wake/1/0", "m", .MessageSend { thread: ftll.protocol.ThreadId { value: "leader" }, text: "hello" }, 3)?
+        assert ftll.construct.outbox_waiting(db, "m")? == 1
         let _ = command(db, "", "timer", .PauseUntil { until: 20 }, 4)?
+        assert ftll.construct.outbox_waiting(db, "m")? == 0
+        assert db.integer("SELECT count(*) FROM captain_wakes WHERE state='sending'", [])? == 1
         let _ = command(db, "", "hold", .Pause {}, 5)?
         tick(db, "", 300005)?
         assert paused(db)?.is_some()
