@@ -5,6 +5,7 @@
 #ifdef __APPLE__
 #include <Security/Security.h>
 #endif
+#include <arpa/inet.h>
 #include <limits.h>
 #include <string.h>
 
@@ -252,4 +253,47 @@ int ftll_ssl_verify(const unsigned char *id, size_t n, const unsigned char *mess
     EVP_MD_CTX_free(ctx);
     EVP_PKEY_free(key);
     return ok;
+}
+
+// See qad.patch for the receive-only transport parameter and report parser.
+int ftll_ssl_qad_enable(SSL *s);
+
+SSL *ftll_ssl_qad(int fd, const unsigned char *name, size_t len,
+                  const unsigned char *ip, size_t n, unsigned short port,
+                  int pinned, int *no_roots) {
+    static const unsigned char alpn[] = "\013/iroh-qad/0";
+    *no_roots = 0;
+    if (n != 4 || !port || !len || len > 253 || memchr(name, 0, len)) return NULL;
+    char host[254];
+    memcpy(host, name, len);
+    host[len] = 0;
+    SSL_CTX *ctx = SSL_CTX_new(OSSL_QUIC_client_method());
+    SSL *s = NULL;
+    BIO_ADDR *addr = BIO_ADDR_new();
+    if (!ctx || !addr || SSL_CTX_set_alpn_protos(ctx, alpn, sizeof(alpn)-1) != 0) goto done;
+    if (!pinned) {
+        if (!system_roots(ctx)) {
+            *no_roots = 1;
+            goto done;
+        }
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    }
+    s = SSL_new(ctx);
+    if (!s) goto done;
+    BIO *bio = BIO_new_dgram(fd, BIO_NOCLOSE);
+    if (!bio) goto failed;
+    SSL_set_bio(s, bio, bio);
+    if (!SSL_set_blocking_mode(s, 0) || !SSL_set_tlsext_host_name(s, host) ||
+        (!pinned && !SSL_set1_dnsname(s, host)) ||
+        !BIO_ADDR_rawmake(addr, AF_INET, ip, n, htons(port)) ||
+        !SSL_set1_initial_peer_addr(s, addr) || !ftll_ssl_qad_enable(s)) goto failed;
+    SSL_set_connect_state(s);
+    goto done;
+failed:
+    SSL_free(s);
+    s = NULL;
+done:
+    BIO_ADDR_free(addr);
+    SSL_CTX_free(ctx);
+    return s;
 }

@@ -1,0 +1,93 @@
+--- a/ssl/quic/quic_channel.c
++++ b/ssl/quic/quic_channel.c
+@@ -1949,6 +1949,30 @@
+  * immediately at instantiation time for a client and after we receive the
+  * client's transport parameters for a server.
+  */
++/* FTLL: OpenSSL has no public API for extension frames. Keep QAD off on
++ * ordinary QUIC connections. Only expose a report after TLS completes. */
++int ftll_ssl_qad_enable(SSL *s);
++size_t ftll_ssl_qad_address(SSL *s, unsigned char *out, size_t cap);
++
++int ftll_ssl_qad_enable(SSL *s)
++{
++    QUIC_CHANNEL *ch = ossl_quic_conn_get_channel(s);
++    if (ch == NULL || ch->is_server || ch->got_local_transport_params)
++        return 0;
++    ch->ftll_qad = 1;
++    return 1;
++}
++
++size_t ftll_ssl_qad_address(SSL *s, unsigned char *out, size_t cap)
++{
++    QUIC_CHANNEL *ch = ossl_quic_conn_get_channel(s);
++    if (ch == NULL || !ch->ftll_qad || !SSL_is_init_finished(s)
++        || ch->ftll_observed_len == 0 || ch->ftll_observed_len > cap)
++        return 0;
++    memcpy(out, ch->ftll_observed, ch->ftll_observed_len);
++    return ch->ftll_observed_len;
++}
++
+ static int ch_generate_transport_params(QUIC_CHANNEL *ch)
+ {
+     int ok = 0;
+@@ -1982,6 +2006,10 @@
+         goto err;
+
+     wpkt_valid = 1;
++
++    if (ch->ftll_qad
++        && !ossl_quic_wire_encode_transport_param_int(&wpkt, 0x9f81a176, 1))
++        goto err;
+
+     if (ch->tx_disable_active_migration != 0 && ossl_quic_wire_encode_transport_param_bytes(&wpkt, QUIC_TPARAM_DISABLE_ACTIVE_MIGRATION, NULL, 0) == NULL)
+         goto err;
+--- a/ssl/quic/quic_channel_local.h
++++ b/ssl/quic/quic_channel_local.h
+@@ -60,6 +60,11 @@
+  * Other components should not include this header.
+  */
+ struct quic_channel_st {
++    /* FTLL: receive-only iroh address discovery on opt-in clients. */
++    int ftll_qad;
++    unsigned char ftll_observed[18];
++    size_t ftll_observed_len;
++    uint64_t ftll_observed_seq;
+     QUIC_PORT *port;
+
+     /*
+--- a/ssl/quic/quic_rx_depack.c
++++ b/ssl/quic/quic_rx_depack.c
+@@ -1410,8 +1410,32 @@
+         case OSSL_QUIC_FRAME_TYPE_CONN_CLOSE_TRANSPORT:
+             /* CONN_CLOSE_TRANSPORT frames are valid in all packets */
+             if (!depack_do_frame_conn_close(pkt, ch, frame_type))
++                return 0;
++            break;
++
++        /* FTLL: iroh QAD, authenticated 1-RTT reports only. */
++        case 0x9f81a6:
++        case 0x9f81a7: {
++            uint64_t type, seq;
++            const unsigned char *addr;
++            size_t len = frame_type == 0x9f81a6 ? 6 : 18;
++
++            if (!ch->ftll_qad || pkt_type != QUIC_PKT_TYPE_1RTT
++                || !PACKET_get_quic_vlint(pkt, &type)
++                || !PACKET_get_quic_vlint(pkt, &seq)
++                || !PACKET_get_bytes(pkt, &addr, len)) {
++                ossl_quic_channel_raise_protocol_error(ch,
++                    OSSL_QUIC_ERR_FRAME_ENCODING_ERROR, frame_type,
++                    "invalid observed address report");
+                 return 0;
++            }
++            if (!ch->ftll_observed_len || seq > ch->ftll_observed_seq) {
++                memcpy(ch->ftll_observed, addr, len);
++                ch->ftll_observed_len = len;
++                ch->ftll_observed_seq = seq;
++            }
+             break;
++        }
+
+         case OSSL_QUIC_FRAME_TYPE_HANDSHAKE_DONE:
+             /* HANDSHAKE_DONE frames are valid in 1RTT packets */

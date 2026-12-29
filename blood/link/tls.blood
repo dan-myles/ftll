@@ -1,6 +1,8 @@
 namespace ftll.link
 
 pub shareable extern service OpenSsl {
+    priv fn qad(fd: i32, name: [u8], ip: [u8], port: u16, pinned: i32, mut no_roots: i32) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_qad"
+    priv fn observed(p: std.ffi.MutPtr<u8>, mut bytes: [u8]) -> u64 = "ftll_ssl_qad_address"
     priv fn sign(seed: [u8], message: [u8], mut signature: [u8]) -> i32 = "ftll_ssl_sign"
     priv fn verify(id: [u8], message: [u8], signature: [u8]) -> i32 = "ftll_ssl_verify"
     priv fn memcmp(@ptr left: [u8], @ptr right: [u8], n: u64) -> i32 = "CRYPTO_memcmp"

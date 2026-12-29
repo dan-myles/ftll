@@ -13,7 +13,7 @@ processes use `std.sys.ProcSys`.
 | src/error.rs | transport.blood, frame.blood, join.blood |
 | src/frame.rs | frame.blood, frame_tests.blood |
 | src/handshake.rs | handshake.blood, behavior_tests.blood |
-| src/iroh.rs | quic.blood, quic.c, relay.blood, pkarr.blood, tls.blood, quic_tests.blood, relay_tests.blood. Partial, see below |
+| src/iroh.rs | quic.blood, quic.c, relay.blood, path.blood, pkarr.blood, tls.blood, quic_tests.blood, relay_tests.blood |
 | src/lane.rs | lane.blood, lane_tests.blood, quic.blood |
 | src/link.rs | link.blood, readiness.blood, behavior_tests.blood. The caller drives dispatch |
 | src/machine.rs | machine.blood |
@@ -98,6 +98,9 @@ checked against the publisher's release digest before extraction. Run
 Perl and Zig. It builds static TLS 1.3 and QUIC for macOS arm64 (15.0)
 and Linux GNU x86_64 and aarch64. It copies the public headers needed by
 the two shims and checks their configuration against each target.
+The script applies `qad.patch` for iroh's receive-only address discovery
+extension. Review that patch against the new release on every rebuild.
+Ordinary QUIC connections reject observed-address frames as before.
 For a security update, change the version and independently verified
 release digest in that script, rebuild all three targets, review header and
 configuration changes, update this record, run the tests and relink every
@@ -121,12 +124,40 @@ the Linux `lib_dirs` before building. The test uses an in-memory trust store to 
 certificate and specific failures for untrusted, wrong-host and expired
 certificates.
 
-## Remaining compatibility work
+## Routes and discovery
 
-A Rust peer can connect directly or through a known iroh v3 relay. OpenSSL
-does not expose iroh's QUIC extensions for hole punching, address discovery
-or multipath migration. A relayed connection stays relayed. Path telemetry and
-network change handling remain unported.
+Use `IrohTarget.run_paths` for mobile dialing. On the receiving side call
+`Paths.open`, `paths.candidates` and then `Relay.serve_paths` on a dedicated
+task, with up to 14 peers per poll batch. Keep the paths and QUIC listener
+alive until their tasks finish. The dialer and acceptor call
+`paths.upgrade(stream, mut link, candidates)` once immediately after FTLL
+admission on a relayed connection, before starting queued I/O. Candidates
+are local IPv4 interfaces plus the mapped address discovered on the same
+UDP socket via iroh QAD. The relay must prove its key or public TLS identity.
+A failed discovery omits that candidate. The optional frame is ignored by
+Rust 1.6 peers, which stay on the original route. Direct QUIC also accepts
+IPv6. The Blood path upgrade currently uses IPv4.
+
+Both endpoints send signed challenges bound to the two fresh session
+nonces and verify the signed responses against the authenticated peer key.
+The pump changes the path of encrypted datagrams under one QUIC session.
+QUIC handles loss, ordering and duplicates. Two seconds without a fresh
+proof returns the route to the relay. Drain `paths.change()` for path
+changes and use `link.traffic.rtt_us` for live ping RTT. Check
+`NetworkWatch.changed` on the host timer and restart the connection
+scope with fresh candidates and the saved reconnect cursor after interface
+changes or wake. The watch uses the interface list and elapsed time,
+so it also treats a long scheduling pause as a wake.
+
+A local Rust iroh relay reported the correct mapped address and a wrong
+pin was rejected. Two Blood processes on one Mac used distinct UDP
+translation proxies with independent port mappings. Inbound traffic
+required outbound probes from both sides. QAD went through the proxies.
+After the relayed handshake the endpoints went direct. At 800 of 1,600
+64 KiB chunks the proxies dropped all direct traffic. The receiver saw
+relay fallback at chunk index 803 and verified all 100 MiB in order.
+This exercised port translation and filtering on one host, without a
+physical network switch, actual suspend or separate WAN routers.
 
 For n0, call `MachineKey.publish_n0` with the active home relay on
 connection and every five minutes from a separate task. This signs only

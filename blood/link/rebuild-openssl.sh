@@ -9,6 +9,7 @@ trap 'rm -rf "$D"' EXIT
 curl -fLsS "https://github.com/openssl/openssl/releases/download/openssl-$version/openssl-$version.tar.gz" -o "$D/src.tar.gz"
 echo "$sha256  $D/src.tar.gz" | shasum -a 256 -c -
 tar -xf "$D/src.tar.gz" -C "$D"
+patch -d "$D/openssl-$version" -p1 < qad.patch
 (
 cd "$D"
 export SOURCE_DATE_EPOCH=1790000000 ZERO_AR_DATE=1

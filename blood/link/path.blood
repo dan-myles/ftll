@@ -1,0 +1,308 @@
+namespace ftll.link
+
+// A path offer is an optional FTLL frame, carried by the authenticated
+// control stream. Never put a candidate or machine key in relay metadata.
+priv const PATH_OFFER: u8 = 0xf5
+priv const PROBE_INTERVAL: u64 = 500000000
+priv const PATH_TIMEOUT: u64 = 2000000000
+
+pub struct PathInfo {
+    pub peer: str,
+    pub direct: Option<std.sys.SocketAddr>,
+    pub rtt_us: Option<u64>,
+}
+
+priv struct Candidates {
+    peer: str,
+    local: Vec<u8>,
+    remote: Vec<u8>,
+    addrs: Vec<std.sys.SocketAddr>,
+}
+
+pub struct Paths {
+    priv udp: std.os.Fd,
+    priv commands: std.sync.Channel<Candidates>,
+    priv changes: std.sync.Channel<PathInfo>,
+}
+
+pub fn Paths.open() -> Paths needs { std.sys.Net } fails { std.sys.IoError } {
+    let udp = std.sys.Net.socket(.V4,.Datagram)?
+    errdefer std.sys.Net.close_quiet(move udp)
+    std.sys.Net.bind(udp,std.sys.SocketAddr.unspecified(0))?
+    std.sys.Net.set_nonblocking(udp,true)?
+    Paths { udp, commands: std.sync.Channel.new<Candidates>(64), changes: std.sync.Channel.new<PathInfo>(128) }
+}
+
+pub fn Paths.close(move paths: Paths) needs { std.sys.Net } {
+    match paths {
+        Paths { udp,commands,changes } => {
+            std.sys.Net.close_quiet(move udp)
+            commands.release()
+            changes.release()
+        },
+    }
+}
+
+pub fn Paths.port(paths: Paths) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.local_port(paths.udp)?
+}
+
+pub fn Paths.change(paths: Paths) -> Option<PathInfo> {
+    if paths.changes.try_recv() is .Ok(info) { return .Some(move info) }
+    .None
+}
+
+pub fn Paths.local_candidates(paths: Paths) -> Vec<std.sys.SocketAddr> needs { std.sys.Net } fails { std.sys.IoError } {
+    let port = paths.port()?
+    let addrs: Vec<std.sys.SocketAddr> = []
+    for ip in std.sys.Net.local_addrs()? {
+        if ip.octets()[0] == 127 || addrs.len() >= 15 { continue }
+        addrs.push(.V4 { ip,port })
+    }
+    addrs
+}
+
+priv fn allowed_candidate(addr: std.sys.SocketAddr) -> bool {
+    let .V4 { ip,port } = addr else { return false }
+    let b = ip.octets()
+    port != 0 && b[0] != 0 && b[0] != 127 && b[0] < 224 && !(b[0] == 169 && b[1] == 254)
+}
+
+/// Call once on the control stream after successful FTLL admission. Both
+/// endpoints write first. Older peers skip the offer. Preserve their first
+/// ordinary frame, including a partially received prefix, for Link dispatch.
+pub fn Paths.upgrade(paths: Paths, s: Stream, mut link: Link, addrs: Vec<std.sys.SocketAddr>) -> bool
+    needs { OpenSsl, std.os.Libc, std.sys.Random, std.sys.Clock } fails { LinkError, std.os.Errno } {
+    let .Some(handle) = s.quic else { fail .InvalidHandshake }
+    let remote = Vec.filled<u8>(32,0)
+    if OpenSsl.remote(handle,mut remote.items.slice_mut(0,32)) != 1 { fail .Tls }
+    if link.at != 0 || !link.prefix || link.out.enabled || link.closed { fail .InvalidHandshake }
+    let nonce = std.sys.Random.bytes(32)?
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(0)
+    out.push_byte(PATH_OFFER)
+    out.push_str("FTLL1")
+    out.push_bytes(nonce)
+    for addr in addrs {
+        if !allowed_candidate(addr) || out.len() >= 138 { continue }
+        if addr is .V4 { ip,port } {
+            let octets = ip.octets(); out.push_bytes(octets[0..4])
+            out.push_u16_be(port)
+        }
+    }
+    out.put_u32_be(0,(out.len()-4).to_u32())
+    s.write(out,std.sys.Clock.now()+WRITE_NS)?
+    let until = std.sys.Clock.now()+1000000000
+    fill_stream(s,mut link.partial,mut link.at,until) catch { LinkError.Timeout => return false, _ => ?, }
+    let len = frame_length(link.partial,link.local_limit) catch { e => fail .InvalidFrame(e) }
+    link.partial = Vec.filled<u8>(len.to_u64(),0)
+    link.at = 0
+    link.prefix = false
+    if len < 38 || len > 134 || (len-38)%6 != 0 { return false }
+    fill_stream(s,mut link.partial,mut link.at,until) catch { LinkError.Timeout => return false, _ => ?, }
+    if link.partial[0] != PATH_OFFER || link.partial.slice(1,6) != std.bytes.of_str("FTLL1") { return false }
+    let offer = Candidates { peer: std.enc.hex_str(remote),local: nonce,remote: link.partial.slice(6,38),addrs: [] }
+    let pos: u64 = 38
+    while pos < link.partial.len() {
+        let ip = std.sys.Ipv4Addr.from_octets([link.partial[pos],link.partial[pos+1],link.partial[pos+2],link.partial[pos+3]])
+        let addr = std.sys.SocketAddr.v4(ip,std.bytes.load_u16_be(link.partial,pos+4))
+        if allowed_candidate(addr) && !offer.addrs.contains(addr) { offer.addrs.push(addr) }
+        pos += 6
+    }
+    link.at = 0
+    link.prefix = true
+    link.partial = [0,0,0,0]
+    !offer.addrs.is_empty() && paths.commands.try_send(move offer).is_ok()
+}
+
+// The relay and direct sockets carry the same QUIC packet space. A route
+// switch cannot reissue an RPC or create a second stream. QUIC authenticates
+// data and handles reordering, duplicate suppression and retransmission.
+priv struct Punch {
+    offer: Candidates = Candidates { peer: "", local: [], remote: [], addrs: [] },
+    key: Vec<u8> = [],
+    next: u64 = 0,
+    challenge: Vec<u8> = [],
+    sent: u64 = 0,
+    confirmed: u64 = 0,
+    direct: Option<std.sys.SocketAddr> = .None,
+    answered: u64 = 0,
+}
+
+priv fn path_probe(key: MachineKey, offer: Candidates, response: bool, nonce: [u8]) -> std.bytes.Bytes
+    needs { OpenSsl } fails { LinkError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("!ftll-path-1")
+    out.push_byte(if response { 1 } else { 0 })
+    out.push_bytes(offer.local)
+    out.push_bytes(offer.remote)
+    out.push_bytes(nonce)
+    let sig = Vec.filled<u8>(64,0)
+    if OpenSsl.sign(key.seed,out,mut sig.items.slice_mut(0,64)) != 1 { fail .Tls }
+    out.push_bytes(sig)
+    move out
+}
+
+priv fn heartbeat(paths: Paths, key: MachineKey, mut p: Punch, now: u64)
+    needs { OpenSsl, std.sys.Random, std.sys.Net } fails { LinkError, std.os.Errno } {
+    if p.direct.is_some() && now >= p.confirmed+PATH_TIMEOUT {
+        p.direct = .None
+        let _ = paths.changes.try_send(PathInfo { peer: p.offer.peer.clone(), direct: .None, rtt_us: .None })
+        p.next = now
+    }
+    if now < p.next { return }
+    p.challenge = std.sys.Random.bytes(32)?
+    p.sent = now
+    p.next = now+PROBE_INTERVAL
+    let msg = path_probe(key,p.offer,false,p.challenge)?
+    for addr in p.offer.addrs {
+        if p.direct.is_none() || p.direct == .Some(addr) {
+            if (try std.sys.Net.send_to(paths.udp,addr,msg)).is_err() { continue }
+        }
+    }
+}
+
+priv fn validate_path(paths: Paths, key: MachineKey, mut p: Punch, from: std.sys.SocketAddr, packet: [u8], now: u64)
+    needs { OpenSsl, std.sys.Net } fails { LinkError } {
+    if packet.len != 173 || !p.offer.addrs.contains(from) || packet[12] > 1 { return }
+    if !constant_time_equal(packet[0..12],std.bytes.of_str("!ftll-path-1")) ||
+       !constant_time_equal(packet[13..45],p.offer.remote) || !constant_time_equal(packet[45..77],p.offer.local) { return }
+    let response = packet[12] == 1
+    if response && !constant_time_equal(packet[77..109],p.challenge) { return }
+    if !response && p.answered != 0 && now < p.answered+50000000 { return }
+    if OpenSsl.verify(p.key,packet[0..109],packet[109..173]) != 1 { return }
+    if !response {
+        p.answered = now
+        let reply = path_probe(key,p.offer,true,packet[77..109])?
+        if (try std.sys.Net.send_to(paths.udp,from,reply)).is_err() { p.answered = 0 }
+        return
+    }
+    if now >= p.sent+PATH_TIMEOUT { return }
+    p.challenge.clear()
+    p.confirmed = now
+    if p.direct != .Some(from) {
+        p.direct = .Some(from)
+        let _ = paths.changes.try_send(PathInfo { peer: p.offer.peer.clone(),direct: p.direct,rtt_us: .Some((now-p.sent)/1000) })
+    }
+}
+
+priv fn path_tick(paths: Paths, key: MachineKey, mut routes: Vec<Route>, sockets: Vec<std.os.Fd>, local: std.sys.SocketAddr, readable: bool)
+    needs { OpenSsl, std.sys.Net, std.sys.Clock, std.sys.Random } fails { LinkError, std.os.Errno } {
+    let now = std.sys.Clock.now()
+    while paths.commands.try_recv() is .Ok(offer) {
+        for i in 0..routes.len() {
+            if routes[i].peer != offer.peer { continue }
+            let id = std.enc.hex_decode_vec(offer.peer) catch { std.Malformed { .. } => fail .InvalidHandshake }
+            routes[i].punch = Punch { offer: offer.clone(),key: id }
+        }
+    }
+    let bytes = std.bytes.Bytes.new()
+    let from: Option<std.sys.SocketAddr> = .None
+    if readable {
+        if (try std.sys.Net.recv_from(paths.udp,mut bytes,65535)) is .Ok(info) { from = .Some(info.addr) }
+    }
+    for i in 0..routes.len() {
+        if !routes[i].punch.key.is_empty() {
+            if now >= routes[i].seen+2*IDLE_NS {
+                routes[i].punch = Punch {}
+                continue
+            }
+            heartbeat(paths,key,mut routes[i].punch,now)?
+            if from is .Some(addr) && bytes.len() > 0 {
+                if bytes.byte(0) == 33 {
+                    validate_path(paths,key,mut routes[i].punch,addr,bytes,now)?
+                } else if routes[i].punch.direct == .Some(addr) {
+                    if (try std.sys.Net.send_to(sockets[i],local,bytes)).is_err() { continue }
+                }
+            }
+        }
+    }
+}
+
+/// Discover the public mapping on the actual punching socket before starting
+/// the path pump. A public relay must pass system trust and hostname checks.
+/// A commander must prove the same key as the pinned relay connection.
+pub fn Paths.observed(paths: Paths, hint: RelayHint, owner: str) -> std.sys.SocketAddr
+    needs { OpenSsl, std.os.Libc, std.sys.Clock, std.sys.Dns } fails { LinkError, std.sys.DnsError } {
+    let url = match hint {
+        .Commander(text) | .Public(text) => std.url.parse(text) catch { std.Malformed { .. } => fail .InvalidHandshake },
+        _ => fail .InvalidHandshake,
+    }
+    if url.scheme != "https" || !url.userinfo.is_empty() { fail .InvalidHandshake }
+    let pinned = hint is .Commander(_)
+    let port: u16 = if pinned { url.port ?? 443 } else { 7842 }
+    let raw = paths.udp.borrow().raw_fd()
+    for text in std.sys.Dns.resolve(url.host)? {
+        let parsed: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse("$text:$port")
+        let .Some(.V4 { ip,.. }) = parsed else { continue }
+        let missing: i32 = 0
+        let .Some(p) = OpenSsl.qad(raw,std.bytes.of_str(url.host),ip.octets(),port,if pinned { 1 } else { 0 },mut missing) else {
+            if missing != 0 { fail .Protocol("no system CA certificates available for address discovery") }
+            fail .Tls
+        }
+        defer OpenSsl.free(p)
+        let until = std.sys.Clock.now()+HANDSHAKE_NS
+        loop {
+            let rc = OpenSsl.step(p)
+            if rc == 1 { break }
+            if rc != -2 && rc != -3 { fail .Tls }
+            drive(p,raw,until)?
+        }
+        if pinned {
+            let expected = std.enc.hex_decode_vec(owner) catch { std.Malformed { .. } => fail .PinMismatch }
+            if OpenSsl.relay_pin(p,expected) != 1 { fail .PinMismatch }
+        }
+        let buf = Vec.filled<u8>(18,0)
+        loop {
+            let n = OpenSsl.observed(p,mut buf.items.slice_mut(0,18))
+            if n == 6 || n == 18 {
+                let pos = n-6
+                if n == 18 && (std.bytes.load_u64_be(buf,0) != 0 || std.bytes.load_u32_be(buf,8) != 65535) { fail .InvalidHandshake }
+                return std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(std.bytes.load_u32_be(buf,pos)),std.bytes.load_u16_be(buf,pos+4))
+            }
+            drive(p,raw,until)?
+        }
+    }
+    fail .Closed
+}
+
+/// Keep this watch in the connection owner. On a change, cancel its current
+/// dial/serve scope and reconnect with the saved cursor and fresh candidates.
+pub struct NetworkWatch {
+    priv ips: Vec<std.sys.Ipv4Addr>,
+    priv last: u64,
+    priv wall: i64,
+    priv check: u64,
+}
+
+pub fn NetworkWatch.start() -> NetworkWatch needs { std.sys.Net,std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    NetworkWatch { ips: std.sys.Net.local_addrs()?, last: now, wall: std.time.wall_ns(), check: now+KEEPALIVE_NS }
+}
+
+pub fn NetworkWatch.changed(mut watch: NetworkWatch) -> bool needs { std.sys.Net,std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    let wall = std.time.wall_ns()
+    let gap = now-watch.last
+    let woke = gap >= IDLE_NS || wall-watch.wall > gap.to_i64()+2000000000
+    if !woke && now < watch.check { return false }
+    let ips = std.sys.Net.local_addrs()?
+    let changed = ips != watch.ips
+    watch.ips = move ips
+    watch.last = now
+    watch.wall = wall
+    watch.check = now+KEEPALIVE_NS
+    changed || woke
+}
+
+/// Use a failed discovery only as a reason to omit the public candidate.
+/// It never authorizes a relay connection or an address.
+pub fn Paths.candidates(paths: Paths, relay: RelayHint, owner: str) -> Vec<std.sys.SocketAddr>
+    needs { OpenSsl,std.os.Libc,std.sys.Clock,std.sys.Net,std.sys.Dns } fails { std.sys.IoError } {
+    let addrs = paths.local_candidates()?
+    let observed: Option<std.sys.SocketAddr> = try paths.observed(relay,owner)
+    if observed is .Some(addr) {
+        if allowed_candidate(addr) && !addrs.contains(addr) { addrs.push(addr) }
+    }
+    addrs
+}

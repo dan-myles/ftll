@@ -14,3 +14,27 @@ test "QUIC uses the stable Ed25519 identity and rejects frames on the wrong lane
         assert((try check_lane(.Ping(1), 1)).is_err())
     }
 }
+
+test "a path response requires the peer key, both session nonces and a fresh challenge" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
+        let a = MachineKey.generate()?
+        let b = MachineKey.generate()?
+        let paths = Paths.open()?
+        defer paths.close()
+        let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0xc0000201),54321)
+        let ours = Candidates { peer: b.id()?, local: std.sys.Random.bytes(32)?, remote: std.sys.Random.bytes(32)?, addrs: [addr] }
+        let theirs = Candidates { peer: a.id()?,local: ours.remote.clone(),remote: ours.local.clone(),addrs: [] }
+        let challenge = std.sys.Random.bytes(32)?
+        let state = Punch { offer: ours.clone(),key: std.enc.hex_decode_vec(b.id()?)?,challenge: challenge.clone(), sent: 1 }
+        validate_path(paths,a,mut state,addr,path_probe(a,theirs,true,challenge)?,2)?
+        validate_path(paths,a,mut state,addr,path_probe(b,ours,true,challenge)?,3)?
+        validate_path(paths,a,mut state,addr,path_probe(b,theirs,true,std.sys.Random.bytes(32)?)?,4)?
+        assert(state.direct.is_none())
+        let proof = path_probe(b,theirs,true,challenge)?
+        validate_path(paths,a,mut state,addr,proof,5)?
+        assert(state.direct == .Some(addr))
+        validate_path(paths,a,mut state,addr,proof,6)?
+        assert(state.confirmed == 5)
+        assert(paths.change().is_some() && paths.change().is_none())
+    }
+}
