@@ -51,7 +51,9 @@ A temporary headless Blood driver ran the desktop scene through prepare,
 update and draw with synthetic ticks and the corresponding UI messages.
 This measures visual response after dispatch, excluding shortcut routing and
 display latency. The driver omitted the optional attachment thumbnail.
-The palette rerun also dispatched the returned focus commands.
+The rerun on `d8b35df4f` with this palette patch also dispatched the returned
+focus commands. A value above 100 means the intermediate image differs
+from the endpoint more than the baseline did.
 
 Each cell shows the percentage of the initial picture difference still
 remaining relative to the frame at 650 ms. I averaged RGB over 4 by 4
@@ -62,23 +64,35 @@ The baseline is one frame before dispatch. Values are rounded.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Open palette | Rune | 98 | 92 | 73 | 40 | 7 | 1 |
 | Open palette | Blood at d3a3392ae | 0 | 0 | 0 | 0 | 0 | 0 |
-| Open palette | Blood with palette fix | 94 | 94 | 78 | 42 | 6 | 0 |
+| Open palette | Blood after changes | 95 | 94 | 79 | 44 | 6 | 0 |
 | Dismiss palette | Rune | 67 | 53 | 25 | 5 | 0 | 0 |
 | Dismiss palette | Blood at d3a3392ae | 78 | 75 | 59 | 32 | 5 | 0 |
-| Dismiss palette | Blood with palette fix | 96 | 82 | 38 | 8 | 0 | 0 |
+| Dismiss palette | Blood after changes | 96 | 80 | 35 | 8 | 0 | 0 |
 | Hide sidebar | Rune | 94 | 87 | 67 | 46 | 22 | 2 |
 | Hide sidebar | Blood at d3a3392ae | 0 | 0 | 0 | 0 | 0 | 0 |
+| Hide sidebar | Blood after changes | 108 | 99 | 63 | 35 | 17 | 0 |
 | Find in thread | Rune | 98 | 92 | 77 | 60 | 29 | 1 |
 | Find in thread | Blood at d3a3392ae | 0 | 0 | 0 | 0 | 0 | 0 |
+| Find in thread | Blood after changes | 100 | 100 | 100 | 83 | 27 | 0 |
 | Model picker | Rune | 22 | 20 | 14 | 7 | 1 | 0 |
 | Model picker | Blood at d3a3392ae | 0 | 0 | 0 | 0 | 0 | 0 |
+| Model picker | Blood after changes | 100 | 91 | 68 | 37 | 7 | 0 |
 
 Blood originally opened all four controls in one frame. The palette now
 animates from a persistent spring on its parent. The query has focus on
 the first frame, and dismissing it on a thread restores draft focus that
 same frame. The exit begins more slowly than Rune and reaches rest by the
-200 ms sample. Sidebar, find and model transitions are shell work. Their
-captured versions jump ahead of Rune at 0 ms.
+200 ms sample. The new shell transitions also remove the three
+instant jumps. The sidebar reflows sooner, find starts more slowly, and
+the model list fades in where Rune presents most of it immediately.
+
+A separate desktop build with the earlier palette patch on `367f0a595`
+rechecked 15 priority names in both themes. Mean block error fell from
+33.31 to 13.63 for live devices, 24.21 to 6.62 for device focus, 8.62 to
+5.01 for Construct decision and 9.68 to 8.45 for approval. Boat confirmation
+showed the wrong action then. The machine owner corrected that fixture in
+`1cf0bb0e0`. The palette still listed commands where
+Rune also included recent threads and pending decisions.
 
 ## Ranked scenes
 

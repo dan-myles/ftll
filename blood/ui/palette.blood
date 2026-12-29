@@ -130,9 +130,9 @@ priv fn palette_view(app: App, mut v: ui.View<Msg>, root: ui.Id, amount: f32) {
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Palette)
         v.col("center", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            v.spacer("space", .Hug, .Fixed(std.num.min(ftll.design.PALETTE_TOP, v.height() * 0.15) - (1.0 - amount) * ftll.design.MOTION_ROW_RISE))
+            v.spacer("space", .Hug, .Fixed(ftll.design.palette_top(v.height()) - (1.0 - amount) * ftll.design.MOTION_ROW_RISE))
             ftll.design.palette_results(mut v, t, "palette", p.query, p.titles, p.selected, p.details,
-                |move q| .Query(move q), |i| .Pick(i, root))
+                |move q| .Query(move q), |i| .Pick(i, root), true)
         }
         v.key(.Escape, ui.Mods {}, .Palette)
         v.key(.Up, ui.Mods {}, .MovePalette(true))
