@@ -2,6 +2,8 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Reconnect => .Connected(state.construct.clone())
+        .Resend(id, .MessageSend { .. }, .WhenOnline { ttl }) if ttl > 0 => .Queued(id.clone())
         .Service(command) => scripted_service(command, state)?
         .Device { key, value } => {
             let values = state.device.clone()
@@ -23,6 +25,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
 }
 
 priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
+    if name.starts_with("conn-") || name == "offline" || name.starts_with("client-upgrade") { return connection_scene(name, dark) }
     if name.starts_with("ob-") { return onboarding_scene(name, dark) }
     if !name.starts_with("settings-") { return .None }
     let .Some(app) = scene("streaming", dark) else { return .None }

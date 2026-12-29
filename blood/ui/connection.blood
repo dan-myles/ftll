@@ -1,0 +1,194 @@
+namespace ftll.ui
+
+priv const OFFLINE_AFTER_MS: u64 = 30000
+priv const BACK_FOR_MS: u64 = 2000
+priv const WAIT_FOR_MACHINE_MS: u64 = 24 * 60 * 60 * 1000
+
+pub enum LinkPhase {
+    Connecting
+    Connected
+    Paused
+    Reconnecting { lost: u64, attempts: u32 }
+    Offline
+    Back
+    Upgrade { version: str, host: bool, installing: bool }
+}
+
+pub struct UnsentMessage {
+    request: ftll.protocol.RequestId
+    command: ftll.protocol.CoreCommand
+    machine: str
+}
+
+pub struct Connection {
+    visible: bool = false
+    phase: LinkPhase = .Connecting
+    route: ftll.protocol.machine.Route = .Local
+    round_trip: Option<u32> = .None
+    reason: str = ""
+    details: bool = false
+    card: bool = false
+    generation: u64 = 0
+    unsent: Option<UnsentMessage> = .None
+    receipt: str = ""
+}
+
+@derive(Copy)
+pub enum ConnectionAction {
+    Card
+    Details
+    Retry
+    Pause
+    Expire(u64)
+    Upgrade
+    SendLater
+    Settings(ftll.protocol.settings.Page)
+}
+
+pub fn connection_lost(mut p: Preferences, now: u64, move reason: str, mut cmds: ui.Cmds<Msg>) {
+    p.connection.visible = true
+    p.connection.reason = move reason
+    match p.connection.phase {
+        .Connected | .Back => {
+            p.connection.generation += 1
+            p.connection.phase = .Reconnecting { lost: now, attempts: 1 }
+            cmds.after(std.time.millis(OFFLINE_AFTER_MS.to_i64()), .Preferences(.Connection(.Expire(p.connection.generation))))
+        }
+        .Reconnecting { lost, attempts } => {
+            p.connection.phase = if now >= lost && now - lost >= OFFLINE_AFTER_MS { .Offline }
+                else { .Reconnecting { lost, attempts: attempts + 1 } }
+        }
+        _ => ()
+    }
+}
+
+pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol.machine.Route, rtt: Option<u32>, mut cmds: ui.Cmds<Msg>) {
+    let back = p.construct == name && (p.connection.phase is .Offline || p.connection.phase is .Reconnecting)
+    p.connection.generation += 1
+    p.connection.phase = if back { .Back } else { .Connected }
+    p.connection.reason = ""
+    p.connection.details = false
+    p.connection.route = route
+    p.connection.round_trip = rtt
+    p.connection.visible = true
+    p.local = route == .Local
+    p.construct = move name
+    if back { cmds.after(std.time.millis(BACK_FOR_MS.to_i64()), .Preferences(.Connection(.Expire(p.connection.generation)))) }
+}
+
+priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    p.error = ""
+    match move action {
+        .Card => p.connection.card = !p.connection.card
+        .Details => p.connection.details = !p.connection.details
+        .Pause => { if p.connection.phase is .Connecting { p.connection.phase = .Paused } }
+        .Expire(generation) => {
+            if p.connection.generation != generation { return }
+            if p.connection.phase is .Back { p.connection.phase = .Connected }
+            else if p.connection.phase is .Reconnecting { p.connection.phase = .Offline }
+        }
+        .Settings(page) => {
+            p.connection.card = false
+            p.open = true
+            p.page = page
+            p.refresh_rows()
+            load_service(mut p)
+        }
+        .Retry => {
+            let reply = Client.preferences(.Reconnect, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            let .Connected(name) = reply else { p.error = "Could not reconnect."; return }
+            let route = p.connection.route
+            let rtt = p.connection.round_trip
+            connection_ready(mut p, move name, route, rtt, mut cmds)
+        }
+        .Upgrade => {
+            let .Upgrade { version, host: false, installing: false } = p.connection.phase else { return }
+            let reply = Client.preferences(.Upgrade(version.clone()), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            if reply is .Completed { p.connection.phase = .Upgrade { version: version.clone(), host: false, installing: true } }
+            else { p.error = "The update was not confirmed." }
+        }
+        .SendLater => {
+            let .Some(unsent) = p.connection.unsent else { return }
+            let request: PreferenceRequest = .Resend(unsent.request.clone(), unsent.command.clone(), .WhenOnline { ttl: WAIT_FOR_MACHINE_MS })
+            let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            if reply is .Queued(id) && id == unsent.request {
+                p.connection.receipt = "1 message queued for ${unsent.machine}."
+                p.connection.unsent = .None
+            } else { p.error = "The message was not confirmed." }
+        }
+    }
+}
+
+priv fn link_msg(move action: ConnectionAction) -> Msg { .Preferences(.Connection(move action)) }
+
+priv fn connection_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let p = app.preferences
+    let c = p.connection
+    let title = match c.phase {
+        .Connecting => "Connecting to ${p.construct}"
+        .Connected => "Connected"
+        .Paused => "Connection paused"
+        .Back => "Back online"
+        .Reconnecting { attempts, .. } => "Reconnecting · attempt $attempts"
+        .Offline => "Offline"
+        .Upgrade { version, host, installing } => if host { "Update the construct on ${p.construct}" } else if installing { "Installing FTLL $version" } else { "Update FTLL to $version" }
+    }
+    let route = match c.route {
+        .Local => "This Mac"
+        .Lan => "LAN"
+        .Direct => "Direct"
+        .Ssh => "SSH"
+        .Relayed | .RelayedCommander | .RelayedN0 => "Relay"
+    }
+    let live = c.phase is .Connected || c.phase is .Back
+    let rtt = if c.round_trip is .Some(ms) { "$ms ms" } else { "" }
+    v.stack("link", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
+        v.row("shell", ui.Box { h: .Fill }) { mut v =>
+            if ftll.design.room(v.width()).sidebar && app.sidebar {
+                v.col("side", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR), h: .Fill }) { mut v =>
+                    navigation(app, mut v)
+                    ftll.design.row(mut v, t, "lamp", title, ftll.design.Row { status: .Some(if live { .Online } else { .Offline }), meta: rtt.clone() })
+                    v.on_click(link_msg(.Card))
+                    v.describe_click_label("Connection to ${p.construct}")
+                }
+            }
+            v.col("thread", ui.Box { h: .Fill }) { mut v =>
+                bar(app, mut v)
+                if !live || c.phase is .Back {
+                    v.row("banner", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                        let detail = if c.details { c.reason.clone() } else if c.phase is .Offline { "Lost contact with ${p.construct}. You can still read open threads." } else { "" }
+                        ftll.design.row(mut v, t, "state", title, ftll.design.Row { detail })
+                        if !c.reason.is_empty() { ftll.design.button(mut v, t, "details", if c.details { "Hide details" } else { "Show details" }, link_msg(.Details)) }
+                        match c.phase {
+                            .Connecting => ftll.design.button(mut v, t, "pause", "Cancel", link_msg(.Pause))
+                            .Upgrade { host: false, installing: false, .. } => ftll.design.button(mut v, t, "upgrade", "Update FTLL", link_msg(.Upgrade))
+                            .Paused | .Offline | .Reconnecting => ftll.design.button(mut v, t, "retry", "Try again", link_msg(.Retry))
+                            _ => ()
+                        }
+                    }
+                }
+                if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
+                    transcript_view(app, mut v)
+                    if c.unsent is .Some(unsent) {
+                        v.row("offline", ui.Box { align: .Center }) { mut v =>
+                            ftll.design.row(mut v, t, "why", "${unsent.machine} is offline", ftll.design.Row { status: .Some(.Offline) })
+                            ftll.design.button(mut v, t, "wait", "Send when back", link_msg(.SendLater))
+                        }
+                    }
+                    if !c.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", c.receipt, t.ink2) }
+                    composer(app, mut v)
+                }
+            }
+        }
+        if c.card {
+            v.key(.Escape, ui.Mods {}, link_msg(.Card))
+            ftll.design.dialog(mut v, t, "facts", "Connected to your construct on ${p.construct}", "$route · $rtt", link_msg(.Card)) { mut v =>
+                ftll.design.button(mut v, t, "machines", "Machines", link_msg(.Settings(.Machines)))
+                ftll.design.button(mut v, t, "updates", "Updates", link_msg(.Settings(.Updates)))
+                ftll.design.button(mut v, t, "close", "Close", link_msg(.Card))
+            }
+        }
+    }
+}

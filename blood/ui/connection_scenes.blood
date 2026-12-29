@@ -1,0 +1,26 @@
+namespace ftll.ui
+
+priv fn connection_scene(name: str, dark: bool) -> Option<App> {
+    let .Some(app) = scene("streaming", dark) else { return .None }
+    let c = Connection { visible: true, phase: .Connected, route: .Lan, round_trip: .Some(4), card: name.ends_with("-card") }
+    match name {
+        "conn-client" | "conn-card" => ()
+        "conn-here" | "conn-here-card" => { c.route = .Local; c.round_trip = .Some(1) }
+        "conn-relay" | "conn-relay-card" => { c.route = .RelayedCommander; c.round_trip = .Some(38) }
+        "conn-connecting" => c.phase = .Connecting
+        "conn-reconnecting" => { c.phase = .Reconnecting { lost: 1000000, attempts: 3 }; c.reason = "Connection refused" }
+        "conn-offline" => { c.phase = .Offline; c.reason = "Connection refused" }
+        "conn-back" => c.phase = .Back
+        "offline" => c.unsent = .Some(UnsentMessage { request: ftll.protocol.RequestId { value: "unsent" },
+            command: .MessageSend { thread: app.thread.clone(), text: "Check the SQLite event log." }, machine: "studio" })
+        "client-upgrade" | "client-upgrade-staged" | "client-upgrade-host" | "client-upgrade-installing" | "client-upgrade-failed" => {
+            c.phase = .Upgrade { version: if name == "client-upgrade-staged" { "0.3.2" } else { "0.2.0" }, host: name == "client-upgrade-host", installing: name == "client-upgrade-installing" }
+            if name == "client-upgrade-failed" { app.preferences.error = "The signature didn’t verify." }
+        }
+        _ => return .None
+    }
+    app.preferences.local = c.route == .Local
+    app.preferences.construct = "Iris"
+    app.preferences.connection = move c
+    .Some(move app)
+}

@@ -12,7 +12,11 @@ priv fn setting_groups() -> Vec<Vec<ftll.protocol.settings.Page>> {
 priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     if app.preferences.setup.open { onboarding_view(app.preferences, app.theme, mut v); return true }
     let p = app.preferences
-    if !p.open { return false }
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
+    if !p.open {
+        if p.connection.visible { connection_view(app, mut v); return true }
+        return false
+    }
     let t = app.theme
     v.key(.Escape, ui.Mods {}, .Preferences(.Close))
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))

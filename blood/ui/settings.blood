@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    connection: Connection = Connection {}
     services: SettingsServices = SettingsServices {}
     vault: VaultEditor = VaultEditor {}
     accounts: Vec<ftll.protocol.credential.Account> = []
@@ -25,6 +26,9 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    Reconnect
+    Resend(ftll.protocol.RequestId, ftll.protocol.CoreCommand, ftll.protocol.placement.Delivery)
+    Upgrade(str)
     Service(SettingsRequest)
     StoreValue(ftll.protocol.credential.Secret)
     RemoveSecret(str, u64)
@@ -42,6 +46,7 @@ pub enum PreferenceRequest {
 }
 
 pub enum PreferenceReply {
+    Queued(ftll.protocol.RequestId)
     Backup(ftll.protocol.backup.Status)
     Update(ftll.protocol.UpdateStatus)
     Servers(Vec<ftll.protocol.config.Catalogued>)
@@ -57,6 +62,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    Connection(ConnectionAction)
     Service(SettingsRequest)
     Tool(ToolEdit)
     Vault(VaultAction)
@@ -135,13 +141,15 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let p = std.mem.replace(mut app.preferences, Preferences {})
     match move action {
+        .Connection(event) => connection_update(mut p, move event, mut cmds)
         .Service(request) => service_request(mut p, move request)
         .Tool(edit) => tool_edit(mut p, move edit)
         .Vault(event) => vault_update(mut p, move event)
         .Onboard(event) => onboarding_update(mut p, move event)
         .Open => { p.open = true; let page = p.page; p.select(page) }
         .Close => {
-            if p.vault.open || !p.vault.removing.is_empty() { clear_vault(mut p.vault); p.error = "" }
+            if p.services.form.open || !p.services.form.manage.is_empty() { p.services.form = ToolForm {} }
+            else if p.vault.open || !p.vault.removing.is_empty() { clear_vault(mut p.vault); p.error = "" }
             else if !p.menu.is_empty() { p.menu = "" }
             else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }
             else if p.directory || p.searching { let page = p.page; p.select(page) }
