@@ -6,6 +6,7 @@ pub struct SideLocation {
     name: str
     path: str
     branch: str = "…"
+    named_branch: bool = false
     threads: u64 = 0
     latest: i64 = 0
 }
@@ -89,7 +90,10 @@ priv fn side_index_reply(mut app: App, serial: u64, trees: [ftll.protocol.Worktr
     let .Some(target) = app.side.projects.pending.remove(serial) else { return }
     if target is .Some(n) && side_index_open(app) {
         let branch = for tree in trees {
-            if tree.path == app.side.projects.locations[n].path { break tree.branch.clone() ?? "Detached" }
+            if tree.path == app.side.projects.locations[n].path {
+                app.side.projects.locations[n].named_branch = tree.branch.is_some()
+                break tree.branch.clone() ?? "Detached"
+            }
         } else { "Unavailable" }
         app.side.projects.locations[n].branch = move branch
     }
@@ -136,12 +140,13 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
             for i in 0..page.locations.len() {
                 let row = page.locations[i]
                 let project = app.side.list.projects[row.project]
-                if !query.is_empty() && !std.text.lower("${project.name} ${row.name} ${row.path} ${row.branch}").contains(query) { continue }
+                let branch = if row.named_branch { row.branch.clone() } else { t.word(row.branch) }
+                if !query.is_empty() && !std.text.lower("${project.name} ${row.name} ${row.path} $branch").contains(query) { continue }
                 ftll.design.rule(mut v, t, "line-$i")
                 v.row("checkout-$i", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, style: v.style(t.interactive(t.row_ground, .Rest)) }) { mut v =>
                     side_cell(mut v, t, "name", project.name, unit * 3.0, true)
                     side_cell(mut v, t, "machine", row.name, unit * 2.0)
-                    side_cell(mut v, t, "branch", row.branch, unit * 2.0)
+                    side_cell(mut v, t, "branch", branch, unit * 2.0)
                     side_cell(mut v, t, "count", "${row.threads}", unit * 1.5)
                     side_cell(mut v, t, "age", if row.latest == 0 { "–" } else { t.word(side_age(app.now_ms, row.latest)) }, unit * 1.5)
                 }

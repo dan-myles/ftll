@@ -46,6 +46,40 @@ priv struct FileRow {
     detail: str = ""
 }
 
+pub enum FileStatus {
+    None
+    Local(str)
+    Detail(str, str)
+    Entries(u64, str)
+    Indexed(u32)
+    Matches(u64, Option<u32>, bool)
+}
+
+pub fn FileStatus.is_empty(status: FileStatus) -> bool { status is .None }
+
+pub fn FileStatus.text(status: FileStatus, t: ftll.design.Theme) -> str {
+    let es = t.language == .Spanish
+    match status {
+        .None => ""
+        .Local(key) => t.word(key)
+        .Detail(key, reason) => if key.is_empty() { reason.clone() } else { "${t.word(key)} $reason" }
+        .Entries(count, dir) => {
+            let label = if es { "Primeras $count entradas" } else { "Showing the first $count entries" }
+            if dir.is_empty() { label.clone() } else if es { "$label en $dir" } else { "$label in $dir" }
+        }
+        .Indexed(count) => "${t.word("Partial results")} · ${t.count(count.to_u64(), "file indexed", "files indexed")}"
+        .Matches(count, searched, partial) => {
+            let text = t.count(count, "match", "matches")
+            if searched is .Some(files) {
+                let scope = t.count(files.to_u64(), "file searched", "files searched")
+                text.push(if es { " en $scope" } else { " in $scope" })
+                if partial { text.push(" · ${t.word("Partial results")}") }
+            } else { text.push(" · ${t.word("Searching…")}") }
+            move text
+        }
+    }
+}
+
 priv struct Browser {
     scope: Option<ftll.protocol.FilesScope> = .None
     favorite: Option<(u64, u64)> = .None
@@ -61,7 +95,7 @@ priv struct Browser {
     restoring: Option<(u64, u64)> = .None
     pending_path: str = ""
     line: u32 = 0
-    status: str = ""
+    status: FileStatus = .None
     doc: Option<Document> = .None
     regex: bool = false
     sensitive: bool = false
@@ -108,7 +142,7 @@ priv fn stop_grep(mut app: App) {
 priv fn file_query(mut app: App, move command: ftll.protocol.FilesCommand) {
     let serial = area_request(mut app, .Files, .Files(move command))
     app.files.browser.request = .Some(serial)
-    app.files.browser.status = "Loading…"
+    app.files.browser.status = .Local("Loading…")
 }
 
 priv fn browser_reset(mut b: Browser, mode: BrowserMode) {
@@ -122,7 +156,7 @@ priv fn browser_reset(mut b: Browser, mode: BrowserMode) {
     b.left = 0.0
     b.selection = 0
     b.request = .None
-    b.status = ""
+    b.status = .None
 }
 
 priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
@@ -132,13 +166,13 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
     }
     if action is .Stop {
         stop_grep(mut app)
-        app.files.browser.status = "Search stopped"
+        app.files.browser.status = .Local("Search stopped")
         return
     }
     let scope = browser_scope(app)
     if app.files.browser.scope != .Some(scope.clone()) {
         if app.files.browser.doc is .Some(d) && d.draft.is_some() {
-            app.files.browser.status = "This draft belongs to another workspace. Return there to save it."
+            app.files.browser.status = .Local("This draft belongs to another workspace. Return there to save it.")
             if action is .Copy(_) { edit_document(mut app, move action) }
             return
         }
@@ -153,7 +187,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         return
     }
     if app.files.browser.doc is .Some(d) && d.draft.is_some() {
-        app.files.browser.status = "Save or discard your draft first."
+        app.files.browser.status = .Local("Save or discard your draft first.")
         return
     }
     if action is .Search(rev) && rev != app.files.browser.revision { return }
@@ -220,14 +254,14 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         .Case => app.files.browser.sensitive = !app.files.browser.sensitive
         .Search(_) => {
             let query = app.files.browser.query.clone()
-            if query.len() > ftll.protocol.MAX_FILE_QUERY { app.files.browser.status = "Search is too long"; return }
+            if query.len() > ftll.protocol.MAX_FILE_QUERY { app.files.browser.status = .Local("Search is too long"); return }
             let mode = app.files.browser.mode
             browser_reset(mut app.files.browser, mode)
             if mode is .Grep && !query.is_empty() {
                 let pattern = ftll.protocol.GrepQuery { pattern: query, regex: .Some(app.files.browser.regex), case_sensitive: .Some(app.files.browser.sensitive) }
                 let id = area_follow(mut app, .Files, .SubscribeGrep { scope, query: pattern })
                 app.files.browser.grep = .Some(id)
-                app.files.browser.status = "Searching…"
+                app.files.browser.status = .Local("Searching…")
             }
         }
         _ => ()
@@ -297,7 +331,7 @@ priv fn edit_document(mut app: App, move action: FileAction) {
                 doc.preview = .None
                 doc.pages.clear()
                 doc.draft = .Some(FileDraft { lines: text.split("\n") })
-                app.files.browser.status = ""
+                app.files.browser.status = .None
             }
         }
         .Favorite(serial) if serial == id && doc.draft.is_none() => {
@@ -326,19 +360,19 @@ priv fn edit_document(mut app: App, move action: FileAction) {
                     }
                     .Save(serial) if serial == id && d.saving.is_none() && d.check.is_none() && d.conflict.is_none() => {
                         let text = std.text.join(d.lines, "\n")
-                        if text.len() > ftll.protocol.MAX_SAVE { app.files.browser.status = "Draft exceeds the save limit" }
+                        if text.len() > ftll.protocol.MAX_SAVE { app.files.browser.status = .Local("Draft exceeds the save limit") }
                         else {
                             d.sent = text.clone()
                             d.saving = .Some(area_request(mut app, .Files, .Files(.Write { scope, path, text, base: doc.file.hash.clone() })))
                             d.confirm = false
-                            app.files.browser.status = "Saving…"
+                            app.files.browser.status = .Local("Saving…")
                         }
                     }
                     .Discard(serial) if serial == id && d.saving.is_none() && d.check.is_none() => {
                         if d.confirm {
                             if d.conflict is .Some(file) { doc.file = file.clone(); doc.offsets = [0]; doc.indexed = 0 }
                             keep = false
-                            app.files.browser.status = ""
+                            app.files.browser.status = .None
                         } else { d.confirm = true }
                     }
                     .Cancel(serial) if serial == id => d.confirm = false
@@ -372,11 +406,11 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
                 owned.file.body = .Text { text: std.mem.replace(mut draft.sent, "") }
                 owned.indexed = 0
                 owned.offsets = [0]
-                app.files.browser.status = if keep { "Saved. Newer edits remain." } else { "Saved" }
+                app.files.browser.status = .Local(if keep { "Saved. Newer edits remain." } else { "Saved" })
             } else if app.files.browser.scope is .Some(scope) {
                 let read: ftll.protocol.Command = .Files(.Read { scope: scope.clone(), path: owned.file.path.clone() })
                 draft.check = .Some(area_request(mut app, .Files, move read))
-                app.files.browser.status = "Save unconfirmed. Checking the file… $error"
+                app.files.browser.status = .Detail("Save unconfirmed. Checking the file…", error.clone())
             }
         } else {
             draft.check = .None
@@ -384,9 +418,9 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
                 if file.hash != owned.file.hash {
                     draft.original = owned.file.hash.clone()
                     draft.conflict = .Some(file.clone())
-                    app.files.browser.status = "File changed on disk. Your draft is intact."
-                } else { app.files.browser.status = "Save failed. The file is unchanged. Retry when ready." }
-            } else { app.files.browser.status = "Could not verify the file. Your draft is intact. $error" }
+                    app.files.browser.status = .Local("File changed on disk. Your draft is intact.")
+                } else { app.files.browser.status = .Local("Save failed. The file is unchanged. Retry when ready.") }
+            } else { app.files.browser.status = .Detail("Could not verify the file. Your draft is intact.", error.clone()) }
         }
         if keep { owned.draft = .Some(move draft) }
         app.files.browser.doc = .Some(move owned)
@@ -394,7 +428,7 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
     }
     if app.files.browser.request != .Some(id) { return }
     app.files.browser.request = .None
-    app.files.browser.status = error.clone()
+    app.files.browser.status = .Detail("", error.clone())
     let favorite = std.mem.replace(mut app.files.browser.favorite, .None)
     if favorite is .Some((request, serial)) && request == id && reply is .Some(.Workspace(.Editors { editors })) {
         if app.files.browser.mode != .Document || app.files.browser.scope != .Some(browser_scope(app))
@@ -403,7 +437,7 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
         let chosen = device_selection(app.preferences, "editor.default")
         if favorite_editor(editors, chosen, app.files.last_editor) is .Some(editor) {
             edit_document(mut app, .External(serial, editor))
-        } else { app.files.browser.status = "No editors available on this machine" }
+        } else { app.files.browser.status = .Local("No editors available on this machine") }
         return
     }
     let .Some(value) = reply else { app.files.browser.expanding = .None; return }
@@ -430,7 +464,7 @@ priv fn expand_directory(mut b: Browser, parent: u64, entries: Vec<ftll.protocol
         index += 1
     }
     b.revision += 1
-    b.status = if entries.is_empty() { "Empty folder" } else { "" }
+    b.status = if entries.is_empty() { .Local("Empty folder") } else { .None }
 }
 
 priv fn fold_directory(mut b: Browser, parent: u64) {
@@ -446,15 +480,15 @@ priv fn fold_directory(mut b: Browser, parent: u64) {
         index += 1
     }
     b.revision += 1
-    b.status = ""
+    b.status = .None
 }
 
 priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
     if std.mem.replace(mut b.expanding, .None) is .Some(parent) {
         if reply is .Workspace(.Entries { dir, entries, truncated }) && parent < b.rows.len() && b.rows[parent].path == dir {
             expand_directory(mut b, parent, entries)
-            if truncated == .Some(true) { b.status = "Showing the first ${entries.len()} entries in $dir" }
-        } else { b.status = "Folder changed. Open it again." }
+            if truncated == .Some(true) { b.status = .Entries(entries.len(), dir.clone()) }
+        } else { b.status = .Local("Folder changed. Open it again.") }
         return
     }
     match reply {
@@ -463,7 +497,7 @@ priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
                 let path = if dir.is_empty() { entry.name.clone() } else { "$dir/${entry.name}" }
                 b.rows.push(FileRow { path, label: entry.name.clone(), directory: entry.kind == .Dir })
             }
-            if truncated == .Some(true) { b.status = "Showing the first ${entries.len()} entries" }
+            if truncated == .Some(true) { b.status = .Entries(entries.len(), "") }
         }
         .Workspace(.Found { matches, indexed, complete }) => {
             for hit in matches {
@@ -472,11 +506,11 @@ priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
                 } else { (hit.path.clone(), "") }
                 b.rows.push(FileRow { path: hit.path.clone(), label, detail, directory: hit.directory == .Some(true) })
             }
-            if !complete { b.status = "Partial results · $indexed files indexed" }
-            else if matches.is_empty() { b.status = "No matching files" }
+            if !complete { b.status = .Indexed(indexed) }
+            else if matches.is_empty() { b.status = .Local("No matching files") }
         }
         .Workspace(.Content { file }) if file.path == b.pending_path => {
-            if b.doc is .Some(doc) && doc.draft.is_some() { b.status = "Save or discard your draft first."; return }
+            if b.doc is .Some(doc) && doc.draft.is_some() { b.status = .Local("Save or discard your draft first."); return }
             browser_reset(mut b, .Document)
             b.offset = if b.line > 0 { b.line.to_u64() - 1 } else { 0 }
             let doc = Document { serial: id, file: file.clone() }
@@ -489,10 +523,10 @@ priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
                 next.editors = editors.clone()
                 b.doc = .Some(move next)
             }
-            if editors.is_empty() { b.status = "No editors available on this machine" }
+            if editors.is_empty() { b.status = .Local("No editors available on this machine") }
         }
-        .Core(.Accepted) => b.status = "Opened in editor"
-        _ => b.status = "Unexpected workspace reply"
+        .Core(.Accepted) => b.status = .Local("Opened in editor")
+        _ => b.status = .Local("Unexpected workspace reply")
     }
 }
 
@@ -502,11 +536,9 @@ priv fn grep_batch(mut b: Browser, batch: ftll.protocol.GrepBatch) {
             b.rows.push(FileRow { path: file.path.clone(), label: "${file.path}:${hit.line}", line: hit.line, detail: hit.text.clone() })
         }
     }
-    b.status = "${b.rows.len()} matches"
-    if batch.done is .Some(done) {
-        b.status.push(" in ${done.searched} files searched")
-        if done.partial == .Some(true) || done.stopped.is_some() { b.status.push(" · Partial results") }
-    } else { b.status.push(" · Searching…") }
+    b.status = if batch.done is .Some(done) {
+        .Matches(b.rows.len(), .Some(done.searched), done.partial == .Some(true) || done.stopped.is_some())
+    } else { .Matches(b.rows.len(), .None, false) }
 }
 
 pub fn files_dirty(app: App) -> bool {

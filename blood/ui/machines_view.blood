@@ -71,7 +71,11 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
     if !s.setup_id.is_empty() && s.change.is_none() { rental_progress(app,mut v); return }
     if !s.threads_on.is_empty() { machine_threads(app,mut v); return }
     if app.nav.sheet is .Some(route) && route.path == "connect" { machine_connect(app,mut v); return }
-    let title = if s.change is .Some(c) { c.title.clone() } else {
+    let title = if s.change is .Some(c) {
+        if c.quote.is_some() { if t.language == .Spanish { "¿Alquilar ${c.title}?" } else { "Rent ${c.title}?" } }
+        else if c.command is .Provision(.Delete) { if t.language == .Spanish { "¿Eliminar ${c.title}?" } else { "Delete ${c.title}?" } }
+        else { c.title.clone() }
+    } else {
         if s.page == .Ssh && s.ssh_progress && s.fleet is .Some(f) {
             if ssh_job(s,f) is .Some(i) {
                 let job = f.ssh[i]
@@ -96,7 +100,7 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
         }
         if s.change is .Some(c) {
             v.scroll("body",ui.Box { max_h: std.num.max(82.0,v.height()-214.0) }) { mut v =>
-                let detail = t.word(c.detail)
+                let detail = if c.quote is .Some(quote) { quote.text(t) } else { t.word(c.detail) }
                 if c.command is .Provision(.Add) && s.fleet is .Some(f) && f.rent is .Some(r) {
                     let p = r.provider
                     detail.push(if t.language == .Spanish { " Quedan ${machine_cost(rental_remaining(p))} de ${machine_cost(p.guard.monthly_cap_micro_dollars)} este mes sin contar las reservas pendientes." } else { " ${machine_cost(rental_remaining(p))} left of ${machine_cost(p.guard.monthly_cap_micro_dollars)} this month before pending reservations." })

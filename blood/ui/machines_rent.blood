@@ -13,9 +13,8 @@ priv fn machine_cost(micros: u64) -> str {
     "USD ${micros/1000000}.${fraction[1..end]}"
 }
 
-priv fn rental_time(seconds: u64) -> str {
-    if seconds == 3600 { return "1 hour" }
-    if seconds%3600 == 0 { return "${seconds/3600} hours" }
+priv fn rental_time(t: ftll.design.Theme, seconds: u64) -> str {
+    if seconds%3600 == 0 { return t.count(seconds/3600, "hour", "hours") }
     if seconds%60 == 0 { return "${seconds/60} min" }
     "$seconds s"
 }
@@ -49,7 +48,29 @@ priv fn rental_fits(p: ftll.protocol.provision.Provider, size: str, seconds: u64
     seconds > 0 && seconds <= p.guard.ttl_max_secs && seconds <= 2592000 && rate * seconds / 3600 <= rental_remaining(p)
 }
 
-priv fn review_rental(mut s: MachinesArea, t: ftll.design.Theme) {
+// Freeze the price and billing terms at review time. Language may change while the sheet is open.
+pub struct RentalQuote {
+    form: RentForm
+    rate: u64
+    provider: str
+    account: str
+    extend: bool
+}
+
+pub fn RentalQuote.text(q: RentalQuote, t: ftll.design.Theme) -> str {
+    let roles: Vec<str> = []
+    for role in q.form.duties { roles.push(t.word(role)) }
+    let jobs = std.text.join(roles, ", ")
+    let time = rental_time(t, q.form.duration)
+    let estimate = machine_cost(q.rate * q.form.duration / 3600)
+    let extension = t.word(if q.extend { "Busy machines can extend automatically." } else { "Automatic extension is off." })
+    let billing = if q.provider == "mock" { t.word("The mock provider won’t charge you.") }
+        else if t.language == .Spanish { "El proveedor cobrará a ${q.account}." } else { "The provider will charge ${q.account}." }
+    if t.language == .Spanish { "${q.form.size} en ${q.provider} para $jobs · ${machine_cost(q.rate)}/hora. Parada automática tras $time (estimación de $estimate). $extension $billing" }
+    else { "${q.form.size} on ${q.provider} for $jobs · ${machine_cost(q.rate)}/hour. Auto-stop after $time (estimated $estimate). $extension $billing" }
+}
+
+priv fn review_rental(mut s: MachinesArea) {
     let .Some(f) = s.fleet else { return }
     let .Some(r) = f.rent else { return }
     if rental_limit(r) is .Some(reason) { s.error = .Local(reason.clone()); return }
@@ -65,16 +86,13 @@ priv fn review_rental(mut s: MachinesArea, t: ftll.design.Theme) {
         s.error = .Local("Choose an available size, duration and at least one role. Check the provider connection in Settings.")
         return
     }
-    let extension = t.word(if guard.auto_extend { "Busy machines can extend automatically." } else { "Automatic extension is off." })
     let .Some(rate) = ftll.protocol.provision.hourly_micro_dollars(form.size) else { s.error = .Local("No hourly rate for this size. Choose another size."); return }
     if !rental_fits(p, form.size, form.duration) { s.error = .Local("This rental exceeds the remaining budget. Choose a shorter duration or smaller size."); return }
     let account = p.account.clone() ?? p.name.clone()
-    let jobs = std.text.join(form.duties,", ")
-    let billing = if p.name == "mock" { t.word("The mock provider won’t charge you.") } else if t.language == .Spanish { "El proveedor cobrará a $account." } else { "The provider will charge $account." }
-    let desc = if t.language == .Spanish { "${form.size} en ${p.name} para $jobs · ${machine_cost(rate)}/hora. Parada automática tras ${rental_time(form.duration)} (estimación de ${machine_cost(rate * form.duration / 3600)}). $extension $billing" } else { "${form.size} on ${p.name} for $jobs · ${machine_cost(rate)}/hour. Auto-stop after ${rental_time(form.duration)} (estimated ${machine_cost(rate * form.duration / 3600)}). $extension $billing" }
+    let quote = RentalQuote { form: form.clone(), rate, provider: p.name.clone(), account, extend: guard.auto_extend }
     let command: ftll.protocol.Command = .Provision(.Add { provider: p.name.clone(), name: .Some(name.clone()), size: form.size.clone(), ttl_secs: .Some(form.duration), duties: form.duties.clone() })
     s.error = .None
-    s.change = .Some(MachineChange { action: "Rent machine", title: if t.language == .Spanish { "¿Alquilar $name?" } else { "Rent $name?" }, detail: desc, command })
+    s.change = .Some(MachineChange { action: "Rent machine", title: name.clone(), detail: "", quote: .Some(move quote), command })
 }
 
 priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
@@ -113,7 +131,7 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                             ask_machine(mut v, t, "now", t.word("Stop now"), if t.language == .Spanish { "¿Detener $name ahora?" } else { "Stop $name now?" }, t.word("Running work will be interrupted. The disk is kept and may still incur charges."), .Provision(.Stop { id: vm.id.clone() }))
                         } else if state == "stopped" {
                             ask_machine(mut v, t, "resume", t.word("Resume"), if t.language == .Spanish { "¿Reanudar $name?" } else { "Resume $name?" }, t.word("This starts the machine and resumes provider charges."), .Provision(.Resume { id: vm.id.clone() }))
-                            machine_button(mut v,t,"delete",t.word("Delete"),.Ask(delete_rental(vm, t)))
+                            machine_button(mut v,t,"delete",t.word("Delete"),.Ask(delete_rental(vm)))
                         }
                         if vm.error.is_some() { ask_machine(mut v, t, "retry", t.word("Retry"), if t.language == .Spanish { "¿Reintentar la configuración de $name?" } else { "Retry setup for $name?" }, t.word("Retrying may restart billable work."), .Provision(.Retry { id: vm.id.clone() })) }
                     }
@@ -123,8 +141,8 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
     }
 }
 
-priv fn delete_rental(vm: ftll.protocol.provision.Rented, t: ftll.design.Theme) -> MachineChange {
-    MachineChange { action: "Delete machine", title: if t.language == .Spanish { "¿Eliminar ${vm.name}?" } else { "Delete ${vm.name}?" }, detail: "This removes the stopped VM and its local files. The other Boat machines will keep running. This can’t be undone.", command: .Provision(.Delete { id: vm.id.clone() }) }
+priv fn delete_rental(vm: ftll.protocol.provision.Rented) -> MachineChange {
+    MachineChange { action: "Delete machine", title: vm.name.clone(), detail: "This removes the stopped VM and its local files. The other Boat machines will keep running. This can’t be undone.", command: .Provision(.Delete { id: vm.id.clone() }) }
 }
 
 priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
@@ -151,7 +169,7 @@ priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                 times.sort()
                 for duration in times {
                     if duration == 0 || duration > g.ttl_max_secs { continue }
-                    ftll.design.button(mut v, t, "time-$duration", rental_time(duration), .Machines(.Duration(duration)), ftll.design.Button { tone: if duration == s.rental.duration { .Primary } else { .Secondary } })
+                    ftll.design.button(mut v, t, "time-$duration", rental_time(t, duration), .Machines(.Duration(duration)), ftll.design.Button { tone: if duration == s.rental.duration { .Primary } else { .Secondary } })
                 }
             }
             v.row("roles",ui.Box { gap: ftll.design.SPACE_X4, align: .Center }) { mut v =>

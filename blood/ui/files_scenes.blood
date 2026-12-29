@@ -5,7 +5,7 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "state-files-loading" || name == "state-files-error" || name == "state-files-unavailable" {
         let app = workspace_scene(name, dark)?
         app.files.browser.request = .Some(1)
-        app.files.browser.status = "Loading…"
+        app.files.browser.status = .Local("Loading…")
         if name != "state-files-loading" {
             let reason = if name == "state-files-error" { "Workspace folder not found." }
                 else { "studio went offline before the folder finished loading." }

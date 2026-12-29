@@ -26,11 +26,11 @@ priv fn locate(mut app: App, id: u64, move action: LocateAction, mut cmds: ui.Cm
         }
         .Search => {
             let query = app.files.finder.query.clone()
-            if query.len() > ftll.protocol.MAX_FILE_QUERY { app.files.finder.status = "Search is too long"; return }
+            if query.len() > ftll.protocol.MAX_FILE_QUERY { app.files.finder.status = .Local("Search is too long"); return }
             let scope = browser_scope(app)
             let serial = area_request(mut app, .Files, .Files(.Find { scope, query, limit: ftll.protocol.MAX_FOUND }))
             app.files.finder.request = .Some(serial)
-            app.files.finder.status = "Searching…"
+            app.files.finder.status = .Local("Searching…")
         }
         .Choose(n) if n < app.files.finder.rows.len() => {
             app.files.finder.selection = n
@@ -44,7 +44,7 @@ priv fn locate(mut app: App, id: u64, move action: LocateAction, mut cmds: ui.Cm
         }
         .Open(n) if n < app.files.finder.rows.len() => {
             if app.files.browser.doc is .Some(d) && d.draft.is_some() {
-                app.files.finder.status = "Save or discard your draft first."
+                app.files.finder.status = .Local("Save or discard your draft first.")
                 return
             }
             let hit = app.files.finder.rows[n].clone()
@@ -110,7 +110,7 @@ priv fn finder_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.key_cap(mut v, t, "arrows", "↑↓")
         ftll.design.label(mut v, t, "choose", t.word("Choose"), ftll.design.TEXT_UI, t.ink2)
         v.spacer("fill", .Fill, .Hug)
-        let status = if !b.status.is_empty() { b.status.clone() } else if count == 1 { t.word("1 result") } else { if t.language == .Spanish { "Resultados: $count" } else { "$count results" } }
+        let status = if !b.status.is_empty() { b.status.text(t) } else if count == 1 { t.word("1 result") } else { if t.language == .Spanish { "Resultados: $count" } else { "$count results" } }
         ftll.design.label(mut v, t, "count", status, ftll.design.TEXT_FIGURE, t.ink2)
     }
 }

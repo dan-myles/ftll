@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "blood/design/spanish.blood"
 STRING = r'"(?:[^"\\]|\\.)*"'
 PAIR = re.compile(rf"^        ({STRING}) => ({STRING})$")
-LOOKUP = re.compile(rf'(?:\.word\(|settings_word\(\w+, |(?:problem|error) = \.(?:Local|Detail)\(|CommandEntry \{{[^}}]*?title:\s*|native_word\([^,]+,\s*)({STRING})')
+LOOKUP = re.compile(rf'(?:\.word\(|settings_word\(\w+, |(?:status|notice|problem|error) = \.(?:Local|Detail)\(|CommandEntry \{{[^}}]*?title:\s*|native_word\([^,]+,\s*)({STRING})')
 # Limit raw string warnings to arguments that carry interface copy. Window
 # keys, command IDs and user-supplied values must not go through word().
 COPY = re.compile(
@@ -59,7 +59,7 @@ def warnings(path, words):
     verbatim = {
         "Tab", "1h", "4h", "1d", "Git", "FTLL", "Autopilot", "Boat", "Aa", "Ideas", "Esc", "esc", "HH:MM",
         "gpu fast", "ftll/", "Europe/Berlin", "T…", "C…", "U…", "p-…", "user@host",
-        "conversation.txt", "reports/summary.md", "topics/example.md", "git/panel.rs",
+        "••••••••/shared/••••••••", "conversation.txt", "reports/summary.md", "topics/example.md", "git/panel.rs",
     }
     schema = path.name == "settings_schema.blood"
     menu_labels = False

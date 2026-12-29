@@ -357,7 +357,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
                 list.machines.push(stopped.clone())
                 f.rent = .Some(move list)
             }
-            if name == "boat-confirm" { app.machines.change = .Some(delete_rental(stopped, app.theme)) }
+            if name == "boat-confirm" { app.machines.change = .Some(delete_rental(stopped)) }
         } else if name == "boat-add" || name == "boat-review" {
             app.machines.page = .AddRent
             app.machines.edit = "build-box"
@@ -367,7 +367,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "machines-picker" { app.machines.active = false; app.nav.page = .Some(Route { area: .Hub, path: "home" }) }
     app.machines.fleet = .Some(move f)
     refresh_motion(mut app.machines)
-    if name == "boat-review" { review_rental(mut app.machines, app.theme) }
+    if name == "boat-review" { review_rental(mut app.machines) }
     machine_sheet(mut app)
     .Some(move app)
 }

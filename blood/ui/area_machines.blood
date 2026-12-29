@@ -4,6 +4,7 @@ namespace ftll.ui
 pub enum MachinePage { Map, Hosts, Builds, Devices, Pair, Ssh, Versions, Rent, AddRent, Rename }
 
 pub struct MachineChange {
+    quote: Option<RentalQuote> = .None
     action: str = "Confirm"
     title: str
     detail: str
@@ -369,7 +370,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .Submit => {
             if app.machines.pending != 0 { return }
             match app.machines.page {
-                .AddRent => review_rental(mut app.machines, app.theme)
+                .AddRent => review_rental(mut app.machines)
                 .Pair => {
                     let index = app.machines.pair_mode
                     let presets = ftll.protocol.fleet.presets()

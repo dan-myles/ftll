@@ -91,7 +91,7 @@ priv fn thread_choice(app: App, mut v: ui.View<Msg>, machine: ftll.protocol.Mach
     let issue = thread_host_issue(app,machine)
     let chosen = app.side.setup.machine == .Some(machine.clone())
     let label = side_machine_name(app,.Some(machine.clone()))
-    let note = if issue.is_empty() { detail.clone() } else { issue.clone() }
+    let note = if issue.is_empty() { detail.clone() } else { app.theme.word(issue) }
     if issue.is_empty() && app.machines.fleet is .Some(f) {
         for e in f.machines {
             if e.machine.id != machine { continue }

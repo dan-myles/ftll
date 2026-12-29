@@ -239,7 +239,7 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                 v.col("node", ui.Box { w: .Fixed(200.0), align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
                     machine_art(s, t, node.icon, width, node.online, mut v)
                     ftll.design.label(mut v, t, "name", node.label, ftll.design.TEXT_UI_STRONG, if node.online { t.ink } else { t.ink3 })
-                    let detail = node.role.clone()
+                    let detail = t.word(node.role)
                     let full = stage_width(size,s) >= 680.0
                     if full && i == 0 {
                         for e in f.machines {
@@ -279,20 +279,20 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                                     machine_art(s,t,node.icon,56.0,node.online,mut v)
                                     v.col("info",ui.Box { w: .Fill,gap: 4.0 }) { mut v =>
                                         ftll.design.heading(mut v,t,"name",node.label)
-                                        ftll.design.label(mut v,t,"detail","${e.machine.os} ${e.machine.arch} · ${node.role}",ftll.design.TEXT_CAPTION,t.ink2)
+                                        ftll.design.label(mut v,t,"detail","${e.machine.os} ${e.machine.arch} · ${t.word(node.role)}",ftll.design.TEXT_CAPTION,t.ink2)
                                     }
                                     ftll.design.button(mut v,t,"details",t.word("Details ›"),.Machines(.Host(machine.clone())),ftll.design.Button { tone: .Quiet })
                                 }
                                 if e.host is .Some(h) { machine_roles(t,e.machine,h,f.admin,mut v,true) }
                                 machine_health(app,e,mut v)
                             }
-                        } else { ftll.design.heading(mut v,t,"name","Link to ${node.label}") }
+                        } else { ftll.design.heading(mut v,t,"name",if t.language == .Spanish { "Enlace con ${node.label}" } else { "Link to ${node.label}" }) }
                         if node.link is .Some(link) {
                             if link.route is .Some(route) {
                                 let name = match route { .Lan => "Direct, on the LAN", .Direct => "Direct", .RelayedCommander => "Relay via the Construct", _ => route.name() }
-                                ftll.design.label(mut v,t,"route",name,ftll.design.TEXT_UI,t.ink2)
+                                ftll.design.label(mut v,t,"route",t.word(name),ftll.design.TEXT_UI,t.ink2)
                             }
-                            if link.rtt_ms is .Some(ms) { ftll.design.label(mut v,t,"rtt","$ms ms round trip",ftll.design.TEXT_CAPTION,t.ink2) }
+                            if link.rtt_ms is .Some(ms) { ftll.design.label(mut v,t,"rtt",if t.language == .Spanish { "$ms ms de ida y vuelta" } else { "$ms ms round trip" },ftll.design.TEXT_CAPTION,t.ink2) }
                             if !s.inspect_node { link_table(mut v,t,s,link) }
                         }
                     }
@@ -312,10 +312,10 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                 let kind = kinds[i]
                 ftll.design.label(mut v, t, kind.label(), "●", ftll.design.TEXT_CAPTION, if s.muted.contains(kind) { t.ink3 } else { flow_ink(t,i) })
                 v.on_click(.Machines(.Filter(kind)))
-                v.describe_click_label(kind.label())
+                v.describe_click_label(t.word(kind.label()))
             }
         }
-        icon_button(mut v,t,"fit",ftll.design.GLYPH_MAXIMIZE_2,"Fit map to window",.Machines(.Zoom(0.0)))
+        icon_button(mut v,t,"fit",ftll.design.GLYPH_MAXIMIZE_2,t.word("Fit map to window"),.Machines(.Zoom(0.0)))
         ftll.design.label(mut v,t,"scale","${(s.zoom*100.0).to_u64()}%",ftll.design.TEXT_FIGURE,t.ink2)
         ftll.design.button(mut v,t,"out","−",.Machines(.Zoom(-0.25)),ftll.design.Button { tone: .Quiet })
         ftll.design.button(mut v,t,"in","+",.Machines(.Zoom(0.25)),ftll.design.Button { tone: .Quiet })
@@ -328,7 +328,7 @@ priv fn link_table(mut v: ui.View<Msg>, t: ftll.design.Theme, s: MachinesArea, l
         v.spacer("space",.Fill,.Hug)
         for name in ["Out","In"] {
             v.col(name,ui.Box { w: .Fixed(82.0) }) { mut v =>
-                ftll.design.label(mut v,t,"title",t.word(name),ftll.design.TEXT_CAPTION,t.ink3)
+                ftll.design.label(mut v,t,"title",if t.language == .Spanish { if name == "Out" { "Salida" } else { "Entrada" } } else { name.clone() },ftll.design.TEXT_CAPTION,t.ink3)
             }
         }
     }
@@ -337,7 +337,7 @@ priv fn link_table(mut v: ui.View<Msg>, t: ftll.design.Theme, s: MachinesArea, l
         ftll.design.rule(mut v,t,"line-${kind.label()}")
         v.row(kind.label(),ui.Box { align: .Center, gap: 4.0,min_h: 14.0 }) { mut v =>
             ftll.design.label(mut v,t,"dot","●",ftll.design.TEXT_CAPTION,flow_ink(t,flow_kind(kind)))
-            ftll.design.label(mut v,t,"kind",kind.label(),ftll.design.TEXT_UI,t.ink)
+            ftll.design.label(mut v,t,"kind",t.word(kind.label()),ftll.design.TEXT_UI,t.ink)
             v.spacer("space",.Fill,.Hug)
             for i in 0..2 {
                 let value = if link.rate(kind) is .Some(rate) { machine_rate(if i == 0 { rate.out_bytes } else { rate.in_bytes }) } else { "—" }

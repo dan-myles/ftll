@@ -92,8 +92,8 @@ priv fn resume_read(mut app: App, id: u64, rev: u64, i: u64) {
         let draft = FileDraft { original: copy.base.clone(), lines: copy.text.split("\n") }
         if doc.file.hash != copy.base || !(doc.file.body is .Text) {
             draft.conflict = .Some(doc.file.clone())
-            app.files.browser.status = "File changed on disk. Your recovered draft is intact."
-        } else { app.files.browser.status = "Recovered draft" }
+            app.files.browser.status = .Local("File changed on disk. Your recovered draft is intact.")
+        } else { app.files.browser.status = .Local("Recovered draft") }
         doc.preview = .None
         doc.pages.clear()
         doc.draft = .Some(move draft)

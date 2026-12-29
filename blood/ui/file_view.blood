@@ -57,7 +57,7 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
             ftll.design.rule(mut v, t, "top")
             inset += ftll.design.SIZE_ROW + 1.0 + 2.0 * ftll.design.SPACE_X2
         }
-        if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status, t.ink2, ftll.design.TEXT_UI) }
+        if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status.text(t), t.ink2, ftll.design.TEXT_UI) }
         if b.mode == .Document && b.doc is .Some(doc) { document_view(app, mut v, doc, inset); return }
         if b.mode == .Folder {
             v.row("dir", ui.Box { align: .Center }) { mut v =>
