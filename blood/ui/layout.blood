@@ -15,6 +15,7 @@ pub struct Wrap {
 }
 
 priv fn estimate(line: Line) -> f32 {
+    if line.kind == .Footer && line.reply_actions { return ftll.design.SIZE_ROW_TWO }
     if line.review.is_some() { return ftll.design.SIZE_ROW_TWO }
     if line.call.is_some() && (!line.expanded || line.kind == .Disclosure) && line.fold_end == 0 { return ftll.design.SIZE_ITEM }
     if line.kind == .Disclosure && line.failed { return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 }
@@ -57,10 +58,10 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     }
     let same = line.layout.width == width && line.layout.font == f && line.layout.paragraph_gap == gap
     if same && line.layout.stable == std.u64.MAX { return false }
-    if line.call is .Some(call) && !call.verb.is_empty() && line.kind == .Command {
+    if line.call is .Some(call) && !call.verb.is_empty() && (line.kind == .Command || line.kind == .Disclosure) {
         line.spans.clear()
         let verb = theme.word(call.verb)
-        if !line.expanded && line.text.starts_with(verb) {
+        if (!line.expanded || line.kind == .Disclosure) && line.text.starts_with(verb) {
             line.spans.push(syntax.Span { start: 0, end: verb.len(), tone: .Keyword })
             if line.text.len() > verb.len() { line.spans.push(syntax.Span { start: verb.len(), end: line.text.len(), tone: .Plain }) }
         }
@@ -109,7 +110,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     let trailing = if line.review.is_some() { 84.0 } else if line.call.is_some() {
         if line.fold_end > 0 || (line.expanded && line.kind != .Disclosure) { ftll.design.SIZE_ROW }
         else if line.call is .Some(info) && info.result.len() <= 8 { 86.0 } else { 136.0 }
-    } else { 0.0 }
+    } else if line.kind == .Code { ftll.design.SPACE_X4 } else { 0.0 }
     let available = width - trailing - if bubble { pad * 2.0 } else { w.left }
     w.starts.push(lo)
     // Keep the full grapheme index for expansion, copying and accessibility.
@@ -139,12 +140,14 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture is .Some(p) {
         w.height = figure_height(p,width)
     }
-    if line.kind == .Code { w.height += ftll.design.SPACE_X1 }
+    if line.kind == .Code && !line.fenced { w.height += ftll.design.SPACE_X1 }
     if prompt { w.height = content + ftll.design.SPACE_X10 }
     if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X4 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     if wake { w.height = std.num.max(ftll.design.SIZE_THREAD, f.line_height) }
     w.inset = (w.height - content) / 2.0
+    if line.code_first { w.inset += ftll.design.SPACE_X3; w.height += ftll.design.SPACE_X3 }
+    if line.code_last { w.height += ftll.design.SPACE_X3 }
     w.paragraph_gap = gap
     w.inset += gap
     w.height += gap
@@ -240,15 +243,12 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         let prose = construct && t.messages[i].blocks[k].kind == .Body
         if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
         let author = !construct && k == 0 && turn_author(t, i)
-        let gap = if author { ftll.design.SIZE_THREAD_LOCATION } else { 0.0 }
+        let gap = if author { ftll.design.SIZE_ROW_TWO } else { 0.0 }
         let line = t.messages[i].blocks[k]
-        if k > 0 && line.kind == .Code && t.messages[i].blocks[k-1].kind == .CodeHeader { gap = ftll.design.SPACE_X3 }
-        if k > 0 && line.kind != .Code && t.messages[i].blocks[k-1].kind == .Code { gap = ftll.design.SPACE_X4 }
-        if line.kind == .CodeHeader && k > 0 && t.messages[i].blocks[k-1].kind == .Quote { gap = ftll.design.SPACE_X4 }
+        if k > 0 && (line.kind == .CodeHeader || (line.kind == .Body && t.messages[i].blocks[k-1].code_last)) { gap = ftll.design.SPACE_X3 }
         if line.review.is_some() { gap = ftll.design.SPACE_X4 }
-        if line.kind == .Footer && k > 0 { gap = ftll.design.SPACE_X3 }
         if line.kind == .CodeHeader && k > 0 && t.messages[i].blocks[k-1].call.is_some() { gap = ftll.design.SPACE_X2 }
-        if k == 0 && i > 0 && line.kind == .User && !construct { gap += ftll.design.SPACE_X6 }
+        if k == 0 && i > 0 && line.kind == .User && !construct { gap += ftll.design.SPACE_X2 }
         if t.messages[i].delegation.is_some() {
             if k == 0 { gap += ftll.design.SPACE_X4 }
             else { gap = ftll.design.SPACE_X3 }

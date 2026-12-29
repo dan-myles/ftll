@@ -173,6 +173,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Close(_) | .Cancel => {
             if app.side.menu == .MoveReview && app.side.relocate is .Some(choice) && choice.pending.is_some() { return }
             if !side_index_open(app) && !app.side.projects.locations.is_empty() { side_index_sync(mut app) }
+            if app.side.menu is .Workspace { app.side.setup.linked = .None }
             if app.side.menu == .Import { app.side.session = SideImport {} }
             app.side.menu = .None
             app.side.drag = .None

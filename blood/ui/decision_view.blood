@@ -269,7 +269,7 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
         if row.card is .Some(card) && row.patch.is_none() { decision_summary(mut v, t, row, card, false) }
         if !row.detail.is_empty() {
             let fill = if !inbox && row.ask is .Permit { t.base } else { t.well }
-            v.row("well", ui.Box { gap: ftll.design.SPACE_X3, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(fill), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+            v.row("well", ui.Box { gap: ftll.design.SPACE_X3, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(fill), radius: ftll.design.RADIUS_PATCH }) }) { mut v =>
                 if !inbox && row.item is .Some(item) && item.body is .ApprovalRequest { kind: .Command, .. } {
                     ftll.design.icon(mut v, "prompt", ftll.design.GLYPH_TERMINAL, t.ink3)
                 }

@@ -558,6 +558,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .CancelPrompt => if app.creating.is_none() { app.review = .None }
         .DismissLink => app.link_error = ""
         .OpenPrompt => {
+            if prompt_placement(mut app) { return }
             if app.review is .Some(draft) {
                 let value = draft.prompt.clone()
                 let project = draft.project.clone()

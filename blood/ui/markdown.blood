@@ -90,7 +90,7 @@ priv fn stable_bytes(previous: Line, next: Line) -> u64 {
 priv fn place(mut m: Message, mut at: u64, move line: Line) {
     if at >= m.blocks.len() { m.push(move line) }
     else {
-        let same = line.kind == m.blocks[at].kind && line.indent == m.blocks[at].indent
+        let same = line.kind == m.blocks[at].kind && line.indent == m.blocks[at].indent && line.code_first == m.blocks[at].code_first && line.code_last == m.blocks[at].code_last
         let candidate = !line.figures.is_empty() || !m.blocks[at].figures.is_empty()
         if same && candidate && same_figures(m.blocks[at],line) {
             line.figures = std.mem.replace(mut m.blocks[at].figures,[])
@@ -227,7 +227,8 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
                     let range = md.Span { start: pos, end: nl }
                     let line = Line {
                         text: std.text.from_utf8_slice(range.slice(batch.text)) ?? "",
-                        source: shifted(batch.source_span(range), base), indent, kind: .Code
+                        source: shifted(batch.source_span(range), base), indent, kind: .Code,
+                        fenced: true, code_first: pos == text.start, code_last: nl + 1 >= text.end
                     }
                     fence_line(mut lexer, mut line)
                     if candidate { line.figure_back = at-header }

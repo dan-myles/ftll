@@ -211,7 +211,11 @@ priv fn side_header_height(g: SideSection) -> f32 {
 }
 
 pub fn SideSection.body_height(g: SideSection) -> f32 {
-    g.top(g.rows.len()) + (if g.location_rows() { ftll.design.SPACE_X5 } else { 0.0 })
+    g.top(g.rows.len()) + g.after_rows()
+}
+
+priv fn SideSection.after_rows(g: SideSection) -> f32 {
+    if g.location_rows() { ftll.design.SPACE_X5 } else if g.project.is_some() { ftll.design.SPACE_X6 } else { 0.0 }
 }
 
 priv fn side_extent(s: SideList) -> f32 {
@@ -271,7 +275,7 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
     let scroll = std.num.min(s.scroll, std.num.max(0.0, side_extent(s) - ftll.design.SIZE_THREAD))
     let offset: f32 = 0.0
     let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: 0.0, sticky: .None }
-    v.col("threads", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    v.stack("threads", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         for group_id in s.display {
             let g = s.groups[group_id]
             if g.fold || !side_visible(g, s) { continue }
@@ -303,10 +307,15 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                         if y + g.top(n) >= scroll + v.height() { break }
                         side_row(app, mut v, g.rows[n])
                     }
-                    if g.location_rows() { v.spacer("space-${g.key}", .Hug, .Fixed(ftll.design.SPACE_X5)) }
+                    if g.after_rows() > 0.0 { v.spacer("space-${g.key}", .Hug, .Fixed(g.after_rows())) }
                     y += g.body_height()
                     if y >= scroll + v.height() { break }
                 }
+            }
+        }
+        if side_extent(s) > scroll + v.height() {
+            v.col("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                ftll.design.sheet_fade(mut v,"fade",app.theme.palette.sidebar)
             }
         }
     }

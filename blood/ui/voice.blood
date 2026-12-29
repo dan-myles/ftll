@@ -46,7 +46,7 @@ priv fn reply_footer(mut t: Transcript, run: ftll.protocol.RunId) {
         i -= 1
         if t.messages[i].turn != .Some(run.clone()) { return }
         if t.messages[i].reply.is_none() { continue }
-        t.messages[i].push(Line { text: "", kind: .Footer })
+        t.messages[i].push(Line { text: "", kind: .Footer, reply_actions: true })
         sync_height(mut t, i)
         return
     }

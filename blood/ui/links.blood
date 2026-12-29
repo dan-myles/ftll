@@ -169,6 +169,26 @@ priv fn copy_prompt_link(mut app: App) {
     app.clipboard = .Some(move url)
 }
 
+// Only a reviewed draft may follow a placement. The shell can reorder
+// projects while the picker is open, so bind to the project ID again at submit.
+priv fn prompt_placement(mut app: App) -> bool {
+    let .Some(draft) = app.review else { return false }
+    if app.side.opening.is_some() || app.creating.is_some() { return true }
+    let project = ftll.protocol.ProjectId { value: draft.project.clone() }
+    let .Some(owner) = app.side.list.project_index.lookup(project) else {
+        if !app.side.loaded && project == app.project_id { return false }
+        app.review = .None
+        app.link_error = "This Construct doesn’t have the linked project."
+        return true
+    }
+    if !needs_machine_picker(app,app.side.list.projects[owner]) { return false }
+    let machine = side_saved_machine(app,owner)
+    app.side.setup = SideSetup { pick_host: true, machine, linked: std.mem.replace(mut app.review,.None) }
+    app.side.edit = ""
+    app.side.menu = .Workspace(owner)
+    true
+}
+
 priv fn review_prompt(app: App, mut v: ui.View<Msg>, draft: DraftLink) {
     let t = app.theme
     let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })

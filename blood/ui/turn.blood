@@ -22,9 +22,9 @@ priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
     let t = app.theme
     let name = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "claude" => "Claude", "" => t.word("Agent"), _ => app.backend.clone() }
     let glyph = ftll.design.provider_glyph(app.backend) ?? ftll.design.GLYPH_TERMINAL
-    let y = ftll.design.SPACE_X5
+    let y = ftll.design.SPACE_X1
     if app.transcript.messages[i].blocks[0].kind == .Thought {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: ftll.design.SIZE_THREAD_LOCATION - ftll.design.SPACE_X2, w: app.transcript.width, h: 1.0 }, fill: t.line })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: ftll.design.SIZE_ROW_TWO - ftll.design.SPACE_X2, w: app.transcript.width, h: 1.0 }, fill: t.line })
     }
     let _ = v.paint_text(name, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW, y, w: 150.0, h: 20.0 }, font: t.font(ftll.design.TEXT_UI_STRONG), color: t.ink })
     let time = app.transcript.messages[i].time.clone()
@@ -34,7 +34,7 @@ priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
         time.push(elapsed_work(end - facts.start))
     }
     if !time.is_empty() {
-        let _ = v.paint_text(time, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW + 10.0 + v.measure_text(name, t.font(ftll.design.TEXT_UI_STRONG)), y, w: 132.0, h: 20.0 }, font: t.font(ftll.design.FONT_META_SMALL), color: t.ink2 })
+        let _ = v.paint_text(time, ui.PaintText { at: ui.Rect { x: ftll.design.SIZE_ROW + 10.0 + v.measure_text(name, t.font(ftll.design.TEXT_UI_STRONG)), y, w: 132.0, h: 20.0 }, font: t.font(ftll.design.FONT_META_SMALL), color: t.ink3 })
     }
     let _ = v.paint_text(glyph, ui.PaintText { at: ui.Rect { x: 0.0, y, w: 20.0, h: 20.0 }, font: ui.Font { face: 63, explicit_face: true, size_pt: 16.0, line_height: 20.0, trim_line_height: false }, color: t.ink })
 }

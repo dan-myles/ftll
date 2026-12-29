@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SideSetup {
+    linked: Option<DraftLink> = .None
     machines_open: bool = false
     folder_open: bool = false
     pick_host: bool = false
@@ -213,6 +214,12 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
         }
     }
     let project = app.side.list.projects[owner].id.clone()
+    if app.side.setup.linked is .Some(draft) && draft.project != project.value {
+        app.side.setup.linked = .None
+        app.side.menu = .None
+        app.link_error = "This Construct doesn’t have the linked project."
+        return
+    }
     let workspace: ftll.protocol.WorkspaceChoice = .Local
     if worktree {
         let base = app.side.edit.trim()
@@ -220,6 +227,7 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
     }
     let on_: ftll.protocol.placement.Place = if app.side.setup.machine is .Some(id) { .Machine { machine: id.clone() } } else { .Auto }
     let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: project.clone(), model: app.prompts.model.clone(), workspace: move workspace, on_: move on_ }))
+    if std.mem.replace(mut app.side.setup.linked,.None) is .Some(draft) { app.side.linked_prompt = .Some((serial,move draft)) }
     app.side.place_request = .Some((serial, project.clone(), app.side.setup.machine.clone()))
     if !app.side.setup.pick_host && app.preferences.synced.get(ftll.protocol.settings.REPOSITORIES, .Project { project: project.clone() }).is_none() {
         app.side.workspace_request = .Some((serial, move project, worktree))

@@ -50,6 +50,9 @@ def render(binary, name, theme, dest):
     with tempfile.TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, FTLL_DATA_DIR=home + "/data", FTLL_KEYCHAIN="file")
         args = [binary, "--scene", name, "--snap", dest, "--" + theme]
+        # scripts/ui-snaps.sh captures the Rune feed 2.5 seconds from launch.
+        if name.startswith("motion-"):
+            args.extend(["--at-ms", "2500"])
         try:
             proc = subprocess.run(args, env=env, cwd=ROOT, timeout=60,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -136,7 +139,7 @@ def report(ref, output, binary, revision, workers):
              "The largest mean block errors come first. A failed pair shows dark / light status.",
              "Missing means the app rejected the name. Exit 2 alone is ambiguous. A dash means no measurement.",
              "Equal signs mark byte-identical reference pairs. Keep these names for distinct actions.",
-             "Motion samples compare one instant only.",
+             "Motion samples compare a single frame at 2.5 seconds, as in scripts/ui-snaps.sh.",
              f"Excluded {len(excluded)} Hill design studies from the scores and scene count. The benchmark remains.",
              "The area names identify the team responsible for each surface. D1 also covers U2 and U4 comparisons.", "",
              "| Scene | Area | Reference | Result | Dark pixels | Dark blocks | Light pixels | Light blocks |",

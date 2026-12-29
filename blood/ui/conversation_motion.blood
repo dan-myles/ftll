@@ -21,6 +21,14 @@ priv fn conversation_playback(name: str, dark: bool) -> Option<App> {
     let app = if base.is_empty() { reading_sample(dark) } else { scene(base,dark)? }
     app.feed = SceneFeed { name: name.clone(), thread: app.thread.value.clone(), times: move times }
     match name {
+        "motion-prompt-link" => {
+            for i in 0..app.side.list.projects.len() {
+                if app.side.list.projects[i].id.value != "p-site" { continue }
+                for machine in ["Iris","studio"] {
+                    app.side.list.projects[i].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: machine.clone() }, path: "/src/website" })
+                }
+            }
+        }
         "motion-frame" => {
             app.hub.snapshot.captains.clear()
             side_hubs(mut app.side,app.hub.snapshot)
@@ -145,18 +153,25 @@ priv fn image_beat(mut app: App, step: u64) {
 }
 
 priv fn prompt_beat(mut app: App, step: u64) {
-    let prompt = "Check the home page on a narrow screen."
     let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-linked" }, project: ftll.protocol.ProjectId { value: "p-site" },
         title: "New thread", backend: "opencode", status: .Idle, created_at: 0, updated_at: 0 }
     match step {
         0 => follow_link(mut app,"ftll://new?project=p-site&prompt=Check+the+home+page+on+a+narrow+screen.")
-        1 => app.creating = .Some(Creation { serial: 1, project: thread.project.clone(), prompt })
-        2 => app.nav.page = .None
+        1 => { let _ = prompt_placement(mut app) }
+        2 => if app.side.menu is .Workspace && std.mem.replace(mut app.side.setup.linked,.None) is .Some(draft) {
+            app.side.menu = .None
+            app.side.opening = .Some(1)
+            app.side.linked_prompt = .Some((1,move draft))
+        }
         3 => feed_record(mut app,.ThreadCreated { thread })
         4 => {
             app.sample_header = false
-            let _ = created(mut app,thread)
-            app.feed.thread = app.thread.value.clone()
+            side_area_receive(mut app,.Reply(1,.Core(.Thread { thread })))
+            if std.mem.replace(mut app.watch,.None) is .Some(id) {
+                switch_thread(mut app, move id)
+                app.project = "website"
+                app.feed.thread = app.thread.value.clone()
+            }
         }
         _ => restore(mut app,ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 10 }, thread, runs: [], items: [] })
     }

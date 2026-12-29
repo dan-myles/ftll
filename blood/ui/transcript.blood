@@ -13,6 +13,10 @@ pub struct Link { start: u64, end: u64, url: str }
 pub enum Caption { None, Fork, Compaction, Answered, Expired, ChangedFiles, MoreLines }
 
 pub struct Line {
+    reply_actions: bool = false
+    fenced: bool = false
+    code_first: bool = false
+    code_last: bool = false
     caption: Caption = .None
     caption_language: ftll.design.Language = .English
     figures: Vec<ftll.figure.Request> = []

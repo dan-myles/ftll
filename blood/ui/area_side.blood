@@ -55,6 +55,7 @@ pub struct SideArea {
     undo_requested: Map<u64, ftll.protocol.ThreadId> = Map.new()
     placing: Map<u64, ftll.protocol.ThreadId> = Map.new()
     opening: Option<u64> = .None
+    linked_prompt: Option<(u64,DraftLink)> = .None
     filter_text: str = ""
     search_generation: u64 = 0
     cursor: u64 = 0
@@ -344,7 +345,16 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             }
             if app.side.opening == .Some(serial) {
                 app.side.opening = .None
+                let pending = std.mem.replace(mut app.side.linked_prompt,.None)
                 if reply is .Core(.Thread { thread }) {
+                    if pending is .Some((request,draft)) {
+                        if request != serial || draft.project != thread.project.value { app.problem = .Local("Unexpected project in thread reply"); return }
+                        if thread.id == app.thread || app.drafts.contains(thread.id) {
+                            app.problem = .Local("The linked thread already has a draft. Your draft is unchanged.")
+                            return
+                        }
+                        app.drafts.insert(thread.id.clone(), ThreadDraft { draft: draft.prompt.clone(), quote: "", mentioned: [], files: [] })
+                    }
                     new_thread_effort(mut app,thread)
                     leave_areas(mut app)
                     app.watch = .Some(thread.id.clone())
@@ -392,7 +402,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.host_change is .Some((request, _)) && request == serial { app.side.host_change = .None }
             if app.side.place_request is .Some((request, _, _)) && request == serial { app.side.place_request = .None }
             if app.side.workspace_request is .Some((request, _, _)) && request == serial { app.side.workspace_request = .None }
-            if app.side.opening == .Some(serial) { app.side.opening = .None }
+            if app.side.opening == .Some(serial) { app.side.opening = .None; app.side.linked_prompt = .None }
             if app.side.search == .Some(serial) { app.side.search = .None }
             app.problem = .Raw(reason.clone())
         }

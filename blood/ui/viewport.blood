@@ -146,11 +146,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
     let quoted = line.kind == .Quote && app.transcript.messages[i].quoted_prompt.is_some()
     let style = if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
-        else if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture.is_some() { ui.Style {} }
-        else if line.kind == .Code && (line.passed || line.failed) {
-            ui.Style { bg: .Some(if line.failed { theme.del_bg } else { theme.add_bg }) }
-        }
-        else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+        else if line.kind == .CodeHeader || line.fenced { ui.Style { clip_children: true } }
+        else if line.kind == .Code { ui.Style { bg: .Some(if line.failed { theme.del_bg } else if line.passed { theme.add_bg } else { theme.well }) } }
+        else if line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
     let height = if app.transcript.split && i < app.transcript.inherited { app.transcript.past_height } else { app.transcript.height }
@@ -165,11 +163,11 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             failure_view(app,mut v,i,kind)
             return
         }
-        if line.kind == .Code || line.kind == .CodeHeader {
+        if line.kind == .Code && !line.fenced {
             for x in [0.0f32, w.width - 1.0] {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: 1.0, h: w.height }, fill: theme.line })
             }
-            if line.kind == .CodeHeader || k == 0 || app.transcript.messages[i].blocks[k-1].kind != .Code {
+            if k == 0 || app.transcript.messages[i].blocks[k-1].kind != .Code {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w: w.width, h: 1.0 }, fill: theme.line })
             }
             if k+1 == app.transcript.messages[i].blocks.len() || app.transcript.messages[i].blocks[k+1].kind != .Code {
@@ -236,7 +234,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if line.kind == .User {
             let x = std.num.max(0.0, w.left - ftll.design.SPACE_X4)
             let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect { x, y: ftll.design.SPACE_X2, w: w.width - x, h: w.height - ftll.design.SPACE_X4 },
+                at: ui.Rect { x, y: w.paragraph_gap + ftll.design.SPACE_X2, w: w.width - x, h: w.height - w.paragraph_gap - ftll.design.SPACE_X4 },
                 radius: ftll.design.RADIUS_BUBBLE, fill: theme.bubble
             })
         }
@@ -244,7 +242,18 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             figure_view(mut v,theme,p,line.text == "mermaid",w.width,Point { row: i,block: k })
             return
         }
+        if line.kind == .CodeHeader || line.fenced {
+            // Extend the adjoining corners beyond each clipped virtual row.
+            let radius = ftll.design.RADIUS_PATCH
+            let top = if line.kind == .CodeHeader { w.paragraph_gap } else { -radius }
+            let bottom = if line.code_last || (line.kind == .CodeHeader && (k+1 == app.transcript.messages[i].blocks.len() || !app.transcript.messages[i].blocks[k+1].code_first)) { w.height } else { w.height + radius }
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0,top,w.width,bottom-top), fill: theme.well, radius,
+                border_w: 1.0, border_color: theme.line
+            })
+        }
         if line.kind == .CodeHeader {
+            if w.paragraph_gap > 0.0 { v.spacer("gap",.Hug,.Fixed(w.paragraph_gap)) }
             v.row("head", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
                 ftll.design.label(mut v, theme, "language", line.text, ftll.design.TEXT_CAPTION, theme.ink2)
                 v.spacer("fill", .Fill, .Hug)
