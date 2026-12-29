@@ -22,6 +22,7 @@ pub enum SettingsRequest {
 }
 
 priv fn load_service(mut p: Preferences) needs { Client } {
+    if p.remote.live { load_remote_page(mut p); return }
     match p.page {
         .Accounts => {
             let response = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = move reason; return } }
@@ -43,10 +44,27 @@ priv fn load_service(mut p: Preferences) needs { Client } {
 priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs { Client } {
     let export = if command is .Backup(.Export { name }) { name.clone() } else { "" }
     if !export.is_empty() { p.services.archive = .None }
+    if p.remote.live {
+        p.error = ""
+        match move command {
+            .Backup(cmd) => p.remote.queue(.Backup(cmd.clone()), .Backup(move export))
+            .Update(cmd) => p.remote.queue(.Update(cmd.clone()), .Update)
+            .Usage(days) => p.remote.queue(.Settings(.Usage { days }), .Usage(days))
+            .Tools(.McpList) => p.remote.queue(.Config(.McpList), .Servers)
+            .Tools(cmd) => p.remote.queue(.Config(cmd.clone()), .ChangeServer)
+            .Inspect(cmd) => p.remote.queue(.Catalog(cmd.clone()), .Inspect)
+            .Assignments(cmd) => p.remote.queue(.Settings(cmd.clone()), .Assignments)
+        }
+        return
+    }
     let reply = Client.preferences(.Service(move command), p) catch {
         Unavailable { reason } => { p.error = move reason; return }
     }
     p.error = ""
+    service_result(mut p, move reply, export)
+}
+
+priv fn service_result(mut p: Preferences, move reply: PreferenceReply, export: str) {
     match move reply {
         .Archive(archive) if !export.is_empty() && archive.name == export => p.services.archive = .Some(move archive)
         .ToolReport(.Tested { tools }) => p.services.form.report = "${tools.len()} tools available"

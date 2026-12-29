@@ -113,6 +113,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         }
         .SaveAccess => { let name = p.vault.name.clone(); access_policy(mut p, name, true) }
         .Allowance => {
+            if p.remote.live { p.remote.queue(.Account(.Usage), .Allowance); return }
             let reply = Client.preferences(.Account(.Usage), p) catch { Unavailable { reason } => { p.error = move reason; return } }
             if reply is .Allowance(reports) { p.allowance = reports.clone(); p.error = "" }
             else { p.error = "Account usage is unavailable." }

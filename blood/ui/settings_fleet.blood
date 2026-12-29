@@ -10,6 +10,10 @@ pub struct FleetPreferences {
 
 priv fn diagnose(mut p: Preferences, move id: ftll.protocol.MachineId) needs { Client } {
     let _ = p.fleet.diagnoses.remove(id.value)
+    if p.remote.live {
+        p.remote.queue(.Machine(.Diagnose { machine: .Some(id.clone()) }), .Diagnose(move id))
+        return
+    }
     let request: PreferenceRequest = .Machine(.Diagnose { machine: .Some(id.clone()) })
     let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
     if reply is .Diagnosis(report) && report.machine == id {
@@ -151,6 +155,7 @@ priv fn load_network(mut p: Preferences, reach: Option<ftll.protocol.machine.Rea
         if current.reach_fixed.is_some() || current.reach.is_none() { return }
     }
     let cmd: ftll.protocol.machine.Command = if reach is .Some(r) { .Reach { reach: r } } else { .Network }
+    if p.remote.live { p.remote.queue(.Machine(move cmd), .Network(reach)); return }
     let reply = Client.preferences(.Machine(move cmd), p) catch { Unavailable { reason } => { p.error = move reason; return } }
     if reply is .Network(net) && (reach.is_none() || net.reach == reach) {
         p.fleet.network = .Some(net.clone())

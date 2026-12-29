@@ -85,7 +85,7 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
             p.submit(key, .Some(move value))
             if p.error.is_empty() {
                 p.catalog = CatalogEdit {}
-                if key == "usage.prices" { load_service(mut p) }
+                if !p.remote.live && key == "usage.prices" { load_service(mut p) }
             }
         }
     }

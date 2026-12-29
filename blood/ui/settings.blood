@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    remote: RemoteSettings = RemoteSettings {}
     system: Option<SystemAppearance> = .None
     accounts_loaded: bool = false
     first_model: str = ""
@@ -127,6 +128,7 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
     p.rent = .None
     p.disconnecting = false
     p.slack = .None
+    let _ = p.remote.latest.remove("slack")
     p.catalog = CatalogEdit {}
     p.menu = ""
     p.editing = ""
@@ -162,6 +164,14 @@ fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value
         }
         .Settings(.Set { key: key.clone(), level: p.level.clone(), value: value.clone(), expect: .Some(p.synced.rev) })
     }
+    if p.remote.live && request is .Settings(command) {
+        if !p.remote.loaded { p.error = "Wait for settings to load."; return }
+        if p.remote.saving { p.error = "Wait for the previous change."; return }
+        p.remote.saving = true
+        p.error = ""
+        p.remote.queue(.Settings(command.clone()), .Write(key.clone(), p.level.clone(), value.clone(), p.synced.rev))
+        return
+    }
     let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
     p.error = ""
     match move reply {
@@ -194,7 +204,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
     match move action {
         .Boat(event) => boat_update(mut p, move event)
         .Browse(list, cursor) => read_directory(mut p, list, move cursor)
-        .CloseDirectory => p.slack = .None
+        .CloseDirectory => { p.slack = .None; let _ = p.remote.latest.remove("slack") }
         .Reach(reach) => load_network(mut p, .Some(reach))
         .LoginFlow(event) => login_update(mut p, move event)
         .Catalog(event) => catalog_update(mut p, move event)
@@ -211,7 +221,10 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Tool(edit) => tool_edit(mut p, move edit)
         .Vault(event) => vault_update(mut p, move event)
         .Onboard(event) => onboarding_update(mut p, move event)
-        .Open => { p.open = true; let page = p.page; p.select(page) }
+        .Open => { p.open = true
+            let page = p.page
+            p.select(page)
+            if p.remote.live { reload_settings(mut p) } }
         .Close => {
             if p.slack.is_some() { p.slack = .None }
             else if p.login.listing { login_update(mut p, .Cancel) }
@@ -237,11 +250,12 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
         .Edit(key, text) => { p.slack = .None; p.editing = move key; p.draft = move text; p.error = "" }
         .Save(key) => p.save(key)
-        .Set(key, value) => { p.slack = .None; p.submit(key, value); if key == "usage.prices" && p.error.is_empty() { load_service(mut p) } }
+        .Set(key, value) => { p.slack = .None; p.submit(key, value); if !p.remote.live && key == "usage.prices" && p.error.is_empty() { load_service(mut p) } }
     }
     if p.device.rev != before {
         let system = p.system ?? SystemAppearance { dark: app.theme.dark, scale: app.theme.text_scale, reduced: app.theme.reduced_motion }
         apply_appearance(mut app.theme, mut p, system)
     }
     app.preferences = move p
+    send_settings(mut app)
 }

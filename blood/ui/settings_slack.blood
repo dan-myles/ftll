@@ -9,6 +9,7 @@ pub struct DirectoryPage {
 priv fn read_directory(mut p: Preferences, list: ftll.protocol.settings.SlackList, move cursor: str) needs { Client } {
     p.slack = .None
     p.error = ""
+    if p.remote.live { p.remote.queue(.Settings(.SlackList { list, cursor }), .Slack(list)); return }
     let result = Client.preferences(.Settings(.SlackList { list, cursor }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
     if result is .Settings(.SlackList { choices, next }) {
         p.slack = .Some(DirectoryPage { list, choices: choices.clone(), next: next.clone() })

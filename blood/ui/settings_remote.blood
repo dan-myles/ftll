@@ -1,0 +1,181 @@
+namespace ftll.ui
+
+// Only commands that can safely use the client's ordinary retry queue belong here.
+// A pending reply keeps only the information required to verify its result.
+pub enum SettingsAwait {
+    Read
+    Write(str, ftll.protocol.settings.Level, Option<std.json.Value>, u64)
+    Machines
+    Network(Option<ftll.protocol.machine.Reach>)
+    Diagnose(ftll.protocol.MachineId)
+    Accounts
+    Allowance
+    Secrets
+    Usage(u8)
+    Slack(ftll.protocol.settings.SlackList)
+    Backup(str)
+    Update
+    Inspect
+    Servers
+    ChangeServer
+    Assignments
+}
+
+pub struct SettingsCall {
+    command: ftll.protocol.Command
+    expect: SettingsAwait
+}
+
+pub struct RemoteSettings {
+    live: bool = false
+    loaded: bool = false
+    saving: bool = false
+    outbox: Vec<SettingsCall> = []
+    pending: Map<u64, SettingsAwait> = Map.new()
+    latest: Map<str, u64> = Map.new()
+}
+
+fn RemoteSettings.queue(mut remote: RemoteSettings, move command: ftll.protocol.Command, move expect: SettingsAwait) {
+    remote.outbox.push(SettingsCall { command, expect })
+}
+
+priv fn reload_settings(mut p: Preferences) {
+    p.remote.queue(.Settings(.Get), .Read)
+    p.remote.queue(.Machine(.List), .Machines)
+    load_remote_page(mut p)
+}
+
+priv fn load_remote_page(mut p: Preferences) {
+    match p.page {
+        .Accounts => p.remote.queue(.Account(.List), .Accounts)
+        .Secrets => p.remote.queue(.Secret(.Overview), .Secrets)
+        .Machines => p.remote.queue(.Machine(.Network), .Network(.None))
+        .Updates => p.remote.queue(.Update(.Status), .Update)
+        .Backups => p.remote.queue(.Backup(.List), .Backup(""))
+        .Usage => { let days = p.services.days; p.remote.queue(.Settings(.Usage { days }), .Usage(days)) }
+        .Tools => {
+            p.remote.queue(.Config(.McpList), .Servers)
+            p.remote.queue(.Settings(.McpAssignments), .Assignments)
+        }
+        _ => ()
+    }
+}
+
+priv fn stream_key(asked: SettingsAwait) -> str {
+    match asked {
+        .Read => "settings"
+        .Machines => "machines"
+        .Accounts => "accounts"
+        .Allowance => "allowance"
+        .Secrets => "secrets"
+        .Usage(_) => "usage"
+        .Slack(_) => "slack"
+        .Servers => "servers"
+        .Backup(name) if name.is_empty() => "backup"
+        .Update => "update"
+        .Network(_) => "network"
+        .Assignments => "assignments"
+        _ => ""
+    }
+}
+
+priv fn send_settings(mut app: App) {
+    if app.preferences.remote.outbox.is_empty() { return }
+    let calls = std.mem.replace(mut app.preferences.remote.outbox, [])
+    for call in move calls {
+        let id = area_request(mut app, .Settings, move call.command)
+        let key = stream_key(call.expect)
+        if !key.is_empty() { app.preferences.remote.latest.insert(move key, id) }
+        app.preferences.remote.pending.insert(id, move call.expect)
+    }
+}
+
+priv fn settings_receive(mut app: App, input: AreaInput) {
+    if input is .Shell(snapshot) {
+        app.preferences.remote.live = true
+        app.preferences.targets.retain { level => !(level is .Project) }
+        for project in snapshot.projects { app.preferences.targets.push(.Project { project: project.id.clone() }) }
+        if app.preferences.open { reload_settings(mut app.preferences); send_settings(mut app) }
+        return
+    }
+    let id = match input { .Reply(serial, _) | .Failed(serial, _) => serial, _ => return }
+    let .Some(asked) = app.preferences.remote.pending.remove(id) else { return }
+    let key = stream_key(asked)
+    if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .Write { app.preferences.remote.saving = false }
+    if input is .Failed(_, reason) {
+        app.preferences.error = reason.clone()
+        if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
+    } else if input is .Reply(_, reply) {
+        settings_result(mut app.preferences, asked, reply)
+    }
+    send_settings(mut app)
+}
+
+priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.protocol.Reply) {
+    match reply {
+        .Settings(.Values { values }) => {
+            if asked is .Write(key, level, value, before) {
+                if values.rev <= before || values.rev < p.synced.rev || values.get(key, level) != value {
+                    p.error = "The change was not confirmed. Try again."
+                    p.remote.queue(.Settings(.Get), .Read)
+                    return
+                }
+                if key == "models.default" { p.first_model = "" }
+                if key == "usage.prices" && p.page == .Usage { load_remote_page(mut p) }
+            } else if !(asked is .Read) { p.error = "Unexpected settings reply."; return }
+            if values.rev >= p.synced.rev { p.synced = values.clone(); p.remote.loaded = true }
+        }
+        .Core(.Machines { machines }) if asked is .Machines => {
+            p.targets.retain { level => !(level is .Machine) }
+            for machine in machines { p.targets.push(.Machine { machine: machine.id.clone() }) }
+            if !p.targets.contains(p.level) { p.level = .Global }
+        }
+        .Core(.Network { network }) => {
+            if asked is .Network(reach) && (reach.is_none() || network.reach == reach) { p.fleet.network = .Some(network.clone()) }
+            else { p.error = "Network access was not confirmed." }
+        }
+        .Core(.Diagnosis { diagnosis }) => {
+            if asked is .Diagnose(id) && diagnosis.machine == id { p.fleet.diagnoses.insert(id.value.clone(), diagnosis.clone()) }
+            else { p.error = "No report for this machine." }
+        }
+        .Account(.Accounts { accounts }) if asked is .Accounts => { p.accounts = accounts.clone(); p.accounts_loaded = true }
+        .Account(.Usage { reports }) if asked is .Allowance => p.allowance = reports.clone()
+        .Secret(.Overview { value }) if asked is .Secrets => {
+            p.secrets = value.secrets.clone()
+            p.store = value.describe.clone()
+            p.previous_host = if value.previous_host is .Some(host) { host.name.clone() } else { "" }
+            p.blocked = match value.status {
+                .Ok => ""
+                .Locked { hint } | .NotAuthorized { hint } => hint.clone()
+                .Unavailable { reason } => reason.clone()
+            }
+        }
+        .Settings(.SlackList { choices, next }) => {
+            if asked is .Slack(list) && p.open && (p.page == .Notifications || p.searching) {
+                p.slack = .Some(DirectoryPage { list, choices: choices.clone(), next: next.clone() })
+            }
+        }
+        .Settings(.Usage { days, models, daily }) => {
+            if asked is .Usage(period) && days == period {
+                p.services.days = days
+                p.services.daily = daily.clone()
+                p.services.models = models.clone()
+            } else { p.error = "Unexpected usage period." }
+        }
+        .Backup(.Status { status }) if asked is .Backup(name) && name.is_empty() => p.services.backup = .Some(status.clone())
+        .Backup(.Exported { archive }) if asked is .Backup(name) && !name.is_empty() && name == archive.name => p.services.archive = .Some(archive.clone())
+        .Release(.Status { status }) if asked is .Update => p.services.update = .Some(status.clone())
+        .Catalog(report) if asked is .Inspect => service_result(mut p, .ToolReport(report.clone()), "")
+        .Config(.McpServers { servers }) if asked is .Servers => p.services.servers = servers.clone()
+        .Config(.Changed { .. }) if asked is .ChangeServer => {
+            p.services.form = ToolForm {}
+            p.remote.queue(.Config(.McpList), .Servers)
+        }
+        .Settings(.Assignments { assignments }) if asked is .Assignments => {
+            p.services.assignments = assignments.clone()
+            p.remote.queue(.Config(.McpList), .Servers)
+        }
+        _ => p.error = "Unexpected reply. Reload this page."
+    }
+}

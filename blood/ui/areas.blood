@@ -1,6 +1,6 @@
 namespace ftll.ui
 
-@derive(Copy, Eq) pub enum Area { Hub, Git, Side, Construct, Files, Machines }
+@derive(Copy, Eq) pub enum Area { Hub, Git, Side, Construct, Files, Machines, Settings }
 @derive(Copy, Eq) pub enum Place { Page, Panel, Sheet, Sidebar }
 
 @derive(Eq)
@@ -60,6 +60,7 @@ priv fn area_draw(app: App, mut v: ui.View<Msg>, route: Route) {
         .Construct => construct_area_draw(app, mut v, route.place)
         .Files => files_area_draw(app, mut v, route.place)
         .Machines => machines_area_draw(app, mut v, route.place)
+        .Settings => { let _ = preferences_draw(app, mut v) }
     }
 }
 
@@ -71,6 +72,7 @@ priv fn area_prepare(mut app: App, area: Area, host: u64, width: f32, height: f3
         .Construct => construct_area_prepare(mut app, host, width, height)
         .Files => files_area_prepare(mut app, host, width, height)
         .Machines => machines_area_prepare(mut app, host, width, height)
+        .Settings => false
     }
 }
 
@@ -86,6 +88,7 @@ pub fn area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Windo
 }
 
 pub fn area_receive(mut app: App, input: AreaInput, only: Option<Area> = .None) {
+    if only.is_none() || only == .Some(.Settings) { settings_receive(mut app, input) }
     if only.is_none() || only == .Some(.Hub) { hub_area_receive(mut app, input) }
     if only.is_none() || only == .Some(.Git) { git_area_receive(mut app, input) }
     if only.is_none() || only == .Some(.Side) { side_area_receive(mut app, input) }
@@ -111,6 +114,7 @@ pub fn area_open(route: Route) -> Msg {
         .Construct => .Construct(.Open(route.clone()))
         .Files => .Files(.Open(route.clone()))
         .Machines => .Machines(.Open(route.clone()))
+        .Settings => .Preferences(.Open)
     }
 }
 
@@ -122,6 +126,7 @@ priv fn area_close(route: Route) -> Msg {
         .Construct => .Construct(.Close(route.place))
         .Files => .Files(.Close(route.place))
         .Machines => .Machines(.Close(route.place))
+        .Settings => .Preferences(.Close)
     }
 }
 
@@ -133,5 +138,6 @@ priv fn area_command(area: Area, code: u32) -> Msg {
         .Construct => .Construct(.Command(code))
         .Files => .Files(.Command(code))
         .Machines => .Machines(.Command(code))
+        .Settings => .Preferences(.Open)
     }
 }
