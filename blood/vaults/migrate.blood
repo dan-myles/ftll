@@ -1,0 +1,68 @@
+namespace ftll.vaults
+
+priv fn copy_reference(dir: str, vault: ftll.secrets.Vault, reference: ftll.secrets.SecretRef)
+    needs { Host } fails { ftll.store.Error,ftll.secrets.Error } {
+    if reference.scheme != .File && reference.scheme != .Keychain { return }
+    if vault.accepts(reference)? || vault.tried(reference)? { return }
+    vault.mark_tried(reference)?
+    let chain = if reference.scheme == .File { ftll.keychain.file(dir) } else { ftll.keychain.open(dir) }
+    let provider = ftll.secrets.Provider.Keychain(move chain)
+    let value = provider.resolve(reference)?
+    defer ftll.secrets.wipe(move value)
+    let _ = vault.import_value(reference,value)?
+}
+
+priv fn legacy(db: ftll.store.Db, vault: ftll.secrets.Vault, key: Sealer, name: str)
+    needs { Host,Aes } fails { ftll.store.Error,ftll.secrets.Error } {
+    if !ftll.protocol.config.is_secret_name(name) { fail ftll.secrets.Error.InvalidName }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.integer("SELECT count(*) FROM secret_refs WHERE name=?1",[.Text(name.clone())])? > 0 { fail ftll.secrets.Error.Conflict }
+    let rows = db.query("SELECT sealed,updated_at FROM config_secrets WHERE name=?1 AND length(sealed)>0",[.Text(name.clone())])?
+    if rows.is_empty() { db.rollback(); return }
+    let .Blob(cipher) = rows[0][0] else { fail ftll.store.Error.Invalid }
+    let value = key.open(name,cipher)?
+    defer ftll.secrets.wipe(move value)
+    let r = vault.put(name,value,ftll.secrets.Metadata { owner: "loadout" }) catch {
+        ftll.secrets.Error.Exists => {
+            let (found,_,held) = vault.scoped(name)?
+            defer ftll.secrets.wipe(move held)
+            if found.metadata.owner != "loadout" || !std.bytes.eq(value.expose(),held.expose()) { fail ftll.secrets.Error.Conflict }
+            move found
+        }
+        e => fail e
+    }
+    publish(db,r,rows[0][1].integer()?)?
+    db.commit()?
+}
+
+pub fn migrate_with(db: ftll.store.Db, dir: str, chain: ftll.keychain.Keychain) -> Vec<str>
+    needs { Host,Aes } fails { ftll.store.Error,ftll.secrets.Error,std.sys.IoError } {
+    let vault = ftll.secrets.open(dir)?
+    defer ftll.secrets.close(move vault)
+    let skipped: Vec<str> = []
+    if chosen(db)? is .Vault {
+        for raw in db.strings("SELECT reference FROM secret_refs ORDER BY name,scheme",[])? {
+            let .Ok(reference) = try std.json.decode<ftll.secrets.SecretRef>(raw) else { continue }
+            let copied: Option<()> = try copy_reference(dir,vault,reference)
+            if copied.is_none() { skipped.push(reference.name.clone()) }
+        }
+    }
+    let names = db.strings("UPDATE config_secrets SET attempted=1 WHERE length(sealed)>0 AND attempted=0 RETURNING name",[])?
+    if names.is_empty() { return move skipped }
+    let key = load(chain,db.log()?,false) catch {
+        ftll.secrets.Error.NotFound => { for name in names { skipped.push(name.clone()) }; return move skipped }
+        _ => fail ftll.secrets.Error.Unavailable
+    }
+    defer clear(move key)
+    for name in names {
+        let done: Option<()> = try legacy(db,vault,key,name)
+        if done.is_none() { skipped.push(name.clone()) }
+    }
+    move skipped
+}
+
+pub fn migrate(db: ftll.store.Db, dir: str) -> Vec<str>
+    needs { Host,Aes } fails { ftll.store.Error,ftll.secrets.Error,std.sys.IoError } {
+    migrate_with(db,dir,ftll.keychain.open(dir))?
+}

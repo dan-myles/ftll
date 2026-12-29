@@ -2,13 +2,17 @@
 
 | Rust commander | Blood | Remaining |
 | --- | --- | --- |
-| secrets.rs | secrets.blood, commands.blood | migration and previous helper host |
-| secrets/delivery.rs | delivery.blood, revisions.blood | caller resolution, recovery of interrupted cross-database writes and build integration |
-| secrets/tool.rs | missing | tool routing |
-| loadout/seal.rs | seal.blood | key migration |
+| secrets.rs | secrets.blood, commands.blood | previous helper host |
+| secrets/delivery.rs | delivery.blood, revisions.blood | recovery of interrupted cross-database writes and build integration |
+| secrets/tool.rs | agent.blood lists scoped names, checks the caller and resolves its role | run approval and tool routing |
+| loadout/seal.rs | seal.blood, migrate.blood | host startup registration |
 
 Register subject() alongside the config subject. Pass a Use resolved by the
 host from the authenticated link and current thread at execution time to
 dispatch. Never accept Use from tool arguments. Wipe the returned environment
 with clear_environment. The service uses the libsodium archive supplied by
 ftll.secrets. AES-GCM requires CPU support and fails closed if unavailable.
+
+At startup call migrate(db, dir) before accepting requests. It returns the
+names skipped after a failed migration, without their values. Pass the
+registered caller and the current transfer holder to agent resolution.

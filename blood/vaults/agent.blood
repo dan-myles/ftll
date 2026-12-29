@@ -1,0 +1,49 @@
+namespace ftll.vaults
+
+pub fn agent(db: ftll.store.Db, dir: str, caller: str, thread: ftll.protocol.ThreadId, host: str, action: str)
+    -> ftll.protocol.secret.Use needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random }
+    fails { ftll.store.Error,ftll.construct.Rejected } {
+    let denied = ftll.construct.Rejected { code: "forbidden",message: "Thread is not on this link" }
+    let holder = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1",[.Text(thread.value.clone())])?
+    let found: Option<ftll.protocol.ProjectId> = .None
+    for row in db.query("SELECT log,machine FROM mirrors",[])? {
+        let log = row[0].text()?
+        if holder is .Some(pin) && pin != log { continue }
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        let .Some(raw) = mirror.thread(thread.value)? else { continue }
+        if found.is_some() || row[1].text()? != caller { fail denied }
+        let t = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail denied }
+        if t.id != thread { fail denied }
+        found = .Some(t.project.clone())
+    }
+    let .Some(project) = move found else { fail denied }
+    let captain = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1",[.Text(thread.value.clone())])?
+    let kind = if captain == .Some("chief") { "commander" }
+        else if captain.is_some() { "captain" }
+        else if db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND pm=?2",[.Text(project.value.clone()),.Text(thread.value.clone())])? == 1 { "pm" }
+        else { "worker" }
+    ftll.protocol.secret.Use { at_: std.sys.Clock.wall().ns/1000000,machine: host.clone(),thread: .Some(thread.clone()),project: .Some(move project),kind,action: action.clone() }
+}
+
+@derive(std.Json)
+priv struct Visible { name: str, scope: ftll.protocol.secret.Scope }
+
+@derive(std.Json)
+priv struct Page { secrets: Vec<Visible>,more: bool }
+
+pub fn visible(db: ftll.store.Db, vault: ftll.secrets.Vault, who: ftll.protocol.secret.Use, after: str)
+    -> str needs { ftll.store.Sqlite,ftll.secrets.Sodium } fails { ftll.store.Error,ftll.secrets.Error } {
+    let page = Page { secrets: [],more: false }
+    let size: u64 = 0
+    for name in db.strings("SELECT name FROM config_secrets WHERE length(sealed)=0 AND name>?1 ORDER BY name",[.Text(after.clone())])? {
+        let (_,scope,value) = current(db,vault,name)?
+        ftll.secrets.wipe(move value)
+        if !allows(scope,who) { continue }
+        let entry = Visible { name: name.clone(),scope: ftll.protocol.secret.Scope { machines: scope.machines.clone(),projects: scope.projects.clone(),kinds: scope.kinds.clone() } }
+        size += std.json.encode(entry).len()
+        if size > 49152 && !page.secrets.is_empty() { page.more = true; break }
+        page.secrets.push(move entry)
+    }
+    std.json.encode(page)
+}

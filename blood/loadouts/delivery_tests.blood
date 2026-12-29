@@ -38,3 +38,31 @@ test "agent secret policy, claims and receipts survive retry without plaintext" 
         }
     }
 }
+
+test "legacy migration publishes authenticated loadout rows without claiming private names" {
+    provide { std.sys.Host, ftll.secrets.Sodium, ftll.store.Sqlite, ftll.vaults.Aes,ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let key = ftll.vaults.load(ftll.keychain.file(dir.path()),db.log()?,true)?
+        defer ftll.vaults.clear(move key)
+        for name in ["PRIVATE","PUBLIC"] {
+            let cipher = key.seal(name,"synthetic")?
+            let _ = db.execute("INSERT INTO config_secrets(name,sealed,version,created_at,updated_at) VALUES(?1,?2,1,1,1)",[.Text(name.clone()),.Blob(move cipher)])?
+        }
+        let private = ftll.secrets.SecretRef { name: "PRIVATE",scheme: .Helper,metadata: ftll.secrets.Metadata {},version: 1 }
+        let _ = db.execute("INSERT INTO secret_refs(scheme,name,reference) VALUES('helper','PRIVATE',?1)",[.Text(std.json.encode(private))])?
+        let skipped = ftll.vaults.migrate_with(db,dir.path(),ftll.keychain.file(dir.path()))?
+        assert skipped == ["PRIVATE"]
+        assert ftll.vaults.migrate_with(db,dir.path(),ftll.keychain.file(dir.path()))?.is_empty()
+        let vault = ftll.secrets.open(dir.path())?
+        defer ftll.secrets.close(move vault)
+        let value = ftll.vaults.service_value(db,vault,"PUBLIC","commander","catalog")?
+        ftll.secrets.wipe(move value)
+        assert db.integer("SELECT count(*) FROM config_secrets WHERE name='PRIVATE' AND length(sealed)>0 AND attempted=1",[])? == 1
+    }
+}
