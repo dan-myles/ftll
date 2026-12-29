@@ -22,6 +22,17 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     let side = app.sidebar && ftll.design.room(v.width()).sidebar
+    if p.services.review.is_some() {
+        v.stack("update-layer", ui.Box { h: .Fill }) { mut v =>
+            preferences_body(app, t, side, mut v)
+            update_sheet(p, t, mut v)
+        }
+    } else { preferences_body(app, t, side, mut v) }
+    true
+}
+
+priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.View<Msg>) {
+    let p = app.preferences
     v.row("preferences", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
         if side { navigation(app, mut v) }
         v.col("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X8, 0.0) }) { mut v =>
@@ -72,7 +83,6 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
             }
         }
     }
-    true
 }
 
 priv fn settings_directory(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {

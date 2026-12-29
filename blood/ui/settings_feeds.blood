@@ -28,6 +28,8 @@ priv fn settings_feeds(mut app: App) {
 
 priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
     p.construct = fleet.commander.clone()
+    p.fleet.home = fleet.home.clone()
+    p.fleet.you = fleet.you.clone()
     p.fleet.admin = fleet.admin
     p.fleet.loaded = true
     p.fleet.machines.clear()

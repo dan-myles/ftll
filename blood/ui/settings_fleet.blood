@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct FleetPreferences {
+    home: Option<ftll.protocol.MachineId> = .None
+    you: Option<ftll.protocol.machine.DeviceId> = .None
     admin: bool = false
     loaded: bool = false
     machines: Vec<ftll.protocol.machine.Machine> = []

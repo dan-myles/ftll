@@ -3,6 +3,9 @@ namespace ftll.ui
 pub struct SettingsServices {
     archive: Option<ftll.protocol.backup.Archive> = .None
     backup: Option<ftll.protocol.backup.Status> = .None
+    due: u64 = 0
+    review: Option<UpdateReview> = .None
+    pending_update: bool = false
     update: Option<ftll.protocol.UpdateStatus> = .None
     days: u8 = 7
     models: Vec<ftll.protocol.Spending> = []
@@ -42,12 +45,17 @@ priv fn load_service(mut p: Preferences) needs { Client } {
 }
 
 priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs { Client } {
+    if command is .Update(.Fleet) || command is .Update(.Retry) || command is .Update(.Logs) {
+        if p.services.pending_update { return }
+        p.services.pending_update = p.remote.live
+    } else if command is .Update && p.services.pending_update { return }
     let export = if command is .Backup(.Export { name }) { name.clone() } else { "" }
     if !export.is_empty() { p.services.archive = .None }
     if p.remote.live {
         p.error = ""
         match move command {
             .Backup(cmd) => p.remote.queue(.Backup(cmd.clone()), .Backup(move export))
+            .Update(.Logs { version, target }) => p.remote.queue(.Update(.Logs { version: version.clone(), target: target.clone() }), .UpdateLogs(move version, move target))
             .Update(cmd) => p.remote.queue(.Update(cmd.clone()), .Update)
             .Usage(days) => p.remote.queue(.Settings(.Usage { days }), .Usage(days))
             .Tools(.McpList) => p.remote.queue(.Config(.McpList), .Servers)
@@ -70,6 +78,7 @@ priv fn service_result(mut p: Preferences, move reply: PreferenceReply, export: 
         .ToolReport(.Tested { tools }) => p.services.form.report = "${tools.len()} tools available"
         .ToolReport(.Exposed { exposed, tools }) => p.services.form.report = "Executor registered ${tools.len()} tools for ${exposed.app}"
         .Backup(status) if export.is_empty() => p.services.backup = .Some(move status)
+        .UpdateLogs(entries) => { if p.services.review is .Some(previous) { let review = previous.clone(); review.logs = .Some(move entries); p.services.review = .Some(move review) } }
         .Update(status) => p.services.update = .Some(move status)
         .Servers(servers) => { p.services.servers = move servers; p.services.form = ToolForm {} }
         .Settings(.Assignments { assignments }) => p.services.assignments = move assignments
@@ -196,38 +205,12 @@ priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, m
     if status.available is .Some(release) {
         ftll.design.label(mut v, t, "version", release.version, ftll.design.FONT_BODY_STRONG, t.ink)
         ftll.design.paragraph(mut v, t, "notes", release.notes, t.ink2)
-        if status.fleet.is_none() && status.unsupported.is_none() {
-            ftll.design.button(mut v, t, "all", "Update all", .Preferences(.Service(.Update(.Fleet { version: release.version.clone() }))))
-        }
     }
-    if status.fleet is .Some(fleet) {
-        for i in 0..fleet.participants.len() {
-            let member = fleet.participants[i]
-            let detail = match member.progress {
-                .Queued => "Queued"
-                .Offline => "Offline"
-                .Waiting { threads, builds } => "Waiting for $threads threads and $builds builds"
-                .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
-                .AwaitingConsent => "Waiting for approval"
-                .Restarting => "Restarting"
-                .Current => "Up to date"
-                .Failed { reason } => reason.clone()
-            }
-            v.row("member-$i", ui.Box { align: .Center }) { mut v =>
-                ftll.design.row(mut v, t, "name", member.name, ftll.design.Row { detail })
-                if member.progress is .Failed {
-                    ftll.design.button(mut v, t, "retry", "Retry", .Preferences(.Service(.Update(.Retry {
-                        version: fleet.version.clone(), target: member.target.clone(), attempt: member.attempt
-                    }))))
-                }
-            }
-        }
-    } else {
-        for machine in status.machines {
-            ftll.design.row(mut v, t, machine.machine.value, machine.name, ftll.design.Row {
-                meta: machine.version.clone() ?? "", status: .Some(if machine.online { .Online } else { .Offline }),
-                detail: machine.error.clone() ?? if machine.updating { "Updating" } else { "" }
-            })
-        }
+    ftll.design.button(mut v, t, "review", if status.fleet.is_some() { "Review update" } else { "View all machines" }, .Preferences(.ReviewUpdates))
+    for machine in status.machines {
+        ftll.design.row(mut v, t, machine.machine.value, machine.name, ftll.design.Row {
+            meta: machine.version.clone() ?? "", status: .Some(if machine.online { .Online } else { .Offline }),
+            detail: machine.error.clone() ?? if machine.updating { "Updating" } else { "" }
+        })
     }
 }

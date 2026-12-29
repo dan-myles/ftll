@@ -27,6 +27,7 @@ pub enum SettingsAwait {
     Slack(ftll.protocol.settings.SlackList)
     Backup(str)
     Update
+    UpdateLogs(str, ftll.protocol.UpdateTarget)
     Inspect
     Servers
     SaveServer(str, Vec<ftll.protocol.MachineId>)
@@ -68,7 +69,7 @@ priv fn load_remote_page(mut p: Preferences) {
         .Accounts => p.remote.queue(.Account(.List), .Accounts)
         .Secrets => p.remote.queue(.Secret(.Overview), .Secrets)
         .Machines => p.remote.queue(.Machine(.Network), .Network(.None))
-        .Updates => p.remote.queue(.Update(.Status), .Update)
+        .Updates => { if !p.services.pending_update { p.remote.queue(.Update(.Status), .Update) } }
         .Backups => p.remote.queue(.Backup(.List), .Backup(""))
         .Usage => { let days = p.services.days; p.remote.queue(.Settings(.Usage { days }), .Usage(days)) }
         .Tools => {
@@ -140,6 +141,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if sensitive { app.preferences.host.sensitive_id = 0 }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .Update || asked is .UpdateLogs { app.preferences.services.pending_update = false }
     if asked is .Write || asked is .FirstWrite { app.preferences.remote.saving = false }
     if asked is .SaveServer { app.preferences.remote.server_pending = false }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
@@ -255,6 +257,11 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
         }
         .Backup(.Status { status }) if asked is .Backup(name) && name.is_empty() => p.services.backup = .Some(status.clone())
         .Backup(.Exported { archive }) if asked is .Backup(name) && !name.is_empty() && name == archive.name => p.services.archive = .Some(archive.clone())
+        .Release(.Logs { entries }) if asked is .UpdateLogs => {
+            if asked is .UpdateLogs(version, target) && p.services.review is .Some(review) && review.version == version && review.selected == .Some(target.clone()) {
+                service_result(mut p, .UpdateLogs(entries.clone()), "")
+            }
+        }
         .Release(.Status { status }) if asked is .Update => p.services.update = .Some(status.clone())
         .Catalog(report) if asked is .Inspect => service_result(mut p, .ToolReport(report.clone()), "")
         .Config(.McpServers { servers }) if asked is .Servers => p.services.servers = servers.clone()

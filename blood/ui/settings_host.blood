@@ -61,6 +61,7 @@ priv fn setup_wait(wait: PreferenceWait) -> bool {
 }
 
 pub fn take_preferences(mut app: App) -> Vec<PreferenceEffect> {
+    service_turn(mut app)
     let effects: Vec<PreferenceEffect> = []
     let calls = std.mem.replace(mut app.preferences.host.calls, [])
     for call in move calls {

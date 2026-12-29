@@ -11,13 +11,17 @@ priv fn sample_backups() -> ftll.protocol.backup.Status {
 }
 
 priv fn sample_updates(ready: bool) -> ftll.protocol.UpdateStatus {
-    let status = ftll.protocol.UpdateStatus { current: "0.1.0", channel: "stable", auto: true, window: "idle", checked: .Some(ftll.protocol.Checked { at: 1765007200000 }) }
-    for name in ["This Mac", "studio", "pi"] {
-        status.machines.push(ftll.protocol.MachineVersion { machine: ftll.protocol.MachineId { value: name.clone() }, name: name.clone(), version: .Some("0.1.0"), online: name != "pi" })
+    let status = ftll.protocol.UpdateStatus { current: "0.3.1", channel: "stable", auto: true, window: "idle", checked: .Some(ftll.protocol.Checked { at: 1765007200000 }) }
+    for name in ["forge", "studio", "boat-1"] {
+        status.machines.push(ftll.protocol.MachineVersion { machine: ftll.protocol.MachineId { value: name.clone() }, name: name.clone(), version: .Some("0.3.1"), online: true })
+    }
+    for name in ["MacBook", "Office Mac"] {
+        status.clients.push(ftll.protocol.UpdateParticipant { name: name.clone(), target: .Client { device: ftll.protocol.machine.DeviceId { value: name.clone() } },
+            current: .Some(if name == "MacBook" { "0.3.2" } else { "0.3.1" }), attempt: 1, progress: .Queued })
     }
     if ready {
-        status.available = .Some(ftll.protocol.UpdateAvailable { tag: "v0.1.1", version: "0.1.1", notes: "Threads resume after the construct restarts. The doctor names the port another process holds." })
-        status.phase = .Ready { version: "0.1.1" }
+        status.available = .Some(ftll.protocol.UpdateAvailable { tag: "v0.3.2", version: "0.3.2", notes: "Threads resume after the construct restarts. The doctor names the port another process holds." })
+        status.phase = .Ready { version: "0.3.2" }
     }
     move status
 }
@@ -51,12 +55,14 @@ priv fn sample_tool(name: str, move transport: ftll.protocol.config.Transport) -
         revision: ftll.protocol.config.Rev { value: 1 }, updated_at: 0 }
 }
 
-priv fn sample_fleet(retry: bool) -> ftll.protocol.Fleet {
-    ftll.protocol.Fleet { version: "0.1.1", participants: [
-        ftll.protocol.UpdateParticipant { name: "Iris", target: .Construct, attempt: 1, progress: .Current },
-        ftll.protocol.UpdateParticipant { name: "studio", target: .Satellite { machine: ftll.protocol.MachineId { value: "studio" } },
-            attempt: 1, progress: if retry { .Failed { reason: "Download interrupted" } } else { .Downloading { percent: .Some(60) } } }
-    ] }
+priv fn sample_fleet(p: Preferences, retry: bool) -> ftll.protocol.Fleet {
+    let fleet = update_roster(p, sample_updates(true))
+    if !retry { return move fleet }
+    for member in mut fleet.participants {
+        if member.name == "forge" { member.progress = .Failed { reason: "Not enough space. Free 12 GB on forge, then retry." } }
+        else { member.current = .Some(fleet.version.clone()); member.progress = .Current }
+    }
+    move fleet
 }
 
 priv fn scripted_service(command: SettingsRequest, p: Preferences) -> PreferenceReply fails { Unavailable } {
@@ -90,9 +96,22 @@ priv fn scripted_service(command: SettingsRequest, p: Preferences) -> Preference
         }
         .Update(.Fleet { version }) => {
             let status = s.update.clone() ?? sample_updates(false)
-            if version != "0.1.1" || status.available.is_none() { fail Unavailable { reason: "Check for updates again." } }
-            status.fleet = .Some(sample_fleet(false))
+            if version != "0.3.2" || status.available.is_none() { fail Unavailable { reason: "Check for updates again." } }
+            status.fleet = .Some(sample_fleet(p, false))
             .Update(move status)
+        }
+        .Update(.Logs { version, target }) => {
+            if s.update is .Some(status) && status.fleet is .Some(fleet) && fleet.version == version {
+                for member in fleet.participants {
+                    if member.target == target {
+                        return .UpdateLogs([
+                            ftll.protocol.UpdateTransition { at: 1765007200000, attempt: member.attempt, progress: .Queued },
+                            ftll.protocol.UpdateTransition { at: 1765007210000, attempt: member.attempt, progress: member.progress.clone() }
+                        ])
+                    }
+                }
+            }
+            fail Unavailable { reason: "No history for this release." }
         }
         .Update(.Retry { target, attempt, version }) => {
             let status = s.update.clone() ?? sample_updates(false)
@@ -166,6 +185,15 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
         }
         "settings-update-app" | "settings-updates" | "settings-updates-no-clock" | "settings-updates-ready" | "settings-update-all" | "settings-update-retry" => {
             p.page = .Updates
+            p.fleet.you = .Some(ftll.protocol.machine.DeviceId { value: "MacBook" })
+            p.fleet.home = .Some(ftll.protocol.MachineId { value: "stapler" })
+            for machine in ["stapler", "forge"] {
+                p.fleet.machines.push(ftll.protocol.machine.Machine {
+                    id: ftll.protocol.MachineId { value: machine.clone() }, name: machine.clone(), os: "macOS", arch: "arm64", software: "FTLL",
+                    log: ftll.protocol.LogId { value: machine.clone() }, status: .Online, last_seen: 0,
+                    load: .Some(ftll.protocol.machine.Load { running_runs: 0, running_threads: if machine == "forge" { 2 } else { 0 } })
+                })
+            }
             let status = sample_updates(name != "settings-updates" && name != "settings-updates-no-clock")
             if name == "settings-update-app" {
                 status.current = "0.3.2"
@@ -176,7 +204,15 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
                 ] })
             }
             if name == "settings-updates-no-clock" { status.checked = .None }
-            if name == "settings-update-all" || name == "settings-update-retry" { status.fleet = .Some(sample_fleet(name == "settings-update-retry")) }
+            if name == "settings-update-all" || name == "settings-update-retry" {
+                if name == "settings-update-retry" {
+                    status.fleet = .Some(sample_fleet(p, true))
+                    status.current = "0.3.2"
+                    status.phase = .Idle
+                    status.available = .None
+                }
+                p.services.review = .Some(UpdateReview { version: "0.3.2" })
+            }
             p.services.update = .Some(move status)
         }
         "settings-tools" | "settings-tools-add" | "settings-tools-manage" => {

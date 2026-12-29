@@ -1,0 +1,284 @@
+namespace ftll.ui
+
+pub struct UpdateReview {
+    version: str
+    selected: Option<ftll.protocol.UpdateTarget> = .None
+    logs: Option<Vec<ftll.protocol.UpdateTransition>> = .None
+}
+
+priv fn update_version(status: ftll.protocol.UpdateStatus) -> str {
+    if status.fleet is .Some(fleet) {
+        for row in fleet.participants {
+            if !(row.progress is .Current || row.progress is .Offline) { return fleet.version.clone() }
+        }
+    }
+    if status.available is .Some(release) { return release.version.clone() }
+    status.current.clone()
+}
+
+priv fn moving_update(status: ftll.protocol.UpdateStatus, reviewing: bool) -> bool {
+    if status.phase is .Checking || status.phase is .Downloading || status.phase is .Waiting || status.phase is .Applying { return true }
+    for row in status.machines { if row.updating { return true } }
+    let .Some(fleet) = status.fleet else { return false }
+    let moving = false
+    let blocked = false
+    for row in fleet.participants {
+        if row.target is .Construct && row.progress is .Failed { blocked = true }
+        if reviewing && row.progress is .AwaitingConsent { return true }
+        if row.progress is .Queued || row.progress is .Waiting || row.progress is .Downloading || row.progress is .Restarting { moving = true }
+    }
+    moving && !blocked
+}
+
+// Called during the live host turn. A read never invalidates a frame on its own.
+priv fn service_turn(mut app: App) {
+    if !app.preferences.remote.live { return }
+    if (!app.preferences.open || app.preferences.setup.open) && (app.preferences.remote.fleet != 0 || app.preferences.remote.queue_id != 0) { settings_feeds(mut app) }
+    let p = app.preferences
+    if p.services.pending_update || !p.open || p.setup.open || p.searching || p.directory || !p.error.is_empty() ||
+        (p.page != .Updates && p.page != .Backups) {
+        app.preferences.services.due = 0
+        return
+    }
+    let key = if p.page == .Updates { "update" } else { "backup" }
+    if p.remote.latest.lookup(key) is .Some(id) && p.remote.pending.contains(id) { return }
+    let moving = if p.page == .Updates {
+        if p.services.update is .Some(status) { moving_update(status, p.services.review.is_some()) } else { false }
+    } else { if p.services.backup is .Some(status) { status.running } else { false } }
+    if !moving { app.preferences.services.due = 0; return }
+    let now = std.perf.now_ns()
+    if p.services.due == 0 { app.preferences.services.due = now + 1000000000; return }
+    if now < p.services.due { return }
+    app.preferences.services.due = 0
+    load_remote_page(mut app.preferences)
+    send_settings(mut app)
+}
+
+priv fn update_busy(p: Preferences, id: ftll.protocol.MachineId) -> ftll.protocol.UpdateProgress {
+    let threads: u32 = 0
+    for machine in p.fleet.machines {
+        if machine.id == id && machine.load is .Some(load) { threads = load.running_threads }
+    }
+    let builds = if p.fleet.hosts.get_view(id.value) is .Some(host) { host.builds_running } else { 0 }
+    if threads > 0 || builds > 0 { .Waiting { threads, builds } } else { .Queued }
+}
+
+priv fn update_roster(p: Preferences, status: ftll.protocol.UpdateStatus) -> ftll.protocol.Fleet {
+    let version = update_version(status)
+    if status.fleet is .Some(fleet) && fleet.version == version { return fleet.clone() }
+    let home = p.fleet.home
+    let progress: ftll.protocol.UpdateProgress = if status.current == version { .Current }
+        else if home is .Some(id) { update_busy(p, id) } else { .Queued }
+    let name = p.construct.clone()
+    for machine in p.fleet.machines { if home == .Some(machine.id.clone()) { name = machine.display_name() } }
+    let rows: Vec<ftll.protocol.UpdateParticipant> = [ftll.protocol.UpdateParticipant { name, target: .Construct, current: .Some(status.current.clone()), attempt: 1, progress }]
+    for machine in status.machines {
+        if home is .Some(id) && machine.machine == id { continue }
+        let state: ftll.protocol.UpdateProgress = if !machine.online { .Offline }
+            else if machine.error is .Some(reason) { .Failed { reason: reason.clone() } }
+            else if machine.updating { .Downloading { percent: .None } }
+            else if machine.version == .Some(version.clone()) { .Current }
+            else { update_busy(p, machine.machine) }
+        rows.push(ftll.protocol.UpdateParticipant { name: machine.name.clone(), target: .Satellite { machine: machine.machine.clone() },
+            current: machine.version.clone(), attempt: 1, progress: move state })
+    }
+    for client in status.clients {
+        let row = client.clone()
+        row.progress = if row.current == .Some(version.clone()) { .Current } else { .Queued }
+        rows.push(move row)
+    }
+    ftll.protocol.Fleet { version, participants: move rows }
+}
+
+priv fn review_command(mut p: Preferences, move cmd: ftll.protocol.UpdateCommand) needs { Client } {
+    let .Some(review) = p.services.review else { return }
+    let .Some(status) = p.services.update else { return }
+    if review.version != update_version(status) || p.services.pending_update { return }
+    match cmd {
+        .Fleet { version } => {
+            if version != review.version || status.unsupported.is_some() { return }
+            if status.fleet is .Some(fleet) && fleet.version == version { return }
+        }
+        .Retry { version, target, attempt } => {
+            let .Some(fleet) = status.fleet else { return }
+            if version != review.version || fleet.version != version { return }
+            let valid = for row in fleet.participants {
+                if row.target == target && row.attempt == attempt && row.progress is .Failed { break true }
+            } else { false }
+            if !valid { p.error = "That update has already changed."; return }
+        }
+        .Logs { version, target } => {
+            let .Some(fleet) = status.fleet else { return }
+            if version != review.version || fleet.version != version { return }
+            let valid = for row in fleet.participants { if row.target == target && row.progress is .Failed { break true } } else { false }
+            if !valid { return }
+        }
+        _ => return
+    }
+    let selected: Option<ftll.protocol.UpdateTarget> = if cmd is .Logs { target, .. } { .Some(target.clone()) } else { .None }
+    p.services.review = .Some(UpdateReview { version: review.version.clone(), selected })
+    service_request(mut p, .Update(move cmd))
+}
+
+priv fn update_detail(progress: ftll.protocol.UpdateProgress, target: ftll.protocol.UpdateTarget, name: str) -> str {
+    match progress {
+        .Queued => match target { .Construct => "Ready", .Satellite => "After $name", .Client => "After satellites" }
+        .Offline => "Offline"
+        .Waiting { threads, builds } => if builds == 0 { "Waiting for idle · $threads threads" } else { "Waiting for idle · $threads threads, $builds builds" }
+        .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
+        .AwaitingConsent => "Waiting for approval"
+        .Restarting => "Restarting"
+        .Current => "Current"
+        .Failed => "Failed"
+    }
+}
+
+priv fn review_table(p: Preferences, status: ftll.protocol.UpdateStatus, fleet: ftll.protocol.Fleet, actions: bool, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let width = std.num.max(0.0, std.num.min(ftll.design.SIZE_HOME_WIDTH, v.width() - ftll.design.SPACE_X8) - ftll.design.SPACE_X8 * 2.0)
+    let compact = width < ftll.design.SIZE_MEASURE_MIN
+    for i in 0..fleet.participants.len()+1 {
+        let header = i == 0
+        let name = "Machine"
+        let detail = ""
+        let version = "Version"
+        let channel = "Channel"
+        let state = "Status"
+        let color = t.ink2
+        let retry: Option<ftll.protocol.UpdateCommand> = .None
+        if !header {
+            let row = fleet.participants[i-1]
+            name = row.name.clone()
+            detail = match row.target {
+                .Construct => "${p.construct} · Construct"
+                .Satellite => "Satellite"
+                .Client { device } => if p.fleet.you == .Some(device.clone()) { "This app" } else { "Client" }
+            }
+            version = row.current.clone() ?? "Unknown"
+            if version != fleet.version { version = "$version → ${fleet.version}" }
+            channel = if status.channel == "stable" { "Stable" } else { status.channel.clone() }
+            state = update_detail(row.progress, row.target, p.construct)
+            if row.progress is .Failed {
+                color = t.failure
+                if actions { retry = .Some(.Retry { target: row.target.clone(), version: fleet.version.clone(), attempt: row.attempt }) }
+            }
+            if compact { detail = version.clone() }
+        }
+        v.row("member-$i", ui.Box { min_h: if header { ftll.design.SIZE_ROW_TWO } else { ftll.design.SIZE_SWARM_AGENT }, align: .Center }) { mut v =>
+            v.col("machine", ui.Box { w: .Fixed(width * if compact { 0.44 } else { 0.32 }), gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "name", name, if header { ftll.design.TEXT_UI } else { ftll.design.FONT_BODY_STRONG }, t.ink)
+                if !header { ftll.design.label(mut v, t, "role", detail, ftll.design.TEXT_UI, t.ink2) }
+            }
+            if !compact {
+                v.col("version", ui.Box { w: .Fixed(width * 0.24) }) { mut v =>
+                    ftll.design.label(mut v, t, "value", version, if header { ftll.design.TEXT_UI } else { ftll.design.TEXT_CODE }, t.ink2)
+                }
+                v.col("channel", ui.Box { w: .Fixed(width * 0.15) }) { mut v =>
+                    ftll.design.label(mut v, t, "value", channel, ftll.design.TEXT_UI, t.ink2)
+                }
+            }
+            if !header {
+                let progress = fleet.participants[i-1].progress
+                ftll.design.lamp(mut v, t, "lamp", if progress is .Current { .Live } else if progress is .Failed { .Fault } else { .Off }, ftll.design.SPACE_X2)
+            }
+            ftll.design.label(mut v, t, "state", state, ftll.design.TEXT_UI, color)
+            if retry is .Some(cmd) {
+                v.spacer("retry-gap", .Fixed(ftll.design.SPACE_X2), .Hug)
+                ftll.design.button(mut v, t, "retry", "Retry", .Preferences(.ReviewCommand(cmd.clone())))
+                v.describe_click_label("Retry update on $name")
+            }
+        }
+        ftll.design.rule(mut v, t, "rule-$i")
+    }
+}
+
+priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let .Some(review) = p.services.review else { return }
+    let .Some(status) = p.services.update else { return }
+    let fleet = update_roster(p, status)
+    let version = fleet.version
+    let changed = review.version != version
+    let live = if status.fleet is .Some(active) { active.version == version } else { false }
+    let total = fleet.participants.len()
+    let current: u64 = 0
+    let failures: u64 = 0
+    let failed = ""
+    let ours = false
+    for row in fleet.participants {
+        if row.progress is .Current {
+            current += 1
+            if row.target is .Client { device } && p.fleet.you == .Some(device.clone()) { ours = true }
+        }
+        if row.progress is .Failed { failures += 1; failed = row.name.clone() }
+    }
+    let count = total - current
+    let moving = live && moving_update(status, false)
+    let title = if changed { "The available release changed" } else if failures == 1 { "One machine needs attention" }
+        else if failures > 1 { "$failures machines need attention" } else if moving { "Updating machines" }
+        else if live || count == 0 { "Fleet versions" } else { "Update all machines" }
+    let subtitle = if changed { "Close this sheet and review the new version before updating." }
+        else if failures == 1 { "$current of $total machines are on $version. Retry $failed separately." }
+        else if moving { "You can close this window. Updates will continue in the background." }
+        else if live || count == 0 { "$current of $total machines are on $version." }
+        else if ours { "$count updates available. This Mac is already on $version." }
+        else { "Update $count machines to FTLL $version." }
+    let apply = !changed && !live && count > 0 && status.unsupported.is_none()
+    let actions = !changed && live && !p.services.pending_update
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    v.stack("review", ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Preferences(.Close))
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+            v.scroll("scroll", ui.Box { max_w: ftll.design.SIZE_HOME_WIDTH, max_h: v.height() - ftll.design.SPACE_X8, style: panel }) { mut v =>
+                v.col("review", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X8, ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+                    v.row("title", ui.Box { align: .Center }) { mut v =>
+                        ftll.design.label(mut v, t, "heading", title, ftll.design.BRAND_PANEL_TITLE, t.ink)
+                        v.describe_heading()
+                        v.spacer("space", .Fill, .Hug)
+                        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close update review", .Preferences(.Close))
+                    }
+                    ftll.design.paragraph(mut v, t, "summary", subtitle, t.ink2)
+                    v.col("participants", ui.Box {}) { mut v =>
+                        review_table(p, status, fleet, actions, t, mut v)
+                    }
+                    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                    if apply {
+                        ftll.design.row(mut v, t, "order", "Each machine waits for running threads and builds to finish",
+                            ftll.design.Row { detail: "${p.construct} updates first, then idle satellites. Other Macs ask before restarting the app." })
+                    }
+                    for i in 0..fleet.participants.len() {
+                        let member = fleet.participants[i]
+                        let .Failed { reason } = member.progress else { continue }
+                        let selected = review.selected == .Some(member.target.clone()) && review.logs.is_some()
+                        v.row("failure-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                            ftll.design.row(mut v, t, "reason", "${member.name} couldn’t update", ftll.design.Row { detail: reason.clone() })
+                            if actions && !selected {
+                                ftll.design.button(mut v, t, "logs", "View logs", .Preferences(.ReviewCommand(.Logs { version: version.clone(), target: member.target.clone() })))
+                                v.describe_click_label("View update logs for ${member.name}")
+                            }
+                        }
+                        if selected && review.logs is .Some(entries) {
+                            if entries.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No log entries", t.ink2) }
+                            for j in 0..entries.len() {
+                                let entry = entries[j]
+                                let line = if entry.progress is .Failed { reason: why } { why.clone() } else { update_detail(entry.progress, member.target, p.construct) }
+                                ftll.design.paragraph(mut v, t, "entry-$j", "#${entry.attempt} · $line", t.ink2, ftll.design.TEXT_CODE)
+                            }
+                        }
+                    }
+                    ftll.design.rule(mut v, t, "footer")
+                    v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                        if apply && v.width() >= ftll.design.SIZE_MEASURE_MIN { ftll.design.label(mut v, t, "note", "This app reconnects automatically.", ftll.design.TEXT_UI, t.ink2) }
+                        v.spacer("space", .Fill, .Hug)
+                        ftll.design.button(mut v, t, "done", if apply { "Cancel" } else { "Done" }, .Preferences(.Close))
+                        if apply && !p.services.pending_update {
+                            ftll.design.button(mut v, t, "all", "Update all", .Preferences(.ReviewCommand(.Fleet { version: version.clone() })), ftll.design.Button { tone: .Primary })
+                        }
+                    }
+                }
+            }
+            v.describe_dialog()
+            v.describe_label(title)
+        }
+    }
+}
