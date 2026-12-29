@@ -2,35 +2,7 @@ namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "hill" || name.starts_with("hill-") { return hill_scene(name, dark) }
-    if name == "restore-thread" {
-        let app = App { theme: ftll.design.theme(dark), project: "ftll", project_id: ftll.protocol.ProjectId { value: "p-ftll" },
-            thread: ftll.protocol.ThreadId { value: "t-stream" }, status: "Port the diff view", connection: "Connected", now_ms: 648000000 }
-        let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 10 }, projects: [], threads: [] }
-        let projects = ["ftll", "rune", "boat"]
-        let titles = ["Port the diff view", "Map the event loop", "First boot"]
-        let ids = ["t-stream", "t-map", "t-boot"]
-        let days: Vec<i64> = [1, 3, 4]
-        for i in 0..3 {
-            let project = ftll.protocol.ProjectId { value: "p-${projects[i]}" }
-            shell.projects.push(ftll.protocol.Project { id: project.clone(), name: projects[i].clone(), path: "~/src/${projects[i]}", created_at: 0 })
-            shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: ids[i].clone() }, project: move project,
-                title: titles[i].clone(), backend: "opencode", status: .Idle, created_at: 0, updated_at: 0,
-                sidebar: ftll.protocol.ThreadSidebar { shelf: .Archived, placed_at: .Some(app.now_ms - days[i] * 86400000) } })
-        }
-        shell.threads[0].machine = .Some(ftll.protocol.MachineId { value: "Iris" })
-        shell.threads[0].workspace = .Some(ftll.protocol.Workspace { path: "~/.ftll/worktrees/ftll/diff-view", worktree: true, parked: .Some("ftll/diff-view") })
-        side_area_receive(mut app, .Shell(move shell))
-        side_page(mut app.side, .Archive)
-        app.side.list.selected.insert(app.thread.clone(), true)
-        side_organize(mut app, .Shelve(.Active))
-        item(mut app, .UserMessage { text: "Keep the cursor in view when the diff changes." })
-        item(mut app, .AssistantMessage { text: "I found the jump in the split view. The two panes restore their positions separately after a resize.", streaming: false })
-        item(mut app, .Tool { name: "read", input: r#"{"path":"native/crates/ftll-ui/src/git/panel.rs"}"#, output: .Some("let cursor = split.cursor();") })
-        let path = "native/crates/ftll-ui/src/git/panel.rs"
-        item(mut app, .FileChange { path: path.clone(), diffs: [ftll.protocol.FilePatch { path, patch: "@@ -12,1 +12,1 @@\n-left.restore();\n+split.restore(cursor);\n", additions: 38, deletions: 12 }] })
-        item(mut app, .AssistantMessage { text: "Both panes now follow the same line. I’ll check the behavior at narrow widths.", streaming: false })
-        return .Some(move app)
-    }
+    if name == "restore-thread" { return restore_thread_scene(dark) }
     if name == "state-no-threads" {
         let app = hub_area_scene("home-first-thread", dark)?
         app.nav.page = .None
@@ -282,4 +254,34 @@ priv fn side_location_scene(mut app: App, name: str) {
     app.headless = true
     app.side.list.working = !named
     side_area_receive(mut app, .Shell(move shell))
+}
+
+priv fn restore_thread_scene(dark: bool) -> Option<App> {
+    let app = App { theme: ftll.design.theme(dark), project: "ftll", project_id: ftll.protocol.ProjectId { value: "p-ftll" },
+        thread: ftll.protocol.ThreadId { value: "t-stream" }, status: "Port the diff view", connection: "Connected", now_ms: 648000000 }
+    let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 10 }, projects: [], threads: [] }
+    let projects = ["ftll", "rune", "boat"]
+    let titles = ["Port the diff view", "Map the event loop", "First boot"]
+    let ids = ["t-stream", "t-map", "t-boot"]
+    let days: Vec<i64> = [1, 3, 4]
+    for i in 0..3 {
+        let project = ftll.protocol.ProjectId { value: "p-${projects[i]}" }
+        shell.projects.push(ftll.protocol.Project { id: project.clone(), name: projects[i].clone(), path: "~/src/${projects[i]}", created_at: 0 })
+        shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: ids[i].clone() }, project: move project,
+            title: titles[i].clone(), backend: "opencode", status: .Idle, created_at: 0, updated_at: 0,
+            sidebar: ftll.protocol.ThreadSidebar { shelf: .Archived, placed_at: .Some(app.now_ms - days[i] * 86400000) } })
+    }
+    shell.threads[0].machine = .Some(ftll.protocol.MachineId { value: "Iris" })
+    shell.threads[0].workspace = .Some(ftll.protocol.Workspace { path: "~/.ftll/worktrees/ftll/diff-view", worktree: true, parked: .Some("ftll/diff-view") })
+    side_area_receive(mut app, .Shell(move shell))
+    side_page(mut app.side, .Archive)
+    app.side.list.selected.insert(app.thread.clone(), true)
+    side_organize(mut app, .Shelve(.Active))
+    item(mut app, .UserMessage { text: "Keep the cursor in view when the diff changes." })
+    item(mut app, .AssistantMessage { text: "I found the jump in the split view. The two panes restore their positions separately after a resize.", streaming: false })
+    item(mut app, .Tool { name: "read", input: r#"{"path":"native/crates/ftll-ui/src/git/panel.rs"}"#, output: .Some("let cursor = split.cursor();") })
+    let path = "native/crates/ftll-ui/src/git/panel.rs"
+    item(mut app, .FileChange { path: path.clone(), diffs: [ftll.protocol.FilePatch { path, patch: "@@ -12,1 +12,1 @@\n-left.restore();\n+split.restore(cursor);\n", additions: 38, deletions: 12 }] })
+    item(mut app, .AssistantMessage { text: "Both panes now follow the same line. I’ll check the behavior at narrow widths.", streaming: false })
+    .Some(move app)
 }

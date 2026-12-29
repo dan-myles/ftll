@@ -74,8 +74,13 @@ priv fn hill_scene(name: str, dark: bool) -> Option<App> {
     if name == "hill-inbox" { side_page(mut app.side, .Inbox) }
     if name == "hill-by-time" { app.side.list.order = .Time; app.side.list.layout() }
     if name == "hill-settings" {
-        let settings = preferences_scene("settings-general", dark)?
-        app.preferences = move settings.preferences
+        // Re-entering scene() for a second full app exhausts the main stack.
+        let p = Preferences { accounts_loaded: true, open: true, construct: "Iris", local: true }
+        p.connection.phase = .Connected
+        p.connection.round_trip = .Some(4)
+        for project in app.side.list.projects { p.targets.push(.Project { project: project.id.clone() }) }
+        p.refresh_rows()
+        app.preferences = move p
     }
     .Some(move app)
 }
