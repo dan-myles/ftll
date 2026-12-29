@@ -1,0 +1,83 @@
+namespace ftll.satellite
+
+// Keep each peer's subscription cursors on one native reader. A busy reader
+// receives a single follow-up refresh covering all commits since its last pass.
+priv linear struct Reader {
+    path: str
+    index: u64
+    input: std.sync.Channel<ReadJob>
+    output: std.sync.Sink<ReadJob>
+}
+
+priv linear struct Lane {
+    jobs: std.sync.Sink<ReadJob>
+    thread: std.sys.Thread<()>
+}
+
+priv fn release_reader(move reader: Reader) {
+    let Reader { input, output, .. } = move reader
+    std.sync.Channel.release(move input)
+    std.sync.Sink.release(move output)
+}
+
+priv fn read_loop(reader: Reader) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let db = ftll.store.connect(reader.path,false)?
+    defer ftll.store.close(move db)
+    db.batch("PRAGMA query_only=ON")?
+    let clients: Map<u64,Connection> = Map.new()
+    loop {
+        let .Ok(job) = try reader.input.recv() else { return }
+        if job is .Changed {
+            let keys: Vec<u64> = []
+            for slot in clients.keys_view() {
+                if clients.get_view(slot) is .Some(conn) && !conn.feeds.is_empty() { keys.push(slot) }
+            }
+            for slot in keys {
+                if read_job(db,mut clients,.Refresh(slot))? is .Some(result) {
+                    if reader.output.send(.Read(move result)) is .Err(_) { return }
+                }
+            }
+            if reader.output.send(.CaughtUp(reader.index)) is .Err(_) { return }
+        } else if read_job(db,mut clients,job)? is .Some(result) {
+            if reader.output.send(.Read(move result)) is .Err(_) { return }
+        }
+    }
+}
+
+priv fn run_reader(move reader: Reader) needs { ftll.store.Sqlite } {
+    defer release_reader(move reader)
+    if (try read_loop(reader)).is_err() { reader.output.close() }
+}
+
+priv fn reader_lane(data: str, jobs: std.sync.Channel<ReadJob>, index: u64) -> Lane
+    needs { std.sys.Threads, ftll.store.Sqlite } fails { std.sys.IoError } {
+    let input = std.sync.Channel.new<ReadJob>(256)
+    let sender = input.sink()
+    errdefer std.sync.Sink.release(move sender)
+    let reader = Reader { path: std.path.join(data,DATABASE), index, input: move input, output: jobs.sink() }
+    let thread = match std.sys.Thread.spawn(move reader,{ move r => run_reader(move r) }) {
+        .Ok(handle) => move handle
+        .Err(error) => { release_reader(move error.arg); fail error.error }
+    }
+    Lane { jobs: move sender, thread: move thread }
+}
+
+priv fn close_lane(move lane: Lane) {
+    let Lane { jobs, thread } = move lane
+    jobs.close()
+    std.sync.Sink.release(move jobs)
+    std.sys.Thread.join(move thread)
+}
+
+priv fn route_read(lanes: Vec<Lane>, slot: u64, move job: ReadJob) fails { ftll.link.LinkError } {
+    if lanes[slot % lanes.len()].jobs.try_send(move job) is .Err(_) { fail ftll.link.LinkError.Closed }
+}
+
+priv fn notify_reader(mut run: Scheduler, lanes: Vec<Lane>, index: u64) fails { ftll.link.LinkError } {
+    if run.refreshing.contains(index) {
+        let _ = run.dirty.insert(index)
+        return
+    }
+    if lanes[index].jobs.try_send(.Changed) is .Err(_) { fail ftll.link.LinkError.Closed }
+    let _ = run.refreshing.insert(index)
+}

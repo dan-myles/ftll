@@ -24,34 +24,45 @@ priv fn backend_events(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Ch
     }
 }
 
-priv fn handle_job(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, job: ReadJob)
+priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, job: ReadJob)
     needs { ftll.store.Sqlite, MachineServices, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.link.LinkError } {
     let before = db.last_seq()?
     let now = std.sys.Clock.wall().ns / 1000000
     match job {
         .Done(done) => finished(mut run,db,listener,queue,done,now)?
         .Events(batch) => backend_events(mut run,db,queue,batch,now)?
-        _ => if read_job(db,mut run.clients,job)? is .Some(output) {
-            if output is .Command(slot,rpc,call) {
-                if submit(mut run,slot,rpc,call) is .Some(reply) { listener.deliver(move reply)? }
-            } else { listener.deliver(move output)? }
+        .Open(slot,_,_) => {
+            let _ = run.clients.insert(slot)
+            route_read(lanes,slot,job.clone())?
         }
+        .Left(slot) => {
+            let _ = run.clients.remove(slot)
+            route_read(lanes,slot,job.clone())?
+        }
+        .Heartbeat(slot) | .Request(slot,_,_) | .Refresh(slot) => route_read(lanes,slot,job.clone())?
+        .Read(output) => {
+            if output is .Command(slot,rpc,call) {
+                if run.clients.contains(slot) && submit(mut run,slot,rpc,call) is .Some(reply) { listener.deliver(move reply)? }
+            } else { listener.deliver(output.clone())? }
+        }
+        .CaughtUp(index) => {
+            let _ = run.refreshing.remove(index)
+            if run.dirty.contains(index) {
+                let _ = run.dirty.remove(index)
+                notify_reader(mut run,lanes,index)?
+            }
+        }
+        .Changed => fail ftll.store.Error.Invalid
     }
     schedule(mut run,db,listener,queue,now)?
     let check_queue = match job {
         .Events(batch) => for event in batch { if event.kind is .RunFinished { .. } { break true } } else { false }
-        .Done(_) | .Request(_,_,_) => true
+        .Done(_) | .Read(.Command(_,_,_)) => true
         _ => false
     }
     if check_queue { drain_one(mut run,db,queue,now)? }
     if db.last_seq()? == before { return }
-    let keys: Vec<u64> = []
-    for slot in run.clients.keys_view() {
-        if run.clients.get_view(slot) is .Some(conn) && !conn.feeds.is_empty() { keys.push(slot) }
-    }
-    for slot in keys {
-        if read_job(db,mut run.clients,.Refresh(slot))? is .Some(frames) { listener.deliver(move frames)? }
-    }
+    for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
 }
 
 // Run from the process entry thread. It is the sole database writer. The
@@ -68,10 +79,16 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         queue.close()
         Vec.drain_with(move workers) { move worker => std.sys.Thread.join(move worker) }
     }
+    let lanes = Vec.new_linear<Lane>()
+    defer {
+        listener.jobs.close()
+        Vec.drain_with(move lanes) { move lane => close_lane(move lane) }
+    }
+    for index in 0..4 { lanes.push_linear(reader_lane(data,listener.jobs,index)?) }
     let run = Scheduler { state: move state, agents: backend.is_some() }
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
     loop {
         let job = listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
-        handle_job(mut run,db,listener,queue,job)?
+        handle_job(mut run,lanes,db,listener,queue,job)?
     }
 }

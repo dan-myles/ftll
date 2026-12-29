@@ -8,7 +8,9 @@ priv struct WaitingCall {
 
 priv struct Scheduler {
     state: Orchestrator
-    clients: Map<u64,Connection> = Map.new()
+    clients: Set<u64> = Set.new()
+    refreshing: Set<u64> = Set.new()
+    dirty: Set<u64> = Set.new()
     pending: Map<ftll.protocol.RequestId,WaitingCall> = Map.new()
     waiting: std.VecDeque<ftll.protocol.RequestId> = std.VecDeque.new()
     delivering: Set<ftll.protocol.ThreadId> = Set.new()

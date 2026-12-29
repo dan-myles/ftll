@@ -38,7 +38,7 @@ typed data for transfer landing when needed.
 | src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. dispatch.blood attaches question files before dispatch. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
-| src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. service.blood refreshes subscriptions after commits. Large snapshots still share the SQLite owner. |
+| src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. service.blood refreshes subscriptions after commits. snapshots.blood assigns each peer to one of four native readers with independent query-only connections and coalesces refresh requests. |
 | src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. relay.blood drives readiness, heartbeat and reconnect for loopback TCP, pinned TLS and stdio. Missing paired QUIC, device lanes and backend health. |
 | tests/it/uplink.rs | uplink_tests.blood exercises role refusal, registration and scoped log delivery over a socket pair. Missing live reconnect tests. |
 | tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. server_tests.blood exercises the host over ephemeral loopback TCP and verifies shell delivery. |
@@ -71,4 +71,3 @@ restricted clients. Blood rejects the struct literal outside the package
 because restricted_pid, syncing, dirty and ids are private.
 
 needs ftll.link: Host needs the legacy JSON upgrade refusal supported by accept_client.
-ftll.store.Sqlite supports separate read handles as of c1009a979. Offloading snapshots is still pending.

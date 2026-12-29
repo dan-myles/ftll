@@ -35,3 +35,29 @@ test "the shared host wakes for a snapshot and rejects inbound construct roles" 
         assert response is .Err(.Refused(_))
     }
 }
+
+test "a native snapshot reader sees committed changes and never sees the writer's uncommitted project" {
+    provide { std.sys.Host, std.sys.Threads.Live, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let db = open_store(dir.path(),transfer_subject())?
+        defer ftll.store.close(move db)
+        let jobs = std.sync.Channel.new<ReadJob>(8)
+        defer std.sync.Channel.release(move jobs)
+        let lane = reader_lane(dir.path(),jobs,0)?
+        defer close_lane(move lane)
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        seed_thread(db)?
+        let request = r#"{"id":"list","request":{"kind":"command","command":"project.list"}}"#
+        assert lane.jobs.try_send(.Open(7,.Client,ftll.protocol.MAX_FRAME)).is_ok()
+        assert lane.jobs.try_send(.Request(7,1,std.bytes.of_str(request))).is_ok()
+        let .Ok(.Read(.Frames(7,first,false))) = jobs.recv_timeout(60000000000) else { fail ftll.store.Error.Invalid }
+        assert first[0] == answer(1,.Core(.Projects([])))
+        db.commit()?
+        assert lane.jobs.try_send(.Request(7,2,std.bytes.of_str(request))).is_ok()
+        let .Ok(.Read(.Frames(7,second,false))) = jobs.recv_timeout(60000000000) else { fail ftll.store.Error.Invalid }
+        let .Reply(2,bytes) = second[0] else { fail ftll.store.Error.Invalid }
+        assert std.text.from_utf8(bytes)?.contains("/src/app")
+    }
+}

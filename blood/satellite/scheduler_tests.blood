@@ -40,7 +40,9 @@ test "duplicate RPCs wait for one worker and replay the committed project" {
         schedule(mut state,db,host,queue,10)?
         assert state.active == 1
         let .Ok(job) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
-        handle_job(mut state,db,host,queue,job)?
+        let lanes = Vec.new_linear<Lane>()
+        defer Vec.drain_with(move lanes) { move lane => close_lane(move lane) }
+        handle_job(mut state,lanes,db,host,queue,job)?
         assert state.active == 0 && state.pending.is_empty()
         assert db.projects()?.len() == 1
         let .Some(receipt) = db.receipt(request.value)? else { fail ftll.store.Error.Invalid }
