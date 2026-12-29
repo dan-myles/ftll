@@ -1,0 +1,90 @@
+namespace ftll.satellite
+
+pub fn transfer_subject() -> ftll.store.Subject {
+    ftll.store.Subject { name: "transfer", legacy: [], steps: [
+        "CREATE TABLE IF NOT EXISTS transfer_out(thread TEXT PRIMARY KEY, transfer TEXT NOT NULL, to_machine TEXT NOT NULL, exported TEXT);
+         CREATE TABLE IF NOT EXISTS transfer_in(transfer TEXT PRIMARY KEY, thread TEXT NOT NULL, carried TEXT NOT NULL, note TEXT);"
+    ] }
+}
+
+pub fn check_move_id(id: str) fails { ftll.protocol.RpcError } {
+    if id.len() > 0 && id.len() <= 64 {
+        for i in 0..id.len() {
+            let c = std.text.byte(id,i)
+            if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 { continue }
+            fail ftll.protocol.RpcError.bad_request("Invalid move id")
+        }
+        return
+    }
+    fail ftll.protocol.RpcError.bad_request("Invalid move id")
+}
+
+priv fn move_conflict(move message: str) -> ftll.protocol.RpcError {
+    ftll.protocol.RpcError { code: .Conflict, message: move message }
+}
+
+priv fn held_move(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT transfer FROM transfer_out WHERE thread=?1",[.Text(thread.value.clone())])?
+}
+
+pub fn refuse_moving(db: ftll.store.Db, thread: ftll.protocol.ThreadId) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if held_move(db,thread)?.is_some() { fail move_conflict("This thread is moving") }
+}
+
+priv fn freeze_ready(db: ftll.store.Db, thread: ftll.protocol.ThreadId) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if db.thread(thread.value)?.is_none() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such thread" } }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')",[.Text(thread.value.clone())])? != 0 {
+        fail move_conflict("This thread is working. Stop it before moving it.")
+    }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM items WHERE thread=?1 AND status='running')",[.Text(thread.value.clone())])? != 0 {
+        fail move_conflict("Answer the pending request before moving this thread.")
+    }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM queue WHERE thread=?1)",[.Text(thread.value.clone())])? != 0 {
+        fail move_conflict("Messages wait in this thread's queue. Send or remove them first.")
+    }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM outbox WHERE thread=?1 AND failed IS NULL AND discarded=0 AND queued IS NULL AND stopped=0)",[.Text(thread.value.clone())])? != 0 {
+        fail move_conflict("A message's delivery isn't confirmed yet. Retry or discard it first.")
+    }
+}
+
+priv fn change_move(db: ftll.store.Db, command: ftll.protocol.TransferCommand, at: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    match command {
+        .Freeze { thread, transfer, to, .. } => {
+            check_move_id(transfer)?
+            if held_move(db,thread)? is .Some(id) {
+                if id == transfer { return }
+                fail move_conflict("This thread is already moving.")
+            }
+            freeze_ready(db,thread)?
+            let _ = append_event(db,.ThreadFrozen { thread: thread.clone(), transfer: transfer.clone(), to: to.clone() },at)?
+        }
+        .Thaw { thread, transfer } | .Release { thread, transfer } => {
+            check_move_id(transfer)?
+            let held = held_move(db,thread)?
+            if command is .Release { .. } {
+                let found = db.thread(thread.value)?.is_some()
+                if held.is_none() && !found { return }
+                if held != .Some(transfer.clone()) { fail move_conflict("This thread isn't moving away with that move.") }
+                if found { let _ = append_event(db,.ThreadDeleted { thread: thread.clone() },at)? }
+            }
+            if held == .Some(transfer.clone()) {
+                let _ = append_event(db,.ThreadThawed { thread: thread.clone(), transfer: transfer.clone() },at)?
+            }
+        }
+        _ => fail ftll.protocol.RpcError.bad_request("Expected freeze, release or thaw")
+    }
+}
+
+pub fn commit_move(db: ftll.store.Db, call: MachineCall, at: i64) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    call.authorize()?
+    let .Transfer(command) = call.command else { fail ftll.protocol.RpcError.bad_request("Expected a transfer") }
+    transact(db,call.request,{ =>
+        change_move(db,command,at) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(.Core(.Accepted))
+    })?
+}

@@ -1,0 +1,39 @@
+namespace ftll.satellite
+
+priv fn move_call(id: str, move command: ftll.protocol.TransferCommand) -> MachineCall {
+    MachineCall { peer: .Commander, request: ftll.protocol.RequestId { value: id.clone() }, command: .Transfer(move command) }
+}
+
+test "a move survives restart, stale commands and a lost reply" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let path = dir.join(DATABASE)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let freeze = move_call("freeze",.Freeze { thread: thread.clone(), transfer: "move-2", to: ftll.protocol.MachineId { value: "there" } })
+        let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        db.batch("BEGIN IMMEDIATE")?
+        let .Transfer(command) = freeze.command else { fail ftll.store.Error.Invalid }
+        change_move(db,command,2)?
+        db.rollback()
+        refuse_moving(db,thread)?
+        let saved = commit_move(db,freeze,3)?
+        assert saved.contains("accepted")
+        let reopened = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move reopened)
+        assert commit_move(reopened,freeze,4)? == saved
+        let _ = commit_move(reopened,move_call("old",.Thaw { thread: thread.clone(), transfer: "move-1" }),5)?
+        assert commit_move(reopened,move_call("wrong",.Release { thread: thread.clone(), transfer: "move-1" }),6)?.contains("conflict")
+        assert held_move(reopened,thread)? == .Some("move-2")
+        assert reopened.thread(thread.value)?.is_some()
+        assert reopened.last_seq()? == 3
+        let release = move_call("release",.Release { thread: thread.clone(), transfer: "move-2" })
+        assert commit_move(reopened,release,7)? == saved
+        assert commit_move(reopened,release,8)? == saved
+        assert reopened.thread(thread.value)?.is_none()
+        refuse_moving(reopened,thread)?
+        assert reopened.last_seq()? == 5
+    }
+}
