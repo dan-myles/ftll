@@ -97,8 +97,12 @@ pub fn Config.settle_machine(mut config: Config) needs { std.sys.Env, std.sys.Fs
     std.sys.Fs.write_durable(file,"${config.machine}\n",.Stable)?
 }
 
-pub fn lock(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dir)?
+pub fn lock(dir: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? {
+        let parent = std.path.parent(dir) ?? ""
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+        std.os.mkdir(dir,0o700) catch { e => if e.code != std.os.EEXIST { fail std.sys.io_of(e.code,dir) } }
+    }
     let fd = std.sys.Fs.open(std.path.join(dir,LOCK),.ReadWriteCreateNoFollow)?
     errdefer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.lock(fd,.ExclusiveNonBlocking)?

@@ -3,7 +3,7 @@ namespace ftll.satellite
 @derive(Copy, Eq)
 pub enum Adopted { Nothing, Moved, Both }
 
-pub fn adopt(parent: str) -> Adopted needs { std.sys.Fs, ftll.store.Sqlite } fails { std.sys.IoError, ftll.store.Error } {
+pub fn adopt(parent: str) -> Adopted needs { std.sys.Fs, std.os.Libc, ftll.store.Sqlite } fails { std.sys.IoError, ftll.store.Error } {
     let old = std.path.join(parent,DATABASE)
     if !std.sys.Fs.exists(old)? { return .Nothing }
     let dir = std.path.join(parent,SATELLITE)

@@ -1,7 +1,7 @@
 namespace ftll.satellite
 
 test "layout adoption checkpoints the log and preserves absolute workspace paths" {
-    provide { std.sys.Host, ftll.store.Sqlite } {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
         let root = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move root) ?? () }
         let parent = root.path()
@@ -24,6 +24,7 @@ test "layout adoption checkpoints the log and preserves absolute workspace paths
             assert result.is_none()
         }
         assert adopt(parent)? == .Moved
+        assert std.sys.Fs.lstat("$parent/satellite")?.mode & 0o777 == 0o700
         assert !std.sys.Fs.exists(old)?
         assert std.sys.Fs.read_text("$parent/satellite/blobs/a")? == "data"
         assert std.sys.Fs.exists("$parent/worktrees/p")?
