@@ -233,8 +233,8 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
                     }
                 }
                 desk.pages[i].attached = open
-                let requests = std.mem.replace(mut desk.pages[i].state.terminal_requests, [])
-                for request in move requests {
+                let pane_requests = std.mem.replace(mut desk.pages[i].state.terminal_requests, [])
+                for request in move pane_requests {
                     let thread = desk.pages[i].state.thread.clone()
                     let op: ftll.client.Op = match move request {
                         .Write(bytes) => .Input(move thread, move bytes)
@@ -269,6 +269,19 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
                 if !desk.pages[i].state.construct.pictures.is_empty() { submit_pictures(mut desk.pages[i].state, jobs, mut w) }
             }
+            if !snap && std.mem.replace(mut desk.pages[i].state.choose_attachments, false) {
+                let options = ui.desktop.OpenFileOptions { title: .Some("Attach files"), prompt: .Some("Attach"), allows_multiple: true }
+                match try ui.desktop.open_files(options) {
+                    .Ok(.Some(paths)) => for selected in move paths {
+                        let msg = Action.Page { id, msg: .Drop(move selected) }
+                        let _ = r.send(mut desk, id, move msg, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+                    }
+                    .Err(_) => desk.pages[i].state.problem = "Could not open the file picker"
+                    _ => ()
+                }
+                redraw = true
+            }
+            if !snap && voice_effects(mut desk.pages[i]) { redraw = true }
             if !snap && studio_window(mut studios, mut r, mut desk.pages[i], info.h, root) { redraw = true }
             if area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw {
                 r.invalidate(id)

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct App {
+    speech: Speech = Speech {}
     window_id: u64 = 1
     now_ms: i64 = 0
     tomorrow_nine_ms: Option<i64> = .None
@@ -62,6 +63,7 @@ pub struct App {
     quote: str = ""
     problem: str = ""
     draft: str = ""
+    choose_attachments: bool = false
     attachments: Vec<str> = []
     clipboard: Option<str> = .None
     connection: str = "Scripted client"
@@ -72,6 +74,7 @@ pub struct App {
 }
 
 pub enum Msg {
+    Voice(VoiceAction)
     Navigate(Route)
     CloseArea(Place)
     WatchThread(ftll.protocol.ThreadId)
@@ -94,6 +97,7 @@ pub enum Msg {
     Middle
     Context
     Edit(str)
+    Attach
     Drop(str)
     Submit
     Steer
@@ -134,6 +138,7 @@ pub enum Msg {
 }
 
 pub fn reset_thread(mut app: App) {
+    stop_voice(mut app)
     app.pending_submit = .None
     app.creating = .None
     app.terminal = .None
@@ -166,6 +171,7 @@ pub fn reset_thread(mut app: App) {
 
 pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
     match move msg {
+        .Voice(action) => voice_action(mut app, action, mut cmds)
         .Navigate(route) => navigate(mut app, move route, mut cmds)
         .CloseArea(place) => close_area(mut app, place, mut cmds)
         .WatchThread(thread) => watch_thread(mut app, move thread, mut cmds)
@@ -243,6 +249,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .Middle => { if app.demo { app.status = "Middle click" } else { toggle_terminal(mut app) } }
         .Context => { if app.demo { app.status = "Right click" }; app.context = !app.context }
+        .Attach => app.choose_attachments = true
         .Drop(path) => {
             if app.attachments.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments" }
             else if !app.attachments.contains(path) { app.attachments.push(move path) }

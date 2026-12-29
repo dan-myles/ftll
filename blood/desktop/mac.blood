@@ -17,6 +17,15 @@ pub extern service Cocoa {
     fn drain(pool: u64) = "objc_autoreleasePoolPop"
     fn sel_register(name: std.ffi.CStr) -> Selector = "sel_registerName"
     fn get_class(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    @objc_class("NSSpeechSynthesizer") fn synthesizer() -> Class
+    @objc("startSpeakingString:") fn speak(obj: Object, words: Object) -> u8
+    @objc("rate") fn rate(obj: Object) -> f32
+    @objc("setRate:") fn set_rate(obj: Object, speed: f32)
+    @objc("isSpeaking") fn speaking(obj: Object) -> u8
+    @objc("stopSpeaking") fn silence(obj: Object)
+    @objc("pauseSpeakingAtBoundary:") fn pause(obj: Object, boundary: u64)
+    @objc("continueSpeaking") fn resume(obj: Object)
+    @objc("action") fn action(obj: Object) -> Selector
     @objc_class("NSAlert") fn alert() -> Class
     @objc("setMessageText:") fn message(obj: Object, title: Object)
     @objc("setInformativeText:") fn explain(obj: Object, text: Object)

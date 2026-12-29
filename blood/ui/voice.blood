@@ -1,0 +1,152 @@
+namespace ftll.ui
+
+@derive(Copy)
+pub enum VoiceAction {
+    Copy(u64)
+    Read(u64)
+    Stop
+    Pause
+    Speed
+    Check(u64)
+    Dictate(ui.Id)
+}
+
+pub enum VoiceEffect {
+    Speak(str)
+    Stop
+    Pause(bool)
+    Rate(f32)
+    Check
+    Dictate
+}
+
+pub struct Speech {
+    generation: u64 = 0
+    reading: Option<u64> = .None
+    paused: bool = false
+    speed: u64 = 0
+    words: u64 = 0
+    spoken: f32 = 0.0
+    base: f32 = 180.0
+    last: u64 = 0
+    effects: Vec<VoiceEffect> = []
+}
+
+priv fn speech_speed(speed: u64) -> f32 {
+    match speed { 1 => 1.25, 2 => 1.5, 3 => 0.75, _ => 1.0 }
+}
+
+priv fn reply_footer(mut t: Transcript, run: ftll.protocol.RunId) {
+    let end = t.messages.len()
+    let i = end
+    while i > 0 {
+        i -= 1
+        if t.messages[i].turn != .Some(run.clone()) { return }
+        if t.messages[i].reply.is_none() { continue }
+        t.messages[i].push(Line { text: "", kind: .Footer })
+        sync_height(mut t, i)
+        return
+    }
+}
+
+priv fn stop_voice(mut app: App) {
+    if app.speech.reading.is_none() { return }
+    app.speech = Speech { generation: app.speech.generation + 1 }
+    app.speech.effects.push(.Stop)
+}
+
+priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
+    if row >= t.messages.len() { return "" }
+    let run = t.messages[row].reply
+    let text = ""
+    let last: u64 = 0
+    let count: u64 = 0
+    let i = row
+    if run.is_some() {
+        while i > 0 && t.messages[i - 1].turn == run { i -= 1 }
+    }
+    for index in i..=row {
+        if t.messages[index].reply != run { continue }
+        for block in t.messages[index].blocks {
+            if block.kind == .Footer || block.kind == .Rule || block.kind == .Disclosure { continue }
+            if !speak {
+                if block.kind == .CodeHeader { continue }
+                if !text.is_empty() { text.push("\n") }
+                text.push(block.text)
+                continue
+            }
+            if block.kind == .Code || block.hidden { continue }
+            let words = if block.kind == .CodeHeader { "A code block in ${block.text}." } else { block.text.clone() }
+            for c in words.chars() {
+                if count == 20000 {
+                    if last > 0 { return text[0..last].clone() }
+                    return move text
+                }
+                std.text.push_char(mut text, c)
+                if c == 46 || c == 33 || c == 63 { last = text.len() }
+                count += 1
+            }
+            text.push(" ")
+        }
+    }
+    if speak { text.trim().clone() } else { move text }
+}
+
+priv fn voice_action(mut app: App, action: VoiceAction, mut cmds: ui.Cmds<Msg>) {
+    match action {
+        .Copy(row) => app.clipboard = .Some(reply_text(app.transcript, row, false))
+        .Read(row) => {
+            if app.speech.reading == .Some(row) { stop_voice(mut app); return }
+            let words = reply_text(app.transcript, row, true)
+            if words.is_empty() { return }
+            app.speech = Speech { generation: app.speech.generation + 1, reading: .Some(row), last: std.perf.now_ns() }
+            let space = true
+            for c in words.chars() {
+                let blank = c <= 32
+                if space && !blank { app.speech.words += 1 }
+                space = blank
+            }
+            app.speech.effects.push(.Speak(move words))
+            cmds.after(std.time.millis(250), .Voice(.Check(app.speech.generation)))
+        }
+        .Stop => stop_voice(mut app)
+        .Pause => {
+            app.speech.generation += 1
+            app.speech.paused = !app.speech.paused
+            app.speech.last = std.perf.now_ns()
+            app.speech.effects.push(.Pause(app.speech.paused))
+            if !app.speech.paused { cmds.after(std.time.millis(250), .Voice(.Check(app.speech.generation))) }
+        }
+        .Speed => {
+            app.speech.speed = (app.speech.speed + 1) % 4
+            app.speech.effects.push(.Rate(app.speech.base * speech_speed(app.speech.speed)))
+        }
+        .Check(generation) => {
+            if generation != app.speech.generation { return }
+            if app.speech.reading.is_none() || app.speech.paused { return }
+            let now = std.perf.now_ns()
+            let seconds = (now - app.speech.last).to_f32() / 1000000000.0
+            app.speech.last = now
+            app.speech.spoken += seconds * app.speech.base * speech_speed(app.speech.speed) / 60.0
+            app.speech.effects.push(.Check)
+            cmds.after(std.time.millis(250), .Voice(.Check(app.speech.generation)))
+        }
+        .Dictate(field) => { cmds.focus(field); app.speech.effects.push(.Dictate) }
+    }
+}
+
+priv fn transport(app: App, mut v: ui.View<Msg>) {
+    let s = app.speech
+    if s.reading.is_none() { return }
+    let t = app.theme
+    v.row("speech", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        icon_button(mut v, t, "play", if s.paused { ftll.design.GLYPH_INLINE_PLAY } else { ftll.design.GLYPH_INLINE_PAUSE },
+            if s.paused { "Resume reading" } else { "Pause reading" }, .Voice(.Pause))
+        ftll.design.label(mut v, t, "label", "Read aloud", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.meter(mut v, t, "progress", s.spoken / std.num.max(1, s.words).to_f32(), t.ink, t.line_strong)
+        v.spacer("gap", .Fill, .Hug)
+        let speeds = ["1×", "1.25×", "1.5×", "0.75×"]
+        ftll.design.button(mut v, t, "speed", speeds[s.speed], .Voice(.Speed))
+        icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop reading", .Voice(.Stop))
+    }
+}

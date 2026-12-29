@@ -96,8 +96,9 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         v.on_key(.Enter, ui.Mods {}, files_composer_enter(app))
         v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
+        let field = v.scope_id().child("draft")
         v.row("controls", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.icon(mut v, "attach", ftll.design.GLYPH_PLUS, t.ink2)
+            icon_button(mut v, t, "attach", ftll.design.GLYPH_PLUS, "Attach files", .Attach)
             v.row("model", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
                 ftll.design.label(mut v, t, "name", if app.model.is_empty() { "Model" } else { app.model.clone() }, ftll.design.TEXT_CAPTION, t.ink)
                 ftll.design.icon(mut v, "model-list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
@@ -128,6 +129,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             v.spacer("fill", .Fill, .Hug)
             let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 })
             if width >= ftll.design.SIZE_PROSE { context_usage(app, mut v) }
+            icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
             let filled = !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
             if filled || app.run.is_none() { delivery_button(mut v, t, false, filled && app.pending_submit.is_none() && app.creating.is_none()) }
             if app.run.is_some() { delivery_button(mut v, t, true, true) }
@@ -169,6 +171,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
             if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
             files_inline(app, mut v)
             queue_view(app, mut v)
+            transport(app, mut v)
             composer(app, mut v)
         }
         if !app.terminal_hidden && app.terminal is .Some(pane) {

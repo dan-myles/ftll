@@ -68,7 +68,8 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs |  | Missing |
 | thread/images.rs | images.blood, scenes.blood, viewport.blood | Partial |
-| thread/items.rs | client.blood, delivery.blood, viewport.blood | Partial |
+| speech.rs | voice.blood, ../desktop/speech.blood | Partial. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
+| thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood | Partial |
 | thread/links.rs | markdown.blood | Partial |
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood | Partial |

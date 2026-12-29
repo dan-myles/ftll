@@ -35,9 +35,12 @@ priv fn sidebar(mut app: ftll.ui.App) {
     }
 }
 
-priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client } {
+priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client, Cocoa } {
     if update is .Ended(watch) { let _ = desk.watching.remove(watch) }
-    if update is .Connected(true) { desk.watching.clear() }
+    if update is .Connected(true) {
+        desk.watching.clear()
+        for i in 0..desk.pages.len() { stop_synth(mut desk.pages[i]) }
+    }
     match move update {
         .Shell(snapshot) => {
             desk.store.reset(snapshot.clone())

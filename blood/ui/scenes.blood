@@ -41,6 +41,11 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "transcript" { return .Some(transcript_scene(dark)) }
+    if name == "read-aloud" {
+        let .Some(app) = scene("composer-idle", dark) else { return .None }
+        reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
+        return .Some(move app)
+    }
     if name == "markdown-cases" {
         let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Markdown", model: "Construct" }
         app.transcript.push(markdown(markdown_sample()))

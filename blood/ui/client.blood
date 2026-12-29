@@ -176,6 +176,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                         sync_height(mut app.transcript, row)
                     }
                 }
+                reply_footer(mut app.transcript, run)
                 app.models.accounts.running = .None
                 app.stopped = outcome_ is .Interrupted
                 app.run = .None
@@ -204,6 +205,8 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
         .TodoList { todos } => single(Line { text: "${todos.len()} tasks" })
         .Usage => return
     }
+    message.turn = item.run.clone()
+    if item.body is .AssistantMessage { message.reply = item.run.clone() }
     app.ordinals.insert(item.id.clone(), item.ordinal)
     if item.status is .Running { app.run = item.run.clone() }
     if app.items.lookup(item.id) is .Some(row) {
@@ -244,6 +247,7 @@ priv fn sync_height(mut transcript: Transcript, row: u64) {
 
 pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     if snapshot.thread.id != app.thread { return }
+    stop_voice(mut app)
     app.transcript = Transcript { host: app.transcript.host }
     app.items.clear()
     app.ordinals.clear()
@@ -254,7 +258,15 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         queue: snapshot.queue.clone(), usage: snapshot.usage,
         session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
     }
-    for item in snapshot.items { upsert(mut app, item) }
+    let completed: Map<ftll.protocol.RunId, bool> = Map.new()
+    for run in snapshot.runs { if !(run.status is .Running) { completed.insert(run.id.clone(), true) } }
+    for i in 0..snapshot.items.len() {
+        let item = snapshot.items[i]
+        upsert(mut app, item)
+        if item.run is .Some(id) && completed.contains(id) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
+            reply_footer(mut app.transcript, id)
+        }
+    }
     if app.project_id != snapshot.thread.project { app.models = Models {} }
     app.runtime_mode = snapshot.thread.runtime_mode
     app.models.accounts = ThreadAccounts {
