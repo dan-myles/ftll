@@ -39,6 +39,7 @@ pub fn start_selection(mut t: Transcript, p: Point, clicks: u32) {
 }
 
 pub fn toggle_detail(mut t: Transcript, p: Point) {
+    t.revision += 1
     let expanded = !t.messages[p.row].blocks[p.block].expanded
     let old = std.mem.replace(mut t.messages[p.row].blocks[p.block].text, "")
     let next = std.mem.replace(mut t.messages[p.row].blocks[p.block].detail, move old)

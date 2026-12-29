@@ -114,7 +114,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
     let active = current(app.find) == .Some(Point { row: i, block: k }) && app.find.query == app.find.searched && app.find.revision == app.transcript.revision
     let style = if active { ui.Style { bg: .Some(theme.text_select) } }
-        else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+        else if line.review.is_some() || (line.call.is_some() && k > 0 && app.transcript.messages[i].reply.is_some()) || line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
     let count = (app.transcript.height / w.font.line_height).to_u64() + 2
@@ -164,7 +164,17 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             return
         }
         for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
-        if line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || (line.kind == .Command && line.passed) {
+        if line.call is .Some(info) { call_icons(mut v, theme, line, info) }
+        if line.review is .Some(run) {
+            v.row("changes", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)
+                v.spacer("fill", .Fill, .Hug)
+                ftll.design.button(mut v, theme, "review", "Review", .Navigate(Route {
+                    area: .Git, place: .Panel, path: "turn/${run.value}"
+                }), ftll.design.Button { tone: .Quiet })
+            }
+        }
+        if line.review.is_none() && (line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || (line.kind == .Command && line.passed)) {
             v.row("status", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: w.paragraph_gap } }) { mut v =>
                 if line.kind == .Disclosure || line.kind == .Thought {
                     ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)
@@ -208,7 +218,7 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
                 while row <= last {
                     let i = row
                     row += 1
-                    if t.messages[i].folded {
+                    if t.messages[i].folded || t.messages[i].folded_by.is_some() {
                         row = t.heights.seek(t.heights.top(i))
                         if row <= i { break }
                         continue

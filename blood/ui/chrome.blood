@@ -50,9 +50,10 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
     let find = v.scope_id().child("body").child("find").child("query")
     let width = thread_width(app, v.width())
     let branch = app.git.workspace.current
-    let show_branch = !branch.is_empty() && width >= 420.0 && app.git.thread == app.thread.value
+    let busy = files_waiting(app) || app.run.is_some()
+    let show_branch = !branch.is_empty() && width >= (if busy { 515.0 } else { 410.0 }) && app.git.thread == app.thread.value
     let compact = width < 540.0
-    v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
+    v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 }, pad: ui.Insets.xy(if compact { ftll.design.SPACE_X2 } else { ftll.design.SPACE_X5 }, 0.0) }) { mut v =>
         if !app.sidebar && !tabbed(app, v.width()) { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
         if tabbed(app, v.width()) {
             ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
@@ -62,10 +63,10 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "name", "Home", ftll.design.TEXT_BAR_TITLE, t.ink)
             v.describe_heading()
         } else {
-            if !compact {
+            if width >= 345.0 {
                 ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
                 let project = t.font(ftll.design.TEXT_UI)
-                v.text_box("project", app.project, .Fixed(std.num.min(96.0, v.measure_text(app.project, project) + 1.0)), .Fixed(project.line_height),
+                v.text_box("project", app.project, .Fixed(std.num.min(if compact { 32.0 } else { 96.0 }, v.measure_text(app.project, project) + 1.0)), .Fixed(project.line_height),
                     v.style(ui.Style { font: project, color: .Some(t.ink2) }))
                 ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
             }
@@ -95,7 +96,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         }
         if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if show_branch {
-            v.row("branch", ui.Box { w: .Fixed(if compact { 112.0 } else { 188.0 }), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.row("branch", ui.Box { w: .Fixed(if compact { 96.0 } else { 188.0 }), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.icon(mut v, "git", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
                 let font = t.font(ftll.design.FONT_META)
                 v.text_box("name", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
@@ -105,8 +106,8 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             v.describe_click_label("Change branch")
         }
         if !compact { machine_thread_controls(app,mut v) }
-        if !compact || !show_branch { icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find)) }
-        if !compact || !show_branch { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen)) }
+        if width >= 288.0 { icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find)) }
+        if width >= 320.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen)) }
         let overview = app.transcript.manager && app.nav.page.is_none() && app.nav.panel.is_none()
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, if overview { "Swarm overview" } else { "Toggle panel" },
             if app.nav.panel.is_some() { .CloseArea(.Panel) }

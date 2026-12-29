@@ -68,7 +68,7 @@ priv fn reply_text(t: Transcript, row: u64, speak: bool) -> str {
     for index in i..=row {
         if t.messages[index].reply != run { continue }
         for block in t.messages[index].blocks {
-            if block.kind == .Footer || block.kind == .Rule || block.kind == .Disclosure { continue }
+            if block.call.is_some() || block.kind == .Footer || block.kind == .Rule || block.kind == .Disclosure { continue }
             if !speak {
                 if block.kind == .CodeHeader { continue }
                 if !text.is_empty() { text.push("\n") }

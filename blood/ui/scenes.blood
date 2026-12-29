@@ -86,6 +86,21 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
         connection_ready(mut app.preferences, "Iris", .Local, .Some(1), mut cmds)
         return .Some(move app)
     }
+    if name == "thread-tools" || name == "thread-tools-open" {
+        let app = App { thread: ftll.protocol.ThreadId { value: "herbs" }, theme: ftll.design.theme(dark), status: "Append Basil to herbs.txt", project: "Garden",
+            project_id: ftll.protocol.ProjectId { value: "garden" }, model: "gateway/claude-haiku-5-5",
+            started: 64800000, now_ms: 64855000, run: .Some(ftll.protocol.RunId { value: "r1" }) }
+        item(mut app, .UserMessage { text: "Read herbs.txt. Append Basil on a new line, then stop." })
+        item(mut app, .Tool { name: "read", input: r#"{"filePath":"/garden/herbs.txt"}"#, output: .Some("Mint") })
+        item(mut app, .FileChange { path: "herbs.txt", diffs: [ftll.protocol.FilePatch {
+            path: "herbs.txt", patch: "@@ -1 +1,2 @@\n Mint\n+Basil", additions: 1, deletions: 0
+        }] })
+        item(mut app, .ApprovalRequest { action: "edit", resources: ["herbs.txt"], approval: ftll.protocol.ApprovalId { value: "permission" }, decision: .Some(.Once) })
+        item(mut app, .AssistantMessage { text: "I added Basil on a new line after Mint in `herbs.txt`.", streaming: false })
+        apply(mut app, .Core(.RunFinished { thread: app.thread.clone(), run: ftll.protocol.RunId { value: "r1" }, outcome_: .Completed }))
+        if name == "thread-tools-open" { fold_calls(mut app.transcript, 1) }
+        return .Some(move app)
+    }
     if name == "transcript" { return .Some(transcript_scene(dark)) }
     if name == "conversation-attachment" {
         let .Some(app) = scene("composer-idle", dark) else { return .None }

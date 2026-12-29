@@ -242,7 +242,10 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                         return
                     }
                 }
-                if line.kind == .Disclosure {
+                if line.fold_end > 0 {
+                    fold_calls(mut app.transcript, p.row)
+                    refresh(mut app)
+                } else if line.kind == .Disclosure {
                     if p.block == 0 && app.transcript.messages[p.row].wake { hub_toggle(mut app.transcript, p.row) }
                     else {
                         disclose(mut app.transcript.messages[p.row], p.block)

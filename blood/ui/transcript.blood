@@ -17,6 +17,9 @@ pub struct Line {
     image: Option<ui.ImageId> = .None
     detail: str = ""
     kind: Kind = .Body
+    call: Option<Call> = .None
+    fold_end: u64 = 0
+    review: Option<ftll.protocol.RunId> = .None
     passed: bool = false
     spans: Vec<syntax.Span> = []
     links: Vec<Link> = []
@@ -34,6 +37,7 @@ pub struct Message {
     wake: bool = false
     background: bool = false
     folded: bool = false
+    folded_by: Option<u64> = .None
     author: bool = false
     time: str = ""
     turn: Option<ftll.protocol.RunId> = .None
@@ -88,6 +92,7 @@ pub fn Transcript.selected_text(t: Transcript) -> str {
     let (a, b) = ordered(t)
     let result = ""
     for i in a.row..std.num.min(b.row + 1, t.messages.len()) {
+        if t.messages[i].folded_by.is_some() { continue }
         let first = if a.row == i { a.block } else { 0 }
         let end = t.messages[i].blocks.len()
         let separator = false

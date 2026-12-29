@@ -64,7 +64,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/session.rs | terminal.blood, scripted_terminal.blood | Partial |
 | terminal/view.rs | chrome.blood | Partial |
 | theme.rs | ../design/theme.blood | Partial |
-| thread/diff.rs |  | Missing |
+| thread/diff.rs | tool_rows.blood, area_git.blood | Partial. Changed files, line counts and turn-scoped Review. Per-file drilldown still differs. |
 | thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs |  | Missing |
 | thread/images.rs | images.blood, scenes.blood, viewport.blood | Partial |
@@ -73,7 +73,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/links.rs | markdown.blood | Partial |
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
-| thread/output.rs |  | Missing |
+| thread/output.rs | tool_rows.blood, selection.blood | Partial. Plain expanded output. Missing terminal styling and output tail controls. |
 | thread/quote.rs | composer.blood | Partial |
 | thread/recovery.rs |  | Missing |
 | thread/scenes.rs | scenes.blood | Partial |
@@ -81,7 +81,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/state.rs | transcript.blood, selection.blood | Partial |
 | thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | thread/timeline.rs | layout.blood, heights.blood, selection.blood | Partial. Wrapped lists use the same marker advance for drawing and selection. |
-| thread/tools.rs | viewport.blood | Partial |
+| thread/tools.rs | tool_rows.blood, viewport.blood, client.blood | Partial. Tool arguments, status, duration, expandable output and finished call groups. Nested tool metadata, images and folding thresholds still differ. |
 | widgets/confirm.rs |  | Missing |
 | widgets/menu.rs |  | Missing |
 | widgets/mod.rs |  | Missing |

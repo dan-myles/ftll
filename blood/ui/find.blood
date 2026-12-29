@@ -43,6 +43,11 @@ priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
     search(mut app.find, app.transcript, back)
     let .Some(p) = current(app.find) else { return }
     hub_reveal(mut app.transcript, p.row)
+    if app.transcript.messages[p.row].folded_by is .Some(row) { fold_calls(mut app.transcript, row) }
+    if p.block > 0 && app.transcript.messages[p.row].blocks[0].fold_end > 0 && !app.transcript.messages[p.row].blocks[0].expanded {
+        fold_calls(mut app.transcript, p.row)
+    }
+    app.find.revision = app.transcript.revision
     for i in 0..p.block {
         let line = app.transcript.messages[p.row].blocks[i]
         if line.kind == .Disclosure && !line.expanded && line.until > p.block {

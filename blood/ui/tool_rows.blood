@@ -1,0 +1,218 @@
+namespace ftll.ui
+
+pub struct Call {
+    glyph: str
+    result: str
+    failed: bool = false
+    operation: bool = false
+    paths: Vec<str> = []
+    counts: Vec<(u64, u64)> = []
+    added: u64 = 0
+    removed: u64 = 0
+}
+
+priv fn elapsed_work(ms: i64) -> str {
+    if ms < 1000 { return "${ms}ms" }
+    if ms >= 60000 { return "${ms / 60000}m ${ms / 1000 % 60}s" }
+    if ms % 1000 == 0 { return "${ms / 1000}s" }
+    "${ms / 1000}.${ms % 1000 / 100}s"
+}
+
+priv fn call_argument(input: std.json.Value, keys: [str]) -> str {
+    for key in keys {
+        if input.get_view(key) is .Some(value) && value.as_str() is .Some(s) && !s.is_empty() { return s.clone() }
+    }
+    ""
+}
+
+priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
+    let running = item.status is .Running
+    let failed = item.status is .Failed
+    let info = Call { glyph: ftll.design.GLYPH_WRENCH, operation: item.body is .Tool || item.body is .CommandExecution, failed, result: if failed { "Failed" } else if running { "Running" } else { "Done" } }
+    let verb = ""
+    let target = ""
+    let detail = ""
+    match item.body {
+        .CommandExecution { command, output, exit_code } => {
+            info.glyph = ftll.design.GLYPH_TERMINAL
+            verb = if running { "Running" } else { "Ran" }
+            target = command.clone()
+            detail = command.clone()
+            if output is .Some(s) { detail.push("\n"); detail.push(s) }
+            if exit_code is .Some(code) {
+                info.failed = failed || code != 0
+                info.result = if code == 0 && !failed { "Passed" } else { "Exit $code" }
+            }
+        }
+        .FileChange { path, diffs } => {
+            info.glyph = ftll.design.GLYPH_PENCIL
+            verb = if running { "Editing" } else { "Edited" }
+            target = path.clone()
+            for diff in diffs {
+                info.paths.push(diff.path.clone())
+                info.counts.push((diff.additions.to_u64(), diff.deletions.to_u64()))
+                info.added += diff.additions.to_u64()
+                info.removed += diff.deletions.to_u64()
+                if !detail.is_empty() { detail.push("\n") }
+                detail.push(diff.patch)
+            }
+            if diffs.is_empty() && !failed && !running { info.paths.push(path.clone()) }
+            if detail.is_empty() { detail = path.clone() }
+        }
+        .ApprovalRequest { action, resources, decision, diff, .. } => {
+            info.glyph = ftll.design.GLYPH_SHIELD
+            verb = "Permission"
+            target = action.clone()
+            info.result = if decision is .Some(.Reject) { "Denied" } else if decision.is_some() { "Allowed" } else { "Closed" }
+            for file in resources { detail.push("$file\n") }
+            if diff is .Some(s) { detail.push(s) }
+        }
+        .Tool { name, input, output, .. } => {
+            let args = std.json.Value.parse(input) ?? .Null
+            detail = input.clone()
+            if output is .Some(s) { detail.push("\n"); detail.push(s) }
+            match name {
+                "read" | "view" | "edit" | "write" => {
+                    let edit = name == "edit" || name == "write"
+                    info.glyph = if edit { ftll.design.GLYPH_PENCIL } else { ftll.design.GLYPH_FILE_TEXT }
+                    verb = if edit { if running { "Editing" } else { "Edited" } } else if running { "Reading" } else { "Read" }
+                    target = call_argument(args, ["filePath", "file_path", "path"])
+                }
+                "grep" | "search" | "websearch" | "codesearch" => {
+                    info.glyph = ftll.design.GLYPH_SEARCH
+                    verb = if running { "Searching" } else { "Searched" }
+                    target = call_argument(args, ["pattern", "query"])
+                    let path = call_argument(args, ["path", "include"])
+                    if !path.is_empty() { target.push(" in $path") }
+                }
+                "glob" | "list" | "ls" => {
+                    verb = if running { "Listing" } else { "Listed" }
+                    target = call_argument(args, ["pattern", "path"])
+                }
+                "fetch" | "webfetch" => {
+                    verb = if running { "Fetching" } else { "Fetched" }
+                    target = call_argument(args, ["url"])
+                }
+                _ => { verb = if running { "Using" } else { "Used" }; target = name.clone() }
+            }
+        }
+        _ => return single(Line { text: "" })
+    }
+    if item.started_at is .Some(start) && item.ended_at is .Some(end) && end > start {
+        info.result.push(" · ${elapsed_work(end - start)}")
+    }
+    if target.starts_with("/") && !(item.body is .CommandExecution) {
+        let components = target.split("/")
+        for part in components { if !part.is_empty() { target = part.clone() } }
+    }
+    if (try target.find("\n")).ok() is .Some(n) { target = target[0..n].clone() }
+    if target.len() > 256 { target = target[0..target.floor_char_boundary(256)].clone(); target.push("…") }
+    if !target.is_empty() { verb.push("  $target") }
+    single(Line { text: move verb, kind: .Command, detail, call: .Some(move info) })
+}
+
+// Keep the protocol item index stable. Only the first row gains a summary.
+// The other rows remain searchable, with zero height while folded.
+priv fn fold_calls(mut t: Transcript, row: u64) {
+    let end = t.messages[row].blocks[0].fold_end
+    if end <= row || end > t.messages.len() { return }
+    let show = !t.messages[row].blocks[0].expanded
+    t.messages[row].blocks[0].expanded = show
+    t.messages[row].blocks[1].hidden = !show
+    let h = if show { ui.engine.height_units(estimate(t.messages[row].blocks[1])) } else { 0 }
+    t.messages[row].blocks[1].layout = Wrap {}
+    t.messages[row].heights.set(1, h)
+    sync_height(mut t, row)
+    for i in row + 1..end {
+        t.messages[i].folded_by = if show { .None } else { .Some(row) }
+        sync_height(mut t, i)
+    }
+    t.revision += 1
+}
+
+priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
+    let end = t.messages.len()
+    let first = end
+    while first > 0 && t.messages[first - 1].turn == .Some(run.clone()) { first -= 1 }
+    let files: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    let additions: Vec<u64> = []
+    let deletions: Vec<u64> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    let timed = false
+    let reply = end
+    let i = first
+    while i < end {
+        if t.messages[i].reply.is_some() { reply = i }
+        if t.messages[i].blocks[0].fold_end != 0 || t.messages[i].blocks[0].call.is_none() { i += 1; continue }
+        let row = i
+        let failed = false
+        let calls: u64 = 0
+        while i < end {
+            let .Some(call) = t.messages[i].blocks[0].call else { break }
+            failed = failed || call.failed
+            if call.operation { calls += 1 }
+            for k in 0..call.paths.len() {
+                let path = call.paths[k]
+                let index = files.lookup(path) ?? names.len()
+                if index == names.len() {
+                    files.insert(path.clone(), index)
+                    names.push(path.clone())
+                    additions.push(0)
+                    deletions.push(0)
+                }
+                if k < call.counts.len() {
+                    let (a, d) = call.counts[k]
+                    additions[index] += a
+                    deletions[index] += d
+                }
+            }
+            added += call.added
+            removed += call.removed
+            i += 1
+        }
+        let count = if calls == 1 { "1 tool call" } else { "$calls tool calls" }
+        if i - row == 1 || failed || calls == 0 { continue }
+        let label = if ms > 0 && !timed { "Worked for ${elapsed_work(ms)} · $count" } else { count.clone() }
+        timed = true
+        let original = std.mem.replace(mut t.messages[row].blocks[0], Line {
+            text: move label, kind: .Command, fold_end: i, expanded: true,
+            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, result: "" })
+        })
+        t.messages[row].push(move original)
+        fold_calls(mut t, row)
+    }
+    if reply < end && !files.is_empty() {
+        let label = if files.len() == 1 { "1 file changed" } else { "${files.len()} files changed" }
+        if added + removed > 0 { label.push("   +$added  −$removed") }
+        let head = t.messages[reply].blocks.len()
+        t.messages[reply].push(Line { text: move label, kind: .Disclosure, review: .Some(run.clone()), until: head + names.len() + 2, expanded: true })
+        for n in 0..names.len() {
+            let name = names[n].clone()
+            for part in names[n].split("/") { if !part.is_empty() { name = part.clone() } }
+            let result = if additions[n] + deletions[n] > 0 { "+${additions[n]}  −${deletions[n]}" } else { "" }
+            t.messages[reply].push(Line { text: move name, kind: .Command, call: .Some(Call {
+                glyph: ftll.design.GLYPH_FILE_TEXT, result
+            }) })
+        }
+        let sentinel = t.messages[reply].blocks.len()
+        t.messages[reply].push(Line { text: "", hidden: true })
+        t.messages[reply].heights.set(sentinel, 0)
+        sync_height(mut t, reply)
+    }
+}
+
+priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: Call) {
+    let w = line.layout
+    v.row("call", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap } }) { mut v =>
+        ftll.design.icon(mut v, "mark", info.glyph, t.ink2)
+        v.spacer("fill", .Fill, .Hug)
+        if !info.result.is_empty() && !line.expanded {
+            ftll.design.label(mut v, t, "result", info.result, ftll.design.TEXT_CAPTION, if info.failed { t.failure } else { t.ink2 })
+        }
+        if !line.detail.is_empty() || line.fold_end > 0 {
+            ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, t.ink3)
+        }
+    }
+}
