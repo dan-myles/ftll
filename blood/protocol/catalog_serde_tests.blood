@@ -1,0 +1,35 @@
+namespace ftll.protocol.catalog
+
+test "serde catalog Command" {
+    for line in [
+        r#"{"command":"catalog.exposed"}"#,
+        r#"{"command":"catalog.test","name":"example"}"#,
+        r#"{"command":"catalog.to_executor","name":"example"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde catalog Reply" {
+    for line in [
+        r#"{"reply":"catalog.exposures","exposed":{}}"#,
+        r#"{"reply":"catalog.tested","tools":[]}"#,
+        r#"{"reply":"catalog.exposed","exposed":{"app":"example","slug":"example","at":1},"tools":[]}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde catalog Event" {
+    for line in [
+        r#"{"event":"catalog.exposed","name":"example","exposed":{"app":"example","slug":"example","at":1}}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

@@ -1,0 +1,57 @@
+namespace ftll.protocol.catalog
+
+@derive(std.Json)
+pub struct Exposed {
+    pub app: str,
+    pub slug: str,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json)
+pub struct Tool {
+    pub name: str,
+    @std.Json(omit_empty) pub description: str = "",
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "catalog.exposed")
+    Exposed,
+    @std.Json(rename: "catalog.test")
+    Test {
+        name: str,
+    },
+    @std.Json(rename: "catalog.to_executor")
+    ToExecutor {
+        name: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "catalog.exposures")
+    Exposures {
+        exposed: Map<str, Exposed>,
+    },
+    @std.Json(rename: "catalog.tested")
+    Tested {
+        tools: Vec<Tool>,
+    },
+    @std.Json(rename: "catalog.exposed")
+    Exposed {
+        exposed: Exposed,
+        tools: Vec<str>,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "catalog.exposed")
+    Exposed {
+        name: str,
+        exposed: Exposed,
+    },
+}
