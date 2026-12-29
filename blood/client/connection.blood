@@ -403,7 +403,7 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
                 emit(out, .FeedStopped(handle, reason.message.clone()))?
             }
         } else if flight.purpose is .Command(origin, _) {
-            let _ = state.pending.remove(flight.id)
+            let _ = state.pending.shift_remove(flight.id)
             emit(out, .Failed(origin.clone(), reason.message.clone()))?
         } else { emit(out, .Problem(reason.message.clone()))? }
         return
@@ -415,7 +415,7 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
         .Resize => ()
         .Follow(_) | .Subscribe => if !(reply is .Core(.Subscribed)) { fail .Protocol("Expected subscription acknowledgement") }
         .Command(origin, _) => {
-            let _ = state.pending.remove(flight.id)
+            let _ = state.pending.shift_remove(flight.id)
             emit(out, .Reply(origin.clone(), move reply))?
         }
         .Terminal(thread) => {
@@ -438,6 +438,18 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     }
 }
 
+priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u64) needs {
+    std.os.Libc, ftll.link.OpenSsl, std.sys.Clock
+} fails { ftll.link.LinkError } {
+    for key in live.flights.keys() {
+        if live.flights.get_view(key) is .Some(f) && f.deadline > now { continue }
+        let .Some(expired) = live.flights.remove(key) else { continue }
+        write(stream, live.limit, .Cancel(key))?
+        let .Some(pending) = state.pending.get_view(expired.id) else { fail .Timeout }
+        issue(mut live, stream, expired.id, .Command(pending.origin.clone(), pending.ms), pending.body.clone())?
+    }
+}
+
 priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     let pipes = Vec.new_linear<Pipe>()
     defer close_pipes(move pipes)
@@ -453,13 +465,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             write(stream, live.limit, .Ping(now))?
             ping = now + ftll.link.KEEPALIVE_NS
         }
-        for key in live.flights.keys() {
-            if live.flights.get_view(key) is .Some(f) && f.deadline > now { continue }
-            let .Some(expired) = live.flights.remove(key) else { continue }
-            write(stream, live.limit, .Cancel(key))?
-            let .Some(pending) = state.pending.get_view(expired.id) else { fail .Timeout }
-            issue(mut live, stream, expired.id, .Command(pending.origin.clone(), pending.ms), pending.body.clone())?
-        }
+        expire(state, mut live, stream, now)?
         for _ in 0..16 {
             let .Ok(op) = ops.try_recv() else { break }
             dispatch(mut state, mut live, stream, move op, out)?
@@ -631,12 +637,52 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
                 return
             }
             .Err(.Protocol(reason)) => { let _ = out.send(.Problem(reason.clone())); return }
-            _ => if out.send(.Problem("Reconnecting to Construct")).is_err() { return }
+            _ => if (!launched || attempt >= 4) && out.send(.Problem("Reconnecting to Construct")).is_err() { return }
         }
         if std.sys.Clock.now() - start > 10000000000 { attempt = 0 }
         let bits = std.sys.Random.bytes(1) ?? [128]
         let delay = retry.delay_ns(attempt, bits[0].to_f64() / 255.0)
         if (try std.tasks.sleep(std.time.nanos(delay))).is_err() { return }
         if attempt < 32 { attempt += 1 }
+    }
+}
+
+test "a retry keeps its command and a new log drops both cursors" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let (a, b) = ftll.link.memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let client = ftll.link.Stream.socket(a)?
+        defer client.close()
+        let server = ftll.link.Stream.socket(b)?
+        defer server.close()
+        let state = State {}
+        let live = Session { limit: ftll.protocol.MAX_FRAME }
+        let out = std.sync.Channel.new<Update>(8)
+        defer out.release()
+        let thread = ftll.protocol.ThreadId { value: "one" }
+        let origin = Origin { window: 12, thread: thread.clone(), serial: 34 }
+        let id = request_id()?
+        send_command(mut state, mut live, client, out, move origin, id.clone(), .Core(.ProjectList), .Now)?
+        let until = std.sys.Clock.now() + 60000000000
+        let first = server.read_frame(live.limit, until)?
+        expire(state, mut live, client, std.u64.MAX)?
+        assert server.read_frame(live.limit, until)? == .Cancel(1)
+        let retry = server.read_frame(live.limit, until)?
+        assert first is .Request(1, 60000, _)
+        if first is .Request(_, _, body) { assert retry == .Request(2, 60000, body.clone()) }
+        answer(mut state, mut live, client, 1, [], true, out)?
+        assert state.pending.contains(id) && out.try_recv().is_err()
+        let reply = std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted))
+        answer(mut state, mut live, client, 2, reply, false, out)?
+        assert out.try_recv() is .Ok(.Reply(Origin { window: 12, serial: 34, .. }, .Core(.Accepted)))
+        assert !state.pending.contains(id)
+        state.shell = Cursor { after: .Some(ftll.protocol.Seq { value: 90 }), log: .Some(ftll.protocol.LogId { value: "old" }) }
+        state.watched.insert(thread.clone(), state.shell.clone())
+        let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander,
+            name: "test", machine: .Some(ftll.protocol.MachineId { value: "studio" }), log: .Some(ftll.protocol.LogId { value: "new" }) }
+        resume(mut state, mut live, client, welcome, out)?
+        assert state.shell.after.is_none() && state.shell.log == welcome.log
+        assert state.watched.lookup(thread) is .Some(Cursor { after: .None, log: .None })
     }
 }

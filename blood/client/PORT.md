@@ -80,3 +80,10 @@ A Commander connection follows fleet, hub, automations, queue and canvas
 on handles std.u64.MAX down to std.u64.MAX - 4. Use lower handles for
 Follow. The direct QUIC probe received all five initial views before both
 watch snapshots and completed the command and blob round trip.
+
+Local startup ran with --run-here and a sibling wrapper that required
+exactly up --port 37489, then exec'd the Rust reference with relay off and
+isolated storage. The first snapshot caught the initial reconnect notice.
+A second launch read the saved role and displayed the local project and
+transcript. A fresh local launch now allows four backoff attempts before
+showing a reconnect notice.
