@@ -60,6 +60,7 @@ pub enum HubMsg {
     Studio(bool)
     Publish
     Wake
+    ResetAlert(ftll.protocol.ProjectId, i64)
     Pause(bool, u64)
 }
 
@@ -169,6 +170,9 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 if app.hub.project != project { hub_reset_project(mut app) }
                 app.hub.name = if app.side.list.project_index.lookup(project) is .Some(i) { app.side.list.projects[i].name.clone() } else { app.project.clone() }
                 app.hub.project = move project
+                app.hub.activity.dirty = true
+                app.hub.activity.lanes_dirty = true
+                app.hub.activity.filter = 0
                 return
             }
             if route.path == "chat" {
@@ -276,6 +280,13 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             }
             let paths = ["home", "overview", "board", "memory", "artifacts", "history", "usage", "dreams", "inbox"]
             if code.to_u64() < paths.len() { cmds.send(.Navigate(Route { area: .Hub, path: paths[code.to_u64()].clone() })) }
+        }
+        .ResetAlert(project, at) => {
+            if app.hub.project != project { return }
+            let current = for hub in app.hub.snapshot.hubs {
+                if hub.project == project && hub.alert is .Some(alert) && alert.at_ == at { break true }
+            } else { false }
+            if current { let _ = area_request(mut app, .Hub, .Hub(.Reset { project })) }
         }
         .Wake => {
             let request = ftll.protocol.hub.Command.Wake { project: app.hub.project.clone() }
@@ -418,7 +429,9 @@ priv fn hub_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
     app.hub.width = std.num.max(width, 128.0)
-    if app.hub.activity.dirty && app.nav.page is .Some(page) && page.area == .Hub && (page.path == "history" || page.path == "overview") {
+    let overview = app.nav.panel is .Some(panel) && panel.area == .Hub
+    let history = app.nav.page is .Some(page) && page.area == .Hub && (page.path == "history" || page.path == "overview")
+    if app.hub.activity.dirty && (overview || history) {
         if app.hub.activity.lanes_dirty {
             let lanes: Vec<Vec<i64>> = for hub in app.hub.snapshot.hubs {
                 if hub.project == app.hub.project { break activity_sources(hub, app.now_ms) }
@@ -601,7 +614,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                     ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)))
                 }
             }
-            if hub.alert is .Some(alert) { ftll.design.paragraph(mut v, t, "alert", alert.message, t.failure) }
+            hub_alert(mut v, t, hub)
             for ticket in app.files.inbox.rows {
                 if !project_ticket(app, ticket) { continue }
                 ftll.design.rule(mut v, t, "line")

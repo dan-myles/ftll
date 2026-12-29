@@ -14,7 +14,6 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
     v.scroll("summary", ui.Box { h: .Fill, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
         for hub in app.hub.snapshot.hubs {
             if hub.project != app.hub.project || !hub.is_pm(app.thread) { continue }
-            if hub.alert is .Some(alert) { ftll.design.paragraph(mut v, t, "alert", alert.message, t.failure) }
             let count: u64 = 0
             for ticket in app.files.inbox.rows {
                 if !project_ticket(app, ticket) { continue }
@@ -24,17 +23,21 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
                 count += 1
                 if count == 3 { break }
             }
+            hub_alert(mut v, t, hub)
             hub_workers(app, mut v, hub, false)
-            if !hub.wakes.is_empty() {
-                ftll.design.heading(mut v, t, "recent", "Recent activity")
-                let n = hub.wakes.len()
-                for i in 0..std.num.min(n, 5) {
-                    let wake = hub.wakes[n - 1 - i]
-                    if wake.summaries.is_empty() { continue }
-                    ftll.design.row(mut v, t, "wake-$i", wake.summaries[0], ftll.design.Row { meta: hub_age(app.now_ms, wake.at_) })
-                    v.on_click(.WatchThread(wake.thread.clone()))
+            let rows = app.hub.activity.rows
+            if !rows.is_empty() {
+                v.col("recent", ui.Box {}) { mut v =>
+                    ftll.design.heading(mut v, t, "heading", "Recent activity")
+                    for i in 0..std.num.min(rows.len(), 4) {
+                        let event = rows[i]
+                        ftll.design.rule(mut v, t, "line-$i")
+                        ftll.design.row(mut v, t, "event-$i", event.title, ftll.design.Row { meta: hub_age(app.now_ms, event.at) })
+                        if event.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
+                    }
                 }
             }
+            if hub.settings.goal is .Some(goal) { ftll.design.paragraph(mut v, t, "goal", goal, t.ink2) }
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 if !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
                 ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
@@ -42,5 +45,16 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
             return
         }
         ftll.design.paragraph(mut v, t, "unavailable", "This thread no longer belongs to the swarm.", t.ink2)
+    }
+}
+
+priv fn hub_alert(mut v: ui.View<Msg>, t: ftll.design.Theme, hub: ftll.protocol.hub.project.Hub) {
+    let .Some(alert) = hub.alert else { return }
+    let stopped = alert.kind.stops()
+    ftll.design.card(mut v, t, "alert") { mut v =>
+        if stopped { ftll.design.label(mut v, t, "state", "Waiting on you", ftll.design.TEXT_UI_STRONG, t.signal) }
+        ftll.design.paragraph(mut v, t, "reason", alert.message, t.ink)
+        ftll.design.button(mut v, t, "reset", if stopped { "Resume" } else { "Dismiss" },
+            .Hub(.ResetAlert(hub.project.clone(), alert.at_)), ftll.design.Button { tone: if stopped { .Primary } else { .Quiet } })
     }
 }

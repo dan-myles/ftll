@@ -435,6 +435,14 @@ priv fn hub_chat_fixture(mut app: App, name: str) {
             run: .Some(run.id.clone()), body: bodies[i].clone(), started_at: .Some(run.started_at), ended_at: run.ended_at,
             status: if i == 6 { .Running } else { .Completed } })
     }
+    let hub = app.hub.snapshot.hubs[0].clone()
+    hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: app.now_ms - 30000, thread: app.thread.clone(), events: 1,
+        state: .Done, summaries: ["Event log in SQLite finished on studio"] })
+    for i in 0..hub.workers.len() {
+        hub.workers[i].machine = .Some(ftll.protocol.MachineId { value: if i == 0 { "This Mac" } else { "studio" } })
+    }
+    app.hub.snapshot.hubs[0] = move hub
+    remember_turns(mut app.hub.activity, snap)
     restore(mut app, snap)
 }
 
