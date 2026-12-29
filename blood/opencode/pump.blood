@@ -195,7 +195,13 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
         if !pending.contains(key) { settle(mut t, key, .Null, .Failed) }
     }
     rename(mut t, root.title)
-    if queued || root.active { t.restored_run = .None; return }
+    if queued || root.active {
+        // Confirm the restored execution once. A new prompt can now safely
+        // queue behind this run, even if no new text has arrived yet.
+        if t.restored_run.is_some() && t.restored_run == t.run { emit(t,.RunRecovered) }
+        t.restored_run = .None
+        return
+    }
     if t.stopping && (missing || !idle) {
         finish(mut t,.Interrupted { reason: "user" })
     } else if missing && t.prompt is .Some(id) {

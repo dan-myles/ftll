@@ -92,6 +92,12 @@ a different client sent a message to the original after the replacement
 opened. The final check kept the original with its message and reply.
 The host-picker scene uses the Blood composer at the bottom of the window.
 
+When the fleet shows the thread's machine offline, client.blood selects
+WhenOnline at submit. The desktop saves the policy and original request ID
+together. A headless desktop exited between staging and dispatch, restarted
+with the fleet reporting online and queued that same request for 24 hours.
+A stale online report followed by Unreachable restored the editable draft.
+
 A separate offline check stopped the holder and received Unreachable on
 immediate send. Retrying with the same request ID and WhenOnline queued
 the prompt. Restarting the holder produced one prompt and one reply.

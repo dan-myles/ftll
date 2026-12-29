@@ -10,6 +10,8 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    recovering: Map<ftll.protocol.ThreadId,ftll.protocol.RunId> = Map.new()
+    recovery_due: u64 = std.u64.MAX
     pulls: PullPoll = PullPoll {}
     rewinds: Map<ftll.protocol.ThreadId,Rewind> = Map.new()
     rewind_requests: Set<ftll.protocol.RequestId> = Set.new()
@@ -167,6 +169,13 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             }
             let error = move_conflict("OpenCode has not yet confirmed this thread's rewind")
             complete(mut run,listener,request,"{\"Err\":${std.json.encode(error)}}")?
+            continue
+        }
+        // The Construct can flush its outbox before OpenCode has reported
+        // which runs survived. An ordinary queue stops on interruption, so
+        // admitting a new send behind a stale run would strand the message.
+        if pending.call.command is .Core(.MessageSend) && run.recovering.contains(pending.thread) {
+            run.waiting.push_back(move request)
             continue
         }
         if run.parking.busy == .Some(pending.thread.clone()) || waiting_for_login(run,pending.call.command) {

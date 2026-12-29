@@ -294,3 +294,30 @@ test "a restored run without a live execution or terminal marker was interrupted
     }
     assert count == 1
 }
+
+test "a surviving run releases waiting sends once even if the snapshot repeats" {
+    let state = State.new()
+    let id = ftll.backend.SessionId { value: "root" }
+    let run = ftll.protocol.RunId { value: "original" }
+    state.know(id,.Some(""))
+    state.restore_run(id,run)?
+    let tracker = state.tracked.get("root")?
+    let snap = Snapshot { id: "root", title: "", seq: .Some(3), parent: .None, active: true,
+        history: [], inbox: [], forms: [], permissions: [] }
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } {
+        reconcile(mut tracker,[snap.clone()])
+        reconcile(mut tracker,[snap])
+    }
+    let count: u64 = 0
+    while events.try_recv() is .Ok(event) {
+        if event.kind is .RunRecovered {
+            assert event.run == .Some(run.clone())
+            count += 1
+        }
+        assert !(event.kind is .RunFinished)
+    }
+    assert count == 1 && tracker.run == .Some(run.clone())
+}

@@ -99,6 +99,9 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
         })
     }
     if events.is_empty() && command is .MessageSend {
+        // The prompt journal saves this policy with the request ID. A restart
+        // must replay the same request even if the fleet has since changed.
+        app.delivery.policy = if thread_offline(app) { .WhenOnline { ttl: WAIT_FOR_MACHINE_MS } } else { .Now }
         app.delivery.command = .Some(move command)
         app.delivery.checking = true
     }

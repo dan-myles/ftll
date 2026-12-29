@@ -65,14 +65,21 @@ priv fn move_source_online(app: App) -> bool {
     false
 }
 
+priv fn thread_offline(app: App) -> bool {
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
+    let .Some(id) = app.side.list.rows[i].data.machine else { return false }
+    let .Some(fleet) = app.machines.fleet else { return false }
+    for entry in fleet.machines {
+        if entry.machine.id == id { return entry.machine.status == .Offline }
+    }
+    false
+}
+
 priv fn machine_strip_height(app: App) -> f32 {
     let .Some(i) = app.side.list.index.lookup(app.thread) else { return 0.0 }
     let row = app.side.list.rows[i]
     if row.moving is .Some(x) && app.machines.dismissed != x.id { return ftll.design.SIZE_INBOX_ROW }
-    if row.data.machine is .Some(id) && app.machines.fleet is .Some(f) {
-        for e in f.machines { if e.machine.id == id && e.machine.status == .Offline { return ftll.design.SIZE_INBOX_ROW } }
-    }
-    0.0
+    if thread_offline(app) { ftll.design.SIZE_INBOX_ROW } else { 0.0 }
 }
 
 priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
@@ -106,7 +113,11 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
             if x.step.is_over() { icon_button(mut v,t,"dismiss",ftll.design.GLYPH_X,t.word("Dismiss move"),.Machines(.DismissMove(x.id.clone()))) }
         } else {
             let name = side_machine_name(app,row.data.machine)
-            ftll.design.row(mut v,t,"offline","$name is offline",ftll.design.Row { detail: t.word("Reconnect the machine to continue this thread."), indent: 0.0 })
+            let es = t.language == .Spanish
+            let title = if es { "$name está sin conexión" } else { "$name is offline" }
+            let detail = if es { "Los mensajes esperan hasta 24 horas y se envían cuando el equipo se vuelve a conectar." }
+                else { "Messages wait up to 24 hours and send when this machine reconnects." }
+            ftll.design.row(mut v,t,"offline",title,ftll.design.Row { detail, indent: 0.0 })
             ftll.design.button(mut v,t,"review",t.word("Machines"),.Machines(.Command(0)))
         }
     }

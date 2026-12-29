@@ -19,6 +19,15 @@ priv fn backend_events(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Ch
     let owner = db.optional("SELECT thread FROM sessions WHERE session=?1",[.Text(session.clone())])?
     let .Some(id) = owner else { return }
     let thread = ftll.protocol.ThreadId { value: id.clone() }
+    if run.recovering.lookup(thread) is .Some(active) {
+        for event in events {
+            if (event.kind is .RunFinished || event.kind is .RunRecovered) && event.run == .Some(active.clone()) {
+                let _ = run.recovering.remove(thread)
+                if run.recovering.is_empty() { run.recovery_due = std.u64.MAX }
+                break
+            }
+        }
+    }
     if run.busy.active.contains(thread) {
         for event in events {
             if !(event.kind is .RunStarted || event.kind is .RunRecovered) { continue }
@@ -162,6 +171,14 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     defer { listener.jobs.close(); close_shells(move shells) }
     let available = backend is .Some(agent) && (std.sync.Shared.with_mutex(agent) { mut s => !s.deferred })
     let run = Scheduler { state: move state, agents: available }
+    if available {
+        for row in db.query("SELECT r.thread,r.id FROM runs r JOIN sessions s ON s.thread=r.thread WHERE r.status='running'",[])? {
+            run.recovering.insert(ftll.protocol.ThreadId { value: row[0].text()? },ftll.protocol.RunId { value: row[1].text()? })
+        }
+        // Allow the login sync window, but keep the ordinary durable queue
+        // available if the backend cannot complete its initial snapshot.
+        if !run.recovering.is_empty() { run.recovery_due = std.sys.Clock.now()+35000000000 }
+    }
     restore_rewinds(mut run,db)?
     if !run.rewinds.is_empty() { run.rewind_due = 0 }
     configure_idle(mut run.idle,persisted.settings)
@@ -173,6 +190,11 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     observe_commits(mut run,db,before,std.sys.Clock.now())?
     loop {
         let now = std.sys.Clock.now()
+        if now >= run.recovery_due {
+            run.recovering.clear()
+            run.recovery_due = std.u64.MAX
+            schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
+        }
         if run.agents && !run.restarting && now >= run.rewind_due {
             let wall = std.sys.Clock.wall().ns/1000000
             resume_rewinds(mut run,db,queue,wall)?
@@ -221,6 +243,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
         }
         let wake = std.num.min(std.num.min(ports,run.idle.wake),std.num.min(run.activity.wake,run.busy.wake))
+        wake = std.num.min(wake,run.recovery_due)
         wake = std.num.min(wake,run.watches.wake)
         wake = std.num.min(wake,run.pulls.tick)
         wake = std.num.min(wake,run.parking.next)
