@@ -163,6 +163,7 @@ pub fn run_with_fleet(config: Config, move subjects: Subjects) needs { FleetExtr
     server.software = ftll.link.software()
     server.home = config.home.clone()
     let settings = config.clone()
+    server.inherited = handed
     if handed { settings.listen = .Some("loopback") }
     server.config = .Some(move settings)
     server.subjects = move subjects

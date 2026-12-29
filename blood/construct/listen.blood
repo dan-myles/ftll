@@ -6,6 +6,7 @@ pub shareable extern service Socket {
 }
 
 pub struct Listener {
+    priv inherited: bool = false
     priv loadouts: Map<str,ftll.protocol.config.MachineState> = Map.new()
     priv device_links: Map<str,u32> = Map.new()
     priv reports: Map<str, MachineReport> = Map.new()

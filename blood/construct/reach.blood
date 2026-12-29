@@ -89,17 +89,23 @@ priv fn save_reach(listener: Listener,reach: ftll.protocol.machine.Reach) needs 
     }
 }
 
+priv fn fixed_reach(listener: Listener,config: Config) -> Option<str> {
+    if listener.inherited { return .Some("This construct's listener was handed to it by the process that started it, so it stays where it is.") }
+    let .Some(choice) = config.listen else { return .None }
+    .Some("The command line chose where this construct listens (--listen $choice). Start it without --listen to choose here.")
+}
+
 priv fn set_reach(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: Listener,bridge: ftll.link.HostBridge,
     reach: ftll.protocol.machine.Reach) needs { std.sys.Net,std.sys.Fs,std.sys.Poll,std.sys.Clock,std.os.Libc } fails { Rejected } {
     let .Some(config) = listener.config else { fail unsupported() }
-    if config.listen.is_some() { fail Rejected { code: "conflict",message: "The construct was started with a fixed listener." } }
+    if fixed_reach(listener,config) is .Some(why) { fail Rejected { code: "unsupported",message: why.clone() } }
     let choice = if reach == .Lan { "lan" } else { "loopback" }
     if listener.bound == choice { save_reach(listener,reach)?; return }
     let error = Rejected { code: "unreachable",message: "Could not bind the requested network addresses" }
     let addr = bind_address(choice,listener.endpoint.port)?
     let next = std.sys.Net.listen(addr,.{ reuse_port: true }) catch { _ => fail error.clone() }
     read_network(mut listener,bridge)
-    let iroh = config.transport == "iroh" || listener.status.is_some()
+    let iroh = runs_iroh(config)
     try {
         if iroh {
             if bridge.rebind.try_send(choice.clone()).is_err() { fail error.clone() }

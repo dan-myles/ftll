@@ -58,9 +58,28 @@ priv struct NetworkState {
     next_subscriber: u64 = RELAY_FIRST
 }
 
+// TCP with the default relay is TCP-only. An explicit non-auto choice
+// also starts the QUIC endpoint, even when the relay itself is off.
+priv fn runs_iroh(config: Config) -> bool {
+    config.transport == "iroh" || config.relay != "auto"
+}
+
+test "TCP only starts a QUIC endpoint for a non-auto relay choice" {
+    let config = Config { data_dir: "", name: "home", transport: "tcp" }
+    assert !runs_iroh(config)
+    config.relay = "off"
+    assert runs_iroh(config)
+    config.relay = "commander"
+    assert runs_iroh(config)
+    config.transport = "iroh"
+    config.relay = "auto"
+    assert runs_iroh(config)
+}
+
 priv fn run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: ftll.link.HostBridge, stop: std.sync.WaitFlag)
     needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl,std.sys.Dns,std.sys.Random,std.tasks.Tasks,Socket } {
     let .Some(config) = listener.config else { return }
+    if !runs_iroh(config) { return }
     let retry = ftll.retry.Retry.new(ftll.retry.Backoff { first_ms: 250,max_ms: 30000 })
     let state = NetworkState { choice: listener.bound.clone(), udp: listener.endpoint.port }
     while !stop.is_set() && !std.tasks.scope_cancelled() {
@@ -243,18 +262,23 @@ priv fn network_status(listener: Listener) -> ftll.protocol.machine.Network {
     let info = listener.status.clone() ?? ftll.protocol.machine.Network { transport: "tcp" }
     info.reach = match listener.bound { "lan" => .Some(.Lan), "loopback" => .Some(.ThisMachine), _ => .None }
     if listener.config is .Some(config) {
-        if config.listen.is_some() { info.reach_fixed = .Some("The construct was started with a fixed listener.") }
+        info.reach_fixed = fixed_reach(listener,config)
         if config.transport == "iroh" && info.endpoint.is_none() && info.warning.is_none() { info.warning = .Some("The QUIC listener is unavailable.") }
     }
     if listener.endpoint.host == "127.0.0.1" && info.warning.is_none() {
-        info.warning = .Some("Only this machine can reach the construct.")
+        info.warning = .Some("Only this machine can use this link: the construct listens on 127.0.0.1 alone. To pair another machine, let other machines reach it in the app (Settings, Machines), or start it with --listen lan.")
     }
     move info
 }
 
 priv fn pair_target(listener: Listener,address: ftll.link.Endpoint,override_host: bool) -> ftll.link.IrohTarget fails { Rejected } {
     let info = network_status(listener)
-    let .Some(id) = info.endpoint else { fail Rejected { code: "unreachable",message: "QUIC is unavailable" } }
+    let .Some(id) = info.endpoint else {
+        if listener.config is .Some(config) && !runs_iroh(config) {
+            fail Rejected { code: "unsupported",message: "this construct isn't running iroh; start it with `--transport iroh`" }
+        }
+        fail Rejected { code: "unreachable",message: "QUIC is unavailable" }
+    }
     let hint = ftll.link.RelayHint.Off
     let mode = info.relay.clone() ?? "off"
     if mode == "n0" || mode == "auto (n0)" { hint = .N0 }
