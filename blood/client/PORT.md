@@ -206,3 +206,20 @@ after Saved and reopening in a new process restored a new-thread draft,
 its quote, file path and conversation. The only JSON file had mode 0600.
 The client test also checks isolation by Construct, competing window
 edits, stale clears, deletion and expiry.
+
+A draft that fails to decode moves to a private .unreadable sibling under
+the store lock. The next save can proceed. Startup pruning keeps that
+sibling for 90 days. Private pasted images and long text live in 0600
+files alongside the draft. Removing a saved reference checks other copies
+and prompts before unlinking a paste. Startup also reclaims unreferenced
+pastes older than a day, including interrupted saves. User files are read
+again on send. Folders remain paths on the destination machine.
+
+A temporary desktop probe used a memory clipboard, separate client and
+server homes, pinned loopback TLS on 48643 and the Rust reference. The
+composer sent a 29,490-byte PNG and a 32,768-byte text paste. OpenCode's
+session_message contained both complete byte sequences. AttachmentRead
+returned the same PNG and copying it wrote a second clipboard image.
+The free Big Pickle quota prevented a reply in this run. This checked
+separate processes on one Mac. A physical second Mac and the live system
+pasteboard remain unverified.

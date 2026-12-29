@@ -10,7 +10,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | appearance.rs | ../design/theme.blood, settings_host.blood, ../desktop/preferences.blood | Partial. Device settings load and confirmed changes apply appearance. System changes still need host observation. |
 | appearance/print.rs |  | Missing |
 | chrome.rs | chrome.blood | Partial |
-| composer/attachments.rs | app.blood, ../desktop/mac.blood | Partial |
+| composer/attachments.rs | attachments.blood, images.blood, sent_previews.blood, ../desktop/attachments.blood, ../desktop/mac.blood, ../client/pastes.blood | PNG, copied files, picker, folders, drop, long text, private recovery, visible previews, remove and copy. Live system clipboard unverified. |
 | composer/context.rs | composer.blood, ../desktop/prompt_store.blood | Partial. Restored prompts include quote, file paths and conversation. Switch draft cycles through conflicting copies. |
 | composer/input.rs | prompt_editor.blood, prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial. Shared multiline editor, IME preedit, selection, undo and clipboard. Spellcheck, native candidate placement and height animation remain. |
 | composer/keys.rs | prompt_editor.blood, prompt_prefs.blood | Partial |

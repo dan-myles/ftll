@@ -59,6 +59,8 @@ priv fn prompt_value(app: ftll.ui.App) -> ftll.client.Prompt {
 }
 
 priv fn prompt_restore(mut app: ftll.ui.App, value: ftll.client.Prompt) {
+    app.attached.paste = false
+    app.attached.saving.clear()
     app.prompts.revision += 1
     app.prompts.recall = .None
     if app.editing.is_some() { app.saved_draft = value.draft.clone() }

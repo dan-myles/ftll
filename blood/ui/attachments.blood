@@ -67,8 +67,8 @@ pub fn attachment_window(mut app: App, mut window: ui.Window) needs { ui.WindowH
         }
     }
     for i in 0..app.attachments.len() {
+        if app.attached.previews.contains(app.attachments[i]) { continue }
         let path = app.attachments[i].clone()
-        if app.attached.previews.contains(path) { continue }
         let serial = schedule_picture(mut app, .Preview, .Inspect(path.clone()))
         app.attached.previews.insert(move path, FilePreview { serial })
     }
@@ -91,16 +91,23 @@ priv fn attachment_result(mut app: App, result: PictureResult, mut window: ui.Wi
 
 priv fn attachment_height(app: App) -> f32 {
     if app.attachments.is_empty() { return 0.0 }
-    std.num.min(2, app.attachments.len()).to_f32() * ftll.design.SIZE_HOME_SYMBOL + ftll.design.SPACE_X3
+    let height: f32 = 0.0
+    for path in app.attachments { height += attachment_row_height(app, path) }
+    std.num.min(2.0 * ftll.design.SIZE_HOME_SYMBOL, height) + ftll.design.SPACE_X3
+}
+
+priv fn attachment_row_height(app: App, path: str) -> f32 {
+    if app.attached.previews.get_view(path) is .Some(file) && file.art.is_some() { return ftll.design.SIZE_HOME_SYMBOL }
+    ftll.design.SIZE_CONTROL_LG
 }
 
 priv fn attachment_rows(app: App, mut v: ui.View<Msg>) {
     if app.attachments.is_empty() { return }
     let t = app.theme
-    let h = ftll.design.SIZE_HOME_SYMBOL
     v.scroll("attachments", ui.Box { h: .Fixed(attachment_height(app) - ftll.design.SPACE_X3) }) { mut v =>
         for i in 0..app.attachments.len() {
             let path = app.attachments[i]
+            let h = attachment_row_height(app, path)
             v.row_ix(i, ui.Box { h: .Fixed(h), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 let label = std.path.file_name(path) ?? path.clone()
                 if app.attached.previews.get_view(path) is .Some(file) {
