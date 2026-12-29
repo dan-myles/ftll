@@ -84,6 +84,10 @@ test "a restart cannot overfill a batch, duplicate settlement or lose a late cre
         tick(db, dir, 1019)?
         tick(db, dir, 1020)?
         assert report(db, "x")?.contains("private answer")
+        let outside = outside_tool_at(db, dir, "report", r#"{"action":"report","batch":"x"}"#, 1021)?
+        assert outside.text.contains("private answer")
+        let scoped = tool_at(db, dir, "w", "q", "report", r#"{"action":"report","batch":"x","captain":"lead"}"#, 1022)?
+        assert scoped.error == .Some(true)
         assert !can_read(db, "x", "p", .None)?
         assert can_read(db, "x", "p", .Some("lead"))?
         assert db.integer("SELECT count(*) FROM captain_inbox WHERE origin='batch:x'", [])? == 1

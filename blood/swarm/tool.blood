@@ -13,6 +13,7 @@ priv fn batch_id(request: str) -> ftll.protocol.swarm.BatchId {
 priv struct Input {
     action: str
     project: str = ""
+    captain: str = ""
     batch: str = ""
     title: str = "Batch"
     brief: str = ""
@@ -59,14 +60,18 @@ priv fn peers(db: ftll.store.Db, thread: str, project: str) -> ftll.protocol.Too
     ftll.protocol.ToolResult.ok("{\"peers\":[${std.text.join(list, ",")}],\"more\":$more}")
 }
 
-priv fn invoke(db: ftll.store.Db, dir: str, thread: str, project: str, request: str, args: Input, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", [.Text(thread.clone())])?
-    let member = if leader.is_some() { leader.clone() } else { ftll.captain.crew_of(db, thread)? }
-    if args.action == "peers" { return peers(db, thread, project)? }
+priv fn invoke(db: ftll.store.Db, dir: str, caller: Option<str>, project: str, request: str, args: Input, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let thread = caller.clone() ?? "outside"
+    let leader: Option<str> = if caller.is_none() { .None } else { db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", [.Text(thread.clone())])? }
+    let member: Option<str> = if caller.is_none() { .None } else if leader.is_some() { leader.clone() } else { ftll.captain.crew_of(db, thread)? }
+    if args.action == "peers" && caller.is_some() { return peers(db, thread, project)? }
     if args.action == "launch" {
         let target = project.clone()
         let owner = ftll.protocol.swarm.Owner.Project
-        if leader == .Some("chief") {
+        if caller.is_none() {
+            if target.is_empty() { fail ftll.captain.reject("bad_request", "Give the project the batch runs in.") }
+            if !args.captain.trim().is_empty() { owner = .Named { captain: ftll.protocol.captain.CaptainId { value: args.captain.trim() } } }
+        } else if leader == .Some("chief") {
             target = args.project.trim()
             if target.is_empty() { fail ftll.captain.reject("bad_request", "Construct must name a project") }
         } else if member is .Some(id) {
@@ -82,7 +87,8 @@ priv fn invoke(db: ftll.store.Db, dir: str, thread: str, project: str, request: 
         let list: Vec<str> = []
         for b in snapshot(db, now)? {
             if !args.batch.is_empty() && args.batch != b.id.value { continue }
-            if b.project.value != project || !can_read(db, b.id.value, project, member)? { continue }
+            if (caller.is_some() || !project.is_empty()) && b.project.value != project { continue }
+            if caller.is_some() && !can_read(db, b.id.value, project, member)? { continue }
             let issues: Vec<str> = []
             if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issue_reports'", [])? > 0 {
                 issues = db.strings("SELECT DISTINCT '#'||issue FROM issue_reports r JOIN swarm_threads s ON s.thread=r.thread WHERE s.batch=?1 ORDER BY issue", [.Text(b.id.value.clone())])?
@@ -92,7 +98,8 @@ priv fn invoke(db: ftll.store.Db, dir: str, thread: str, project: str, request: 
         }
         return ftll.protocol.ToolResult.ok("{\"batches\":[${std.text.join(list, ",")}]}")
     }
-    if !can_read(db, args.batch, project, member)? { fail ftll.captain.reject("not_found", "Unknown batch") }
+    if args.batch.is_empty() { fail ftll.captain.reject("bad_request", "Give the batch id.") }
+    if caller.is_some() && !can_read(db, args.batch, project, member)? { fail ftll.captain.reject("not_found", "Unknown batch") }
     if args.action == "cancel" {
         cancel(db, ftll.protocol.swarm.BatchId { value: args.batch.clone() }, now)?
         return ftll.protocol.ToolResult.ok("{\"ok\":true,\"batch\":${std.json.encode(args.batch)}}")
@@ -102,10 +109,20 @@ priv fn invoke(db: ftll.store.Db, dir: str, thread: str, project: str, request: 
 }
 
 pub fn tool_at(db: ftll.store.Db, dir: str, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    scoped_tool(db, dir, .Some(thread.clone()), project, request, args, now)?
+}
+
+// Only the paired-client dispatcher calls this after its scope check.
+pub fn outside_tool_at(db: ftll.store.Db, dir: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    scoped_tool(db, dir, .None, "", request, args, now)?
+}
+
+priv fn scoped_tool(db: ftll.store.Db, dir: str, thread: Option<str>, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
     let .Ok(input) = try std.json.decode<Input>(args) else { return ftll.protocol.ToolResult.error("Invalid swarm arguments") }
     db.batch(if input.action == "launch" || input.action == "cancel" { "BEGIN IMMEDIATE" } else { "BEGIN" })?
     errdefer db.rollback()
-    let result = invoke(db, dir, thread, project, request, input, now) catch {
+    let target = if thread.is_none() { input.project.trim() } else { project.clone() }
+    let result = invoke(db, dir, thread, target, request, input, now) catch {
         ftll.construct.Rejected { message, .. } => { db.rollback(); return ftll.protocol.ToolResult.error(message) }
         _ => ?
     }
