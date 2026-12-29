@@ -186,7 +186,7 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
 priv fn other_scene(name: str, dark: bool) -> Option<App> {
     if name == "search-palette" || name == "palette-action" || name == "palette-no-command" {
         let app = scene("thread-sent", dark)?
-        item(mut app, .Tool { name: "Read", input: r#"{"path":"native/crates/ftll-ui/src/git/panel.rs"}"#, output: .Some("128 lines") })
+        item(mut app, .Tool { name: "Read", input: r#"{"path":"src/git/panel.rs"}"#, output: .Some("128 lines") })
         item(mut app, .AssistantMessage { text: "Both panes now follow the same line. I’ll check the behavior at narrow widths.", streaming: false })
         apply(mut app, .Core(.RunFinished { thread: app.thread.clone(), run: ftll.protocol.RunId { value: "r1" }, outcome_: .Completed }))
         if name != "search-palette" {
@@ -429,7 +429,7 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         if name == "terminal-split" { feed(mut pane, "\u{1b}[?25l") }
         if name == "terminal-colours" {
             let prompt = "\u{1b}[32mdan@iris ~/Developer/ftll ftll/diff-view\u{1b}[0m\r\n$ "
-            feed(mut pane, "ls --color\r\n\u{1b}[1;34mapps        crates      docs\u{1b}[0m\r\nscripts     AGENTS.md   Cargo.lock\r\nCargo.toml  README.md   build.sh\r\nCLAUDE.md -> AGENTS.md\r\n\r\n")
+            feed(mut pane, "ls --color\r\n\u{1b}[1;34mblood       docs        web\u{1b}[0m\r\nscripts     AGENTS.md   package.lock\r\nmise.toml   README.md   workspace.blood\r\nCLAUDE.md -> AGENTS.md\r\n\r\n")
             feed(mut pane, "${prompt}git log --graph --oneline\r\n* b42bd8c feat(trust): TLS\r\n* e26403e feat(construct): the mirror\r\n*   5286f34 Merge branch 'git'\r\n|\\\r\n\u{1b}[31m| \u{1b}[32m* \u{1b}[33m9619b18\u{1b}[0m feat(link): lanes\r\n\u{1b}[31m|/\r\n\u{1b}[33m* b54ade3\u{1b}[0m feat(ui): design v3\r\n\r\n${prompt}colours\r\n")
             for i in 0..36 { feed(mut pane, "\u{1b}[48;5;${16 + i * 6}m ") }
             feed(mut pane, "\u{1b}[0m\r\n")

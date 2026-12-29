@@ -53,7 +53,7 @@ priv fn app_checks(app: Option<str>,mut findings: Vec<ftll.protocol.machine.Find
     for path in ["/Applications/FTLL.app","$home/Applications/FTLL.app"] {
         if (std.sys.Fs.exists(path) ?? false) && !candidates.contains(path) { candidates.push(path.clone()) }
     }
-    if candidates.is_empty() { findings.push(finding(.Note,"No FTLL.app in /Applications or ~/Applications (scripts/bundle-macos.sh builds one).")) }
+    if candidates.is_empty() { findings.push(finding(.Note,"No FTLL.app in /Applications or ~/Applications.")) }
     for path in candidates { findings.push(bundle_check(path)) }
 }
 
@@ -69,7 +69,7 @@ priv fn bundle_check(path: str) -> ftll.protocol.machine.Finding needs { Service
     let info = probe("plutil",["-extract","CFBundleShortVersionString","raw","$path/Contents/Info.plist"])
     if info is .Some(plist) && plist.status is .Code { code: 0 } {
         let declared = plist.stdout.trim()
-        if v != declared { return finding(.Fail,"$path says it is version $declared, but its embedded ftll is $v. Rebuild it with scripts/bundle-macos.sh.") }
+        if v != declared { return finding(.Fail,"$path says it is version $declared, but its embedded ftll is $v. Reinstall FTLL.app from the signed release.") }
         if v != ftll.link.VERSION { return finding(.Note,"$path is version $v and its embedded ftll matches; this ftll is ${ftll.link.VERSION}.") }
         return finding(.Ok,"$path is version $v, and its embedded ftll matches.")
     }

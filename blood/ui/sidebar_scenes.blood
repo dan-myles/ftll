@@ -326,8 +326,8 @@ priv fn restore_thread_scene(dark: bool) -> Option<App> {
     side_organize(mut app, .Shelve(.Active))
     item(mut app, .UserMessage { text: "Keep the cursor in view when the diff changes." })
     item(mut app, .AssistantMessage { text: "I found the jump in the split view. The two panes restore their positions separately after a resize.", streaming: false })
-    item(mut app, .Tool { name: "read", input: r#"{"path":"native/crates/ftll-ui/src/git/panel.rs"}"#, output: .Some("let cursor = split.cursor();") })
-    let path = "native/crates/ftll-ui/src/git/panel.rs"
+    item(mut app, .Tool { name: "read", input: r#"{"path":"src/git/panel.rs"}"#, output: .Some("let cursor = split.cursor();") })
+    let path = "src/git/panel.rs"
     item(mut app, .FileChange { path: path.clone(), diffs: [ftll.protocol.FilePatch { path, patch: "@@ -12,1 +12,1 @@\n-left.restore();\n+split.restore(cursor);\n", additions: 38, deletions: 12 }] })
     item(mut app, .AssistantMessage { text: "Both panes now follow the same line. I’ll check the behavior at narrow widths.", streaming: false })
     .Some(move app)

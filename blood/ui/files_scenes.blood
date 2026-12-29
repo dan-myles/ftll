@@ -170,7 +170,7 @@ Index: apps/daemon/src/store/checkpoint.rs
             for option in card.options { options.push(option.label.clone()) }
             refresh_inbox(mut app.files.inbox, mut app.files.revision, [
                 ftll.protocol.QueueEntry { key: "urgent", kind: .Question, at: 3420000, title: "Urgent · ftll swarm stopped", urgent: .Some(true), options: ["Resume", "Keep stopped"], detail: "Its last 5 turns failed, so it stopped." },
-                ftll.protocol.QueueEntry { key: "run", kind: .Approval, at: 1140000, title: "Run cargo test -p ftll-protocol?", machine: .Some(ftll.protocol.MachineId { value: "studio" }) },
+                ftll.protocol.QueueEntry { key: "run", kind: .Approval, at: 1140000, title: "Run blood test blood/protocol?", machine: .Some(ftll.protocol.MachineId { value: "studio" }) },
                 ftll.protocol.QueueEntry { key: "ask:merge", kind: .Question, at: 2880000, title: card.question.clone(), decision_card: .Some(card), options, other: .Some(true),
                     project: .Some(ftll.protocol.ProjectId { value: "ftll" }), swarm: .Some(true), machine: .Some(ftll.protocol.MachineId { value: "this-mac" }) },
                 ftll.protocol.QueueEntry { key: "ask:stream", kind: .Question, at: 3120000, title: "How often should streaming updates arrive?", project: .Some(app.project_id.clone()), machine: .Some(ftll.protocol.MachineId { value: "this-mac" }), other: .Some(true) },
@@ -255,11 +255,11 @@ A native client for coding agents. Run agents from any provider, using any of yo
 
 ## Develop
 
-The toolchain is pinned in `rust-toolchain.toml`; rustup installs it on first use.
+Use Blood 0.0.26 from the repository root.
 
 ```sh
-cargo build --workspace
-cargo desktop
+scripts/check.sh
+blood run ftll.desktop.main
 ```
 
 - `ftll up` runs this machine’s Construct and satellite.
@@ -268,8 +268,8 @@ cargo desktop
         browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "README.md", hash: "opened", size: text.len(), body: .Text { text } } }))
     } else if name == "files-tree" || name == "files-goto" {
         let entries: Vec<ftll.protocol.FilesEntry> = []
-        for dir in ["assets", "blood", "docs", "native", "scripts", "web"] { entries.push(ftll.protocol.FilesEntry { name: dir.clone(), kind: .Dir }) }
-        for file in ["AGENTS.md", "Cargo.lock", "Cargo.toml", "README.md"] { entries.push(ftll.protocol.FilesEntry { name: file.clone(), kind: .File }) }
+        for dir in [".github", "blood", "docs", "scripts", "web"] { entries.push(ftll.protocol.FilesEntry { name: dir.clone(), kind: .Dir }) }
+        for file in ["AGENTS.md", "package.lock", "README.md", "workspace.blood"] { entries.push(ftll.protocol.FilesEntry { name: file.clone(), kind: .File }) }
         browser_reply(mut app.files.browser, 1, .Workspace(.Entries { dir: "", entries }))
         if name == "files-tree" {
             expand_directory(mut app.files.browser, 1, [
@@ -286,12 +286,11 @@ cargo desktop
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "goto" })
         app.files.finder = Browser { scope: .Some(browser_scope(app)), query: "files" }
         browser_reply(mut app.files.finder, 1, .Workspace(.Found { matches: [
-            ftll.protocol.FileMatch { path: "crates/ftll-protocol/src/files.rs" },
-            ftll.protocol.FileMatch { path: "crates/ftll-ui/src/files/mod.rs" },
-            ftll.protocol.FileMatch { path: "crates/ftll-ui/src/files/view.rs" },
-            ftll.protocol.FileMatch { path: "crates/ftll-satellite/src/files/index.rs" },
-            ftll.protocol.FileMatch { path: "crates/ftll-satellite/src/files/grep.rs" },
-            ftll.protocol.FileMatch { path: "crates/ftll-satellite/tests/it/files.rs" }], indexed: 4000, complete: true }))
+            ftll.protocol.FileMatch { path: "blood/ui/files.blood" }, ftll.protocol.FileMatch { path: "blood/protocol/files.blood" },
+            ftll.protocol.FileMatch { path: "blood/ui/area_files.blood" },
+            ftll.protocol.FileMatch { path: "blood/ui/edit_files.blood" },
+            ftll.protocol.FileMatch { path: "blood/files/index.blood" },
+            ftll.protocol.FileMatch { path: "blood/files/grep.blood" }], indexed: 4000, complete: true }))
     } else if name == "files-search" {
         app.files.browser.mode = .Grep
         app.files.browser.query = "FilesScope"
@@ -399,19 +398,19 @@ priv fn operations_scene(name: str, dark: bool) -> App {
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "script-menu" })
         app.files.script_anchor = .Some(ScriptAnchor { x: 275.0, y: 277.0, project: true })
     }
-    let suite = ftll.protocol.RepoScript { id: "desktop", name: "Run desktop", command: "cargo desktop" }
+    let suite = ftll.protocol.RepoScript { id: "desktop", name: "Run desktop", command: "blood run ftll.desktop.main" }
     let runs: Vec<ftll.protocol.ScriptRun> = []
     if name == "script-running" {
         runs.push(ftll.protocol.ScriptRun { script: suite.id.clone(), name: suite.name.clone(), terminal: suite.terminal(), status: .Running, why: .User, started_at: 64782000 })
     }
     app.files.scripts = ScriptPanel { thread: app.thread.value.clone(), cloning: clone, run: .Some(ftll.protocol.RunId { value: "run" }), pending: .Some(1) }
     script_reply(mut app, 1, .Repo(.Scripts { scripts: ftll.protocol.Scripts { trusted: true, runs,
-        config: .Some(ftll.protocol.RepoConfig { file: "ftll.json", scripts: [suite, ftll.protocol.RepoScript { id: "test", name: "Test workspace", command: "cargo test --workspace" }, ftll.protocol.RepoScript { id: "lint", name: "Lint", command: "cargo lint" }] })
+        config: .Some(ftll.protocol.RepoConfig { file: "ftll.json", scripts: [suite, ftll.protocol.RepoScript { id: "test", name: "Test workspace", command: "blood test" }, ftll.protocol.RepoScript { id: "lint", name: "Lint", command: "blood lint" }] })
     } }))
     if name == "script-running" {
         app.nav.sheet = .None
         let pane = new_pane(dark)
-        feed(mut pane, "Compiling ftll-ui v0.1.0\r\nFinished dev profile in 15.8s\r\nRunning target/debug/ftll-desktop")
+        feed(mut pane, "blood run ftll.desktop.main\r\nRunning ftll.desktop.main")
         app.files.output.screen = .Some(move pane)
     }
     if clone {

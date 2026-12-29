@@ -63,7 +63,7 @@ priv fn code_conversation(mut s: ftll.protocol.ThreadSnapshot, name: str) {
     code_step(mut s, 68, 8)
     sample_item(mut s, .UserMessage { text: "Where are streamed replies batched, and how often do they flush?" })
     sample_item(mut s, .Tool { name: "grep", input: r#"{"pattern":"Coalescer"}"#, metadata: .Some(ftll.protocol.JsonValue { text: r#"{"matches":4}"# }) })
-    sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"native/crates/ftll-opencode/src/coalesce.rs"}"# })
+    sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"src/coalesce.rs"}"# })
     sample_reply(mut s, "OpenCode batches text in ftll-opencode before it reaches the daemon. The event pump flushes every 33 ms, or about two frames at 60 Hz.")
     if name == "code-idle" {
         code_step(mut s, 4, 4)
@@ -75,9 +75,9 @@ priv fn code_conversation(mut s: ftll.protocol.ThreadSnapshot, name: str) {
     sample_item(mut s, .UserMessage { text: "Send the first token right away and keep batching the rest." })
     if name == "code-streaming" {
         sample_reply(mut s, "I’ll send the first text delta of each run immediately and keep the 33 ms timer for later ones.")
-        sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"native/crates/ftll-opencode/src/session.rs","offset":1140,"limit":59}"# })
+        sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"src/session.rs","offset":1140,"limit":59}"# })
     }
-    let path = "native/crates/ftll-opencode/src/coalesce.rs"
+    let path = "src/coalesce.rs"
     sample_item(mut s, .FileChange { path: path.clone(), diffs: [ftll.protocol.FilePatch { path, patch: "@@ -12,0 +12,1 @@\n+    if self.first { self.flush(); }\n", additions: 1, deletions: 0 }] })
     if name == "code-approval" {
         s.thread.status = .NeedsApproval
@@ -133,7 +133,7 @@ priv fn code_scene(mut app: App, name: str) -> bool {
             sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"session.rs"}"#, output: .Some("fn finish(&mut self, run: &RunId)") })
             let diffs: Vec<ftll.protocol.FilePatch> = []
             for (file, patch, added, removed) in [("coalesce.rs", COALESCE_DIFF, 11u32, 2u32), ("session.rs", SESSION_DIFF, 3u32, 1u32)] {
-                let path = "native/crates/ftll-opencode/src/$file"
+                let path = "src/$file"
                 diffs.push(ftll.protocol.FilePatch { path: path.clone(), patch: patch.clone(), additions: added, deletions: removed })
                 files.push(ftll.protocol.DiffFile { path, change: .Modified, patch: .Some(patch.clone()), binary: false, additions: added, deletions: removed })
             }
@@ -152,8 +152,8 @@ priv fn code_scene(mut app: App, name: str) -> bool {
                 updated: SAMPLE_TIME, checks: pr.checks, review: pr.review, additions: 14, deletions: 3 },
             url: pr.url.clone(), body: "Send the first text delta of each run immediately. Keep batching later deltas every 33 ms to cap redraws.",
             head_oid: "sample", mergeable: .Clean, files: [
-                ftll.protocol.PullsFile { path: "native/crates/ftll-opencode/src/coalesce.rs", change: .Modified, additions: 11, deletions: 2 },
-                ftll.protocol.PullsFile { path: "native/crates/ftll-opencode/src/session.rs", change: .Modified, additions: 3, deletions: 1 }
+                ftll.protocol.PullsFile { path: "src/coalesce.rs", change: .Modified, additions: 11, deletions: 2 },
+                ftll.protocol.PullsFile { path: "src/session.rs", change: .Modified, additions: 3, deletions: 1 }
             ] })
         app.git.workspace.forge = .Ready { login: .Some("you") }
         app.nav.panel = .Some(Route { area: .Git, place: .Panel })
