@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SideArea {
+    session: SideImport = SideImport {}
     publish: SidePublish = SidePublish {}
     setup: SideSetup = SideSetup {}
     back: Vec<ftll.protocol.ThreadId> = []
@@ -49,7 +50,7 @@ pub struct SideDrag {
 
 @derive(Copy, Eq)
 pub enum SideMenu {
-    None, Thread, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Publish(u64), Move
+    None, Thread, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Publish(u64), Import, Move
 }
 
 pub enum SideMsg {
@@ -77,6 +78,9 @@ pub enum SideMsg {
     Jump(u64)
     Show(SideMenu)
     Edit(str)
+    Import(u64)
+    Preview(u64)
+    Include
     Owner(u64)
     Visibility
     Publish(bool)
@@ -115,6 +119,7 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 priv fn side_area_receive(mut app: App, input: AreaInput) {
     match input {
         .Shell(shell) => {
+            app.side.session = SideImport {}
             app.side.loaded = true
             app.side.list.now = app.now_ms
             if app.side.menu != .None { app.side.list.held = false }
@@ -134,7 +139,9 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Sidebar(record) => app.side.list.record(record)
+        .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
+            side_import_reply(mut app, serial, reply)
             if app.side.placing.remove(serial) is .Some(id) && reply is .Core(.Placed { before, revision, .. }) {
                 app.side.undo.push(SideUndo { thread: move id, before, revision })
             }
@@ -153,6 +160,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             side_setup_reply(mut app, serial, reply)
         }
         .Failed(serial, reason) => {
+            if app.side.session.reading == .Some(serial) || app.side.session.sending == .Some(serial) { app.side.session = SideImport {} }
             if app.side.publish.sending == .Some(serial) { app.side.publish.sending = .None; app.side.publish.hooks = .None }
             if app.side.setup.pending == .Some(serial) { app.side.setup.pending = .None }
             let _ = app.side.placing.remove(serial)

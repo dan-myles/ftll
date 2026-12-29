@@ -53,6 +53,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Create => "Create project"
         .Clone => "Clone repository"
         .Jobs => "Clones"
+        .Import => "Import conversation"
         .Publish => "Publish to GitHub"
         .Workspace => "Choose workspace"
         .Archive => "Archive threads?"
@@ -69,6 +70,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         match menu {
             .None => ()
             .Thread => side_thread_menu(app, mut v)
+            .Import => ()
             .Publish(p) => side_publish_view(app, mut v, p)
             .Workspace(p) => side_workspace_menu(app, mut v, p)
             .Jobs => side_clone_menu(app, mut v)
@@ -78,6 +80,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
                 side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
                 if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, "Publish to GitHub", .Show(.Publish(p))) }
+                side_option(mut v, t, "Import conversation…", .Import(p))
                 side_option(mut v, t, "Edit project", .Show(.EditProject(p)))
                 side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
                 side_option(mut v, t, "Archive project", .ProjectArchive(p))
@@ -142,11 +145,28 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
 priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
     let menu = app.side.menu
     if menu == .None { return }
-    let width = ftll.design.SIZE_MENU
+    if menu == .Import {
+        let t = app.theme
+        let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+        let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+        v.stack("import", ui.Box { h: .Fill, style: scrim }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .Side(.Cancel))
+            v.rect("dismiss", ui.Box.fill())
+            v.on_click(.Side(.Cancel))
+            v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.scroll("sheet", ui.Box { w: .Fixed(std.num.min(528.0, v.width())), max_h: v.height() - ftll.design.SPACE_X6, style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
+                    side_import_view(app, mut v)
+                }
+            }
+        }
+        return
+    }
+    let width = if menu is .Publish { std.num.min(480.0, v.width()) } else { ftll.design.SIZE_MENU }
     let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
     let rows: f32 = match menu {
         .Thread => 14.0
-        .Project => 6.0
+        .Project => 9.0
+        .Import | .Publish => 16.0
         .Move | .New => app.side.list.projects.len().to_f32() + 2.0
         .Archive | .Restore | .Confirm => app.side.list.selected.len().to_f32() + 4.0
         _ => 6.0

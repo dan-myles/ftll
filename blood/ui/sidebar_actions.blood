@@ -91,6 +91,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
     match move msg {
         .Open(route) => { if route.path == "search" { side_page(mut app.side, .Search) } }
         .Close(_) | .Cancel => {
+            if app.side.menu == .Import { app.side.session = SideImport {} }
             app.side.menu = .None
             app.side.drag = .None
             app.side.list.selected.clear()
@@ -237,6 +238,9 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Visibility => { if side_publish_editable(app.side.publish) { app.side.publish.private = !app.side.publish.private } }
         .Publish(allow) => side_publish(mut app, allow)
         .Hook(n) => side_hook(mut app, n)
+        .Import(p) => side_import_start(mut app, p)
+        .Preview(page) => { if page < app.side.session.pages.len() { app.side.session.page = page } }
+        .Include => app.side.session.include = !app.side.session.include
         .Parent(text) => app.side.setup.parent = move text
         .Machine(machine) => app.side.setup.machine = move machine
         .Jobs => side_jobs(mut app, .None)
@@ -246,7 +250,8 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Workspace(p, worktree) => side_workspace(mut app, p, worktree)
         .Submit => {
-            if app.side.menu == .Clone || app.side.menu == .Create || app.side.menu == .Add { side_create(mut app) }
+            if app.side.menu == .Import { side_import_submit(mut app) }
+            else if app.side.menu == .Clone || app.side.menu == .Create || app.side.menu == .Add { side_create(mut app) }
             else { side_organize(mut app, .Submit) }
         }
         .New(p, worktree) => {

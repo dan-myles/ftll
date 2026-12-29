@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["sidebar", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
+    let names: Vec<str> = ["sidebar", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
         "sidebar-working", "sidebar-groups", "sidebar-confirm", "sidebar-rename", "sidebar-grouped", "sidebar-toast"]
     if !names.contains(name) { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
@@ -39,6 +39,14 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     if app.side.menu != .None { app.side.list.selected.insert(app.thread.clone(), true); app.side.edit = app.status.clone() }
     if name == "sidebar-create" { app.side.menu = .Create }
     if name == "sidebar-publish" { app.side.menu = .Publish(0); app.side.publish.accounts.push("example"); app.side.edit = "ftll" }
+    if name == "import-conversation" {
+        app.side.session = SideImport { reading: .Some(1), selected: app.thread.clone(), project: project.clone() }
+        side_import_preview(mut app, 1, .Some(SessionPreview { agent: "Claude Code", path: "~/.claude/projects/ftll/abc.jsonl", shortened: false, messages: [
+            ftll.protocol.TranscriptMessage { role: .User, text: "What survives a disconnect?" },
+            ftll.protocol.TranscriptMessage { role: .Assistant, text: "The event log keeps every completed write. When the window reconnects it requests the events after its last cursor." },
+            ftll.protocol.TranscriptMessage { role: .User, text: "Let's add a test for two disconnects in a row." }
+        ] }))
+    }
     if name == "sidebar-toast" { app.side.undo.push(SideUndo { thread: app.thread.clone(), before: ftll.protocol.Placement {}, revision: 1 }) }
     app.side.filter_text = app.side.list.query.clone()
     app.side.list.layout()

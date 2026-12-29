@@ -17,7 +17,7 @@ from the reply. A disconnected or unsupported request goes to app.problem.
 | sidebar/tests.rs, scenes/sidebar.rs, organize/scenes.rs, create/scenes.rs | sidebar_scenes.blood | Partial. Scripted snapshots only. |
 | organize/mod.rs, threads.rs, view.rs, when.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Group, pin, settle, snooze presets and archive. Missing free-form civil times and saved view preferences. |
 | organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move. Missing checkout management, multi-machine transfer and project browser. |
-| organize/import.rs | | Missing transcript import. |
+| organize/import.rs | sidebar_import.blood | Local preview and paging, shortened warning, explicit import, preserves existing drafts. Current optional draft context uses a quote. Cancels on shell replacement. |
 | create/mod.rs, view.rs | sidebar_create.blood, sidebar_menu.blood | Partial. Add a folder, create or clone on a known machine, refresh or cancel clones, select checkout, base branch or repository group. Missing GitHub browser and custom repository folder names. |
 | create/publish.rs | sidebar_publish.blood | Partial. Private by default, account and name review, branch, hook script preview and one-time approval. No persistent hook allowance. Command probes only, no external publish. |
 | speech.rs | Desktop and composer owner U0 | Separate work. |
