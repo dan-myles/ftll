@@ -103,7 +103,7 @@ priv fn activity_sources(hub: ftll.protocol.hub.project.Hub, now: i64) -> Vec<Ve
     lanes
 }
 
-priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.protocol.hub.project.Worker) {
+priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.protocol.hub.project.Worker, mut used: Vec<bool>) {
     let t = app.theme
     let now = app.now_ms
     let from = now - 900000
@@ -127,15 +127,16 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.pr
         }
     }
     v.row(worker.thread.value, ui.Box { gap: ftll.design.SPACE_X3, align: .Center, h: .Fixed(34.0) }) { mut v =>
-        v.text_box("name", worker.title, .Fixed(154.0), .Fixed(18.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
+        v.text_box("name", worker.title, .Fixed(148.0), .Fixed(18.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
         v.row("track", ui.Box { h: .Fixed(12.0) }) { mut v =>
             let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
-            let unit = std.num.max(0.0, app.hub.width - pad * 2.0 - 154.0 - ftll.design.SPACE_X3) / 60.0
+            let unit = std.num.max(0.0, app.hub.width - pad * 2.0 - 148.0 - ftll.design.SPACE_X3) / 60.0
             let colors = [t.well, t.ink3, t.palette.live, t.palette.chart_3, t.failure]
             let start: u64 = 0
             while start < marks.len() {
                 let end = start + 1
                 while end < marks.len() && marks[end] == marks[start] { end += 1 }
+                used[marks[start]] = true
                 let width = (end - start).to_f32() * unit
                 v.rect("span-$start", ui.Box { w: .Fixed(width), h: .Fill, style: v.style(ui.Style { bg: .Some(colors[marks[start]]) }) })
                 start = end
@@ -148,21 +149,30 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.pr
 
 priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, links: bool = false) {
     let t = app.theme
-    v.col("chart", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+    let used: Vec<bool> = [false, false, false, false, false]
+    v.col("chart", ui.Box { gap: if links { ftll.design.SPACE_X3 } else { ftll.design.SPACE_X1 } }) { mut v =>
         v.row("head", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.BRAND_SECTION, t.ink)
             if links {
                 v.spacer("fill", .Fill, .Hug)
-                ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
-                ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
-                ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }))
+                let from = turn_time(app.now_ms - 900000, app.zone_seconds)
+                let until = turn_time(app.now_ms, app.zone_seconds)
+                ftll.design.label(mut v, t, "period", "$from – $until", ftll.design.TEXT_CAPTION, t.ink2)
+                ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }), ftll.design.Button { tone: .Quiet })
             }
         }
-        for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, i, hub.workers[i]) }
+        v.col("lanes", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, i, hub.workers[i], mut used) }
+        }
         v.row("legend", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.label(mut v, t, "live", "Running", ftll.design.TEXT_CAPTION, t.palette.live)
-            ftll.design.label(mut v, t, "done", "Finished", ftll.design.TEXT_CAPTION, t.palette.chart_3)
-            ftll.design.label(mut v, t, "event", "Event", ftll.design.TEXT_CAPTION, t.ink3)
+            for (index, word, color) in [(2u64, "Running", t.palette.live), (3u64, "Finished", t.palette.chart_3),
+                (4u64, "Failed", t.failure), (1u64, "Event", t.ink3)] {
+                if !used[index] { continue }
+                v.row(word, ui.Box { w: .Hug, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+                    v.rect("sample", ui.Box { w: .Fixed(16.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color), radius: 2.0 }) })
+                    ftll.design.label(mut v, t, "label", word, ftll.design.TEXT_CAPTION, t.ink2)
+                }
+            }
         }
     }
 }

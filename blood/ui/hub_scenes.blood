@@ -113,10 +113,13 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         }
     }
     if name == "hub-overview" {
+        app.now_ms = SAMPLE_TIME
+        app.zone_seconds = -21600
+        hub.session_started_at = app.now_ms - 10800000
         app.files.loaded = true
         refresh_inbox(mut app.files.inbox, mut app.files.revision, [
             ftll.protocol.QueueEntry { key: "notice:n:merge", at: 0, title: "Which lands first, the protocol split or the event log?",
-                detail: "The protocol split moves every message type. Shipping the split first means rebasing the event log once.",
+                detail: "The protocol split and the event log both touch rpc.rs. Merging the split first means the log's branch rebases onto it and holding it keeps the log's review small.",
                 kind: .Question, project: .Some(app.hub.project.clone()), swarm: .Some(true),
                 options: ["Merge the protocol split first", "Hold it until the event log lands", "Ask me again tomorrow"] }
         ])
@@ -124,9 +127,18 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         for i in 0..agents.len() {
             hub.workers[i].title = agents[i].clone()
             hub.workers[i].status = if i == 0 { .Running } else if i == 1 { .Idle } else { .NeedsInput }
+            hub.workers[i].machine = .Some(ftll.protocol.MachineId { value: if i == 0 { "this-mac" } else { "studio" } })
+            shell.threads[i].model = .Some("opencode/big-pickle")
+            shell.threads[i].created_at = SAMPLE_TIME - (14 - 2 * i.to_i64()) * 60000
+            shell.threads[i].updated_at = SAMPLE_TIME
             shell.threads[i].title = agents[i].clone()
             shell.threads[i].status = hub.workers[i].status
         }
+        shell.threads.truncate(3)
+        let site = ftll.protocol.ProjectId { value: "p-site" }
+        shell.projects.push(ftll.protocol.Project { id: site.clone(), name: "website", path: "", created_at: 0 })
+        shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-copy" }, title: "Tighten the landing page copy",
+            project: site, backend: "opencode", status: .Idle, created_at: SAMPLE_TIME, updated_at: SAMPLE_TIME })
         hub.settings.goal = .Some("Ship the protocol split and event log")
         let intervals: Vec<Vec<i64>> = [[14, 11, 9, 6, 5, 0], [12, 9, 8, 6, 4, 1], [10, 9, 8, 5, 3, 0]]
         for i in 0..intervals.len() {

@@ -30,16 +30,48 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     activity_list(app, mut v, hub)
 }
 
-priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub) {
+priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, wide: bool = false) {
     let t = app.theme
-    let stop = std.num.min(hub.workers.len(), 5)
+    let stop = std.num.min(hub.workers.len(), if wide { 8u64 } else { 5u64 })
     v.col("workers", ui.Box {}) { mut v =>
-        ftll.design.heading(mut v, t, "heading", "Agents", "${hub.workers.len()}")
+        if wide { ftll.design.label(mut v, t, "heading", "Agents", ftll.design.BRAND_SECTION, t.ink) }
+        else { ftll.design.heading(mut v, t, "heading", "Agents", "${hub.workers.len()}") }
         for i in 0..stop {
             let worker = hub.workers[i]
             let machine = if worker.machine is .Some(id) { id.value.clone() } else { "" }
             ftll.design.rule(mut v, t, "line-$i")
-            ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)), detail: machine })
+            if wide {
+                let facts: Vec<str> = []
+                let started: i64 = 0
+                if app.side.list.index.lookup(worker.thread) is .Some(index) {
+                    let data = app.side.list.rows[index].data
+                    let model = data.backend.clone()
+                    if data.model is .Some(id) {
+                        for part in id.split("/") { if !part.is_empty() { model = part.clone() } }
+                    }
+                    facts.push(move model)
+                    started = data.created_at
+                }
+                if !machine.is_empty() { facts.push(machine.clone()) }
+                if started > 0 { facts.push("Started ${turn_time(started, app.zone_seconds)}") }
+                let status = hub_status(worker.status)
+                if worker.status == .Idle && app.hub.activity.threads.lookup(worker.thread) is .Some(recent) &&
+                   !recent.runs.is_empty() && recent.runs[recent.runs.len()-1].status == .Completed { status = .Done }
+                let word = match status {
+                    .Running => "Running", .Done => "Finished", .Waiting => "Answer", .Failed => "Failed"
+                    _ => if worker.status == .Interrupted { "Stopped" } else { "Idle" }
+                }
+                v.row(worker.thread.value, ui.Box { h: .Fixed(ftll.design.SIZE_SWARM_AGENT), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    v.col("agent", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
+                        ftll.design.label(mut v, t, "title", worker.title, ftll.design.TEXT_READ_STRONG, t.ink)
+                        ftll.design.label(mut v, t, "detail", std.text.join(facts, " · "), ftll.design.TEXT_CAPTION, t.ink2)
+                    }
+                    ftll.design.mark(mut v, t, "status", status)
+                    ftll.design.label(mut v, t, "word", word, ftll.design.TEXT_UI, t.ink2)
+                }
+            } else {
+                ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)), detail: machine })
+            }
             v.on_click(.WatchThread(worker.thread.clone()))
             v.describe_click_label("Open ${worker.title}")
         }

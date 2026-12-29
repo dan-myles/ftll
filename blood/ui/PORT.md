@@ -4,7 +4,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 
 | Rust | Blood | Status |
 |---|---|---|
-| a11y.rs | chrome.blood, viewport.blood | Partial |
+| a11y.rs | chrome.blood, viewport.blood, keymap.blood | Partial. F6 reaches the transcript and keyboard scrolling works. Assistive technology navigation still needs live verification. |
 | app/mod.rs | app.blood | Partial |
 | app/state.rs | app.blood, client.blood, settings_sensitive.blood, ../desktop/preferences.blood | Partial. Credentials use a separate live-only request path. Device surveys and reviewed role changes use ../desktop/this_mac.blood. |
 | appearance.rs | ../design/theme.blood, settings_host.blood, ../desktop/preferences.blood | Partial. Device settings load and confirmed changes apply appearance. System changes still need host observation. |
@@ -53,7 +53,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | scenes.rs | scenes.blood | Partial |
 | scenes/code.rs | code_scenes.blood, thread_scenes.blood | Partial. Uses restored threads and a scripted workspace. |
 | scenes/hill.rs | sidebar_hill.blood | Partial. See sidebar report. |
-| scenes/motion.rs | scenes.blood, ../desktop/main.blood | Partial. Timed goal updates. Other feeds missing. |
+| scenes/motion.rs | scenes.blood, scene_feed.blood, ../desktop/main.blood | Partial. Timed thread, sidebar, approval, search and composer feeds. See [desktop coverage](../design/DESKTOP.md) for missing motion samples and timing limits. |
 | scenes/motion/machines.rs | machines_scenes.blood | Partial. Fleet, move and boat states. Animation timing unverified. |
 | scenes/sidebar.rs | [Sidebar coverage](PORT-sidebar.md) | See area report |
 | scenes/states.rs | shell_scenes.blood, scenes.blood | Partial. Includes connection, thread, account, palette and model states. |
@@ -64,7 +64,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/session.rs | terminal.blood, scripted_terminal.blood, ../desktop/terminals.blood | Partial. List, attach, resize, input, detach and close. Verified two new panes in a live app against Rust by sending exit 21 and exit 22 and checking each pane’s title. Shared windows receive subsequent output but lack a replay of the already attached pane. |
 | terminal/view.rs | terminal_view.blood, chrome.blood | Partial. Tabs, split rows or columns, zoom and focus. Nested splits and draggable dividers missing. |
 | theme.rs | ../design/theme.blood | Partial |
-| thread/diff.rs | tool_rows.blood, area_git.blood | Numbered patch rows in activity.blood, 14-line previews, counts and turn-scoped Open diff. |
+| thread/diff.rs | tool_rows.blood, area_git.blood | Expandable edit rows in activity.blood, nested 14-line previews, per-file counts, turn totals and turn-scoped Open diff. |
 | thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
 | thread/images.rs | images.blood, message_image.blood, sent_previews.blood, construct_images.blood, scenes.blood, viewport.blood | Partial. Visible sent and tool thumbnails, full image on demand, zoom, wheel pan and sibling navigation. Gesture and keyboard parity unverified. |

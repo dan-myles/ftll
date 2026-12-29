@@ -24,33 +24,39 @@ wrongly selected thread even when the score is low.
 
 ## Integrated capture
 
-Blood drew 419 scenes in both themes. Of those, 269 met the threshold.
-All 241 missing names returned the unknown-scene diagnostic. They include
-148 screens, 66 motion samples and 27 Hill layout or material studies.
-The reference has 22 pairs identical to an earlier pair across both themes.
-These overlap the categories above. No timed-out, crashed or unreadable
-renders were counted as missing.
+At `144f8efd1` the audit checked all 1,320 reference files. Blood drew
+580 pairs, including all 560 ordinary screens, the Hill benchmark and
+19 motion samples. Of those pairs, 369 met the threshold and 211 exceeded
+it. No captures timed out, crashed, changed size or yielded unreadable
+pictures. All 80 missing names returned the unknown-scene diagnostic.
+They comprise 53 motion samples and 27 Hill layout or material studies.
+Twenty-two names duplicate an earlier reference pair in both themes.
 
-The capture used local commit `25ac4a832` before rebasing. To reproduce
-its source, start from `032ba0bdb` and apply the two commits immediately
-before the commit that added this table. They add swarm activity and
-remove recursive transcript and list dispatch. The resulting Git tree was
-`4a44eb11979d15fb585ad5680990e7cd0cee8083`.
+- Code Streaming now shows a single edit row. Expanding it exposes the
+  original patches, including their nested previews. Code Changes restores
+  the two-file review summary. Its panel header, directory grouping,
+  change highlights and transcript spacing still differ.
+- The Compare picker appears in both themes. Its item spacing, composer
+  controls and shell still differ. The nested side-chat still renders,
+  but that does not establish live navigation through multiple ancestors.
+- Git and Machines have the most pairs over the threshold, 43 and 53
+  respectively. The review and pairing dialogs still differ in the
+  underlying page, panel layout and scrim. Swarm views differ in agent
+  metadata, activity placement and how much of the conversation fits.
+- The Settings captures that timed out during an earlier machine outage
+  succeeded here. The Secrets access, add and helper views all passed
+  the visual threshold in both themes.
 
-- Boat setup showed the rentals list in place of a progress dialog.
-  Replacing a Boat key opened an inline field. The scripts menu appeared
-  as a modal sheet. Git actions left the diff open behind a taller form.
-- The split swarm overview now includes its alert, agents and recent
-  activity. Its width, row order, actions, timestamps and spacing differ.
-  Showing more activity increased the measured error on the split views.
-  The separate overview places the chart and ticket controls closer to
-  their reference positions. Studio still uses a different chart scale.
-- The sidebar archive dialog shows the worktree and machine. Archive
-  search, thread metadata and the command summary behind it still differ.
-  The brief illustration now scales its text with its diagrams. The two
-  draft diagrams are still images.
-- Screenshots verify layout. They cannot establish delivery of a swarm
-  command, correctness of a worktree restore, or motion between samples.
+### Timed scenes
+
+On the desktop binary, use `--scene motion-mentions --snap out.png
+--at-ms 2200 --light` to replay the file picker after model discovery.
+The same option accepts the feeds in `blood/ui/scene_feed.blood`.
+A live scene receives timed messages. A snapshot applies the events
+through the requested time and settles layout and springs. It can verify
+the selected file, draft and open panels, but cannot measure the spring
+position at that instant. The table compares just the default instant.
+The separate frame measurements below use live transitions.
 
 ## Earlier baseline
 

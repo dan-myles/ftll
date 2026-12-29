@@ -660,7 +660,10 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
     v.scroll("hub-${route.path}", ui.Box { h: .Fill }) { mut v =>
         let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
-        v.col("content", ui.Box { gap: ftll.design.SPACE_X8, pad: ui.Insets.all(pad) }) { mut v =>
+        let inset = ui.Insets.all(pad)
+        let overview = route.path == "overview" && !app.hub.manage
+        if overview { inset.top = ftll.design.SPACE_X3 }
+        v.col("content", ui.Box { gap: if overview { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X8 }, pad: inset }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
             match route.path {
@@ -688,13 +691,17 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
             return
         }
         if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
-        let goal = hub.settings.goal.clone() ?? "Overview"
+        let goal = hub.settings.goal.clone() ?? (if app.hub.name.is_empty() { "Overview" } else { app.hub.name.clone() })
+        let agents = if hub.workers.len() == 1 { "1 agent" } else { "${hub.workers.len()} agents" }
+        let facts = "${app.hub.name} · $agents"
+        if hub.session_started_at > 0 { facts.push(" · Started ${turn_time(hub.session_started_at, app.zone_seconds)}") }
+        if hub.paused { facts.push(" · Paused") }
         let wide = app.hub.width >= 710.0
-        v.col("summary", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("summary", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
             v.row("heading", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
                 v.col("goal", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
-                    ftll.design.paragraph(mut v, t, "title", goal, t.ink, ftll.design.BRAND_PAGE_TITLE)
-                    ftll.design.label(mut v, t, "count", "${app.hub.name} · ${hub.workers.len()} agents", ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.paragraph(mut v, t, "title", goal, t.ink, ftll.design.FONT_DISPLAY)
+                    ftll.design.label(mut v, t, "count", facts, ftll.design.TEXT_UI, t.ink2)
                 }
                 if wide && hub.enabled {
                     ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
@@ -714,7 +721,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                 ftll.design.rule(mut v, t, "line")
                 v.row("request", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
                     v.col("details", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
-                        ftll.design.paragraph(mut v, t, "question", ticket.title, t.ink, ftll.design.TEXT_UI_STRONG)
+                        ftll.design.paragraph(mut v, t, "question", ticket.title, t.ink, ftll.design.FONT_BODY_STRONG)
                         if !ticket.detail.is_empty() { ftll.design.paragraph(mut v, t, "context", ticket.detail, t.ink2) }
                     }
                     if wide {
@@ -723,6 +730,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                     }
                 }
                 if !wide { ftll.design.button(mut v, t, "answer", "Review request", .Hub(.Ticket(ticket.revision))) }
+                ftll.design.rule(mut v, t, "end-request")
                 break
             }
         }
@@ -734,8 +742,12 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                 ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
             }
         }
-        hub_workers(app, mut v, hub)
+        hub_workers(app, mut v, hub, wide)
         v.row("settings", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            if wide && !hub.workers.is_empty() {
+                ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+                ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
+            }
             ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
             if hub.enabled && !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
             if hub.enabled && hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Chat", .WatchThread(id.clone())) }
