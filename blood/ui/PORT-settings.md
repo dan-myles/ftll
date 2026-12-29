@@ -38,8 +38,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
 | onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Animated strands and artwork changes differ. |
 | onboarding/view/accounts.rs | onboarding_accounts, onboarding_view, settings_accounts, settings_vault | Inline subscription methods, additional accounts, usage, free models, API keys, endpoint and machine import. First endpoint confirmation, browser handoff and provider selection differ. Remote sign-in needs an end-to-end check. |
-| onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
-| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The host minimize action and elapsed time during copying are missing. Blood exposes checked rows as switches. |
+| onboarding/view/agent.rs | onboarding_agent, onboarding, onboarding_view | Starting, checking, run in background, details, install, restart and retry. Timed progress on user-started work. No Hide during installation. Automatic checks resumed from disk may show a static indicator. |
+| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The copy indicator shows elapsed seconds. The host minimize action is missing. Blood exposes checked rows as switches. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
@@ -64,6 +64,8 @@ A temporary scripted exercise skipped an outstanding scan and delivered its repl
 A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted. A project limits check delivered the previous project’s response after switching projects. Only the selected project’s reply populated the meters.
 
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
+
+A scripted agent exercise checked that a timeout requests a check, a missing agent requests installation and an unresponsive installation requests restart. It intercepted all commands. A repeated Return while busy did nothing, a completed report stopped the timer, and a report that arrived after Run in background was ignored.
 
 A temporary delayed-response exercise checked the two-second account deadline, an outstanding list request, no hidden-page refresh, a catalog with no models while a machine copy was pending, the second catalog after application, confirmation and protection of an existing default. A native scripted window selected a provider with Tab and Space, completed scripted sign-in and advanced to Import with Return. The first Settings harness sent Add account before opening its window, so it never reached the picker. A headless Blood scene opened the picker after layout and checked arrows, Return and Escape through subscription, key, endpoint and import, including Return to read the selected machine. A delayed Slack response after manual typing or Escape did not reopen the list. An active failure remained beside its field.
 
@@ -120,12 +122,12 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-accounts-choose | 5.07 | 4.61 | Row spacing, subscription sheets and meter detail |
 | ob-accounts-key | 7.68 | 8.31 | Row spacing, subscription sheets and meter detail |
 | ob-accounts-more | 7.52 | 7.15 | Row spacing, subscription sheets and meter detail |
-| ob-agent | 6.25 | 5.67 | Report rows, detail disclosure and progress |
-| ob-agent-checking | 7.44 | 6.86 | Report rows, detail disclosure and progress |
-| ob-agent-failed | 5.94 | 5.34 | Report rows, detail disclosure and progress |
-| ob-agent-fixing | 5.76 | 5.16 | Report rows, detail disclosure and progress |
-| ob-agent-missing | 6.63 | 6.05 | Report rows, detail disclosure and progress |
-| ob-agent-restart | 7.86 | 7.32 | Report rows, detail disclosure and progress |
+| ob-agent | 5.29 | 4.68 | Report row spacing, lamps, header and progress |
+| ob-agent-checking | 5.73 | 5.13 | Report row spacing, lamps, header and progress |
+| ob-agent-failed | 5.52 | 4.91 | Report row spacing, lamps, header and progress |
+| ob-agent-fixing | 5.43 | 4.82 | Report row spacing, lamps, header and progress |
+| ob-agent-missing | 5.16 | 4.56 | Report row spacing, lamps, header and progress |
+| ob-agent-restart | 5.09 | 4.48 | Report row spacing, lamps, header and progress |
 | ob-commander | 9.36 | 8.95 | Topology scale, background, title bar and copy |
 | ob-commander-join | 8.58 | 8.24 | Topology scale, background, title bar and copy |
 | ob-connect | 8.08 | 8.08 | Discovery, link entry and approval presentation |
@@ -137,11 +139,11 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-done | 6.46 | 5.84 | Summary facts, login and tour actions |
 | ob-done-both | 6.58 | 5.95 | Summary facts, login and tour actions |
 | ob-done-free | 6.42 | 5.78 | Summary facts, login and tour actions |
-| ob-done-installing | 5.54 | 4.93 | Summary facts, login and tour actions |
+| ob-done-installing | 5.72 | 5.11 | Summary facts, login and tour actions |
 | ob-done-login | 7.16 | 6.55 | Summary facts, login and tour actions |
 | ob-done-one | 6.74 | 6.11 | Summary facts, login and tour actions |
 | ob-import | 7.96 | 7.81 | Secret hint wraps, title width and art texture |
-| ob-import-copying | 5.97 | 5.8 | Missing Hide and running time, status glyphs differ |
+| ob-import-copying | 5.99 | 5.82 | Missing Hide, status glyphs differ |
 | ob-import-done | 4.73 | 4.51 | Receipt spacing and status glyphs |
 | ob-import-empty | 3.77 | 3.53 | Status glyph, divider and heading width |
 | ob-launch | 7.77 | 7.29 | Settled frame only, no reveal captured |
@@ -170,7 +172,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-tour-sharing | 7.86 | 7.32 | Illustration position, notes, type and navigation |
 | ob-tour-swarm | 4.26 | 4.7 | Illustration position, notes, type and navigation |
 | ob-welcome | 7.77 | 7.28 | Topology scale, background, title bar and copy |
-| ob-welcome-starting | 6.49 | 5.73 | Topology scale, background, title bar and copy |
+| ob-welcome-starting | 4.43 | 3.78 | Topology scale, background, title bar and copy |
 | offline | 8.42 | 9.68 | Thread fixtures and queue controls |
 | settings-account-usage | 9.25 | 10.25 | Anthropic mark, warning style, row actions and sheet geometry |
 | settings-accounts | 9.13 | 10.13 | Anthropic mark, warning style, row actions and sheet geometry |

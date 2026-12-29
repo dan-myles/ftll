@@ -28,6 +28,12 @@ priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait:
         p.setup.notes.clear()
         p.setup.imported = .None
     }
+    p.setup.checking = wait is .Doctor
+    p.setup.fixing = if command is .Setup(.Fix { fix, .. }) { .Some(fix) } else { .None }
+    if p.setup.checking {
+        p.setup.show_checks = false
+        if p.setup.fixing.is_none() { p.setup.report = .None }
+    }
     p.setup.scanning = wait is .Scan
     p.setup.copying = wait is .Apply
     p.setup.busy = move label
@@ -167,6 +173,8 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         enter_setup(mut p, progress)
         return
     }
+    p.setup.checking = false
+    p.setup.fixing = .None
     p.setup.scanning = false
     p.setup.copying = false
     p.setup.busy = ""

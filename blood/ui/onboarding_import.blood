@@ -139,7 +139,7 @@ priv fn copying_import(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>
     if es { setup_copy(t, mut v, form_width, "Copiando tu configuración…", "FTLL está importando los elementos que elegiste.") }
     else { setup_copy(t, mut v, form_width, "Copying your setup…", "FTLL is importing the items you selected.") }
     let count = import_count(t, ob.chosen.len())
-    ftll.design.label(mut v, t, "count", if es { "Copiando $count" } else { "Copying $count" }, ftll.design.TEXT_UI, t.live)
+    setup_running(ob, t, mut v, if es { "Copiando $count" } else { "Copying $count" })
     let selected = import_selection(ob)
     v.col("copying", ui.Box {}) { mut v =>
         for item in ob.found {

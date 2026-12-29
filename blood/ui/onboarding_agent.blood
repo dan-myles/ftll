@@ -1,0 +1,139 @@
+namespace ftll.ui
+
+priv fn agent_line(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, status: ftll.design.Status, title: str, detail: str) {
+    v.row(key, ui.Box { align: .Center, min_h: ftll.design.SIZE_ROW_TWO, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.mark(mut v, t, "status", status)
+        ftll.design.paragraph(mut v, t, "label", title, t.ink, ftll.design.BRAND_BODY)
+        if !detail.is_empty() { ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_UI, t.ink2) }
+    }
+    ftll.design.rule(mut v, t, "after-$key")
+}
+
+priv fn check_line(check: ftll.protocol.setup.Check, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let status: ftll.design.Status = match check.verdict { .Ok => .Online, .Note => .Idle, .Fail => .Failed }
+    v.row("report-${check.id}", ui.Box { align: .Center, min_h: ftll.design.SIZE_ROW_TWO, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.mark(mut v, t, "status", status)
+        v.col("copy", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X2) }) { mut v =>
+            ftll.design.paragraph(mut v, t, "sentence", check.sentence, t.ink)
+            if check.next is .Some(next) { ftll.design.paragraph(mut v, t, "next", next, t.ink2, ftll.design.TEXT_UI) }
+        }
+    }
+    ftll.design.rule(mut v, t, "after-report-${check.id}")
+}
+
+priv fn setup_running(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>, work: str) {
+    let elapsed = std.num.min(ob.work_tick / 8, 999)
+    v.row("progress", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.running(mut v, t, "work", work, if t.reduced_motion { 0 } else { ob.work_tick })
+        v.spacer("gap", .Fill, .Hug)
+        ftll.design.label(mut v, t, "elapsed", "$elapsed s", ftll.design.TEXT_FIGURE, t.ink3)
+    }
+}
+
+priv fn setup_starting(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
+    let es = t.language == .Spanish
+    if es { setup_copy(t, mut v, width, "Iniciando FTLL…", "Este Mac ejecuta tu constructo. Mantenlo activo mientras trabajas desde otro dispositivo.") }
+    else { setup_copy(t, mut v, width, "Starting FTLL…", "This Mac runs your construct. Keep it awake while you work from another device.") }
+    if p.local {
+        v.col("ready", ui.Box {}) { mut v =>
+            ftll.design.rule(mut v, t, "before")
+            agent_line(t, mut v, "storage", .Online, if es { "Almacenamiento local abierto" } else { "Opened local storage" }, "")
+            agent_line(t, mut v, "started", .Online, if es { "Tu constructo se ha iniciado" } else { "Started your construct" }, p.construct)
+        }
+        setup_running(p.setup, t, mut v, if es { "Leyendo la configuración" } else { "Reading setup" })
+    } else { setup_running(p.setup, t, mut v, if es { "Iniciando el constructo" } else { "Starting the construct" }) }
+}
+
+priv fn agent_construct(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let online = p.connection.phase is .Connected || p.connection.phase is .Back || (!p.remote.live && p.local)
+    let es = t.language == .Spanish
+    let status = if online { if es { "En ejecución" } else { "Running" } } else if es { "Sin conexión" } else { "Offline" }
+    agent_line(t, mut v, "construct", if online { .Online } else { .Offline }, t.word("Construct"), status)
+}
+
+priv fn setup_agent(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) {
+    let ob = p.setup
+    let es = t.language == .Spanish
+    let primary = if es { "Continuar" } else { "Continue" }
+    let later = false
+    let back = true
+    let omitted = ""
+    if ob.checking && !ob.busy.is_empty() {
+        if ob.fixing is .Some(fix) {
+            if es { setup_copy(t, mut v, width, "Configurando OpenCode…", "FTLL volverá a comprobar el agente al terminar.") }
+            else { setup_copy(t, mut v, width, "Setting up OpenCode…", "FTLL will check the agent again when setup finishes.") }
+            let work = if fix == .RestartOpenCode { if es { "Reiniciando OpenCode" } else { "Restarting OpenCode" } }
+                else if es { "Instalando OpenCode" } else { "Installing OpenCode" }
+            setup_running(ob, t, mut v, work)
+            return
+        }
+        if es { setup_copy(t, mut v, width, "Comprobando OpenCode…", "FTLL está comprobando si este Mac puede ejecutar agentes.") }
+        else { setup_copy(t, mut v, width, "Checking OpenCode…", "FTLL is checking whether this Mac can run agents.") }
+        v.col("checking", ui.Box {}) { mut v =>
+            ftll.design.rule(mut v, t, "before")
+            agent_construct(p, t, mut v)
+            v.row("opencode", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_ROW_TWO }) { mut v =>
+                ftll.design.mark(mut v, t, "state", .Waiting)
+                ftll.design.paragraph(mut v, t, "title", "OpenCode", t.ink)
+                ftll.design.running(mut v, t, "status", if es { "Comprobando…" } else { "Checking…" }, if t.reduced_motion { 0 } else { ob.work_tick })
+            }
+        }
+        primary = if es { "Ejecutar en segundo plano" } else { "Run in background" }
+    } else if ob.report is .Some(report) {
+        if report.first_failure() is .Some(check) {
+            if check.fix == .Some(.InstallOpenCode) {
+                if es { setup_copy(t, mut v, width, "Instala OpenCode.", "Este Mac ya puede coordinar tu flota. Instala el agente para ejecutar hilos de OpenCode aquí.") }
+                else { setup_copy(t, mut v, width, "Install OpenCode.", "This Mac can coordinate your fleet now. To run OpenCode threads here, install the agent.") }
+                primary = if es { "Instalar" } else { "Install" }
+                later = true
+            } else if check.fix == .Some(.RestartOpenCode) {
+                if es { setup_copy(t, mut v, width, "Reinicia OpenCode.", "FTLL reiniciará el agente local y volverá a comprobar la conexión.") }
+                else { setup_copy(t, mut v, width, "Restart OpenCode.", "FTLL will restart the local agent and check the connection again.") }
+                primary = if es { "Reiniciar" } else { "Restart" }
+            } else {
+                let title = if check.id == "server" { if es { "El agente no respondió." } else { "The agent didn’t respond." } }
+                    else if es { "Falló la comprobación del agente" } else { "The agent check failed" }
+                setup_copy(t, mut v, width, title, if es { "Comprueba el agente local antes de iniciar un hilo." } else { "Check the local agent before starting a thread." })
+                primary = if es { "Reintentar" } else { "Try again" }
+                omitted = check.id.clone()
+                back = false
+            }
+            v.col("failure", ui.Box {}) { mut v =>
+                ftll.design.rule(mut v, t, "before")
+                if later { agent_line(t, mut v, "opencode", .Offline, "OpenCode", check.next.clone() ?? primary.clone()) }
+                else if check.fix.is_some() { agent_line(t, mut v, "opencode", .Waiting, "OpenCode", if es { "No responde" } else { "Not responding" }) }
+                else { check_line(check, t, mut v) }
+            }
+        } else {
+            if es { setup_copy(t, mut v, width, "El agente está listo.", "Este Mac puede iniciar hilos y recibir tareas.") }
+            else { setup_copy(t, mut v, width, "The agent is ready.", "This Mac can start threads and receive work.") }
+            v.col("ready", ui.Box {}) { mut v =>
+                ftll.design.rule(mut v, t, "before")
+                agent_construct(p, t, mut v)
+                agent_line(t, mut v, "opencode", .Online, "OpenCode", if es { "Listo" } else { "Ready" })
+                if report.harness.is_some() { agent_line(t, mut v, "verified", .Online, if es { "Conexión del agente" } else { "Agent connection" }, if es { "Verificada" } else { "Verified" }) }
+            }
+        }
+        if ob.show_checks {
+            v.col("details", ui.Box {}) { mut v =>
+                for item in report.checks { if item.id != omitted { check_line(item, t, mut v) } }
+            }
+        }
+    } else {
+        setup_copy(t, mut v, width, if es { "Falló la comprobación del agente" } else { "The agent check failed" },
+            if es { "Repite la comprobación cuando se conecte tu constructo." } else { "Try the check again when your construct is connected." })
+        agent_construct(p, t, mut v)
+        primary = if es { "Reintentar" } else { "Try again" }
+    }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    if !ob.busy.is_empty() && !ob.checking { ftll.design.paragraph(mut v, t, "busy", ob.busy, t.ink2); return }
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        ftll.design.button(mut v, t, "next", primary, setup_msg(if ob.checking { .Leave } else { .Next }), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
+        if later { ftll.design.button(mut v, t, "later", if es { "Más tarde" } else { "Later" }, setup_msg(.Leave), ftll.design.Button { tone: .Quiet }) }
+        else if back { ftll.design.button(mut v, t, "back", if es { "Atrás" } else { "Back" }, setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
+        if !ob.checking && ob.report is .Some(report) && (report.checks.len() > 1 || omitted.is_empty()) {
+            let label = if ob.show_checks { if es { "Ocultar detalles" } else { "Hide details" } } else if es { "Ver detalles" } else { "Show details" }
+            ftll.design.button(mut v, t, "details", label, setup_msg(.Checks), ftll.design.Button { tone: .Quiet })
+        }
+    }
+}

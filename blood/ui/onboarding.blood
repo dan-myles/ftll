@@ -6,6 +6,11 @@ pub struct Onboarding {
     folder: Option<str> = .None
     scanning: bool = false
     copying: bool = false
+    checking: bool = false
+    fixing: Option<ftll.protocol.setup.Fix> = .None
+    show_checks: bool = false
+    work_tick: u64 = 0
+    work_start: u64 = 0
     previous_repo: Option<str> = .None
     project_id: Option<ftll.protocol.ProjectId> = .None
     scanned: bool = false
@@ -49,6 +54,7 @@ pub struct Onboarding {
 }
 
 pub enum SetupAction {
+    Checks
     Leave
     Rescan
     StopWaiting
@@ -81,6 +87,7 @@ priv fn setup_request(p: Preferences, move request: PreferenceRequest) -> Prefer
 
 priv fn setup_step(mut p: Preferences, step: ftll.protocol.setup.Step) needs { Client } fails { Unavailable } {
     if step == .Agent {
+        p.setup.show_checks = false
         let .Setup(.Report { report }) = setup_request(p, .Setup(.Doctor {}))? else { fail Unavailable { reason: "No agent report received." } }
         p.setup.report = .Some(move report)
     }
@@ -315,8 +322,12 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         p.setup.busy = ""
     }
     if p.setup.copying && action is .Back { stop_import(mut p); return }
-    if !p.setup.busy.is_empty() && !(action is .Back || action is .StopWaiting) { return }
+    let background = p.setup.checking && p.setup.fixing.is_none() && action is .Leave
+    if !p.setup.busy.is_empty() && !background && !(action is .Back || action is .StopWaiting) { return }
     match move action {
+        .Checks => {
+            if p.setup.step == .Agent && p.setup.report.is_some() { p.setup.show_checks = !p.setup.show_checks }
+        }
         .StopWaiting => stop_import(mut p)
         .ShowCode => {
             if p.local && p.remote.live && p.setup.open && p.setup.step == .Machines && p.setup.waiting && p.setup.invitation.is_some() {
@@ -415,6 +426,8 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
                 return
             }
             p.setup.scanning = false
+            p.setup.checking = false
+            p.setup.fixing = .None
             p.setup.map_after_setup = false
             p.setup.tour_after_login = false
             clear_invitation(mut p.setup)
@@ -444,6 +457,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             else { p.setup.login = false; p.setup.step = p.setup.step.previous() }
         }
         .Next => {
+            if p.setup.step == .Agent { p.setup.show_checks = false }
             if p.setup.step == .Machines { p.setup.tour_after_login = false }
             setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
         }

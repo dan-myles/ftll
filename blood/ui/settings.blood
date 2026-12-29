@@ -123,6 +123,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    SetupTick(u64)
     Backup(BackupAction)
     PasteMasked
     Mac(MacAction)
@@ -262,6 +263,14 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 }
 
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
+    if action is .SetupTick(start) {
+        let ob = app.preferences.setup
+        if !ob.open || ob.work_start != start || ob.busy.is_empty() { return }
+        let now = std.perf.now_ns()
+        if now >= start { app.preferences.setup.work_tick = (now - start) / 125000000 }
+        cmds.after(std.time.millis(if app.theme.reduced_motion { 1000 } else { 125 }), .Preferences(.SetupTick(start)))
+        return
+    }
     if action is .Connection(.SendLater) {
         let .Some(item) = app.preferences.connection.unsent else { return }
         if item.sending || !original_draft(app, item) { return }
@@ -335,7 +344,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Browse(list, cursor) => read_directory(mut p, list, move cursor)
         .CloseDirectory => close_directory(mut p)
         .Reach(reach) => load_network(mut p, .Some(reach))
-        .CopyInvitation | .CopyLogin(_) | .BrowserLogin => ()
+        .CopyInvitation | .CopyLogin(_) | .BrowserLogin | .SetupTick(_) => ()
         .LoginFlow(event) => {
             if event is .List && editing_account(p) && p.vault.open { clear_vault(mut p.vault) }
             login_update(mut p, move event)
@@ -383,8 +392,14 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         }
         .Onboard(event) => {
             let was_open = p.setup.open
+            let idle = p.setup.busy.is_empty()
             let before_form = setup_form_id(p)
             onboarding_update(mut p, move event)
+            if idle && p.setup.open && !p.setup.busy.is_empty() && (p.setup.copying || p.setup.checking || p.setup.step == .Welcome || p.setup.login || p.setup.step == .Tools || p.setup.step == .Commander) {
+                p.setup.work_start = std.perf.now_ns()
+                p.setup.work_tick = 0
+                cmds.after(std.time.millis(if app.theme.reduced_motion { 1000 } else { 125 }), .Preferences(.SetupTick(p.setup.work_start)))
+            }
             if p.setup.open && !p.setup.ssh {
                 let form = setup_form_id(p)
                 if before_form != form && (form == "pair-link" || form == "repository") {

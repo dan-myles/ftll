@@ -234,7 +234,13 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         if asked is .CheckInvitation { return }
         if asked is .Setup(.Resume) || asked is .FirstCatalog || asked is .FirstRead { return }
         if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
-        if asked is .Setup { app.preferences.setup.busy = ""; app.preferences.setup.copying = false; app.preferences.setup.scanning = false }
+        if asked is .Setup {
+            app.preferences.setup.busy = ""
+            app.preferences.setup.copying = false
+            app.preferences.setup.scanning = false
+            app.preferences.setup.checking = false
+            app.preferences.setup.fixing = .None
+        }
         app.preferences.error = if sensitive { "Could not confirm the change. Check the connection and try again." } else { reason.clone() }
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
         if app.preferences.open && app.preferences.page == .Secrets && (asked is .ChangeSecret || asked is .Policy(_, .Some(_))) {

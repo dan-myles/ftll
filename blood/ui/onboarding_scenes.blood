@@ -10,12 +10,15 @@ priv fn example_report(name: str) -> ftll.protocol.setup.Report {
             ftll.protocol.setup.Check { id: "data", verdict: .Ok, sentence: "Threads and their history are kept in ~/.ftll/satellite." }
         ]
     }
-    if name == "ob-agent-restart" {
-        report.checks[1] = ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode could not start on Iris.", fix: .Some(.RestartOpenCode) }
-    } else if name == "ob-agent-failed" || name == "ob-agent-missing" || name == "ob-agent-fixing" {
+    if name == "ob-agent-restart" || name == "ob-agent-failed" {
+        report.harness = .None
+        report.checks[1] = if name == "ob-agent-failed" {
+            ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode · connection timed out" }
+        } else { ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode’s server isn’t answering.", next: .Some("Start it again."), fix: .Some(.RestartOpenCode) } }
+    } else if name == "ob-agent-missing" || name == "ob-agent-fixing" {
         report.harness = .None
         report.checks[0] = ftll.protocol.setup.Check { id: "opencode", verdict: .Fail, fix: .Some(.InstallOpenCode),
-            sentence: if name == "ob-agent-failed" { "OpenCode 2.3.1 is installed. FTLL needs 2.4.6." } else { "OpenCode isn’t installed." } }
+            sentence: "OpenCode isn’t installed.", next: .Some("Install OpenCode 2.4.6.") }
         report.checks[1] = ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode could not start on Iris." }
         let _ = report.checks.remove(2) catch { std.NotFound {} => return move report }
     }
@@ -102,7 +105,8 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             "ob-agent" | "ob-agent-checking" | "ob-agent-restart" | "ob-agent-failed" | "ob-agent-missing" | "ob-agent-fixing" => {
                 ob.step = .Agent
                 if name != "ob-agent-checking" { ob.report = .Some(example_report(name)) }
-                if name == "ob-agent-fixing" { ob.busy = "Installing OpenCode" }
+                if name == "ob-agent-fixing" { ob.checking = true; ob.fixing = .Some(.InstallOpenCode); ob.busy = "Installing OpenCode" }
+                if name == "ob-agent-checking" { ob.checking = true; ob.busy = "Checking OpenCode" }
             }
             "ob-accounts-chatgpt" | "ob-accounts-browser" => {
                 ob.step = .Accounts
@@ -175,6 +179,8 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
     app.preferences.accounts_loaded = true
     app.preferences.construct = "Iris"
     app.preferences.local = ob.step == .Commander || (ob.here && ob.step != .Welcome)
+    if name == "ob-welcome-starting" { app.preferences.local = true }
+    if !ob.busy.is_empty() { ob.work_tick = 40 }
     app.preferences.setup = move ob
     .Some(move app)
 }

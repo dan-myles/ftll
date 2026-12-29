@@ -36,6 +36,7 @@ priv fn setup_choice(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, title:
 priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, setup_msg(.Back))
     if !ob.busy.is_empty() {
+        if ob.checking && ob.fixing.is_none() { v.key(.Enter, ui.Mods {}, setup_msg(.Leave)) }
         if ob.scanning { v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip)) }
         return
     }
@@ -189,6 +190,9 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
         if page.art == .Sharing { ftll.design.label(mut v, t, "soon", "Coming soon", ftll.design.TEXT_CODE, t.live) }
         setup_copy(t, mut v, form_width, page.title, page.body, true)
         primary = if i + 1 < pages.len() { "Next" } else { "Open FTLL" }
+    } else if ob.step == .Welcome && ob.here && !ob.busy.is_empty() && !ob.pairing {
+        setup_starting(p, t, mut v, form_width)
+        return
     } else if ob.pairing && p.connection.phase is .Upgrade { version, installing, .. } {
         setup_copy(t, mut v, form_width, "Update this app to connect.", "This construct needs FTLL $version.")
         if installing { ftll.design.paragraph(mut v, t, "install", "Installing FTLL", t.ink2) }
@@ -237,19 +241,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 setup_choice(t, mut v, "local", "Run my construct on this Mac", "Run threads here. Other devices can connect while this Mac is awake.", ob.here, .Role(true))
                 primary = if ob.here { "Set up this Mac" } else { "Connect to my construct" }
             }
-            .Agent => {
-                if ob.report is .Some(report) {
-                    let title = if report.passed() { "OpenCode is ready." } else { "OpenCode needs attention." }
-                    setup_copy(t, mut v, form_width, title, "")
-                    for check in report.checks {
-                        let status: ftll.design.Status = match check.verdict { .Ok => .Done, .Note => .Idle, .Fail => .Failed }
-                        ftll.design.row(mut v, t, check.id, check.sentence, ftll.design.Row { status: .Some(status), detail: check.next.clone() ?? "" })
-                    }
-                    if report.first_failure() is .Some(check) {
-                        primary = match check.fix { .Some(.InstallOpenCode) => "Install OpenCode", .Some(.RestartOpenCode) => "Restart OpenCode", .None => "Check again" }
-                    }
-                } else { setup_copy(t, mut v, form_width, "Checking OpenCode", ""); primary = "Check again" }
-            }
+            .Agent => { setup_agent(p, t, mut v, form_width); return }
             .Accounts => {
                 setup_accounts(p, now, t, mut v, form_width)
                 if p.accounts.is_empty() { primary = if t.language == .Spanish { "Usar modelos gratuitos" } else { "Use free models" } }
@@ -295,7 +287,13 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 if !ob.waiting && ob.joined.is_empty() { skip = "Later" }
             }
             .Done => {
-                if ob.login {
+                if ob.login && !ob.busy.is_empty() {
+                    let es = t.language == .Spanish
+                    if es { setup_copy(t, mut v, form_width, "Configurando el inicio automático…", "FTLL está registrando el servicio de inicio de sesión en este Mac.") }
+                    else { setup_copy(t, mut v, form_width, "Setting up automatic start…", "FTLL is registering the login service on this Mac.") }
+                    setup_running(ob, t, mut v, if es { "Registrando el servicio…" } else { "Registering service…" })
+                    return
+                } else if ob.login {
                     setup_copy(t, mut v, form_width, "Start FTLL at login?", "Keep the construct available when you sign in to this Mac.")
                     ftll.design.switch(mut v, t, "login", "Start FTLL at login", ob.start, setup_msg(.Start))
                     skip = "Later"
