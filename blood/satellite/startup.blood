@@ -47,7 +47,7 @@ pub fn standalone(args: [str]) -> u8
     provide { SatelliteServices(move owner) } {
         let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
         defer release_backend(move backend)
-        serve(backend,equipment,config.data_dir,listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
+        serve(backend,equipment,config.data_dir,listener,db,Orchestrator { max_mode: mode, config: .Some(config.clone()) }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
     }
     }
     0

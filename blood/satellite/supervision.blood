@@ -33,6 +33,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     let native = server_config(program,equipment.loadout,true)?
     let restricted = server_config(program,equipment.loadout,false)?
     if native.port == restricted.port { fail ftll.opencode.Error.Startup }
+    state.config = .Some(config.clone())
     restore_sessions(db,mut initial)?
     let shared = std.sync.Shared.new_mutex(move initial)
     defer std.sync.Shared.release_mutex(move shared)

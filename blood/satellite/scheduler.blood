@@ -102,7 +102,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             complete(mut run,listener,request,result.outcome)?
             continue
         }
-        let task = plan_call(db,pending.call) catch {
+        let task = plan_command(db,pending.call,run.state.config) catch {
             ftll.protocol.RpcError { code, message } => {
                 let outcome = refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
                 complete(mut run,listener,request,outcome)?

@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 pub struct Orchestrator {
+    pub config: Option<Config> = .None
     pub limit: Option<u64> = .None
     pub max_mode: Option<ftll.protocol.RuntimeMode> = .None
     priv inflight: Map<ftll.protocol.ThreadId,ftll.protocol.RequestId> = Map.new()

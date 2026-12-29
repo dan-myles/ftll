@@ -1,0 +1,88 @@
+namespace ftll.satellite
+
+priv fn installed_version(program: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = ["--version"]
+    cmd.timeout_ns = 10000000000
+    let .Ok(result) = try std.sys.run_bytes(cmd,65536) else { return .None }
+    if result.timed_out || result.truncated { return .None }
+    let output = std.text.from_utf8(result.stdout) ?? ""
+    for word in std.text.split_whitespace(output) {
+        let v = word.clone()
+        while v.starts_with("v") { v = v[1..v.len()].clone() }
+        if !v.is_empty() && digit(v.byte(0)) && v.split(".").len() >= 3 { return .Some(move v) }
+    }
+    .None
+}
+
+priv fn writable(dir: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let .Ok(id) = try std.Uuid.v4() else { return false }
+    let path = "$dir/.ftll-doctor-${id.text()}"
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.ReadWriteCreateNew,0o600) else { return false }
+    std.sys.Fs.close_quiet(move fd)
+    (try std.sys.Fs.remove(path)).is_ok()
+}
+
+priv fn resolve_binary(binary: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !binary.contains("/") {
+        for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+            let path = std.path.join(dir,binary)
+            if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind == .File { return move path }
+        }
+    }
+    binary.clone()
+}
+
+pub fn doctor_report(data: str, machine: ftll.protocol.MachineId, binary: Option<str>) -> ftll.protocol.setup.Report
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random, ftll.backend.Backend } {
+    let pinned = ftll.opencode.OPENCODE_VERSION
+    let checks: Vec<ftll.protocol.setup.Check> = []
+    let harness: Option<str> = .None
+    let name = machine.value
+    let home = std.sys.Env.var("HOME") ?? "/"
+    if binary is .Some(program) {
+        let resolved = resolve_binary(program)
+        let version = installed_version(resolved)
+        let health: Option<str> = try ftll.backend.Backend.version()
+        let different = version.is_some() && version != .Some(pinned.clone()) && health == .Some(pinned.clone())
+        let failed = version != .Some(pinned.clone()) && !different
+        if failed {
+            let sentence = if version is .Some(v) { "OpenCode $v is installed ($resolved), and FTLL needs $pinned." }
+                else { "FTLL could not read the version of $resolved." }
+            checks.push(ftll.protocol.setup.Check { id: "opencode", verdict: .Fail, sentence: move sentence,
+                next: .Some("Install OpenCode $pinned."), fix: .Some(.InstallOpenCode) })
+        } else if !different {
+            checks.push(ftll.protocol.setup.Check { id: "opencode", verdict: .Ok, sentence: "OpenCode $pinned is installed ($resolved)." })
+        }
+        if health is .Some(server) {
+            harness = .Some("OpenCode $server")
+            checks.push(ftll.protocol.setup.Check { id: "server", verdict: .Ok, sentence: "OpenCode $server answers on $name, with its own password." })
+            if different && version is .Some(v) {
+                checks.push(ftll.protocol.setup.Check { id: "opencode", verdict: .Note,
+                    sentence: "$resolved is now $v. FTLL will try it after a restart.", next: .Some("Install OpenCode $pinned before restarting.") })
+            }
+            let models: Option<ftll.backend.Models> = try ftll.backend.Backend.models(home)
+            if models is .Some(available) && available.default_model is .Some(model) {
+                checks.push(ftll.protocol.setup.Check { id: "models", verdict: .Ok, sentence: "New threads use $model." })
+            } else {
+                checks.push(ftll.protocol.setup.Check { id: "models", verdict: .Note,
+                    sentence: "No default model was found. New threads use the free ${ftll.opencode.FALLBACK_MODEL}.",
+                    next: .Some("Sign in with opencode auth login.") })
+            }
+        } else {
+            checks.push(ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode is not answering on $name.",
+                next: .Some(if failed { "It starts once OpenCode is installed." } else { "Start it again." }),
+                fix: if failed { .None } else { .Some(.RestartOpenCode) } })
+        }
+    } else {
+        checks.push(ftll.protocol.setup.Check { id: "opencode", verdict: .Fail, sentence: "FTLL runs without an agent on $name because it started with --no-opencode.",
+            next: .Some("Quit FTLL and start it again without --no-opencode.") })
+    }
+    let shown = if home != "/" && data.starts_with("$home/") { "~${data[home.len()..data.len()]}" } else { data.clone() }
+    if writable(data) {
+        checks.push(ftll.protocol.setup.Check { id: "data", verdict: .Ok, sentence: "Threads and their history are kept in $shown." })
+    } else {
+        checks.push(ftll.protocol.setup.Check { id: "data", verdict: .Fail, sentence: "FTLL can't write to $shown.", next: .Some("Make $shown writable and start FTLL again.") })
+    }
+    ftll.protocol.setup.Report { machine: machine.clone(), checks: move checks, harness: move harness }
+}

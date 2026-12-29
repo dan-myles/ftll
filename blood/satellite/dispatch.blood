@@ -4,6 +4,8 @@ namespace ftll.satellite
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
     Build(Option<FileRoot>,ftll.protocol.BuildCommand)
+    Doctor(ftll.protocol.MachineId,Option<str>)
+    Diagnose(DiagnosisCommand,ftll.protocol.MachineId)
     Git(GitQuery)
     Add(str)
     Files(FileRoot,ftll.protocol.FilesCommand)
@@ -16,6 +18,7 @@ pub enum Preparation {
 
 pub enum Prepared {
     Build(ftll.protocol.BuildReply)
+    Diagnosis(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
     Project(ftll.protocol.Project)
     Files(ftll.protocol.Reply)
@@ -130,6 +133,8 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
     fails { ftll.protocol.RpcError } {
     match work {
         .Build(root,command) => .Build(build_request(data,root,command)?)
+        .Doctor(machine,binary) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary) }))
+        .Diagnose(doctor,machine) => .Diagnosis(doctor.run(machine)?)
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
         .Question(pending,questions,files) => {
@@ -192,7 +197,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             call.authorize()?
             "{\"Ok\":${std.json.encode(reply)}}"
         }
-        .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
+        .Diagnosis(reply) | .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
         .Files(reply) => {
             if call.command is .Files(.Write { .. }) || call.command is .Files(.Open { .. }) {
                 return transact(db,call.request,{ => .Ok(reply.clone()) })?

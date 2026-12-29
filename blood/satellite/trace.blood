@@ -1,0 +1,91 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+pub struct TraceSpan {
+    pub name: str
+    pub count: u64
+    pub p50_ms: i64
+    pub p90_ms: i64
+    pub max_ms: i64
+    pub failed: u64
+    pub interrupted: u64
+}
+
+@derive(std.Json)
+pub struct TraceSummary {
+    pub spans: Vec<TraceSpan> = []
+    pub truncated: bool = false
+}
+
+priv struct Timings {
+    ms: Vec<i64> = []
+    failed: u64 = 0
+    interrupted: u64 = 0
+}
+
+priv fn trace_table(db: ftll.store.Db, runs: bool, since: i64, deadline: u64, mut groups: Map<str,Timings>) -> bool
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    let table = if runs { "runs" } else { "items" }
+    let kind = if runs { "'run'" } else { "json->>'$.body.type'" }
+    let cursor = std.i64.MAX
+    let seen: u64 = 0
+    loop {
+        if std.sys.Clock.now() >= deadline { fail ftll.store.Error.Invalid }
+        let rows = db.query("SELECT rowid,$kind,status,json->>'$.started_at',json->>'$.ended_at' FROM $table WHERE rowid<=?1 ORDER BY rowid DESC LIMIT 256",[.Integer(cursor)])?
+        for row in rows {
+            if seen == 100000 { return true }
+            seen += 1
+            cursor = row[0].integer()?
+            let .Integer(start) = row[3] else { continue }
+            let .Integer(end) = row[4] else { continue }
+            if end < since || end < start { continue }
+            let name = match row[1].text()? {
+                "run" => "run"
+                "command_execution" => "command"
+                "tool" => "tool"
+                "compaction" => "compaction"
+                "subagent" => "subagent"
+                "file_change" => "edit"
+                _ => continue
+            }
+            let times = groups.remove(name) ?? Timings {}
+            times.ms.push(if start < 0 && end > std.i64.MAX+start { std.i64.MAX } else { end-start })
+            let status = row[2].text()?
+            if status == "failed" { times.failed += 1 }
+            if status == "interrupted" { times.interrupted += 1 }
+            groups.insert(name.clone(),move times)
+        }
+        if rows.len() < 256 || cursor == std.i64.MIN { return false }
+        cursor -= 1
+    }
+}
+
+pub fn trace_summary(dir: str, since: Option<i64>) -> Option<TraceSummary>
+    needs { std.sys.Fs, std.sys.Clock, ftll.store.Sqlite } fails { std.sys.IoError, ftll.store.Error } {
+    let path = "$dir/$SATELLITE/$DATABASE"
+    if !std.sys.Fs.exists(path)? {
+        path = "$dir/$DATABASE"
+        if !std.sys.Fs.exists(path)? { return .None }
+    }
+    let db = ftll.store.connect(path,false)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(250)?
+    db.batch("PRAGMA query_only=ON")?
+    let deadline = std.sys.Clock.now()+3000000000
+    let groups = Map.new<str,Timings>()
+    let summary = TraceSummary {}
+    for runs in [true,false] {
+        if trace_table(db,runs,since ?? 0,deadline,mut groups)? { summary.truncated = true }
+    }
+    for name in ["command","compaction","edit","run","subagent","tool"] {
+        let .Some(times) = groups.remove(name) else { continue }
+        times.ms.sort()
+        let count = times.ms.len()
+        summary.spans.push(TraceSpan { name: name.clone(), count, p50_ms: times.ms[(count*50-1)/100], p90_ms: times.ms[(count*90-1)/100],
+            max_ms: times.ms[count-1], failed: times.failed, interrupted: times.interrupted })
+    }
+    summary.spans.sort_by(|a: TraceSpan,b: TraceSpan| -> std.Ordering {
+        if a.count == b.count { a.name.cmp(b.name) } else { b.count.cmp(a.count) }
+    })
+    .Some(move summary)
+}

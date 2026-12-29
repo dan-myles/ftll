@@ -1,0 +1,60 @@
+namespace ftll.satellite
+
+pub struct DiagnosisCommand {
+    pub program: str
+    pub args: Vec<str> = []
+    pub port: u16 = 0
+    pub path: Option<str> = .None
+}
+
+priv fn parse_findings(output: str) -> Vec<ftll.protocol.machine.Finding> fails { ftll.protocol.RpcError } {
+    let candidate: Option<str> = .None
+    for line in output.lines() {
+        if line.starts_with("[") { candidate = .Some(line.clone()) }
+    }
+    let invalid = ftll.protocol.RpcError.internal("ftll doctor returned no readable findings")
+    let .Some(json) = candidate else { fail invalid }
+    std.json.decode<Vec<ftll.protocol.machine.Finding>>(json) catch { _ => fail invalid }
+}
+
+pub fn DiagnosisCommand.run(doctor: DiagnosisCommand, machine: ftll.protocol.MachineId)
+    -> ftll.protocol.Reply needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { ftll.protocol.RpcError } {
+    let command = std.sys.command(doctor.program)
+    command.args = ["doctor","--json"]
+    for arg in doctor.args { command.args.push(arg.clone()) }
+    command.args.push("--port")
+    command.args.push("${doctor.port}")
+    command.timeout_ns = 60000000000
+    if doctor.path is .Some(path) {
+        let env: Vec<str> = ["PATH=$path"]
+        for (key,value) in std.sys.Env.vars() {
+            if key != "PATH" { env.push("$key=$value") }
+        }
+        command.env = .Some(move env)
+    }
+    let result = std.sys.run_bytes(command,ftll.protocol.MAX_FRAME.to_u64()) catch { _ => fail unsupported_feature("ftll doctor did not start") }
+    if result.timed_out { fail ftll.protocol.RpcError.internal("ftll doctor took longer than 60 seconds") }
+    if result.truncated { fail ftll.protocol.RpcError.internal("ftll doctor output exceeds the frame limit") }
+    let text = std.text.from_utf8(result.stdout) catch { _ => fail ftll.protocol.RpcError.internal("Invalid ftll doctor output") }
+    let findings = parse_findings(text)?
+    .Core(.Diagnosis { diagnosis: ftll.protocol.machine.Diagnosis { machine: machine.clone(), at_: std.sys.Clock.wall().ns/1000000, findings: move findings } })
+}
+
+priv fn plan_command(db: ftll.store.Db, call: MachineCall, config: Option<Config>) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if call.command is .Setup(.Doctor { machine }) {
+        call.authorize()?
+        let .Some(local) = config else { fail unsupported_feature("This machine cannot check itself") }
+        if machine is .Some(target) && target.value != local.machine { fail ftll.protocol.RpcError.bad_request("That machine is not this satellite") }
+        return .Doctor(ftll.protocol.MachineId { value: local.machine.clone() },local.opencode.clone())
+    }
+    if call.command is .Machine(.Diagnose { machine }) {
+        call.authorize()?
+        let .Some(id) = machine else { fail ftll.protocol.RpcError.bad_request("machine.diagnose names its machine") }
+        let .Some(local) = config else { fail unsupported_feature("Doctor is unavailable") }
+        if local.machine != id.value { fail ftll.protocol.RpcError.bad_request("That machine is not this satellite") }
+        let .Some(command) = local.doctor else { fail unsupported_feature("This machine cannot run ftll doctor") }
+        return .Diagnose(command.clone(),id.clone())
+    }
+    plan_call(db,call)?
+}

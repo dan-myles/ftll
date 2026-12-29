@@ -22,7 +22,7 @@ pub struct Config {
     pub opencode: Option<str> = .Some("opencode")
     pub settle_after: Option<u64> = .Some(604800)
     pub commander: Option<str> = .None
-    pub doctor: Option<str> = .None
+    pub doctor: Option<DiagnosisCommand> = .None
 }
 
 pub fn default_data_dir() -> str needs { std.sys.Env } fails { ftll.protocol.RpcError } {
