@@ -143,3 +143,60 @@ priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {
         }
     }
 }
+
+// The diff knows which paths remain after a selected commit. Tracking counts
+// may arrive later, so keep the receipt until the next checkout update.
+priv fn git_quick(g: GitArea) -> Option<ftll.protocol.GitAction> {
+    if !(g.scope is .Uncommitted) || !g.error.is_empty() || g.pending.is_some() { return .None }
+    let dirty = !g.reader.files.is_empty()
+    let .Some(s) = g.workspace.status else {
+        if dirty { return .Some(.Commit) }
+        if g.push_due == .Some(true) { return .Some(.Push) }
+        return .None
+    }
+    let .Some(branch) = s.branch else { return .None }
+    if !s.repo || s.conflicted > 0 || !s.checkouts.is_empty() { return .None }
+    if s.behind > 0 || s.remote.is_none() {
+        if dirty { return .Some(.Commit) }
+        return .None
+    }
+    let base = s.base.clone() ?? ""
+    let pr = !base.is_empty() && g.workspace.forge is .Ready && !(g.workspace.linked is .Some(link) && link.state.is_open()) &&
+        branch != base && !base.ends_with("/$branch")
+    if dirty { return .Some(if pr { .CommitPushPr } else { .CommitPush }) }
+    if pr && (s.ahead_of_base ?? s.ahead) > 0 { return .Some(.CreatePr) }
+    if g.push_due ?? (if s.upstream.is_some() { s.ahead > 0 } else { (s.ahead_of_base ?? 1) > 0 }) { return .Some(.Push) }
+    .None
+}
+
+priv fn git_primary(mut v: ui.View<Msg>, t: ftll.design.Theme, action: ftll.protocol.GitAction) {
+    let label = match action {
+        .CommitPushPr => "Commit, push and open PR"
+        .CreatePr => "Push and open PR"
+        .CommitPush => "Commit and push"
+        _ => action.label()
+    }
+    ftll.design.button(mut v, t, "next", "$label…", .Git(.Edit(.Begin(action))), ftll.design.Button { tone: .Primary })
+}
+
+priv fn git_clean(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let g = app.git
+    let w = g.workspace
+    v.col("clean", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_GIT_BRANCH, t.ink2, 22.0)
+        ftll.design.label(mut v, t, "title", "No uncommitted changes", ftll.design.TEXT_READ_STRONG, t.ink)
+        if !w.current.is_empty() { git_copy(mut v, t, "branch", w.current) }
+        if w.status is .Some(s) && s.behind > 0 {
+            if s.ahead > 0 || g.push_due == .Some(true) { git_copy(mut v, t, "diverged", "Branches have diverged. Rebase or merge first.") }
+            else {
+                git_copy(mut v, t, "behind", "Behind upstream by ${s.behind}")
+                ftll.design.button(mut v, t, "pull", "Pull…", .Git(.Edit(.Pull)))
+            }
+        } else if git_quick(g) is .Some(action) {
+            git_primary(mut v, t, action)
+        } else if w.linked is .Some(pr) && pr.state.is_open() {
+            ftll.design.button(mut v, t, "open", "View PR #${pr.number}", .Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
+        }
+    }
+}

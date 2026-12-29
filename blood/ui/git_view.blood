@@ -189,7 +189,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let g = app.git
     let r = g.reader
-    let label = match g.scope { .Turn { .. } => "Last turn", .Commit { .. } => "Commit", .Uncommitted => "Uncommitted", .Branch => "Branch" }
+    let label = match g.scope { .Turn { .. } => "Last turn", .Commit { .. } => "Commits", .Uncommitted => "Uncommitted", .Branch => "Branch" }
     if g.scope is .Turn { run } {
         for i in 0..g.turns.len() {
             if run == g.turns[i] && i + 1 < g.turns.len() { label = "Turn ${i + 1}"; break }
@@ -206,6 +206,30 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "removed", "−${r.removed}", ftll.design.TEXT_UI, t.failure)
         }
     }
+    if g.scope is .Commit { sha } {
+        v.row("revision", ui.Box { min_h: 68.0, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            let subject = "Commit"
+            let detail = sha.clone()
+            for c in g.commits {
+                if c.sha == sha { subject = c.subject.clone(); detail = "${c.short} · ${c.author}"; break }
+            }
+            v.col("description", ui.Box { gap: ftll.design.SPACE_X1, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.text_box("subject", subject, .Fill, .Fixed(t.font(ftll.design.TEXT_UI_STRONG).line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+                git_copy(mut v, t, "detail", detail)
+            }
+            git_button(mut v, t, "history", "All commits", .Show(.History))
+        }
+    } else if r.files.len() >= 40 && !r.listing {
+        v.row("overview", ui.Box { min_h: 68.0, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            ftll.design.label(mut v, t, "files", "${r.files.len()} files changed", ftll.design.TEXT_READ_STRONG, t.ink)
+            v.spacer("space", .Fill, .Hug)
+            git_button(mut v, t, "all", "Browse files", .Read(.List))
+        }
+    }
+    if g.scope is .Uncommitted && r.files.is_empty() && g.error.is_empty() && g.comments.is_empty() {
+        git_clean(app, mut v)
+        return
+    }
     patch_view(app, mut v)
     if !g.comments.is_empty() || (g.scope is .Uncommitted && !r.files.is_empty()) {
         ftll.design.rule(mut v, t, "action-rule")
@@ -214,7 +238,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
             if !g.comments.is_empty() { git_button(mut v, t, "comments", "Review (${g.comments.len()})", .Read(.Review)) }
             else if r.added + r.removed > 0 { git_button(mut v, t, "review", "Review", .Read(.Review)) }
             if !(g.scope is .Uncommitted) { return }
-            ftll.design.button(mut v, t, "commit", "Commit…", .Git(.Edit(.Begin(.Commit))), ftll.design.Button { tone: .Primary })
+            if git_quick(g) is .Some(action) { git_primary(mut v, t, action) }
         }
     }
 }

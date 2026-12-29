@@ -1,12 +1,12 @@
 # Git and pull requests
 
 The shell owns the client and the window. GitArea holds the state for one
-project and thread. The stable paths are changes, pulls, pulls/<number> and issues.
+project and thread. The stable paths are changes, turn/<run id>, branches, worktrees, pulls, pulls/<number> and issues.
 
 | Rust under ftll-ui/src | Blood and gaps |
 | --- | --- |
 | git/mod.rs, panel.rs, inspector.rs, scenes.rs | area_git, git_diff, git_code, git_view and git_scenes. Turn, working tree, branch and commit scopes, inline and blob responses, paired and unified rows, syntax and word spans, search, copy and draft comments. Option-Up/Down moves between changes, Command-Option-Left/Right between files, Command-Option-F opens search. Unified code scrolls horizontally. Wrapped split rows align both sides. Scroll the four-row file list or click the count for all files. Review opens pending comments, the selection or the next change. Restore is in the turn picker. The device layout setting seeds each thread. Files fold independently. The Plan tab follows the latest todo list. Syntax state uses up to 48 prior rows or 8 KiB of context per side, so longer multiline tokens can lose their colour. Each file remembers its layout until the patch reloads. |
-| git/actions.rs, actions_view.rs, actions_scenes.rs, branches.rs, workspace.rs, repositories.rs, preview.rs, review_push.rs | git_actions, git_workspace, git_sheets, git_publish and git_scenes. The Git menu opens over the reader. Centered sheets cover picking and creating branches, branch conflicts, dirty worktrees, commits, outgoing commits, hook review and PR creation. Base refs use text fields. PR descriptions and commit bodies use single-line editors. Switching branches needs the machine to return DIRTY_SWITCH for the conflict sheet. Forced removal loads current paths before confirmation. Branch creation and switching, worktree threads and removal, selected commits, pull, push previews, hook script and digest approval, PR creation and linking. Status comes from AreaInput.Git. The sidebar owns grouped workspace creation and Files owns inbox approval review. Search all branches asks the machine for matching refs when the first page is truncated. GitForge reports missing tools or sign-in and offers a recheck. Authentication itself belongs to the machine or Settings. |
+| git/actions.rs, actions_view.rs, actions_scenes.rs, branches.rs, workspace.rs, repositories.rs, preview.rs, review_push.rs | git_actions, git_workspace, git_sheets, git_publish and git_scenes. After the machine confirms an action the reader reloads uncommitted paths, shows the receipt and suggests a next step from tracking, PR and forge status. The Git menu opens over the reader. Centered sheets cover picking and creating branches, branch conflicts, dirty worktrees, commits, outgoing commits, hook review and PR creation. Base refs use text fields. PR descriptions and commit bodies use single-line editors. Switching branches needs the machine to return DIRTY_SWITCH for the conflict sheet. Forced removal loads current paths before confirmation. Branch creation and switching, worktree threads and removal, selected commits, pull, push previews, hook script and digest approval, PR creation and linking. Status comes from AreaInput.Git. The sidebar owns grouped workspace creation and Files owns inbox approval review. Search all branches asks the machine for matching refs when the first page is truncated. GitForge reports missing tools or sign-in and offers a recheck. Authentication itself belongs to the machine or Settings. |
 | scripts/review.rs | git_view and git_sheets. Local comments carry the file, line range and up to 4 KiB of selected code. Review queues them separately and keeps the composer draft intact. Unsent comments follow their thread in this window. Missing inline annotations, the composer chip and automatic attachment to the next message. The summary editor accepts one line. |
 | scripts/mod.rs (restore) | git_actions and git_workspace. Review paths, protect later edits, send the expected tree, keep the undo reference from the restore reply. |
 | git/autopilot.rs | git_pilot. Per-thread status, history, limits, rebase and merge settings, enable, pause and disable. Files owns candidate approvals. The fleet subscription gates configuration and global pause. Status refresh is manual. |
@@ -27,14 +27,21 @@ and reply handlers, without clicking controls in a window.
 A second disposable build replaced the GitHub account HTTP layer with a
 read-only stand-in. PR list, detail with comments and requested reviewers,
 and the head-checked patch reached the reader. Live guide generation, hosted
-writes, turn checkpoints, grouped diffs, issues and Autopilot remain unverified.
+writes, turn checkpoints, grouped diffs and issues remain unverified.
+
+The same UI handlers ran status, enable with confirmation and refresh against
+the normal case in scripts/blood-autopilot-smoke.py. The immediate reply was
+Waiting. Refresh returned Ready after one turn and 250 tokens, and the local
+file contained the expected fix. The fixture supplied GitHub and OpenCode
+stand-ins. The UI paths for recovery and candidate approvals were not exercised.
 
 A separate temporary build passed the UI commands to ftll.worktree directly.
 It loaded a 50,000-line Git blob, committed the selected file and pushed it
 to a local bare remote after hook approval. Restore and undo kept a later
 edit on a second path. This bypassed the satellite and its recovery journal.
 
-Use git-diff-uncommitted, git-diff-split, git-diff-large, git-diff-empty,
+Use git-diff-uncommitted, git-diff-split, git-diff-large (40 mixed files),
+git-diff-50k (one 50,000-line patch), git-diff-empty,
 git-diff-find or git-review-comments with the desktop snapshot host.
-Other scenes include git-plan, git-push-hooks, git-restore, pulls-inline, pulls-guide,
+Other scenes include git-plan, git-committed, git-push-hooks, git-restore, pulls-inline, pulls-guide,
 pulls-tour, pulls-checks, pulls-merge, pulls-saved, issues and autopilot-working.

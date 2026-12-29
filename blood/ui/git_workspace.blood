@@ -41,6 +41,8 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
     git_title(mut v, t, "Source control")
+    if git_quick(app.git) is .Some(action) { git_primary(mut v, t, action) }
+    git_button(mut v, t, "actions", "All Git actions…", .Actions(true))
     ftll.design.button(mut v, t, "decisions", "Review pending approvals", .Navigate(Route { area: .Files, path: "inbox" }), ftll.design.Button { tone: .Quiet })
     if w.checkout is .Some(c) {
         git_copy(mut v, t, "path", c.path)
@@ -63,8 +65,7 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     }
     git_option(mut v, t, "pull", "Pull", "Fast-forward only", .Edit(.Pull))
     ftll.design.rule(mut v, t, "actions")
-    let kinds: Vec<ftll.protocol.GitAction> = [.Commit, .Push, .CommitPush, .CreatePr, .CommitPushPr]
-    for kind in kinds { git_option(mut v, t, kind.label(), kind.label(), "", .Edit(.Begin(kind))) }
+    git_option(mut v, t, "combined", "Commit, push and open PR…", "Choose files and review the destination", .Edit(.Begin(.CommitPushPr)))
     if w.kept.is_some() { git_button(mut v, t, "undo", "Undo restore…", .Edit(.Undo)) }
     ftll.design.rule(mut v, t, "link-rule")
     if !(w.checkout is .Some(checkout) && !checkout.repositories.is_empty()) {

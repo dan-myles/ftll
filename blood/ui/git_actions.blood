@@ -333,7 +333,8 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             if done.pr is .Some(pr) { text.push("PR #${pr.number} · ${pr.title}"); app.git.workspace.linked = .Some(pr.clone()) }
             git_dismiss(mut app)
             app.git.form = GitForm {}
-            app.git.screen = .Menu
+            app.git.push_due = if done.pushed.is_some() { .Some(false) } else if done.commit.is_some() { .Some(true) } else { .None }
+            git_load(mut app, .Uncommitted)
             app.git.result = if text.is_empty() { "No changes reported" } else { move text }
         }
         .Repo(.RestorePlan { plan }) => {

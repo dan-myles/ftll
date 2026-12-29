@@ -13,6 +13,7 @@ pub struct GitArea {
     fleet: u64 = 0
     admin: bool = false
     actions_open: bool = false
+    push_due: Option<bool> = .None
     workspace: GitWorkspace = GitWorkspace {}
     form: GitForm = GitForm {}
     proposal: Option<GitProposal> = .None
@@ -111,6 +112,11 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Read(.Review) if app.git.screen == .Changes && !app.git.comments.is_empty() => git_present(mut app, "comments")
         .Edit(edit) => git_edit(mut app, move edit)
         .Review(action) => review_update(mut app, move action)
+        .Open(route) if route.path.starts_with("turn/") => {
+            let id = route.path[5..route.path.len()].clone()
+            if id.is_empty() { app.git.error = "Choose a turn to review"; return }
+            git_load(mut app, .Turn { run: ftll.protocol.RunId { value: move id } })
+        }
         .Open(route) if route.path == "worktrees" => cmds.send(.Git(.Show(.Worktrees)))
         .Open(route) if route.path == "branches" => cmds.send(.Git(.Show(.Branches)))
         .Open(route) if route.path == "pulls" || route.path == "issues" => {
@@ -129,7 +135,10 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
                 review_read(mut app, number)
             }
         }
-        .Open(_) => git_load(mut app, .Uncommitted)
+        .Open(_) => {
+            git_load(mut app, .Uncommitted)
+            if app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
+        }
         .Scope(scope) => { git_dismiss(mut app); git_load(mut app, move scope) }
         .Show(screen) => {
             app.git.screen = screen
@@ -186,9 +195,20 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
         }
         ftll.design.rule(mut v, t, "rule")
         if git_modal(app) { git_changes(app, mut v); return }
-        if !g.error.is_empty() { ftll.design.label(mut v, t, "error", g.error, ftll.design.TEXT_UI, t.failure) }
-        if !g.result.is_empty() { ftll.design.label(mut v, t, "result", g.result, ftll.design.TEXT_UI, t.ink) }
-        if g.pending.is_some() { ftll.design.label(mut v, t, "pending", "Waiting for the machine…", ftll.design.TEXT_UI, t.ink2); return }
+        if !g.error.is_empty() || !g.result.is_empty() || g.pending.is_some() {
+            v.col("notice", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X3) }) { mut v =>
+                if !g.result.is_empty() {
+                    v.row("receipt", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.ok)
+                        ftll.design.paragraph(mut v, t, "text", g.result, t.ink, ftll.design.TEXT_UI)
+                    }
+                }
+                if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure, ftll.design.TEXT_UI) }
+                if g.pending.is_some() { git_copy(mut v, t, "pending", "Waiting for the machine…") }
+            }
+            ftll.design.rule(mut v, t, "notice-rule")
+        }
+        if g.pending.is_some() { return }
         if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
         match g.screen {
             .Changes => git_changes(app, mut v)
@@ -231,6 +251,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                 if app.git.screen != .Pulls && (old.head != status.head || old.branch != status.branch || old.workspace != status.workspace || old.upstream != status.upstream ||
                     old.remote != status.remote || old.base != status.base || old.ahead != status.ahead || old.behind != status.behind ||
                     old.staged != status.staged || old.unstaged != status.unstaged || old.untracked != status.untracked || old.conflicted != status.conflicted) {
+                    app.git.push_due = .None
                     // Drop reads already in flight. A write still needs its machine receipt.
                     if app.git.sent.is_none() && (git_checkout_sheet(app) || app.git.screen == .Restore || app.git.proposal.is_some()) {
                         git_dismiss(mut app)
@@ -245,6 +266,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                     app.git.workspace.plan = .None
                 }
             }
+            if app.git.workspace.status.is_none() { app.git.push_due = .None }
             app.git.workspace.current = status.branch.clone() ?? "Detached HEAD"
             app.git.workspace.status = .Some(status.clone())
         }
