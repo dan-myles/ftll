@@ -19,9 +19,11 @@ priv fn run_tunnel(move tunnel: Tunnel)
 priv fn serve_executor(socket: std.os.Fd, endpoint: ftll.mcp.Endpoint,
     client: view std.sync.Shared<std.sync.Mutex<ConstructRpc>>, data: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, ftll.link.OpenSsl, ftll.store.Sqlite, std.sys.Threads, std.tasks.Tasks } {
+    let turn = ftll.link.accept_turn()
+    defer turn.release()
     let _ = std.tasks.for_n_bounded(64,64) { _ =>
         while !std.tasks.scope_cancelled() {
-            let .Ok(fd) = try std.sys.Net.accept(socket) else { break }
+            let .Some(fd) = ftll.link.accept(turn, socket) else { break }
             let rpc = std.sync.Shared.with_mutex(client) { mut handle => handle.share() }
             let tunnel = Tunnel { socket: move fd, endpoint: endpoint.clone(), rpc: move rpc, data: data.clone() }
             match std.sys.Thread.spawn(move tunnel,{ move job => run_tunnel(move job) }) {

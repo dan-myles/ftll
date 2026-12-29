@@ -136,7 +136,7 @@ priv fn lookup_worker(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
     pending: view std.sync.Shared<std.sync.Mutex<Held>>, work: view std.sync.Channel<str>)
     needs { Network, ftll.backend.EventSink } {
     while !std.tasks.scope_cancelled() {
-        let .Ok(id) = work.recv_timeout(150000000) else { continue }
+        let .Ok(id) = try work.recv() else { return }
         let first = std.sync.Shared.with_mutex(pending) { mut h =>
             let .Some(q) = h.queues.get_view(id) else { return "" }
             q.events.front() ?? ""

@@ -101,6 +101,35 @@ pub fn Stream.send(s: Stream, frame: Frame, limit: u32, until: u64) needs { std.
     s.write(bytes, until)?
 }
 
+// Blood 0.0.26 wakes every competing acceptor at least four times a second.
+// Park the other workers until the listener can accept another connection.
+pub fn accept_turn() -> std.sync.Channel<bool> {
+    let turn = std.sync.Channel.new<bool>(1)
+    let _ = turn.try_send(true)
+    move turn
+}
+
+pub fn accept(turn: std.sync.Channel<bool>, listener: std.os.Fd) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Clock } {
+    let .Ok(_) = try turn.recv() else { return .None }
+    defer { let _ = turn.try_send(true) }
+    // A dropped connection or temporary descriptor pressure must not
+    // permanently retire a worker. Back off once for the entire listener.
+    let delay: i64 = 5
+    while !std.tasks.scope_cancelled() {
+        match try std.sys.Net.accept(listener) {
+            .Ok(fd) => return .Some(move fd)
+            .Err(error) => match error.kind {
+                .Invalid => return .None
+                .Other { code } if code == std.os.EBADF || code == std.os.ENOTSOCK || code == std.os.ECANCELED => return .None
+                _ => ()
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(delay))
+        delay = std.num.min(250, delay * 2)
+    }
+    .None
+}
+
 /// The listener owns the queue. A dialer holds its sink, which refuses
 /// new connections once the listener closes.
 pub fn memory_listener() -> std.sync.Channel<std.os.Fd> {

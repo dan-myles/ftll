@@ -149,11 +149,11 @@ pub fn connection(dir: str, move fd: std.os.Fd) needs { Host,Network } fails { s
     }
 }
 
-priv fn accept_loop(dir: str, listener: std.os.Fd, env: std.sys.EnvMap)
+priv fn accept_loop(dir: str, listener: std.os.Fd, env: std.sys.EnvMap, turn: std.sync.Channel<bool>)
     needs { Network,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium,ftll.link.OpenSsl,std.sys.Fs,std.sys.Process,std.sys.Random } {
     provide { std.sys.Env.Fixed(env.clone()) } {
         while !std.tasks.scope_cancelled() {
-            let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+            let .Some(fd) = ftll.link.accept(turn, listener) else { break }
             connection(dir,move fd) ?? ()
         }
     }
@@ -166,7 +166,9 @@ pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks
             env = env.clone().set(key,value) ?? env.clone()
         }
     }
+    let turn = ftll.link.accept_turn()
+    defer turn.release()
     let _ = std.tasks.for_n_bounded(16,16) { _ =>
-        accept_loop(dir,listener,env)
+        accept_loop(dir,listener,env,turn)
     }
 }

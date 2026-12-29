@@ -88,9 +88,11 @@ pub fn connection(move fd: std.os.Fd, endpoint: Endpoint, baku: bool)
 
 pub fn serve(listener: std.os.Fd, endpoint: Endpoint, baku: bool)
     needs { Host, ftll.link.OpenSsl, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let turn = ftll.link.accept_turn()
+    defer turn.release()
     let _ = std.tasks.for_n_bounded(64, 64) { _ =>
         while !std.tasks.scope_cancelled() {
-            let .Ok(fd) = try std.sys.Net.accept(listener) else { break }
+            let .Some(fd) = ftll.link.accept(turn, listener) else { break }
             connection(move fd, endpoint, baku) ?? ()
         }
     }
