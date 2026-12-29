@@ -172,9 +172,9 @@ def stop_restarted(home):
                 pass
 
 
-def login_opencode(home, env):
+def login_opencode(home, env, missing=False):
     opencode = shutil.which("opencode")
-    if not opencode or shutil.which("opencode", path=env["PATH"]):
+    if (not missing and not opencode) or shutil.which("opencode", path=env["PATH"]):
         raise RuntimeError("Expected OpenCode outside the service PATH")
     env["SHELL"] = "/bin/bash" if LINUX else "/bin/zsh"
     profile = home / (".bash_profile" if LINUX else ".zprofile")

@@ -95,7 +95,7 @@ def exercise(stack, home, builds, missing=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    link, opencode = login_opencode(home, env)
+    link, opencode = login_opencode(home, env, missing)
     if not missing:
         link.symlink_to(opencode)
     service("install", "--binary", str(exe), "--role", "up", "--data-dir", str(data.parent),
@@ -197,9 +197,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--missing", action="store_true", help="Start without OpenCode and check the satellite")
     args = parser.parse_args()
-    with ExitStack() as stack:
-        home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
-        build(home, args.missing)
+    with tempfile.TemporaryDirectory() as folder:
+        builds = Path(folder).resolve()
+        build(builds, args.missing)
         signal.signal(signal.SIGALRM, wire["timeout"])
-        signal.alarm(480)
-        exercise(stack, home, home, args.missing)
+        for missing in ([True] if args.missing else [True, False]):
+            with ExitStack() as stack:
+                home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+                signal.alarm(480)
+                exercise(stack, home, builds, missing)
+            signal.alarm(0)

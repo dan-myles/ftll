@@ -59,7 +59,6 @@ python3 scripts/blood-release/rehearse.py "$rust" --fleet
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --service
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --service --expect rollback
 python3 -Bu scripts/blood-release/automatic.py
-python3 -Bu scripts/blood-release/automatic.py --missing
 ```
 
 To check the catalog across a rollback without installing an update, run
@@ -132,9 +131,9 @@ install. It should move from 98 to 99 to 100, then return to 100 when 101
 fails after database recovery. On all three platforms the service
 starts with a minimal PATH. Its login profile finds a symlink to OpenCode.
 A local endpoint holds an OpenCode turn during the second upgrade until
-the updater reports a running turn. The separate --missing check leaves
-out the symlink and requires a working satellite and project. Select
-systemd_only in the manual workflow to skip packaging.
+the updater reports a running turn. Each run first checks the satellite
+and project in a separate home without OpenCode. Use --missing to run only
+that check. Select systemd_only in the manual workflow to skip packaging.
 
 ## Dependency audit
 
