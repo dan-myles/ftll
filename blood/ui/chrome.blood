@@ -93,7 +93,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         let input = v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
         let hint = if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
         v.field("draft", hint, app.draft, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_CONTROL_LG) }, |move text| .Edit(move text))
-        v.on_key(.Enter, ui.Mods {}, files_composer_enter(app))
+        v.on_key(.Enter, ui.Mods {}, if has_conversation(app) { .Submit } else { files_composer_enter(app) })
         v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         let field = v.scope_id().child("draft")
@@ -130,7 +130,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 })
             if width >= ftll.design.SIZE_PROSE { context_usage(app, mut v) }
             icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
-            let filled = !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
+            let filled = has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
             if filled || app.run.is_none() { delivery_button(mut v, t, false, filled && app.pending_submit.is_none() && app.creating.is_none()) }
             if app.run.is_some() { delivery_button(mut v, t, true, true) }
         }

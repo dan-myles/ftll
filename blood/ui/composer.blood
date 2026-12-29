@@ -47,6 +47,21 @@ priv fn cancel_edit(mut app: App) {
     app.draft = std.mem.replace(mut app.saved_draft, "")
 }
 
+pub struct LocalConversation { revision: u64, text: str }
+
+// Keep a confirmed local import in the draft for the chosen thread.
+// A late send acknowledgement cannot consume a newer attachment.
+pub fn attach_conversation(mut app: App, thread: ftll.protocol.ThreadId, move body: str) -> bool {
+    if thread.value.is_empty() || body.is_empty() || body.len() > ftll.protocol.MAX_ATTACHMENT_BYTES { return false }
+    app.serial += 1
+    app.conversations.insert(thread.clone(), LocalConversation { revision: app.serial, text: move body })
+    true
+}
+
+priv fn has_conversation(app: App) -> bool {
+    app.editing.is_none() && app.conversations.contains(app.thread)
+}
+
 priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, ui.WindowHost } {
     if app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
     let thread = app.thread.clone()
@@ -60,7 +75,7 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, u
         text.push("\n\n")
     }
     text.push(app.draft)
-    if text.trim().is_empty() && app.attachments.is_empty() { return }
+    if text.trim().is_empty() && app.attachments.is_empty() && !has_conversation(app) { return }
     let size: u64 = 0
     for _ in text.chars() { size += 1 }
     if size > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
@@ -70,10 +85,15 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, u
         return
     }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
+    if app.conversations.get_view(thread) is .Some(local) {
+        if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
+        files.push(.Inline { name: "conversation.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(local.text) } })
+    }
     let command: ftll.protocol.CoreCommand = .MessageSend { thread, text: move text, attachments: move files, delivery }
     if !request(mut app, move command) || app.pending_submit.is_some() { return }
     app.draft = ""
     app.quote = ""
+    let _ = app.conversations.remove(app.thread)
     app.attachments.clear()
     app.transcript.follow = true
     refresh(mut app)
@@ -100,6 +120,7 @@ priv fn queue_height(app: App) -> f32 {
 
 priv fn context_height(app: App) -> f32 {
     let n = app.attachments.len()
+    if has_conversation(app) { n += 1 }
     if !app.quote.is_empty() { n += 1 }
     if !app.problem.is_empty() { n += 1 }
     if app.editing.is_some() { n += 1 }
@@ -118,6 +139,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem, .Dismiss) }
     if app.editing.is_some() { context_row(mut v, t, "editing", "Editing queued message", .CancelEdit) }
     if !app.quote.is_empty() { context_row(mut v, t, "quote", app.quote, .ClearQuote) }
+    if has_conversation(app) { context_row(mut v, t, "conversation", "conversation.txt", .RemoveConversation) }
     for i in 0..app.attachments.len() { context_row(mut v, t, "attachment-$i", app.attachments[i], .Detach(i)) }
 }
 

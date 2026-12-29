@@ -19,6 +19,7 @@ priv struct Desktop {
 
 priv enum Action {
     Open(u64)
+    OpenThread(u64, ftll.protocol.ThreadId)
     Close(u64)
     Quit
     Resize { id: u64, w: f32, h: f32 }
@@ -51,8 +52,9 @@ priv fn draw_page(id: u64, desk: Desktop, mut v: ui.View<Action>) {
 }
 
 priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost, Cocoa } {
+    let target: Option<ftll.protocol.ThreadId> = match action { .OpenThread(_, thread) => .Some(thread.clone()), _ => .None }
     match move action {
-        .Open(source) => {
+        .Open(source) | .OpenThread(source, _) => {
             if desk.pages.is_empty() { return }
             let id = desk.next
             desk.next += 1
@@ -66,6 +68,10 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                         seq, projects: desk.store.projects.clone(), threads: desk.store.threads.clone(),
                         agents: desk.store.agents.keys(), default_runtime_mode: desk.store.default_runtime_mode
                     }))
+                }
+                if target is .Some(thread) {
+                    state.nav = ftll.ui.Navigation {}
+                    state.watch = .Some(thread.clone())
                 }
                 if state.nav.page is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
                 if state.nav.panel is .Some(r) { cmds.send(.Page { id, msg: ftll.ui.area_open(r) }) }
@@ -107,6 +113,9 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 let effects = ui.Cmds.new<ftll.ui.Msg>()
                 if msg is .Edit(_) { desk.pages[i].state.serial += 1 }
                 ftll.ui.update(mut desk.pages[i].state, move msg, mut effects)
+                if std.mem.replace(mut desk.pages[i].state.open_window, .None) is .Some(thread) {
+                    cmds.send(.OpenThread(id, move thread))
+                }
                 effects.drain { move effect =>
                     if effect is .Quit { cmds.send(.Quit) }
                     else { cmds.push(effect.map(|move child| -> Action { .Page { id, msg: move child } })) }

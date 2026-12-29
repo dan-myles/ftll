@@ -3,6 +3,7 @@ namespace ftll.ui
 pub struct App {
     speech: Speech = Speech {}
     window_id: u64 = 1
+    open_window: Option<ftll.protocol.ThreadId> = .None
     now_ms: i64 = 0
     tomorrow_nine_ms: Option<i64> = .None
     wordmark: Option<ftll.design.Art> = .None
@@ -63,6 +64,7 @@ pub struct App {
     quote: str = ""
     problem: str = ""
     draft: str = ""
+    conversations: Map<ftll.protocol.ThreadId, LocalConversation> = Map.new()
     choose_attachments: bool = false
     attachments: Vec<str> = []
     clipboard: Option<str> = .None
@@ -97,6 +99,7 @@ pub enum Msg {
     Middle
     Context
     Edit(str)
+    RemoveConversation
     Attach
     Drop(str)
     Submit
@@ -249,6 +252,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .Middle => { if app.demo { app.status = "Middle click" } else { toggle_terminal(mut app) } }
         .Context => { if app.demo { app.status = "Right click" }; app.context = !app.context }
+        .RemoveConversation => { let _ = app.conversations.remove(app.thread) }
         .Attach => app.choose_attachments = true
         .Drop(path) => {
             if app.attachments.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments" }

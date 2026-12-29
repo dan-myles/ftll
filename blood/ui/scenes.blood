@@ -41,6 +41,12 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "transcript" { return .Some(transcript_scene(dark)) }
+    if name == "conversation-attachment" {
+        let .Some(app) = scene("composer-idle", dark) else { return .None }
+        let target = app.thread.clone()
+        if !attach_conversation(mut app, target, "Review the earlier conversation.") { return .None }
+        return .Some(move app)
+    }
     if name == "read-aloud" {
         let .Some(app) = scene("composer-idle", dark) else { return .None }
         reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })

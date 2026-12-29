@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct Submission {
+    delivery: ftll.protocol.Delivery = .Queue
+    conversation: Option<u64> = .None
     serial: u64
     draft: str
     quote: str
@@ -73,6 +75,9 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         return false
     }
     if app.pending_submit is .Some(sent) && sent.serial == serial {
+        if sent.editing.is_none() && app.conversations.get_view(app.thread) is .Some(local) && sent.conversation == .Some(local.revision) {
+            let _ = app.conversations.remove(app.thread)
+        }
         let unchanged = app.draft == sent.draft && app.attachments == sent.files && app.quote == sent.quote && app.editing == sent.editing
         app.pending_submit = .None
         if unchanged {
