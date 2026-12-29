@@ -235,7 +235,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     result
 }
 
-priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -262,6 +262,17 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
         }
     }
     let desk = Desktop { local: app.preferences.local, pages: [Page { id: 1, state: move app }] }
+    let dir: Option<str> = if live && !snap { ftll.client.root() } else { .None }
+    let document = std.json.Value.Null
+    if dir is .Some(base) {
+        let saved: Option<Option<str>> = try ftll.client.AppFile.Window.read("$base/client")
+        if saved is .Some(text) {
+            document = std.json.Value.parse(text ?? "{}") ?? .Null
+        }
+    }
+    let restore = placement(document)
+    if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
+    let last: Option<Placement> = .None
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
@@ -398,6 +409,12 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             }
             let id = desk.pages[i].id
             let .Some(info) = r.window(id) else { continue }
+            if dir.is_some() && id == first {
+                if sample_window(r.window_handle(id),info,restore) is .Some(current) {
+                    restore = .None
+                    last = .Some(current)
+                }
+            }
             if info.focused { focused = id; front = true }
             let state = desk.pages[i].state
             let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && state.nav.page.is_none()
@@ -548,5 +565,6 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
         }
     }
     if r.open_error_count() > 0 { return 2 }
+    if !desk.removed && dir is .Some(base) { save_window(base,document,last) }
     0
 }

@@ -1,0 +1,78 @@
+namespace ftll.desktop
+
+@derive(Copy, std.Json)
+priv struct Placement {
+    x: i64
+    y: i64
+    w: i64
+    h: i64
+    scale: f64 = 1.0
+    maximized: bool = false
+    full_screen: bool = false
+}
+
+@derive(Copy)
+@repr(C)
+priv struct Point { x: f64, y: f64 }
+
+priv fn placement(root: std.json.Value) -> Option<Placement> {
+    let .Some(value) = root.get_view("placement") else { return .None }
+    let .Ok(p) = try std.json.decode<Placement>(value.encode()) else { return .None }
+    if p.scale < 0.5 || p.scale > 8.0 || p.w <= 0 || p.h <= 0 { return .None }
+    .Some(p)
+}
+
+priv fn window_size(p: Placement) -> ui.Size {
+    ui.Size.new((p.w.to_f64()/p.scale).clamp(480.0,16384.0).to_f32(), (p.h.to_f64()/p.scale).clamp(320.0,16384.0).to_f32())
+}
+
+priv fn sample_window(handle: u64, info: ui.WindowInfo, restore: Option<Placement>) -> Option<Placement> needs { Cocoa } {
+    let .Some(window) = native_window(handle) else { return .None }
+    let .Some(screen) = Cocoa.get_class(c"NSScreen") else { return .None }
+    let screens = Cocoa.shared_list(screen,Cocoa.sel_register(c"screens"))
+    if Cocoa.count(screens) == 0 { return .None }
+    let frame = Cocoa.sel_register(c"frame")
+    let top = Cocoa.frame(Cocoa.get(screens,0),frame).h
+    if restore is .Some(p) {
+        let x = p.x.to_f64()/p.scale
+        let y = top-p.y.to_f64()/p.scale
+        for i in 0..Cocoa.count(screens) {
+            let bounds = Cocoa.frame(Cocoa.get(screens,i),Cocoa.sel_register(c"visibleFrame"))
+            if x < bounds.x || x+80.0 > bounds.x+bounds.w || y < bounds.y+40.0 || y > bounds.y+bounds.h+1.0 { continue }
+            Cocoa.position(window,Cocoa.sel_register(c"setFrameTopLeftPoint:"),Point { x,y })
+            break
+        }
+        if p.full_screen { Cocoa.toggle(window,Cocoa.sel_register(c"toggleFullScreen:"),Object { raw: 0 }) }
+        else if p.maximized && Cocoa.zoomed(window) == 0 { Cocoa.toggle(window,Cocoa.sel_register(c"zoom:"),Object { raw: 0 }) }
+    }
+    let rect = Cocoa.frame(window,frame)
+    let scale = info.scale.to_f64()
+    if info.w < 1.0 || info.h < 1.0 || scale <= 0.0 { return .None }
+    .Some(Placement {
+        x: (rect.x*scale).round().to_i64(), y: ((top-rect.y-rect.h)*scale).round().to_i64(),
+        w: (info.w.to_f64()*scale).round().to_i64(), h: (info.h.to_f64()*scale).round().to_i64(),
+        scale, maximized: Cocoa.zoomed(window) != 0, full_screen: (Cocoa.style(window) & 16384) != 0
+    })
+}
+
+priv fn save_window(dir: str, root: std.json.Value, last: Option<Placement>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
+    let .Some(p) = last else { return }
+    let .Object { keys,values } = root else { return }
+    let .Ok(.Some(_)) = try ftll.client.choice(dir) else { return }
+    let doc = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] != "placement" { doc.push(keys[i],values[i].clone()) }
+    }
+    doc.push("placement",std.json.Value.parse(std.json.encode(p)) ?? .Null)
+    let queue = std.sync.Channel.new<ftll.client.Save>(1)
+    defer queue.release()
+    let receipts = std.sync.Channel.new<ftll.client.Written>(1)
+    defer receipts.release()
+    scope {
+        let worker = fork { ftll.client.writer("$dir/client",queue,receipts) }
+        let saved = ftll.client.save_now(queue,receipts,.Window,doc.finish().encode(),1)
+        queue.close()
+        if saved { std.tasks.Task.join_ok(move worker) }
+        else { std.sys.Stdio.eprintln("Could not save window placement"); std.tasks.Task.cancel(move worker) }
+    }
+}

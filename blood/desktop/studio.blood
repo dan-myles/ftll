@@ -15,7 +15,7 @@ priv linear struct Mounted {
 
 // Match the renderer by its Blood window handle. The key window can change
 // during a turn, and two windows may have the same project and document.
-priv fn studio_parent(handle: u64) -> Option<Object> needs { Cocoa } {
+priv fn native_window(handle: u64) -> Option<Object> needs { Cocoa } {
     let .Some(metal) = Cocoa.get_class(c"UiMetalView") else { return .None }
     let windows = Cocoa.windows(app_object())
     for i in 0..Cocoa.count(windows) {
@@ -24,13 +24,18 @@ priv fn studio_parent(handle: u64) -> Option<Object> needs { Cocoa } {
         for j in 0..Cocoa.count(children) {
             let child = Cocoa.get(children, j)
             if Cocoa.instance(child, metal) == 0 || Cocoa.handle(child) != handle { continue }
-            let parent = Cocoa.create(Cocoa.view())
-            if parent.raw == 0 { return .None }
-            Cocoa.append_view(root, parent)
-            return .Some(parent)
+            return .Some(Cocoa.get(windows,i))
         }
     }
     .None
+}
+
+priv fn studio_parent(handle: u64) -> Option<Object> needs { Cocoa } {
+    let .Some(window) = native_window(handle) else { return .None }
+    let parent = Cocoa.create(Cocoa.view())
+    if parent.raw == 0 { return .None }
+    Cocoa.append_view(Cocoa.content(window), parent)
+    .Some(parent)
 }
 
 priv fn place(parent: Object, rect: ui.Rect, height: f32) needs { Cocoa } {

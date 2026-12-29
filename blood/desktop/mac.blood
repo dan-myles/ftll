@@ -37,6 +37,12 @@ pub extern service Cocoa {
     @objc("shellHandle") fn handle(obj: Object) -> u64
     @objc("addSubview:") fn append_view(obj: Object, child: Object)
     @objc("removeFromSuperview") fn detach(obj: Object)
+    fn shared_list(cls: Class, sel: Selector) -> Object = "objc_msgSend"
+    fn frame(obj: Object, sel: Selector) -> StudioFrame = "objc_msgSend"
+    fn position(obj: Object, sel: Selector, move point: Point) = "objc_msgSend"
+    fn toggle(obj: Object, sel: Selector, sender: Object) = "objc_msgSend"
+    @objc("isZoomed") fn zoomed(obj: Object) -> u8
+    @objc("styleMask") fn style(obj: Object) -> u64
     fn set_frame(obj: Object, sel: Selector, move rect: StudioFrame) = "objc_msgSend"
     @objc_class("NSApplication") fn application() -> Class
     @objc_class("NSString") fn string() -> Class
