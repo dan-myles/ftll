@@ -325,6 +325,11 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
         v.describe_click_label(if s.worktree { "$name · ${s.workspace}" } else { name.clone() })
         v.row("changes", ui.Box { w: .Hug, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_CAPTION, t.ink2)
+            if n > 0 && app.git.scope == .Uncommitted && app.git.pending.is_none() && app.git.reader.files.len() == n &&
+                app.git.reader.added + app.git.reader.removed > 0 {
+                ftll.design.label(mut v,t,"added","+${app.git.reader.added}",ftll.design.TEXT_CAPTION,t.ok)
+                ftll.design.label(mut v,t,"removed","−${app.git.reader.removed}",ftll.design.TEXT_CAPTION,t.failure)
+            }
             if n > 0 { ftll.design.icon(mut v, "panel", ftll.design.GLYPH_PANEL_RIGHT, t.ink3) }
         }
         v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "changes" }))

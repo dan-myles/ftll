@@ -93,35 +93,12 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
                 detail_row(mut v, app, "started", t.word("Started"), "${side_age(app.now_ms, thread.created_at)} · ${turn_time(thread.created_at, app.zone_seconds)}")
             }
             detail_row(mut v, app, "agent", t.word("Agent"), agent)
+            detail_row(mut v, app, "model", t.word("Model"), thread.model.clone() ?? app.model.clone())
             if thread.variant is .Some(variant) { detail_row(mut v, app, "variant", t.word("Effort"), variant) }
             if thread.issue is .Some(issue) {
                 detail_row(mut v, app, "issue", t.word("Issue"), "#${issue.number}  ${issue.title}")
                 if issue.url.starts_with("https://") { v.on_click(.Git(.Review(.Web(issue.url.clone())))) }
             }
-            let related = !app.construct.totals.order.is_empty()
-            if thread.forked_from is .Some(origin) {
-                related = true
-                detail_row(mut v, app, "parent", t.word("Forked from"), origin.title)
-                v.on_click(.Construct(.Origin(origin.clone())))
-            }
-            for row in app.side.list.rows {
-                if row.deleted || row.data.id == app.thread { continue }
-                if row.data.forked_from is .Some(parent) && parent.thread == app.thread {
-                    related = true
-                    detail_row(mut v, app, "fork-${row.data.id.value}", row.data.title, t.word("Fork"))
-                    v.on_click(.WatchThread(row.data.id.clone()))
-                }
-            }
-            if !related {
-                detail_row(mut v, app, "related", t.word("Related"), t.word("No forks or subagents"))
-            }
-            let mode = match app.runtime_mode {
-                .ApprovalRequired => t.word("Ask before changes")
-                .AutoAcceptEdits => t.word("Auto-accept edits")
-                .Auto => t.word("Automatic")
-                .FullAccess => t.word("Full access")
-            }
-            detail_row(mut v, app, "mode", t.word("Permission mode"), mode)
             let current = app.git.thread == thread.id.value
             let linked = if current { app.git.workspace.linked.clone() } else { thread.pr.clone() }
             let branch = if linked is .Some(pr) && !pr.head.is_empty() { pr.head.clone() } else { t.word("No branch") }
@@ -151,8 +128,27 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             context.push(t.word("since the session was cleared"))
         }
         detail_row(mut v, app, "usage", t.word("Context"), context)
-        detail_row(mut v, app, "model", t.word("Model"), app.model)
         if app.construct.details is .Some(current) && current.id == app.thread { detail_usage(app, mut v) }
+        if app.construct.details is .Some(thread) && thread.id == app.thread {
+            let related = !app.construct.totals.order.is_empty()
+            if thread.forked_from is .Some(origin) {
+                related = true
+                detail_row(mut v, app, "parent", t.word("Forked from"), origin.title)
+                v.on_click(.Construct(.Origin(origin.clone())))
+            }
+            for row in app.side.list.rows {
+                if row.deleted || row.data.id == app.thread { continue }
+                if row.data.forked_from is .Some(parent) && parent.thread == app.thread {
+                    related = true
+                    detail_row(mut v, app, "fork-${row.data.id.value}", row.data.title, t.word("Fork"))
+                    v.on_click(.WatchThread(row.data.id.clone()))
+                }
+            }
+            if !related {
+                detail_row(mut v, app, "related", t.word("Related"), t.word("No forks or subagents"))
+            }
+            detail_row(mut v, app, "mode", t.word("Permission mode"), mode_label(t, app.runtime_mode))
+        }
         let starting = app.construct.clearing != 0
         let look: ftll.design.Look = if can_clear_session(app) { .Rest } else { .Disabled }
         ftll.design.button(mut v, t, "new-session", if starting { t.word("Starting a new session…") } else { t.word("New session") },

@@ -59,6 +59,8 @@ priv fn sample_shell(mut app: App, name: str) -> bool {
             app.side.list.record(ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: app.side.list.seq + 1 }, at: app.now_ms, event: .Core(.ThreadCreated { thread: s.thread.clone() }) })
             restore(mut app, s)
             area_receive(mut app, .Thread(move s))
+            app.machines.fixture = true
+            app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", admin: true, machines: [fixture_machine("Iris",false),fixture_machine("studio",false)] })
             app.git.workspace.current = "main"
             app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/src/ftll", worktree: false, repo: true,
                 branch: .Some("main"), ahead: 0, behind: 0, staged: 0, unstaged: 4, untracked: 0, conflicted: 0, at: app.now_ms })

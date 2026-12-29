@@ -90,7 +90,8 @@ priv fn code_conversation(mut s: ftll.protocol.ThreadSnapshot, name: str) {
 priv fn code_scene(mut app: App, name: str) -> bool {
     let s = sample_snapshot("Stream replies into the transcript")
     let command = "cargo test -p ftll-opencode coalesce"
-    let result = "test result: ok. 5 passed; 0 failed; 0 ignored; 110 filtered out; finished in 0.04s"
+    let result = "test result: ok. 5 passed; 0 failed; 0 ignored; 110 filtered out"
+    if name == "code-terminal" { result.push("; finished in 0.04s") }
     let files: Vec<ftll.protocol.DiffFile> = []
     match name {
         "code-idle" | "code-streaming" | "code-approval" => code_conversation(mut s, name)
