@@ -52,9 +52,9 @@ The following files still need implementation or registration.
 
 | Rust satellite | Missing |
 | --- | --- |
-| src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for --no-opencode. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Loopback and construct connections share a writer with separate reply queues. Missing backend startup and remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
+| src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for the supervised and --no-opencode roles. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Loopback and construct connections share a writer with separate reply queues. Missing remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
-| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. Missing construction of that state at startup and full reconciliation |
+| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. Missing full reconciliation |
 | src/deferred.rs | Missing deferred backend startup and recovery after installation. |
 | src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
 | src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. Missing watchdog lifecycle integration. |
@@ -68,10 +68,6 @@ The following files still need implementation or registration.
 A temporary main called standalone with --no-opencode. On ephemeral TCP,
 the Rust construct accepted registration, announced the satellite in its
 fleet and forwarded project.add. Retrying returned the identical project. After a SIGKILL following the receipt, the construct observed offline then online, and replay returned the same project.
-Missing live agent, approval and mid-run SIGKILL checks.
-
-needs ftll.opencode: a public State constructor taking normal and optional
-restricted clients. Blood rejects the struct literal outside the package
-because restricted_pid, syncing, dirty and ids are private.
+A Blood CLI satellite served both loopback and construct clients with the same project ID. With OpenCode enabled, a loopback client started a big-pickle turn, streamed READY and observed run.finished. Missing approval and mid-run SIGKILL checks.
 
 needs ftll.link: Host needs the legacy JSON upgrade refusal supported by accept_client.

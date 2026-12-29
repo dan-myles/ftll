@@ -1,0 +1,37 @@
+namespace ftll.satellite
+
+priv linear struct Tunnel {
+    socket: std.os.Fd
+    endpoint: ftll.mcp.Endpoint
+    rpc: ConstructRpc
+    data: str
+}
+
+priv fn run_tunnel(move tunnel: Tunnel)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    let Tunnel { socket, endpoint, rpc, data } = move tunnel
+    defer ConstructRpc.release(move rpc)
+    executor_connection(move socket,endpoint,rpc,data)
+}
+
+// Keep session lookup, HTTP parsing and credit waits off the state owner.
+// As in the reference, a connection occupies one of 64 slots until EOF.
+priv fn serve_executor(socket: std.os.Fd, endpoint: ftll.mcp.Endpoint,
+    client: view std.sync.Shared<std.sync.Mutex<ConstructRpc>>, data: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, ftll.link.OpenSsl, ftll.store.Sqlite, std.sys.Threads, std.tasks.Tasks } {
+    let _ = std.tasks.for_n_bounded(64,64) { _ =>
+        while !std.tasks.scope_cancelled() {
+            let .Ok(fd) = try std.sys.Net.accept(socket) else { break }
+            let rpc = std.sync.Shared.with_mutex(client) { mut handle => handle.share() }
+            let tunnel = Tunnel { socket: move fd, endpoint: endpoint.clone(), rpc: move rpc, data: data.clone() }
+            match std.sys.Thread.spawn(move tunnel,{ move job => run_tunnel(move job) }) {
+                .Ok(worker) => std.sys.Thread.join(move worker)
+                .Err(e) => {
+                    let Tunnel { socket: failed, rpc: abandoned, .. } = move e.arg
+                    std.sys.Net.close_quiet(move failed)
+                    ConstructRpc.release(move abandoned)
+                }
+            }
+        }
+    }
+}

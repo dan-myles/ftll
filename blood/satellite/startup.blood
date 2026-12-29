@@ -32,11 +32,10 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
 pub fn standalone(args: [str]) -> u8
     needs { ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
         std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
-    let config = Config.from_args(args) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
-    if config.opencode.is_some() {
-        std.sys.Stdio.eprintln("OpenCode supervision is unavailable in this build. Use --no-opencode for stored data.")
-        return 2
+    if args.len == 1 && args[0] == "--watchdog" {
+        provide { http.DnsLookup } { return ftll.opencode.watchdog() }
     }
+    let config = Config.from_args(args) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
     let guard = lock(config.data_dir) catch { _ => { std.sys.Stdio.eprintln("Cannot lock satellite data directory"); return 1 } }
     defer std.sys.Fs.close_quiet(move guard)
     config.settle_machine() catch { _ => { std.sys.Stdio.eprintln("Cannot determine satellite identity"); return 1 } }
@@ -45,6 +44,17 @@ pub fn standalone(args: [str]) -> u8
     let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
     let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }
+    if config.opencode.is_some() {
+        let initial = ftll.opencode.State.new()
+        let equipment = Equipment.open(config)
+        supervised(config,db,listener,move initial,move equipment,Orchestrator { max_mode: mode }) catch {
+            ftll.opencode.Error.Version => { std.sys.Stdio.eprintln("Unsupported OpenCode version"); return 1 }
+            ftll.opencode.Error.Startup => { std.sys.Stdio.eprintln("Cannot start OpenCode"); return 1 }
+            ftll.opencode.Error.Invalid => { std.sys.Stdio.eprintln("Invalid OpenCode configuration or response"); return 1 }
+            _ => { std.sys.Stdio.eprintln("Satellite supervision stopped"); return 1 }
+        }
+        return 0
+    }
     let equipment = std.sync.Shared.new_mutex(Equipment.open(config))
     defer std.sync.Shared.release_mutex(move equipment)
     let owner = equipment.share()

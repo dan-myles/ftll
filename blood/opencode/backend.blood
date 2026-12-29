@@ -10,6 +10,10 @@ pub struct State {
     priv ids: Ids = Ids {},
 }
 
+// No requests are admitted until both supervised servers have published
+// their authenticated clients. Restore session metadata before either pump.
+pub fn State.new() -> State { State { normal: client(1,"") } }
+
 pub fn State.know(mut s: State, session: ftll.backend.SessionId, mark: Option<str>) {
     let restricted = session.value.starts_with(RESTRICTED)
     let root = if restricted { session.value[RESTRICTED.len()..session.value.len()].clone() }

@@ -1,6 +1,7 @@
 namespace ftll.opencode
 
 pub struct ServerConfig {
+    pub watchdog_prefix: Vec<str> = [],
     pub program: str = "opencode",
     pub home: str,
     pub port: u16,
@@ -67,7 +68,8 @@ pub fn launch_server(config: ServerConfig, runtime: Vec<str>) -> Server
     env.push("$WATCHDOG_ENV=${std.json.encode(spec)}")
     let exe = std.sys.Process.self_path() catch { _ => fail .Startup }
     let launch = std.sys.command(exe)
-    launch.args = ["--watchdog"]
+    launch.args = config.watchdog_prefix.clone()
+    launch.args.push("--watchdog")
     launch.cwd = home.clone()
     launch.env = .Some(move env)
     let process = std.sys.spawn_io(launch, std.sys.SpawnOptions {

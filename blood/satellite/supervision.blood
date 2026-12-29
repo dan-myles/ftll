@@ -5,7 +5,7 @@ priv fn server_config(program: str, loadout: Loadout, project_config: bool) -> f
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
     defer std.sys.Net.close_quiet(move listener)
     let port = std.sys.Net.local_port(listener)?
-    let config = ftll.opencode.ServerConfig { program: program.clone(), port, home: loadout.dir.clone(), project_config }
+    let config = ftll.opencode.ServerConfig { watchdog_prefix: ["satellite"], program: program.clone(), port, home: loadout.dir.clone(), project_config }
     loadout.configure(mut config)
     move config
 }
@@ -30,13 +30,29 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError, ftll.backend.BackendError, ftll.opencode.Error } {
     let .Some(program) = config.opencode else { fail ftll.opencode.Error.Invalid }
     std.sys.Fs.make_dir_all(equipment.loadout.dir)?
-    let (socket,endpoint) = ftll.mcp.bind(.None) catch { _ => fail ftll.opencode.Error.Startup }
+    if !std.sys.Fs.exists("${equipment.loadout.dir}/opencode.json")? {
+        equipment.loadout.restarted() catch { _ => fail ftll.opencode.Error.Invalid }
+    }
+    let previous = take_endpoints(config.data_dir)
+    let tools_before: Option<ftll.mcp.Endpoint> = .None
+    let executor_before: Option<ftll.mcp.Endpoint> = .None
+    if previous is .Some(old) {
+        tools_before = .Some(old.tools.clone())
+        executor_before = .Some(old.executor.clone())
+    }
+    let (executor_socket,executor) = ftll.mcp.bind(executor_before) catch { _ => fail ftll.opencode.Error.Startup }
+    defer std.sys.Net.close_quiet(move executor_socket)
+    let (socket,endpoint) = ftll.mcp.bind(tools_before) catch { _ => fail ftll.opencode.Error.Startup }
     defer std.sys.Net.close_quiet(move socket)
     let native = server_config(program,equipment.loadout,true)?
     let restricted = server_config(program,equipment.loadout,false)?
     let authorization = "Bearer ${endpoint.token}"
     native.with_server("ftll",endpoint.url,authorization,TOOL_EXECUTION_MS)?
     restricted.with_server("ftll",endpoint.url,authorization,TOOL_EXECUTION_MS)?
+    native.env.insert("FTLL_EXECUTOR_URL",executor.url.clone())
+    native.env.insert("FTLL_EXECUTOR_TOKEN",executor.token.clone())
+    restricted.env.insert("FTLL_EXECUTOR_URL",executor.url.clone())
+    restricted.env.insert("FTLL_EXECUTOR_TOKEN",executor.token.clone())
     if native.port == restricted.port { fail ftll.opencode.Error.Startup }
     state.config = .Some(config.clone())
     restore_sessions(db,mut initial)?
@@ -58,9 +74,12 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     let machine = ftll.protocol.MachineId { value: config.machine.clone() }
     let rpc = std.sync.Shared.new_mutex(listener.rpc())
     let environment = std.sys.Env.snapshot()
+    let tunnel = rpc.share()
+    defer release_tool_client(move tunnel)
     let todo = lookups.sink()
     provide { http.DnsLookup, BackendEvents(move events), AgentHost(move database,move machine,state.max_mode,move rpc,move environment,move todo) } {
         scope {
+            let executor_task = fork { serve_executor(executor_socket,executor,tunnel,config.data_dir) }
             let tools = fork { ftll.mcp.serve(socket,endpoint,false) }
             let normal = fork { run_server(shared,native,runtime,ready,jobs) }
             let limited = fork { run_server(shared,restricted,runtime,ready,jobs) }
@@ -73,6 +92,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
                 std.tasks.Task.cancel(move limited)
                 std.tasks.Task.cancel(move normal)
                 std.tasks.Task.cancel(move tools)
+                std.tasks.Task.cancel(move executor_task)
             }
             for _ in 0..2 {
                 let .Ok(started) = ready.recv_timeout(60000000000) else { fail ftll.opencode.Error.Startup }
