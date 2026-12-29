@@ -49,7 +49,7 @@ priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs {
         return
     }
     if page == .Diagnostics { p.fleet.health.expanded = true; check_online(mut p, true) }
-    if page == .Machines && key == ftll.protocol.fleet.THREAD_SLOTS {
+    if page == .Machines {
         if p.fleet.home is .Some(home) { p.level = .Machine { machine: home.clone() } }
         else if !p.fleet.machines.is_empty() { p.level = .Machine { machine: p.fleet.machines[0].id.clone() } }
     }
@@ -62,7 +62,9 @@ priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs {
             return
         }
     }
-    let row = if page == .Appearance { content.child("display").child(key) } else { content.child(key) }
+    let row = if page == .Appearance { content.child("display").child(key) }
+        else if page == .Machines && p.level is .Machine { machine } { content.child("roles-${machine.value}").child(key) }
+        else { content.child(key) }
     for d in p.rows {
         if d.key != key { continue }
         let control = match d.control {

@@ -158,6 +158,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         } else { false }
         if !found { return .None }
     }
+    if p.page == .WorkerTools { workers_scene(mut p) }
     if p.page == .Diagnostics { health_scene(mut p, app.now_ms) }
     if p.page == .ThisMac {
         p.local = false
@@ -480,4 +481,31 @@ priv fn sample_model_catalog() -> ftll.protocol.provider.Catalog {
         catalog.providers.push(ftll.protocol.provider.Provider { id: id.clone(), name: name.clone(), models, ready: id != "xai", disabled: .Some(id == "xai") })
     }
     move catalog
+}
+
+priv fn workers_scene(mut p: Preferences) {
+    let fleet = ftll.protocol.machine.Fleet { commander: "Iris", home: .Some(ftll.protocol.MachineId { value: "this-mac" }), admin: true, machines: [] }
+    for key in ["fleet.build", "fleet.devices"] { p.synced.put(key, .Global, .Some(.Bool { value: true })) }
+    for id in ["this-mac", "studio", "pi"] {
+        let home = id == "this-mac"
+        let pi = id == "pi"
+        let machine = ftll.protocol.machine.Machine { id: ftll.protocol.MachineId { value: id.clone() }, name: if home { "Iris" } else { id.clone() },
+            os: if pi { "Linux" } else { "macOS" }, arch: "arm64", software: "FTLL", log: ftll.protocol.LogId { value: id.clone() },
+            status: if pi { .Offline } else { .Online }, last_seen: 0, load: .Some(ftll.protocol.machine.Load { running_runs: 0, running_threads: if home { 1 } else if pi { 0 } else { 3 } }) }
+        let level = ftll.protocol.settings.Level.Machine { machine: machine.id.clone() }
+        if home { p.synced.put("threads.slots", level, .Some(std.json.Value.from_i64(4))) }
+        if id == "studio" { p.synced.put("fleet.3d", level, .Some(.Bool { value: false })) }
+        let host = ftll.protocol.fleet.Host { roles: ftll.protocol.fleet.Roles { thread_slots: if home { .Some(4) } else { .None },
+            build: !pi, build_slots: if home { 2 } else { 4 }, devices: !pi, three_d: home, three_d_slots: 2 },
+            builds_running: 1, devices_leased: 1, device_capacity: if home { 4 } else { 6 }, scenes_open: 1 }
+        if pi {
+            host.capabilities.push(ftll.protocol.fleet.Capability { key: "devices", state: .Unavailable, reason: .Some("Needs Xcode or Android SDK") })
+            host.capabilities.push(ftll.protocol.fleet.Capability { key: "3d", state: .Unavailable, reason: .Some("Needs Apple silicon or x86_64") })
+        } else {
+            host.capabilities.push(ftll.protocol.fleet.Capability { key: "simlock", state: .Available, version: .Some(ftll.protocol.fleet.SIMLOCK_VERSION) })
+            if home { host.capabilities.push(ftll.protocol.fleet.Capability { key: "baku", state: .Available, version: .Some(ftll.protocol.fleet.BAKU_VERSION) }) }
+        }
+        fleet.machines.push(ftll.protocol.machine.FleetMachine { machine, host: .Some(move host) })
+    }
+    fleet_snapshot(mut p, fleet)
 }

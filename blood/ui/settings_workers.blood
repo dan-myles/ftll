@@ -1,0 +1,155 @@
+namespace ftll.ui
+
+priv fn worker_label(host: ftll.protocol.fleet.Host, machine: ftll.protocol.machine.Machine, index: u64, enabled: bool) -> str {
+    let roles = host.roles
+    let runs = if machine.load is .Some(load) { load.running_threads } else { 0 }
+    if !enabled && (index != 0 || runs == 0) { return "off" }
+    if machine.status != .Online { return "on" }
+    if index == 0 {
+        if roles.thread_slots is .Some(n) && n > 0 { return "$runs of $n busy" }
+        return "$runs running"
+    }
+    if index == 1 && roles.build_slots > 0 { return "${host.builds_running}/${roles.build_slots} busy" }
+    if index == 2 && host.device_capacity > 0 { return "${host.devices_leased}/${host.device_capacity} leased" }
+    if index == 3 && roles.three_d_slots > 0 { return "${host.scenes_open}/${roles.three_d_slots} open" }
+    "on"
+}
+
+priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, index: u64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES, ftll.protocol.fleet.THREE_D]
+    let titles = ["Runs threads", "Builds", "Devices", "3D"]
+    let key = keys[index]
+    let title = titles[index]
+    let name = machine.display_name()
+    let level = ftll.protocol.settings.Level.Machine { machine: machine.id.clone() }
+    let .Some(host) = p.fleet.hosts.get_view(machine.id.value) else {
+        ftll.design.label(mut v, t, "unknown", "Unknown", ftll.design.TEXT_UI, t.ink3)
+        return
+    }
+    let duty = ftll.protocol.fleet.Duty.all()[index].name()
+    let carrier = if index == 2 { "simlock" } else if index == 3 { "baku" } else { "" }
+    let note = ""
+    let failed = false
+    for cap in host.capabilities {
+        if cap.key == duty && cap.state == .Unavailable {
+            let reason = cap.reason.clone() ?? "Unavailable on this machine"
+            ftll.design.paragraph(mut v, t, "unavailable", reason, t.ink3, ftll.design.FONT_CAPTION)
+            v.describe_label("$title on $name · $reason")
+            return
+        }
+        if !carrier.is_empty() && cap.key == carrier {
+            failed = cap.state == .Failed
+            note = match cap.state {
+                .Installing => "Installing…"
+                .Failed => cap.reason.clone() ?? "Didn’t install"
+                .Unavailable => cap.reason.clone() ?? ""
+                .Available => if cap.version is .Some(version) { "Version $version" } else { "" }
+                .Off => ""
+            }
+        }
+    }
+    let roles = host.roles
+    let on = if p.remote.live || machine.status != .Online { match index { 0 => roles.threads, 1 => roles.build, 2 => roles.devices, _ => roles.three_d } }
+        else { p.synced.resolve(key, .Some(machine.id.clone()), .None).value.as_bool() ?? false }
+    let figure = worker_label(host, machine, index, on)
+    v.row("state", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+        if p.fleet.admin {
+            ftll.design.switch(mut v, t, "enabled", "$title on $name", on, .Preferences(.Duty(key.clone(), level.clone(), .Some(!on))), .Compact)
+        }
+        ftll.design.label(mut v, t, "count", figure, ftll.design.TEXT_UI, if on { t.ink } else { t.ink2 })
+        if index == 0 && p.fleet.admin {
+            v.on_click(.Preferences(.ThreadCapacity(machine.id.clone())))
+            v.describe_click_label("Threads at once on $name · $figure")
+        }
+    }
+    if !note.is_empty() { ftll.design.paragraph(mut v, t, "note", note, if failed { t.failure } else { t.ink2 }, ftll.design.FONT_CAPTION) }
+    if p.synced.get(key, level).is_some() {
+        ftll.design.label(mut v, t, "own", "Set here", ftll.design.FONT_CAPTION, t.ink2)
+        if p.fleet.admin {
+            ftll.design.button(mut v, t, "inherit", "Use default", .Preferences(.Duty(key.clone(), level.clone(), .None)), ftll.design.Button { tone: .Quiet })
+            v.describe_click_label("Use default for $title on $name")
+        }
+    }
+}
+
+priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if !p.remote.loaded || !p.fleet.loaded {
+        ftll.design.paragraph(mut v, t, "waiting", "Waiting for the construct’s settings…", t.ink2)
+        return
+    }
+    let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES, ftll.protocol.fleet.THREE_D]
+    let titles = ["Runs threads", "Builds", "Devices", "3D"]
+    let narrow = v.width() < ftll.design.SIZE_SIDEBAR_FROM
+    if !narrow {
+        v.row("head", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center }) { mut v =>
+            for title in ["Machine", "Runs threads", "Builds", "Devices", "3D"] {
+                v.col(title, ui.Box {}) { mut v => ftll.design.label(mut v, t, "label", title, ftll.design.TEXT_UI_STRONG, t.ink2) }
+            }
+        }
+    }
+    let online: u64 = 0
+    for i in 0..p.fleet.machines.len()+1 {
+        ftll.design.rule(mut v, t, "line-$i")
+        let count: u64 = if narrow { 5 } else { 1 }
+        for line in 0..count {
+            let style = v.style(ui.Style { bg: if i == 0 { .Some(t.raised) } else { .None } })
+            v.row("group-$i-$line", ui.Box { style, min_h: if narrow { ftll.design.SIZE_ROW_TWO } else if i == 0 { ftll.design.SIZE_SWARM_AGENT } else { ftll.design.SIZE_RAIL + ftll.design.SPACE_X2 }, align: .Center }) { mut v =>
+                if line == 0 {
+                    v.col("machine", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                        if i == 0 { ftll.design.label(mut v, t, "name", "Fleet defaults", ftll.design.FONT_BODY_STRONG, t.ink) }
+                        else {
+                            let machine = p.fleet.machines[i-1]
+                            let role = if machine.status != .Online { "Offline" } else if p.fleet.home == .Some(machine.id.clone()) { "Construct" }
+                                else if p.fleet.hosts.get_view(machine.id.value) is .Some(host) && host.roles.dedicated() { "Build host" } else { "Satellite" }
+                            ftll.design.row(mut v, t, "name", machine.display_name(), ftll.design.Row { detail: role, glyph: ftll.design.GLYPH_SERVER })
+                        }
+                    }
+                }
+                for j in 0..4 {
+                    if narrow && line != j + 1 { continue }
+                    let title = titles[j]
+                    let key = keys[j]
+                    if narrow { ftll.design.label(mut v, t, "label", title, ftll.design.TEXT_UI, t.ink2); v.spacer("gap", .Fill, .Hug) }
+                    v.col(key, ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                        if i == 0 {
+                            let on = p.synced.resolve(key, .None, .None).value.as_bool() ?? false
+                            v.row("default", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                                if p.fleet.admin {
+                                    ftll.design.switch(mut v, t, "enabled", "$title on every machine", on, .Preferences(.Duty(key.clone(), .Global, .Some(!on))), .Compact)
+                                }
+                                ftll.design.label(mut v, t, "value", if on { "On" } else { "Off" }, ftll.design.TEXT_UI, t.ink)
+                            }
+                        } else { worker_cell(p, p.fleet.machines[i-1], j, t, mut v) }
+                    }
+                }
+            }
+        }
+        if i > 0 && p.fleet.machines[i-1].status == .Online { online += 1 }
+    }
+    ftll.design.rule(mut v, t, "footer-rule")
+    if p.fleet.machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines yet. Pair one on the Machines screen.", t.ink2); return }
+    v.row("footer", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "hint", "Unavailable on this machine", ftll.design.TEXT_UI, t.ink2)
+        v.spacer("gap", .Fill, .Hug)
+        ftll.design.label(mut v, t, "online", if online == 1 { "1 machine online" } else { "$online machines online" }, ftll.design.TEXT_CODE, t.live)
+    }
+}
+
+priv fn change_duty(mut p: Preferences, key: str, level: ftll.protocol.settings.Level, on: Option<bool>) needs { Client } {
+    if !p.open || p.page != .WorkerTools || !p.fleet.admin || !p.fleet.loaded || !p.targets.contains(level) || level is .Project { return }
+    let duty = match key {
+        "fleet.threads" => "threads"
+        "fleet.build" => "builds"
+        "fleet.devices" => "devices"
+        "fleet.3d" => "3d"
+        _ => return
+    }
+    if level is .Machine { machine } {
+        let .Some(host) = p.fleet.hosts.get_view(machine.value) else { return }
+        for cap in host.capabilities { if cap.key == duty && cap.state == .Unavailable { return } }
+    }
+    let previous = std.mem.replace(mut p.level, level.clone())
+    let value: Option<std.json.Value> = if on is .Some(enabled) { .Some(.Bool { value: enabled }) } else { .None }
+    p.submit(key, value)
+    p.level = move previous
+}

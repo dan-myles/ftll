@@ -52,50 +52,6 @@ priv fn swarms_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftl
     }
 }
 
-priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES, ftll.protocol.fleet.THREE_D]
-    let titles = ["Runs threads", "Builds", "Devices", "3D"]
-    let duties = ftll.protocol.fleet.Duty.all()
-    v.row("head", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        v.spacer("machine", .Fill, .Hug)
-        for title in titles {
-            v.col(title, ui.Box { w: .Fixed(ftll.design.SIZE_HOME_SYMBOL), align: .Center }) { mut v =>
-                ftll.design.label(mut v, t, "label", title, ftll.design.TEXT_UI_STRONG, t.ink)
-            }
-        }
-    }
-    for level in p.targets {
-        if level is .Project { continue }
-        let title = match level { .Machine { machine } => machine.value.clone(), _ => "Defaults" }
-        ftll.design.rule(mut v, t, "before-$title")
-        v.row(title, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            v.col("name", ui.Box {}) { mut v => ftll.design.label(mut v, t, "name", title, ftll.design.FONT_BODY_STRONG, t.ink) }
-            for i in 0..keys.len() {
-                let key = keys[i]
-                let own = p.synced.get(key, level)
-                let origin = own.is_some()
-                let value = own ?? p.synced.get(key, .Global) ?? .Null
-                let enabled = value.as_bool() ?? (i == 0 || i == 3)
-                v.col(key, ui.Box { w: .Fixed(ftll.design.SIZE_HOME_SYMBOL), gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-                    let why = ""
-                    if p.fleet.hosts.get_view(title) is .Some(host) {
-                        for cap in host.capabilities {
-                            if cap.key == duties[i].name() && cap.state == .Unavailable { why = cap.reason.clone() ?? "Unavailable" }
-                        }
-                    }
-                    if !why.is_empty() { ftll.design.paragraph(mut v, t, "why", why, t.ink3, ftll.design.FONT_CAPTION) }
-                    else {
-                        ftll.design.switch(mut v, t, "enabled", "${titles[i]} · $title", enabled, .Preferences(.Duty(key.clone(), level.clone(), .Some(!enabled))))
-                        if origin {
-                            ftll.design.button(mut v, t, "inherit", "Use default", .Preferences(.Duty(key.clone(), level.clone(), .None)), ftll.design.Button { tone: .Quiet })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
     match p.page {
         .Machines => {

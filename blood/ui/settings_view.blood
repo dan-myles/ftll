@@ -150,6 +150,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
                 else { "Your construct keeps references to secrets. Values stay in the vault." }
             .Appearance => "Display preferences on this Mac."
             .Notifications => "The Inbox keeps every decision."
+            .WorkerTools => "Set fleet defaults, then adjust what each machine can run."
             .Machines => if p.fleet.admin { "Choose a machine to manage its roles and limits." } else { "Machines connected to your Construct." }
             _ => p.page.about()
         }

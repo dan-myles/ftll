@@ -146,6 +146,7 @@ pub enum PreferenceAction {
     Catalog(CatalogAction)
     Health(HealthAction)
     Swarm(ftll.protocol.hub.Command)
+    ThreadCapacity(ftll.protocol.MachineId)
     Duty(str, ftll.protocol.settings.Level, Option<bool>)
     Connection(ConnectionAction)
     Service(SettingsRequest)
@@ -338,12 +339,16 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Catalog(event) => catalog_update(mut p, move event)
         .Health(event) => health_action(mut p, move event)
         .Swarm(command) => change_swarm(mut p, move command)
-        .Duty(key, level, on) => {
-            let previous = std.mem.replace(mut p.level, move level)
-            let value: Option<std.json.Value> = if on is .Some(enabled) { .Some(.Bool { value: enabled }) } else { .None }
-            p.submit(key, value)
-            p.level = move previous
+        .ThreadCapacity(id) => {
+            let level = ftll.protocol.settings.Level.Machine { machine: id.clone() }
+            if p.page == .WorkerTools && p.fleet.admin && p.targets.contains(level) {
+                p.select(.Machines)
+                p.level = move level
+                load_service(mut p)
+                cmds.focus(settings_content(.Machines).child("roles-${id.value}").child(ftll.protocol.fleet.THREAD_SLOTS).child("control").child("value"))
+            }
         }
+        .Duty(key, level, on) => change_duty(mut p, key, level, on)
         .Connection(event) => connection_update(mut p, move event, mut cmds)
         .Remember(change) => remember_appearance(mut p, mut app.theme, change)
         .ReviewUpdates => {
