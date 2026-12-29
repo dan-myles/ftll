@@ -1,0 +1,63 @@
+namespace ftll.satellite
+
+priv struct TitleWrite {
+    key: str
+    session: ftll.backend.SessionId
+    title: str
+}
+
+priv fn plan_title(db: ftll.store.Db, id: ftll.protocol.ThreadId) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = changing(db,id)?
+    if !thread.sidebar.can.generate_title { fail unsupported_feature("This backend cannot generate titles") }
+    .GenerateTitle(thread.clone(),bound_session(db,thread)?,project_record(db,thread.project)?)
+}
+
+priv fn generate_title(thread: ftll.protocol.Thread, session: ftll.backend.SessionId, project: ftll.protocol.Project, limit: Option<ftll.protocol.RuntimeMode>) -> Prepared
+    needs { ftll.backend.Backend, MachineServices, std.sys.Fs } fails { ftll.protocol.RpcError } {
+    check_generation(project,thread,limit)?
+    bind_copy(thread,session,thread.status.is_running())?
+    let title = ftll.backend.Backend.generate_title(session) catch { _ => fail move_conflict("The model could not generate a title") }
+    .Title(thread.id.clone(),thread.sidebar.title_revision,move title)
+}
+
+priv fn commit_title(db: ftll.store.Db, request: ftll.protocol.RequestId, thread: ftll.protocol.ThreadId, revision: u64, title: str, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let current = changing(db,thread) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        if current.sidebar.title_revision != revision { return .Err(conflict("The thread was renamed while the model was writing a title")) }
+        let reply = edit_thread(db,.ThreadRename { thread: thread.clone(), title: title.clone() },.None,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(move reply)
+    })?
+}
+
+// One write in flight. A later rename replaces the queued value and cannot
+// be acknowledged by the previous write. The queue survives a hard exit.
+priv fn send_title(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if !run.agents || run.writing_title || now < run.title_due { return }
+    let rows = db.query("SELECT m.key,m.value,s.session FROM meta m JOIN sessions s ON m.key='retitle:' || s.thread WHERE m.key GLOB 'retitle:*' ORDER BY m.rowid LIMIT 1",[])?
+    if rows.is_empty() { run.title_due = std.i64.MAX; return }
+    let row = rows[0]
+    let write = TitleWrite { key: row[0].text()?, title: row[1].text()?, session: ftll.backend.SessionId { value: row[2].text()? } }
+    run.writing_title = queue.try_send(.SetTitle(move write)).is_ok()
+}
+
+priv fn title_written(mut run: Scheduler, db: ftll.store.Db, write: TitleWrite, success: bool, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    run.writing_title = false
+    if success {
+        let _ = db.execute("DELETE FROM meta WHERE key=?1 AND value=?2 AND EXISTS(SELECT 1 FROM sessions WHERE 'retitle:' || thread=?1 AND session=?3)",
+            [.Text(write.key.clone()),.Text(write.title.clone()),.Text(write.session.value.clone())])?
+    } else {
+        let _ = db.execute("INSERT OR REPLACE INTO meta(key,value) SELECT key,value FROM meta WHERE key=?1 AND value=?2",
+            [.Text(write.key.clone()),.Text(write.title.clone())])?
+        run.title_due = now+10000
+    }
+}

@@ -42,6 +42,8 @@ priv fn edit_thread(db: ftll.store.Db, command: ftll.protocol.CoreCommand, limit
             }
             let found = changing(db,thread)?
             if found.title == clean[0..end] && found.sidebar.title_source == .User { return .Core(.Accepted) }
+            let _ = db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?1,?2)",
+                [.Text("retitle:${thread.value}"),.Text(clean[0..end].clone())])?
             .ThreadTitled { thread: thread.clone(), title: clean[0..end].clone() }
         }
         .ThreadGroupSet { thread, group } => {

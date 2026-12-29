@@ -15,6 +15,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    SetTitle(TitleWrite)
     Search(GrepJob)
     InstallTools
     LookScenes(bool)
@@ -41,6 +42,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    TitleWritten(TitleWrite,bool)
     Tool(ftll.protocol.fleet.ToolState)
     ScenesChecked(bool)
     Upkeep(Upkeep,Result<UpkeepActions,ftll.protocol.RpcError>)
@@ -118,6 +120,13 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
                 e => return .Some(.WorkerError(backend_error(e)))
             }
             .None
+        }
+        .SetTitle(write) => {
+            let success = match try ftll.backend.Backend.set_title(write.session,write.title) {
+                .Ok(_) | .Err(.UnknownSession(_)) => true
+                .Err(_) => false
+            }
+            .Some(.TitleWritten(write.clone(),success))
         }
         .Forget(session) => {
             ftll.backend.Backend.forget_session(session)

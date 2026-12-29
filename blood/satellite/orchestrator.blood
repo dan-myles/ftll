@@ -31,6 +31,7 @@ pub struct PreparedThread {
     priv setup: bool = false
     pub thread: ftll.protocol.Thread
     pub session: ftll.backend.SessionId
+    priv copied: Option<ForkRefs> = .None
     priv scratch: bool = false
     priv members: Vec<ftll.protocol.Project> = []
     priv relocation: Option<Relocation> = .None
@@ -100,8 +101,15 @@ pub fn commit_thread(db: ftll.store.Db, request: ftll.protocol.RequestId, prepar
             let saved = std.json.decode<ftll.protocol.Project>(raw) catch { _ => return .Err(.Store(.Invalid)) }
             if member.path != saved.path { return .Err(conflict("A repository moved while opening the session")) }
         }
+        if prepared.copied is .Some(refs) {
+            let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(refs.source.value.clone())]) catch { e => return .Err(.Store(e)) }
+            if session != .Some(refs.session.value.clone()) { return .Err(conflict("The original session changed during the fork")) }
+        }
         for event in prepared.events {
             let _ = append_event(db,event.clone(),prepared.thread.created_at) catch { e => return .Err(.Store(e)) }
+        }
+        if prepared.copied is .Some(refs) {
+            save_fork(db,refs) catch { e => return .Err(.Store(e)) }
         }
         .Ok(.Core(.Thread(prepared.thread.clone())))
     })?

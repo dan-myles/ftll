@@ -74,3 +74,28 @@ test "a saved pin stays visible and can only be cleared at its current revision"
         assert after.pin.is_none() && after.revision == 5
     }
 }
+
+test "a stale title or acknowledgment cannot replace the latest rename after restart" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let path = temp.join(DATABASE)?
+        let db = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        seed_thread(db)?
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), backend: "opencode", session: "s", fresh: false },2)?
+        let _ = commit_title(db,ftll.protocol.RequestId { value: "first" },thread,0,"First",3)?
+        let _ = commit_title(db,ftll.protocol.RequestId { value: "second" },thread,1,"Latest",4)?
+        let reopened = ftll.store.open(path,[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move reopened)
+        assert commit_title(reopened,ftll.protocol.RequestId { value: "old" },thread,0,"Old",5)?.contains("conflict")
+        let state = Scheduler { state: Orchestrator {} }
+        let write = TitleWrite { key: "retitle:t1", session: ftll.backend.SessionId { value: "s" }, title: "First" }
+        title_written(mut state,reopened,write,true,6)?
+        assert reopened.optional("SELECT value FROM meta WHERE key='retitle:t1'",[])? == .Some("Latest")
+        write.title = "Latest"
+        title_written(mut state,reopened,write,true,7)?
+        assert reopened.optional("SELECT value FROM meta WHERE key='retitle:t1'",[])?.is_none()
+    }
+}

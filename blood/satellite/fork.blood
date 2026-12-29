@@ -1,0 +1,136 @@
+namespace ftll.satellite
+
+priv struct ForkPlan {
+    source: ftll.protocol.Thread
+    session: ftll.backend.SessionId
+    project: ftll.protocol.Project
+    items: Vec<ftll.protocol.TurnItem>
+    messages: Map<ftll.protocol.TurnItemId,str>
+    cut: u64
+    item: Option<ftll.protocol.TurnItemId>
+    side: bool
+}
+
+priv struct ForkRefs {
+    source: ftll.protocol.ThreadId
+    session: ftll.backend.SessionId
+    items: Vec<(str,str)> = []
+    messages: Vec<(str,str)> = []
+}
+
+priv fn bound_session(db: ftll.store.Db, thread: ftll.protocol.Thread) -> ftll.backend.SessionId
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Some(value) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",
+        [.Text(thread.id.value.clone()),.Text(thread.backend.clone())])? else { fail move_conflict("This thread has no session") }
+    ftll.backend.SessionId { value }
+}
+
+priv fn plan_fork(db: ftll.store.Db, id: ftll.protocol.ThreadId, item: Option<ftll.protocol.TurnItemId>, side: bool)
+    -> Preparation needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    refuse_moving(db,id)?
+    let .Some(raw) = db.thread_snapshot(id.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such thread" } }
+    let snap = std.json.decode<ftll.protocol.ThreadSnapshot>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    let source = snap.thread
+    if !source.sidebar.can.fork || source.sidebar.can.predates_forks { fail unsupported_feature("This thread cannot be forked") }
+    let cut = snap.items.len()
+    let active: Option<ftll.protocol.RunId> = for run in snap.runs { if run.status == .Running { break .Some(run.id.clone()) } } else { .None }
+    if item is .Some(chosen) {
+        let at = for i in 0..snap.items.len() { if snap.items[i].id == chosen { break i } } else { snap.items.len() }
+        if at == snap.items.len() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such item" } }
+        let found = snap.items[at]
+        if found.ordinal < (snap.session_from ?? 0) { fail unsupported_feature("That item belongs to a previous session") }
+        if active.is_some() && found.run == active { fail move_conflict("Wait for this reply to finish") }
+        cut = at+1
+        while found.run.is_some() && cut < snap.items.len() && snap.items[cut].run == found.run { cut += 1 }
+    } else if active.is_some() { fail move_conflict("Wait for this reply to finish") }
+    .Fork(ForkPlan { source: source.clone(), session: bound_session(db,source)?, project: project_record(db,source.project)?,
+        items: snap.items.clone(), messages: message_refs(db,id)?, cut, item: item.clone(), side })
+}
+
+priv fn bind_copy(thread: ftll.protocol.Thread, session: ftll.backend.SessionId, replay: bool)
+    needs { ftll.backend.Backend, MachineServices } fails { ftll.protocol.RpcError } {
+    if selected_login(thread) is .Some(pin) {
+        let config = login_config(thread,pin)?
+        ftll.backend.Backend.configure(session,.Login { config, pin: .Some(pin.clone()), replay }) catch {
+            _ => fail move_conflict("OpenCode could not confirm the selected login")
+        }
+    }
+}
+
+priv fn check_generation(project: ftll.protocol.Project, thread: ftll.protocol.Thread, limit: Option<ftll.protocol.RuntimeMode>)
+    needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    check_prompt(project,thread,limit) catch {
+        std.sys.IoError { .. } => fail move_conflict("Could not check the project configuration")
+        e => fail e
+    }
+}
+
+priv fn fork_thread(plan: ForkPlan, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> PreparedThread
+    needs { ftll.backend.Backend, MachineServices, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.os.Errno, ftll.protocol.RpcError } {
+    let source = plan.source
+    check_generation(plan.project,source,limit)?
+    if source.backend != ftll.backend.Backend.id() { fail unsupported_feature("The original backend is unavailable") }
+    let name = if plan.side { "Side chat" } else { "${source.title} (fork)" }
+    let thread = new_thread(source.project,source.backend,source.model,.Some(move name),now)?
+    thread.sidebar.can = source.sidebar.can
+    thread.workspace = source.workspace.clone()
+    thread.runtime_mode = source.runtime_mode
+    thread.grants = source.grants.clone()
+    thread.project_config = source.project_config
+    thread.variant = source.variant.clone()
+    thread.login = source.login.clone()
+    thread.forked_from = .Some(ftll.protocol.ForkOrigin { thread: source.id.clone(), item: plan.item.clone(), title: source.title.clone(), side_chat: plan.side })
+    let events: Vec<ftll.protocol.CoreEvent> = [.ThreadCreated(thread.clone())]
+    let runs: Map<ftll.protocol.RunId,ftll.protocol.RunId> = Map.new()
+    let ids: Map<ftll.protocol.TurnItemId,ftll.protocol.TurnItemId> = Map.new()
+    let copies: Map<str,str> = Map.new()
+    let refs = ForkRefs { source: source.id.clone(), session: plan.session.clone() }
+    let at = ftll.backend.ForkPoint { keep: [], later: [] }
+    for i in 0..plan.cut { ids.insert(plan.items[i].id.clone(),new_item_id()?) }
+    for i in 0..plan.items.len() {
+        let old = plan.items[i]
+        if i >= plan.cut {
+            if old.body is .UserMessage { .. } && plan.messages.lookup(old.id) is .Some(key) { at.later.push(move key) }
+            continue
+        }
+        let copy = old.clone()
+        copy.thread = thread.id.clone()
+        copy.ordinal = i
+        let .Some(id) = ids.lookup(old.id) else { fail move_conflict("Missing copied item") }
+        copy.id = id.clone()
+        if old.parent is .Some(parent) { copy.parent = ids.lookup(parent) }
+        if old.run is .Some(run) {
+            if !runs.contains(run) { runs.insert(run.clone(),new_run(thread.id,0)?.id.clone()) }
+            copy.run = runs.lookup(run)
+        }
+        if old.body is .UserMessage { .. } {
+            refs.items.push((old.id.value.clone(),id.value.clone()))
+            if plan.messages.lookup(old.id) is .Some(key) {
+                copies.insert(key.clone(),id.value.clone())
+                at.keep.push(move key)
+            }
+        }
+        if copy.status == .Running { close_item(mut copy,.Completed,now) }
+        events.push(.ItemUpserted(move copy))
+    }
+    bind_copy(source,plan.session,source.status.is_running())?
+    let forked = ftll.backend.Backend.fork_session(plan.session,at) catch { e => fail backend_error(e) }
+    errdefer { ftll.backend.Backend.delete_session(forked.session) ?? () }
+    bind_copy(thread,forked.session,false)?
+    for (original,key) in forked.messages {
+        if copies.lookup(original) is .Some(id) { refs.messages.push((move id,key.clone())) }
+    }
+    ftll.backend.Backend.set_title(forked.session,thread.title) ?? ()
+    events.push(.ThreadSessionBound { thread: thread.id.clone(), backend: thread.backend.clone(), session: forked.session.value.clone(), fresh: false })
+    PreparedThread { thread, session: forked.session.clone(), events, project: plan.project.clone(), copied: .Some(move refs) }
+}
+
+priv fn save_fork(db: ftll.store.Db, refs: ForkRefs) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for (item,key) in refs.messages {
+        let _ = db.execute("INSERT INTO message_refs(item,backend) VALUES(?1,?2)",[.Text(item.clone()),.Text(key.clone())])?
+    }
+    for (old,id) in refs.items {
+        let _ = db.execute("INSERT INTO attachment_blobs(owner,position,name,mime,data) SELECT ?1,position,name,mime,data FROM attachment_blobs WHERE owner=?2",
+            [.Text("item:$id"),.Text("item:$old")])?
+    }
+}
