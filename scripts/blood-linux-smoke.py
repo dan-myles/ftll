@@ -75,7 +75,7 @@ def project_check(client, stream, home, machine):
 
 def wait_for_mirror(client, stream, number, entity, identity):
     # Forwarded replies can arrive before the satellite log catches up.
-    subscription = "mirror-" + entity
+    subscription = f"mirror-{entity}-{number}"
     request(client, stream, number, subscription, kind="subscribe_shell")
     while True:
         kind, payload = receive(client, stream)

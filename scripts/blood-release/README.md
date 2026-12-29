@@ -1,0 +1,72 @@
+# Rehearse the Blood release
+
+The scheduled nightly and stable tags still ship Rust. Keep them there until the
+handover checks pass and the host supports subsequent updates. Nothing here
+creates a release or uses the release secret.
+
+Run **Blood release rehearsal** manually on main. The three native runners
+build the same nightly tag with Blood 0.0.26, install from local archives in
+empty homes and check the installed command. The last job signs one manifest
+for all four archives and the installer with a disposable key. The Mac bundle
+includes the fonts and artwork, the standalone CLI and the app. It is ad-hoc
+signed. Linux ships the headless CLI on x86-64 and arm64.
+
+## Local checks on Apple silicon
+
+Use Blood 0.0.26, minisign 2, OpenCode, Python 3 and the Xcode command line
+tools. Use a Rust debug build with its matching ftll-desktop beside it.
+Only debug Rust accepts a disposable verification key. Run from the repo root.
+
+```sh
+export BLOOD_JOBS=3
+rust="$HOME/.ftll-coord/ref/bin/ftll"
+dir=$(mktemp -d)
+scripts/blood-release/build.sh v99.0.0 "$dir/good"
+scripts/blood-release/install-test.sh "$dir/good" v99.0.0
+blood/client/fixtures/check-release.sh "$dir/good/FTLL-macos-arm64.zip"
+python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --app
+python3 scripts/blood-release/rehearse.py "$rust" "$dir/good"
+scripts/blood-release/fail-start.sh "$dir/broken"
+python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --expect rollback
+python3 scripts/blood-release/rehearse.py "$rust" --fleet
+```
+
+For a nightly, pass the same tag to build.sh, install-test.sh and
+`rehearse.py --tag v99.0.0-nightly.202612290317.gabcdef0`. The client
+fixture uses version 99.0.0. It rejects a bad signature and a changed zip,
+restores the original app on a launch failure, then opens the new desktop
+directly in snapshot mode. The separate --app check starts with Rust inside
+FTLL.app and verifies the installed bundle, the previous copy and a snapshot launched
+through macOS Launch Services.
+
+The local server binds loopback. Rust creates a project, a thread, an endpoint
+account and a paired satellite. The rehearsal requests a signed fleet update,
+waits for the watchdog and checks identities over protocol 156. The failed
+build stops after opening the database and before announcing readiness. The
+fleet build compiles the disposable public key into a temporary source copy.
+After one satellite returns on Blood, the check stops the Construct, ages the
+rollout history seven days and reconnects the second satellite after restart.
+
+## Rollback limits
+
+The successful run creates another thread in Blood, stops it and restores the
+previous Rust executable. It checks that Rust sees both threads and the
+original pairing. This covers a short round trip. It does not establish that
+a day of account changes, active agent sessions, builds, rentals or pending
+approvals can be reversed. A binary swap cannot undo a database migration or
+external work. The test checks the account ID and sealed bytes. It never uses a real credential.
+Keep a consistent pre-upgrade backup of each stopped machine before a cutover.
+Restoring it would discard subsequent local changes.
+
+The manual rehearsal does not install a login service. The Blood CLI still
+uses UpdateHost.Disabled at the time of this rehearsal. Verify a second
+signed update under the real service before switching the publishing workflows.
+
+## Dependency audit
+
+Run `python3 scripts/blood-release/audit.py` on Apple silicon with Zig 0.17.1.
+It compares the SQLite 3.50.2 amalgamation and rebuilds both copies of
+libsodium 1.0.23 and OpenSSL 4.1.1 with the repository's QUIC patch. The
+comparison ignores ar member times and owners on Darwin, Zig cache hashes
+in archive member names, and the random temporary directory in OpenSSL's
+compiler flags. It checks the remaining bytes, including the object code.
