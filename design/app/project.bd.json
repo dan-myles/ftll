@@ -1,0 +1,23 @@
+{
+  "format": "blood-design",
+  "format_version": 1,
+  "id": "doc_f82ac0b0e6f3",
+  "name": "FTLL app",
+  "folder_name": "Drafts",
+  "peer_id": 1,
+  "next_seq": 419,
+  "next_local_id": 4,
+  "color_space": "srgb",
+  "pages": [
+    {"id":"n_1:1","name":"Threads","order_key":"a0Q0u","file":"pages/01-threads.jsonl"}
+  ],
+  "active_modes": [],
+  "assets": {
+    "05979e2268220d69fee61efde6e3b564bf6acb44e41643f1c6a546cba6271177": {"hash":"05979e2268220d69fee61efde6e3b564bf6acb44e41643f1c6a546cba6271177","name":"picture.png","width":202,"height":80,"bytes_len":2632},
+    "245088caf206b7a84ff0bdb3646bc37a50f1acff5e291c82e5be9e5958d97b89": {"hash":"245088caf206b7a84ff0bdb3646bc37a50f1acff5e291c82e5be9e5958d97b89","name":"picture.png","width":288,"height":70,"bytes_len":4631},
+    "3a3425483a5c8b048672a0233456090f170b69a635b51132d4be547b429f8ef7": {"hash":"3a3425483a5c8b048672a0233456090f170b69a635b51132d4be547b429f8ef7","name":"picture.png","width":22,"height":22,"bytes_len":512}
+  },
+  "snapshots": [],
+  "created_ms": 1798566274942,
+  "updated_ms": 1798566277659
+}

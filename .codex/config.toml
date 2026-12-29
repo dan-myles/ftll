@@ -1,7 +1,7 @@
 # Keep synchronized with the project MCP list in .mcp.json.
 
-[mcp_servers.paper]
-url = "http://127.0.0.1:29979/mcp"
+[mcp_servers.bleed]
+url = "http://127.0.0.1:29980/mcp"
 
 [mcp_servers.posthog]
 url = "https://mcp.posthog.com/mcp"

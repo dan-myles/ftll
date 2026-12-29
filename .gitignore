@@ -2,6 +2,8 @@
 *.png
 !assets/**/*.png
 !blood/*/assets/**/*.png
+!design/*/assets/*.png
+design/*/.bleed-*.tmp
 .snaps/
 .DS_Store
 .env

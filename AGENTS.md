@@ -32,6 +32,8 @@ Do not copy system executables into test installations on macOS.
 - Add migration steps to the owning subject. Never change a published step.
 - Put backend differences behind capabilities. Keep platform bindings small
   and explain why a native shim is needed. Ship every required library.
+- Designs live in [design/](design/README.md) as Bleed files. Read and change them through
+  the `bleed` MCP server while `mise run design` is running.
 - Check UI changes with snapshots. Keep permanent tests for critical contracts
   such as wire formats, migrations, security, restart and update safety.
   Wait on conditions with deadlines. Hold reserved ports until handoff.

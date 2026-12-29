@@ -6,3 +6,20 @@ idiomatic_version_file_enable_tools = ["bun"]
 
 [tools]
 task = "3.55.0"
+
+# The designs in design/ are Bleed files. These tools are only installed for these tasks.
+[tasks."design:setup"]
+description = "Build the pinned Bleed that hosts design/ (once per machine)"
+run = "python scripts/design.py setup"
+
+[tasks."design:setup".tools]
+python = "3.14"
+"conda:clang" = "22.1.8"
+"conda:lld" = "22.1.8"
+"github:WebAssembly/binaryen" = "version_134.a"
+"github:anomalyco/blood" = "0.0.25"
+
+[tasks.design]
+description = "Host design/ for agents and browsers: http://127.0.0.1:29980"
+run = "python scripts/design.py"
+tools = { python = "3.14" }
