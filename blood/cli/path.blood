@@ -172,3 +172,20 @@ priv fn edit_path(action: str, home: str, dir: str, shell: str, profile: bool) -
     result.next = .Some("Open a new terminal to use `ftll`.")
     move result
 }
+
+// Finder and service managers can start FTLL without the shell path that
+// locates both OpenCode and its interpreter. Keep this local to the satellite.
+priv fn agent_environment(mut config: ftll.satellite.Config) -> std.sys.EnvMap needs { std.sys.Env,std.sys.Fs,std.sys.Process } {
+    let env = std.sys.Env.snapshot()
+    if config.opencode != .Some("opencode") { return move env }
+    if on_path("opencode") is .Some(path) {
+        config.opencode = .Some(path.clone())
+        return move env
+    }
+    let login = login_path(std.sys.Env.var("SHELL") ?? "/bin/sh")
+    if !login.is_empty() && find_program("opencode",login) is .Some(path) {
+        config.opencode = .Some(path.clone())
+        return env.set("PATH",login) catch { _ => std.sys.Env.snapshot() }
+    }
+    move env
+}

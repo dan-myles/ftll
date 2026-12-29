@@ -127,7 +127,10 @@ priv fn serve(gate: view std.sync.Shared<std.sync.Mutex<ftll.satellite.HomeUpdat
             if local.opencode is .Some(path) && path != "opencode" { flags.push("--opencode-bin"); flags.push(path.clone()) }
             local.doctor = .Some(ftll.satellite.DiagnosisCommand { program: program.clone(),args: move flags,port })
         }
-        std.sys.Process.exit(ftll.satellite.run_with_home(move local,.Some(gate.share())))
+        let runtime = agent_environment(mut local)
+        provide { std.sys.Env.Fixed(move runtime) } {
+            std.sys.Process.exit(ftll.satellite.run_with_home(move local,.Some(gate.share())))
+        }
     }
     1
 }

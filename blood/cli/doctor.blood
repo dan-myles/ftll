@@ -79,7 +79,8 @@ priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost, ftll.stor
 priv fn find_program(name: str, path: str) -> Option<str> needs { std.sys.Fs } {
     for dir in path.split(":") {
         let file = std.path.join(dir,name)
-        if (try std.sys.Fs.stat(file)) is .Ok(info) && info.kind == .File { return .Some(move file) }
+        let .Ok(real) = try std.sys.Fs.resolve(file) else { continue }
+        if (try std.sys.Fs.stat(real)) is .Ok(info) && info.kind == .File { return .Some(move file) }
     }
     .None
 }

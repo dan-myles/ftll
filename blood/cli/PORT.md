@@ -49,7 +49,8 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status
   and uninstall with a login shell PATH check, marked profile entries and
-  a shim. OpenCode discovery through this PATH is still missing.
+  a shim. Both satellite entry points look for the default OpenCode on the
+  inherited PATH and then the login shell PATH. Explicit binaries take precedence.
 - doctor/, doctor*.blood checks local services, data permissions, SQLite
   integrity, the listening process, network, accounts, Executor, OpenCode,
   GitHub CLI and app signing. SQLite checks need the sqlite3 command.
