@@ -1,8 +1,9 @@
 # Construct agent tools
 
 Register subject(), private_subject(), visual_subject(), canvas_subject(), and the captain, chief, swarm and scheduler subjects. Pass canvas commands to canvas_command(db, work, now) with Router and item events to canvas_event(db, dir, work, now)
-and tool work to serve_work(dir, subjects, work, live), or provide your own Router and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
+and tool work to serve_work(dir, subjects, work, live, state), or provide your own Router and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
 Register ftll.loadouts.subject() and ftll.vaults.subject() for private answers. Route private_answers work directly to private_answer(db, dir, move work, now) on the vault owner. Never queue or log this input.
+Create state once with runtime() and release it after workers stop with close(move state). Provide std.sys.Env.Fixed with a snapshot on workers. Register ftll.feedback.subject() for issue.
 Give uplink(db, dir, machine, call, now) the authenticated satellite machine.
 Provide Router.command with the construct's command dispatcher, which must
 join concurrent retries and honor the supplied derived request id. Each
@@ -11,10 +12,11 @@ session or scopes from arguments.
 
 | ftll-commander/src | Blood | Remaining work |
 | --- | --- | --- |
-| tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Chief decision requests, pauses and targeted audit are wired. Concurrent claims and mirror wait remain. |
+| tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Chief decision requests, pauses and targeted audit are wired. runtime joins concurrent calls by authenticated principal, tool and request. Mirror wait remains. |
 | tools/outside.rs | dispatch | Paired tool.call. outside_http admits a bearer with the construct authentication layer. The host must restrict peers to the local machine or LAN, terminate TLS and bound the body before buffering. HTTP listener and stdio host remain. |
 | tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Crew Inbox projection is transactional. Wake and app Inbox projection remain. |
 | tools/ask/private.rs | private | Metadata-only request_secret and admin-only create, revision, receipt and acknowledgement. 1Password references fail closed. The vault and registry use separate databases. A crash after vault creation can leave an unregistered name that needs owner recovery. |
+| secrets/tool.rs, feedback/tool.rs | dispatch, live | Routed passes the authenticated machine and scoped request to vaults.tool, and uses feedback.Mirrors and LocalVault for issue. Build needs the build host adapter. |
 | tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Local commands need their registered handlers. Stream actions and remaining typed reads missing. |
 | tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Chief launches reserve tokens. Transfer, offline reconciliation, reservation release and wake-driven waits remain. |

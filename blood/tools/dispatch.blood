@@ -92,9 +92,21 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
         if t.machine != .Some(ftll.protocol.MachineId { value: machine.clone() }) {
             fail refused("FTLL refused this call: the calling thread runs on another machine.")
         }
+        if input.arguments.len()>ftll.protocol.MAX_ARGUMENTS { fail invalid("The arguments are too large.") }
+        if input.tool=="secret" || input.tool=="build" {
+            let identity: Vec<str> = [machine.clone(),t.id.value.clone(),input.tool.clone(),input.request.value.clone()]
+            let digest = ftll.link.sha256(std.bytes.of_str(std.json.encode(identity))) catch { _ => fail invalid("Cannot identify this tool request.") }
+            let scoped = input.clone()
+            scoped.request.value = "dispatch:${std.enc.hex_str(digest)}"
+            return Router.linked(machine,scoped,now)?
+        }
         let id = input.request.value
         if id.starts_with("dispatch:") || id.starts_with("outside:") || id.contains("/") { fail refused("Reserved request id.") }
-        if input.arguments.len()>ftll.protocol.MAX_ARGUMENTS { fail invalid("The arguments are too large.") }
+        if input.tool=="issue" {
+            let scoped = input.clone()
+            scoped.request.value = "issue:${t.id.value.len()}:${t.id.value}:$id"
+            return Router.linked(machine,scoped,now)?
+        }
         if input.tool=="project_artifact" {
             provide { CheckedHtml } { return ftll.construct.project_artifact(db,dir,t,input,now)? }
         }

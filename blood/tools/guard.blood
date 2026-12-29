@@ -27,12 +27,6 @@ priv fn reserve_child(db: ftll.store.Db,dir: str,call: Call) needs { ftll.store.
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     active(db)?
-    let running: u32 = 0
-    for row in db.query("SELECT thread FROM tool_children WHERE parent IN (SELECT thread FROM captain_sessions WHERE captain='chief') UNION SELECT thread FROM chief_errands WHERE settled IS NULL AND thread IS NOT NULL",[])? {
-        let child: Option<ftll.protocol.Thread> = try lookup(db,dir,row[0].text()?)
-        if child is .Some(t) && t.status == .Running { running += 1 }
-        if running>=6 { break }
-    }
-    ftll.chief.reserve(db,"${call.request}/create",.Threads(1),running,call.now)?
+    ftll.chief.reserve_thread(db,dir,"${call.request}/create",call.now)?
     db.commit()?
 }

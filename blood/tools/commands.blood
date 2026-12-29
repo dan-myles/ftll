@@ -1,6 +1,7 @@
 namespace ftll.tools
 
 pub service Router {
+    fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected }
     fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected }
     fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected }
 }

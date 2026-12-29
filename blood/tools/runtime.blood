@@ -1,0 +1,104 @@
+namespace ftll.tools
+
+// A slot lives only for the duration of a call. Durable results stay in
+// tool_calls or the subject's own receipt table. The mutex guards no I/O.
+priv linear struct Slot {
+    request: str
+    identity: str
+    waiting: Vec<std.sync.Sink<Result<str,ftll.construct.Rejected>>>
+}
+
+pub linear struct Runtime {
+    priv slots: std.sync.Mutex<Vec<Slot>>
+}
+
+pub fn runtime() -> Runtime {
+    Runtime { slots: std.sync.Mutex.new<Vec<Slot>>([]) }
+}
+
+priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Rejected>) {
+    let Slot { waiting,.. } = move slot
+    Vec.drain_with(move waiting) { move sink =>
+        let _ = sink.try_send(result.clone())
+        std.sync.Sink.release(move sink)
+    }
+}
+
+pub fn close(move runtime: Runtime) {
+    let Runtime { slots } = move runtime
+    let active = std.sync.Mutex.into_inner(move slots)
+    Vec.drain_with(move active) { move slot =>
+        notify_retries(move slot,.Err(invalid("The construct is stopping.")))
+    }
+}
+
+priv enum Claim { Start, Join, Deny }
+
+priv fn claim(state: view Runtime, request: str, identity: str, channel: std.sync.Channel<Result<str,ftll.construct.Rejected>>) -> Claim {
+    std.sync.Mutex.with(state.slots) { mut slots =>
+        let found = for i in 0..slots.len() {
+            if slots[i].request==request { break Option.Some(i) }
+        } else { Option.None }
+        if found is .Some(i) {
+            if slots[i].identity!=identity || slots[i].waiting.len()>=128 { Claim.Deny }
+            else {
+                slots[i].waiting.push(channel.sink())
+                Claim.Join
+            }
+        } else {
+            slots.push(Slot { request: request.clone(),identity: identity.clone(),waiting: [] })
+            Claim.Start
+        }
+    }
+}
+
+priv fn complete(state: view Runtime, request: str, result: Result<str,ftll.construct.Rejected>) {
+    let done = std.sync.Mutex.with(state.slots) { mut slots =>
+        for i in 0..slots.len() {
+            if slots[i].request==request { break slots.try_remove(i) }
+        } else { .None }
+    }
+    if move done is .Some(slot) { notify_retries(move slot,result) }
+}
+
+priv fn key_for(db: ftll.store.Db, dir: str, work: ftll.construct.Work) -> Option<(str,str)>
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if work is .Uplink { machine,tag: "hub.tool_call",json,.. } {
+        let .Ok(.ToolCall { value }) = try std.json.decode<ftll.protocol.machine.Request>(json) else { fail invalid("Invalid tool uplink.") }
+        let t = lookup(db,dir,value.caller.value)?
+        if t.machine!=.Some(ftll.protocol.MachineId { value: machine.clone() }) { fail refused("This thread is not on the calling machine.") }
+        let identity: Vec<str> = [machine.clone(),t.id.value.clone(),t.project.value.clone(),value.tool.clone()]
+        return .Some(("thread:${value.request.value}",std.json.encode(identity)))
+    }
+    if work is .Command { device,request,json } {
+        let .Ok(.Call { tool,.. }) = try std.json.decode<ftll.protocol.ToolCommand>(json) else { return .None }
+        let .Outside { link,.. } = outside(db,device)? else { fail .Invalid }
+        let scopes = match link { .Owner => "owner", .Device { scopes: granted,.. } => std.json.encode(granted) }
+        return .Some(("outside:${std.json.encode(device)}:$request","${std.json.encode(tool)}:$scopes"))
+    }
+    .None
+}
+
+priv fn join_work(state: view Runtime, db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
+    needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let key = key_for(db,dir,work) catch {
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Cannot identify caller.")
+        _ => ?
+    }
+    let .Some((request,identity)) = key else { return handle(db,dir,work,now)? }
+    let replies = std.sync.Channel.new<Result<str,ftll.construct.Rejected>>(1)
+    defer std.sync.Channel.close_drain(move replies) { move reply => let _ = move reply }
+    match claim(state,request,identity,replies) {
+        .Deny => fail refused("Reserved request id.")
+        .Join => match replies.recv_timeout(960000000000) {
+            .Ok(.Ok(text)) => text
+            .Ok(.Err(error)) => fail error
+            .Err(_) => fail invalid("The original call has not completed.")
+        }
+        .Start => {
+            let reply = try handle(db,dir,work,now)
+            complete(state,request,reply)
+            match move reply { .Ok(text) => text, .Err(error) => fail error }
+        }
+    }
+}

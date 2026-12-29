@@ -1,7 +1,17 @@
 namespace ftll.tools
 
 priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
-    needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
+        if input.tool=="secret" { return ftll.vaults.tool(db,dir,machine,input,live) }
+        if input.tool=="issue" {
+            provide { ftll.feedback.Mirrors(dir.clone(),.Some(input.caller.clone())),ftll.feedback.LocalVault(dir.clone()) } {
+                return ftll.feedback.tool_at(db,input.request.value,input.arguments,now) catch { _ => fail invalid("Issue storage failed.") }
+            }
+        }
+        fail invalid("This machine cannot run ${input.tool}.")
+    }
+
     fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
         remote(live,machine,request,action)?
     }
@@ -40,13 +50,13 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
     subjects.dispatch(link,request,value)?
 }
 
-pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live) -> str
-    needs { std.sys.Env, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.construct.Handlers }
+pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live, state: view Runtime) -> str
+    needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers }
     fails { ftll.construct.Rejected } {
         let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
         defer ftll.store.close(move db)
         provide { Routed(db,dir,live,subjects,work) } {
-            handle(db,dir,work,std.time.wall_ns()/1000000)?
+            join_work(state,db,dir,work,std.time.wall_ns()/1000000)?
         }
     }
 

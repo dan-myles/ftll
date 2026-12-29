@@ -1,6 +1,10 @@
 namespace ftll.tools
 
 priv layer Inspect: Router {
+    fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
+        ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")
+    }
+
     fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
         if machine=="m" && action is .Command(.Core(.MessageSend { thread,text,.. })) && text.contains("hello") {
             return std.json.encode(ftll.protocol.CoreReply.MessageSent { item: ftll.protocol.TurnItemId { value: "item" },run: ftll.protocol.RunId { value: "$request/${thread.value}" } })
@@ -49,6 +53,12 @@ test "link ownership precedes replay and command targets come from the typed act
         assert handle(db, dir, link, 10)?.contains("child")
         assert invoke(db, dir, "m", "mode", r#"{"action":"launch","brief":"go","runtime_mode":"full_access"}"#)?.text.contains("stricter")
         assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
+        let special = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "same" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "secret", arguments: r#"{"action":"list","caller":"sibling"}"# }
+        assert uplink(db,dir,"other",special,10)?.error == .Some(true)
+        let scoped = uplink(db,dir,"m",special,10)?
+        assert scoped.text == "m/t/dispatch:10beaf77bd0a2e728584f6a8aaeab1d00f2e2821715c0a7e825abc4b5e417d83/10"
+        special.caller.value = "sibling"
+        assert uplink(db,dir,"m",special,10)? != scoped
         let post = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "post" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "project_board", arguments: r#"{"action":"post","body":"Question","project":"other","author":"You","kind":"question"}"# }
         let posted = uplink(db,dir,"m",post,10)?
         assert posted.error.is_none() && posted == uplink(db,dir,"m",post,10)?
@@ -197,4 +207,18 @@ test "private questions accept only administrator input and disclose only the ou
             assert !row.contains(value)
         }
     }
+}
+
+test "concurrent retries join only the original authenticated caller" {
+    let state = runtime()
+    defer close(move state)
+    let replies = std.sync.Channel.new<Result<str,ftll.construct.Rejected>>(1)
+    defer std.sync.Channel.close_drain(move replies) { move reply => let _ = move reply }
+    assert claim(state,"request","first",replies) is .Start
+    assert claim(state,"request","other",replies) is .Deny
+    assert claim(state,"request","first",replies) is .Join
+    complete(state,"request",.Ok("done"))
+    assert replies.try_recv() is .Ok(.Ok("done"))
+    assert claim(state,"request","first",replies) is .Start
+    complete(state,"request",.Err(invalid("cancelled")))
 }
