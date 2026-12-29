@@ -1,0 +1,96 @@
+namespace ftll.worktree
+
+priv fn copy_file(src: std.os.DirFd, dst: std.os.DirFd, name: str)
+    needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let input = src.open_at_bytes(name, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+    defer std.os.close_quiet(move input)
+    let meta = std.sys.stat_meta(input.fstat()?)
+    if meta.kind != .File { fail .Invalid }
+    let output = dst.open_at_bytes(name, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 384)?
+    defer std.os.close_quiet(move output)
+    let buf = Vec.filled<u8>(65536, 0)
+    let left = meta.len
+    while left != 0 {
+        let n = input.read(mut buf.items.slice_mut(0, std.num.min(left, buf.len())))?
+        if n == 0 { fail .Invalid }
+        std.os.write_all(output, buf[0..n])?
+        left -= n
+    }
+    std.os.fchmod(output.borrow().raw_fd(), (meta.mode & 511).to_u32())?
+}
+
+priv fn stage_tree(src: std.os.DirFd, dst: std.os.DirFd, depth: u64)
+    needs { std.os.Libc } fails { std.os.Errno, Error } {
+    if depth > 256 { fail .Invalid }
+    for entry in src.list_dir()? {
+        let name = entry.name
+        match entry.kind {
+            .File => copy_file(src, dst, name)?,
+            .Dir => {
+                let input = src.open_dir_at_nofollow(name)?
+                defer input.close_quiet()
+                dst.mkdir_at_bytes(name, 448)?
+                let output = dst.open_dir_at_nofollow(name)?
+                defer output.close_quiet()
+                stage_tree(input, output, depth + 1)?
+                let mode = std.sys.stat_mode(input.fstatat(".", 0)?)
+                std.os.fchmod(output.raw_fd(), (mode & 511).to_u32())?
+            },
+            .Symlink => {
+                let buf = Vec.filled<u8>(4096, 0)
+                let n = std.os.readlinkat(src, name, mut buf.items.slice_mut(0, 4096))?
+                if n == 4096 { fail .Invalid }
+                let link = std.text.from_utf8_slice(buf[0..n]) catch { _ => fail .Invalid }
+                std.os.symlinkat(link, dst, name)?
+            },
+            _ => fail .Invalid,
+        }
+    }
+}
+
+pub fn capture_group(root: str, members: [ftll.protocol.Repository]) -> str
+    needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    if members.len() < 2 { fail .Invalid }
+    ftll.protocol.check_layout(members[0].project, members) catch { _ => fail .Invalid }
+    let trees: Vec<str> = []
+    for member in members { trees.push(capture("$root/${member.folder}")?) }
+    encode_trees(members, trees)?
+}
+
+// The journal belongs to the caller. Replaying a committed exchange must not
+// swap the root a second time. Undo supplies the same pair in reverse order.
+pub fn exchange_group(root: str, members: [ftll.protocol.Repository], from_tree: str, to_tree: str) -> u64
+    needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let before = decode_trees(members, from_tree)?
+    let after = decode_trees(members, to_tree)?
+    let current = capture_group(root, members)?
+    let count: u64 = 0
+    if current == to_tree {
+        for i in 0..members.len() {
+            count += changes("$root/${members[i].folder}", before[i], after[i])?.len()
+        }
+        return count
+    }
+    if current != from_tree { fail .Invalid }
+    let parent = std.path.parent(root) catch { _ => fail .Invalid }
+    if parent == "/" || std.sys.Fs.resolve(root)? != root { fail .Invalid }
+    let source = pin_cwd(root)?
+    defer source.close_quiet()
+    let stage = std.r#test.TempDir.new_in(parent, ".restore-")?
+    defer stage.close_quiet()
+    let path = stage.path()
+    let dest = pin_cwd(path)?
+    defer dest.close_quiet()
+    stage_tree(source, dest, 0)?
+    for i in 0..members.len() {
+        let folder = members[i].folder
+        let scratch = "$path/$folder"
+        validate_workspace("$root/$folder", scratch)?
+        count += put_back(scratch, before[i], after[i])?.to_u64()
+        if capture(scratch)? != after[i] { fail .Invalid }
+    }
+    if capture_group(root, members)? != from_tree { fail .Invalid }
+    std.sys.Fs.exchange(root, path)?
+    count
+}

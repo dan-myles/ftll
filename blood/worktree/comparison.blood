@@ -76,8 +76,11 @@ pub fn compare(targets: [Target], kind: ftll.protocol.DiffKind, turn: Option<Tur
         let folder = ""
         if targets.len() > 1 {
             let name = target.folder
-            if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\n") ||
-                name.contains("\r") || name.contains("\"") || name.contains("\\") || name.contains("\0") { fail .Invalid }
+            if name.len() > 192 { fail .Invalid }
+            for part in name.split("/") {
+                if part.is_empty() || part.ends_with(".") || std.text.ascii_lower_str(part) == ".git" ||
+                    !ftll.protocol.is_plain(part) { fail .Invalid }
+            }
             folder = "$name/"
         }
         let (before, after, a, b) = comparison(target.dir, kind, turn, i)?

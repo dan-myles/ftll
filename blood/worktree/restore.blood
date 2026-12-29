@@ -57,7 +57,7 @@ priv fn remove_leaf(dir: std.os.DirFd, names: [str], at: u64) needs { std.os.Lib
 pub fn put_back(dir: str, expect: str, target: str) -> u32
     needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
     let rows = changes(dir, expect, target)?
-    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    let root = pin_cwd(dir)?
     defer root.close_quiet()
     if capture(dir)? != expect { fail .Invalid }
     let batch: Vec<str> = []

@@ -1,0 +1,35 @@
+namespace ftll.worktree
+
+test "group exchange rejects stale data and replays without swapping twice" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("restore-group")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let root = "$base/group"
+        let members = [
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "p" }, folder: "apps/p" },
+            ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: "q" }, folder: "q" },
+        ]
+        for member in members {
+            let repo = "$base/${member.project.value}"
+            std.sys.Fs.make_dir_all(repo)?
+            let _ = read(repo, ["init", "-b", "main"])?
+            std.sys.write_text("$repo/file", "clean")?
+            let _ = read(repo, ["add", "file"])?
+            let _ = read(repo, ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-m", "init"])?
+            let _ = read(repo, ["worktree", "add", "--detach", "$root/${member.folder}", "HEAD"])?
+        }
+        let clean = capture_group(root, members)?
+        for member in members { std.sys.write_text("$root/${member.folder}/file", "dirty")? }
+        let dirty = capture_group(root, members)?
+        std.sys.write_text("$root/q/file", "later")?
+        let stale: Option<u64> = try exchange_group(root, members, dirty, clean)
+        assert stale.is_none() && std.sys.Fs.read_text("$root/apps/p/file")? == "dirty"
+        std.sys.write_text("$root/q/file", "dirty")?
+        assert exchange_group(root, members, dirty, clean)? == 2
+        assert exchange_group(root, members, dirty, clean)? == 2
+        assert capture_group(root, members)? == clean
+        assert exchange_group(root, members, clean, dirty)? == 2
+        assert capture_group(root, members)? == dirty
+    }
+}

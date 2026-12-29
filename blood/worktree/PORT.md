@@ -10,7 +10,7 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/parse.rs | status.blood, refs.blood, diff.blood and history.blood parse Git output. |
 | git/checkpoint.rs | changes.blood captures a private index and history.blood pins a tree. Satellite core: checkpoints by event and run. |
 | git/selection.rs | selection.blood and changes.blood check literal paths and construct selected trees. Satellite core: validate selections against a current plan. |
-| git/restore.rs | restore.blood plans one checkout and restores or deletes paths. Missing staging, atomic exchange and undo. Satellite core: journal and recovery. |
+| git/restore.rs | restore.blood plans one checkout and restores or deletes paths. exchange.blood stages complete grouped worktrees, checks both snapshots and exchanges roots atomically. Reverse the pair for undo. Satellite core: journal and recovery. |
 | git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
 | git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
 | git/workspace.rs | run.blood and workspace.blood validate and manage worktrees with request markers. Missing PR checkout. |
