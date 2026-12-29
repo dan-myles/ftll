@@ -143,7 +143,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
                     frames.push(reply.clone())
                     return .Frames(move frames)
                 }
-                let routed = forward(mut state, db, listener.dir, session.slot, id, timeout, session.caller, bytes, mut frames) catch {
+                let routed = forward_with_mirrors(mut state, mut mirrors, db, listener.dir, session.slot, id, timeout, session.caller, bytes, mut frames) catch {
                     Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
                     _ => ?
                 }

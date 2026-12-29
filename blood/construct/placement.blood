@@ -111,10 +111,12 @@ pub fn project_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.Proje
 }
 
 pub fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
-    destination_with_home(db,dir,mut command,.None)?
+    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+    defer close_mirrors(move mirrors)
+    destination_with_home(mut mirrors, db,dir,mut command,.None)?
 }
 
-priv fn destination_with_home(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, home: Option<str>, listener: Option<view Listener> = .None) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn destination_with_home(mut mirrors: MirrorBatch, db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, home: Option<str>, listener: Option<view Listener> = .None) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if command is .Machine(.Diagnose { machine }) {
         let target = if machine is .Some(m) { m.value.clone() } else { home_machine(machines(db)?, home)? }
         command = .Machine(.Diagnose { machine: .Some(ftll.protocol.MachineId { value: target.clone() }) })
@@ -161,8 +163,8 @@ priv fn destination_with_home(db: ftll.store.Db, dir: str, mut command: ftll.pro
     match command.target() {
         .Home => .Some(home_machine(machines(db)?, home)?)
         .Thread(thread) => {
-            let .Some(owner) = holder(db, dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
-            .Some(owner.machine.clone())
+            let .Some(index) = locate_thread(db, dir, thread.value, mut mirrors)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            .Some(mirrors.opened.view_linear()[index].holder.machine.clone())
         }
         .Project(project) => .Some(project_machine(db, dir, project)?)
         _ => .None

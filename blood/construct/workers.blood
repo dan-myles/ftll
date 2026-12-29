@@ -42,15 +42,19 @@ priv struct Done {
     blob: Option<ftll.protocol.BlobId>
 }
 
-// Each of these jobs has at most one worker in flight. Pass the connection
-// by ownership so no other task can use it during a live call.
+// Jobs and event batches take exclusive ownership of a registry connection.
+// Discard it after a failed handler. Mirror files can be replaced between
+// batches, so their connections never enter this pool.
 priv fn background(dir: str, idle: std.sync.Channel<ftll.store.Db>, task: Task, live: Live) -> str needs { ftll.store.Sqlite, Handlers } fails { Rejected } {
     let db = if idle.try_recv() is .Ok(saved) { move saved } else {
         let opened = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail Rejected { code: "internal", message: "Cannot open the registry." } }
         opened.cache_statements()
         move opened
     }
-    let result = Handlers.handle(task.subject,task.work,.Some(live),.Some(db)) catch {
+    let result = try {
+        if task.batch is .Some(batch) { deliver_events(db,dir,task.subject,batch,live)? }
+        else { Handlers.handle(task.subject,task.work,.Some(live),.Some(db))? }
+    } catch {
         Rejected { code,message } => { ftll.store.close(move db); fail Rejected { code,message } }
     }
     match idle.try_send(move db) {
@@ -69,8 +73,9 @@ priv fn handler(dir: str, idle: std.sync.Channel<ftll.store.Db>, owner: LiveOwne
         let frame = try {
             let text = if task.worker == .Transfer { transfer_work(dir,live,task.work,owner)? }
                 else if task.worker == .Placement { prepare_placement(dir,live,task.work,task.loads)? }
-                else if task.batch is .Some(batch) { deliver_events(dir,task.subject,batch,live)? }
-                else if task.work is .Job { .. } && (task.subject == "updates" || task.subject == "config") { background(dir,idle,task,live)? }
+                else if task.batch.is_some() || (task.work is .Job { .. } && (task.subject == "updates" || task.subject == "config")) {
+                    background(dir,idle,task,live)?
+                }
                 else { Handlers.handle(task.subject, task.work, .Some(live), .None)? }
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
@@ -409,7 +414,8 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                 let left = std.u64.saturating_sub(expires,std.sys.Clock.now())/1000000
                 if left == 0 { continue }
                 let frames: Vec<ftll.link.Frame> = []
-                let routed = forward(mut state,db,listener.dir,done.slot,done.id,left.to_u32(),caller,bytes,mut frames,.Some(listener)) catch {
+                reset_reads(mut mirrors)
+                let routed = forward_with_mirrors(mut state, mut mirrors,db,listener.dir,done.slot,done.id,left.to_u32(),caller,bytes,mut frames,.Some(listener)) catch {
                     Rejected { code,message } => { frames.push(error_frame(done.id,code,message)); true }
                     ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog =>
                         { frames.push(error_frame(done.id,"internal","Could not place the thread.")); true }
@@ -494,7 +500,7 @@ pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: 
     defer ftll.link.HostBridge.release(move bridge)
     let pages = std.sync.Channel.new<ftll.link.HttpSocket>(32)
     defer std.sync.Channel.close_drain(move pages) { move peer => peer.close() }
-    let idle = std.sync.Channel.new<ftll.store.Db>(2)
+    let idle = std.sync.Channel.new<ftll.store.Db>(8)
     defer { idle.close_drain { move db => ftll.store.close(move db) } }
     let jobs = std.sync.Channel.new<Task>(1024)
     defer std.sync.Channel.close_drain(move jobs) { move task => erase_task(move task) }

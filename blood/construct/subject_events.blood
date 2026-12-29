@@ -76,10 +76,8 @@ priv fn advance_events(db: ftll.store.Db, subject: str, source: str, sent: i64) 
         [.Text(subject.clone()),.Text(source.clone()),.Integer(sent)])?
 }
 
-priv fn deliver_events(dir: str, subject: str, batch: EventBatch, live: Live) -> str needs { ftll.store.Sqlite, Handlers } fails { Rejected } {
+priv fn deliver_events(db: ftll.store.Db, dir: str, subject: str, batch: EventBatch, live: Live) -> str needs { ftll.store.Sqlite, Handlers } fails { Rejected } {
     try {
-        let db = ftll.store.connect("$dir/commander.sqlite",false)?
-        defer ftll.store.close(move db)
         if !batch.condition.is_empty() && db.integer(batch.condition,[])? == 0 {
             advance_events(db,subject,batch.source,batch.through)?
         } else if batch.source.is_empty() {
