@@ -43,6 +43,69 @@ signed Rust nightly on loopback, installs it with the old satellite's
 `ftll update --self` and checks that it rejoins Blood with its old pairing.
 This does not exercise a production signature on Blood.
 
+## Open Mac desktops
+
+Use a logged-in Mac. This interactive companion to published.py opens two
+real copies of the latest published Rust app, one local and one paired.
+The test controller installs the first signed Blood bundle because published
+Rust rejects a disposable key. That Blood build installs the second one.
+The open apps use their normal update controls.
+
+```sh
+(
+  set -e
+  builds=$(mktemp -d)
+  trap 'rm -rf "$builds"' EXIT
+  scripts/blood-release/desktop-build.sh "$builds"
+  python3 -Bu scripts/blood-release/desktop.py "$builds"
+  python3 -Bu scripts/blood-release/desktop.py "$builds" --separate --admin
+)
+```
+
+The default shares FTLL.app with the login service and gives the paired Mac
+read and operate. With --separate the service has a different bundle and
+home from the local app, but the same data folder. With --admin the test
+client also has admin scope. Neither option changes a real device.
+
+At each prompt inspect both windows. On the published Rust app press
+Command-K and search for Restart to update. On Blood use Settings, All
+settings, Updates, then Restart to update. Wait for a new window showing
+the original project. Check its position, size and appearance. The test
+checks process replacement, the saved frame and scheme, the installed
+version and code signature, and the service's previous executable.
+
+On the December 22 Rust nightly the window with a login service can show
+“Can’t reach your construct” and “Missing credential”. Once the service
+replaces that shared app, quit and reopen it. A default paired Rust client
+can offer Restart to update but refuse it because update.app requires admin.
+Quit and install the verified Mac archive at the same location, then open
+it. Leave its pairing and scopes alone. Enter `manual` at the prompt to
+perform these steps on the test copies still running the old executable.
+Record every manual step separately from an in-app success.
+
+### Returning both Macs to Rust
+
+The app does not follow a downgrade. Save the last Rust release before
+cutover, including its signed SHA256SUMS, signature and Mac zip. The next
+update can overwrite FTLL.app.prev. For a return to Rust after two builds:
+
+1. Finish active work and turn off automatic updates to prevent another
+   upgrade. Quit FTLL on both Macs. Stop the Construct service and take
+   a consistent backup of its data and vault.
+2. Verify the saved manifest with the pinned public key, its trusted tag
+   comment and the zip digest. Unpack in a fresh folder and check the
+   app with `codesign --verify --deep --strict FTLL.app`. Move each Blood
+   app aside and put the verified Rust app in its original location.
+   Restore a separately installed Construct executable too.
+3. The rehearsal removes its login job, clears the service reference
+   from the local client role, and runs the restored `ftll up` in the
+   foreground with the original data directory and port. This avoids
+   the managed Rust window's missing credential. Open both restored
+   apps and verify the original project and pairing. Reinstalling the
+   old login service can bring that Rust window error back.
+
+See the rollback limits below before opening newer data with Rust.
+
 ## Additional signing and watchdog checks
 
 Only a debug Rust build accepts a disposable verification key. Use it with
