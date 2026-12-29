@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Call {
+    verb: str = ""
     heading: str = ""
     output_at: u64 = 0
     glyph: str
@@ -137,6 +138,7 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
     }
     if (try target.find("\n")).ok() is .Some(n) { target = target[0..n].clone() }
     if target.len() > 256 { target = target[0..target.floor_char_boundary(256)].clone(); target.push("…") }
+    info.verb = verb.clone()
     if !target.is_empty() { verb.push("  $target") }
     if info.operation {
         info.heading = verb.clone()
@@ -249,10 +251,41 @@ priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: 
         ftll.design.icon(mut v, "mark", info.glyph, t.ink2)
         v.spacer("fill", .Fill, .Hug)
         if !info.result.is_empty() && !line.expanded {
-            ftll.design.label(mut v, t, "result", info.result, ftll.design.TEXT_CAPTION, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
+            ftll.design.label(mut v, t, "result", call_result(t, info.result), ftll.design.TEXT_CAPTION, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
         }
         if !line.detail.is_empty() || line.fold_end > 0 || line.kind == .Disclosure {
             ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, t.ink3)
         }
     }
+}
+
+// Replace only the verb recorded when constructing a call. Its target and
+// any streamed output are opaque, even when they look like interface copy.
+priv fn localize_activity(mut line: Line, language: ftll.design.Language) {
+    if line.caption_language == language { return }
+    let verb = ""
+    if line.kind == .Thought {
+        let current = line.caption_language
+        verb = if line.text == current.word("Thinking…") { "Thinking…" }
+            else if line.text == current.word("Thought") { "Thought" }
+            else { "Thought for" }
+    } else if line.call is .Some(info) {
+        if info.verb.is_empty() || (line.kind == .Command && line.expanded) { return }
+        verb = info.verb.clone()
+    } else { return }
+    let old = line.caption_language.word(verb)
+    if !line.text.starts_with(old) { return }
+    let next = language.word(verb)
+    line.text = "$next${line.text[old.len()..line.text.len()]}"
+    line.caption_language = language
+    line.layout = Wrap {}
+}
+
+priv fn call_result(t: ftll.design.Theme, result: str) -> str {
+    if t.language == .Spanish {
+        if result.starts_with("Exit ") { return "Salida ${result[5..result.len()]}" }
+        if result.ends_with(" matches") { return "${result[0..result.len()-8]} coincidencias" }
+        if result.ends_with(" files") { return "${result[0..result.len()-6]} archivos" }
+    }
+    t.word(result)
 }

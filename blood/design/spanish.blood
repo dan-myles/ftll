@@ -477,6 +477,7 @@ priv fn es_6(english: str) -> str {
         ", and " => ", y "
         "1 call" => "1 llamada"
         "1 edit" => "1 cambio"
+        "1 file" => "1 archivo"
         "1 hour" => "1 hora"
         "1 line" => "1 línea"
         "7 days" => "7 días"
@@ -651,6 +652,7 @@ priv fn es_6(english: str) -> str {
 
 priv fn es_7(english: str) -> str {
     match english {
+        "1 match" => "1 coincidencia"
         "1 model" => "1 modelo"
         "30 days" => "30 días"
         "4 hours" => "4 horas"
@@ -1394,6 +1396,7 @@ priv fn es_11(english: str) -> str {
         "This session has no goal command available." => "Esta sesión no tiene un comando de objetivo."
         "This thread" => "Este hilo"
         "This thread has no finished turn to restore" => "Este hilo no tiene turnos finalizados que se puedan restaurar"
+        "Thought for" => "Razonó durante"
         "Threads whose agent is working gather at the top, and go back to their project when they finish, fail or need you. Grouped by project only." => "Los hilos activos se agrupan arriba y vuelven al proyecto al terminar, fallar o necesitar tu atención. Solo al agrupar por proyecto."
         "Unavailable" => "No disponible"
         "Uncommitted" => "Sin confirmar"
@@ -1783,6 +1786,7 @@ priv fn es_14(english: str) -> str {
         "Agent sessions" => "Sesiones de agentes"
         "Allow and push" => "Permitir y subir"
         "Allow messages" => "Permitir mensajes"
+        "Always allowed" => "Permitido siempre"
         "Archive thread" => "Archivar hilo"
         "Ask each agent" => "Pide a cada agente"
         "Assign someone" => "Asignar a alguien"

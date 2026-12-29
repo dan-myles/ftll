@@ -10,6 +10,7 @@ pub enum Kind { Body, Plan, Footer, Delivery, Files, User, Thought, Command, Hea
 pub struct Link { start: u64, end: u64, url: str }
 
 pub struct Line {
+    caption_language: ftll.design.Language = .English
     figures: Vec<ftll.figure.Request> = []
     figure_job: u64 = 0
     figure_back: u64 = 0

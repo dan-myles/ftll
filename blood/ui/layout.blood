@@ -44,6 +44,7 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
 }
 
 priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false) -> bool needs { ui.WindowHost } {
+    if line.kind == .Thought || line.call.is_some() { localize_activity(mut line, theme.language) }
     let f = base_font
     if line.kind == .Body {
         for item in line.figures {

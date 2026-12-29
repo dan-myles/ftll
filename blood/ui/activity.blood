@@ -48,6 +48,7 @@ priv fn stream_command(mut line: Line, delta: str) {
     else { line.detail.push(delta) }
     let full = if line.expanded { line.text } else { line.detail }
     let start = std.num.min(call.output_at,full.len())
+    line.caption_language = .English
     let preview = call.heading.clone()
     if start < full.len() { preview.push("\n${activity_tail(full[start..full.len()],6)}") }
     if line.expanded { line.detail = move preview }
@@ -77,7 +78,7 @@ priv fn show_thought(mut message: Message, open: bool) {
             message.push(move line)
             if hidden { message.heights.set(message.blocks.len()-1,0) }
         }
-    } else if message.blocks[0].text == "Thinking…" {
+    } else if message.blocks[0].text == message.blocks[0].caption_language.word("Thinking…") {
         message.push(Line { text: activity_tail(body,3), kind: .Quote })
     }
 }
@@ -95,6 +96,7 @@ priv fn lifecycle(mut t: Transcript, id: ftll.protocol.RunId, status: ftll.proto
 priv fn file_changes(item: ftll.protocol.TurnItem, diffs: Vec<ftll.protocol.FilePatch>, move info: Call) -> Message {
     let m = Message {}
     let title = match item.status { .Running => "Editing", .Failed => "Failed to edit", .Completed => "Edited" }
+    info.verb = title.clone()
     for i in 0..std.num.min(3u64,diffs.len()) {
         let name = diffs[i].path.clone()
         for part in diffs[i].path.split("/") { if !part.is_empty() { name = part.clone() } }
