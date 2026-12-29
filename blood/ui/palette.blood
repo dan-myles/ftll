@@ -2,6 +2,7 @@ namespace ftll.ui
 
 @derive(Copy, Eq)
 pub enum Command {
+    RestartUpdate
     RecallPanel
     Area(Area, u32)
     Palette
@@ -51,6 +52,10 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
     if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "panel.toggle", title: "Open last panel", command: .RecallPanel }) }
+    let connection = app.preferences.connection
+    if !connection.updating && connection.offer is .Some(offer) && offer.build.is_some() && (connection.phase is .Connected || connection.phase is .Back) {
+        entries.push(CommandEntry { id: "app.restartToUpdate", title: "Restart to update", command: .RestartUpdate })
+    }
     area_commands(app, mut entries)
     if app.nav.page.is_none() && !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
@@ -114,6 +119,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = root.child("shell").child("thread")
     match command {
         .Area(area, code) => area_command(area, code)
+        .RestartUpdate => link_msg(.MatchApp(true))
         .RecallPanel => .RecallPanel
         .Palette => .Palette
         .New => .Reset

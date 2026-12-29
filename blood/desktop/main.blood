@@ -9,7 +9,10 @@ pub fn main() -> u8 {
         let i: u64 = 0
         while i < args.len() {
             let flag = args[i]
-            if flag == "--scene" || flag == "--snap" {
+            if flag == "--after-update" && args.len() == 2 && i == 0 {
+                if !ftll.client.await_previous(args[1]) { return 2 }
+                i += 1
+            } else if flag == "--scene" || flag == "--snap" {
                 i += 1
                 if i >= args.len() { return 2 }
                 if flag == "--scene" { name = args[i].clone() } else { path = args[i].clone() }
@@ -329,6 +332,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         }
     }
     let restore = placement(document)
+    let resume = take_resume(mut document,args.contains("--after-update"))
     desk.window.root = move document
     load_window_preferences(mut desk.pages[0].state,desk.remembered,desk.window)
     if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
@@ -462,7 +466,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                     desk.drafts = DraftStore { epoch: desk.drafts.epoch }
                 }
                 if update is .Restarted { desk.updater.done = true; break }
-                if update_reply(mut desk, update, ops) { changed = true; continue }
+                if update_reply(mut desk, update, ops, installs) { changed = true; continue }
                 if update is .Bytes(origin, _) && desk.updater.pending is .Fetching(id, _, _) && origin == id {
                     let .Bytes(source, bytes) = move update else { continue }
                     install_download(mut desk, source, move bytes, requests)
@@ -493,6 +497,13 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             if !snap && !desk.removed && prompt_turn(mut desk, prompt_jobs, prompt_results, false) { changed = true }
             if checkpoint_turn(mut desk, checkpoints, restored) { changed = true }
             if desk.drafts.writing { polling = true }
+            if desk.store.seq.is_some() && !desk.drafts.peer.is_empty() && resume.take() is .Some(recent) {
+                if recent.log == desk.drafts.peer && desk.pages[0].state.thread.value.is_empty() {
+                    for row in desk.store.threads {
+                        if row.id.value == recent.thread { target = .Some(recent.thread.clone()); break }
+                    }
+                }
+            }
             if desk.store.seq.is_some() && std.mem.replace(mut target, .None) is .Some(id) {
                 desk.pages[0].state.nav.page = .None
                 desk.pages[0].state.watch = .Some(ftll.protocol.ThreadId { value: move id })
@@ -690,6 +701,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         if !desk.window.pending { desk.window.proposed = desk.window.root.clone() }
         collect_window(mut desk)
         include_frame(mut desk.window.proposed,desk.window.frame)
+        if desk.updater.done { remember_update(mut desk) }
         if !ftll.client.save_now(saves,written,.Window,desk.window.proposed.encode(),2) {
             std.sys.Stdio.eprintln("Could not save window preferences")
         }

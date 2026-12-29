@@ -63,6 +63,7 @@ pub struct Download {
     priv dir: str
     priv version: str
     priv digest: str
+    priv expected: Option<str> = .None
 }
 
 pub fn download_app(api: str, version: str, at: str) -> Download needs {
@@ -108,10 +109,28 @@ priv fn swap_app(at: str, new: str, open: str -> bool) needs { std.sys.Fs } fail
     }
 }
 
+priv fn reopen(at: str) -> bool needs { std.sys.Process } {
+    let pid = std.sys.Process.pid()
+    (try app_command("/usr/bin/open", ["-n",at.clone(),"--args","--after-update","$pid"])).is_ok()
+}
+
+// The new process must read the window and prompt files after the previous
+// process has drained both writers. A normal launch never waits for a peer.
+pub fn await_previous(text: str) -> bool needs { std.sys.Process,std.sys.Clock } {
+    let pid = std.num.parse_u64(text) ?? 0
+    if pid == 0 || pid > 2147483647 || pid == std.sys.Process.pid().to_u64() { return false }
+    let until = std.sys.Clock.now()+15000000000
+    while std.sys.Clock.now() < until {
+        std.sys.Process.kill(pid,0) catch { e => return e.code == std.os.ESRCH }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    false
+}
+
 pub fn Download.install(move download: Download) needs {
     ftll.link.OpenSsl, std.sys.Process, std.sys.Fs
 } fails { std.sys.IoError, ftll.release.Error } {
-    install_release(move download, |at| (try app_command("/usr/bin/open", ["-n", at.clone()])).is_ok())?
+    install_release(move download, |at| reopen(at))?
 }
 
 priv fn install_release(move download: Download, open: str -> bool) needs {
@@ -129,6 +148,10 @@ priv fn install_release(move download: Download, open: str -> bool) needs {
     app_command("/usr/bin/ditto", ["-x", "-k", copy, into.clone()])?
     let new = "$into/FTLL.app"
     if std.sys.Fs.lstat(new)?.kind != .Dir { fail ftll.release.Error.Unpack }
+    if download.expected is .Some(expected) {
+        let actual = ftll.link.file_digest("$new/Contents/MacOS/ftll") catch { _ => fail ftll.release.Error.Tampered }
+        if expected.len() != 12 || !actual.starts_with(expected) { fail ftll.release.Error.Tampered }
+    }
     ftll.release.says_version("$new/Contents/MacOS/ftll", download.version)?
     swap_app(download.at, new, open)?
 }
@@ -139,7 +162,14 @@ pub fn install_bundle(zip: Vec<u8>, build: str) needs {
     ftll.link.OpenSsl, std.sys.Process, std.sys.Fs, std.sys.Random
 } fails { std.sys.IoError, ftll.release.Error } {
     let .Some(at) = bundle() else { fail ftll.release.Error.Unpack }
-    replace_bundle(at, zip, build, |path| (try app_command("/usr/bin/open", ["-n", path.clone()])).is_ok())?
+    // A colocated Construct can have replaced the app while this copy
+    // was running. Keep its rollback bundle intact in that case.
+    let installed: Option<str> = try ftll.link.file_digest("$at/Contents/MacOS/ftll")
+    if build.len() == 64 && installed == .Some(build.clone()) {
+        if !reopen(at) { fail ftll.release.Error.Unpack }
+        return
+    }
+    replace_bundle(at, zip, build, |path| reopen(path))?
 }
 
 priv fn replace_bundle(at: str, zip: Vec<u8>, build: str, open: str -> bool) needs {
@@ -217,6 +247,7 @@ pub fn bundle() -> Option<str> needs { std.sys.Process } {
     let .Ok(path) = try std.sys.Process.self_path() else { return .None }
     let .Ok(dir) = try std.path.parent(path) else { return .None }
     let suffix = "/Contents/MacOS"
+    if dir.ends_with(".app.prev$suffix") { return .Some(dir[0..dir.len()-suffix.len()-5].clone()) }
     if !dir.ends_with(".app$suffix") { return .None }
     .Some(dir[0..dir.len()-suffix.len()].clone())
 }
@@ -237,6 +268,8 @@ pub struct Offer {
 pub enum Installation {
     Stage(Offer)
     Prepare(str)
+    Match(str,str)
+    Reopen(Origin,str,str)
     Consent(str)
 }
 
@@ -288,6 +321,33 @@ pub fn installer(work: std.sync.Channel<Installation>, ops: std.sync.Channel<Op>
     while !out.is_closed() {
         let action = work.recv() catch { std.sync.ChannelClosed {} => break }
         match move action {
+            .Reopen(origin,version,expected) => {
+                if progress is .Restarting { continue }
+                // The service replaces the shared app first. Leave its .prev
+                // alone, even if the release server is offline by now.
+                if expected.len() == 12 && bundle() is .Some(at) && bundled_build() == .Some(expected.clone()) &&
+                    (try ftll.release.says_version("$at/Contents/MacOS/ftll",version)).is_ok() {
+                    if reopen(at) {
+                        progress = .Restarting
+                        let _ = out.send(.Restarted)
+                    } else { let _ = out.send(.Failed(move origin,"Could not open the updated app on this Mac.")) }
+                } else if ops.try_send(.Command(origin.clone(),.Update(.App))).is_err() {
+                    let _ = out.send(.Failed(move origin,"Cannot request the app while disconnected."))
+                }
+            }
+            .Match(version,expected) => {
+                if progress is .Restarting { continue }
+                if expected.len() == 12 && bundle() is .Some(at) && prepare_release(version,at) is .Some(download) {
+                    download.expected = .Some(move expected)
+                    let installed: Option<()> = try download.install()
+                    if installed.is_some() {
+                        progress = .Restarting
+                        let _ = out.send(.Restarted)
+                        continue
+                    }
+                }
+                let _ = out.send(.InstallFailed(move version))
+            }
             .Prepare(version) => {
                 if progress is .Restarting { continue }
                 if staged is .Some(current) && current.version == version {

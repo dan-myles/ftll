@@ -3,6 +3,7 @@ namespace ftll.desktop
 priv enum PendingApp {
     Idle
     Preparing(str)
+    Matching(str)
     Asking(ftll.client.Origin, str)
     Fetching(ftll.client.Origin, str, u64)
     Installing(ftll.client.Origin)
@@ -12,15 +13,16 @@ priv struct AppUpdater {
     build: Option<str> = .None
     serial: u64 = 0
     pending: PendingApp = .Idle
+    selected: u64 = 0
     done: bool = false
 }
 
 priv fn app_offer(local: Option<str>, connection: ftll.ui.Connection) -> Option<ftll.ui.AppOffer> {
-    let .Some(ours) = local else { return .None }
+    let .Some(_) = local else { return .None }
     let .Some(software) = connection.software else { return .None }
     let .Some(version) = ftll.client.newer_app(software) else { return .None }
     let build = ftll.protocol.build_of(software)
-    if build is .Some(theirs) && (theirs == ours || theirs.len() != 12) { build = .None }
+    if build is .Some(theirs) && theirs.len() != 12 { build = .None }
     .Some(ftll.ui.AppOffer { version,build })
 }
 
@@ -28,6 +30,8 @@ priv fn update_failed(mut desk: Desktop, move reason: str) {
     desk.updater.pending = .Idle
     for i in 0..desk.pages.len() {
         desk.pages[i].state.preferences.error = reason.clone()
+        desk.pages[i].state.problem = reason.clone()
+        desk.pages[i].state.preferences.connection.offer = .None
         desk.pages[i].state.preferences.connection.updating = false
     }
 }
@@ -46,9 +50,12 @@ priv fn update_turn(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, in
             }
             .Restart(build) => {
                 if offer.build != .Some(build.clone()) { continue }
+                desk.updater.selected = desk.pages[i].id
                 desk.updater.serial += 1
                 let origin = ftll.client.Origin { window: 0, serial: desk.updater.serial, thread: ftll.protocol.ThreadId { value: "" } }
-                if ops.try_send(.Command(origin.clone(),.Update(.App))).is_err() { update_failed(mut desk,"Client busy. Try again."); return true }
+                let queued = if desk.local { installs.try_send(.Reopen(origin.clone(),offer.version.clone(),build.clone())).is_ok() }
+                    else { ops.try_send(.Command(origin.clone(),.Update(.App))).is_ok() }
+                if !queued { update_failed(mut desk,"Client busy. Try again."); return true }
                 desk.updater.pending = .Asking(move origin, move build)
             }
         }
@@ -64,8 +71,14 @@ priv fn update_turn(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, in
     changed
 }
 
-priv fn update_reply(mut desk: Desktop, update: ftll.client.Update, ops: std.sync.Channel<ftll.client.Op>) -> bool {
+priv fn update_reply(mut desk: Desktop, update: ftll.client.Update, ops: std.sync.Channel<ftll.client.Op>, installs: std.sync.Channel<ftll.client.Installation>) -> bool {
     match desk.updater.pending {
+        .Matching(version) => {
+            if update is .InstallFailed(failed) && failed == version {
+                update_failed(mut desk,"Could not verify or open the signed app for FTLL $version. Check your connection and the app’s write permissions.")
+                return true
+            }
+        }
         .Preparing(version) => {
             if update is .Upgrade(.App(ready)) && ready == version { desk.updater.pending = .Idle }
             else if update is .InstallFailed(failed) && failed == version {
@@ -78,7 +91,22 @@ priv fn update_reply(mut desk: Desktop, update: ftll.client.Update, ops: std.syn
                 update_failed(mut desk,"The connection changed. Review the app update again.")
                 return false
             }
-            if update is .Failed(origin, reason) && origin == id { update_failed(mut desk,reason.clone()); return true }
+            if update is .Failed(origin, reason) && origin == id {
+                // Default paired devices cannot retrieve update.app. Consent
+                // also permits the signed public copy of exactly this build.
+                if desk.updater.pending is .Asking && !desk.local {
+                    for page in desk.pages {
+                        if page.id != desk.updater.selected { continue }
+                        if page.state.preferences.connection.offer is .Some(offer) && offer.build == .Some(expected.clone()) &&
+                            installs.try_send(.Match(offer.version.clone(),expected.clone())).is_ok() {
+                            desk.updater.pending = .Matching(offer.version.clone())
+                            return true
+                        }
+                    }
+                }
+                update_failed(mut desk,reason.clone())
+                return true
+            }
             if update is .Reply(origin, reply) && origin == id {
                 if desk.updater.pending is .Asking && reply is .Core(.AppBundle { blob, size, build }) &&
                     build.len() == 64 && build.starts_with(expected) && size > 0 && size <= ftll.release.MAX_ASSET &&
@@ -100,4 +128,41 @@ priv fn install_download(mut desk: Desktop, source: ftll.client.Origin, move byt
         return
     }
     desk.updater.pending = .Installing(source.clone())
+}
+
+@derive(std.Json)
+priv struct ResumeUpdate {
+    log: str
+    thread: str
+}
+
+// A normal launch must not reopen the last thread. Only an updated copy
+// resumes it, and only on the same authenticated Construct.
+priv fn take_resume(mut document: std.json.Value, restarting: bool) -> Option<ResumeUpdate> {
+    let .Object { keys,values } = document else { return .None }
+    if document.get_view("resume_update").is_none() { return .None }
+    let next = std.json.object()
+    let resume: Option<ResumeUpdate> = .None
+    for i in 0..keys.len() {
+        if keys[i] != "resume_update" { next.push(keys[i],values[i].clone()) }
+        else if restarting { resume = try std.json.decode<ResumeUpdate>(values[i].encode()) }
+    }
+    document = next.finish()
+    move resume
+}
+
+priv fn remember_update(mut desk: Desktop) {
+    if desk.drafts.peer.is_empty() || desk.pages.is_empty() { return }
+    let index: u64 = 0
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].id == desk.updater.selected { index = i; break }
+    }
+    let thread = desk.pages[index].state.thread.value
+    if thread.is_empty() { return }
+    let next = std.json.object()
+    let .Object { keys,values } = desk.window.proposed else { return }
+    for i in 0..keys.len() { if keys[i] != "resume_update" { next.push(keys[i],values[i].clone()) } }
+    let state = ResumeUpdate { log: desk.drafts.peer.clone(),thread: thread.clone() }
+    next.push("resume_update",std.json.Value.parse(std.json.encode(state)) ?? .Null)
+    desk.window.proposed = next.finish()
 }
