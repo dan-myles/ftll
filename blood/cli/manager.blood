@@ -112,25 +112,14 @@ priv fn start_job(m: Manager) needs { ServiceHost } fails { ServiceError } {
         let _ = checked("systemctl",["--user","enable","${m.label}.service"])?
         let _ = checked("systemctl",["--user","restart","${m.label}.service"])?
     } else {
-        // A launch agent without a session type defaults to Aqua. A Mac
-        // reached over SSH may have only a Background session. Never ask
-        // both sessions to start the same store when someone logs in.
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(m.file,1048576) catch { _ => fail ServiceError { message: "Cannot read ${m.file}" } }
         let text = bytes.to_str() catch { _ => fail ServiceError { message: "Cannot read ${m.file}" } }
-        let background = "<key>LimitLoadToSessionType</key>\n\t<string>Background</string>"
-        if !text.contains(background) {
-            let gui = manage("launchctl",["bootstrap","gui/${m.uid}",m.file.clone()])?
-            if gui.status is .Code { code: 0 } { return }
-            // Don't hide an error in an existing desktop session or change
-            // an operator's explicit choice. Rust plists omit this key.
-            if text.contains("<key>LimitLoadToSessionType</key>") ||
-                manage("launchctl",["print-disabled","gui/${m.uid}"])?.status is .Code { code: 0 } {
-                fail ServiceError { message: "Cannot load ${m.label}: ${gui.stderr.trim()}" }
-            }
-            let label = "<key>Label</key>"
-            let updated = text.replace(label,"$background\n\t$label")
-            publish(m.file,updated,0o600) catch { _ => fail ServiceError { message: "Cannot write ${m.file}" } }
+        let gui = manage("launchctl",["print-disabled","gui/${m.uid}"])?
+        let (next, background) = agent_session(text,gui.status is .Code { code: 0 })
+        if next != text {
+            publish(m.file,next,0o600) catch { _ => fail ServiceError { message: "Cannot write ${m.file}" } }
         }
-        let _ = checked("launchctl",["bootstrap","user/${m.uid}",m.file.clone()])?
+        let domain = if background { "user/${m.uid}" } else { "gui/${m.uid}" }
+        let _ = checked("launchctl",["bootstrap",domain,m.file.clone()])?
     }
 }

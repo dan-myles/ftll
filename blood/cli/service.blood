@@ -100,6 +100,10 @@ priv fn describe(status: JobStatus) -> str {
 priv fn show_status(m: Manager, job: JobStatus, installed: bool, spec: Option<ftll.release.Installed>) -> u8 needs { std.sys.Stdio } {
     let text = "${m.label}: ${describe(job)}\n  file: ${m.file}"
     if !installed && !job.loaded { text = "${m.label} is not installed (${m.file} does not exist)." }
+    if job.loaded && !m.uid.is_empty() {
+        let session = if job.domain.starts_with("gui/") { "Aqua" } else { "Background" }
+        text.push("\n  session: $session (${job.domain})")
+    }
     if spec is .Some(s) {
         if !s.argv.is_empty() { text.push("\n  runs: ${std.text.join(s.argv," ")}") }
         if s.data_dir is .Some(dir) { text.push("\n  data: $dir") }
@@ -150,6 +154,9 @@ priv fn service_action(opts: ServiceOptions) -> u8 needs { ServiceHost } fails {
     for flag in opts.flags { argv.push(flag.clone()) }
     let service = ServiceSpec { label: label.clone(),data: root.clone(),log: log.clone(),argv: move argv,env: service_env(root,log) }
     let text = if m.uid.is_empty() { unit(service) } else { plist(service) }
+    if !m.uid.is_empty() && !previous.contains(AUTO_SESSION) && explicit_background(previous) {
+        text = text.replace("<key>Label</key>","${SESSION_KEY}\n\t<string>Background</string>\n\t<key>Label</key>")
+    }
     private_dir("$root/logs")?
     private_dir(std.path.parent(file) ?? ".")?
     stop_job(m,before)?

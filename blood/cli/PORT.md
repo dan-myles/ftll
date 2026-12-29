@@ -43,7 +43,10 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   implement install, uninstall, status and logs, including rollback on failed
   startup. Without a GUI login, launchd rejected the default Aqua agent with
   error 5. The fallback now records Background as the only session, including
-  on restart of older FTLL service files. A disposable install with no OpenCode
+  on restart of older FTLL service files. Once a desktop is available the
+  next managed restart removes FTLL’s marked fallback and tries Aqua.
+  An explicit Background choice stays in place. Status names the loaded
+  session and launchd domain. A disposable install with no OpenCode
   passed status, doctor, SIGKILL recovery, bootout and reload, duplicate
   bootstrap rejection, local update and removal. No live login or reboot.
   Local updates without a label select the sole installed service. Zero and

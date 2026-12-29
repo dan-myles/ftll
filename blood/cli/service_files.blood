@@ -27,6 +27,24 @@ priv fn xml(s: str) -> str {
     s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
 }
 
+// Only undo a fallback FTLL wrote. Aqua is the launchd default and a
+// headless login accepts Background. Never register in both sessions.
+priv const AUTO_SESSION: str = "<!-- FTLL headless fallback -->\n\t<key>LimitLoadToSessionType</key>\n\t<string>Background</string>\n\t"
+priv const SESSION_KEY: str = "<key>LimitLoadToSessionType</key>"
+
+priv fn explicit_background(text: str) -> bool {
+    let .Ok(at) = try text.find(SESSION_KEY) else { return false }
+    text[at+SESSION_KEY.len()..text.len()].trim().starts_with("<string>Background</string>")
+}
+
+priv fn agent_session(text: str, desktop: bool) -> (str,bool) {
+    let automatic = text.contains(AUTO_SESSION)
+    if !automatic && text.contains(SESSION_KEY) { return (text.clone(),explicit_background(text)) }
+    if desktop { return (text.replace(AUTO_SESSION,""),false) }
+    if automatic { return (text.clone(),true) }
+    (text.replace("<key>Label</key>","${AUTO_SESSION}<key>Label</key>"),true)
+}
+
 priv fn plist(spec: ServiceSpec) -> str {
     let text = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,6 +98,13 @@ test "service ownership survives quoting on launchd and systemd" {
     env.insert("FTLL_DATA_DIR",data.clone())
     env.insert("FTLL_SERVICE_LOG",log.clone())
     let spec = ServiceSpec { label: "dev.ftll.up", argv: argv.clone(), env: move env, data: data.clone(), log: log.clone() }
+    let original = plist(spec)
+    let (headless, background) = agent_session(original,false)
+    assert background && headless.contains(AUTO_SESSION)
+    assert agent_session(headless,false) == (headless.clone(),true)
+    assert agent_session(headless,true) == (original.clone(),false)
+    let manual = headless.replace("<!-- FTLL headless fallback -->\n\t","")
+    assert agent_session(manual,true) == (manual.clone(),true)
     let text = unit(spec)
     assert text.contains(r#"ExecStart="/a %%s/$$bin/ftll" "up" "--name" "a<&\"'$$HOME\\a""#)
     assert text.contains(r#"Environment="FTLL_DATA_DIR=/data 100%% & $HOME""#)
