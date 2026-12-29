@@ -1,0 +1,294 @@
+namespace ftll.protocol.captain
+
+@derive(std.Json, Eq, Hash, Ord)
+@std.Json(transparent)
+pub struct CaptainId {
+    pub value: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "on", rename_all: "snake_case")
+pub enum RunsOn {
+    Any,
+    Machines {
+        machines: Vec<ftll.protocol.MachineId>,
+    },
+}
+
+@derive(std.Json, Copy)
+pub struct DriveSummary {
+    pub files: u32,
+    pub revision: u64,
+}
+
+@derive(std.Json)
+pub struct DriveFile {
+    pub path: str,
+    pub revision: u64,
+    pub bytes: u64,
+    pub actor: ftll.protocol.hub.memory.Actor,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json)
+pub struct DriveRevision {
+    pub revision: u64,
+    pub actor: ftll.protocol.hub.memory.Actor,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(rename: "at") pub at_: i64,
+    pub bytes: u64,
+}
+
+@derive(std.Json)
+pub struct Captain {
+    @std.Json(omit_empty) pub repositories: Vec<ftll.protocol.ProjectId> = [],
+    pub repository_revision: u64 = 0,
+    pub id: CaptainId,
+    pub project: ftll.protocol.ProjectId,
+    pub name: str,
+    @std.Json(omit_empty) pub archived: Option<bool> = .None,
+    pub state: ftll.protocol.hub.project.HubState,
+    pub settings: ftll.protocol.hub.project.Settings,
+    pub runs_on: RunsOn,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    pub turns: u32,
+    pub session_started_at: i64,
+    @std.Json(omit_empty) pub sessions: Vec<ftll.protocol.ThreadId> = [],
+    @std.Json(omit_empty) pub pending: Vec<ftll.protocol.hub.inbox.InboxEvent> = [],
+    @std.Json(omit_empty) pub wakes: Vec<ftll.protocol.hub.inbox.Wake> = [],
+    @std.Json(omit_empty) pub crew: Vec<ftll.protocol.hub.project.Worker> = [],
+    @std.Json(omit_empty) pub alert: Option<ftll.protocol.hub.project.Alert> = .None,
+    pub drive: DriveSummary = DriveSummary { files: 0, revision: 0 },
+    pub issues: u32 = 0,
+    pub created_at: i64,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "captain.create")
+    Create {
+        captain: CaptainId,
+        project: ftll.protocol.ProjectId,
+        @std.Json(omit_empty) repositories: Vec<ftll.protocol.ProjectId> = [],
+        name: str,
+        settings: ftll.protocol.hub.project.Settings = ftll.protocol.hub.project.Settings {},
+        runs_on: RunsOn = .Any,
+    },
+    @std.Json(rename: "captain.promote")
+    Promote {
+        captain: CaptainId,
+        thread: ftll.protocol.ThreadId,
+        name: str,
+        settings: ftll.protocol.hub.project.Settings = ftll.protocol.hub.project.Settings {},
+        runs_on: RunsOn = .Any,
+    },
+    @std.Json(rename: "captain.configure")
+    Configure {
+        captain: CaptainId,
+        @std.Json(omit_empty) name: Option<str> = .None,
+        settings: ftll.protocol.hub.project.Settings = ftll.protocol.hub.project.Settings {},
+        @std.Json(omit_empty) runs_on: Option<RunsOn> = .None,
+    },
+    @std.Json(rename: "captain.repositories")
+    Repositories {
+        captain: CaptainId,
+        projects: Vec<ftll.protocol.ProjectId>,
+        expected_revision: u64,
+    },
+    @std.Json(rename: "captain.archive")
+    Archive {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.restore")
+    Restore {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.demote")
+    Demote {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.delete")
+    Delete {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.crew_add")
+    CrewAdd {
+        captain: CaptainId,
+        thread: ftll.protocol.ThreadId,
+    },
+    @std.Json(rename: "captain.crew_release")
+    CrewRelease {
+        captain: CaptainId,
+        thread: ftll.protocol.ThreadId,
+    },
+    @std.Json(rename: "captain.wake")
+    Wake {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.reset")
+    Reset {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.drive_list")
+    DriveList {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.drive_read")
+    DriveRead {
+        captain: CaptainId,
+        path: str,
+        @std.Json(omit_empty) revision: Option<u64> = .None,
+    },
+    @std.Json(rename: "captain.drive_history")
+    DriveHistory {
+        captain: CaptainId,
+        path: str,
+    },
+    @std.Json(rename: "captain.drive_write")
+    DriveWrite {
+        captain: CaptainId,
+        path: str,
+        text: str,
+        expected_revision: u64,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "captain.drive")
+    Drive {
+        captain: CaptainId,
+        summary: DriveSummary,
+        files: Vec<DriveFile>,
+    },
+    @std.Json(rename: "captain.drive_file")
+    File {
+        captain: CaptainId,
+        path: str,
+        revision: u64,
+        text: str,
+    },
+    @std.Json(rename: "captain.drive_history")
+    History {
+        captain: CaptainId,
+        path: str,
+        revisions: Vec<DriveRevision>,
+    },
+    @std.Json(rename: "captain.drive_written")
+    Written {
+        captain: CaptainId,
+        path: str,
+        revision: u64,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "captain.created")
+    Created {
+        captain: CaptainId,
+        project: ftll.protocol.ProjectId,
+        name: str,
+        @std.Json(omit_empty) thread: Option<ftll.protocol.ThreadId> = .None,
+    },
+    @std.Json(rename: "captain.configured")
+    Configured {
+        captain: CaptainId,
+        name: str,
+        settings: ftll.protocol.hub.project.Settings,
+        runs_on: RunsOn,
+    },
+    @std.Json(rename: "captain.repositories_changed")
+    RepositoriesChanged {
+        captain: CaptainId,
+        projects: Vec<ftll.protocol.ProjectId>,
+        revision: u64,
+    },
+    @std.Json(rename: "captain.archived")
+    Archived {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.restored")
+    Restored {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.demoted")
+    Demoted {
+        captain: CaptainId,
+        thread: Option<ftll.protocol.ThreadId> = .None,
+    },
+    @std.Json(rename: "captain.deleted")
+    Deleted {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.started")
+    Started {
+        captain: CaptainId,
+        thread: ftll.protocol.ThreadId,
+        machine: ftll.protocol.MachineId,
+        reason: str,
+    },
+    @std.Json(rename: "captain.tripped")
+    Tripped {
+        captain: CaptainId,
+        alert: ftll.protocol.hub.project.Alert,
+    },
+    @std.Json(rename: "captain.reset")
+    Reset {
+        captain: CaptainId,
+    },
+    @std.Json(rename: "captain.crew_joined")
+    CrewJoined {
+        captain: CaptainId,
+        thread: ftll.protocol.ThreadId,
+    },
+    @std.Json(rename: "captain.crew_released")
+    CrewReleased {
+        captain: CaptainId,
+        thread: ftll.protocol.ThreadId,
+    },
+    @std.Json(rename: "captain.drive_written")
+    DriveWritten {
+        captain: CaptainId,
+        path: str,
+        revision: u64,
+        actor: ftll.protocol.hub.memory.Actor,
+    },
+}
+
+pub const MAX_PATH: u64 = 120
+pub const MAX_NAME: u64 = 80
+pub const MAX_MACHINES: u64 = 32
+pub struct Invalid { pub message: str }
+
+pub fn crew_reads(path: str) -> bool { path == "CREW.md" || path.starts_with("skills/") }
+
+pub fn check_path(path: str) fails { Invalid } {
+    if path == "AGENTS.md" || path == "CREW.md" || path == "NOTES.md" || path == "memory/USER.md" { return }
+    let parts = path.split("/")
+    let folders: Vec<str> = ["skills", "reports", "handoffs", "errands"]
+    if path.len() <= MAX_PATH && parts.len() == 2 && folders.contains(parts[0])
+        && !parts[1].starts_with(".") && parts[1].ends_with(".md") && ftll.protocol.is_plain(parts[1]) { return }
+    fail Invalid { message: "Invalid Drive path" }
+}
+
+pub fn RunsOn.check(scope: RunsOn) fails { Invalid } {
+    if scope is .Machines { machines } {
+        if machines.is_empty() || machines.len() > MAX_MACHINES { fail Invalid { message: "Name 1 to 32 machines" } }
+    }
+}
+
+test "captain commands carry placement and paths stay in the drive" {
+    let line = r#"{"command":"captain.create","captain":"c1","project":"p1","name":"Parity","settings":{},"runs_on":{"on":"machines","machines":["sat-2"]}}"#
+    assert(std.json.encode(std.json.decode<Command>(line)?) == line)
+    for path in ["AGENTS.md", "CREW.md", "skills/review.md", "reports/2026-12-11.md"] { check_path(path)? }
+    for path in ["../x.md", "skills/../AGENTS.md", "skills/.md", "skills/a/b.md", "other/x.md", "README.md", "skills/x.txt", "/AGENTS.md"] {
+        assert((try check_path(path)).is_err())
+    }
+    assert(crew_reads("CREW.md") && crew_reads("skills/x.md") && !crew_reads("NOTES.md"))
+}

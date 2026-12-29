@@ -1,0 +1,61 @@
+namespace ftll.protocol.captain
+
+test "serde captain Command" {
+    for line in [
+        r#"{"command":"captain.create","captain":"sample","project":"sample","name":"example","settings":{},"runs_on":{"on":"any"}}"#,
+        r#"{"command":"captain.promote","captain":"sample","thread":"sample","name":"example","settings":{},"runs_on":{"on":"any"}}"#,
+        r#"{"command":"captain.configure","captain":"sample","settings":{}}"#,
+        r#"{"command":"captain.repositories","captain":"sample","projects":[],"expected_revision":1}"#,
+        r#"{"command":"captain.archive","captain":"sample"}"#,
+        r#"{"command":"captain.restore","captain":"sample"}"#,
+        r#"{"command":"captain.demote","captain":"sample"}"#,
+        r#"{"command":"captain.delete","captain":"sample"}"#,
+        r#"{"command":"captain.crew_add","captain":"sample","thread":"sample"}"#,
+        r#"{"command":"captain.crew_release","captain":"sample","thread":"sample"}"#,
+        r#"{"command":"captain.wake","captain":"sample"}"#,
+        r#"{"command":"captain.reset","captain":"sample"}"#,
+        r#"{"command":"captain.drive_list","captain":"sample"}"#,
+        r#"{"command":"captain.drive_read","captain":"sample","path":"example"}"#,
+        r#"{"command":"captain.drive_history","captain":"sample","path":"example"}"#,
+        r#"{"command":"captain.drive_write","captain":"sample","path":"example","text":"example","expected_revision":1}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde captain Reply" {
+    for line in [
+        r#"{"reply":"captain.drive","captain":"sample","summary":{"files":1,"revision":1},"files":[]}"#,
+        r#"{"reply":"captain.drive_file","captain":"sample","path":"example","revision":1,"text":"example"}"#,
+        r#"{"reply":"captain.drive_history","captain":"sample","path":"example","revisions":[]}"#,
+        r#"{"reply":"captain.drive_written","captain":"sample","path":"example","revision":1}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde captain Event" {
+    for line in [
+        r#"{"event":"captain.created","captain":"sample","project":"sample","name":"example"}"#,
+        r#"{"event":"captain.configured","captain":"sample","name":"example","settings":{},"runs_on":{"on":"any"}}"#,
+        r#"{"event":"captain.repositories_changed","captain":"sample","projects":[],"revision":1}"#,
+        r#"{"event":"captain.archived","captain":"sample"}"#,
+        r#"{"event":"captain.restored","captain":"sample"}"#,
+        r#"{"event":"captain.demoted","captain":"sample","thread":null}"#,
+        r#"{"event":"captain.deleted","captain":"sample"}"#,
+        r#"{"event":"captain.started","captain":"sample","thread":"sample","machine":"sample","reason":"example"}"#,
+        r#"{"event":"captain.tripped","captain":"sample","alert":{"kind":"churn","message":"example","at":1}}"#,
+        r#"{"event":"captain.reset","captain":"sample"}"#,
+        r#"{"event":"captain.crew_joined","captain":"sample","thread":"sample"}"#,
+        r#"{"event":"captain.crew_released","captain":"sample","thread":"sample"}"#,
+        r#"{"event":"captain.drive_written","captain":"sample","path":"example","revision":1,"actor":"user"}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

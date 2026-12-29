@@ -16,3 +16,4 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | hub/board.rs | hub_board.blood | Wire types. Domain helpers pending. |
 | hub/artifact.rs | hub_artifact.blood | Wire types. Domain helpers pending. |
 | hub/dream.rs | hub_dream.blood | Wire types. Domain helpers pending. |
+| captain.rs | captain.blood, captain_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
