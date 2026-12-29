@@ -344,18 +344,7 @@ priv fn can_transfer(app: App, f: ftll.protocol.machine.Fleet, thread: ftll.prot
     if source == to { return false }
     let .Some(slot) = list.project_index.lookup(row.data.project) else { return false }
     let project = list.projects[slot]
-    let eligible = project.repo.is_some() && project.remote.is_some() && !project.sidebar.scratch
-    for checkout in project.checkouts { if checkout.machine == to { eligible = true } }
-    if !eligible { return false }
-    let level: ftll.protocol.settings.Level = .Project { project: project.id.clone() }
-    if app.preferences.synced.get(ftll.protocol.settings.REPOSITORIES, level) is .Some(value) {
-        let .Ok(members) = try ftll.protocol.settings.repositories(value) else { return false }
-        for member in members {
-            let .Some(ix) = list.project_index.lookup(member.project) else { return false }
-            let present = for c in list.projects[ix].checkouts { if c.machine == to { break true } } else { false }
-            if !present { return false }
-        }
-    }
+    if !thread_checkout(app,project,to) { return false }
     let here = false
     let there = false
     for entry in f.machines {

@@ -29,6 +29,7 @@ priv fn thread_host_issue(app: App, id: ftll.protocol.MachineId) -> str {
     for e in f.machines {
         if e.machine.id != id { continue }
         if e.machine.status != .Online { return "Offline" }
+        if e.machine.diverged.is_some() { return "Out of sync" }
         if e.host is .Some(h) {
             if h.roles.cordon ?? false { return "Draining" }
             if !h.roles.threads { return "Threads off" }
@@ -38,18 +39,91 @@ priv fn thread_host_issue(app: App, id: ftll.protocol.MachineId) -> str {
     "Unavailable"
 }
 
+priv fn can_copy_project(project: ftll.protocol.Project) -> bool {
+    let .Some(url) = project.remote else { return false }
+    !project.sidebar.scratch && project.repo.is_some() && ftll.protocol.RepoKey.remote(url) == project.repo
+}
+
+priv fn thread_checkout(app: App, project: ftll.protocol.Project, to: ftll.protocol.MachineId) -> bool {
+    let list = app.side.list
+    let level: ftll.protocol.settings.Level = .Project { project: project.id.clone() }
+    if app.preferences.synced.get(ftll.protocol.settings.REPOSITORIES, level) is .Some(value) {
+        let .Ok(members) = try ftll.protocol.settings.repositories(value) else { return false }
+        for member in members {
+            let .Some(ix) = list.project_index.lookup(member.project) else { return false }
+            let present = for c in list.projects[ix].checkouts { if c.machine == to { break true } } else { false }
+            if !present { return false }
+        }
+    }
+    for c in project.checkouts { if c.machine == to { return true } }
+    can_copy_project(project)
+}
+
+priv fn needs_machine_picker(app: App, project: ftll.protocol.Project) -> bool {
+    if project.checkouts.len() > 1 { return true }
+    // Home subscribes to the fleet only after opening the picker.
+    let .Some(f) = app.machines.fleet else { return can_copy_project(project) }
+    let count: u64 = 0
+    for e in f.machines {
+        if !thread_checkout(app,project,e.machine.id) { continue }
+        if e.host is .Some(h) {
+            if !h.roles.threads || (h.roles.cordon ?? false) { continue }
+            if e.machine.load is .Some(load) && h.roles.full(load.running_threads) { return true }
+        }
+        count += 1
+    }
+    count > 1 || (count > 0 && project.checkouts.is_empty())
+}
+
 priv fn side_saved_machine(app: App, owner: u64) -> Option<ftll.protocol.MachineId> {
     let .Some(project) = app.side.list.projects.get_view(owner) else { return .None }
     let .Some(id) = app.side.places.lookup(project.id.value) else { return .None }
     if app.machines.fleet.is_some() && !thread_host_issue(app,id).is_empty() { return .None }
-    for c in project.checkouts { if c.machine == id { return .Some(id.clone()) } }
+    if thread_checkout(app,project,id) { return .Some(id.clone()) }
     .None
+}
+
+priv fn thread_choice(app: App, mut v: ui.View<Msg>, machine: ftll.protocol.MachineId, detail: str) {
+    let issue = thread_host_issue(app,machine)
+    let chosen = app.side.setup.machine == .Some(machine.clone())
+    let label = side_machine_name(app,.Some(machine.clone()))
+    let note = if issue.is_empty() { detail.clone() } else { issue.clone() }
+    if issue.is_empty() && app.machines.fleet is .Some(f) {
+        for e in f.machines {
+            if e.machine.id != machine { continue }
+            if e.host is .Some(h) && e.machine.load is .Some(load) && h.roles.full(load.running_threads) {
+                note = "Wait for a free slot · $detail"
+            }
+            break
+        }
+    }
+    ftll.design.row(mut v,app.theme,"machine-${machine.value}",label,ftll.design.Row { glyph: ftll.design.GLYPH_SERVER, detail: move note, selected: chosen, meta: if chosen { "✓" } else { "" } })
+    if issue.is_empty() { v.on_click(.Side(.Machine(.Some(machine.clone())))) }
 }
 
 priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
     let seen: Set<str> = Set.new()
     let selected = app.side.setup.machine
-    if owner.is_none() && app.machines.fleet is .Some(fleet) && !fleet.machines.is_empty() {
+    if owner is .Some(index) {
+        let project = app.side.list.projects[index]
+        let copy = can_copy_project(project)
+        let detail = if copy { "Prefer an available checkout, or clone if needed" } else { "Use the least busy available checkout" }
+        ftll.design.row(mut v,app.theme,"auto","Automatic",ftll.design.Row { detail, selected: selected.is_none() })
+        v.on_click(.Side(.Machine(.None)))
+        for c in project.checkouts {
+            if seen.insert(c.machine.value.clone()) && thread_checkout(app,project,c.machine) { thread_choice(app,mut v,c.machine,c.path) }
+        }
+        if copy && app.machines.fleet is .Some(f) {
+            for e in f.machines {
+                let id = e.machine.id
+                if !seen.insert(id.value.clone()) || !thread_checkout(app,project,id) { continue }
+                if e.host is .Some(h) && (!h.roles.threads || (h.roles.cordon ?? false)) { continue }
+                thread_choice(app,mut v,id,"Clones the repository first")
+            }
+        }
+        return
+    }
+    if app.machines.fleet is .Some(fleet) && !fleet.machines.is_empty() {
         side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
         for entry in fleet.machines {
             let id = entry.machine.id
@@ -58,22 +132,9 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
         }
     }
     for p in 0..app.side.list.projects.len() {
-        if owner.is_some() && owner != .Some(p) { continue }
         for checkout in app.side.list.projects[p].checkouts {
             let machine = checkout.machine
             if !seen.insert(machine.value.clone()) { continue }
-            if owner.is_some() {
-                if seen.len() == 1 {
-                    ftll.design.row(mut v,app.theme,"auto","Automatic",ftll.design.Row { detail: "Use the least busy available checkout", selected: selected.is_none() })
-                    v.on_click(.Side(.Machine(.None)))
-                }
-                let issue = thread_host_issue(app,machine)
-                let chosen = selected == .Some(machine.clone())
-                let label = side_machine_name(app,.Some(machine.clone()))
-                ftll.design.row(mut v,app.theme,"machine-${machine.value}",label,ftll.design.Row { glyph: ftll.design.GLYPH_SERVER, detail: if issue.is_empty() { checkout.path.clone() } else { issue.clone() }, selected: chosen, meta: if chosen { "✓" } else { "" } })
-                if issue.is_empty() { v.on_click(.Side(.Machine(.Some(machine.clone())))) }
-                continue
-            }
             if seen.len() == 1 {
                 side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
             }
@@ -104,7 +165,7 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
     ftll.design.paragraph(mut v,t,"help","A new thread in ${projects[owner].name}. Its agent, files and git live on that machine.",t.ink2)
     side_machines(app, mut v, .Some(owner))
     let use_tree = side_default_workspace(app, projects[owner].id) is .NewWorktree
-    if app.side.setup.machine is .Some(id) && !thread_host_issue(app,id).is_empty() {
+    if app.side.setup.machine is .Some(id) && (!thread_host_issue(app,id).is_empty() || !thread_checkout(app,projects[owner],id)) {
         ftll.design.paragraph(mut v,t,"unavailable","Choose an available machine or Automatic to start.",t.ink2)
         side_option(mut v,t,"Cancel",.Cancel)
         return
@@ -138,8 +199,8 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
     if app.side.setup.machine is .Some(id) {
         let issue = thread_host_issue(app,id)
         if !issue.is_empty() { app.problem = "$issue. Choose another machine or Automatic."; return }
-        if !(for c in app.side.list.projects[owner].checkouts { if c.machine == id { break true } } else { false }) {
-            app.problem = "The checkout is gone. Choose another machine or Automatic."
+        if !thread_checkout(app,app.side.list.projects[owner],id) {
+            app.problem = "The project is unavailable there. Choose another machine or Automatic."
             return
         }
     }

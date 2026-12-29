@@ -90,6 +90,10 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
         files.push(.Inline { name: "conversation.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(local.text) } })
     }
+    if app.side.list.index.lookup(thread) is .Some(index) && app.side.list.rows[index].moving is .Some(x) && !x.step.is_over() {
+        hold_move_prompt(mut app,x,move after)
+        return
+    }
     let command: ftll.protocol.CoreCommand = .MessageSend { thread, text: move text, attachments: move files, delivery }
     if !request(mut app, move command) { return }
     if app.pending_submit.is_some() {

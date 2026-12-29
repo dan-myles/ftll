@@ -23,6 +23,7 @@ pub struct MachinesArea {
     art: Vec<ftll.design.Art> = []
     tick: u64 = 0
     dismissed: str = ""
+    after_move: Option<MovePrompt> = .None
     moving: bool = false
     slots: Map<str, u64> = Map.new()
     zoom: f32 = 1.0

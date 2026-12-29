@@ -527,6 +527,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 changed = true
             }
             if live {
+                ftll.ui.resume_move_prompt(mut desk.pages[i].state)
                 ftll.ui.load_logins(mut desk.pages[i].state)
                 ftll.ui.load_commands(mut desk.pages[i].state)
                 ftll.ui.load_allowance(mut desk.pages[i].state)

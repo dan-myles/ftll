@@ -19,6 +19,44 @@ priv fn watch_thread_machines(mut app: App) {
     }
 }
 
+// A move freezes the source queue. Keep the editable draft local until
+// the same transfer confirms its destination. Editing cancels the send.
+pub struct MovePrompt {
+    transfer: str
+    thread: ftll.protocol.ThreadId
+    draft: Submission
+}
+
+priv fn hold_move_prompt(mut app: App, x: ftll.protocol.TransferMove, move after: Option<AfterSend>) {
+    let conversation: Option<u64> = if app.conversations.get_view(app.thread) is .Some(local) { .Some(local.revision) } else { .None }
+    let draft = Submission { serial: 0, revision: app.prompts.revision, draft: app.draft.clone(), quote: app.quote.clone(),
+        files: app.attachments.clone(), editing: .None, conversation, after }
+    app.machines.after_move = .Some(MovePrompt { transfer: x.id.clone(), thread: x.thread.clone(), draft })
+}
+
+pub fn resume_move_prompt(mut app: App) needs { Client, ui.WindowHost } {
+    let .Some(item) = app.machines.after_move else { return }
+    let sent = item.draft
+    let conversation: Option<u64> = if app.conversations.get_view(app.thread) is .Some(local) { .Some(local.revision) } else { .None }
+    if item.thread != app.thread || sent.revision != app.prompts.revision || sent.draft != app.draft ||
+        sent.quote != app.quote || sent.files != app.attachments || sent.conversation != conversation ||
+        app.editing.is_some() || app.pending_submit.is_some() || app.connection != "Connected" {
+        app.machines.after_move = .None
+        return
+    }
+    if app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].moving is .Some(x) && x.id == item.transfer {
+        if !x.step.is_over() { return }
+        if x.step == .Done && app.side.list.rows[i].data.machine == .Some(x.to.clone()) {
+            let after = sent.after.clone()
+            app.machines.after_move = .None
+            submit(mut app,.Queue,move after)
+            return
+        }
+    }
+    app.machines.after_move = .None
+    app.problem = "Move incomplete. Review your draft before sending."
+}
+
 priv fn move_source_online(app: App) -> bool {
     let .Some(f) = app.machines.fleet else { return false }
     let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
@@ -49,6 +87,7 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
             let target = side_machine_name(app, .Some(x.to.clone()))
             let detail = match x.step {
                 _ if !x.step.is_over() && app.connection != "Connected" => "Disconnected. Waiting for transfer status…"
+                _ if !x.step.is_over() && app.machines.after_move is .Some(p) && p.transfer == x.id => "Your draft will send after the move. Edit it to cancel."
                 .Failed => x.error.clone() ?? "Check both machines and try again."
                 .Done if x.carried == .Some(.Brief) => x.note.clone() ?? "Continued from a brief."
                 .Done if x.carried == .Some(.Session) => "Session transferred"

@@ -12,7 +12,7 @@ authoritative for roles, device access, leases, builds and rentals.
 | machines/mod.rs, view.rs, overview.rs, host.rs, satellite.rs | area_machines, machines_view | Load history, projects, applied and wanted revisions, hashes, failure times, item counts and resolved names, sources, overrides and missing secrets. The server keeps no prior bundle for item-by-item comparison |
 | machines/actions.rs, dialogs.rs, ssh.rs, tools.rs | machines_actions, machines_view, machines_activity | Preset and custom pairing roles, SSH options, progress, remedies and command copying |
 | machines/connect.rs, reach.rs | machines_inspector, connection, onboarding, settings_access | Change Construct opens the existing role or disconnect confirmation. Nearby discovery and pairing require setup. The in-page connection sheets are fixtures only |
-| machines/picker.rs, thread.rs, transfer/mod.rs | machines_view, machines_inspector, machines_actions | Per-machine thread lists and a move popover in the transcript. Current thread to an online host with a checkout or clonable remote. Rechecks interruption and known workspace members on confirmation. Multi-checkout projects offer a machine picker. The transcript follows fleet moves. A confirmed failure identifies the retained source and reopens destination review on retry. Queued messages block transfer |
+| machines/picker.rs, thread.rs, transfer/mod.rs | machines_view, machines_inspector, machines_actions | Per-machine thread lists and a move popover in the transcript. Current thread to an online host with a checkout or clonable remote. Rechecks interruption and known workspace members on confirmation. The picker offers existing checkouts and eligible hosts that can clone a matching remote. A successful explicit choice is remembered per project for the session. Automatic clears it. The transcript follows fleet moves. A confirmed failure identifies the retained source and reopens destination review on retry. Queued messages block transfer. During a move the composer holds an unchanged draft for the confirmed destination. Editing or disconnecting cancels the send. A failed move keeps the draft |
 | machines/update.rs | machines_actions, machines_view | Fleet and individual updates, participant state and retry. Refresh via Versions, per-target transition log |
 | fleet/mod.rs, view.rs, inspector.rs | machines_activity, machines_inspector, machines_view | Build status, progress, cancellation, logs and artifact paths. Host and current-thread filters. Like the reference, artifact rows show paths and sizes. Builds and leased devices open beside the current transcript |
 | fleet/map/mod.rs, motion.rs, view.rs | machines_map, area_machines, desktop/machines_art | Staggered layout with eased zoom, measured traffic, device and satellite routes, RTT, link details, particle directions, pan, zoom and filters. ID-based slots survive roster changes. Traffic pulses follow active directions. AppKit magnification targets the originating window |
@@ -76,8 +76,18 @@ through the Construct reached the holder. The data checks passed each time.
 A send during the freeze was refused. After rollback with the destination
 still offline, a fresh client sent a follow-up from the original holder.
 The local model received the earlier prompts and its reply reached the thread.
-These were idle transfers. They do not prove mutual exclusion for every
-possible race with a running agent.
+A separate test moved a running OpenCode turn from Blood to both Blood and
+Rust. Without interrupt permission the stream stayed open. After confirmation
+it closed, the source retired, and the partial answer and a tracked file edit
+arrived. A headless desktop probe submitted a prompt during each
+move. It waited for Done, received an acknowledgement, and the destination
+recorded one prompt and one reply. Editing cancelled a held send in a reducer
+probe. A direct protocol send can still enter the source queue before the
+freeze takes effect and cause the move to fail safely.
+
+A separate offline check stopped the holder and received Unreachable on
+immediate send. Retrying with the same request ID and WhenOnline queued
+the prompt. Restarting the holder produced one prompt and one reply.
 
 A headless Blood desktop watched the live thread and fleet feeds during a
 successful move and a failed return. The strip uses the transcript margins.
