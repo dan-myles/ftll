@@ -1,0 +1,132 @@
+namespace ftll.canvas.live
+
+// An adapter for a client's timestamped StreamItem feed. Timings use the
+// receipt clock, so replay does not mistake file I/O for round-trip time.
+@derive(std.Json)
+pub struct Sample { pub elapsed_ns: u64, pub item: ftll.protocol.StreamItem }
+
+@derive(std.Json)
+priv struct Gaps { p50: Option<f64>,p99: Option<f64>,max: Option<f64> }
+
+@derive(std.Json)
+priv struct Report {
+    canvas_lines: u64,patched_lines: u64,refused_lines: u64,patches_from_the_tool: u64,
+    line_to_patch_ms: Gaps,
+    asked_to_working_ms: Option<f64>,asked_to_first_text_ms: Option<f64>,
+    asked_to_first_canvas_line_ms: Option<f64>,asked_to_first_patch_ms: Option<f64>,
+    asked_to_last_patch_ms: Option<f64>,nodes: u64,notes: Vec<str>,
+}
+
+pub struct Run {
+    pub thread: str,
+    pub doc: ftll.protocol.canvas.Document = ftll.protocol.canvas.Document { revision: 0 },
+    priv streams: Map<str,ftll.canvas.Stream> = Map.new(),
+    priv reply: Map<str,str> = Map.new(),
+    priv finished: Map<str,u64> = Map.new(),
+    priv painted: Map<str,u64> = Map.new(),
+    priv working: Option<f64> = .None,
+    priv first: Option<f64> = .None,
+    priv line: Option<f64> = .None,
+    priv start: Option<f64> = .None,
+    priv last: Option<f64> = .None,
+    priv refused: u64 = 0,
+    priv tools: u64 = 0,
+}
+
+pub fn Run.push(mut run: Run,sample: Sample) -> bool fails { ftll.protocol.canvas.Refusal } {
+    let at = sample.elapsed_ns
+    let ms = at.to_f64()/1000000.0
+    match sample.item {
+        .Event(e) => match e.event {
+            .Core(.RunStarted { run: r }) if r.thread.value == run.thread => {
+                if run.working.is_none() { run.working = .Some(ms) }
+            },
+            .Core(.RunFinished { thread,.. }) if thread.value == run.thread => return true,
+            .Core(.ItemTextAppended { thread,item,text }) if thread.value == run.thread => {
+                if run.first.is_none() { run.first = .Some(ms) }
+                let id = item.value.clone()
+                let stream = run.streams.remove(id) ?? ftll.canvas.resume()
+                let all = run.reply.remove(id) ?? ""
+                all.push(text)
+                for complete in stream.push(text) {
+                    if run.line.is_none() { run.line = .Some(ms) }
+                    run.finished.insert("$id:${complete.n}",at)
+                }
+                run.reply.insert(id.clone(),all)
+                run.streams.insert(id,stream)
+            },
+            _ => (),
+        },
+        .Canvas(.Snapshot { conversation,document }) if conversation.value == "chief" => run.doc = document.clone(),
+        .Canvas(.Patch { patch,.. }) if patch.conversation.value == "chief" => {
+            run.doc.apply(patch)?
+            match patch.origin {
+                .Line { item,line } => {
+                    let key = "${item.value}:$line"
+                    if !run.painted.contains(key) {
+                        if run.start.is_none() { run.start = .Some(ms) }
+                        run.last = .Some(ms)
+                        run.painted.insert(key,at)
+                        for op in patch.ops {
+                            if op is .Note { .. } { run.refused += 1
+                                break }
+                        }
+                    }
+                },
+                .Tool => run.tools += 1,
+                _ => (),
+            }
+        },
+        _ => (),
+    }
+    false
+}
+
+priv fn percentile(gaps: Vec<f64>,p: f64) -> Option<f64> {
+    if gaps.is_empty() { return .None }
+    .Some(gaps[((gaps.len()-1).to_f64()*p).round().to_u64()])
+}
+
+pub fn Run.timings(run: Run) -> str {
+    let gaps: Vec<f64> = []
+    for key in run.finished.keys_view() {
+        let .Some(end) = run.painted.lookup(key) else { continue }
+        let start = run.finished.get(key) ?? end
+        gaps.push((std.num.max(start,end)-start).to_f64()/1000000.0)
+    }
+    std.perf.stats.sort_f64(mut gaps)
+    let notes: Vec<str> = []
+    for note in run.doc.notes { notes.push(note.text.clone()) }
+    std.json.encode(Report { canvas_lines: run.finished.len(),patched_lines: run.painted.len(),
+        refused_lines: run.refused,patches_from_the_tool: run.tools,
+        line_to_patch_ms: Gaps { p50: percentile(gaps,0.5),p99: percentile(gaps,0.99),max: percentile(gaps,1.0) },
+        asked_to_working_ms: run.working,asked_to_first_text_ms: run.first,
+        asked_to_first_canvas_line_ms: run.line,asked_to_first_patch_ms: run.start,
+        asked_to_last_patch_ms: run.last,nodes: run.doc.nodes.len(),notes })
+}
+
+pub fn main() -> u8 fails { std.sys.IoError,std.Malformed,std.json.Bad,ftll.protocol.canvas.Refusal } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.write_out("Supply the thread ID and a timestamped StreamItem JSONL capture.\n")?
+            return 2
+        }
+        let run = Run { thread: args[0].clone() }
+        for line in std.sys.Fs.read_text(args[1])?.lines() {
+            if line.trim().is_empty() { continue }
+            if run.push(std.json.decode<Sample>(line)?)? { break }
+        }
+        let items: Vec<str> = []
+        for key in run.reply.keys_view() { items.push(key.clone()) }
+        items.sort()
+        let parts: Vec<str> = []
+        for key in items { parts.push(run.reply.get(key) ?? "") }
+        std.sys.write_text(".snaps/reply.md",std.text.join(parts,"\n"))?
+        std.sys.write_text(".snaps/canvas.canvas",ftll.canvas.write(run.doc))?
+        let report = run.timings()
+        std.sys.write_text(".snaps/timings.json",report)?
+        std.sys.Stdio.write_out("$report\n")?
+        0
+    }
+}

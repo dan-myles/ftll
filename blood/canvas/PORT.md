@@ -28,7 +28,7 @@
 | src/view/blocks/spark.rs | paint.blood |
 | tests/it/act.rs, tests/it/main.rs | act_tests.blood, Blood test discovery |
 | examples/gallery.rs, examples/budgets.rs | examples/gallery.blood, examples/snap.blood |
-| examples/live.rs | missing live Construct round trip, requires the Blood client |
+| examples/live.rs | examples/live.blood, feed adapter and capture replay only |
 
 Use resume().push for streamed fences, compiler().line for statements and
 apply_ops for atomic local edits. Keep a compiler per stream. write serializes
@@ -45,6 +45,13 @@ newline separately. The gallery uses empty live data and queue by default. Paths
 with scene- select reference fleet counts and queue entries in the example.
 The original live composition refuses two duplicate say actions on lines 11
 and 12. The gallery reports these refusals and exits 1 after drawing it.
+
+Build ftll.canvas.live.main with a thread ID and a JSONL capture as
+arguments. Each line holds elapsed_ns since asking and a protocol StreamItem
+in item. The example saves reply.md, canvas.canvas and timings.json under
+.snaps. A client can instead push received samples to live.Run. This covers
+the event fold and timing report. Opening a live Construct, seeding its
+project and sending the question require the missing client integration.
 
 ## Differences seen in the standalone renders
 
