@@ -10,6 +10,10 @@ The local package run selected 328 tests. All passed, including nine cached
 results. Blood omitted 29 tests outside the selected scope. The separate
 gate for the window, update and port edits passed 114 selected tests.
 
+The [second pass](BLOOD-CALLERS-BY-COMMIT.md) checks which shipped
+programs call the changes in 261 commits through 2a39ec9dc. It includes
+the remote gateway and right panel fixes.
+
 ## What can still interrupt a switch
 
 - The first move from the published Rust nightly still needs a quit and
@@ -34,7 +38,7 @@ gate for the window, update and port edits passed 114 selected tests.
 | --- | --- |
 | Bring up a machine | Ran scripts/blood-linux-smoke.py with Rust and Blood in opposite Construct and satellite roles. Both added a project and replayed the receipt. With a real OpenCode process, project creation passed before the model limit above. |
 | Import an existing setup | 8a3d5a7e3 preserved whole Deadbolt references in headers and environment values. b602b9efd consumed them in CLI JSON and text previews. X1 compared both with Rust. 8e844e782 caches only display metadata. Repeated TCP previews picked up a newly created directory, nested skill edits and a removed config. Apply scans afresh. |
-| Repair OpenCode | 2cddc9b07 routes setup.fix and update.opencode through satellite/deferred.blood. Compared both binaries with a disposable npm recorder. Both accepted 2.4.6, requested the same global installation and rejected an unsupported version without invoking npm. With a running turn Blood refused before npm. Rust invoked npm before reporting a backend error. Blood also refuses repair with OpenCode explicitly disabled. |
+| Repair OpenCode | 2cd563a30 routes setup.fix and update.opencode through satellite/deferred.blood. Compared both binaries with a disposable npm recorder. Both accepted 2.4.6, requested the same global installation and rejected an unsupported version without invoking npm. With a running turn Blood refused before npm. Rust invoked npm before reporting a backend error. Blood also refuses repair with OpenCode explicitly disabled. |
 | Remember helper selection | c1204d9e3 stores the last host under Rust's length-prefixed argument identity. Set with one binary and read twice with the other, then reversed roles. Status preserved the host and rotating the helper cleared it. |
 | Supply a private build | e6e2c08a4 routes build.secrets from a stored spec to vaults.agent. c1204d9e3 rechecks scope, host, active state and cancellation in the receipt transaction. Owner M5 built on a second host with one dispatch and one use, recovered a dropped connection and retrieved the exact artifact. |
 | Recover interrupted uploads | 3f4b8480a and c3c31caaf sweep incomplete files after exclusive registry open on Construct and satellite. Real up removed stale files under both roots, retained completed blobs and directories, refused a staging symlink and prevented a second owner from sweeping a live stage. |
