@@ -16,6 +16,10 @@ priv struct Reader {
     preview: u64 = 0
     sample: Option<image.Image> = .None
     picture: Option<ftll.design.Art> = .None
+    block: u64 = 0
+    reading: bool = false
+    tree: JsonTree = JsonTree {}
+    document: Option<Message> = .None
     source: bool = false
     archived: bool = false
     versions: Vec<ftll.protocol.hub.artifact.Version> = []
@@ -24,6 +28,7 @@ priv struct Reader {
     request: u64 = 0
     slug: str = ""
     title: str = ""
+    latest: u64 = 0
     version: u64 = 0
     kind: ftll.protocol.hub.artifact.Kind = .Markdown
     text: str = ""
@@ -32,6 +37,7 @@ priv struct Reader {
 }
 
 priv fn artifact_request(mut app: App, move cmd: ftll.protocol.hub.artifact.Command) {
+    app.hub.reader.reading = cmd is .Read
     let serial = area_request(mut app, .Hub, .Artifact(move cmd))
     app.hub.reader.request = serial
 }
@@ -48,16 +54,19 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
         .Listing { project, artifacts, .. } => if project == app.hub.project { app.hub.reader.list = artifacts.clone() }
         .Artifact { project, artifact, version, text, comments, tasks } => {
             if project != app.hub.project { return }
+            let expanded = app.hub.reader.expanded && app.hub.reader.slug == artifact.slug
             reader_reset(mut app.hub)
+            app.hub.reader.expanded = expanded
             if version.kind == .Image {
                 let id = area_blob(mut app, .Hub, version.blob)
                 app.hub.reader.preview = id
-            } else if version.kind == .Html || version.kind == .Markdown {
+            } else if version.kind == .Html {
                 let cmd = ftll.protocol.hub.artifact.Command.Preview { project: project.clone(), slug: artifact.slug.clone(), version: version.version, dark: app.theme.dark, width: 680 }
                 let id = area_request(mut app, .Hub, .Artifact(move cmd))
                 app.hub.reader.preview = id
             }
             app.hub.reader.slug = artifact.slug.clone()
+            app.hub.reader.latest = artifact.version
             app.hub.reader.version = version.version
             app.hub.reader.title = version.title.clone()
             app.hub.reader.kind = version.kind
@@ -66,6 +75,7 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
             app.hub.reader.tags = std.text.join(artifact.tags, ", ")
             app.hub.reader.tasks = tasks.clone()
             app.hub.reader.text = text.clone() ?? ""
+            reader_document(mut app.hub.reader)
         }
         .History { project, slug, versions } => if project == app.hub.project && slug == app.hub.reader.slug {
             app.hub.reader.versions = versions.clone()
@@ -164,12 +174,19 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.button(mut v, t, "source", if reader.source { "Preview" } else { "Select text" }, .Hub(.Reader(.Source)))
         }
     }
+    if reader.version < reader.latest {
+        ftll.design.button(mut v, t, "latest", "Viewing version ${reader.version} · Open latest (${reader.latest})", .Hub(.Reader(.Version(reader.latest))))
+    }
     if reader.tagging {
         ftll.design.field(mut v, t, "tags-input", "Tags separated by commas", reader.tags, |move s| .Hub(.Reader(.Tags(move s))))
         ftll.design.button(mut v, t, "save-tags", "Save tags", .Hub(.Reader(.Tag)))
     }
     if reader.reference is .Some(reference) {
-        ftll.design.row(mut v, t, "reference", reference.path, ftll.design.Row { detail: "Open source thread" })
+        let location = if reference.line is .Some(n) { "${reference.path}:$n" } else { reference.path.clone() }
+        ftll.design.row(mut v, t, "reference", location, ftll.design.Row { detail: "Open file on ${reference.machine.value}" })
+        v.on_click(.Hub(.Checkout))
+        v.describe_click_label("Open $location in the publisher’s checkout")
+        ftll.design.row(mut v, t, "publisher", "Open source thread", ftll.design.Row {})
         v.on_click(.WatchThread(reference.thread.clone()))
         if !reference.snippet.is_empty() { ftll.design.paragraph(mut v, t, "snippet", reference.snippet, t.ink) }
     }
@@ -188,11 +205,15 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "quote-selected", "Quote selection", .Hub(.Reader(.QuoteSelection)))
             }
         }
-    } else if reader.picture is .Some(art) {
+    } else if !reader.tree.lines.is_empty() { json_artifact(mut v, t, reader.tree) }
+    else if reader.document is .Some(message) { artifact_markdown(mut v, t, message, app.hub.width, reader.block) }
+    else if reader.picture is .Some(art) {
         ftll.design.artwork(mut v, "preview", art, std.num.min(680.0, app.hub.width - 64.0))
     } else if reader.preview != 0 { ftll.design.label(mut v, t, "loading", "Loading preview…", ftll.design.TEXT_UI, t.ink2) }
-    else if reader.text.is_empty() { ftll.design.label(mut v, t, "empty", "No inline preview available", ftll.design.TEXT_UI, t.ink2) }
-    else { ftll.design.paragraph(mut v, t, "document", reader.text, t.ink) }
+    else if reader.reference.is_none() {
+        if reader.text.is_empty() { ftll.design.label(mut v, t, "empty", "No inline preview available", ftll.design.TEXT_UI, t.ink2) }
+        else { ftll.design.paragraph(mut v, t, "document", reader.text, t.ink) }
+    }
     let start = if reader.first < reader.comments.len() { reader.first } else { 0 }
     let stop = std.num.min(start + 25, reader.comments.len())
     for i in start..stop {
@@ -201,6 +222,10 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
             let who = comment.actor.as_str()
             let about = if comment.parent is .Some(parent) { "Reply to #$parent" } else { "Version ${comment.version}" }
             ftll.design.heading(mut v, t, "author", "$who · #${comment.id}", about)
+            if comment.outdated == .Some(true) {
+                ftll.design.paragraph(mut v, t, "outdated", "This passage is missing from version ${reader.version}.", t.ink2)
+                if comment.version != reader.version { ftll.design.button(mut v, t, "original", "Open version ${comment.version}", .Hub(.Reader(.Version(comment.version)))) }
+            }
             if comment.anchor is .Text { quote, .. } { ftll.design.paragraph(mut v, t, "quote", quote, t.ink2) }
             ftll.design.paragraph(mut v, t, "text", comment.text, t.ink)
             if comment.parent.is_none() {

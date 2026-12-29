@@ -676,6 +676,9 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             }
             let .Text(value) = event else { continue }
             let action: Action = if value == "new-window" { .Open(focused) }
+                else if value == "swarm.start" { .Page { id: focused, msg: .Hub(.Command(12)) } }
+                else if value == "swarm.open" { .Page { id: focused, msg: .Hub(.Command(1)) } }
+                else if value == "swarm.stop" { .Page { id: focused, msg: .Hub(.Command(13)) } }
                 else { continue }
             let _ = r.send(mut desk, focused, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
             r.wake_now()

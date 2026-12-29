@@ -90,6 +90,7 @@ pub extern service Cocoa {
     @c_symbol("ftll_enter") fn enter() -> std.ffi.CFn<fn(Object, Selector, Object) -> u64>
     @c_symbol("ftll_drop") fn drop() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
     @c_symbol("ftll_dock") fn dock() -> std.ffi.CFn<fn(Object, Selector, Object) -> Object>
+    @c_symbol("ftll_swarm") fn swarm() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("ftll_window") fn window() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
 }
 
@@ -151,6 +152,15 @@ pub fn menu_window(_receiver: Object, _cmd: Selector, _sender: Object) {
     provide { Cocoa } { Cocoa.push(queue(), ns(c"new-window")) }
 }
 
+@c_fn("ftll_swarm")
+pub fn menu_swarm(_receiver: Object, cmd: Selector, _sender: Object) {
+    provide { Cocoa } {
+        if cmd.raw == Cocoa.sel_register(c"ftllStartSwarm:").raw { Cocoa.push(queue(), ns(c"swarm.start")) }
+        else if cmd.raw == Cocoa.sel_register(c"ftllStopSwarm:").raw { Cocoa.push(queue(), ns(c"swarm.stop")) }
+        else { Cocoa.push(queue(), ns(c"swarm.open")) }
+    }
+}
+
 priv fn install_menus() -> bool needs { Cocoa } {
     let app = app_object()
     let delegate = Cocoa.delegate(app)
@@ -169,6 +179,12 @@ priv fn install_menus() -> bool needs { Cocoa } {
     for m in [first, menu] {
         let item = Cocoa.add(m, ns(c"New window"), action, ns(c"N"))
         Cocoa.target(item, delegate)
+    }
+    let actions = [Cocoa.sel_register(c"ftllStartSwarm:"), Cocoa.sel_register(c"ftllOpenSwarm:"), Cocoa.sel_register(c"ftllStopSwarm:")]
+    let titles = [ns(c"Start a swarm for this project"), ns(c"Open project overview"), ns(c"Stop the swarm")]
+    for i in 0..actions.len() {
+        if Cocoa.method(cls, actions[i], Cocoa.swarm().raw(), c"v@:@") == 0 { return false }
+        Cocoa.target(Cocoa.add(first, titles[i], actions[i], ns(c"")), delegate)
     }
     Cocoa.attach(app, selector, menu, 1)
     let .Some(win) = Cocoa.get_class(c"UiWinDelegate") else { return false }

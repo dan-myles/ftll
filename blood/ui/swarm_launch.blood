@@ -131,6 +131,7 @@ priv fn launch_done(mut app: App, serial: u64, reason: str) {
         return
     }
     let id = form.batch.clone()
+    swarm_board_stop(mut app)
     open_batch(mut app, move id)
     app.construct.swarm.group = 0
     app.construct.swarm.tab = 1

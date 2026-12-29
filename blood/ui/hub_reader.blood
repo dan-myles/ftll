@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub enum ReaderAction {
+    Blocks(u64)
+    Fold(u64)
+    JsonPage(u64)
     Quote(str)
     QuoteSelection
     Reply(Option<u64>)
@@ -34,12 +37,29 @@ priv struct ShareDetails {
 
 priv fn reader_action(mut app: App, move action: ReaderAction) {
     let r = app.hub.reader
-    if r.request != 0 { return }
+    if r.request != 0 && !(r.reading && action is .Version) { return }
     let project = app.hub.project.clone()
     let slug = r.slug.clone()
     let command: ftll.protocol.hub.artifact.Command = match move action {
         .Page(start) => { app.hub.reader.start = start; return }
         .Comments(start) => { app.hub.reader.first = start; return }
+        .Blocks(i) => {
+            if r.document is .Some(message) && i < message.blocks.len() { app.hub.reader.block = i }
+            return
+        }
+        .Fold(i) => {
+            if i < r.tree.lines.len() && !app.hub.reader.tree.open.remove(i) { let _ = app.hub.reader.tree.open.insert(i) }
+            return
+        }
+        .JsonPage(i) => {
+            if i == 0 {
+                if (try app.hub.reader.tree.back.pop()) is .Ok(prev) { app.hub.reader.tree.start = prev }
+            } else if i < r.tree.lines.len() {
+                app.hub.reader.tree.back.push(r.tree.start)
+                app.hub.reader.tree.start = i
+            }
+            return
+        }
         .Quote(text) => { app.hub.reader.quote = move text; app.hub.reader.occurrence = .None; return }
         .QuoteSelection => {
             if !r.source { return }
@@ -53,7 +73,7 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
             let selected: Option<str> = .None
             let _ = draft_apply(mut app.hub.reader.selection.file, .Copy(false), mut selected)
             let .Some(text) = selected else { return }
-            let quote = std.text.join(std.text.split_whitespace(text), " ")
+            let quote = ftll.protocol.hub.artifact.selected_text(app.hub.reader.kind, app.hub.reader.text, offset, offset + text.len())
             if quote.is_empty() || quote.len() > ftll.protocol.hub.artifact.MAX_QUOTE {
                 app.hub.problem = "Select a shorter passage with some text."
                 return
@@ -61,7 +81,7 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
             let matches = ftll.protocol.hub.artifact.places(app.hub.reader.kind, app.hub.reader.text, quote)
             let occurrence = for i in 0..matches.len() {
                 if matches[i].start >= offset && matches[i].end <= offset + text.len() { break i.to_u32() }
-            } else { app.hub.problem = "Select text without Markdown formatting."; return }
+            } else { app.hub.problem = "Select a passage that appears in this version."; return }
             app.hub.reader.occurrence = .Some(occurrence)
             app.hub.reader.quote = move quote
             app.hub.reader.parent = .None

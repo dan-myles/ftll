@@ -404,7 +404,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 if app.construct.active { canvas_captains(mut app.construct.session.state.live, app.construct.hubs, value) }
                 app.construct.history.dirty = true
                 app.construct.hubs = value.clone()
-                if !app.construct.active { batch_report(mut app) }
+                if !app.construct.active { follow_crew_issues(mut app); batch_report(mut app) }
             }
             if id == app.construct.queue_feed && item is .Plain(.Queue { value }) && !app.construct.pending.is_empty() {
                 for key in app.construct.pending.keys() {
@@ -477,6 +477,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 if !app.construct.swarm.creating { app.construct.swarm.creating_id = 0; return }
                 app.construct.swarm.creating = false
                 app.construct.swarm.selected = app.construct.swarm.destination.clone()
+                follow_crew_issues(mut app)
                 for cap in app.construct.hubs.captains {
                     if cap.id.value == app.construct.swarm.selected && cap.thread.is_some() { app.watch = cap.thread.clone() }
                 }

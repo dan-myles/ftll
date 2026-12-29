@@ -1,0 +1,94 @@
+namespace ftll.ui
+
+// Precompute subtree ends once per version. A folded branch is one step
+// regardless of the number of children under it.
+priv struct JsonLine { depth: u64, label: str, next: u64 }
+priv struct JsonTree {
+    lines: Vec<JsonLine> = []
+    open: Set<u64> = Set.new()
+    start: u64 = 0
+    back: Vec<u64> = []
+}
+
+priv fn json_branch(mut tree: JsonTree, value: std.json.Value, depth: u64, move name: str) {
+    let index = tree.lines.len()
+    if value is .Object { keys, .. } { name.push("Object · ${keys.len()}") }
+    else if value is .List { items } { name.push("Array · ${items.len()}") }
+    else { name.push(value.encode()) }
+    tree.lines.push(JsonLine { depth, label: move name, next: index + 1 })
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() { json_branch(mut tree, values[i], depth + 1, "${keys[i]}: ") }
+        }
+        .List { items } => {
+            for i in 0..items.len() { json_branch(mut tree, items[i], depth + 1, "[$i] ") }
+        }
+        _ => ()
+    }
+    tree.lines[index].next = tree.lines.len()
+}
+
+priv fn json_artifact(mut v: ui.View<Msg>, t: ftll.design.Theme, tree: JsonTree) {
+    let i = tree.start
+    let count: u64 = 0
+    while i < tree.lines.len() && count < 80 {
+        let row = tree.lines[i]
+        let open = tree.open.contains(i)
+        let branch = row.next > i + 1
+        v.row("json-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.spacer("indent", .Fixed(std.num.min(row.depth, 10).to_f32() * 12.0), .Hug)
+            if branch {
+                icon_button(mut v, t, "fold", if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT },
+                    if open { "Collapse ${row.label}" } else { "Expand ${row.label}" }, .Hub(.Reader(.Fold(i))))
+            }
+            ftll.design.paragraph(mut v, t, "value", row.label, t.ink, ftll.design.TEXT_CODE)
+        }
+        i = if open { i + 1 } else { row.next }
+        count += 1
+    }
+    if !tree.back.is_empty() { ftll.design.button(mut v, t, "earlier", "Previous values", .Hub(.Reader(.JsonPage(0)))) }
+    if i < tree.lines.len() { ftll.design.button(mut v, t, "later", "More values", .Hub(.Reader(.JsonPage(i)))) }
+}
+
+priv fn artifact_markdown(mut v: ui.View<Msg>, t: ftll.design.Theme, message: Message, width: f32, start: u64) {
+    if start >= 80 { ftll.design.button(mut v, t, "earlier", "Previous blocks", .Hub(.Reader(.Blocks(start - 80)))) }
+    let end = std.num.min(message.blocks.len(), start + 80)
+    for i in start..end {
+        let block = message.blocks[i]
+        if block.kind == .Rule { ftll.design.rule(mut v, t, "rule-$i"); continue }
+        if styled_text(block.kind) && !block.spans.is_empty() && !block.text.contains("\n") && block.kind != .Table {
+            let runs: Vec<ftll.design.RichRun> = []
+            for span in block.spans {
+                runs.push(ftll.design.RichRun { text: block.text[span.start..span.end].clone(), role: rich_role(block, span.tone) })
+            }
+            ftll.design.prose(mut v, t, "body-$i", std.num.max(100.0, width - 64.0), runs)
+            continue
+        }
+        let font = match block.kind {
+            .Code => ftll.design.TEXT_CODE
+            .Heading => ftll.design.TEXT_READ_STRONG
+            _ => ftll.design.TEXT_READ
+        }
+        ftll.design.paragraph(mut v, t, "block-$i", block.text, if block.kind == .Quote { t.ink2 } else { t.ink }, font)
+    }
+    if end < message.blocks.len() { ftll.design.button(mut v, t, "later", "More blocks", .Hub(.Reader(.Blocks(end)))) }
+}
+
+priv fn artifact_checkout(mut app: App, reference: ftll.protocol.hub.artifact.Reference) {
+    if app.thread != reference.thread || files_dirty(app) { return }
+    stop_grep(mut app)
+    let scope = ftll.protocol.FilesScope.Thread(reference.thread.clone())
+    app.files.browser = Browser { scope: .Some(scope.clone()), revision: app.files.browser.revision + 1,
+        pending_path: reference.path.clone(), line: reference.line ?? 0 }
+    app.nav.panel = .Some(Route { area: .Files, place: .Panel, path: "result" })
+    file_query(mut app, .Read { scope, path: reference.path.clone() })
+}
+
+priv fn reader_document(mut reader: Reader) {
+    if reader.kind == .Json && (try std.json.Value.parse(reader.text)) is .Ok(value) {
+        json_branch(mut reader.tree, value, 0, "")
+        let _ = reader.tree.open.insert(0)
+    } else if reader.kind == .Markdown && !reader.text.is_empty() {
+        reader.document = .Some(markdown(reader.text))
+    }
+}

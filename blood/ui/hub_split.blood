@@ -24,7 +24,10 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
                 if count == 3 { break }
             }
             hub_alert(mut v, t, hub)
+            hub_activity(app, mut v, hub, "usage")
+            project_batch_cards(app, mut v, hub.project)
             hub_workers(app, mut v, hub)
+            ftll.design.button(mut v, t, "automations", "Automations", .Navigate(Route { area: .Hub, path: "automations" }))
             if hub.pm is .Some(pm) && pm == app.thread {
                 ftll.design.row(mut v, t, "model", "Model", ftll.design.Row { meta: app.models.id.clone() })
                 v.on_click(.Picker(.Model))

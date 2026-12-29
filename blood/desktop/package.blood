@@ -94,6 +94,7 @@ Package {
             "ftll_drop",
             "ftll_dock",
             "ftll_window",
+            "ftll_swarm",
         ]
     }
 }

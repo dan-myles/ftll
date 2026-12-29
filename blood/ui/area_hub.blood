@@ -20,6 +20,7 @@ pub struct HubArea {
     memory: ProjectMemory = ProjectMemory {}
     board: ProjectBoard = ProjectBoard {}
     release: Vec<ui.ImageId> = []
+    checkout: Option<ftll.protocol.hub.artifact.Reference> = .None
     reader: Reader = Reader {}
     libraries: Vec<str> = []
     library_request: Vec<str> = []
@@ -64,6 +65,7 @@ pub enum HubMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Checkout
     Reader(ReaderAction)
     Artifact(str)
     Libraries(u64)
@@ -248,6 +250,18 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 artifact_request(mut app, move cmd)
             }
         }
+        .Checkout => {
+            let .Some(reference) = app.hub.reader.reference.clone() else { return }
+            if files_dirty(app) { app.hub.problem = "Save or discard the open file draft first."; return }
+            if app.side.list.index.lookup(reference.thread) is .Some(i) && app.side.list.rows[i].data.machine is .Some(machine) && machine != reference.machine {
+                app.hub.problem = "The publisher’s checkout is on a different machine."
+                return
+            }
+            let current = reference.thread == app.thread
+            watch_thread(mut app, reference.thread.clone(), mut cmds)
+            if current { artifact_checkout(mut app, reference) }
+            else { app.hub.checkout = .Some(move reference) }
+        }
         .Reader(action) => reader_action(mut app, move action)
         .Artifact(slug) => {
             let cmd = ftll.protocol.hub.artifact.Command.Read { project: app.hub.project.clone(), slug: move slug }
@@ -299,6 +313,12 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 cmds.send(.Navigate(Route { area: .Hub, path }))
                 return
             }
+            if code == 12 || code == 13 {
+                if app.hub.project.value.is_empty() || app.connection != "Connected" { return }
+                let enabled = for hub in app.hub.snapshot.hubs { if hub.project == app.hub.project { break hub.enabled } } else { false }
+                if code == 13 && !enabled { return }
+            }
+            if code == 1 && app.hub.project.value.is_empty() { return }
             if code == 12 { cmds.send(.Hub(.Start(app.hub.project.clone()))); return }
             if code == 13 {
                 let _ = area_request(mut app, .Hub, .Hub(.Disable { project: app.hub.project.clone() }))
@@ -353,10 +373,10 @@ priv fn hub_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     if !enabled && !project.value.is_empty() && app.connection == "Connected" {
         entries.push(CommandEntry { id: "swarm.start", title: "Start a swarm for this project", command: .Area(.Hub, 12) })
     }
-    if inside && app.connection == "Connected" {
+    if enabled && app.connection == "Connected" {
+        entries.push(CommandEntry { id: "swarm.stop", title: "Stop the swarm", command: .Area(.Hub, 13) })
         for hub in app.hub.snapshot.hubs {
-            if hub.project != app.hub.project || !hub.enabled { continue }
-            entries.push(CommandEntry { id: "swarm.stop", title: "Stop the swarm", command: .Area(.Hub, 13) })
+            if !inside || hub.project != project || !hub.enabled { continue }
             entries.push(CommandEntry { id: "swarm.dream", title: "Dream now", command: .Area(.Hub, 14) })
             entries.push(CommandEntry { id: "swarm.batch", title: "Start a batch", command: .Area(.Hub, 11) })
             if hub.paused { entries.push(CommandEntry { id: "swarm.resume", title: "Resume the swarm", command: .Area(.Hub, 10) }) }
@@ -378,7 +398,16 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
                 app.hub.feed = id
             }
         }
-        .Thread(snapshot) => remember_turns(mut app.hub.activity, snapshot)
+        .Thread(snapshot) => {
+            remember_turns(mut app.hub.activity, snapshot)
+            if snapshot.thread.id == app.thread && app.hub.checkout.is_some() {
+                let target = std.mem.replace(mut app.hub.checkout, .None)
+                if target is .Some(reference) && reference.thread == app.thread {
+                    if snapshot.thread.machine == .Some(reference.machine.clone()) { artifact_checkout(mut app, reference) }
+                    else { app.problem = "The publisher’s checkout is on a different machine." }
+                }
+            }
+        }
         .Sidebar(record) => {
             if record.event is .Core(.ProjectUpdated { project }) && project.id == app.hub.project {
                 app.hub.name = project.name.clone()

@@ -5,10 +5,10 @@ Paths in the first column are relative to `native/crates/ftll-ui/src`. Complete 
 | Rust | Blood | Coverage and remaining gaps |
 | --- | --- | --- |
 | home.rs | home.blood | Home has no connection pause control. Retry, machine setup, the first-contact deadline, project and thread creation, activity and queue links are available. |
-| hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood, settings_fleet.blood | Project menus start or open a swarm. Settings and the palette start and stop it. Dream now starts a run. The active orchestrator’s model picker updates both the thread and swarm. |
+| hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood, settings_fleet.blood | Project menus start or open a swarm. Settings, the palette and the macOS app menu offer Start, Open and Stop. The chat panel shows daily activity, board counts and spend by role. Dream now starts a run. The active orchestrator’s model picker updates both the thread and swarm. |
 | hub/scenes.rs | hub_scenes.blood | Complete for named Home and hub reference scenes, including split chat. Visual parity has not been verified across every state. |
 | hub/board | hub_board.blood, hub_board_keys.blood, hub_editor.blood | Complete. Includes paging, sorting, filtering, linked tasks and artifacts, review, drag with stale checks, keyboard moves, drafts and replies. Review feedback is tied to the task, round, request and task timestamp seen when typing began. |
-| hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_libraries.blood, hub_bridge.blood | Quoting across Markdown markup may require selecting the source or entering the quote manually. |
+| hub/artifacts | hub_artifacts.blood, hub_document.blood, hub_reader.blood, hub_studio.blood, hub_libraries.blood, hub_bridge.blood | Source selections quote visible Markdown text across formatting. Comments flag missing passages and link to the original version. JSON branches fold and file references open the publisher’s checkout. |
 | hub/memory.rs, hub/memory | hub_memory.blood, hub_editor.blood | Complete. Includes habits, requests, multiline editing, selection, undo, redo, concurrent version comparison, revision diffs and guarded restore. |
 | hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_activity.blood, hub_dream.blood | Tool history is limited to loaded thread data. Older unloaded tool calls are absent. Wake and usage summaries, dream schedules, run review and revert use project snapshots. |
 | hub/outbox.rs | hub_inbox.blood, decision_view.blood, area_files.blood | Project questions use shared Inbox origin labels. They lack the dedicated “project swarm asks” attribution. |
@@ -51,3 +51,5 @@ The swarm chat uses the shared right panel, with different width limits from Run
 different spacing and controls.
 
 The hub title opens project identity. The Swarms sidebar sorts ranked projects first and sends the new order on drop. Desktop reports foreground presence once a minute for catch-up briefs. The palette opens Automations or its new-rule editor without replacing a draft already open there. Live drag, return from an extended absence and real scheduled delivery have not been checked together.
+
+A scripted OpenCode worker published Markdown, JSON, a PNG and code and file references through a live Blood service. The reader opened both references, jumped to line 2 for code, expanded a JSON branch and displayed the decoded image. A selection spanning bold text and a link produced “First bold and docs”. The review showed the missing passage on version 2 and ignored a late reply for version 1. A separate AppKit probe activated all three swarm menu items and observed their desktop events.

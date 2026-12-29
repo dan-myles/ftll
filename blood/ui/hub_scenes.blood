@@ -343,10 +343,12 @@ priv fn artifact_fixture(mut app: App, name: str) {
   "regressions": [],
   "notes": ["release build", "wgpu metal backend", "1180x760 window"]
 }"# }
+        reader_document(mut app.hub.reader)
         return
     }
     app.hub.reader = Reader { title: "Login page plan", slug: "login-plan", version: 3,
         text: "# Login page plan\n\nWe ship the login page first, then the session API. The page posts to `/api/session` and keeps the old `/signin` URL working.\n\n## Steps\n\n- Build the form with the design tokens; no new components.\n- Rate-limit failed sign-ins: five a minute for each address.\n- Keep the remember-me box off by default.\n\n## Open questions\n\nPasskeys can wait for the second version. Magic links stay out: they need an email provider." }
+    reader_document(mut app.hub.reader)
     app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 1, version: 2, actor: .User, at_: 5280000,
         anchor: .Text { quote: "Rate-limit failed sign-ins: five a minute for each address" }, text: "Five feels tight for shared offices. Per address and account?" })
     app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 2, parent: .Some(1), version: 3, actor: .Worker, at_: 5700000,

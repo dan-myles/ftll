@@ -58,6 +58,17 @@ priv fn drawn(kind: Kind, text: str) -> Drawn {
     out
 }
 
+// Project a source selection through the same mapping used to locate comments.
+// A slice parsed on its own loses context inside links and list markers.
+pub fn selected_text(kind: Kind, text: str, start: u64, end: u64) -> str {
+    let source = drawn(kind, text)
+    let first: u64 = 0
+    while first < source.offsets.len() && source.offsets[first] < start { first += 1 }
+    let last = first
+    while last < source.offsets.len() && source.offsets[last] < end { last += 1 }
+    source.text[first..last].trim()
+}
+
 pub fn places(kind: Kind, text: str, quote: str) -> Vec<Passage> {
     let clean = std.text.join(std.text.split_whitespace(quote), " ")
     if clean.is_empty() { return [] }

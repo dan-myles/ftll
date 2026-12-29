@@ -36,6 +36,7 @@ pub enum SwarmMsg {
     Group(u64)
     Filter(u64)
     Select(str)
+    Issues(u32)
     Tab(u64)
     Batch(str)
     CancelBatch(str)
@@ -79,6 +80,14 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             for cap in app.construct.hubs.captains {
                 if cap.id.value == app.construct.swarm.selected && cap.thread.is_some() { app.watch = cap.thread.clone() }
             }
+        }
+        .Issues(offset) => {
+            if app.construct.swarm.tab != 3 { return }
+            let .Some(page) = app.construct.swarm.board else { return }
+            let view_ = page.view.clone()
+            view_.offset = offset
+            swarm_board_stop(mut app)
+            app.construct.swarm.board_feed = area_follow(mut app, .Construct, .SubscribeBoard { view_: move view_ })
         }
         .Tab(i) => {
             swarm_board_stop(mut app)
@@ -199,6 +208,20 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             cmds.send(.Construct(.Swarm(.Select(""))))
         }
         .Pause(project, paused, expected_revision) => { let _ = area_request(mut app, .Construct, .Hub(.Pause { project, paused, expected_revision })) }
+    }
+    follow_crew_issues(mut app)
+}
+
+priv fn follow_crew_issues(mut app: App) {
+    let page = app.construct.swarm
+    if page.board_feed != 0 || page.selected.is_empty() || (page.tab != 0 && page.tab != 4) { return }
+    for cap in app.construct.hubs.captains {
+        if cap.id.value != page.selected { continue }
+        let query = ftll.protocol.hub.board.BoardView.tasks(cap.project, 5)
+        query.status = .Some(.InProgress)
+        query.labels = [cap.label()]
+        app.construct.swarm.board_feed = area_follow(mut app, .Construct, .SubscribeBoard { view_: move query })
+        return
     }
 }
 

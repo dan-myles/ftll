@@ -4,9 +4,12 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     let t = app.theme
     if path == "usage" {
         let m = hub.metrics
-        ftll.design.heading(mut v, t, "title", "Usage", "Last 24 hours")
-        ftll.design.paragraph(mut v, t, "counts", "${m.wakes_day} wakes · ${m.finished_day} finished · ${m.failed_day} failed", t.ink)
-        ftll.design.paragraph(mut v, t, "tasks", "${m.tasks_open} open tasks · ${m.tasks_done} done", t.ink2)
+        ftll.design.heading(mut v, t, "usage-title", "Last 24 hours")
+        let wakes = if m.wakes_day == 1 { "1 wake" } else { "${m.wakes_day} wakes" }
+        ftll.design.paragraph(mut v, t, "counts", "$wakes · ${m.finished_day} finished · ${m.failed_day} failed", t.ink)
+        ftll.design.paragraph(mut v, t, "tasks", "Board · ${m.tasks_open} open · ${m.tasks_done} done", t.ink2)
+        ftll.design.label(mut v, t, "spend", "Spend by role", ftll.design.TEXT_UI_STRONG, t.ink)
+        if m.usage.is_empty() { ftll.design.paragraph(mut v, t, "none", "No recorded spend.", t.ink2) }
         for i in 0..m.usage.len() {
             let usage = m.usage[i]
             let title = match usage.role {
@@ -16,8 +19,9 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
                 .Some(.Dream) => "Dream"
                 .None => "Other"
             }
+            let runs = if usage.runs == 1 { "1 run" } else { "${usage.runs} runs" }
             ftll.design.row(mut v, t, "usage-$i", title, ftll.design.Row {
-                detail: "${usage.runs} runs · ${usage.input} input · ${usage.output} output", meta: "USD ${usage.cost}"
+                detail: "$runs · ${usage.input} input · ${usage.output} output", meta: usage_cost(usage.cost)
             })
         }
         return

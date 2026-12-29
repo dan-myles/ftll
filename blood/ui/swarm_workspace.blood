@@ -42,7 +42,7 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
                 if owner is .Named { tabs.push(2) }
                 tabs.push(1)
                 if panel == 0.0 || page.tab == 4 { tabs.push(4) }
-                let labels = ["Chat", "Batches", "Drive", "Board", "Overview"]
+                let labels = ["Chat", "Batches", "Drive", if owner is .Named { "Issues" } else { "Board" }, "Overview"]
                 let values = [labels[i].clone() for i in tabs]
                 let active = for i in 0..tabs.len() { if tabs[i] == page.tab { break i } } else { 0 }
                 ftll.design.tabs(mut v, t, "pages", values, active, |i| .Construct(.Swarm(.Tab(tabs[i]))))
@@ -62,7 +62,10 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
                     else if page.tab == 4 { swarm_overview(app, mut v, project, owner, lead, crew, goal, paused, revision, archived, repos) }
                     else if page.tab == 3 {
                         if page.board is .Some(board) {
-                            for task in board.tasks { ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { meta: task.status.words() }) }
+                            crew_tasks(mut v, t, board)
+                            if board.view.offset > 0 { ftll.design.button(mut v, t, "prev", "Previous tasks", .Construct(.Swarm(.Issues(board.view.offset - board.view.limit)))) }
+                            let next = board.view.offset + board.view.limit
+                            if next < board.total { ftll.design.button(mut v, t, "more", "More tasks", .Construct(.Swarm(.Issues(next)))) }
                             if board.tasks.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No tasks yet.", t.ink2) }
                         } else { ftll.design.paragraph(mut v, t, "loading", "Loading board…", t.ink2) }
                     } else if page.tab == 1 || lead.is_none() {
@@ -134,6 +137,10 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
             v.on_click(.Construct(.Swarm(.Batch(batch.id.value.clone()))))
         }
     }
+    if owner is .Named && (app.construct.swarm.tab == 0 || app.construct.swarm.tab == 4) && app.construct.swarm.board is .Some(board) && board.total > 0 {
+        ftll.design.button(mut v, t, "issues", "In progress · ${board.total}", .Construct(.Swarm(.Tab(3))))
+        crew_tasks(mut v, t, board)
+    }
     let summary = if crew.len() == 1 { "1 agent" } else { "${crew.len()} agents" }
     if owner is .Named { captain } {
         for cap in app.construct.hubs.captains {
@@ -167,5 +174,16 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
             ftll.design.button(mut v, t, "delete", "Delete…", .Construct(.Captain(.Leave(captain.clone(), true))), ftll.design.Button { tone: .Quiet })
         }
         ftll.design.button(mut v, t, "settings", "Swarm settings", .Construct(.Captain(.Edit(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
+    }
+}
+
+priv fn crew_tasks(mut v: ui.View<Msg>, t: ftll.design.Theme, board: ftll.protocol.hub.board.BoardPage) {
+    for task in board.tasks {
+        let detail = if task.lease is .Some(lease) { "${lease.title} · ${lease.machine.value}" } else { task.status.words() }
+        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail })
+        if task.lease is .Some(lease) {
+            v.on_click(.WatchThread(lease.thread.clone()))
+            v.describe_click_label("Open ${lease.title} working on ${task.title}")
+        }
     }
 }

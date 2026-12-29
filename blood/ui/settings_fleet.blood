@@ -47,6 +47,7 @@ priv fn swarms_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftl
             ftll.design.switch(mut v, t, "messages", "Allow messages to $name", allow, .Preferences(.Swarm(.Configure {
                 project: project.clone(), settings: ftll.protocol.hub.project.Settings { accept_messages: .Some(!allow) }
             })))
+            if enabled { ftll.design.button(mut v, t, "open", "Open", .Hub(.Project(project.clone()))) }
             ftll.design.button(mut v, t, "toggle", if enabled { "Stop swarm" } else { "Start swarm" }, .Preferences(.Swarm(move command)))
         }
     }
