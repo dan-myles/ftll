@@ -57,9 +57,8 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
                 info.counts.push((diff.additions.to_u64(), diff.deletions.to_u64()))
                 info.added += diff.additions.to_u64()
                 info.removed += diff.deletions.to_u64()
-
             }
-            if !diffs.is_empty() { info.result = ""; return file_changes(item,diffs,move info) }
+            if !diffs.is_empty() { return file_changes(item,diffs,move info) }
             if !failed && !running { info.paths.push(path.clone()) }
             if detail.is_empty() { detail = path.clone() }
         }
@@ -92,12 +91,20 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
                     let edit = name == "edit" || name == "write"
                     info.glyph = if edit { ftll.design.GLYPH_PENCIL } else { ftll.design.GLYPH_FILE_TEXT }
                     verb = if edit { if running { "Editing" } else { "Edited" } } else if running { "Reading" } else { "Read" }
-                    target = call_argument(args, ["filePath", "file_path", "path"])
+                    let path = call_argument(args, ["filePath", "file_path", "path"])
+                    for part in path.split("/") { if !part.is_empty() { target = part.clone() } }
+                    if !edit && !running && !failed { info.result = "1 file" }
                 }
                 "grep" | "search" => {
                     info.glyph = ftll.design.GLYPH_SEARCH
                     verb = if running { "Searching" } else { "Searched" }
                     target = call_argument(args, ["pattern", "query"])
+                    if !running && !failed && metadata is .Some(raw) {
+                        let meta = std.json.Value.parse(raw.text) ?? .Null
+                        if meta.get_view("matches") is .Some(value) && value.as_u64() is .Some(matches) {
+                            info.result = if matches == 1 { "1 match" } else { "$matches matches" }
+                        }
+                    }
                     let path = call_argument(args, ["path", "include"])
                     if !path.is_empty() { target.push(" in $path") }
                 }
@@ -120,8 +127,8 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
         }
         _ => return single(Line { text: "" })
     }
-    if item.started_at is .Some(start) && item.ended_at is .Some(end) && end > start {
-        info.result.push(" · ${elapsed_work(end - start)}")
+    if info.result == "Done" && item.started_at is .Some(start) && item.ended_at is .Some(end) && end > start {
+        info.result = elapsed_work(end - start)
     }
     if target.starts_with("/") && !(item.body is .CommandExecution) {
         let components = target.split("/")
@@ -170,12 +177,12 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
     let i = first
     while i < end {
         if t.messages[i].reply.is_some() { reply = i }
-        if t.messages[i].blocks.len() != 1 || t.messages[i].blocks[0].fold_end != 0 || t.messages[i].blocks[0].call.is_none() { i += 1; continue }
+        if t.messages[i].blocks.is_empty() || t.messages[i].blocks[0].fold_end != 0 || t.messages[i].blocks[0].call.is_none() { i += 1; continue }
         let row = i
         let failed = false
         let calls: u64 = 0
         while i < end {
-            if t.messages[i].blocks.len() != 1 { break }
+            if t.messages[i].blocks.is_empty() || t.messages[i].blocks[0].fold_end != 0 { break }
             let .Some(call) = t.messages[i].blocks[0].call else { break }
             failed = failed || call.failed
             if call.operation { calls += 1 }
@@ -236,9 +243,9 @@ priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: 
         ftll.design.icon(mut v, "mark", info.glyph, t.ink2)
         v.spacer("fill", .Fill, .Hug)
         if !info.result.is_empty() && !line.expanded {
-            ftll.design.label(mut v, t, "result", info.result, ftll.design.TEXT_CAPTION, if info.failed { t.failure } else { t.ink2 })
+            ftll.design.label(mut v, t, "result", info.result, ftll.design.TEXT_CAPTION, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
         }
-        if !line.detail.is_empty() || line.fold_end > 0 {
+        if !line.detail.is_empty() || line.fold_end > 0 || line.kind == .Disclosure {
             ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, t.ink3)
         }
     }

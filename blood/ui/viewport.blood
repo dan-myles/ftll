@@ -239,7 +239,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 }), ftll.design.Button { tone: .Quiet })
             }
         }
-        if line.review.is_none() && (line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || (line.kind == .Command && line.passed)) {
+        if line.review.is_none() && ((line.kind == .Disclosure && line.call.is_none()) || line.kind == .Thought || line.kind == .Quote || (line.kind == .Command && line.passed)) {
             v.row("status", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: w.paragraph_gap } }) { mut v =>
                 if line.kind == .Disclosure || line.kind == .Thought {
                     ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)

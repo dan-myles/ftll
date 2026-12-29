@@ -94,10 +94,19 @@ priv fn lifecycle(mut t: Transcript, id: ftll.protocol.RunId, status: ftll.proto
 
 priv fn file_changes(item: ftll.protocol.TurnItem, diffs: Vec<ftll.protocol.FilePatch>, move info: Call) -> Message {
     let m = Message {}
+    let title = match item.status { .Running => "Editing", .Failed => "Failed to edit", .Completed => "Edited" }
+    for i in 0..std.num.min(3u64,diffs.len()) {
+        let name = diffs[i].path.clone()
+        for part in diffs[i].path.split("/") { if !part.is_empty() { name = part.clone() } }
+        title.push(if i == 0 { "  " } else { ", " })
+        title.push(name)
+    }
+    info.result = if diffs.len() == 1 { "+${info.added}  −${info.removed}" } else { "${diffs.len()} files" }
+    m.push(Line { text: move title, kind: .Disclosure, call: .Some(move info), expanded: true })
     for i in 0..diffs.len() {
         let diff = diffs[i]
         let title = "${diff.path}   +${diff.additions}  −${diff.deletions}"
-        m.push(Line { text: title, kind: .Command, review: item.run.clone(), call: if i == 0 { .Some(info.clone()) } else { .None } })
+        m.push(Line { text: title, kind: .Command, review: item.run.clone() })
         let index = patch_index(diff.patch)
         if index.lines.is_empty() { m.push(Line { text: diff.patch.clone(), kind: .Code }); continue }
         let fold = m.blocks.len() + 14
@@ -116,5 +125,8 @@ priv fn file_changes(item: ftll.protocol.TurnItem, diffs: Vec<ftll.protocol.File
             disclose(mut m,fold)
         }
     }
+    m.push(Line { text: "" })
+    m.blocks[0].until = m.blocks.len()
+    disclose(mut m,0)
     move m
 }

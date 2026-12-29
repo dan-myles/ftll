@@ -43,7 +43,7 @@ priv fn code_step(mut s: ftll.protocol.ThreadSnapshot, age: i64, duration: i64, 
 priv fn code_conversation(mut s: ftll.protocol.ThreadSnapshot, name: str) {
     code_step(mut s, 68, 8)
     sample_item(mut s, .UserMessage { text: "Where are streamed replies batched, and how often do they flush?" })
-    sample_item(mut s, .Tool { name: "grep", input: r#"{"pattern":"Coalescer"}"# })
+    sample_item(mut s, .Tool { name: "grep", input: r#"{"pattern":"Coalescer"}"#, metadata: .Some(ftll.protocol.JsonValue { text: r#"{"matches":4}"# }) })
     sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"native/crates/ftll-opencode/src/coalesce.rs"}"# })
     sample_reply(mut s, "OpenCode batches text in ftll-opencode before it reaches the daemon. The event pump flushes every 33 ms, or about two frames at 60 Hz.")
     if name == "code-idle" {
@@ -143,7 +143,7 @@ priv fn code_scene(mut app: App, name: str) -> bool {
         app.git.pending = .Some(1)
         git_area_receive(mut app, .Reply(1, .Core(.Diff { diff: ftll.protocol.Diff { kind: .Uncommitted, from_: "before", to: "after", files } })))
         if name == "code-changes" { app.nav.panel = .Some(Route { area: .Git, place: .Panel }) }
-        else { fold_calls(mut app.transcript, 1) }
+        else { toggle_detail(mut app.transcript, Point { row: 3, block: 0 }) }
     }
     true
 }
