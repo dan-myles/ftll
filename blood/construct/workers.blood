@@ -94,7 +94,8 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+    reload_listener(mut host, mut socket, mut listener)
     let waiting: Vec<Waiting> = []
     defer Vec.drain_with(move waiting) { move waiter => reject_waiter(move waiter) }
     let transport = Transport {}
@@ -192,6 +193,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             sweep = now + 30000000000
         }
         if now >= refresh {
+            reload_listener(mut host, mut socket, mut listener)
             let expired: Vec<(u64, u64)> = []
             for key in pending.keys_view() {
                 if pending.lookup(key) is .Some((_, end)) && (now >= end || !state.sessions.contains(key.0)) { expired.push(key) }
@@ -230,12 +232,18 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
     defer std.sync.Channel.close_drain(move results) { move done => erase_input(.Frame(move done.frame)) }
     let live = Live { calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
     defer shutdown_live(move live)
+    let stop = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move stop)
     scope {
+        let network = fork { run_network(listener, welcome, bridge, stop) }
+        defer std.tasks.Task.cancel(move network)
         let task = fork {
             std.tasks.for_n_bounded(HANDLER_LIMIT, HANDLER_LIMIT) { _ => handler(live, jobs, results, wake) }
         }
         defer std.tasks.Task.cancel(move task)
         defer {
+            stop.notify_all()
+            bridge.stop()
             live.calls.close()
             jobs.close()
             results.close()
