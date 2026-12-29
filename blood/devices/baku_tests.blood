@@ -16,3 +16,9 @@ test "only the pinned Baku installer runs and repeat setup does not run twice" {
         assert std.sys.Fs.read_text("$data/tools/baku/ran")? == "x\n"
     }
 }
+
+test "hardware labels only include the model family" {
+    let report = "{\"SPHardwareDataType\":[{\"machine_name\":\"MacBook Pro\",\"serial_number\":\"PRIVATE\"}]}"
+    assert family(report)? == "MacBook-Pro"
+    assert (try family("{\"SPHardwareDataType\":[{\"serial_number\":\"PRIVATE\"}]}")).is_err()
+}

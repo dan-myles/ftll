@@ -1,0 +1,106 @@
+namespace ftll.devices
+
+pub const REDETECT_SECONDS: u64 = 600
+
+priv fn probe(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 5000000000
+    let result: Option<std.sys.BytesOutput> = try std.sys.run_bytes(cmd, 1048576)
+    let .Some(out) = result else { return .None }
+    if out.timed_out || out.truncated || out.status != (.Code { code: 0 }) { return .None }
+    let text = std.text.from_utf8_lossy(out.stdout)
+    text.push(std.text.from_utf8_lossy(out.stderr))
+    .Some(text)
+}
+
+priv fn version(text: str, parts: u64) -> str {
+    let first: u64 = 0
+    while first < text.len() && !std.text.is_ascii_digit(text.byte(first)) { first += 1 }
+    let end = first
+    while end < text.len() && (std.text.is_ascii_digit(text.byte(end)) || text.byte(end) == 46) { end += 1 }
+    let result: Vec<str> = []
+    for part in text[first..end].clone().split(".") {
+        if !part.is_empty() { result.push(part.clone()) }
+        if result.len() == parts { break }
+    }
+    std.text.join(result, ".")
+}
+
+// The rest of the profiler report includes machine identifiers.
+priv fn family(report: str) -> str fails { std.json.Bad } {
+    let hardware = std.json.Cursor.new(report).field("SPHardwareDataType")?
+    let .Some(row) = hardware.next_elem()? else { return "" }
+    std.text.join(std.text.split_whitespace(row.field("machine_name")?.as_str()?), "-")
+}
+
+priv fn detect_android(mut labels: Vec<str>, home: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    for sdk in [std.sys.Env.var("ANDROID_HOME") ?? "", std.sys.Env.var("ANDROID_SDK_ROOT") ?? "",
+        "$home/Library/Android/sdk", "$home/Android/Sdk"] {
+        if sdk.is_empty() { continue }
+        let platforms = std.os.DirFd.open_dir_nofollow("$sdk/platforms") catch { std.os.Errno { .. } => continue }
+        defer platforms.close_quiet()
+        let newest: u64 = 0
+        for entry in platforms.list_dir() ?? [] {
+            if entry.name.starts_with("android-") {
+                let api = std.num.parse_u64(entry.name[8..entry.name.len()]) ?? 0
+                if api <= 4294967295 { newest = std.num.max(newest, api) }
+            }
+        }
+        if newest > 0 { labels.push("android-sdk=$newest") }
+        if (std.sys.Fs.exists("$sdk/emulator/emulator") ?? false) || (std.sys.Fs.exists("$sdk/emulator/emulator.exe") ?? false) {
+            labels.push("android-emulator")
+        }
+        break
+    }
+}
+
+pub fn baku_program(data: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("FTLL_BAKU_BIN") is .Some(bin) && !bin.is_empty() { return .Some(bin.clone()) }
+    let bins: Vec<str> = ["$data/tools/bin/ba"]
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+        if !dir.is_empty() { bins.push("$dir/ba") }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) { bins.push("$home/.local/bin/ba") }
+    for bin in bins { if std.sys.Fs.exists(bin) ?? false { return .Some(bin.clone()) } }
+    .None
+}
+
+pub fn detect(data: str) -> Vec<ftll.protocol.fleet.Label> needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Fs } {
+    let mac = std.os.target() == .MacOs
+    let arm = std.os.host_arch() == .Some(.Aarch64)
+    let labels: Vec<str> = [if mac { "os=macos" } else { "os=linux" }, if arm { "arch=arm64" } else { "arch=x86_64" }]
+    if mac {
+        let report = probe("/usr/sbin/system_profiler", ["SPHardwareDataType", "-detailLevel", "mini", "-timeout", "4", "-json"]) ?? ""
+        let model = family(report) ?? ""
+        if !model.is_empty() { labels.push("hardware=$model") }
+        if (probe("xcode-select", ["-p"]) ?? "").contains(".app/") {
+            for line in (probe("xcodebuild", ["-version"]) ?? "").lines() {
+                if line.starts_with("Xcode ") { labels.push("xcode=${line[6..line.len()].trim()}"); break }
+            }
+        }
+    }
+    detect_android(mut labels, std.sys.Env.var("HOME") ?? "")
+    if !mac || probe("/usr/libexec/java_home", []).is_some() {
+        labels.push("java=${version(probe("java", ["-version"]) ?? "", 1)}")
+    }
+    let tools: Vec<(str, str, u64)> = [("node", "node", 1), ("rustc", "rust", 2), ("swift", "swift", 2), ("simlock", "simlock", 3)]
+    for (program, key, parts) in tools {
+        let text = probe(program, ["--version"]) ?? ""
+        labels.push("$key=${version(text, parts)}")
+    }
+    if baku_program(data) is .Some(bin) {
+        if baku_version(probe(bin, ["--version"]) ?? "") is .Some(v) { labels.push("baku=$v") }
+    }
+    if (mac && arm) || (!mac && (probe("nvidia-smi", ["-L"]) ?? "").contains("GPU ")) { labels.push("gpu") }
+    labels.sort()
+    let found: Vec<ftll.protocol.fleet.Label> = []
+    for label in labels {
+        if ftll.protocol.fleet.Label.parse(label) is .Some(row) {
+            let item = row.clone()
+            item.detected = .Some(true)
+            found.push(item)
+        }
+    }
+    found
+}
