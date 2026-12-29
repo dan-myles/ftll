@@ -324,3 +324,26 @@ ftll.design.artwork(mut v, "ground", ground, width.to_f32())
 ```
 
 See `backdrop/construct` at 1180 by 760.
+
+## Rich text
+
+Use the same scaled font to measure and paint a run. All inline styles share
+the body line height. The chip and underline colours are clear when absent.
+
+```blood
+let body = ftll.design.rich_style(t, .Body)
+let title = ftll.design.rich_style(t, .Heading(depth))
+let code = ftll.design.rich_style(t, .InlineCode)
+let font = ftll.design.code_font(t, span.tone)
+let ink = ftll.design.code_ink(t, span.tone)
+```
+
+Use `.Strong`, `.Emphasis`, `.Link` and `.Quote` for the remaining prose roles.
+Headings take a one-based depth. `.Code` is the default for fenced blocks.
+The fixed Geist Mono instances omit programming ligatures to keep source
+columns stable in windows created through either `fonts` or `install`.
+
+The numbered files use the design weight in their names. To compensate for
+lighter CoreText rasterization on macOS, the static instances at 400 and above
+use a 45-unit optical adjustment for Geist and 65 for Geist Mono. Each has a
+distinct family and PostScript name. The upstream variable files are unchanged.

@@ -1,0 +1,45 @@
+namespace ftll.design
+
+@derive(Copy, Eq) pub enum RichRole { Body, Strong, Emphasis, InlineCode, Link, Code, Quote, Heading(u64) }
+
+pub struct RichStyle {
+    pub font: ui.Font
+    pub ink: ui.Color
+    pub chip: ui.Color
+    pub underline: ui.Color
+}
+
+// All inline styles share the same baseline pitch. The returned font is scaled.
+pub fn rich_style(t: Theme, role: RichRole) -> RichStyle {
+    let font = match role {
+        .Strong => TEXT_READ_STRONG
+        .Emphasis => ui.Font { face: 19, ..TEXT_READ }
+        .InlineCode => ui.Font { line_height: TEXT_READ.line_height, ..TEXT_CODE }
+        .Code => TEXT_CODE
+        .Heading(depth) => if depth <= 2 { TEXT_TITLE } else { TEXT_READ_STRONG }
+        _ => TEXT_READ
+    }
+    RichStyle {
+        font: t.font(font), ink: if role == .Quote { t.ink2 } else { t.ink },
+        chip: if role == .InlineCode { over(t.select, t.base) } else { ui.Color.clear() },
+        underline: if role == .Link { t.ink3 } else { ui.Color.clear() }
+    }
+}
+
+pub fn code_ink(t: Theme, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => t.syntax(.Keyword)
+        .StringLit => t.syntax(.String)
+        .Comment => t.syntax(.Comment)
+        .Number => t.syntax(.Number)
+        .Type => t.syntax(.Type)
+        .Operator | .Punctuation => t.syntax(.Plain)
+        .Addition => t.ok
+        .Deletion => t.failure
+        _ => t.ink
+    }
+}
+
+pub fn code_font(t: Theme, tone: syntax.Tone) -> ui.Font {
+    t.font(if tone == .Keyword { ui.Font { face: 34, ..TEXT_CODE } } else { TEXT_CODE })
+}
