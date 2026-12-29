@@ -1,0 +1,20 @@
+namespace ftll.ui
+
+test "Studio binds writes to the visible document and requires a store declaration" {
+    let app = App { theme: ftll.design.theme(true), project_id: ftll.protocol.ProjectId { value: "p" } }
+    app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+    let write = r#"{"v":1,"id":7,"op":"store.set","key":"name","value":"blue","project":"other","slug":"other"}"#
+    app.hub.studio = StudioPage { project: app.project_id.clone(), slug: "mine", html: "", topics: studio_topics("<meta name='ftll-data' content='threads'>") }
+    hub_message(mut app, 0, write)
+    assert app.area_ops.is_empty()
+    assert hub_posts(mut app).len() == 1
+    app.hub.generation = 1
+    app.hub.studio = StudioPage { project: app.project_id.clone(), slug: "mine", html: "", topics: studio_topics("<meta name='ftll-data' content='store threads'>") }
+    hub_message(mut app, 0, write)
+    hub_message(mut app, 1, r#"{"v":1,"op":"hub.wake"}"#)
+    hub_message(mut app, 1, r#"{"v":2,"op":"store.set","id":2,"key":"x"}"#)
+    assert app.area_ops.is_empty()
+    hub_message(mut app, 1, write)
+    assert app.area_ops.len() == 1
+    assert app.area_ops[0] is .Command(_, .Artifact(.Kv { project, slug, set: .Some(set) })) && project == app.project_id && slug == "mine" && set.key == "name"
+}

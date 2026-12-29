@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct HubArea {
+    reader: Reader = Reader {}
+    studio: StudioPage = StudioPage {}
+    generation: u64 = 0
     list: SideList = SideList {}
     home: HomeSummary = HomeSummary {}
     feed: u64 = 0
@@ -12,6 +15,10 @@ pub enum HubMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Artifact(str)
+    Studio(bool)
+    Comment(str)
+    Publish
     Wake
     Pause(bool, u64)
 }
@@ -20,8 +27,32 @@ pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) 
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Open(_) => { app.hub.problem = "" }
-        .Close(_) => ()
+        .Open(route) => {
+            app.hub.problem = ""
+            if route.path == "artifacts" {
+                app.hub.reader = Reader {}
+                let cmd = ftll.protocol.hub.artifact.Command.List { project: app.project_id.clone() }
+                artifact_request(mut app, move cmd)
+            }
+        }
+        .Artifact(slug) => {
+            let cmd = ftll.protocol.hub.artifact.Command.Read { project: app.project_id.clone(), slug: move slug }
+            artifact_request(mut app, move cmd)
+        }
+        .Studio(open) => {
+            if open { studio_open(mut app) }
+            else { app.hub.studio = StudioPage {}; app.hub.generation += 1 }
+        }
+        .Comment(text) => app.hub.reader.draft = move text
+        .Publish => {
+            let reader = app.hub.reader
+            if reader.request != 0 || reader.draft.is_empty() { return }
+            let cmd = ftll.protocol.hub.artifact.Command.Comment {
+                project: app.project_id.clone(), slug: reader.slug.clone(), version: reader.version, anchor: .Document, text: reader.draft.clone()
+            }
+            artifact_request(mut app, move cmd)
+        }
+        .Close(_) => { app.hub.studio = StudioPage {}; app.hub.generation += 1 }
         .Command(code) => cmds.send(.Navigate(Route { area: .Hub, path: if code == 0 { "home" } else { "overview" } }))
         .Wake => {
             let request = ftll.protocol.hub.Command.Wake { project: app.project_id.clone() }
@@ -51,11 +82,17 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         }
         .Sidebar(record) => {
             app.hub.list.record(record)
+            app.hub.studio.dirty = true
             app.hub.home = home_summary(app.hub.list)
         }
-        .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed { app.hub.snapshot = value.clone() }
+        .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed { app.hub.snapshot = value.clone(); app.hub.studio.dirty = true }
         .FeedStopped(id, reason) => if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
-        .Failed(_, reason) => app.hub.problem = reason.clone()
+        .Reply(serial, .Artifact(reply)) => artifact_reply(mut app, serial, reply)
+        .Failed(serial, reason) => {
+            if app.hub.reader.request == serial { app.hub.reader.request = 0 }
+            if app.hub.studio.calls.remove(serial) is .Some(id) { studio_error(mut app.hub.studio, id, reason) }
+            else { app.hub.problem = reason.clone() }
+        }
         _ => ()
     }
 }
@@ -78,12 +115,28 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         }
     }
     ftll.design.rule(mut v, t, "bar-rule")
+    if !home {
+        let paths = ["overview", "artifacts"]
+        let labels = ["Overview", "Artifacts"]
+        let current: u64 = 0
+        for i in 0..paths.len() { if route.path == paths[i] { current = i } }
+        v.row("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
+            ftll.design.tabs(mut v, t, "pages", labels, current) { i => .Navigate(Route { area: .Hub, path: paths[i].clone() }) }
+        }
+        ftll.design.rule(mut v, t, "tabs-rule")
+    }
+    if route.path == "artifacts" && !app.hub.studio.slug.is_empty() {
+        ftll.design.button(mut v, t, "close", "Close Studio", .Hub(.Studio(false)))
+        v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
+        v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height })
+        return
+    }
     v.scroll("hub-${route.path}", ui.Box { h: .Fill }) { mut v =>
         let pad = if v.width() < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
         v.col("content", ui.Box { gap: ftll.design.SPACE_X8, pad: ui.Insets.all(pad) }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
-            if home { home_view(app, mut v) } else { hub_overview(app, mut v) }
+            if home { home_view(app, mut v) } else if route.path == "artifacts" { artifact_view(app, mut v) } else { hub_overview(app, mut v) }
         }
     }
 }

@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    if name != "home" && name != "hub-overview" { return .None }
+    if name != "home" && name != "hub-overview" && name != "hub-artifacts" { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
     app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
@@ -26,5 +26,11 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     app.hub.list.load(shell)
     app.hub.home = home_summary(app.hub.list)
     app.hub.snapshot.hubs.push(move hub)
+    if name == "hub-artifacts" {
+        app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+        app.hub.reader.list.push(ftll.protocol.hub.artifact.Artifact {
+            slug: "board", title: "Project board", kind: .Html, version: 1, size: 64, actor: .Pm, created: 0, updated: 5700000
+        })
+    }
     .Some(move app)
 }

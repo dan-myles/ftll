@@ -1,0 +1,227 @@
+namespace ftll.ui
+
+@derive(Copy)
+pub struct StudioSlot { generation: u64, id: ui.Id }
+pub struct StudioDocument { html: str, bridge: str, cdns: Vec<str> = [] }
+
+priv struct StudioPage {
+    project: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
+    slug: str = ""
+    html: str = ""
+    topics: Vec<str> = []
+    height: f32 = 420.0
+    revision: u64 = 0
+    read: u64 = 0
+    store: str = ""
+    calls: Map<u64, u64> = Map.new()
+    posts: Vec<str> = []
+    sent: Map<str, str> = Map.new()
+    ready: bool = false
+    dirty: bool = true
+    dark: bool = false
+}
+
+priv fn studio_attr(tag: str, key: str) -> str {
+    let i: u64 = 0
+    while i < tag.len() {
+        let ch = tag.byte(i)
+        if ch == 34 || ch == 39 {
+            i += 1
+            while i < tag.len() && tag.byte(i) != ch { i += 1 }
+        } else if ch <= 32 && i + 1 + key.len() <= tag.len() && tag[i + 1..i + 1 + key.len()].clone().ascii_lower_str() == key {
+            i += 1 + key.len()
+            while i < tag.len() && tag.byte(i) <= 32 { i += 1 }
+            if i == tag.len() || tag.byte(i) != 61 { continue }
+            i += 1
+            while i < tag.len() && tag.byte(i) <= 32 { i += 1 }
+            if i == tag.len() { return "" }
+            let quote = tag.byte(i)
+            if quote == 34 || quote == 39 { i += 1 }
+            let start = i
+            while i < tag.len() {
+                if quote == 34 || quote == 39 {
+                    if tag.byte(i) == quote { break }
+                } else if tag.byte(i) <= 32 { break }
+                i += 1
+            }
+            return tag[start..i]
+        }
+        i += 1
+    }
+    ""
+}
+
+priv fn studio_topics(html: str) -> Vec<str> {
+    let topics: Vec<str> = ["theme"]
+    let lower = html.ascii_lower_str()
+    let start: u64 = 0
+    for part in lower.split("<meta") {
+        let pos = start
+        start += part.len() + 5
+        if pos == 0 { continue }
+        if part.is_empty() || part.byte(0) > 32 { continue }
+        let end = part.find(">") ?? part.len()
+        let tag = html[pos..pos + end].clone()
+        if studio_attr(tag, "name").clone().ascii_lower_str() != "ftll-data" { continue }
+        let content = studio_attr(tag, "content").clone()
+        let words = content.replace(",", " ")
+        for word in words.split(" ") {
+            if (word == "store" || word == "threads" || word == "swarm") && !topics.contains(word) { topics.push(word.clone()) }
+        }
+    }
+    topics
+}
+
+pub fn hub_studio(app: App) -> Option<StudioSlot> {
+    let page = app.hub.studio
+    if page.slug.is_empty() { return .None }
+    let .Some(route) = app.nav.page else { return .None }
+    if route.area != .Hub || route.path != "artifacts" || page.project != app.project_id ||
+        app.nav.sheet.is_some() || app.nav.panel.is_some() || app.preferences.open || app.palette.open || app.review.is_some() { return .None }
+    let id = ui.key("page").child("layers").child("shell").child("area-page").child("studio")
+    .Some(StudioSlot { generation: app.hub.generation, id })
+}
+
+@derive(std.Json)
+priv struct StudioThread {
+    id: ftll.protocol.ThreadId
+    title: str
+    status: ftll.protocol.ThreadStatus
+    updated_at: i64
+}
+
+@derive(std.Json)
+priv struct StudioSwarm {
+    project: str
+    state: Option<ftll.protocol.hub.project.HubState> = .None
+    threads: Map<str, u32> = Map.new()
+    waiting_on_you: u32 = 0
+    artifacts: u32 = 0
+    open_comments: u32 = 0
+}
+
+priv fn studio_data(app: App, page: StudioPage, topic: str) -> str {
+    if topic == "theme" { return std.json.encode(if app.theme.dark { "dark" } else { "light" }) }
+    if topic == "store" { return page.store.clone() }
+    let list = app.hub.list
+    if topic == "threads" {
+        let rows: Vec<StudioThread> = []
+        for row in list.rows {
+            let t = row.data
+            if row.deleted || t.project != page.project { continue }
+            let i = rows.len()
+            while i > 0 && rows[i - 1].updated_at < t.updated_at { i -= 1 }
+            if i >= 100 { continue }
+            if rows.len() == 100 { let _ = rows.pop() catch { std.NotFound {} => continue } }
+            rows.insert(i, StudioThread { id: t.id.clone(), title: t.title.clone(), status: t.status, updated_at: t.updated_at }) ?? ()
+        }
+        return std.json.encode(rows)
+    }
+    let swarm = StudioSwarm { project: app.project.clone() }
+    for hub in app.hub.snapshot.hubs {
+        if hub.project != page.project { continue }
+        swarm.state = .Some(hub.state)
+        swarm.waiting_on_you = hub.board.waiting
+        swarm.artifacts = hub.artifacts.artifacts
+        swarm.open_comments = hub.artifacts.open_comments
+        for worker in hub.workers {
+            let status = worker.status
+            if list.index.lookup(worker.thread) is .Some(i) { status = list.rows[i].data.status }
+            let key = std.json.encode(status).replace("\"", "")
+            let count = swarm.threads.lookup(key) ?? 0
+            swarm.threads.insert(move key, count + 1)
+        }
+    }
+    std.json.encode(swarm)
+}
+
+priv fn studio_packet(topic: str, data: str) -> str {
+    "{\"v\":1,\"topic\":\"$topic\",\"data\":$data}"
+}
+
+pub fn hub_document(app: App) -> StudioDocument {
+    let page = app.hub.studio
+    let dark = ftll.design.css_tokens(ftll.design.theme(true)).replace(":root", ":root[data-theme=dark]")
+    let light = ftll.design.css_tokens(ftll.design.theme(false)).replace(":root", ":root[data-theme=light]")
+    let html = "<meta charset=\"utf-8\"><style>$dark\n$light</style><script>"
+    for topic in page.topics {
+        let value = studio_data(app, page, topic)
+        if value.is_empty() { continue }
+        let packet = studio_packet(topic, value).replace("<", "\\u003c")
+        html.push("window.__ftll.receive($packet);")
+    }
+    html.push("</script>")
+    html.push(page.html)
+    StudioDocument { html: move html, bridge: STUDIO_BRIDGE }
+}
+
+priv fn studio_error(mut page: StudioPage, id: u64, reason: str) {
+    let error = std.json.encode(reason)
+    page.posts.push("{\"v\":1,\"re\":$id,\"error\":$error}")
+}
+
+pub fn hub_message(mut app: App, generation: u64, message: str) {
+    if generation != app.hub.generation || message.len() > 65536 || hub_studio(app).is_none() { return }
+    let data = std.json.Value.parse(message) catch { std.json.Bad { .. } => return }
+    let .Some(version) = data.get_view("v") else { return }
+    if version.as_u64() != .Some(1) { return }
+    let .Some(op) = data.get_view("op") else { return }
+
+    let serial = app.serial + 1
+    let request: Option<ftll.protocol.hub.artifact.Command> = .None
+    match op.as_str() ?? "" {
+        "ready" => { app.hub.studio.ready = true; app.hub.studio.sent.clear(); app.hub.studio.dirty = true }
+        "size" => {
+            if data.get_view("height") is .Some(h) && h.as_f64() is .Some(height) {
+                app.hub.studio.height = std.num.max(120.0, std.num.min(4000.0, height.to_f32()))
+            }
+        }
+        "store.set" => {
+            let .Some(call) = data.get_view("id") else { return }
+            let .Some(id) = call.as_u64() else { return }
+            if !app.hub.studio.topics.contains("store") { studio_error(mut app.hub.studio, id, "This page didn't declare the store."); return }
+            let key = ""
+            if data.get_view("key") is .Some(k) { key = k.as_str() ?? "" }
+            ftll.protocol.hub.artifact.check_kv_key(key) catch {
+                ftll.protocol.hub.artifact.Invalid { message: reason } => { studio_error(mut app.hub.studio, id, reason); return }
+            }
+            let value: std.json.Value = .Null
+            if data.get_view("value") is .Some(val) { value = val.to_owned() }
+            let set = ftll.protocol.hub.artifact.KvSet { key: move key, value: .Some(move value) }
+            request = .Some(.Kv { project: app.hub.studio.project.clone(), slug: app.hub.studio.slug.clone(), set: .Some(move set) })
+            app.hub.studio.calls.insert(serial, id)
+        }
+        _ => return
+    }
+    if request is .Some(cmd) { let _ = area_request(mut app, .Hub, .Artifact(move cmd)) }
+}
+
+pub fn hub_posts(mut app: App) -> Vec<str> {
+    if app.hub.studio.slug.is_empty() { return [] }
+    let packets: Map<str, str> = Map.new()
+    if app.hub.studio.ready && (app.hub.studio.dirty || app.hub.studio.dark != app.theme.dark) {
+        for topic in app.hub.studio.topics {
+            let data = studio_data(app, app.hub.studio, topic)
+            if !data.is_empty() && app.hub.studio.sent.lookup(topic) != .Some(data.clone()) { packets.insert(topic.clone(), move data) }
+        }
+    }
+    for (topic, data) in packets.entries() {
+        app.hub.studio.posts.push(studio_packet(topic, data))
+        app.hub.studio.sent.insert(topic.clone(), data.clone())
+    }
+    app.hub.studio.dark = app.theme.dark
+    app.hub.studio.dirty = false
+    std.mem.replace(mut app.hub.studio.posts, [])
+}
+
+priv fn studio_reply(mut page: StudioPage, serial: u64, reply: ftll.protocol.hub.artifact.Reply) {
+    let .Kv { project, slug, revision, entries } = reply else { return }
+    if page.project != project || page.slug != slug { return }
+    if page.calls.remove(serial) is .Some(id) {
+        page.posts.push("{\"v\":1,\"re\":$id,\"value\":true}")
+    } else if page.read != serial { return }
+    if revision < page.revision { return }
+    page.revision = revision
+    page.store = std.json.encode(entries)
+    page.dirty = true
+}
