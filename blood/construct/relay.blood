@@ -66,12 +66,13 @@ priv fn start_relay(config: Config,choice: str,endpoint: ftll.link.Endpoint,key:
     needs { ftll.link.OpenSsl,std.sys.Net,std.os.Libc } fails { ftll.link.LinkError,std.os.Errno,std.sys.IoError,Rejected } {
     let mode = relay_mode(config,endpoint.host)
     if mode == "off" { return .Off }
-    if mode == "n0" { return .N0 }
-    if mode != "commander" { return ftll.link.RelayHint.parse("pub:$mode") catch { _ => fail bad_request() } }
+    if config.relay == "n0" { return .N0 }
+    if config.relay != "auto" && mode != "commander" { return ftll.link.RelayHint.parse("pub:$mode") catch { _ => fail bad_request() } }
     let port = config.relay_port ?? if config.port == 0 || endpoint.port == 65535 { 0 } else { endpoint.port+1 }
     let addr = bind_address(choice,port)?
     let server = ftll.link.RelayHost.open(addr,key,first)?
     let url = ftll.link.Endpoint { host: endpoint.host.clone(),port: server.port }
     servers.push_linear(move server)
+    if mode == "n0" { return .N0 }
     .Commander("https://${url.addr()}")
 }

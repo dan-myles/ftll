@@ -1,5 +1,5 @@
 Package {
-    ffi: Ffi { symbols: ["recv"] }
+    ffi: Ffi { symbols: ["recv", "dup2"] }
     name: "ftll.construct"
     deps: [
         Dep { name: "ftll.protocol" }

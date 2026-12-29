@@ -139,6 +139,10 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
                         disconnect_peer(mut host, mut transport, slot)
                         continue
                     }
+                    if !session.satellite && reach_request(mut host,mut socket,mut listener,bridge,session.caller,id,bytes) is .Some(response) {
+                        send_peer(mut host,mut transport,slot,response)
+                        continue
+                    }
                     stamp += 1
                     let task = try {
                         if session.feed is .Some(feed) {

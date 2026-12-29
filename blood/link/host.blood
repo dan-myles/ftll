@@ -413,6 +413,7 @@ pub enum BridgeOutput {
 }
 
 pub struct HostBridge {
+    pub rebind: std.sync.Channel<str>
     pub network: std.sync.Channel<ftll.protocol.machine.Network>
     pub ingress: std.sync.Channel<BridgeEvent>
     pub egress: std.sync.Channel<BridgeOutput>
@@ -420,18 +421,20 @@ pub struct HostBridge {
 }
 
 pub fn HostBridge.new(waker: std.sys.Waker) -> HostBridge {
-    HostBridge { network: std.sync.Channel.new<ftll.protocol.machine.Network>(16), ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
+    HostBridge { rebind: std.sync.Channel.new<str>(4), network: std.sync.Channel.new<ftll.protocol.machine.Network>(16), ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
 }
 
 // Close both channels before joining a driver that may be waiting on either.
 pub fn HostBridge.stop(bridge: HostBridge) {
+    bridge.rebind.close()
     bridge.network.close()
     bridge.ingress.close()
     bridge.egress.close()
 }
 
 pub fn HostBridge.release(move bridge: HostBridge) {
-    let HostBridge { network, ingress, egress, waker } = move bridge
+    let HostBridge { rebind, network, ingress, egress, waker } = move bridge
+    std.sync.Channel.release(move rebind)
     std.sync.Channel.release(move network)
     std.sync.Channel.release(move ingress)
     std.sync.Channel.release(move egress)

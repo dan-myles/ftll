@@ -1,6 +1,7 @@
 namespace ftll.construct
 
 pub shareable extern service Socket {
+    priv fn replace_fd(source: i32, target: i32) -> i32 fails { std.os.Errno } = "dup2"
     priv fn receive(fd: i32, mut buf: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv"
 }
 

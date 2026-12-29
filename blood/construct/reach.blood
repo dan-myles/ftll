@@ -51,3 +51,104 @@ priv fn try_reload_listener(mut host: ftll.link.Host,mut socket: std.os.Fd,mut l
     }
     listener.endpoint.host = advertise(choice)
 }
+
+priv fn bind_udp(addr: std.sys.SocketAddr) -> std.os.Fd needs { std.sys.Net,std.os.Libc } fails { std.sys.IoError,std.os.Errno } {
+    let fd = std.sys.Net.socket(addr.family(),.Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.os.set_option(fd,std.os.SOL_SOCKET,std.os.SO_REUSEPORT,1)?
+    std.sys.Net.bind(fd,addr)?
+    std.os.set_nonblocking(fd)?
+    move fd
+}
+
+// The QUIC listener's datagram BIO borrows this descriptor number. Replace
+// it only on its owning task, between calls to SSL_handle_events. Connection
+// IDs, authenticated streams and pending writes all stay on the same BIO.
+priv fn change_udp(udp: std.os.Fd,choice: str,mut servers: Vec<ftll.link.RelayHost>)
+    needs { std.sys.Net,std.os.Libc,Socket } fails { Rejected,std.sys.IoError,std.os.Errno } {
+    let port = std.sys.Net.local_port(udp)?
+    let next = bind_udp(bind_address(choice,port)?)?
+    defer std.sys.Net.close_quiet(move next)
+    if !servers.is_empty() {
+        let addr = bind_address(choice,servers[0].port)?
+        servers[0].rebind(addr)?
+    }
+    let raw = udp.borrow().raw_fd()
+    let _ = Socket.replace_fd(next.borrow().raw_fd(),raw)?
+    let _ = std.os.Libc.fcntl(raw,std.os.F_SETFD,std.os.FD_CLOEXEC)?
+}
+
+priv fn saved_reach(choice: str) -> Option<ftll.protocol.machine.Reach> {
+    match choice { "lan" => .Some(.Lan), "loopback" => .Some(.ThisMachine), _ => .None }
+}
+
+priv fn save_reach(listener: Listener,reach: ftll.protocol.machine.Reach) needs { std.sys.Fs } fails { Rejected } {
+    let bytes = std.bytes.of_str(std.json.encode(Kept { reach }))
+    ftll.link.write_private("${listener.dir}/reach.json",bytes) catch {
+        _ => fail Rejected { code: "internal",message: "Could not save the reach setting" }
+    }
+}
+
+priv fn set_reach(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: Listener,bridge: ftll.link.HostBridge,
+    reach: ftll.protocol.machine.Reach) needs { std.sys.Net,std.sys.Fs,std.sys.Poll,std.sys.Clock,std.os.Libc } fails { Rejected } {
+    let .Some(config) = listener.config else { fail unsupported() }
+    if config.listen.is_some() { fail Rejected { code: "conflict",message: "The construct was started with a fixed listener." } }
+    let choice = if reach == .Lan { "lan" } else { "loopback" }
+    if listener.bound == choice { save_reach(listener,reach)?; return }
+    let error = Rejected { code: "unreachable",message: "Could not bind the requested network addresses" }
+    let addr = bind_address(choice,listener.endpoint.port)?
+    let next = std.sys.Net.listen(addr,.{ reuse_port: true }) catch { _ => fail error.clone() }
+    let iroh = config.transport == "iroh"
+    try {
+        if iroh {
+            read_network(mut listener,bridge)
+            if bridge.rebind.try_send(choice.clone()).is_err() { fail error.clone() }
+            let until = std.sys.Clock.now()+250000000
+            loop {
+                let now = std.sys.Clock.now()
+                if now >= until { fail error.clone() }
+                let .Ok(info) = bridge.network.recv_timeout(until-now) else { fail error.clone() }
+                let current = info.reach
+                listener.status = .Some(move info)
+                if current == .Some(reach) { break }
+            }
+        }
+        save_reach(listener,reach)?
+    } catch {
+        Rejected { code,message } => {
+            if iroh { let _ = bridge.rebind.try_send(listener.bound.clone()) }
+            std.os.close_quiet(move next)
+            fail Rejected { code,message }
+        }
+    }
+    host.replace_listener(mut socket,move next) catch {
+        _ => {
+            if iroh { let _ = bridge.rebind.try_send(listener.bound.clone()) }
+            if saved_reach(listener.bound) is .Some(old) { save_reach(listener,old)? }
+            fail error.clone()
+        }
+    }
+    listener.bound = choice.clone()
+    listener.endpoint.host = advertise(choice)
+}
+
+priv fn reach_request(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: Listener,bridge: ftll.link.HostBridge,
+    caller: Caller,id: u64,bytes: Vec<u8>) -> Option<ftll.link.Frame>
+    needs { std.sys.Net,std.sys.Fs,std.sys.Poll,std.sys.Clock,std.os.Libc } {
+    let .Ok(envelope) = try std.json.Value.parse_bytes(bytes) else { return .None }
+    defer wipe_json(move envelope)
+    let .Some(request) = envelope.get_view("request") else { return .None }
+    if (field(request,"command") ?? "") != "machine.reach" { return .None }
+    try {
+        let _ = field(envelope,"id")?
+        if field(request,"kind")? != "command" { fail bad_request() }
+        caller.allow(request)?
+        let command = std.json.decode<ftll.protocol.machine.Command>(request.encode()) catch { _ => fail bad_request() }
+        let .Reach { reach } = command else { fail bad_request() }
+        set_reach(mut host,mut socket,mut listener,bridge,reach)?
+        let reply = std.json.encode(ftll.protocol.CoreReply.Network { network: network_status(listener) })
+        return .Some(.Reply(id,std.bytes.of_str(reply)))
+    } catch {
+        Rejected { code,message } => return .Some(error_frame(id,code,message))
+    }
+}

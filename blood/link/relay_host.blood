@@ -31,7 +31,7 @@ pub linear struct RelayHost {
 pub fn RelayHost.open(addr: std.sys.SocketAddr,key: MachineKey,first: u64) -> RelayHost
     needs { std.sys.Net,std.os.Libc,OpenSsl } fails { std.sys.IoError,std.os.Errno,LinkError } {
     let identity = key.relay_identity()?
-    let fd = std.sys.Net.listen(addr,.{})?
+    let fd = std.sys.Net.listen(addr,.{ reuse_port: true })?
     errdefer std.os.close_quiet(move fd)
     std.os.set_nonblocking(fd)?
     let port = std.sys.Net.local_port(fd)?
@@ -249,4 +249,12 @@ pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) needs { OpenSsl,st
         host.next += 1
         pending += 1
     }
+}
+
+pub fn RelayHost.rebind(mut host: RelayHost,addr: std.sys.SocketAddr) needs { std.sys.Net,std.os.Libc } fails { std.sys.IoError,std.os.Errno } {
+    let fd = std.sys.Net.listen(addr,.{ reuse_port: true })?
+    errdefer std.os.close_quiet(move fd)
+    std.os.set_nonblocking(fd)?
+    let old = std.mem.replace(mut host.fd,move fd)
+    std.os.close_quiet(move old)
 }
