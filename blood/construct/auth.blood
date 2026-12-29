@@ -22,18 +22,9 @@ priv fn secret_hash(secret: str) -> Vec<u8> {
     out
 }
 
-priv fn base32(bytes: [u8]) -> str {
-    std.text.ascii_lower_str(std.enc.base32_str(bytes, .StandardNoPad))
-}
-
 priv fn fresh(n: u64) -> str needs { std.sys.Random } fails { Rejected } {
     let bytes = std.sys.Random.bytes(n) catch { _ => fail Rejected { code: "internal", message: "Random source unavailable" } }
-    base32(bytes)
-}
-
-priv fn valid_secret(text: str, count: u64) -> bool {
-    let bytes = std.enc.base32_decode_vec(std.bytes.of_str(std.text.ascii_upper_str(text)), .StandardNoPad) catch { std.Malformed { .. } => return false }
-    bytes.len() == count && base32(bytes) == text
+    ftll.link.base32(bytes)
 }
 
 priv fn auth_error(message: str) -> Rejected {
@@ -135,13 +126,13 @@ pub fn admit(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer, local: s
         }
         .Token(value) => value.clone()
         .Code(c, value) => {
-            if !valid_secret(c, 16) { fail auth_error("Invalid pairing code") }
+            if !ftll.link.is_code(c) { fail auth_error("Invalid pairing code") }
             code = .Some(c.clone())
             value.clone()
         }
         .Ask(value) => { ask = true; value.clone() }
     }
-    if !valid_secret(token, 32) { fail auth_error("Invalid device token") }
+    if !ftll.link.is_token(token) { fail auth_error("Invalid device token") }
     let name = if ask || code.is_some() { device_name(hello.name)? } else { "" }
     let hash = secret_hash(token)
     db.batch("BEGIN IMMEDIATE")?

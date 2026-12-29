@@ -1,0 +1,57 @@
+namespace ftll.construct
+
+pub extern service Socket {
+    priv fn receive(fd: i32, mut buf: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv"
+}
+
+pub struct Listener {
+    pub identity: ftll.link.ServerIdentity
+    pub endpoint: ftll.link.Endpoint
+    pub name: str
+    priv local: str
+    priv fingerprint: Vec<u8>
+}
+
+pub fn Listener.open(dir: str, endpoint: ftll.link.Endpoint, name: str) -> Listener needs { std.sys.Fs, ftll.link.OpenSsl, std.sys.Random } fails { ftll.link.LinkError, std.sys.IoError, std.Malformed, std.os.Errno } {
+    let identity = ftll.link.ServerIdentity.load_or_create("$dir/tls")?
+    let fingerprint = ftll.link.sha256(identity.cert)?
+    let path = "$dir/local.token"
+    let local = match ftll.link.read_local_token(path)? {
+        .Some(value) => value.clone()
+        .None => {
+            let token = ftll.link.new_token()?
+            ftll.link.write_private(path, std.bytes.of_str("$token\n"))?
+            move token
+        }
+    }
+    Listener { identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
+}
+
+pub fn Listener.serve(listener: Listener, db: ftll.store.Db, fd: view std.os.Fd) needs { Socket, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error, std.os.Errno } {
+    let raw = fd.borrow().raw_fd()
+    std.os.set_nonblocking(fd)?
+    let result = std.os.term_poll(raw, std.os.POLLIN, 10000)
+    if result == 0 { fail ftll.link.LinkError.Timeout }
+    if result < 0 { fail ftll.link.LinkError.Io(-result) }
+    let first: [u8; 1] = [0]
+    let peek: i32 = 2
+    if Socket.receive(raw, mut first, peek)? != 1 { fail ftll.link.LinkError.Closed }
+    let secure = first[0] == 22
+    let remote = (std.os.peer_addr(fd) ?? 0) >> 24 != 127
+    if remote && !secure { fail ftll.link.LinkError.InvalidHandshake }
+    let stream = if secure { ftll.link.Stream.server_tls(fd, listener.identity)? } else { ftll.link.Stream.socket(fd)? }
+    defer ftll.link.Stream.close(move stream)
+    serve_client(db, stream, Peer { remote, secure }, listener)?
+}
+
+pub fn Listener.accept(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { Socket, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.store.Error } {
+    let fd = std.sys.Net.accept(socket)?
+    defer std.sys.Net.close_quiet(move fd)
+    listener.serve(db, fd) catch {
+        ftll.link.LinkError.Closed | ftll.link.LinkError.Tls | ftll.link.LinkError.Refused(_)
+        | ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout | ftll.link.LinkError.InvalidHandshake
+        | ftll.link.LinkError.InvalidFrame(_) | ftll.link.LinkError.PinMismatch | ftll.link.LinkError.Io(_)
+        | ftll.link.LinkError.LaneReset(_) | std.os.Errno { .. } => return
+        _ => ?
+    }
+}

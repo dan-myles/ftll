@@ -1,0 +1,72 @@
+namespace ftll.construct
+
+pub fn devices(db: ftll.store.Db, fingerprint: Vec<u8>) -> Vec<ftll.protocol.machine.Device> needs { ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let list: Vec<ftll.protocol.machine.Device> = []
+    for row in db.query("SELECT id,name,role,scopes,status,created,last_seen,endpoint,token_hash FROM devices ORDER BY status='active',name,id", [])? {
+        let scopes: Vec<ftll.protocol.machine.Scope> = []
+        for name in row[3].text()?.split(",") {
+            if ftll.protocol.machine.Scope.parse(name) is .Some(scope) { scopes.push(scope) }
+        }
+        let pending = row[4].text()? == "pending"
+        let phrase: Option<str> = .None
+        if pending {
+            let .Blob(hash) = row[8] else { fail .Invalid }
+            phrase = .Some(ftll.link.phrase(fingerprint, hash, false) catch { _ => fail .Invalid })
+        }
+        let device = ftll.protocol.machine.Device {
+            id: ftll.protocol.machine.DeviceId { value: row[0].text()? },
+            name: row[1].text()?,
+            role: if row[2].text()? == "satellite" { .Satellite } else { .Client },
+            scopes, status: if pending { .Pending } else { .Active },
+            created: row[5].integer()?,
+            last_seen: if row[6] is .Integer(at) { .Some(at) } else { .None },
+            endpoint: if row[7] is .Blob(key) { .Some(std.enc.hex_str(key)) } else { .None },
+            phrase
+        }
+        list.push(move device)
+    }
+    list
+}
+
+priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, command: ftll.protocol.machine.Command, now: i64) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    match command {
+        .DeviceList => std.json.encode(ftll.protocol.CoreReply.Devices { devices: devices(db, listener.fingerprint)? })
+        .DeviceApprove { device, scopes } => {
+            let id = resolve_device(db, device.value)?
+            approve(db, id, scopes)?
+            for current in devices(db, listener.fingerprint)? {
+                if current.id.value == id { return std.json.encode(ftll.protocol.CoreReply.Device { device: current.clone() }) }
+            }
+            fail .Invalid
+        }
+        .DevicePair { role, scopes, ttl_secs, host, transport, fleet } => {
+            if transport is .Some(v) {
+                if v != "tcp" { fail unsupported() }
+            }
+            let address = if host is .Some(h) {
+                ftll.link.Endpoint.parse("$h:${listener.endpoint.port}") catch { _ => fail bad_request() }
+            } else { listener.endpoint.clone() }
+            let ttl = (ttl_secs ?? 900).to_i64()
+            let roles: Option<str> = .None
+            if fleet is .Some(duties) {
+                let names: Vec<str> = []
+                for duty in duties {
+                    names.push(match duty { .Threads => "threads", .Builds => "builds", .Devices => "devices", .ThreeD => "3d" })
+                }
+                roles = .Some(std.text.join(names, ","))
+            }
+            let code = issue(db, caller, role, scopes, ttl, now, roles)?
+            let join = ftll.link.Join.Link(address, move code, listener.fingerprint.clone())
+            let grants: Vec<ftll.protocol.machine.Scope> = []
+            for name in normalized(role_name(role)?, scopes, scopes.is_empty())? {
+                if ftll.protocol.machine.Scope.parse(name) is .Some(scope) { grants.push(scope) }
+            }
+            let pairing = ftll.protocol.machine.Pairing {
+                link: join.link(), role, scopes: grants, expires: now + ttl * 1000,
+                fingerprint: ftll.link.base32(listener.fingerprint)
+            }
+            std.json.encode(ftll.protocol.CoreReply.Pairing { pairing })
+        }
+        _ => fail unsupported()
+    }
+}

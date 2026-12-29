@@ -133,13 +133,11 @@ pub fn reorder_hubs(db: ftll.store.Db, projects: Vec<ftll.protocol.ProjectId>, n
         let project = ftll.protocol.ProjectId { value: name.clone() }
         if !order.contains(project) { order.push(move project) }
     }
-    let changed = false
-    for i in 0..order.len() {
+    let changed = for i in 0..order.len() {
         if db.integer("SELECT rank IS NOT ?2 FROM hubs WHERE project=?1", [.Text(order[i].value.clone()), .Integer(i.to_i64())])? != 0 {
-            changed = true
-            break
+            break true
         }
-    }
+    } else { false }
     if changed {
         for i in 0..order.len() {
             let _ = db.execute("UPDATE hubs SET rank=?2,updated=?3 WHERE project=?1", [.Text(order[i].value.clone()), .Integer(i.to_i64()), .Integer(now)])?
