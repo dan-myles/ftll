@@ -173,7 +173,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         }
         if !m.edit { ftll.design.paragraph(mut v, t, "text", std.text.join(m.editor.file.lines, "\n"), t.ink); return }
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Hub(.Memory(.Save)))
-        hub_editor(mut v, t, m.editor, true)
+        hub_editor(mut v, t, m.editor, .Memory)
         return
     }
     memory_tabs(app, mut v, m.section)

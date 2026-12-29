@@ -1,0 +1,318 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum DraftOwner { File(u64), Memory, Board, Artifact }
+
+pub enum DraftEdit {
+    Input(u64, ui.FieldChange)
+    Enter(u64)
+    Insert(u64)
+    Remove(u64)
+    Vertical(u64, bool, bool)
+    SelectAll
+    SelectRows(u64, u64)
+    Copy(bool)
+    Erase(bool)
+    Undo(bool)
+    Page(u64)
+}
+
+@derive(Copy, Eq, Ord)
+priv struct DraftPoint { row: u64, byte: u64 }
+
+priv struct DraftDelta {
+    first: u64
+    count: u64
+    old: Vec<str>
+    caret: DraftPoint
+    anchor: Option<DraftPoint>
+    bytes: u64
+}
+
+priv struct DraftHistory {
+    anchor: Option<DraftPoint> = .None
+    undo: Vec<DraftDelta> = []
+    redo: Vec<DraftDelta> = []
+    bytes: u64 = 0
+}
+
+priv fn draft_line_end(line: str) -> u64 {
+    if line.ends_with("\r") { line.len() - 1 } else { line.len() }
+}
+
+priv fn draft_line_caret(d: FileDraft) -> DraftPoint {
+    DraftPoint { row: d.active ?? 0, byte: if d.active.is_some() { d.field.selection.caret } else { 0 } }
+}
+
+priv fn draft_anchor(d: FileDraft) -> DraftPoint {
+    d.history.anchor ?? DraftPoint { row: d.active ?? 0, byte: if d.active.is_some() { d.field.selection.anchor } else { 0 } }
+}
+
+priv fn draft_place(mut d: FileDraft, point: DraftPoint, anchor: Option<DraftPoint>) {
+    activate_line(mut d, point.row)
+    let caret = std.num.min(point.byte, d.field.value.len())
+    let head = if anchor is .Some(a) && a.row == point.row { a.byte } else { caret }
+    d.field.select(head, caret)
+    d.history.anchor = if anchor is .Some(a) && a.row != point.row { anchor } else { .None }
+}
+
+priv fn draft_capture(d: FileDraft, first: u64, last: u64, count: u64) -> DraftDelta {
+    let old: Vec<str> = []
+    let bytes: u64 = 0
+    for i in first..last {
+        bytes += d.lines[i].len() + 24
+        old.push(d.lines[i].clone())
+    }
+    DraftDelta { first, count, old: move old, caret: draft_line_caret(d), anchor: .Some(draft_anchor(d)), bytes }
+}
+
+// Only changed rows enter history. A single-line edit never walks the file.
+priv fn draft_swap(mut d: FileDraft, first: u64, count: u64, move replacement: Vec<str>) {
+    if count == replacement.len() {
+        let i = first
+        for line in move replacement { d.lines[i] = move line; i += 1 }
+    } else {
+        let rows = std.mem.replace(mut d.lines, [])
+        let i: u64 = 0
+        let added = Option.Some(move replacement)
+        for line in move rows {
+            if i == first && std.mem.replace(mut added, .None) is .Some(changes) {
+                for value in move changes { d.lines.push(move value) }
+            }
+            if i < first || i >= first + count { d.lines.push(move line) }
+            i += 1
+        }
+        if added is .Some(tail) { for line in tail { d.lines.push(line.clone()) } }
+    }
+    d.active = .None
+    d.generation += 1
+}
+
+priv fn draft_record(mut d: FileDraft, move delta: DraftDelta) {
+    d.history.redo.clear()
+    d.history.bytes += delta.bytes
+    d.history.undo.push(move delta)
+    while d.history.undo.len() > 256 || (d.history.bytes > 8388608 && d.history.undo.len() > 1) {
+        let old = d.history.undo.remove(0) catch { std.NotFound {} => break }
+        d.history.bytes -= old.bytes
+    }
+    d.history.anchor = .None
+    d.edit_revision += 1
+    d.confirm = false
+}
+
+priv fn draft_restore(mut d: FileDraft, redo: bool) -> Option<u64> {
+    let delta = if redo { d.history.redo.pop() catch { std.NotFound {} => return .None } }
+        else { d.history.undo.pop() catch { std.NotFound {} => return .None } }
+    let first = delta.first
+    let count = delta.count
+    let caret = delta.caret
+    let anchor = delta.anchor
+    let inverse = draft_capture(d, first, first + count, delta.old.len())
+    if redo { d.history.bytes += inverse.bytes; d.history.undo.push(move inverse) }
+    else { d.history.bytes -= delta.bytes; d.history.redo.push(move inverse) }
+    draft_swap(mut d, first, count, move delta.old)
+    draft_place(mut d, caret, anchor)
+    d.edit_revision += 1
+    d.confirm = false
+    .Some(caret.row)
+}
+
+priv fn draft_replace(mut d: FileDraft, start: DraftPoint, end: DraftPoint, input: str) -> Option<u64> {
+    if !d.lines[start.row].is_char_boundary(start.byte) || !d.lines[end.row].is_char_boundary(end.byte) { return .None }
+    let crlf = d.lines[start.row].ends_with("\r") || (start.row > 0 && d.lines[start.row-1].ends_with("\r"))
+    let text = input.replace("\r\n", "\n")
+    if crlf { text = text.replace("\n", "\r\n") }
+    let rows: Vec<str> = []
+    for part in text.split("\n") { rows.push(part.clone()) }
+    if rows.is_empty() { rows.push("") }
+    let last = rows.len() - 1
+    let prefix = d.lines[start.row][..start.byte].clone()
+    prefix.push(rows[0])
+    rows[0] = move prefix
+    let point = DraftPoint { row: start.row + last, byte: draft_line_end(rows[last]) }
+    let suffix = d.lines[end.row][end.byte..].clone()
+    rows[last].push(suffix)
+    let delta = draft_capture(d, start.row, end.row + 1, rows.len())
+    draft_swap(mut d, start.row, end.row - start.row + 1, move rows)
+    draft_place(mut d, point, .None)
+    draft_record(mut d, move delta)
+    .Some(point.row)
+}
+
+priv fn draft_apply(mut d: FileDraft, move action: DraftEdit, mut clipboard: Option<str>) -> Option<u64> {
+    if d.lines.is_empty() { return .None }
+    let last = d.lines.len() - 1
+    let anchor = draft_anchor(d)
+    let caret = draft_line_caret(d)
+    let start = if anchor < caret { anchor } else { caret }
+    let end = if anchor < caret { caret } else { anchor }
+    match move action {
+        .Page(_) => return .None
+        .Undo(redo) => return draft_restore(mut d, redo)
+        .SelectAll => {
+            draft_place(mut d, DraftPoint { row: last, byte: draft_line_end(d.lines[last]) }, .Some(DraftPoint { row: 0, byte: 0 }))
+            return .Some(last)
+        }
+        .SelectRows(a, b) => {
+            if a > last || b > last { return .None }
+            let from = DraftPoint { row: a, byte: if a <= b { 0 } else { draft_line_end(d.lines[a]) } }
+            let to = DraftPoint { row: b, byte: if a <= b { draft_line_end(d.lines[b]) } else { 0 } }
+            draft_place(mut d, to, .Some(from))
+            return .Some(b)
+        }
+        .Vertical(n, down, extend) => {
+            if n > last { return .None }
+            activate_line(mut d, n)
+            let row = if down { std.num.min(last, n + 1) } else { std.num.max(1, n) - 1 }
+            let point = DraftPoint { row, byte: d.field.selection.caret }
+            let from: Option<DraftPoint> = if extend { .Some(draft_anchor(d)) } else { .None }
+            draft_place(mut d, point, from)
+            return .Some(row)
+        }
+        .Copy(cut) => {
+            if start == end { return .None }
+            let text = ""
+            for i in start.row..=end.row {
+                if i != start.row { text.push("\n") }
+                let a = if i == start.row { start.byte } else { 0 }
+                let b = if i == end.row { end.byte } else { d.lines[i].len() }
+                text.push(d.lines[i][a..b])
+            }
+            clipboard = .Some(move text)
+            if !cut { return .None }
+            return draft_replace(mut d, start, end, "")
+        }
+        .Erase(forward) => {
+            if start != end { return draft_replace(mut d, start, end, "") }
+            if forward && end.row < last { return draft_replace(mut d, start, DraftPoint { row: end.row + 1, byte: 0 }, "") }
+            if !forward && start.row > 0 {
+                let p = DraftPoint { row: start.row - 1, byte: draft_line_end(d.lines[start.row-1]) }
+                return draft_replace(mut d, p, end, "")
+            }
+            return .None
+        }
+        .Enter(n) => {
+            if n > last { return .None }
+            if d.active != .Some(n) {
+                let p = DraftPoint { row: n, byte: 0 }
+                return draft_replace(mut d, p, p, "\n")
+            }
+            return draft_replace(mut d, start, end, "\n")
+        }
+        .Insert(n) => {
+            if n > last + 1 { return .None }
+            let p = if n <= last { DraftPoint { row: n, byte: 0 } } else { DraftPoint { row: last, byte: draft_line_end(d.lines[last]) } }
+            let _ = draft_replace(mut d, p, p, "\n")
+            draft_place(mut d, DraftPoint { row: n, byte: 0 }, .None)
+            return .Some(n)
+        }
+        .Remove(n) => {
+            if n > last { return .None }
+            let a = if n == last && n > 0 { DraftPoint { row: n - 1, byte: draft_line_end(d.lines[n-1]) } } else { DraftPoint { row: n, byte: 0 } }
+            let b = if n < last { DraftPoint { row: n + 1, byte: 0 } } else { DraftPoint { row: n, byte: draft_line_end(d.lines[n]) } }
+            return draft_replace(mut d, a, b, "")
+        }
+        .Input(n, change) => {
+            if n > last { return .None }
+            if change.operation is .Undo { return draft_restore(mut d, false) }
+            if change.operation is .Redo { return draft_restore(mut d, true) }
+            if d.active != .Some(n) { d.history.anchor = .None }
+            activate_line(mut d, n)
+            if !d.field.accepts(d.field.rev, change) { return .None }
+            if change.operation is .Select {
+                d.history.anchor = .None
+                let _ = d.field.apply_change(change)
+                return .None
+            }
+            if d.history.anchor.is_some() { return draft_replace(mut d, start, end, change.text) }
+            if change.text.contains("\n") {
+                d.field.select(change.selection.anchor, change.selection.caret)
+                let a = DraftPoint { row: n, byte: d.field.selection.start() }
+                let b = DraftPoint { row: n, byte: d.field.selection.end() }
+                return draft_replace(mut d, a, b, change.text)
+            }
+            let before = draft_capture(d, n, n + 1, 1)
+            if d.field.apply_change(change) == .Changed {
+                let cr = d.lines[n].ends_with("\r")
+                d.lines[n] = d.field.value.clone()
+                if cr { d.lines[n].push("\r") }
+                draft_record(mut d, move before)
+            }
+            .None
+        }
+    }
+}
+
+priv fn draft_gutter(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u64, owner: DraftOwner, key: ui.Id, height: f32, gap: f32) {
+    let generation = d.generation
+    let last = d.lines.len() - 1
+    v.text_box("number", "${i + 1}", .Fixed(ftll.design.SIZE_ROW), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
+    v.on_click(.Hub(.Draft(owner, generation, key, .SelectRows(i, i))))
+    v.describe_click_label("Select line ${i + 1}")
+    v.on_drag { ev =>
+        if ev.kind is .Cancel { return .None }
+        let row = (i.to_f32() + (ev.y - ev.rect.y) / (height + gap)).floor().clamp(0.0, last.to_f32()).to_u64()
+        .Some(.Hub(.Draft(owner, generation, key, .SelectRows(i, row))))
+    }
+}
+
+priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u64, owner: DraftOwner, key: ui.Id) {
+    let gen = d.generation
+    let anchor = draft_anchor(d)
+    let caret = draft_line_caret(d)
+    let lo = if anchor < caret { anchor } else { caret }
+    let hi = if anchor < caret { caret } else { anchor }
+    let cross = lo.row != hi.row && i >= lo.row && i <= hi.row
+    let code = owner is .Memory || owner is .File
+    let style = v.style(ui.Style { font: t.font(if code { ftll.design.TEXT_CODE } else { ftll.design.TEXT_UI }), color: .Some(t.ink), bg: .Some(if cross { t.hover } else { t.well }), pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) })
+    let height = if owner is .File { ftll.design.SIZE_ROW } else { ftll.design.SIZE_FIELD }
+    let spec = ui.FieldSpec { h: .Fixed(height), style }
+    if !(owner is .File) {
+        draft_gutter(mut v, t, d, i, owner, key, height, ftll.design.SPACE_X1)
+    }
+    let label = "Line ${i + 1}"
+    if cross {
+        let field = line_field(d.lines[i])
+        let a = if i == lo.row { lo.byte } else { 0 }
+        let b = if i == hi.row { hi.byte } else { field.value.len() }
+        if i == caret.row { field.rev = d.field.rev }
+        if anchor < caret { field.select(a, b) } else { field.select(b, a) }
+        v.text_field("edit", label, field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
+    } else if d.active == .Some(i) {
+        v.text_field("edit", label, d.field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
+    } else {
+        let field = line_field(d.lines[i])
+        v.text_field("edit", label, field, spec, { move change => .Hub(.Draft(owner, gen, key, .Input(i, move change))) })
+    }
+    v.on_key(.Enter, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Enter(i))))
+    v.on_key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .SelectAll)))
+    v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Undo(false))))
+    v.on_key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Hub(.Draft(owner, gen, key, .Undo(true))))
+    for extend in [false, true] {
+        v.on_key(.Up, ui.Mods { shift: extend }, .Hub(.Draft(owner, gen, key, .Vertical(i, false, extend))))
+        v.on_key(.Down, ui.Mods { shift: extend }, .Hub(.Draft(owner, gen, key, .Vertical(i, true, extend))))
+    }
+    if cross {
+        v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Copy(false))))
+        v.on_key(.Char { ch: 'x' }, ui.Mods { cmd: true }, .Hub(.Draft(owner, gen, key, .Copy(true))))
+    }
+    if cross || (d.active == .Some(i) && lo == hi && caret.byte == 0 && i > 0) {
+        v.on_key(.Backspace, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Erase(false))))
+    }
+    if cross || (d.active == .Some(i) && lo == hi && caret.byte == draft_line_end(d.lines[i]) && i + 1 < d.lines.len()) {
+        v.on_key(.Delete, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Erase(true))))
+    }
+}
+
+priv fn file_draft_edit(mut app: App, id: u64, generation: u64, key: ui.Id, move action: DraftEdit, mut cmds: ui.Cmds<Msg>) {
+    let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return }
+    if doc.serial == id && std.mem.replace(mut doc.draft, .None) is .Some(d) {
+        if d.generation == generation && d.saving.is_none() && draft_apply(mut d, move action, mut app.clipboard) is .Some(row) {
+            if row < app.files.browser.offset || row > app.files.browser.offset + 4 { app.files.browser.offset = std.num.max(4, row) - 4 }
+            cmds.focus(key.child("draft-$id-${d.generation}").index(row).child("edit"))
+        }
+        doc.draft = .Some(move d)
+    }
+    app.files.browser.doc = .Some(move doc)
+}

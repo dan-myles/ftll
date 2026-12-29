@@ -3,6 +3,8 @@ namespace ftll.ui
 @derive(Copy, Eq) priv enum BrowserMode { Folder, Grep, Document }
 
 priv struct FileDraft {
+    edit_revision: u64 = 0
+    history: DraftHistory = DraftHistory {}
     lines: Vec<str>
     active: Option<u64> = .None
     field: ui.TextField = ui.TextField {}

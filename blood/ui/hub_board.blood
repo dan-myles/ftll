@@ -314,7 +314,7 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
         ftll.design.heading(mut v, t, "reply", "Reply to ${post.author}", post.channel)
         ftll.design.paragraph(mut v, t, "question", post.body, t.ink2)
     }
-    hub_editor(mut v, t, b.editor, false)
+    hub_editor(mut v, t, b.editor, .Board)
     v.key(.Enter, ui.Mods { cmd: true }, .Hub(.Board(.Send)))
     if task {
         ftll.design.segmented(mut v, t, "priority", ["Urgent", "High", "Normal", "Low"], b.priority, 300.0) { i => .Hub(.Board(.Priority(i))) }

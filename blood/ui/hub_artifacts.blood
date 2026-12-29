@@ -23,7 +23,7 @@ priv struct Reader {
     kind: ftll.protocol.hub.artifact.Kind = .Markdown
     text: str = ""
     comments: Vec<ftll.protocol.hub.artifact.Comment> = []
-    draft: str = ""
+    editor: HubDraft = HubDraft {}
 }
 
 priv fn artifact_request(mut app: App, move cmd: ftll.protocol.hub.artifact.Command) {
@@ -73,7 +73,7 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
             artifact_request(mut app, move cmd)
         }
         .Commented { project, slug, .. } => if project == app.hub.project && slug == app.hub.reader.slug {
-            app.hub.reader.draft = ""
+            app.hub.reader.editor = HubDraft {}
             let cmd = ftll.protocol.hub.artifact.Command.Read { project: project.clone(), slug: slug.clone(), version: .Some(app.hub.reader.version) }
             artifact_request(mut app, move cmd)
         }
@@ -184,6 +184,6 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     } else if !reader.text.is_empty() {
         ftll.design.field(mut v, t, "quote", "Quote from this version (optional)", reader.quote, |move text| .Hub(.Reader(.Quote(move text))))
     }
-    ftll.design.field(mut v, t, "draft", "Add a comment", reader.draft, |move text| .Hub(.Comment(move text)))
-    if !reader.draft.is_empty() && reader.request == 0 { ftll.design.button(mut v, t, "save", "Comment", .Hub(.Publish)) }
+    hub_editor(mut v, t, reader.editor, .Artifact)
+    if reader.request == 0 && (reader.editor.file.lines.len() > 1 || !reader.editor.file.lines[0].is_empty()) { ftll.design.button(mut v, t, "save", "Comment", .Hub(.Publish)) }
 }
