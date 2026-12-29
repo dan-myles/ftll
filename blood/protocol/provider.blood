@@ -1,0 +1,250 @@
+namespace ftll.protocol.provider
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum MethodKind {
+    Oauth,
+    Command,
+    External,
+    Key,
+    Env,
+}
+
+@derive(std.Json)
+pub struct Method {
+    @std.Json(omit_empty) pub id: Option<str>,
+    pub kind: MethodKind,
+    pub label: str,
+    @std.Json(omit_empty) pub startable: Option<bool>,
+    @std.Json(omit_empty) pub env: Vec<str> = [],
+    @std.Json(omit_empty) pub questions: Vec<MethodQuestion> = [],
+}
+
+@derive(std.Json)
+pub struct MethodQuestion {
+    pub key: str,
+    pub title: str,
+    @std.Json(omit_empty) pub required: Option<bool>,
+    @std.Json(omit_empty) pub options: Vec<MethodOption> = [],
+    @std.Json(omit_empty) pub placeholder: str = "",
+    @std.Json(rename: "default", omit_empty) pub default_: Option<str>,
+    @std.Json(rename: "when", omit_empty) pub when_: Option<Vec<str>>,
+}
+
+@derive(std.Json)
+pub struct MethodOption {
+    pub value: str,
+    pub label: str,
+}
+
+@derive(std.Json)
+pub struct Account {
+    pub id: str,
+    pub label: str,
+    pub kind: MethodKind,
+    @std.Json(omit_empty) pub active: Option<bool>,
+    @std.Json(omit_empty) pub problem: Option<str>,
+}
+
+@derive(std.Json)
+pub struct Model {
+    pub id: str,
+    pub name: str,
+    @std.Json(omit_empty) pub context: Option<u64>,
+    @std.Json(omit_empty) pub status: Option<str>,
+    @std.Json(omit_empty) pub free: Option<bool>,
+}
+
+@derive(std.Json)
+pub struct Provider {
+    pub id: str,
+    pub name: str,
+    pub ready: bool,
+    @std.Json(omit_empty) pub disabled: Option<bool>,
+    @std.Json(omit_empty) pub accounts: Vec<Account> = [],
+    @std.Json(omit_empty) pub methods: Vec<Method> = [],
+    @std.Json(omit_empty) pub models: Vec<Model> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "server", rename_all: "snake_case")
+pub enum Server {
+    Managed,
+    External {
+        url: str,
+    },
+}
+
+@derive(std.Json)
+pub struct Catalog {
+    pub machine: ftll.protocol.MachineId,
+    pub harness: str,
+    pub server: Server,
+    @std.Json(omit_empty) pub default_model: Option<str>,
+    pub providers: Vec<Provider>,
+}
+
+@derive(std.Json)
+pub struct SignIn {
+    pub machine: ftll.protocol.MachineId,
+    pub provider: str,
+    pub attempt: str,
+    pub url: str,
+    pub instructions: str,
+    @std.Json(omit_empty) pub code: Option<str>,
+    @std.Json(omit_empty) pub paste: Option<bool>,
+    pub expires_at: i64,
+}
+
+@derive(std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum SignInState {
+    Pending,
+    Complete,
+    Failed {
+        message: str,
+    },
+    Expired,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum AccountAction {
+    Activate,
+    SignOut,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "provider.list")
+    List {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+    },
+    @std.Json(rename: "provider.sign_in")
+    SignIn {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+        provider: str,
+        method: str,
+    },
+    @std.Json(rename: "provider.sign_in_wait")
+    SignInWait {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+        provider: str,
+        attempt: str,
+    },
+    @std.Json(rename: "provider.sign_in_code")
+    SignInCode {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+        provider: str,
+        attempt: str,
+        code: str,
+    },
+    @std.Json(rename: "provider.sign_in_cancel")
+    SignInCancel {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+        provider: str,
+        attempt: str,
+    },
+    @std.Json(rename: "provider.account")
+    Account {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+        provider: str,
+        account: str,
+        action: AccountAction,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "provider.catalog")
+    Catalog {
+        catalog: Catalog,
+    },
+    @std.Json(rename: "provider.sign_in")
+    SignIn {
+        sign_in: SignIn,
+    },
+    @std.Json(rename: "provider.sign_in_state")
+    SignInState {
+        state: SignInState,
+    },
+}
+
+pub const MAX_PROVIDERS: u64 = 2048
+pub const MAX_MODELS: u64 = 1024
+pub const MAX_ACCOUNTS: u64 = 64
+pub const WAIT_MS: u64 = 20000
+pub const MAX_CODE: u64 = 4096
+
+pub fn Provider.model_ref(provider: Provider, model: Model) -> str {
+    "${provider.id}/${model.id}"
+}
+
+pub fn code_in(instructions: str) -> Option<str> {
+    let start = std.text.ascii_lower_str(instructions).find("code:") catch { NotFound {} => return .None }
+    let rest = instructions[start + 5..instructions.len()].trim()
+    let n: u64 = 0
+    while n < rest.len() && (std.text.is_ascii_alnum(rest.byte(n)) || rest.byte(n) == '-') { n += 1 }
+    if n == 0 { return .None }
+    .Some(rest[0..n].clone())
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    !(command is .List { .. } || command is .SignInWait { .. })
+}
+
+pub struct Invalid { pub message: str }
+
+priv fn short(what: str, value: str) fails { Invalid } {
+    if value.trim().starts_with("ftll-pin-") { fail Invalid { message: "Choose a public provider." } }
+    if value.is_empty() || value.len() > 256 { fail Invalid { message: "$what is 1 to 256 characters" } }
+}
+
+pub fn Command.validate(command: Command) fails { Invalid } {
+    match command {
+        .List { .. } => (),
+        .SignIn { provider, method, .. } => {
+            short("a provider", provider)?
+            short("a method", method)?
+        },
+        .SignInWait { provider, attempt, .. } | .SignInCancel { provider, attempt, .. } => {
+            short("a provider", provider)?
+            short("an attempt", attempt)?
+        },
+        .SignInCode { provider, attempt, code, .. } => {
+            short("a provider", provider)?
+            short("an attempt", attempt)?
+            if code.trim().is_empty() || code.len() > MAX_CODE {
+                fail Invalid { message: "paste the code the page showed" }
+            }
+        },
+        .Account { provider, account, .. } => {
+            short("a provider", provider)?
+            short("an account", account)?
+        },
+    }
+}
+
+pub fn Command.machine(command: Command) -> Option<ftll.protocol.MachineId> {
+    match command {
+        .List { machine, .. } => machine.clone(),
+        .SignIn { machine, .. } => machine.clone(),
+        .SignInWait { machine, .. } => machine.clone(),
+        .SignInCode { machine, .. } => machine.clone(),
+        .SignInCancel { machine, .. } => machine.clone(),
+        .Account { machine, .. } => machine.clone(),
+    }
+}
+
+pub fn Command.on(command: Command, to: ftll.protocol.MachineId) -> Command {
+    match command {
+        .List { .. } => .List { machine: .Some(to.clone()) },
+        .SignIn { provider, method, .. } => .SignIn { machine: .Some(to.clone()), provider: provider.clone(), method: method.clone() },
+        .SignInWait { provider, attempt, .. } => .SignInWait { machine: .Some(to.clone()), provider: provider.clone(), attempt: attempt.clone() },
+        .SignInCode { provider, attempt, code, .. } => .SignInCode { machine: .Some(to.clone()), provider: provider.clone(), attempt: attempt.clone(), code: code.clone() },
+        .SignInCancel { provider, attempt, .. } => .SignInCancel { machine: .Some(to.clone()), provider: provider.clone(), attempt: attempt.clone() },
+        .Account { provider, account, action, .. } => .Account { machine: .Some(to.clone()), provider: provider.clone(), account: account.clone(), action: action },
+    }
+}

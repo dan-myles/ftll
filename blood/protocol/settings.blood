@@ -150,10 +150,9 @@ pub fn search(query: str) -> Vec<Def> {
     for d in defs() {
         let title = std.text.lower(d.title)
         let haystack = std.text.lower("$title ${d.about} ${d.section} ${d.page.title()} ${d.words} ${d.key}")
-        let found = true
-        for word in words {
-            if !haystack.contains(word) { found = false; break }
-        }
+        let found = for word in words {
+            if !haystack.contains(word) { break false }
+        } else { true }
         if found {
             if title.contains(text) { direct.push(d.clone()) } else { related.push(d.clone()) }
         }

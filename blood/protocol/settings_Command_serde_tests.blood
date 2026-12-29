@@ -1,0 +1,16 @@
+namespace ftll.protocol.settings
+
+test "serde settings Command" {
+    for line in [
+        r#"{"command":"settings.get"}"#,
+        r#"{"command":"settings.usage","days":1}"#,
+        r#"{"command":"settings.slack_list","list":"workspace","cursor":""}"#,
+        r#"{"command":"settings.set","key":"example","level":{"on":"global"},"value":null}"#,
+        r#"{"command":"settings.mcp_assignments"}"#,
+        r#"{"command":"settings.mcp_assign","server":"example","level":{"on":"global"},"on":true}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

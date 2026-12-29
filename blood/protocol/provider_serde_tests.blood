@@ -1,0 +1,28 @@
+namespace ftll.protocol.provider
+
+test "serde provider Command" {
+    for line in [
+        r#"{"command":"provider.list"}"#,
+        r#"{"command":"provider.sign_in","provider":"example","method":"example"}"#,
+        r#"{"command":"provider.sign_in_wait","provider":"example","attempt":"example"}"#,
+        r#"{"command":"provider.sign_in_code","provider":"example","attempt":"example","code":"example"}"#,
+        r#"{"command":"provider.sign_in_cancel","provider":"example","attempt":"example"}"#,
+        r#"{"command":"provider.account","provider":"example","account":"example","action":"activate"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde provider Reply" {
+    for line in [
+        r#"{"reply":"provider.catalog","catalog":{"machine":"sample","harness":"example","server":{"server":"managed"},"providers":[]}}"#,
+        r#"{"reply":"provider.sign_in","sign_in":{"machine":"sample","provider":"example","attempt":"example","url":"example","instructions":"example","expires_at":1}}"#,
+        r#"{"reply":"provider.sign_in_state","state":{"state":"pending"}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

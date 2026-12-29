@@ -1,0 +1,16 @@
+namespace ftll.protocol.machine
+
+test "serde machine Event" {
+    for line in [
+        r#"{"event":"machine.registered","machine":{"id":"sample","name":"example","os":"example","arch":"example","software":"example","log":"sample","status":"online","last_seen":1}}"#,
+        r#"{"event":"machine.online","machine":"sample","load":{"running_runs":1,"running_threads":0}}"#,
+        r#"{"event":"machine.offline","machine":"sample","last_seen":1}"#,
+        r#"{"event":"machine.renamed","machine":"sample"}"#,
+        r#"{"event":"machine.diverged","machine":"sample","diverged":{"mirrored":1,"reason":"example"}}"#,
+        r#"{"event":"machine.remirrored","machine":"sample"}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
