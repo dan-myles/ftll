@@ -26,8 +26,12 @@ pub fn notify(db: ftll.store.Db, request: str, thread: ftll.protocol.ThreadId, m
         ftll.protocol.hub.outbox.Invalid { message } => fail Rejected { code: "bad_request", message: message.clone() }
     }
     if !ask.options.is_empty() || ask.decision_card.is_some() {
-        let .Some(card) = ask.decision_card.clone() else { fail bad_request() }
-        card.check(.Some(ask.title.clone()), ask.options) catch { _ => fail bad_request() }
+        let .Some(card) = ask.decision_card.clone() else {
+            fail Rejected { code: "bad_request", message: "Supply decision_card with context, links (use {kind:'source',label:'…'} for this thread), why_human and options with a label and consequence each. Include a diagram when it explains the choice, especially for architecture." }
+        }
+        card.check(.Some(ask.title.clone()), ask.options) catch {
+            ftll.protocol.InvalidDecision { message } => fail Rejected { code: "bad_request", message: message.clone() }
+        }
         ask.decision_card = .Some(move card)
     }
     let dedupe = ask.dedupe.clone() ?? std.text.lower(ask.title)
