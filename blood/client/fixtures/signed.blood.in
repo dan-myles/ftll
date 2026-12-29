@@ -37,7 +37,7 @@ test "a refused client installs only its Construct’s signed release" {
                         let body = if file.starts_with("releases/") { std.bytes.of_str(std.json.encode(release)) }
                             else if mode == "bad" && file.ends_with(".minisig") { std.bytes.of_str("invalid") }
                             else if mode == "changed" && file == ftll.release.APP_ASSET { std.bytes.of_str("changed") }
-                            else { (std.sys.Fs.read_regular_bounded_nofollow(file, 65536) catch { _ => fail ftll.link.LinkError.Closed }).into_vec() }
+                            else { (std.sys.Fs.read_regular_bounded_nofollow(file, ftll.release.MAX_ASSET) catch { _ => fail ftll.link.LinkError.Closed }).into_vec() }
                         stream.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n", until)?
                         stream.write(body, until)?
                     }
@@ -58,7 +58,11 @@ test "a refused client installs only its Construct’s signed release" {
                 assert failed && std.sys.Fs.exists("$app/old")?
                 let staged = download_app("$api/good", version, app)?
                 assert std.sys.Fs.exists("$app/old")?
-                install_release(move staged, |_| true)?
+                let launch = std.sys.Fs.exists("launch-desktop")?
+                install_release(move staged) { at =>
+                    !launch || (try app_command("$at/Contents/MacOS/ftll-desktop", ["--scene", "demo", "--snap", "$at.png"])).is_ok()
+                }?
+                if launch { assert std.sys.Fs.exists("$app.png")? }
                 assert std.sys.Fs.exists("$app.prev/old")? && std.sys.Fs.exists("$app/Contents/MacOS/ftll")?
             }
             std.tasks.Task.join(move server)?

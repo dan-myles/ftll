@@ -8,5 +8,5 @@ Paths are relative to native/apps/desktop. Partial and missing entries block cut
 | src/speech.rs | speech.blood, mac.blood, ../ui/voice.blood | Partial. Native read aloud, speed, pause, stop and Start Dictation menu action. Audible playback and microphone input need integration verification. |
 | src/studio.rs | studio.blood, mac.blood, ../webview | Partial. A native WebKit view per window with document-scoped messages, font files and teardown. Verified the scripted board in a signed app. No native content in headless snaps. Live store writes and custom background still need verification. |
 | Cargo.toml | package.blood | Partial |
-| bundle/Info.plist | | Missing |
-| assets/AppIcon.icns, assets/BetaIcon.icns, assets/README.md | | Missing |
+| bundle/Info.plist | ../../scripts/blood-release/Info.plist | Packaged with the release version |
+| assets/AppIcon.icns, assets/BetaIcon.icns, assets/README.md | ../../scripts/blood-release/AppIcon.icns | Release icon packaged. Beta icon and regeneration instructions pending. |

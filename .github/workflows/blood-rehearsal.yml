@@ -1,0 +1,47 @@
+name: Blood release rehearsal
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  headless:
+    name: Linux ${{ matrix.arch }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+    runs-on: ${{ matrix.runner }}
+    env:
+      BLOOD_JOBS: 3
+      FTLL_KEYCHAIN: file
+    steps:
+      - name: Fetch the dispatched public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Blood 0.0.26
+        run: |
+          archive=blood-0.0.26-linux-${{ matrix.arch }}.tar.gz
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive"
+          echo "${{ matrix.sha256 }}  $archive" | sha256sum --check
+          mkdir -p toolchain home
+          tar -xzf "$archive" -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "FTLL_DATA_DIR=$RUNNER_TEMP/home/data" >> "$GITHUB_ENV"
+          toolchain/blood --version
+      - name: Package and clean install in a disposable home
+        run: |
+          tag="v99.0.0-nightly.$(date -u +%Y%m%d%H%M).g${GITHUB_SHA:0:7}"
+          scripts/blood-release/build.sh "$tag" dist
+          scripts/blood-release/install-test.sh dist "$tag"
