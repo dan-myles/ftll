@@ -60,9 +60,9 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `reach.rs` | [reach.blood](reach.blood) | Saved reach and live TCP, QUIC and relay rebind. A Rust client kept its session across both changes in direct and private relay modes. Switching relay providers may require reconnect. |
 | `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay in [fleet.blood](fleet.blood). |
 | `relay.rs` | [relay.blood](relay.blood), [relay_host.blood](../link/relay_host.blood) | Authenticated private relay, address discovery, n0 selection and publication. Tested 20 concurrent Rust peers and a 100 MiB upload and download via private relay. WAN failover remains unverified. |
-| `release.rs` |  | Missing |
-| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Driver integration pending. |
-| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Driver integration pending. |
+| `release.rs` | [updates.blood](updates.blood), [update_driver.blood](update_driver.blood) | Signed intake, version and channel checks, staged install, idle window, durable restart intent. Host service admission and restart belong to the CLI. |
+| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Scheduled by the updates subject. Live migration probe pending. |
+| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Scheduled by the updates subject. Live migration probe pending. |
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
 | `server/agents.rs` | [agents.blood](agents.blood) | One-shot Git and grep subscriptions with generation checks, deadlines, result limits and unsubscribe. Terminal attachment supports bidirectional IO. |
@@ -80,7 +80,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |
 | `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |
 | `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | [Atomic pin and switch](transfer.blood), [restartable driver](transfer_driver.blood), verified blob lanes and durable release or rollback. Automatic repository checkout and retargeting live Git streams remain. |
-| `update.rs` |  | Missing |
+| `update.rs` | [update_commands.blood](update_commands.blood) | Status, check, now, fleet, logs, retry and signed satellite updates. App archive comes from the signed release. No unsigned local build offers. OpenCode forwarded to the satellite. CLI wiring pending. |
 | `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. A standalone probe verified duplicate suppression and retry delay. Feature schedulers still run independently. |
 
 

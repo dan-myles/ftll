@@ -1,0 +1,213 @@
+namespace ftll.construct
+
+priv fn busy_counts(db: ftll.store.Db,dir: str,only: Option<ftll.protocol.MachineId>) -> (u32,u32)
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,Rejected } {
+    let threads: u32 = 0
+    let found = only.is_none()
+    for machine in machines(db)? {
+        if only is .Some(id) && id != machine.id { continue }
+        found = true
+        let log = machine.log.value
+        if db.optional("SELECT machine FROM mirrors WHERE log=?1",[.Text(log.clone())])? != .Some(machine.id.value.clone()) { fail offline() }
+        let mirror = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        let n = mirror.integer("SELECT count(*) FROM threads WHERE json_extract(json,'$.status')='running' OR id IN (SELECT thread FROM runs WHERE status='running')",[])?
+        threads += n.to_u32()
+    }
+    if !found { fail offline() }
+    let host: ftll.store.Value = if only is .Some(machine) { .Text(machine.value.clone()) } else { .Null }
+    let builds = db.integer("SELECT count(*) FROM builds WHERE state IN ('syncing','running') AND (?1 IS NULL OR host=?1)",[host])?
+    (threads,builds.to_u32())
+}
+
+priv fn in_window(status: ftll.protocol.UpdateStatus,now: i64) -> bool needs { std.sys.Clock } {
+    if status.window != "night" { return status.window == "idle" }
+    let .Ok(offset) = try std.sys.Clock.zone_offset(std.time.Timestamp { ns: now*1000000 }) else { return false }
+    (now/1000+offset)%86400/3600 == 3
+}
+
+priv fn construct_phase(mut data: ReleaseState,dir: str,phase: ftll.protocol.UpdatePhase,progress: ftll.protocol.UpdateProgress)
+    needs { std.sys.Fs,std.sys.Random,std.sys.Clock } fails { Rejected } {
+    if data.rollout is .Some(r) && pending_release(r) {
+        let fleet = r.clone()
+        transition_update(mut fleet.rows[0],progress,now_ms())
+        checkpoint(dir,fleet)?
+        data.rollout = .Some(move fleet)
+    }
+    data.phase = phase.clone()
+}
+
+priv fn apply_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,config: Config,db: ftll.store.Db,status: ftll.protocol.UpdateStatus)
+    needs { ReleaseHost } fails { Rejected } {
+    let .Some(available) = data.available else { return }
+    let version = available.version.clone()
+    if data.staged.is_none() || !newer(version,status.current) || status.channel != data.channel || data.phase is .Applying { .. } | .Failed { .. } { return }
+    let explicit = data.rollout is .Some(r) && pending_release(r)
+    if data.rollout is .Some(r) {
+        if explicit && r.version != version { return }
+        if r.version == version && r.rows[0].participant.progress is .Failed { .. } { return }
+    }
+    if !explicit && !data.forced && !(status.auto && in_window(status,now_ms())) { return }
+    let dir = config.data_dir
+    if !explicit || config.home.is_some() {
+        let counts: Option<(u32,u32)> = try busy_counts(db,dir,if explicit { config.home.clone() } else { .None })
+        let .Some((running,builds)) = counts else { fail board_conflict("Could not verify that the fleet is idle.") }
+        if running > 0 || builds > 0 {
+            construct_phase(mut data,dir,.Waiting { version,running,builds },.Waiting { threads: running,builds })?
+            return
+        }
+    }
+    let _ = UpdateHost.target()?
+    construct_phase(mut data,dir,.Applying { version: version.clone() },.Restarting)?
+    data.handover = now_ms()+180000
+    let .Some(staged) = data.staged.take() else { fail unsupported() }
+    std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
+    UpdateHost.install(staged,version) catch {
+        Rejected { message,.. } => {
+            construct_phase(mut data,dir,.Failed { error: message.clone() },.Failed { reason: board_cut(message,1024) })?
+            data.forced = false
+        }
+    }
+}
+
+priv fn current_signed(mut data: ReleaseState,now: i64) needs { std.sys.Env,std.sys.Process,ftll.release.Verify } fails { Rejected } {
+    if data.published > now { return }
+    if data.retry_publish > now { fail board_conflict("Waiting to recheck the signed release.") }
+    data.retry_publish = now+600000
+    let denied = board_conflict("No verified release matches this Construct.")
+    let r = ftll.release.release(ftll.release.github(),"v${ftll.link.VERSION}") catch { _ => fail denied }
+    let _ = r.sums() catch { _ => fail denied }
+    data.retry_publish = 0
+    data.published = now+21600000
+}
+
+priv fn send_update(live: Live,id: str,machine: str,cmd: ftll.protocol.UpdateCommand,pin: u64) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
+    let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: id.clone() },.Command(.Update(cmd.clone())))
+    exchange(live,.None,.Rpc,.Some(pin),.Some(machine.clone()),std.bytes.of_str(std.json.encode(request)),600000)?
+}
+
+priv fn follow_machine(db: ftll.store.Db,live: Live,dir: str,machine: ftll.protocol.MachineId,attempt: u32)
+    -> ftll.protocol.UpdateProgress needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random,std.sys.Env } fails { Rejected } {
+    let pin = pin_feed(live,machine.value)?
+    let list = machines(db) catch { _ => fail offline() }
+    let .Some(current) = (for m in list { if m.id == machine { break Option.Some(m.software.clone()) } } else { Option.None }) else { fail offline() }
+    let version = ftll.release.version_of(current) catch { _ => fail board_invalid("Unknown satellite version.") }
+    if !newer(ftll.link.VERSION,version.to_str()) { fail board_conflict("Only an older machine can take this release.") }
+    let counts: Option<(u32,u32)> = try busy_counts(db,dir,.Some(machine.clone()))
+    let .Some((threads,builds)) = counts else { fail board_conflict("Could not verify the machine is idle.") }
+    if threads > 0 || builds > 0 { return .Waiting { threads,builds } }
+    let tag = "v${ftll.link.VERSION}"
+    let bytes = send_update(live,"update-release-${machine.value}-$tag-$attempt",machine.value,.Release { tag,source: ftll.release.github() },pin.generation)?
+    if (try std.json.decode_bytes<ftll.protocol.CoreReply>(bytes)) is .Ok(.Accepted) { return .Restarting }
+    fail board_conflict("Unexpected reply to the update.")
+}
+
+priv fn refresh_participants(mut fleet: Rollout,status: ftll.protocol.UpdateStatus,now: i64) {
+    for i in 1..fleet.rows.len() {
+        let target = fleet.rows[i].participant.target.clone()
+        let current: Option<str> = .None
+        let online = false
+        if target is .Satellite { machine } {
+            for m in status.machines {
+                if m.machine == machine { current = m.version.clone(); online = m.online; break }
+            }
+        } else {
+            for app in status.clients {
+                if app.target == target { current = app.current.clone(); online = true; break }
+            }
+        }
+        observe_update(mut fleet.rows[i],fleet.version,current,online,now)
+        if online && fleet.rows[i].participant.progress is .Waiting { .. } {
+            transition_update(mut fleet.rows[i],.Queued,now)
+        }
+    }
+}
+
+priv fn offer_version(db: ftll.store.Db,live: Live,dir: str,participant: ftll.protocol.UpdateParticipant,apps: Vec<Desktop>) -> ftll.protocol.UpdateProgress
+    needs { ReleaseHost } fails { Rejected } {
+    match participant.target {
+        .Satellite { machine } => follow_machine(db,live,dir,machine,participant.attempt)?
+        .Client { device } => {
+            for app in apps {
+                if app.device == device.value && newer(ftll.link.VERSION,app.version) {
+                    return stage_client(live,app,ftll.protocol.StageApp { version: ftll.link.VERSION.clone(),attempt: participant.attempt })?
+                }
+            }
+            fail offline()
+        }
+        .Construct => fail unsupported()
+    }
+}
+
+priv fn follow_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,config: Config,db: ftll.store.Db,live: Live,apps: Vec<Desktop>,status: ftll.protocol.UpdateStatus)
+    needs { ReleaseHost } fails { Rejected } {
+    if data.phase is .Applying { .. } { return }
+    let now = now_ms()
+    let dir = config.data_dir
+    if data.rollout is .Some(old) && pending_release(old) { return }
+    let same = data.rollout is .Some(r) && r.version == status.current
+    let fleet = if data.rollout is .Some(old) && old.version == status.current { old.clone() }
+        else { Rollout { version: status.current.clone() } }
+    if !same {
+        if data.rollout is .Some(r) && newer(r.version,status.current) { return }
+        add_target(mut fleet,.Construct,config.name,.Some(status.current.clone()),now)
+    }
+    let before = std.json.encode(fleet)
+    for m in status.machines {
+        if config.home == .Some(m.machine.clone()) || !m.online || !newer(status.current,m.version.clone() ?? "") { continue }
+        let target = ftll.protocol.UpdateTarget.Satellite { machine: m.machine.clone() }
+        if (try find_target(fleet,target)).is_err() { add_target(mut fleet,target,m.name,m.version,now) }
+    }
+    if !same && fleet.rows.len() == 1 { return }
+    if !same { current_signed(mut data,now)? }
+    refresh_participants(mut fleet,status,now)
+    if before != std.json.encode(fleet) {
+        checkpoint(dir,fleet)?
+        data.rollout = .Some(fleet.clone())
+    }
+    let .Some(i) = next_offer(fleet) else { return }
+    current_signed(mut data,now)?
+    let part = fleet.rows[i].participant.clone()
+    if part.target is .Satellite { machine } {
+        let counts: Option<(u32,u32)> = try busy_counts(db,dir,.Some(machine.clone()))
+        let .Some((threads,builds)) = counts else { fail board_conflict("Could not verify that the machine is idle.") }
+        if threads > 0 || builds > 0 {
+            transition_update(mut fleet.rows[i],.Waiting { threads,builds },now)
+            checkpoint(dir,fleet)?
+            data.rollout = .Some(move fleet)
+            return
+        }
+    }
+    transition_update(mut fleet.rows[i],.Downloading { percent: .None },now)
+    checkpoint(dir,fleet)?
+    data.rollout = .Some(fleet.clone())
+    std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
+    let outcome = offer_version(db,live,dir,part,apps) catch {
+        Rejected { code: "expired",.. } => ftll.protocol.UpdateProgress.Queued
+        Rejected { message,.. } => ftll.protocol.UpdateProgress.Failed { reason: board_cut(message,1024) }
+    }
+    transition_update(mut fleet.rows[i],outcome,now_ms())
+    checkpoint(dir,fleet)?
+    data.rollout = .Some(move fleet)
+}
+
+priv fn update_tick(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,config: Config,db: ftll.store.Db,live: Live)
+    needs { ReleaseHost } fails { Rejected } {
+    let status = update_policy(db)?
+    let now = now_ms()
+    if data.phase is .Applying { .. } {
+        if data.handover > 0 && now >= data.handover {
+            let reason = "The service did not restart the Construct."
+            construct_phase(mut data,config.data_dir,.Failed { error: reason.clone() },.Failed { reason })?
+        }
+        return
+    }
+    if data.channel != status.channel { data.forced = false }
+    let pinned = data.rollout is .Some(fleet) && pending_release(fleet) && data.staged.is_none()
+    if (now >= data.next_check || (!data.channel.is_empty() && data.channel != status.channel) || (pinned && data.channel.is_empty())) && !data.forced {
+        refresh_release(state,mut data,config.data_dir,status)?
+    }
+    apply_release(state,mut data,config,db,status)?
+    let apps = app_list(live)?
+    follow_release(state,mut data,config,db,live,apps,release_status(db,apps,data)?)?
+}

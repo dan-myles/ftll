@@ -1,0 +1,170 @@
+namespace ftll.construct
+
+pub service UpdateHost default UpdateHost.Disabled {
+    fn target() -> ftll.release.Target fails { Rejected }
+    fn install(staged: ftll.release.Staged,version: str) fails { Rejected }
+}
+
+pub layer UpdateHost.Disabled: UpdateHost {
+    fn target() -> ftll.release.Target fails { Rejected } {
+        fail Rejected { code: "unsupported", message: "This Construct can't verify ownership of its service." }
+    }
+    fn install(_staged: ftll.release.Staged,_version: str) fails { Rejected } { fail unsupported() }
+}
+
+priv bundle ReleaseHost = { UpdateHost,ftll.store.Sqlite,ftll.link.OpenSsl,ftll.release.Verify,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Random }
+
+pub fn update_subject() -> Subject {
+    Subject { name: "updates", steps: [],events: [], jobs: ["updates"],
+        commands: ["update.status","update.check","update.now","update.fleet","update.retry","update.logs","update.machine","update.opencode","update.app","update.apply","update.release"] }
+}
+
+priv struct ReleaseState {
+    loaded: bool = false
+    next_check: i64 = 0
+    published: i64 = 0
+    retry_publish: i64 = 0
+    handover: i64 = 0
+    checked: Option<ftll.protocol.Checked> = .None
+    phase: ftll.protocol.UpdatePhase = .Idle
+    available: Option<ftll.protocol.UpdateAvailable> = .None
+    staged: Option<ftll.release.Staged> = .None
+    forced: bool = false
+    rollout: Option<Rollout> = .None
+    channel: str = ""
+}
+
+pub struct Updates {
+    priv busy: bool = false
+    priv next_tick: i64 = 0
+    priv data: ReleaseState = ReleaseState {}
+}
+
+pub fn updates() -> std.sync.Shared<std.sync.Mutex<Updates>> { std.sync.Shared.new_mutex(Updates {}) }
+pub fn close_updates(move state: std.sync.Shared<std.sync.Mutex<Updates>>) { std.sync.Shared.release_mutex(move state) }
+
+priv fn update_policy(db: ftll.store.Db) -> ftll.protocol.UpdateStatus needs { ftll.store.Sqlite,UpdateHost } fails { Rejected } {
+    let values = settings(db) catch { _ => fail update_error("Could not read update settings.") }
+    let status = ftll.protocol.UpdateStatus {
+        channel: values.resolve("updates.channel",.None,.None).value.as_str() ?? "stable",
+        auto: values.resolve("updates.auto",.None,.None).value.as_bool() ?? true,
+        window: values.resolve("updates.window",.None,.None).value.as_str() ?? "idle",
+        current: ftll.link.VERSION.clone()
+    }
+    if (try UpdateHost.target()) is .Err(error) { status.unsupported = .Some(error.message.clone()) }
+    status
+}
+
+priv fn release_channel(status: ftll.protocol.UpdateStatus) -> ftll.release.Channel {
+    if status.channel == "nightly" { .Nightly } else { .Stable }
+}
+
+priv fn release_status(db: ftll.store.Db,apps: Vec<Desktop>,data: ReleaseState) -> ftll.protocol.UpdateStatus needs { ftll.store.Sqlite,UpdateHost } fails { Rejected } {
+    let status = update_policy(db)?
+    status.phase = data.phase.clone()
+    status.checked = data.checked.clone()
+    if data.channel == status.channel { status.available = data.available.clone() }
+    if data.rollout is .Some(fleet) { status.fleet = .Some(rollout_status(fleet)) }
+    let list = machines(db) catch { _ => fail update_error("Could not read fleet versions.") }
+    for m in list {
+        let item = ftll.protocol.MachineVersion { machine: m.id.clone(),name: m.display_name(),online: m.status == .Online }
+        if (try ftll.release.version_of(m.software)) is .Ok(v) { item.version = .Some(v.to_str()) }
+        if data.rollout is .Some(fleet) && (try find_target(fleet,.Satellite { machine: m.id.clone() })) is .Ok(i) {
+            let phase = fleet.rows[i].participant.progress
+            item.updating = phase is .Downloading { .. } | .Restarting
+            if phase is .Failed { reason } { item.error = .Some(reason.clone()) }
+        }
+        status.machines.push(move item)
+    }
+    for app in apps {
+        status.clients.push(ftll.protocol.UpdateParticipant { target: .Client { device: ftll.protocol.machine.DeviceId { value: app.device.clone() } },
+            name: app.name.clone(),current: .Some(app.version.clone()),attempt: 1,progress: if app.version == status.current { .Current } else { .Queued } })
+    }
+    status
+}
+
+priv fn load_updates(mut data: ReleaseState,dir: str,now: i64) needs { std.sys.Fs,std.sys.Random } fails { Rejected } {
+    if data.loaded { return }
+    data.rollout = rollout_read(dir,now)?
+    if data.rollout is .Some(fleet) { checkpoint(dir,fleet)? }
+    let saved: Option<str> = try std.sys.Fs.read_text("$dir/updates/state.json")
+    if saved is .Some(raw) {
+        if (try std.json.decode<ftll.protocol.Checked>(raw)) is .Ok(checked) { data.checked = .Some(checked.clone()) }
+    }
+    data.loaded = true
+    data.next_check = now+30000
+}
+
+priv fn set_phase(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,phase: ftll.protocol.UpdatePhase) {
+    data.phase = phase.clone()
+    std.sync.Shared.with_mutex(state) { mut s => s.data = data.clone() }
+}
+
+priv fn find_release(status: ftll.protocol.UpdateStatus,data: ReleaseState) -> Option<ftll.release.Release>
+    needs { UpdateHost,std.sys.Env,std.sys.Process,ftll.release.Verify } fails { Rejected } {
+    let api = ftll.release.github()
+    let channel = release_channel(status)
+    let error = update_error("Could not verify the published release.")
+    let candidate = if data.rollout is .Some(fleet) && pending_release(fleet) {
+        Option.Some(ftll.release.release(api,"v${fleet.version}") catch { _ => fail error })
+    } else { ftll.release.latest(api,channel) catch { _ => fail error } }
+    let .Some(release) = candidate else { return .None }
+    let version = release.version() catch { _ => fail error }
+    if !newer(version.to_str(),status.current) || !channel.admits(version) {
+        if data.rollout is .Some(fleet) && pending_release(fleet) { fail board_conflict("This release is outside the chosen channel.") }
+        return .None
+    }
+    let sums = release.sums() catch { _ => fail error }
+    let triple = ftll.release.target() catch { _ => fail unsupported() }
+    let name = if (try UpdateHost.target()) is .Ok(target) && target.bundle { ftll.release.APP_ASSET.clone() } else { "ftll-$triple.tar.gz" }
+    let _ = sums.get(name) catch { _ => fail error }
+    let _ = release.asset(name) catch { _ => fail error }
+    .Some(release.clone())
+}
+
+priv fn check_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,dir: str,status: ftll.protocol.UpdateStatus)
+    needs { ReleaseHost } fails { Rejected } {
+    data.channel = status.channel.clone()
+    data.available = .None
+    data.staged = .None
+    data.forced = false
+    set_phase(state,mut data,.Checking)
+    let .Some(r) = find_release(status,data)? else { data.phase = .Idle; return }
+    let version = (r.version() catch { _ => fail bad_request() }).to_str()
+    data.available = .Some(ftll.protocol.UpdateAvailable { version: version.clone(),tag: r.tag_name.clone(),notes: r.body.clone() ?? "",published: r.published_at.clone() })
+    let .Ok(target) = try UpdateHost.target() else { data.phase = .Idle; return }
+    set_phase(state,mut data,.Downloading { version: version.clone() })
+    let installed = semver.Version.parse(status.current) catch { _ => fail unsupported() }
+    let folder = "$dir/updates/staged"
+    if std.sys.Fs.exists(folder) catch { _ => fail update_error("Cannot inspect the staging folder.") } {
+        std.sys.Fs.remove_tree(folder) catch { _ => fail update_error("Cannot clear the staging folder.") }
+    }
+    let staged = ftll.release.stage(r,installed,release_channel(status),target.bundle,"$folder/${r.tag_name}") catch { _ => fail update_error("The release could not be downloaded and verified.") }
+    data.staged = .Some(move staged)
+    data.phase = .Ready { version }
+}
+
+priv fn refresh_release(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,dir: str,status: ftll.protocol.UpdateStatus)
+    needs { ReleaseHost } fails { Rejected } {
+    let now = now_ms()
+    let checked = ftll.protocol.Checked { at: now }
+    data.next_check = now+21600000
+    check_release(state,mut data,dir,status) catch {
+        Rejected { message,.. } => {
+            data.phase = .Failed { error: message.clone() }
+            checked.error = .Some(message.clone())
+            data.staged = .None
+            data.available = .None
+            if data.rollout is .Some(r) && pending_release(r) {
+                let fleet = r.clone()
+                transition_update(mut fleet.rows[0],.Failed { reason: message.clone() },now)
+                checkpoint(dir,fleet)?
+                data.rollout = .Some(move fleet)
+            }
+        }
+    }
+    data.checked = .Some(checked.clone())
+    let error = update_error("Could not save the release check.")
+    std.sys.Fs.make_dir_all("$dir/updates") catch { _ => fail error }
+    std.sys.Fs.write_durable("$dir/updates/state.json",std.bytes.of_str(std.json.encode(checked)),.Stable) catch { _ => fail error }
+}

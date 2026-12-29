@@ -1,0 +1,142 @@
+namespace ftll.construct
+
+priv fn update_status_reply(db: ftll.store.Db,apps: Vec<Desktop>,data: ReleaseState) -> str
+    needs { ftll.store.Sqlite,UpdateHost } fails { Rejected } {
+    std.json.encode(ftll.protocol.UpdateReply.Status { status: release_status(db,apps,data)? })
+}
+
+priv fn app_bundle(dir: str) -> str needs { ftll.release.Verify,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Random,ftll.link.OpenSsl } fails { Rejected } {
+    let exe = std.sys.Process.self_path() catch { _ => fail unsupported() }
+    if !ftll.release.Target.of(exe).bundle { fail unsupported() }
+    let build = ftll.link.file_digest(exe) catch { _ => fail unsupported() }
+    let release = ftll.release.release(ftll.release.github(),"v${ftll.link.VERSION}") catch { _ => fail unsupported() }
+    let bytes = release.fetch(ftll.release.APP_ASSET) catch { _ => fail update_error("Could not verify the app archive.") }
+    let blob = blobs(dir).store(bytes) catch { _ => fail update_error("Could not store the app archive.") }
+    std.json.encode(ftll.protocol.CoreReply.AppBundle { blob,size: bytes.len(),build })
+}
+
+priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,config: Config,db: ftll.store.Db,live: Live,request: str,cmd: ftll.protocol.UpdateCommand)
+    -> str needs { ReleaseHost } fails { Rejected } {
+    let now = now_ms()
+    let dir = config.data_dir
+    let apps = app_list(live)?
+    let status = release_status(db,apps,data)?
+    if status.phase is .Applying { .. } && !(cmd is .Status | .Logs { .. }) { fail board_conflict("The Construct is restarting.") }
+    match cmd {
+        .Status => return update_status_reply(db,apps,data)?
+        .Apply { .. } | .Release { .. } => fail auth_error("Only the Construct can send a release to its satellites.")
+        .App => return app_bundle(dir)?
+        .Opencode { machine,.. } => {
+            let pin = pin_feed(live,machine.value)?
+            let bytes = send_update(live,"$request/opencode",machine.value,cmd,pin.generation)?
+            return std.bytes.to_str(bytes) catch { _ => fail bad_request() }
+        }
+        .Check => refresh_release(state,mut data,dir,status)?
+        .Now => {
+            let _ = UpdateHost.target()?
+            if data.staged.is_none() || status.channel != data.channel { refresh_release(state,mut data,dir,status)? }
+            if data.staged.is_none() { fail board_conflict("There is no verified update ready.") }
+            if data.rollout is .Some(fleet) && fleet.rows[0].participant.progress is .Failed { .. } && data.available is .Some(v) && v.version == fleet.version {
+                fail board_conflict("Retry the failed Construct update.")
+            }
+            data.forced = true
+        }
+        .Fleet { version } => {
+            if data.rollout is .Some(old) {
+                if old.version == version {
+                    let fleet = old.clone()
+                    for app in status.clients {
+                        if (try find_target(fleet,app.target)).is_err() { add_target(mut fleet,app.target,app.name,app.current,now) }
+                    }
+                    checkpoint(dir,fleet)?
+                    data.rollout = .Some(move fleet)
+                    return update_status_reply(db,apps,data)?
+                }
+                if pending_release(old) { fail board_conflict("An update is still in progress.") }
+                for row in old.rows {
+                    if row.participant.progress is .Downloading { .. } | .Restarting { fail board_conflict("An update is still in progress.") }
+                }
+            }
+            let fleet = start_rollout(config,status,version,now)?
+            if version == status.current { current_signed(mut data,now)? }
+            checkpoint(dir,fleet)?
+            data.rollout = .Some(move fleet)
+        }
+        .Logs { version,target } | .Retry { version,target,.. } => {
+            let .Some(r) = data.rollout else { fail board_invalid("This update is no longer active.") }
+            if r.version != version { fail board_invalid("This update is no longer active.") }
+            let fleet = r.clone()
+            let i = find_target(fleet,target)?
+            if cmd is .Retry { attempt,.. } {
+                retry_target(mut fleet,target,attempt,now)?
+                checkpoint(dir,fleet)?
+                data.rollout = .Some(move fleet)
+                if target is .Construct { data.next_check = 0 }
+            } else { return std.json.encode(ftll.protocol.UpdateReply.Logs { entries: fleet.rows[i].history.clone() }) }
+        }
+        .Machine { machine } => {
+            if config.home == .Some(machine.clone()) { fail board_conflict("Update this machine with the Construct.") }
+            let target = ftll.protocol.UpdateTarget.Satellite { machine: machine.clone() }
+            let .Some(m) = (for m in status.machines { if m.machine == machine { break Option.Some(m.clone()) } } else { Option.None }) else { fail offline() }
+            if !m.online || !newer(status.current,m.version.clone() ?? "") { fail board_conflict("Choose an online machine running an older version.") }
+            if data.rollout is .Some(active) && pending_release(active) { fail board_conflict("A release is already in progress.") }
+            current_signed(mut data,now)?
+            let fleet = if data.rollout is .Some(old) && old.version == status.current { old.clone() } else {
+                let one = Rollout { version: status.current.clone() }
+                add_target(mut one,.Construct,config.name,.Some(status.current.clone()),now)
+                one
+            }
+            if (try find_target(fleet,target)).is_err() { add_target(mut fleet,target,m.name,m.version,now) }
+            if next_offer(fleet) != .Some(find_target(fleet,target)?) { fail board_conflict("Wait for the current update or retry its failed attempt.") }
+            checkpoint(dir,fleet)?
+            data.rollout = .Some(move fleet)
+            follow_release(state,mut data,config,db,live,apps,status)?
+            let .Some(saved) = data.rollout else { fail offline() }
+            let outcome = saved.rows[find_target(saved,target)?].participant.progress
+            if outcome is .Failed { reason } { fail board_conflict(reason) }
+            if !(outcome is .Restarting | .Current) { fail board_conflict("The machine is not ready to restart.") }
+            return std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+    }
+    update_status_reply(db,apps,data)?
+}
+
+// The scheduled job and admin commands share one writer. A status request
+// observes the latest checkpoint without waiting for a download or a reboot.
+pub fn serve_updates(state: view std.sync.Shared<std.sync.Mutex<Updates>>,config: Config,work: Work,live: Option<view Live>) -> str
+    needs { ReleaseHost } fails { Rejected } {
+    let .Some(link) = live else { fail offline() }
+    let now = now_ms()
+    let job = work is .Job { name: "updates" }
+    let command: Option<ftll.protocol.UpdateCommand> = if work is .Command { json,.. } {
+        .Some(std.json.decode<ftll.protocol.UpdateCommand>(json) catch { _ => fail bad_request() })
+    } else if job { .None } else { fail bad_request() }
+    let available = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.busy || (job && s.next_tick > now) { false }
+        else { s.busy = true; true }
+    }
+    if !available && job { return "" }
+    let data = std.sync.Shared.with_mutex(state) { mut s => s.data.clone() }
+    defer {
+        if available {
+            std.sync.Shared.with_mutex(state) { mut s =>
+                s.data = data.clone()
+                s.busy = false
+                if job { s.next_tick = now+5000 }
+                else if !(command is .Some(.Status)) { s.next_tick = 0 }
+            }
+        }
+    }
+    let db = ftll.store.connect("${config.data_dir}/commander.sqlite",false) catch { _ => fail update_error("Could not open the registry.") }
+    defer ftll.store.close(move db)
+    if !available {
+        if command is .Some(.Status) { return update_status_reply(db,app_list(link)?,data)? }
+        fail board_conflict("An update is still in progress.")
+    }
+    load_updates(mut data,config.data_dir,now)?
+    if work is .Command { request,.. } && command is .Some(cmd) {
+        return update_command(state,mut data,config,db,link,request,cmd)?
+    }
+    update_tick(state,mut data,config,db,link)?
+    ""
+}
