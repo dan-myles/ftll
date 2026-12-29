@@ -6,7 +6,15 @@ pub struct Origin {
     pub serial: u64
 }
 
+pub struct LinkInfo {
+    pub name: str
+    pub software: Option<str>
+    pub route: Option<ftll.protocol.machine.Route>
+    pub rtt_ms: Option<u64> = .None
+}
+
 pub enum Op {
+    Reconnect
     Progress(Offer, ftll.protocol.UpdateProgress)
     Transfer(Origin, Transfer)
     Follow(u64, ftll.protocol.PlainRequest)
@@ -31,6 +39,7 @@ pub enum Op {
 }
 
 pub enum Update {
+    Link(LinkInfo)
     StageOffer(Offer)
     Upgrade(Skew)
     Restarted
@@ -266,6 +275,7 @@ priv fn send_command(mut state: State, mut live: Session, stream: ftll.link.Stre
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     match move op {
+        .Reconnect => fail .Closed
         .Progress(offer, progress) => {
             if offer.generation != state.generation || live.offers.remove(offer.rpc).is_none() { return }
             if progress is .AwaitingConsent { emit(out, .Upgrade(.App(offer.request.version.clone())))? }
@@ -442,7 +452,7 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     let pipes = Vec.new_linear<Pipe>()
     defer close_pipes(move pipes)
     let saves = Vec.new_linear<SaveFile>()
@@ -450,6 +460,9 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     state.generation += 1
     let live = Session { limit: welcome.max_frame }
     resume(mut state, mut live, stream, welcome, out)?
+    let info = LinkInfo { name: welcome.name.clone(), software: welcome.software.clone(), route }
+    emit(out, .Link(info.clone()))?
+    let sent: Option<u64> = .None
     let idle = std.sys.Clock.now() + ftll.link.IDLE_NS
     let ping = std.sys.Clock.now() + ftll.link.KEEPALIVE_NS
     while !out.is_closed() {
@@ -457,6 +470,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
         if now >= idle { fail .Timeout }
         if now >= ping {
             write(stream, live.limit, .Ping(now))?
+            sent = .Some(now)
             ping = now + ftll.link.KEEPALIVE_NS
         }
         expire(state, mut live, stream, now)?
@@ -473,6 +487,16 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
         let complete = frame is .LaneEnd(_)
         match move frame {
             .Ping(n) => write(stream, live.limit, .Pong(n))?
+            .Pong(n) => if sent == .Some(n) {
+                sent = .None
+                let ms = (std.sys.Clock.now() - n) / 1000000
+                if info.rtt_ms is .Some(last) {
+                    let change = std.num.max(ms, last) - std.num.min(ms, last)
+                    if change < 2 || change * 4 < last { continue }
+                }
+                info.rtt_ms = .Some(ms)
+                emit(out, .Link(info.clone()))?
+            }
             .Goodbye(_) => fail .Closed
             .Handshake(_) => fail .InvalidHandshake
             .Notify(bytes) => notify(mut state, mut live, stream, bytes, out)?
@@ -537,6 +561,16 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     }
 }
 
+priv fn route_of(path: ftll.link.PathInfo) -> ftll.protocol.machine.Route {
+    let .Some(addr) = path.direct else { return .Relayed }
+    if addr is .V4 { ip, .. } {
+        let b = ip.octets()
+        if b[0] == 127 || b[0] == 10 || (b[0] == 192 && b[1] == 168) ||
+           (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 169 && b[1] == 254) { return .Lan }
+    }
+    .Direct
+}
+
 priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
@@ -544,11 +578,11 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     let stream = if remote is .Some(peer) {
         greeting.auth = .Some("token:${peer.token}")
         if peer.quic is .Some(route) {
-            route.target.run(route.key, .None) { conn =>
+            route.target.run_paths(route.key, .None) { conn, _, _, path =>
                 let io = conn.stream(false) catch { e => return .Err(move e) }
                 defer io.close()
                 let welcome = io.dial(greeting) catch { e => return .Err(move e) }
-                try serve(mut state, io, welcome, true, .Some(conn), ops, out)
+                try serve(mut state, io, welcome, true, .Some(conn), .Some(route_of(path)), ops, out)
             } catch {
                 std.os.Errno { code } => fail .Io(code)
                 std.sys.IoError { .. } => fail .Closed
@@ -571,7 +605,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     defer stream.close()
     let welcome = stream.dial(greeting)?
     launched = false
-    serve(mut state, stream, welcome, remote.is_some(), .None, ops, out)?
+    serve(mut state, stream, welcome, remote.is_some(), .None, .None, ops, out)?
 }
 
 pub struct Launch {

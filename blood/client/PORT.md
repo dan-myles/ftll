@@ -18,7 +18,7 @@ rows block cutover.
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and relays unverified |
-| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link statistics and forced reconnect pending |
+| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. No relay-to-direct path upgrade yet |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
@@ -27,7 +27,7 @@ rows block cutover.
 | session_file.rs | session_file.blood | Selected file import and format allowlists |
 | userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Host shutdown flush missing |
 | userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
-| app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Missing host wiring for this path and signed fake server test |
+| app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Missing host wiring for this path. Signed fake server exercised separately |
 | this_mac.rs | this_mac.blood | Survey, stop, role change and removal. Removal not exercised |
 | stage.rs | media.blood | Stage frames, orbit and view replay |
 | screen.rs | media.blood | Device screen bytes and input |
@@ -99,3 +99,19 @@ terminal ID. Attached reports the remote metadata. PaneOutput carries only
 that terminal’s frames. The desktop shortcut Terminal still uses one default
 pane per thread. Two simultaneous explicit terminals on the same Rust
 thread over QUIC each returned their own distinct marker.
+
+Six checked-in client tests passed. In a separate temporary workspace
+the same six and a seventh test ran against a loopback fake release API.
+The copy of ftll.release had a freshly generated minisign public key in
+place of its production public key. The verifier was otherwise unchanged.
+The client requested the exact v99.0.0 tag, refused a bad signature and
+a changed archive, rolled back on launch failure and retained the verified
+archive until consent. No real app was opened or replaced. The test-only
+trust root and server are not part of the shipped workspace.
+
+Installation.Prepare stages a local release without consent. A matching
+fleet offer adopts that stage. Op.Reconnect requests a fresh connection.
+Update.Link reports the welcome name, software, initial QUIC route and
+measured ping latency. A raw-frame API that preserves the first buffered
+frame is needed for the optional path upgrade.
+needs ftll.link: expose polling for raw control frames after Paths.upgrade.

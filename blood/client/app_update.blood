@@ -229,6 +229,7 @@ pub struct Offer {
 
 pub enum Installation {
     Stage(Offer)
+    Prepare(str)
     Consent(str)
 }
 
@@ -246,10 +247,10 @@ priv fn authorize(welcome: ftll.protocol.Welcome, paired: bool, bytes: Vec<u8>) 
 // in a child process so signature verification never runs on the UI thread.
 // Only the parent holds the decision to install. No argument names a path.
 pub fn stage_child(version: str) -> u8 needs {
-    ftll.release.Verify, std.sys.Process, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl, std.sys.Stdio
+    ftll.release.Verify, std.sys.Process, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl, std.sys.Stdio, std.sys.Env
 } {
     let .Some(at) = bundle() else { return 2 }
-    let result: Option<Download> = try download_app(ftll.release.GITHUB_API, version, at)
+    let result: Option<Download> = try download_app(ftll.release.github(), version, at)
     let .Some(download) = move result else { return 2 }
     std.sys.Stdio.write_out(std.json.encode(VerifiedArchive { dir: download.dir.clone(), digest: download.digest.clone() })) catch { std.sys.IoError { .. } => { download.discard() ?? (); return 2 } }
     0
@@ -280,7 +281,23 @@ pub fn installer(work: std.sync.Channel<Installation>, ops: std.sync.Channel<Op>
     while !out.is_closed() {
         let action = work.recv() catch { std.sync.ChannelClosed {} => break }
         match move action {
+            .Prepare(version) => {
+                if progress is .Restarting { continue }
+                if staged is .Some(current) && current.version == version {
+                    let _ = out.send(.Upgrade(.App(version.clone())))
+                    continue
+                }
+                if bundle() is .Some(at) && prepare_release(version, at) is .Some(ready) {
+                    if std.mem.replace(mut staged, .Some(move ready)) is .Some(old) { old.discard() ?? () }
+                    last = .Some(ftll.protocol.StageApp { version: version.clone(), attempt: 0 })
+                    progress = .AwaitingConsent
+                    let _ = out.send(.Upgrade(.App(version.clone())))
+                } else { let _ = out.send(.InstallFailed(version.clone())) }
+            }
             .Stage(offer) => {
+                if last is .Some(previous) && previous.attempt == 0 && previous.version == offer.request.version && staged.is_some() {
+                    last = .Some(offer.request.clone())
+                }
                 if last != .Some(offer.request.clone()) {
                     if std.mem.replace(mut staged, .None) is .Some(old) { old.discard() ?? () }
                     last = .Some(offer.request.clone())
