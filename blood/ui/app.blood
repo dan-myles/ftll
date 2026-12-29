@@ -150,7 +150,8 @@ pub enum Msg {
     Detach(u64)
     CopyAttachment(str)
     ExpandImage(SentImage)
-    ScaleImage(bool, f32, f32)
+    StepImage(bool)
+    ScaleImage(f32, f32, f32)
     SaveImage
     CopySent(ftll.protocol.TurnItemId, u32)
     Stop
@@ -224,6 +225,7 @@ pub fn reset_thread(mut app: App) {
     app.started = 0
     app.backend = ""
     app.draft = ""
+    if app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "image" { app.nav.sheet = .None }
     app.sent.pending = .None
     app.attached.paste = false
     app.attached.saving.clear()
@@ -346,8 +348,9 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if app.attachments.contains(path) { app.attached.copying = schedule_picture(mut app, .Clipboard, .CopyFile(move path)) }
         }
         .ExpandImage(key) => expand_image(mut app, key, mut cmds)
-        .ScaleImage(actual, x, y) => {
-            app.sent.viewer.actual = actual
+        .StepImage(next) => change_image(mut app, next, mut cmds)
+        .ScaleImage(zoom, x, y) => {
+            app.sent.viewer.zoom = zoom
             app.sent.viewer.x = x
             app.sent.viewer.y = y
         }

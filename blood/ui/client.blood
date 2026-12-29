@@ -282,6 +282,15 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
     if item.status is .Running { app.run = item.run.clone() }
     if app.items.lookup(item.id) is .Some(row) {
         app.transcript.revision += 1
+        if app.sent.viewer.key is .Some(active) && active.item == item.id {
+            if app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "image" { app.nav.sheet = .None }
+        }
+        if app.sent.pending is .Some(key) && key.item == item.id { app.sent.pending = .None }
+        if app.transcript.messages[row].blocks[0].kind == .Files || app.transcript.messages[row].blocks.len() > 1 {
+            for key in app.sent.images.keys() {
+                if key.item == item.id && app.sent.images.remove(key) is .Some(.Some(art)) { app.sent.retired.push(art.id) }
+            }
+        }
         // A late replacement must not leave an invisible or orphaned range.
         if app.transcript.messages[row].folded_by is .Some(owner) { fold_calls(mut app.transcript, owner) }
         if app.transcript.messages[row].blocks[0].fold_end > 0 {

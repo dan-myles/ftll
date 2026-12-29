@@ -39,6 +39,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
     let source = match name {
         "mode-picker" => "approval-command",
         "state-commander-only" => "state-machines-loading",
+        "image-zoom" | "image-pixels" => "sent-images",
         "composer-mention" => "composer-idle",
         "keybindings" => "settings-keybindings",
         "es-demo" => "demo",
@@ -48,6 +49,12 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         _ => name.clone()
     }
     let app = scripted_scene(source, dark)?
+    if name == "image-zoom" || name == "image-pixels" {
+        let file = app.transcript.messages[0].blocks[0].files[1]
+        app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "image" })
+        app.sent.viewer = MessageImage { key: .Some(SentImage { item: file.item.clone(), position: 1 }),
+            name: file.name.clone(), width: 128, height: 128, zoom: if name == "image-pixels" { 2.0 } else { 1.0 } }
+    }
     if name == "state-commander-only" {
         app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", admin: true, machines: [] })
         refresh_motion(mut app.machines)
@@ -363,10 +370,19 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
 
 pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     if app.sample_header {
-        let pixels = header_pixels()
+        if app.transcript.messages.is_empty() || app.transcript.messages[0].blocks.is_empty() { return false }
+        let tool = app.transcript.messages[0].blocks[0].kind != .Files
+        if !tool && app.transcript.messages[0].blocks[0].files.len() < 2 { return false }
+        let pixels = header_pixels(tool || app.transcript.messages[0].blocks[0].files[0].image)
         let id = window.upload_image(pixels, 128, 128)
         if id.is_none() { return false }
+        if tool {
+            if app.transcript.messages.len() < 2 || app.transcript.messages[1].blocks.len() < 2 || app.transcript.messages[1].blocks[1].files.is_empty() { return false }
+            app.transcript.messages[1].blocks[1].files[0].preview = .Some(id)
+            return true
+        }
         app.transcript.messages[0].blocks[0].files[1].preview = .Some(id)
+        if app.sent.viewer.key.is_some() { app.sent.viewer.art = .Some(ftll.design.Art { id, aspect: 1.0 }) }
         if app.attachments.contains("diagram.png") {
             let image = ftll.design.Art { id, aspect: 1.0 }
             app.attached.previews.insert("diagram.png", FilePreview { serial: 0, size: 48120, art: .Some(image) })
@@ -374,9 +390,6 @@ pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { u
         }
         if app.transcript.messages[0].blocks[0].files[0].image {
             let wide = header_pixels()
-            header_patch(mut wide, 6, 13, 116, 26, app.theme.raised)
-            header_patch(mut wide, 13, 23, 36, 6, app.theme.ink)
-            header_patch(mut wide, 88, 21, 24, 10, app.theme.action)
             app.transcript.messages[0].blocks[0].files[0].preview = .Some(window.upload_image(wide, 128, 128))
         }
         return true
@@ -470,10 +483,22 @@ priv fn header_patch(mut pixels: Vec<u8>, x: u64, y: u64, w: u64, h: u64, color:
     }
 }
 
-priv fn header_pixels() -> Vec<u8> {
+priv fn header_pixels(narrow: bool = false) -> Vec<u8> {
     let t = ftll.design.theme(false)
     let pixels = Vec.filled(128 * 128 * 4, 0u8)
     header_patch(mut pixels, 0, 0, 128, 128, t.bubble)
+    if narrow {
+        header_patch(mut pixels, 22, 12, 84, 104, t.ink3)
+        header_patch(mut pixels, 23, 13, 82, 102, t.base)
+        header_patch(mut pixels, 23, 13, 82, 45, t.raised)
+        header_patch(mut pixels, 23, 58, 82, 1, t.ink3)
+        header_patch(mut pixels, 30, 23, 54, 6, t.ink)
+        header_patch(mut pixels, 30, 40, 10, 10, t.ink3)
+        header_patch(mut pixels, 45, 40, 21, 10, t.action)
+        let widths = [66u64, 52u64, 61u64, 41u64]
+        for i in 0..4 { header_patch(mut pixels, 31, 70 + i * 10, widths[i], 3, t.ink3) }
+        return move pixels
+    }
     header_patch(mut pixels, 5, 12, 118, 104, t.ink3)
     header_patch(mut pixels, 6, 13, 116, 102, t.base)
     header_patch(mut pixels, 6, 13, 116, 26, t.raised)

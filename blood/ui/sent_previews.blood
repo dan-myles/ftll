@@ -7,6 +7,7 @@ pub struct SentImage {
 }
 
 pub struct SentPreviews {
+    retired: Vec<ui.ImageId> = []
     viewer: MessageImage = MessageImage {}
     images: Map<SentImage, Option<ftll.design.Art>> = Map.new()
     pending: Option<SentImage> = .None
@@ -17,6 +18,8 @@ pub struct SentPreviews {
 // Keep only textures in the viewport. One outstanding read bounds the
 // decoded and encoded bytes even on a thread with many large images.
 pub fn visible_images(mut app: App, mut window: ui.Window) needs { ui.WindowHost, Client } {
+    for id in app.sent.retired { window.release_image(id) }
+    app.sent.retired.clear()
     let keys: Vec<SentImage> = []
     let t = app.transcript
     if app.nav.page.is_none() && t.scroll < t.heights.total() && !t.messages.is_empty() {

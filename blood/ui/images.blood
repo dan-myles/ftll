@@ -40,6 +40,7 @@ priv fn sent_files(mut v: ui.View<Msg>, theme: ftll.design.Theme, files: Vec<Sen
             } else if file.preview is .Some(image) {
                 v.image("preview-$i", ui.Size.new(ftll.design.SIZE_HOME_SYMBOL, ftll.design.SIZE_HOME_SYMBOL), image)
                 v.describe_image(file.name)
+                v.on_click(.ExpandImage(key.clone()))
             } else {
                 let label = if !file.image { file.name.clone() }
                     else if file.missing || sent.images.contains(key) { "Image unavailable" } else { "Loading image…" }

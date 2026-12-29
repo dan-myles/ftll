@@ -7,7 +7,9 @@ priv struct MessageImage {
     width: u32 = 0
     height: u32 = 0
     png: Option<Vec<u8>> = .None
-    actual: bool = false
+    key: Option<SentImage> = .None
+    name: str = ""
+    zoom: f32 = 1.0
     x: f32 = 0.5
     y: f32 = 0.5
 }
@@ -35,55 +37,112 @@ priv fn tool_uri(app: App, key: SentImage) -> Option<str> {
     .None
 }
 
-priv fn expand_image(mut app: App, key: SentImage, mut cmds: ui.Cmds<Msg>) needs { Client } {
-    if app.sent.thread != app.thread.value || !app.sent.images.contains(key) || app.sent.viewer.serial != 0 { return }
-    let serial = if tool_uri(app, key) is .Some(uri) {
-        schedule_picture(mut app, .FullImage, .DataImage(move uri))
-    } else {
-        if !request(mut app, .AttachmentRead { thread: app.thread.clone(), item: key.item.clone(), position: key.position }) { return }
-        app.serial
+priv fn image_location(app: App, key: SentImage) -> Option<(u64, u64)> {
+    let .Some(row) = app.items.lookup(key.item) else { return .None }
+    if row >= app.transcript.messages.len() { return .None }
+    let blocks = app.transcript.messages[row].blocks
+    for n in 0..blocks.len() {
+        if blocks[n].kind == .Files && key.position.to_u64() < blocks[n].files.len() { return .Some((row, n)) }
     }
-    app.sent.viewer = MessageImage { serial, loading: true }
-    cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "image" }))
+    .None
+}
+
+priv fn image_step(files: Vec<SentFile>, current: u64, next: bool) -> Option<u64> {
+    let i = current
+    while i < files.len() {
+        if next { i += 1 } else if i > 0 { i -= 1 } else { break }
+        if i < files.len() && files[i].image { return .Some(i) }
+    }
+    .None
+}
+
+priv fn change_image(mut app: App, next: bool, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    let .Some(key) = app.sent.viewer.key else { return }
+    let .Some((row, n)) = image_location(app, key) else { return }
+    let .Some(i) = image_step(app.transcript.messages[row].blocks[n].files, key.position.to_u64(), next) else { return }
+    expand_image(mut app, SentImage { item: key.item.clone(), position: i.to_u32() }, mut cmds)
+}
+
+priv fn expand_image(mut app: App, key: SentImage, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    let .Some((row, n)) = image_location(app, key) else { return }
+    let file = app.transcript.messages[row].blocks[n].files[key.position.to_u64()]
+    if !file.image || file.item != key.item { return }
+    let next = MessageImage { key: .Some(key.clone()), name: file.name.clone() }
+    if file.preview is .Some(id) {
+        next.width = 128
+        next.height = 128
+        next.art = .Some(ftll.design.Art { id, aspect: 1.0 })
+    } else {
+        if app.sent.thread != app.thread.value { return }
+        next.loading = true
+        next.serial = if tool_uri(app, key) is .Some(uri) {
+            schedule_picture(mut app, .FullImage, .DataImage(move uri))
+        } else {
+            if !request(mut app, .AttachmentRead { thread: app.thread.clone(), item: key.item.clone(), position: key.position }) { return }
+            app.serial
+        }
+    }
+    if app.sent.viewer.serial != 0 && app.sent.viewer.art is .Some(previous) { app.sent.retired.push(previous.id) }
+    app.sent.viewer = move next
+    if app.nav.sheet.is_none() { cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "image" })) }
 }
 
 priv fn message_image(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let viewer = app.sent.viewer
+    let .Some(key) = viewer.key else { return }
+    let .Some((row, n)) = image_location(app, key) else { return }
+    let files = app.transcript.messages[row].blocks[n].files
+    let pos = key.position.to_u64()
     let width = std.num.min(v.width(), ftll.design.SIZE_PALETTE)
-    let height = (v.height() - 144.0).max(1.0)
-    v.col("image-viewer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X3 }) { mut v =>
-        v.row("controls", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-            if viewer.art.is_some() {
-                ftll.design.label(mut v, t, "size", "${viewer.width} × ${viewer.height}", ftll.design.TEXT_CAPTION, t.ink2)
-                ftll.design.button(mut v, t, "scale", if viewer.actual { "Fit" } else { "100%" }, .ScaleImage(!viewer.actual, 0.5, 0.5), ftll.design.Button { tone: .Quiet })
-                if viewer.png.is_some() { ftll.design.button(mut v, t, "save", "Save PNG", .SaveImage, ftll.design.Button { tone: .Quiet }) }
-            }
+    let limit = (v.height() - 190.0).max(48.0)
+    let aspect = if viewer.height > 0 { viewer.height.to_f32() / viewer.width.to_f32() } else { 1.0 }
+    let fit = std.num.min((width - 48.0).max(1.0), limit / aspect)
+    let actual = if viewer.zoom == 0.0 { fit } else { viewer.width.to_f32() * viewer.zoom }
+    let scale = std.num.min(actual, fit)
+    let zoom = if viewer.width == 0 { 1.0 } else { actual / viewer.width.to_f32() }
+    v.key(.Left, ui.Mods {}, .StepImage(false))
+    v.key(.Right, ui.Mods {}, .StepImage(true))
+    v.col("picture", ui.Box { gap: 23.0, pad: ui.Insets.all(24.0), align: .Center }) { mut v =>
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "name", viewer.name, ftll.design.TEXT_TITLE, t.ink)
             v.spacer("space", .Fill, .Hug)
-            ftll.design.button(mut v, t, "close", "Close", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+            if viewer.png.is_some() { ftll.design.button(mut v, t, "save", "Save PNG", .SaveImage, ftll.design.Button { tone: .Quiet }) }
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close image", .CloseArea(.Sheet))
         }
-        let .Some(art) = viewer.art else {
-            ftll.design.heading(mut v, t, "state", if viewer.loading { "Loading image…" } else { "Image unavailable" })
-            return
-        }
-        let actual = viewer.width.to_f32()
-        let w = std.num.min((width - 2.0 * ftll.design.SPACE_X4).max(1.0), height / art.aspect)
-        let fit = if viewer.actual { std.num.min(w, actual) } else { w }
-        let scale = if viewer.actual { actual / fit } else { 1.0 }
-        let x = viewer.x
-        let y = viewer.y
-        let aspect = art.aspect
-        v.col("stage", ui.Box { h: .Fixed(height), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.well), clip_children: true }) }) { mut v =>
-            v.image_styled("image", ui.Size.new(fit, fit * aspect), art.id, v.style(ui.Style { scale, anchor_x: x, anchor_y: y }))
-        }
-        if scale > 1.0 {
-            v.on_input { move event =>
-                if event.kind is .Wheel { dx, dy, .. } {
-                    return .Send(.ScaleImage(true, (x + dx / (actual - fit)).clamp(0.0, 1.0),
-                        (y + dy / ((actual - fit) * aspect)).clamp(0.0, 1.0)))
-                }
-                .Pass
+        if viewer.art is .Some(art) {
+            let x = viewer.x
+            let y = viewer.y
+            v.col("stage", ui.Box { h: .Fixed(scale * art.aspect), align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.image_styled("image", ui.Size.new(scale, scale * art.aspect), art.id, v.style(ui.Style { scale: actual / scale, anchor_x: x, anchor_y: y }))
+                v.describe_image(viewer.name)
             }
+            if actual > scale {
+                let mode = viewer.zoom
+                v.on_input { move event =>
+                    if event.kind is .Wheel { dx, dy, .. } {
+                        return .Send(.ScaleImage(mode, (x + dx / (actual - scale)).clamp(0.0, 1.0),
+                            (y + dy / ((actual - scale) * art.aspect)).clamp(0.0, 1.0)))
+                    }
+                    .Pass
+                }
+            }
+        } else if viewer.width > 0 {
+            v.spacer("pending", .Fixed(scale), .Fixed(scale * aspect))
+        } else {
+            ftll.design.label(mut v, t, "state", if viewer.loading { "Loading image…" } else { "Image unavailable" }, ftll.design.TEXT_UI, t.ink2)
+        }
+        v.row("controls", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if image_step(files, pos, false).is_some() { ftll.design.button(mut v, t, "previous", "Previous", .StepImage(false)) }
+            v.spacer("left", .Fill, .Hug)
+            if viewer.width > 0 {
+                if viewer.width.to_f32() > fit { ftll.design.button(mut v, t, "fit", if viewer.zoom == 0.0 { "100%" } else { "Fit" }, .ScaleImage(if viewer.zoom == 0.0 { 1.0 } else { 0.0 }, 0.5, 0.5)) }
+                ftll.design.button(mut v, t, "less", "−", .ScaleImage((zoom * 0.5).max(0.01), viewer.x, viewer.y))
+                ftll.design.label(mut v, t, "scale", "${(100.0 * zoom).to_u64()}%", ftll.design.TEXT_UI, t.ink)
+                if zoom < 8.0 { ftll.design.button(mut v, t, "more", "+", .ScaleImage((zoom * 2.0).min(8.0), viewer.x, viewer.y)) }
+            }
+            v.spacer("right", .Fill, .Hug)
+            if image_step(files, pos, true).is_some() { ftll.design.button(mut v, t, "next", "Next", .StepImage(true)) }
         }
     }
 }

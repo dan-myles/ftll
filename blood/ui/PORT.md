@@ -67,7 +67,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/diff.rs | tool_rows.blood, area_git.blood | Numbered patch rows in activity.blood, 14-line previews, counts and turn-scoped Open diff. |
 | thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
-| thread/images.rs | images.blood, scenes.blood, viewport.blood | Partial |
+| thread/images.rs | images.blood, message_image.blood, sent_previews.blood, construct_images.blood, scenes.blood, viewport.blood | Partial. Visible sent and tool thumbnails, full image on demand, zoom, wheel pan and sibling navigation. Gesture and keyboard parity unverified. |
 | speech.rs | voice.blood, ../desktop/speech.blood | Partial. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
 | thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood | Partial |
 | thread/links.rs | markdown.blood | Partial |

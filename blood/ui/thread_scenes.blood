@@ -157,7 +157,7 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
         "idle-compaction" => "Replay at the cursor",
         "state-fresh" => "New thread",
         "stress" => "2,000 items",
-        "sent-images" => "Images",
+        "sent-images" | "images" => "Images",
         "diagrams" | "quote" | "quote-chip" => "Diagrams and math",
         _ => return false
     }
@@ -206,6 +206,16 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
             sample_item(mut s, .UserMessage { text: "Continue." })
             sample_item(mut s, .Compaction { reason: "auto", summary: .Some("We fixed the fold and started refactoring the store.") })
             sample_reply(mut s, "Picking up from the summary: the store refactor is next.")
+        }
+        "images" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "What happens to the toolbar in header.png?" })
+            let .Ok(png) = try image.png_encode(image.Image { w: 128, h: 128, pixels: header_pixels(true) }) else { return false }
+            let data = std.enc.base64_str(png, .Standard)
+            sample_item(mut s, .Tool { name: "read", input: r#"{"path":"/work/proj/header.png"}"#, output: .Some("Image read successfully"),
+                images: [ftll.protocol.ImagePart { mime: "image/png", name: .Some("header.png"), uri: "data:image/png;base64,$data" }] })
+            sample_reply(mut s, "The toolbar wraps onto a second line below the title.")
+            app.sample_header = true
         }
         "sent-images" => {
             sample_run(mut s, .Completed)
