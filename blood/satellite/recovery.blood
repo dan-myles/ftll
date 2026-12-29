@@ -31,7 +31,12 @@ pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit
     for binding in bindings(db)? {
         let session = ftll.backend.SessionId { value: binding.session.clone() }
         state.know(session,binding.mark)
-        for send in outstanding(db,binding)? {
+        let sends = outstanding(db,binding)?
+        if sends.is_empty() {
+            let active = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid LIMIT 1",[.Text(binding.thread.value.clone())])?
+            if active is .Some(id) { state.restore_run(session,ftll.protocol.RunId { value: id.clone() })? }
+        }
+        for send in sends {
             state.restore_send(session,send.run,send.message,send.prompt)?
             if !send.unconfirmed { continue }
             let thread = thread_record(db,binding.thread) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }

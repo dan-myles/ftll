@@ -1,0 +1,71 @@
+namespace ftll.satellite
+
+pub struct AgentCommand {
+    thread: ftll.protocol.Thread
+    project: ftll.protocol.Project
+    root: FileRoot
+    session: str
+    operation: ftll.protocol.QueuedCommand
+    source: Option<ftll.protocol.QueuedMessage>
+}
+
+priv fn command_plan(db: ftll.store.Db, id: ftll.protocol.ThreadId, operation: ftll.protocol.QueuedCommand,
+    source: Option<ftll.protocol.QueuedMessage>) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = changing(db,id)?
+    if thread.status.is_running() { fail move_conflict("This thread is already running. Stop it or wait.") }
+    if (thread.login is .Some(login) && login.pin.is_some()) || (source is .Some(entry) && entry.login.is_some()) {
+        fail unsupported_feature("Pinned login verification is unavailable")
+    }
+    let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
+        fail move_conflict("This thread has no session")
+    }
+    let project = project_record(db,thread.project)?
+    .Command(AgentCommand { thread: move thread, project: move project, root: file_root(db,.Thread(id.clone()))?,
+        session: move session, operation: operation.clone(), source: source.clone() })
+}
+
+priv fn command_text(operation: ftll.protocol.QueuedCommand, caps: ftll.backend.Capabilities) -> str fails { ftll.protocol.RpcError } {
+    match operation {
+        .Compact => {
+            if !caps.compact { fail unsupported_feature("This backend cannot compact a conversation") }
+            "/compact"
+        }
+        .Slash { name, arguments } => {
+            if !caps.slash_commands { fail unsupported_feature("This backend cannot run slash commands") }
+            if name == "goal" && !caps.persistent_goals { fail unsupported_feature("This backend cannot use persistent goals") }
+            let text = "/$name $arguments"
+            text.trim().clone()
+        }
+    }
+}
+
+priv fn prepare_command(job: AgentCommand, limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> Prepared
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.backend.Backend }
+    fails { ftll.protocol.RpcError } {
+    if job.thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
+    let _ = job.root.canonical()?
+    let text = command_text(job.operation,ftll.backend.Backend.capabilities())?
+    let message = prepare_message(job.project,job.thread,job.session,text,[],limit,now) catch {
+        ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+        _ => fail ftll.protocol.RpcError.bad_request("Could not prepare the command")
+    }
+    message.source = job.source.clone()
+    message.operation = .Some(job.operation.clone())
+    message.steer = false
+    .Message(move message,.Steer)
+}
+
+// Commands have no backend message ID. The durable run is reattached on
+// restart, but an interrupted POST must never be repeated speculatively.
+priv fn deliver(job: DeliveryJob) needs { ftll.backend.Backend } fails { ftll.backend.BackendError } {
+    if job.body is .Command(operation) {
+        ftll.backend.Backend.prepare_session(job.session)?
+        match operation {
+            .Compact => ftll.backend.Backend.compact(job.session,job.run)?
+            .Slash { name, arguments } => ftll.backend.Backend.run_command(job.session,job.run,name,arguments)?
+        }
+    } else if job.body is .Prompt(message,prompt) {
+        ftll.backend.Backend.send(job.session,job.run,message,prompt)?
+    }
+}

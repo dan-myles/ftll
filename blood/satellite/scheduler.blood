@@ -134,6 +134,15 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
 
 priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: PreparedMessage, queue: std.sync.Channel<Work>)
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    if message.operation is .Some(operation) {
+        if db.integer("SELECT EXISTS(SELECT 1 FROM runs r JOIN items i ON i.run=r.id WHERE r.id=?1 AND r.status='running' AND i.id=?2 AND r.thread=?3)",
+            [.Text(message.run.id.value.clone()),.Text(message.item.value.clone()),.Text(message.thread.id.value.clone())])? == 0 { return }
+        let job = DeliveryJob { thread: message.thread.id.clone(), run: message.run.id.clone(), item: message.item.clone(),
+            session: ftll.backend.SessionId { value: message.session.clone() }, body: .Command(operation.clone()) }
+        if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
+        let _ = scheduler.delivering.insert(message.thread.id.clone())
+        return
+    }
     let run = db.optional("SELECT i.run FROM items i JOIN outbox o ON o.item=i.id WHERE i.id=?1 AND i.thread=?2 AND o.message=?3 AND o.sent=0 AND o.failed IS NULL AND o.discarded=0 AND o.queued IS NULL AND o.stopped=0",
         [.Text(message.item.value.clone()),.Text(message.thread.id.value.clone()),.Text(message.message.clone())])?
     let .Some(id) = run else { return }
@@ -145,8 +154,8 @@ priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: Prep
     let row = Outbound { item: message.item.clone(), thread: message.thread.id.clone(), message: message.message.clone(),
         session: message.session.clone(), text: move text, attachments: message.resolved.files.clone() }
     let job = DeliveryJob { thread: message.thread.id.clone(), run: ftll.protocol.RunId { value: id.clone() }, item: message.item.clone(),
-        session: ftll.backend.SessionId { value: message.session.clone() }, message: ftll.backend.MessageRef { value: message.message.clone() },
-        prompt: row.prompt(intent,message.retry == .Some(true)) }
+        session: ftll.backend.SessionId { value: message.session.clone() },
+        body: .Prompt(ftll.backend.MessageRef { value: message.message.clone() },row.prompt(intent,message.retry == .Some(true))) }
     if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
     let _ = scheduler.delivering.insert(message.thread.id.clone())
 }
@@ -155,15 +164,22 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
-    let args: Vec<ftll.store.Value> = [.Text(job.item.value.clone()),.Text(job.message.value.clone()),.Text(job.session.value.clone())]
+    let .Prompt(message,prompt) = job.body else {
+        if result is .Err(e) && !e.backend_ends_run() {
+            finish_run(db,job.thread,job.run,.Failed { message: backend_error(e).message },now)?
+        }
+        db.commit()?
+        return
+    }
+    let args: Vec<ftll.store.Value> = [.Text(job.item.value.clone()),.Text(message.value.clone()),.Text(job.session.value.clone())]
     let eligible = "item=?1 AND message=?2 AND session=?3 AND discarded=0 AND queued IS NULL AND failed IS NULL"
     if result is .Ok(_) {
         let _ = db.execute("UPDATE outbox SET sent=1 WHERE $eligible",args)?
         let _ = db.execute("DELETE FROM outbox WHERE item=?1 AND sent=1 AND NOT EXISTS(SELECT 1 FROM runs WHERE id=?2 AND status='running')",[.Text(job.item.value.clone()),.Text(job.run.value.clone())])?
     } else if result is .Err(e) && !e.backend_ends_run() && db.integer("SELECT count(*) FROM outbox WHERE $eligible",args)? != 0 {
         let err = backend_error(e)
-        let _ = append_event(db,.DeliveryFailed { thread: job.thread.clone(), item: job.item.clone(), error: err.message.clone(), refused: !job.prompt.replay && e is .Refused(_) },now)?
-        if job.prompt.intent == .Start { finish_run(db,job.thread,job.run,.Failed { message: err.message.clone() },now)? }
+        let _ = append_event(db,.DeliveryFailed { thread: job.thread.clone(), item: job.item.clone(), error: err.message.clone(), refused: !prompt.replay && e is .Refused(_) },now)?
+        if prompt.intent == .Start { finish_run(db,job.thread,job.run,.Failed { message: err.message.clone() },now)? }
     }
     db.commit()?
 }

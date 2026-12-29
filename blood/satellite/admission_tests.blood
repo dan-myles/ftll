@@ -255,7 +255,8 @@ test "Retry preserves the original backend identity across a slot wait and recei
         defer std.sync.Channel.release(move queue)
         dispatch_send(mut scheduler,db,ready,queue)?
         let .Ok(.Deliver(job)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
-        assert job.prompt.replay && job.message.value == first.message && job.prompt.intent == .Start
+        let .Prompt(message,prompt) = job.body else { fail ftll.store.Error.Invalid }
+        assert prompt.replay && message.value == first.message && prompt.intent == .Start
         delivery_done(db,job,.Err(.Refused("No provider")),8)?
         assert db.integer("SELECT refused FROM outbox",[])? == 0
     }
@@ -299,5 +300,38 @@ test "clear keeps the old transcript and a queued retry moves to the new session
         assert reference.value == "msg2"
         let _ = commit_edit(db,ftll.protocol.RequestId { value: "rewind" },rewind,.Rewound(ordinal),10)?
         assert db.item(ready.item.value)?.is_none() && db.item(first.item.value)?.is_some()
+    }
+}
+
+test "a queued command keeps its operation and restarts under the admitted run without a prompt replay" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let command = prepared(db)?
+        command.text = "/compact"
+        command.operation = .Some(.Compact)
+        let request = ftll.protocol.RequestId { value: "compact" }
+        let receipt = commit_message(db,request,command,.Steer,2,.Some(0))?
+        assert db.running_runs()?.is_empty()
+        let queued = read_queue(db,thread,command.queued)?
+        assert queued.command is .Some(.Compact)
+        command.source = .Some(queued.clone())
+        assert take_due(db,command,queued.id,.Some(1),3)?
+        assert receipt == commit_message(db,request,command,.Steer,4,.None)?
+        assert db.running_runs()?.len() == 1 && outbox(db,thread,false)?.is_empty()
+        let backend = ftll.opencode.State.new()
+        restore_sessions(db,mut backend,.None)?
+        assert backend.tracked.get("s1")?.run == .Some(command.run.id.clone())
+        let scheduler = Scheduler { state: Orchestrator {} }
+        let queue = std.sync.Channel.new<Work>(1)
+        defer std.sync.Channel.release(move queue)
+        dispatch_send(mut scheduler,db,command,queue)?
+        let .Ok(.Deliver(job)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
+        assert job.body is .Command(.Compact)
+        delivery_done(db,job,.Err(.Refused("Command refused")),5)?
+        assert db.running_runs()?.is_empty()
     }
 }

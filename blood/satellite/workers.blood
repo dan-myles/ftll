@@ -1,12 +1,16 @@
 namespace ftll.satellite
 
+priv enum DeliveryBody {
+    Command(ftll.protocol.QueuedCommand)
+    Prompt(ftll.backend.MessageRef,ftll.backend.Prompt)
+}
+
 priv struct DeliveryJob {
     thread: ftll.protocol.ThreadId
     run: ftll.protocol.RunId
     item: ftll.protocol.TurnItemId
     session: ftll.backend.SessionId
-    message: ftll.backend.MessageRef
-    prompt: ftll.backend.Prompt
+    body: DeliveryBody
 }
 
 priv enum Work {
@@ -62,7 +66,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             .Some(.Prepared(request.clone(),move value))
         }
         .Deliver(job) => {
-            let result = try ftll.backend.Backend.send(job.session,job.run,job.message,job.prompt)
+            let result = try deliver(job)
             .Some(.Delivered(job.clone(),move result))
         }
         .Automatic(reply) => {

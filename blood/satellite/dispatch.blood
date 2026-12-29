@@ -3,6 +3,7 @@ namespace ftll.satellite
 // The state owner takes a short snapshot, hands it to a blocking worker
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
+    Command(AgentCommand)
     Edit(Conversation)
     Configure(ModelChange)
     Retry(Retry)
@@ -68,6 +69,8 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
+        .Core(.ThreadCompact { thread }) => command_plan(db,thread,.Compact,.None)?
+        .Core(.SlashCommandRun { thread, name, arguments }) => command_plan(db,thread,.Slash { name: name.clone(), arguments: arguments.clone() },.None)?
         .Core(.ThreadClear { thread }) => conversation(db,thread,.None)?
         .Core(.ThreadRewind { thread, item }) => conversation(db,thread,.Some(item.clone()))?
         .Core(.ThreadLoginSet { thread, revision, selection }) => login_change(db,thread,revision,selection)?
@@ -121,6 +124,9 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Core(.QueueSendNow { thread, id }) => {
             let entry = read_queue(db,thread,id)?
             if entry.item is .Some(item) && entry.command.is_none() { return retry_plan(db,thread,item,.Some(entry.clone()))? }
+            if entry.command is .Some(operation) && entry.item.is_none() {
+                return command_plan(db,thread,operation,.Some(entry.clone()))?
+            }
             if entry.command.is_some() || entry.maybe_received == .Some(true) {
                 fail unsupported_feature("This queue entry needs its original backend operation")
             }
@@ -253,6 +259,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             prepared.members = plan.projects.clone()
             .Created(move prepared)
         }
+        .Command(job) => prepare_command(job,limit,now)?
         .Edit(job) => edit_conversation(job,limit)?
         .Configure(change) => configure_model(change)?
         .Retry(job) => {

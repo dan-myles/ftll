@@ -121,6 +121,7 @@ pub fn Outbound.prompt(message: Outbound, intent: ftll.backend.Intent, replay: b
 }
 
 pub struct PreparedMessage {
+    priv operation: Option<ftll.protocol.QueuedCommand> = .None
     priv retry: Option<bool> = .None
     priv stored_text: str = ""
     priv thread: ftll.protocol.Thread
