@@ -1,7 +1,8 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    let home = name == "home" || name == "home-review" || name == "home-offline"
+    let welcome = name == "empty" || name == "home-first-thread" || name == "empty-texture-off"
+    let home = welcome || name == "home" || name == "home-review" || name == "home-offline"
     let board_scene = name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
     let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
     if !extra.contains(name) && !home && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
@@ -21,6 +22,18 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     let shell = ftll.protocol.ShellSnapshot {
         seq: ftll.protocol.Seq { value: 1 },
         projects: [ftll.protocol.Project { id: project.clone(), name: "ftll", path: "", created_at: 0 }], threads: []
+    }
+    if welcome {
+        if name == "empty-texture-off" { app.theme.texture = .Off }
+        if name != "home-first-thread" {
+            shell.projects.clear()
+            app.project_id.value = ""
+            app.project = ""
+        }
+        app.side.loaded = true
+        app.side.list.load(shell)
+        app.hub.home = home_summary(app.side.list, app.hub.snapshot)
+        return .Some(move app)
     }
     let names = ["Run the migration on staging", "Hill-climb the app against the reference", "Icon atlas at 1x and 2x", "Bump wgpu and fix the build", "Fold finished turns behind a summary"]
     let statuses: Vec<ftll.protocol.ThreadStatus> = [.NeedsApproval, .Running, .Running, .Failed, .Idle]

@@ -31,6 +31,7 @@ pub struct HubArea {
 pub enum HubMsg {
     Edit(bool, u64, HubEdit)
     Retry
+    Initialize(ftll.protocol.ProjectId)
     Activity(u64, u64)
     Workers(u64)
     Choose
@@ -69,6 +70,11 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             } else if !memory && app.hub.board.compose && app.hub.board.pending == 0 {
                 hub_edit(mut app.hub.board.editor, generation, move action, mut cmds)
             }
+        }
+        .Initialize(project) => {
+            let .Some(i) = app.side.list.project_index.lookup(project) else { return }
+            if app.side.list.projects[i].git != .Some(false) { return }
+            let _ = area_request(mut app, .Hub, .Repo(.GitInit { project: move project }))
         }
         .Retry => {
             app.hub.contact_due = 0
@@ -434,6 +440,11 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         }
     }
     ftll.design.rule(mut v, t, "bar-rule")
+    if home && app.side.loaded && app.side.list.swarm_count == 0 && app.files.inbox.rows.is_empty() &&
+        (app.hub.home.projects == 0 || app.side.list.rows.is_empty()) {
+        home_welcome(app, mut v)
+        return
+    }
     if !home && app.hub.choosing {
         v.key(.Escape, ui.Mods {}, .Hub(.Choose))
         v.scroll("projects", ui.Box { h: .Fill }) { mut v =>

@@ -204,3 +204,43 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
     home_group(app, mut v, "Failed", summary.failed)
     home_group(app, mut v, "Recent threads", summary.recent)
 }
+
+priv fn home_welcome(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let list = app.side.list
+    let first: Option<u64> = for i in 0..list.projects.len() {
+        let project = list.projects[i]
+        if !project.sidebar.archived && !project.sidebar.scratch { break .Some(i) }
+    } else { .None }
+    let selected: Option<u64> = if list.project_index.lookup(app.project_id) is .Some(i) &&
+        !list.projects[i].sidebar.archived && !list.projects[i].sidebar.scratch { .Some(i) } else { first }
+    let title = "Start with a repo"
+    let detail = "Add a repository or create a project to start your first thread."
+    let init = false
+    if selected is .Some(p) {
+        let project = list.projects[p]
+        init = project.git == .Some(false)
+        title = if init { "Not a git repo" } else { "Start a thread in ${project.name}" }
+        detail = if init { "Initialize Git in ${project.name} to start a thread." } else { "Ask an agent a question or describe a change." }
+    }
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X4, pad: ui.Insets { bottom: ftll.design.SPACE_X10, left: ftll.design.SPACE_X4, right: ftll.design.SPACE_X4 } }) { mut v =>
+        let size = ftll.design.SIZE_EMPTY_SYMBOL
+        v.row("illustration", ui.Box { h: .Fixed(size), w: .Fixed(size) }) { mut v =>
+            if app.home_mark is .Some(art) { ftll.design.artwork(mut v, "mark", art, size) }
+        }
+        ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_EMPTY_HEAD, t.ink)
+        v.describe_heading()
+        ftll.design.label(mut v, t, "detail", detail, ftll.design.FONT_BODY, t.ink3)
+        if !app.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.problem, ftll.design.TEXT_UI, t.failure) }
+        if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "error", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
+        v.row("actions", ui.Box { w: .Hug, gap: ftll.design.SPACE_X3, pad: ui.Insets { top: ftll.design.SPACE_X2 } }) { mut v =>
+            if selected is .Some(p) {
+                if init { ftll.design.button(mut v, t, "init", "Initialize Git", .Hub(.Initialize(list.projects[p].id.clone())), ftll.design.Button { tone: .Primary }) }
+                else { ftll.design.button(mut v, t, "new", "New thread", .Side(.New(p, false)), ftll.design.Button { tone: .Primary, hint: "⌘N" }) }
+            } else {
+                side_project_button(mut v, t, "add", "Add a repo", .Add)
+                side_project_button(mut v, t, "create", "New project", .Create)
+            }
+        }
+    }
+}
