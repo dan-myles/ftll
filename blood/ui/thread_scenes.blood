@@ -1,0 +1,239 @@
+namespace ftll.ui
+
+// Build protocol snapshots so live restoration owns grouping, tool status,
+// Markdown shaping, run footers and the selected model.
+priv const SAMPLE_TIME: i64 = 1765000000000
+
+priv fn sample_snapshot(title: str) -> ftll.protocol.ThreadSnapshot {
+    ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 100 }, runs: [], items: [],
+        thread: ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-stream" },
+            project: ftll.protocol.ProjectId { value: "p-ftll" }, title: title.clone(), backend: "opencode",
+            model: .Some("opencode/big-pickle"), status: .Idle, created_at: SAMPLE_TIME, updated_at: SAMPLE_TIME } }
+}
+
+priv fn sample_run(mut s: ftll.protocol.ThreadSnapshot, status: ftll.protocol.RunStatus) {
+    let start = SAMPLE_TIME + s.items.len().to_i64() * 1350
+    let id = ftll.protocol.RunId { value: "run-${s.runs.len()}" }
+    s.runs.push(ftll.protocol.Run { id, status, thread: s.thread.id.clone(), started_at: start,
+        ended_at: if status == .Running { .None } else { .Some(start + 48200) } })
+    s.thread.status = match status { .Running => .Running, .Failed => .Failed, .Interrupted => .Interrupted, .Completed => .Idle }
+    if status != .Running { s.thread.sidebar.finished += 1 }
+}
+
+priv fn sample_item(mut s: ftll.protocol.ThreadSnapshot, move body: ftll.protocol.TurnItemBody, status: ftll.protocol.ItemStatus = .Completed) {
+    let ordinal = s.items.len()
+    let start = s.runs[s.runs.len()-1].started_at + (ordinal.to_i64() % 8) * 350
+    s.items.push(ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "item-$ordinal" }, ordinal, status, body,
+        thread: s.thread.id.clone(), run: .Some(s.runs[s.runs.len()-1].id.clone()),
+        started_at: .Some(start), ended_at: if status == .Running { .None } else { .Some(start + 1350) } })
+}
+
+priv fn sample_reply(mut s: ftll.protocol.ThreadSnapshot, text: str) {
+    sample_item(mut s, .AssistantMessage { text: text.clone(), streaming: false })
+}
+
+priv fn sample_restore(mut app: App, s: ftll.protocol.ThreadSnapshot) {
+    app.thread = s.thread.id.clone()
+    app.project = "ftll"
+    app.connection = "Connected"
+    app.now_ms = s.thread.updated_at + 14400000
+    if s.thread.status == .Running { app.now_ms = s.runs[s.runs.len()-1].started_at + 14000 }
+    let shell = ftll.protocol.ShellSnapshot { seq: s.seq, projects: [
+        ftll.protocol.Project { id: s.thread.project.clone(), name: "ftll", path: "~/src/ftll", created_at: 0 }
+    ], threads: [s.thread.clone()] }
+    area_receive(mut app, .Shell(move shell))
+    restore(mut app, s)
+    area_receive(mut app, .Thread(s.clone()))
+}
+
+priv fn sample_tools(mut s: ftll.protocol.ThreadSnapshot, folded: bool) {
+    sample_run(mut s, if folded { .Completed } else { .Running })
+    sample_item(mut s, .UserMessage { text: if folded { "Look around the repo." } else { "List the files and run the tests." } })
+    sample_item(mut s, .Tool { name: "read", input: r#"{"path":"/work/proj/Cargo.toml","limit":5}"#, output: .Some("1: [workspace]\n2: resolver = \"3\"") })
+    sample_item(mut s, .Tool { name: "grep", input: r#"{"pattern":"println","path":"/work/proj/src"}"#, output: .Some("Found 1 matches\n/work/proj/src/main.rs:\n  Line 2:     println!(\"hello\");") })
+    sample_item(mut s, .Tool { name: "webfetch", input: r#"{"url":"https://example.com"}"#, output: .Some("This domain is for use in documentation examples.") })
+    sample_item(mut s, .Tool { name: "github_list_pull_requests", input: r#"{"repo":"dan-myles/ftll","state":"open"}"#, output: .Some(r#"[{"number":2,"title":"spine"}]"#) })
+    sample_item(mut s, .Tool { name: "read", input: r#"{"path":"/work/proj/missing.txt"}"#, output: .Some("File not found: /work/proj/missing.txt") }, .Failed)
+    if folded {
+        sample_item(mut s, .CommandExecution { command: "ls -la", output: .Some("total 24\ndrwxr-xr-x  7 user  staff  224 .\n-rw-r--r--  1 user  staff 2826 Cargo.toml"), exit_code: .Some(0) })
+        sample_item(mut s, .CommandExecution { command: "git status --short", output: .Some(" M src/main.rs"), exit_code: .Some(0) })
+        sample_reply(mut s, "The workspace has three crates and one modified file.")
+    } else {
+        sample_item(mut s, .Tool { name: "execute", input: r#"{"code":"const out = {};\nfor (const q of [\"todo\", \"plan\"]) {\n  out[q] = (await search({ query: q })).items;\n}\nreturn out;"}"#, output: .Some(r#"{"todo":[],"plan":[]}"#) })
+        sample_item(mut s, .CommandExecution { command: "cargo test --workspace", output: .Some("   Compiling ftll-protocol v0.0.1\n   Compiling ftll-client v0.0.1\n   Compiling ftll-ui v0.0.1\n    Finished `test` profile in 41.2s\n     Running unittests src/lib.rs\ntest thread::timeline::tests::visibility_modes_hide_tool_calls ... ok") }, .Running)
+    }
+}
+
+priv fn sample_failure(mut app: App, name: str) -> bool {
+    let why = match name {
+        "state-stopped" => "OpenCode stopped unexpectedly (exit status: 1); FTLL is restarting it.",
+        "state-unauthorized" => "The gateway returned HTTP 401: Unauthorized",
+        "state-sign-in-required" => "Sign in to ChatGPT again: your session has expired.",
+        "state-limited" | "state-limited-unknown" | "state-resuming" | "es-limited" => "The gateway returned HTTP 429: Too Many Requests",
+        "state-resume-started" => "HTTP 429: Too Many Requests",
+        "state-error-details" => "OpenCode stopped before the turn finished.\nExit status 1 · studio\nConnection closed before a final response.",
+        _ => return false
+    }
+    let retry = name == "state-resume-started"
+    let s = sample_snapshot(if retry { "Port the diff view" } else { "Stream replies into the transcript" })
+    sample_run(mut s, .Failed)
+    sample_item(mut s, .UserMessage { text: if retry { "Keep the cursor in view when the diff changes." } else { "Where do streamed text deltas get coalesced?" } })
+    if retry { sample_reply(mut s, "Both panes now follow the same line. I’ll check the behavior at narrow widths.") }
+    else if name == "state-stopped" || name == "state-error-details" || name == "state-sign-in-required" {
+        sample_reply(mut s, "I found the event pump in `ftll-opencode`. I’ll check when it flushes pending text.")
+    }
+    sample_item(mut s, .Error { message: why.clone() }, .Failed)
+    let reset = SAMPLE_TIME + 25200000
+    if retry {
+        sample_run(mut s, .Running)
+        sample_item(mut s, .UserMessage { text: "continue" })
+    }
+    if name == "state-resuming" { s.thread.resume_at = .Some(ftll.protocol.ResumeAt { after: 1, at: reset }) }
+    sample_restore(mut app, s)
+    if !retry {
+        apply(mut app, .Core(.RunFinished { thread: s.thread.id.clone(), run: s.runs[0].id.clone(), outcome_: .Failed { message: why } }))
+    }
+    if name == "es-limited" { app.theme.language = .Spanish }
+    if name == "state-limited" || name == "state-resuming" || name == "es-limited" {
+        app.allowance = Allowance { project: s.thread.project.clone(), known: .Some(app.now_ms),
+            meter: .Some(ftll.protocol.UsageMeter { label: "Weekly allowance", percent: 100.0, limited: true, resets_at: .Some(reset) }),
+            clock: turn_time(reset, app.zone_seconds), clock_at: .Some(reset) }
+    }
+    true
+}
+
+priv fn sample_stress(mut s: ftll.protocol.ThreadSnapshot) {
+    for i in 0..250 {
+        sample_run(mut s, .Completed)
+        sample_item(mut s, .UserMessage { text: "Question $i: how does part $i work?" })
+        sample_item(mut s, .Reasoning { text: "Reading the code first.\n\nThen the tests.", streaming: false })
+        sample_item(mut s, .Tool { name: "read", input: "{\"path\":\"src/part$i.rs\"}", output: .Some("1: fn part() {}") })
+        sample_item(mut s, .CommandExecution { command: "cargo test", output: .Some("test result: ok. 12 passed"), exit_code: .Some(0) })
+        sample_item(mut s, .Tool { name: "grep", input: r#"{"pattern":"part","path":"src"}"#, output: .Some("Found 3 matches") })
+        sample_item(mut s, .FileChange { path: "src/part$i.rs", diffs: [ftll.protocol.FilePatch { path: "src/part$i.rs", patch: SAMPLE_PATCH, additions: 3, deletions: 1 }] })
+        sample_reply(mut s, SAMPLE_MARKDOWN)
+        sample_item(mut s, .Usage { usage: ftll.protocol.TokenUsage { input: 1200, output: 300, reasoning: 0, cache_read: 0, cache_write: 0, cost: 0.0 } })
+    }
+}
+
+priv fn sample_agents(mut s: ftll.protocol.ThreadSnapshot) {
+    sample_run(mut s, .Running)
+    sample_item(mut s, .UserMessage { text: "Have a subagent summarise the README while you plan the changelog." })
+    sample_item(mut s, .TodoList { todos: [
+        ftll.protocol.Todo { content: "Run `ls -la && sleep 2 && echo done`", status: .Completed },
+        ftll.protocol.Todo { content: "Write CHANGELOG.md with a short heading", status: .InProgress },
+        ftll.protocol.Todo { content: "Read missing.txt", status: .Pending }
+    ] })
+    sample_item(mut s, .Subagent { session: "ses_child", agent: "explore", description: "Summarize README.md",
+        prompt: "Read /work/proj/README.md and summarise it in exactly one sentence.",
+        result: .Some("The README describes a demo project called \"demo\" with the brief description \"A demo project.\"") })
+    sample_item(mut s, .Tool { name: "read", input: r#"{"path":"/work/proj/README.md"}"#, output: .Some("1: # demo\n2:\n3: A demo project.") })
+    sample_reply(mut s, "The README describes a demo project called \"demo\".")
+    sample_item(mut s, .Subagent { session: "ses_child2", agent: "general", description: "Draft release notes", prompt: "Draft release notes from the last ten commits." }, .Running)
+    sample_item(mut s, .CommandExecution { command: "git log --oneline -10", output: .Some("37ff207 docs: architecture") }, .Running)
+    for i in [3u64, 4, 6] { s.items[i].parent = .Some(ftll.protocol.TurnItemId { value: if i == 6 { "item-5" } else { "item-2" } }) }
+}
+
+priv fn sample_transcript(mut app: App, name: str) -> bool {
+    if name.starts_with("state-") || name == "es-limited" {
+        if sample_failure(mut app, name) { return true }
+    }
+    let title = match name {
+        "real-run" => {
+            let .Some(recorded) = (try std.json.decode<ftll.protocol.ThreadSnapshot>(RECORDED_TURN)).ok() else { return false }
+            sample_restore(mut app, recorded)
+            if app.items.lookup(recorded.items[2].id) is .Some(i) {
+                if app.transcript.messages[i].blocks[0].fold_end > i { fold_calls(mut app.transcript, i) }
+            }
+            return true
+        }
+        "long-message" => "Port the diff view",
+        "long-line" => "A long line",
+        "tools" => "Tool calls",
+        "tools-folded" => "Tool calls, folded",
+        "reasoning" => "Reasoning",
+        "dividers" => "Errors and dividers",
+        "subagent" | "subagent-plan" => "Subagents and plans",
+        "idle-compaction" => "Replay at the cursor",
+        "state-fresh" => "New thread",
+        "stress" => "2,000 items",
+        "sent-images" => "Images",
+        "diagrams" | "quote" | "quote-chip" => "Diagrams and math",
+        _ => return false
+    }
+    let s = sample_snapshot(title)
+    match name {
+        "stress" => sample_stress(mut s)
+        "state-fresh" => s.thread.machine = .Some(ftll.protocol.MachineId { value: "studio" })
+        "tools" | "tools-folded" => sample_tools(mut s, name == "tools-folded")
+        "subagent" | "subagent-plan" => sample_agents(mut s)
+        "long-message" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Can you check this generated name?\n\nftll-desktop-nightly-macos-arm64-2026-12-10-release-profile-with-debug-symbols.tar.zst" })
+            sample_reply(mut s, "The filename wraps inside the transcript. Copying it preserves the original string.")
+        }
+        "long-line" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Why does this fail? https://ci.example.com/runs/8f14e45fceea167a5a36dedd4bea2543e2f8b0c1d9a7f3b6e5d4c3b2a1908f7e6d5c4b3a29181716151413121110/attempts/3/logs/raw?download=false&step=integration-tests" })
+            sample_reply(mut s, "The integration step timed out waiting for the relay to bind its port.")
+        }
+        "reasoning" => {
+            sample_run(mut s, .Running)
+            sample_item(mut s, .UserMessage { text: "How does the coalescer keep order?" })
+            for _ in 0..2 {
+                sample_item(mut s, .Reasoning { text: "The user wants the coalescer explained. The pump owns a `Coalescer` and flushes it on a 33 ms tick.\n\nI should check whether a delta for another item releases the held one first, because order matters across items.\n\nThen read the tests to confirm.", streaming: false })
+            }
+            sample_reply(mut s, "A delta for another item releases the held one first.")
+            sample_item(mut s, .Reasoning { text: "Now the second question: what happens on reconnect?\nThe pump starts a fresh decoder and coalescer.\nAnything held is flushed before the stream ends", streaming: true }, .Running)
+        }
+        "idle-compaction" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Why did the replay test fail?" })
+            sample_reply(mut s, "The reader skipped the event at the cursor. The test passes after the fix.")
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .Compaction { reason: "idle", summary: .Some("The replay reader now includes the event at the cursor. The test passes.") })
+        }
+        "dividers" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Fix the failing test." })
+            sample_reply(mut s, "Fixed: the fold skipped events at the cursor.")
+            sample_item(mut s, .Usage { usage: ftll.protocol.TokenUsage { input: 5712, output: 869, reasoning: 230, cache_read: 40832, cache_write: 0, cost: 0.0 } })
+            sample_run(mut s, .Interrupted)
+            sample_item(mut s, .UserMessage { text: "Now refactor the store." })
+            sample_item(mut s, .SystemNotice { message: "Retrying (attempt 2): rate limited by the provider" })
+            sample_item(mut s, .Error { message: "The provider returned HTTP 529: overloaded" }, .Failed)
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Continue." })
+            sample_item(mut s, .Compaction { reason: "auto", summary: .Some("We fixed the fold and started refactoring the store.") })
+            sample_reply(mut s, "Picking up from the summary: the store refactor is next.")
+        }
+        "sent-images" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "The header wraps on narrow windows. Here's before and after the resize.", attachments: [
+                ftll.protocol.AttachmentMeta { name: "before.png", kind: .Image, size: .Some(2310), mime: .Some("image/png") },
+                ftll.protocol.AttachmentMeta { name: "after.png", kind: .Image, size: .Some(2310), mime: .Some("image/png") },
+                ftll.protocol.AttachmentMeta { name: "layout.log", kind: .File, size: .Some(812), mime: .Some("text/plain") }
+            ] })
+            sample_reply(mut s, "The title doesn't shrink, so the toolbar wraps under it. I'll let the title truncate first.")
+            app.sample_header = true
+        }
+        _ => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Sketch how a dropped stream recovers, and what coalescing saves." })
+            sample_reply(mut s, SAMPLE_DIAGRAMS)
+        }
+    }
+    sample_restore(mut app, s)
+    if name == "reasoning" { toggle_detail(mut app.transcript, Point { row: 2 }) }
+    if name == "tools" { toggle_detail(mut app.transcript, Point { row: 6 }) }
+    if name == "quote" || name == "quote-chip" {
+        app.transcript.anchor = Point { row: 1, byte: 4 }
+        app.transcript.head = Point { row: 1, byte: 18 }
+        if name == "quote-chip" { quote_selection(mut app) }
+    }
+    if name == "subagent-plan" {
+        app.git.screen = .Plan
+        app.nav.panel = .Some(Route { area: .Git, place: .Panel })
+    }
+    true
+}

@@ -32,7 +32,25 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
-    let app = scripted_scene(if name == "keybindings" { "settings-keybindings" } else { name }, dark)?
+    let source = match name {
+        "keybindings" => "settings-keybindings",
+        "es-demo" => "demo",
+        "es-approval" => "approval-command",
+        "state-disconnected" | "state-disconnected-draft" | "state-disconnected-details" => "conn-offline",
+        "state-accounts-empty" | "state-accounts-failed" => "settings-accounts-empty",
+        _ => name.clone()
+    }
+    let app = scripted_scene(source, dark)?
+    if name == "es-demo" || name == "es-approval" { app.theme.language = .Spanish }
+    if name == "state-accounts-failed" {
+        app.preferences.accounts_loaded = false
+        app.preferences.error = "The construct didn’t answer in time."
+    }
+    if name.starts_with("state-disconnected") {
+        app.preferences.connection.reason = "Could not connect to Iris: connection refused"
+        app.preferences.connection.details = name == "state-disconnected-details"
+        if name != "state-disconnected" { app.draft = "Add a test for a reconnect." }
+    }
     if app.connection == "Scripted client" { app.connection = "Connected" }
     if !app.side.loaded && (!app.recent.is_empty() || (!app.project_id.value.is_empty() && app.nav.page.is_none())) {
         let project = app.project_id.clone()
@@ -141,6 +159,8 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         project_id: ftll.protocol.ProjectId { value: "p-ftll" }, status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
     }
+    if name.starts_with("code-") && code_scene(mut app, name) { return .Some(move app) }
+    if sample_shell(mut app, name) || sample_transcript(mut app, name) { return .Some(move app) }
     if name == "thread-window" || name == "thread-copy-menu" {
         let sample = scripted_scene("demo", dark)?
         sample.sidebar = name != "thread-window"
@@ -284,6 +304,13 @@ pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { u
             let image = ftll.design.Art { id, aspect: 1.0 }
             app.attached.previews.insert("diagram.png", FilePreview { serial: 0, size: 48120, art: .Some(image) })
             app.attached.previews.insert("notes.txt", FilePreview { serial: 0, size: 33000 })
+        }
+        if app.transcript.messages[0].blocks[0].files[0].image {
+            let wide = header_pixels()
+            header_patch(mut wide, 6, 13, 116, 26, app.theme.raised)
+            header_patch(mut wide, 13, 23, 36, 6, app.theme.ink)
+            header_patch(mut wide, 88, 21, 24, 10, app.theme.action)
+            app.transcript.messages[0].blocks[0].files[0].preview = .Some(window.upload_image(wide, 128, 128))
         }
         return true
     }

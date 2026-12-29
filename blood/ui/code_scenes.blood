@@ -1,0 +1,148 @@
+namespace ftll.ui
+
+priv fn code_checkout(mut app: App, mut s: ftll.protocol.ThreadSnapshot, dirty: bool) {
+    s.thread.project.value = "ftll"
+    s.thread.machine = .Some(ftll.protocol.MachineId { value: "This Mac" })
+    s.thread.model = .Some("openai/gpt-5.4")
+    s.thread.runtime_mode = .AutoAcceptEdits
+    s.thread.workspace = .Some(ftll.protocol.Workspace { path: "~/worktrees/first-token", worktree: true })
+    app.thread = s.thread.id.clone()
+    app.project = "ftll"
+    app.now_ms = SAMPLE_TIME
+    app.connection = "Connected"
+    let projects = ["ftll", "website", "rune"]
+    let shell = ftll.protocol.ShellSnapshot { seq: s.seq, projects: [], threads: [s.thread.clone()] }
+    for p in projects {
+        shell.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: p.clone() }, name: p.clone(), path: "~/src/$p", created_at: 0 })
+    }
+    let titles = ["Event log in SQLite", "Split the protocol", "Pair a new machine", "Cache the file tree", "Tighten landing page copy",
+        "Improve mobile nav", "Fix the install link", "Measure text on Metal", "Caret on resize", "Clip rounded corners"]
+    let ages: Vec<i64> = [12, 60, 120, 180, 240, 360, 1440, 400, 1441, 2880]
+    for i in 0..titles.len() {
+        let p: u64 = if i < 4 { 0 } else if i < 7 { 1 } else { 2 }
+        shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "code-$i" }, project: shell.projects[p].id.clone(),
+            title: titles[i].clone(), backend: "opencode", status: if i == 2 { .NeedsApproval } else if i == 7 { .Running } else { .Idle },
+            created_at: 0, updated_at: SAMPLE_TIME - ages[i] * 60000 })
+    }
+    area_receive(mut app, .Shell(move shell))
+    restore(mut app, s)
+    area_receive(mut app, .Thread(s.clone()))
+    app.git.workspace.current = "feat/first-token"
+    app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/worktrees/first-token", worktree: true, repo: true,
+        branch: .Some("feat/first-token"), upstream: .Some("origin/feat/first-token"), ahead: 0, behind: 0, staged: 0,
+        unstaged: if dirty { 2 } else { 0 }, untracked: 0, conflicted: 0, at: SAMPLE_TIME })
+}
+
+priv fn code_step(mut s: ftll.protocol.ThreadSnapshot, age: i64, duration: i64, running: bool = false) {
+    sample_run(mut s, if running { .Running } else { .Completed })
+    let i = s.runs.len() - 1
+    s.runs[i].started_at = SAMPLE_TIME - age * 1000
+    if !running { s.runs[i].ended_at = .Some(SAMPLE_TIME - (age - duration) * 1000) }
+}
+
+priv fn code_conversation(mut s: ftll.protocol.ThreadSnapshot, name: str) {
+    code_step(mut s, 68, 8)
+    sample_item(mut s, .UserMessage { text: "Where are streamed replies batched, and how often do they flush?" })
+    sample_item(mut s, .Tool { name: "grep", input: r#"{"pattern":"Coalescer"}"# })
+    sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"native/crates/ftll-opencode/src/coalesce.rs"}"# })
+    sample_reply(mut s, "OpenCode batches text in ftll-opencode before it reaches the daemon. The event pump flushes every 33 ms, or about two frames at 60 Hz.")
+    if name == "code-idle" {
+        code_step(mut s, 4, 4)
+        sample_item(mut s, .UserMessage { text: "Does the first token have to wait too?" })
+        sample_reply(mut s, "Yes. The first token goes into the same buffer as the rest of the reply. If it arrives just after a flush, it can sit there for almost 33 ms.\n\n```rust\npub const FLUSH_EVERY: std::time::Duration =\n    std::time::Duration::from_millis(33);\n```")
+        return
+    }
+    code_step(mut s, 14, 14, true)
+    sample_item(mut s, .UserMessage { text: "Send the first token right away and keep batching the rest." })
+    if name == "code-streaming" {
+        sample_reply(mut s, "I’ll send the first text delta of each run immediately and keep the 33 ms timer for later ones.")
+        sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"native/crates/ftll-opencode/src/session.rs","offset":1140,"limit":59}"# })
+    }
+    let path = "native/crates/ftll-opencode/src/coalesce.rs"
+    sample_item(mut s, .FileChange { path: path.clone(), diffs: [ftll.protocol.FilePatch { path, patch: "@@ -12,0 +12,1 @@\n+    if self.first { self.flush(); }\n", additions: 1, deletions: 0 }] })
+    if name == "code-approval" {
+        s.thread.status = .NeedsApproval
+        sample_reply(mut s, "I added two tests. I need permission to run them on this Mac.")
+        sample_item(mut s, .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "per_test" }, action: "shell",
+            resources: ["cargo test -p ftll-opencode coalesce"], kind: .Command, always: ["cargo test *"] }, .Running)
+    } else { sample_item(mut s, .AssistantMessage { text: "I’m checking where the run ends so the next reply", streaming: true }, .Running) }
+}
+
+priv fn code_scene(mut app: App, name: str) -> bool {
+    let s = sample_snapshot("Stream replies into the transcript")
+    let command = "cargo test -p ftll-opencode coalesce"
+    let result = "test result: ok. 5 passed; 0 failed; 0 ignored; 110 filtered out; finished in 0.04s"
+    let files: Vec<ftll.protocol.DiffFile> = []
+    match name {
+        "code-idle" | "code-streaming" | "code-approval" => code_conversation(mut s, name)
+        "code-terminal" => {
+            code_step(mut s, 6, 6)
+            sample_item(mut s, .UserMessage { text: "Run just the coalescer tests." })
+            sample_item(mut s, .CommandExecution { command: command.clone(), output: .Some(result.clone()), exit_code: .Some(0) })
+            sample_reply(mut s, "All five tests passed. The two new tests cover the first token arriving immediately and later tokens flushing every 33 ms.")
+            let pane = new_pane(app.theme.dark)
+            let prompt = "\u{1b}[32mftll\u{1b}[0m \u{1b}[33mfeat/first-token\u{1b}[0m ❯ "
+            feed(mut pane, "$prompt$command\r\n\r\n$result\r\n\r\n$prompt")
+            app.terminal = .Some(TerminalDock { listed: true, selected: 1, next: 2, panes: [ShellPane { slot: 1, tab: 1, title: "zsh", state: move pane }] })
+        }
+        "code-changes" | "code-narrow" => {
+            code_step(mut s, 32, 32)
+            sample_item(mut s, .UserMessage { text: "Send the first token right away and keep batching the rest." })
+            sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"session.rs"}"#, output: .Some("fn finish(&mut self, run: &RunId)") })
+            let diffs: Vec<ftll.protocol.FilePatch> = []
+            for (file, patch, added, removed) in [("coalesce.rs", COALESCE_DIFF, 11u32, 2u32), ("session.rs", SESSION_DIFF, 3u32, 1u32)] {
+                let path = "native/crates/ftll-opencode/src/$file"
+                diffs.push(ftll.protocol.FilePatch { path: path.clone(), patch: patch.clone(), additions: added, deletions: removed })
+                files.push(ftll.protocol.DiffFile { path, change: .Modified, patch: .Some(patch.clone()), binary: false, additions: added, deletions: removed })
+            }
+            sample_item(mut s, .FileChange { path: files[0].path.clone(), diffs })
+            sample_item(mut s, .CommandExecution { command, output: .Some(result), exit_code: .Some(0) })
+            sample_reply(mut s, "The first token of each run now goes straight to the transcript. Later tokens still flush every 33 ms.\n\nI added tests for the first token and for the ones that follow. All five coalescer tests passed.")
+        }
+        _ => return false
+    }
+    code_checkout(mut app, mut s, name != "code-idle")
+    if name == "code-idle" { app.draft = "Send the first token right away and keep batching the rest." }
+    if !files.is_empty() {
+        app.git.pending = .Some(1)
+        git_area_receive(mut app, .Reply(1, .Core(.Diff { diff: ftll.protocol.Diff { kind: .Uncommitted, from_: "before", to: "after", files } })))
+        if name == "code-changes" { app.nav.panel = .Some(Route { area: .Git, place: .Panel }) }
+        else { fold_calls(mut app.transcript, 1) }
+    }
+    true
+}
+
+priv const COALESCE_DIFF: str = r#"@@ -14,4 +14,5 @@
+ #[derive(Debug, Default)]
+ pub struct Coalescer {
+     pending: Vec<BackendEvent>,
++    started: HashSet<RunId>,
+ }
+@@ -37,5 +38,9 @@ impl Coalescer
+     match event {
+         (BackendEventKind::TextDelta { .. }, None) => {
+-            self.pending.push(event);
+-            Vec::new()
++            if self.first_text(&event) {
++                vec![event]
++            } else {
++                self.pending.push(event);
++                Vec::new()
++            }
+         }
+@@ -45,1 +50,5 @@ impl Coalescer
+     }
++    fn first_text(&mut self, event: &BackendEvent) -> bool {
++        event.run.clone()
++            .is_some_and(|id| self.started.insert(id))
++    }
+"#
+
+priv const SESSION_DIFF: str = r#"@@ -1140,3 +1140,5 @@
+     fn finish(&mut self, run: &RunId) {
+-        self.flush()
++        self.flush();
++        self.coalescer.finish(run);
++        self.notify(run);
+     }
+"#

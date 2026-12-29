@@ -1,0 +1,65 @@
+namespace ftll.ui
+
+priv fn sample_shell(mut app: App, name: str) -> bool {
+    match name {
+        "state-thread-loading" | "state-thread-missing" | "state-thread-unreachable" => {
+            let id = ftll.protocol.ThreadId { value: "t-sqlite" }
+            let project = app.project_id.clone()
+            area_receive(mut app, .Shell(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 },
+                projects: [ftll.protocol.Project { id: project.clone(), name: "ftll", path: "~/src/ftll", created_at: 0 }],
+                threads: [ftll.protocol.Thread { id: id.clone(), project, title: "Event log in SQLite", backend: "opencode",
+                    machine: .Some(ftll.protocol.MachineId { value: "studio" }), status: .Idle, created_at: 0, updated_at: 0 }] }))
+            switch_thread(mut app, move id)
+            if name == "state-thread-missing" { app.problem = "The thread is no longer available on studio." }
+            if name == "state-thread-unreachable" { app.problem = "Can’t reach studio." }
+        }
+        "state-connecting" | "state-unavailable" => {
+            app.thread.value = ""
+            app.status = ""
+            app.recent.clear()
+            app.connection = "Connecting"
+            app.preferences.construct = "Iris"
+            app.preferences.connection = Connection { visible: true, phase: .Connecting, route: .Lan }
+            app.nav.page = hub_start()
+            app.hub.timed_out = name == "state-unavailable"
+        }
+        "state-model-none" | "state-model-empty" => {
+            composer_scene(mut app, "composer-models")
+            if name == "state-model-empty" { app.models.query = "vision" }
+            else { app.models.available.clear(); app.models.id = ""; app.model = "" }
+            filter_models(mut app.models)
+        }
+        "composer-attachments" => {
+            composer_scene(mut app, "composer-idle")
+            app.draft = "What's wrong in this screenshot?"
+            app.attachments = ["header.png", "error.log", "~/src/ftll/docs"]
+        }
+        "composer-context" => {
+            composer_scene(mut app, "composer-idle")
+            app.draft = "Why does the release build fail to link?"
+            app.quote = "   Compiling ftll-desktop v0.0.1\nerror: linking with `cc` failed: exit status: 1\n  = note: ld: library 'iconv' not found\nerror: could not compile `ftll-desktop`"
+        }
+        "state-palette-empty" | "palette-query" => {
+            let .Some(background) = side_list_scene("sidebar", app.theme.dark) else { return false }
+            app.side = move background.side
+            app.thread.value = ""
+            app.status = ""
+            palette_search(mut app, if name == "palette-query" { "mig" } else { "tablet layout" })
+        }
+        "new-thread" => {
+            let .Some(background) = hill_scene("hill", app.theme.dark) else { return false }
+            app.side = move background.side
+            app.hub = move background.hub
+            app.now_ms = background.now_ms
+            let s = sample_snapshot("New thread")
+            s.thread.id.value = "t-new"
+            s.thread.machine = .Some(ftll.protocol.MachineId { value: "studio" })
+            s.thread.updated_at = app.now_ms
+            app.thread = s.thread.id.clone()
+            restore(mut app, s)
+            area_receive(mut app, .Thread(move s))
+        }
+        _ => return false
+    }
+    true
+}
