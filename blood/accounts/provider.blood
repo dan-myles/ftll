@@ -13,7 +13,7 @@ priv fn provider(db: ftll.store.Db, live: ftll.construct.Live, json: str)
     cmd.validate() catch { _ => fail ftll.construct.Rejected { code: "bad_request",message: "Invalid provider request" } }
     let target = if cmd.machine() is .Some(machine) { machine.clone() } else {
         let all = ftll.construct.machines(db) catch { _ => fail refused() }
-        ftll.protocol.MachineId { value: ftll.construct.home_machine(all,.None)? }
+        ftll.protocol.MachineId { value: live.home_machine(all)? }
     }
     let routed = cmd.on(target)
     defer clear_provider(move routed)

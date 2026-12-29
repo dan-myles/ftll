@@ -484,7 +484,7 @@ pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: 
     defer std.sync.Channel.close_drain(move backups) { move task => erase_task(move task) }
     let results = std.sync.Channel.new<Done>(1024)
     defer std.sync.Channel.close_drain(move results) { move done => erase_input(.Frame(move done.frame)) }
-    let live = LiveOwner { calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
+    let live = LiveOwner { home: listener.home.clone().map { move id => id.value }, calls: std.sync.Channel.new<LiveCall>(128), wake: wake.share() }
     defer shutdown_live(move live)
     // The channel closes when its last producer leaves, even between requests.
     let producer = live.calls.sink()

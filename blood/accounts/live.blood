@@ -147,7 +147,7 @@ priv fn client(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.st
             check_scope(db,scope) catch { _ => { clear_push(move push); fail refused() } }
             let id = if machine is .Some(target) { target.value.clone() } else {
                 let machines = ftll.construct.machines(db) catch { _ => { clear_push(move push); fail refused() } }
-                ftll.construct.home_machine(machines,.None) catch { e => { clear_push(move push); fail e } }
+                live.home_machine(machines) catch { e => { clear_push(move push); fail e } }
             }
             if account is .Some(existing) {
                 let found = db.integer("SELECT count(*) FROM credentials WHERE id=?1 AND integration=?2",[.Text(existing.value.clone()),.Text(integration.clone())]) ?? 0

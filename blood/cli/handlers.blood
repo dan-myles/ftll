@@ -32,8 +32,7 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
             if subject == "provision" { return ftll.provision.serve_connected(rentals,config.data_dir,work,live)? }
             if subject == "ssh" { return ftll.ssh.serve(ssh,config,work,live)? }
             if subject == "config" && work is .Job { .. } { return ftll.loadouts.retry(delivery,config.data_dir,live)? }
-            if subject == "setup" { return ftll.imports.serve_setup(previews,config.data_dir,config.name,work.clone(),live)? }
-            provide { Commands(config,environment,updates.share(),repos.share(),accounts.share(),gateway.share(),tools.share()) } {
+            provide { Commands(config,environment,previews.share(),updates.share(),repos.share(),accounts.share(),gateway.share(),tools.share()) } {
                 if live is .Some(link) {
                     if subject == "autopilot" && work is .Job { .. } { return ftll.autopilot.serve_job(repos,config,work,link)? }
                     if subject == "canvas" { return ftll.tools.serve_canvas(config.data_dir,registry,work,link)? }
@@ -47,12 +46,15 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
 }
 
 priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
+    move cache: std.sync.Shared<std.sync.Mutex<Option<ftll.imports.Preview>>>,
     move rollout: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>>,
     move repositories: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>,
     move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>,
     move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>,
     move state: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
     let updates: std.sync.Shared<std.sync.Mutex<ftll.construct.Updates>> = move rollout
+    let previews: std.sync.Shared<std.sync.Mutex<Option<ftll.imports.Preview>>> = move cache
+    defer ftll.imports.close_previews(move previews)
     let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move state
     let repos: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>> = move repositories
     let accounts: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>> = move a
@@ -66,6 +68,7 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
         let dir = config.data_dir
         provide { std.sys.Env.Fixed(environment.clone()) } {
             match subject {
+                "setup" => ftll.imports.serve_setup(previews,dir,config.name,work.clone(),live)?
                 "updates" => ftll.construct.serve_updates(updates,config,work,live)?
                 "slack" => ftll.slack.serve_work(dir,work,live)?
                 "repos" => ftll.repos.serve(repos,config,work,live)?

@@ -1,7 +1,6 @@
 namespace ftll.setup
 
-priv fn forward(live: Option<view ftll.construct.Live>, machine: str, request: str, cmd: ftll.protocol.setup.Command) -> ftll.protocol.setup.Report needs { std.sys.Clock } fails { ftll.construct.Rejected } {
-    let .Some(link) = live else { fail ftll.construct.Rejected { code: "unreachable", message: "No live satellite link" } }
+priv fn forward(link: ftll.construct.Live, machine: str, request: str, cmd: ftll.protocol.setup.Command) -> ftll.protocol.setup.Report needs { std.sys.Clock } fails { ftll.construct.Rejected } {
     let call = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: request.clone() }, request: .Command(.Setup(cmd.clone())) }
     let payload = std.bytes.of_str(std.json.encode(call))
     let raw = link.request(machine,move payload,60000)?
@@ -107,8 +106,9 @@ pub fn command(live: Option<view ftll.construct.Live>, db: ftll.store.Db, dir: s
             .Progress { progress: p }
         }
         .Doctor { machine } | .Fix { machine, .. } => {
-            let target = match machine { .Some(m) => m.value.clone(), .None => ftll.construct.home_machine(ftll.construct.machines(db)?,.None)? }
-            let report = forward(live,target,request,cmd)?
+            let .Some(link) = live else { fail ftll.construct.Rejected { code: "unreachable", message: "No live satellite link" } }
+            let target = match machine { .Some(m) => m.value.clone(), .None => link.home_machine(ftll.construct.machines(db)?)? }
+            let report = forward(link,target,request,cmd)?
             if report.machine.value != target { fail bad("Wrong machine answered setup") }
             .Report { report }
         }

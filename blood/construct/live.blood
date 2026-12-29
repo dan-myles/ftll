@@ -3,11 +3,13 @@ namespace ftll.construct
 // Workers submit a one-shot call to the socket owner. Only the owner assigns
 // a wire id, and only the same authenticated feed generation can answer it.
 priv struct LiveOwner {
+    priv home: Option<str>
     priv calls: std.sync.Channel<LiveCall>
     priv wake: std.sys.Waker
 }
 
 pub struct Live {
+    priv home: Option<str> = .None
     priv calls: std.sync.Sink<LiveCall>
     priv wake: std.sys.Waker
     priv tail: Option<TailRequest> = .None
@@ -19,7 +21,7 @@ pub struct Live {
 }
 
 priv fn scoped_live(owner: LiveOwner, task: Task) -> Live {
-    let live = Live { calls: owner.calls.sink(), wake: owner.wake.share() }
+    let live = Live { home: owner.home.clone(), calls: owner.calls.sink(), wake: owner.wake.share() }
     live.service = service_access(task)
     if task.subject == "tools" && task.slot != 0 && task.work is .Command { .. } { live.outside = .Some(task.slot) }
     live.chief = task.subject == "chief" && task.work is .Job { name: "chief" }
@@ -76,7 +78,7 @@ priv fn refuse_live(move call: LiveCall) {
 }
 
 priv fn shutdown_live(move live: LiveOwner) {
-    let LiveOwner { calls, wake } = move live
+    let LiveOwner { calls, wake, .. } = move live
     std.sync.Channel.close_drain(move calls) { move call => refuse_live(move call) }
     std.sys.Waker.release(move wake)
 }
@@ -123,6 +125,10 @@ pub fn Live.generation(live: Live, machine: str) -> u64 needs { std.sys.Clock } 
 
 pub fn Live.request_pinned(live: Live, machine: str, generation: u64, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
     exchange(live,.None,.Rpc,.Some(generation),.Some(machine.clone()),move payload,timeout_ms)?
+}
+
+pub fn Live.home_machine(live: Live, list: Vec<ftll.protocol.machine.Machine>) -> str fails { Rejected } {
+    home_machine(list,live.home)?
 }
 
 pub fn Live.online(live: Live) -> Vec<str> needs { std.sys.Clock } fails { Rejected } {
