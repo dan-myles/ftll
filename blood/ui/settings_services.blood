@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SettingsServices {
+    archive: Option<ftll.protocol.backup.Archive> = .None
     backup: Option<ftll.protocol.backup.Status> = .None
     update: Option<ftll.protocol.UpdateStatus> = .None
     days: u8 = 7
@@ -16,6 +17,7 @@ pub enum SettingsRequest {
     Update(ftll.protocol.UpdateCommand)
     Usage(u8)
     Tools(ftll.protocol.config.Command)
+    Inspect(ftll.protocol.catalog.Command)
     Assignments(ftll.protocol.settings.Command)
 }
 
@@ -34,12 +36,17 @@ priv fn load_service(mut p: Preferences) needs { Client } {
 }
 
 priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs { Client } {
+    let export = if command is .Backup(.Export { name }) { name.clone() } else { "" }
+    if !export.is_empty() { p.services.archive = .None }
     let reply = Client.preferences(.Service(move command), p) catch {
         Unavailable { reason } => { p.error = move reason; return }
     }
     p.error = ""
     match move reply {
-        .Backup(status) => p.services.backup = .Some(move status)
+        .Archive(archive) if !export.is_empty() && archive.name == export => p.services.archive = .Some(move archive)
+        .ToolReport(.Tested { tools }) => p.services.form.report = "${tools.len()} tools available"
+        .ToolReport(.Exposed { exposed, tools }) => p.services.form.report = "Executor registered ${tools.len()} tools for ${exposed.app}"
+        .Backup(status) if export.is_empty() => p.services.backup = .Some(move status)
         .Update(status) => p.services.update = .Some(move status)
         .Servers(servers) => { p.services.servers = move servers; p.services.form = ToolForm {} }
         .Settings(.Assignments { assignments }) => p.services.assignments = move assignments
@@ -57,6 +64,13 @@ priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
         .Usage => usage_view(p.services, t, mut v)
         .Backups => {
             if p.services.backup is .Some(status) { backups_view(status, t, mut v) }
+            if p.services.archive is .Some(archive) {
+                ftll.design.label(mut v, t, "exported", "Exported on the Construct", ftll.design.FONT_BODY_STRONG, t.ink)
+                ftll.design.paragraph(mut v, t, "path", archive.path, t.ink2)
+                ftll.design.paragraph(mut v, t, "private", "Keep this file private. Only this Construct can restore it.", t.ink2)
+            }
+            ftll.design.label(mut v, t, "restore", "Restore a backup", ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.paragraph(mut v, t, "command", "On the Construct, run ftll backup restore NAME or ftll backup restore FILE.", t.ink2)
         }
         .Updates => {
             if p.services.update is .Some(status) { updates_view(status, t, mut v) }

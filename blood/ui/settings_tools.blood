@@ -5,10 +5,12 @@ pub struct ToolForm {
     name: str = ""
     target: str = ""
     manage: str = ""
+    revision: Option<ftll.protocol.config.Rev> = .None
+    report: str = ""
     removing: bool = false
 }
 
-pub enum ToolEdit { Add, Cancel, Name(str), Target(str), Manage(str), Save, Remove }
+pub enum ToolEdit { Edit, Add, Cancel, Name(str), Target(str), Manage(str), Save, Remove }
 
 priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
     p.error = ""
@@ -18,6 +20,18 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
         .Name(text) => p.services.form.name = move text
         .Target(text) => p.services.form.target = move text
         .Manage(name) => p.services.form = ToolForm { manage: move name }
+        .Edit => {
+            for entry in p.services.servers {
+                if entry.server.name != p.services.form.manage { continue }
+                let target = match entry.server.transport {
+                    .Local { command, .. } => std.text.join(command, " ")
+                    .Remote { url, .. } => url.clone()
+                    .Executor => return
+                }
+                p.services.form = ToolForm { open: true, name: entry.server.name.clone(), target, revision: .Some(entry.revision) }
+                return
+            }
+        }
         .Remove => {
             if !p.services.form.removing { p.services.form.removing = true; return }
             let name = p.services.form.manage.clone()
@@ -30,8 +44,28 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
                 .Remote { url: target.clone() }
             } else { .Local { command: std.text.split_whitespace(target), cwd: .None } }
             let server = ftll.protocol.config.McpServer { name, transport, disabled: false, broker: [] }
+            let expect: ftll.protocol.config.Expect = .New
+            if p.services.form.revision is .Some(revision) {
+                let entry = for item in p.services.servers {
+                    if item.server.name == server.name && item.revision == revision { break item.clone() }
+                } else {
+                    p.error = "This server changed. Open it again."
+                    return
+                }
+                expect = .At { revision }
+                server.disabled = entry.server.disabled
+                server.broker = entry.server.broker.clone()
+                server.transport = match entry.server.transport {
+                    .Remote { headers, .. } if server.transport is .Remote => .Remote { url: target.clone(), headers: headers.clone() }
+                    .Local { env, cwd, command } if server.transport is .Local => .Local {
+                        command: if target == std.text.join(command, " ") { command.clone() } else { std.text.split_whitespace(target) },
+                        cwd: cwd.clone(), env: env.clone()
+                    }
+                    _ => { p.error = "Create a new server to change transport."; return }
+                }
+            }
             server.validate() catch { ftll.protocol.config.Invalid { message } => { p.error = move message; return } }
-            service_request(mut p, .Tools(.McpPut { server, expect: .New }))
+            service_request(mut p, .Tools(.McpPut { server, expect }))
         }
     }
 }
@@ -40,12 +74,13 @@ priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let form = p.services.form
     if form.open {
         ftll.design.card(mut v, t, "form") { mut v =>
-            ftll.design.label(mut v, t, "heading", "Add MCP server", ftll.design.FONT_BODY_STRONG, t.ink)
-            ftll.design.field(mut v, t, "name", "Server name", form.name, |move text| .Preferences(.Tool(.Name(move text))))
+            ftll.design.label(mut v, t, "heading", if form.revision.is_some() { "Edit MCP server" } else { "Add MCP server" }, ftll.design.FONT_BODY_STRONG, t.ink)
+            if form.revision.is_some() { ftll.design.label(mut v, t, "name", form.name, ftll.design.FONT_LABEL, t.ink) }
+            else { ftll.design.field(mut v, t, "name", "Server name", form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
             ftll.design.field(mut v, t, "target", "Server URL or command", form.target, |move text| .Preferences(.Tool(.Target(move text))))
             v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "save", "Add server", .Preferences(.Tool(.Save)))
+                ftll.design.button(mut v, t, "save", if form.revision.is_some() { "Save" } else { "Add server" }, .Preferences(.Tool(.Save)))
                 ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Tool(.Cancel)))
             }
         }
@@ -64,6 +99,15 @@ priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "manage", "Manage", .Preferences(.Tool(.Manage(name.clone()))))
             }
             if form.manage == name {
+                v.row("inspect", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    if !(entry.server.transport is .Executor) {
+                        ftll.design.button(mut v, t, "edit", "Edit", .Preferences(.Tool(.Edit)))
+                        ftll.design.button(mut v, t, "executor", "Add to Executor", .Preferences(.Service(.Inspect(.ToExecutor { name: name.clone() }))))
+                    }
+                    ftll.design.button(mut v, t, "test", "Test server", .Preferences(.Service(.Inspect(.Test { name: name.clone() }))))
+                }
+                if !form.report.is_empty() { ftll.design.paragraph(mut v, t, "report", form.report, t.ink2) }
+                if !entry.used_by.is_empty() { ftll.design.paragraph(mut v, t, "usage", std.text.join(entry.used_by, ", "), t.ink2) }
                 let assigned = p.services.assignments.lookup(name) ?? []
                 for level in p.targets {
                     let label = target_name(level)

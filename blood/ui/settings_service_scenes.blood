@@ -64,6 +64,12 @@ priv fn scripted_service(command: SettingsRequest, p: Preferences) -> Preference
     match command {
         .Usage(days) => sample_usage(days, p)
         .Backup(.List) => .Backup(s.backup.clone() ?? sample_backups())
+        .Backup(.Export { name }) => {
+            let .Some(status) = s.backup else { fail Unavailable { reason: "Read backups first." } }
+            let bytes = for entry in status.backups { if entry.name == name { break entry.bytes } } else { fail Unavailable { reason: "Backup no longer available." } }
+            let .Some(blob) = ftll.protocol.BlobId.parse("0000000000000000000000000000000000000000000000000000000000000000") else { fail Unavailable { reason: "Missing scripted archive." } }
+            .Archive(ftll.protocol.backup.Archive { name: name.clone(), path: "${status.folder}/$name.ftll", bytes, blob })
+        }
         .Backup(.Now) => {
             let status = s.backup.clone() ?? sample_backups()
             if status.running { fail Unavailable { reason: "A backup is already running." } }
@@ -104,7 +110,23 @@ priv fn scripted_service(command: SettingsRequest, p: Preferences) -> Preference
             fail Unavailable { reason: "That update has already changed." }
         }
         .Tools(.McpList) => .Servers(s.servers.clone())
-        .Tools(.McpPut { server, .. }) => {
+        .Inspect(.Test { name }) | .Inspect(.ToExecutor { name }) => {
+            let exists = for entry in s.servers { if entry.server.name == name { break true } } else { false }
+            if !exists { fail Unavailable { reason: "Server no longer available." } }
+            if command is .Inspect(.Test { .. }) { .ToolReport(.Tested { tools: [ftll.protocol.catalog.Tool { name: "list" }] }) }
+            else { .ToolReport(.Exposed { exposed: ftll.protocol.catalog.Exposed { app: name.clone(), slug: name.clone(), at_: 0 }, tools: ["list"] }) }
+        }
+        .Tools(.McpPut { server, expect: .At { revision } }) => {
+            let servers = s.servers.clone()
+            for entry in mut servers {
+                if entry.server.name != server.name || entry.revision != revision { continue }
+                entry.server = server.clone()
+                entry.revision.value += 1
+                return .Servers(servers.clone())
+            }
+            fail Unavailable { reason: "The server changed. Refresh and try again." }
+        }
+        .Tools(.McpPut { server, expect: .New }) => {
             let servers = s.servers.clone()
             for entry in servers { if entry.server.name == server.name { fail Unavailable { reason: "That name is taken." } } }
             servers.push(sample_tool(server.name, server.transport.clone()))

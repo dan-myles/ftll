@@ -67,6 +67,8 @@ pub enum PreferenceReply {
     Network(ftll.protocol.machine.Network)
     Hub(ftll.protocol.hub.Event)
     Queued(ftll.protocol.RequestId)
+    Archive(ftll.protocol.backup.Archive)
+    ToolReport(ftll.protocol.catalog.Reply)
     Backup(ftll.protocol.backup.Status)
     Update(ftll.protocol.UpdateStatus)
     Servers(Vec<ftll.protocol.config.Catalogued>)
