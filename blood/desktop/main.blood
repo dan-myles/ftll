@@ -500,8 +500,9 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 changed = true
             }
             if !snap && !desk.removed && prompt_turn(mut desk, prompt_jobs, prompt_results, false) { changed = true }
+            if !snap && !desk.removed { send_ready(mut desk.prompts, ops, desk.drafts.peer) }
             if checkpoint_turn(mut desk, checkpoints, restored) { changed = true }
-            if desk.drafts.writing { polling = true }
+            if desk.drafts.writing || !desk.prompts.waiting.is_empty() { polling = true }
             if desk.store.seq.is_some() && !desk.drafts.peer.is_empty() && resume.take() is .Some(recent) {
                 if recent.log == desk.drafts.peer && desk.pages[0].state.thread.value.is_empty() {
                     for row in desk.store.threads {

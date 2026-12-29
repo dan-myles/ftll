@@ -32,6 +32,10 @@ priv fn collect_pastes(dir: str, move candidates: Vec<str>) needs { std.sys.Fs }
         let loaded: Option<Vec<PromptCopy>> = try read_prompts("$dir/${entry.name}")
         let .Some(copies) = loaded else { return }
         for copy in copies {
+            if copy.pending {
+                let body = "$dir/${copy.version}.send"
+                candidates.retain(|p| p != body)
+            }
             for path in copy.value.files {
                 candidates.retain(|p| p != path)
             }
@@ -40,6 +44,8 @@ priv fn collect_pastes(dir: str, move candidates: Vec<str>) needs { std.sys.Fs }
     }
     for path in candidates {
         if owned_paste(dir, path) { delete_prompts(dir, path) ?? () }
+        else if (try std.path.file_name(path)) is .Ok(name) && name.len() == 41 && name.ends_with(".send") &&
+            (body_path(dir, name[0..36]) ?? "") == path { delete_prompts(dir, path) ?? () }
     }
 }
 

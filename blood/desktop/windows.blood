@@ -225,6 +225,9 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 let effects = ui.Cmds.new<ftll.ui.Msg>()
                 if msg is .Edit(_) { desk.pages[i].state.serial += 1 }
                 ftll.ui.update(mut desk.pages[i].state, move msg, mut effects)
+                if desk.pages[i].state.delivery.command.is_some() {
+                    prompt_observe(mut desk.prompts, mut desk.pages[i], desk.drafts.peer, 0)
+                }
                 if std.mem.replace(mut desk.pages[i].state.open_window, .None) is .Some(thread) {
                     cmds.send(.OpenThread(id, move thread))
                 }

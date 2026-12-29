@@ -98,6 +98,10 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
             files: app.attachments.clone(), editing: app.editing.clone()
         })
     }
+    if events.is_empty() && command is .MessageSend {
+        app.delivery.command = .Some(move command)
+        app.delivery.checking = true
+    }
     for event in events { apply(mut app, event) }
     true
 }

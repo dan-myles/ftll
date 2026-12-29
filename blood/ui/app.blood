@@ -46,6 +46,7 @@ pub struct App {
     context: bool = false
     find: Find = Find {}
     palette: Palette = Palette {}
+    delivery: DeliveryState = DeliveryState {}
     pending_submit: Option<Submission> = .None
     creating: Option<Creation> = .None
     review: Option<DraftLink> = .None
@@ -173,6 +174,7 @@ pub enum Msg {
     GoalStep(u64)
     EditGoal
     NextCopy
+    RecoverPrompt
     CopyPrompt
     CancelPrompt
     OpenPrompt
@@ -190,6 +192,7 @@ pub fn reset_thread(mut app: App) {
     app.prompts.revision += 1
     app.branching = .None
     app.side_parent = .None
+    app.delivery = DeliveryState {}
     app.pending_submit = .None
     app.creating = .None
     app.terminal = .None
@@ -461,6 +464,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.prompts.recall = .None
             cmds.focus(composer_field(app))
         }
+        .RecoverPrompt => app.delivery.recover = true
         .NextCopy => if app.editing.is_none() && app.pending_submit.is_none() { app.next_copy = true }
         .CopyPrompt => copy_prompt_link(mut app)
         .CancelPrompt => { app.review = .None; app.creating = .None }

@@ -36,6 +36,7 @@ pub enum Op {
     StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Send(Origin, ftll.protocol.CoreCommand)
     Compose(Origin, ftll.protocol.CoreCommand, u64)
+    Deliver(Origin, Outgoing)
     Sensitive(Origin, ftll.protocol.Command)
     Command(Origin, ftll.protocol.Command)
     Request(Origin, ftll.protocol.RequestId, ftll.protocol.Command, ftll.protocol.placement.Delivery)
@@ -83,6 +84,7 @@ priv struct Cursor {
 priv enum Topic { Feed(u64), Shell, Thread(ftll.protocol.ThreadId) }
 
 priv struct Pending {
+    scope: str = ""
     origin: Origin
     body: Vec<u8>
     ms: u32
@@ -173,6 +175,11 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
         state.feeds.clear()
         state.media.clear()
         state.shells.clear()
+        for id in state.pending.keys() {
+            if state.pending.get_view(id) is .Some(item) && !item.scope.is_empty() {
+                let _ = state.pending.shift_remove(id)
+            }
+        }
         state.shell = Cursor { log: welcome.log.clone() }
         for thread in state.watched.keys() { state.watched.insert(thread.clone(), Cursor {}) }
     }
@@ -355,6 +362,14 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             unwatch(mut state, mut live, stream, thread)?
             state.watched.insert(thread.clone(), Cursor {})
             subscribe(mut live, stream, .Thread(move thread), Cursor {})?
+        }
+        .Deliver(origin, outgoing) => {
+            if state.shell.log != .Some(ftll.protocol.LogId { value: outgoing.key.scope.clone() }) { return }
+            if state.pending.contains(outgoing.id) { return }
+            if outgoing.body.len() + 13 > live.limit.to_u64() { emit(out, .Failed(move origin, "Message exceeds Construct frame limit"))?; return }
+            let ms: u32 = 60000
+            state.pending.insert(outgoing.id.clone(), Pending { origin: origin.clone(), body: outgoing.body.clone(), ms, scope: outgoing.key.scope.clone() })
+            issue(mut live, stream, outgoing.id, .Command(move origin, ms), move outgoing.body)?
         }
         .Send(origin, cmd) | .Compose(origin, cmd, _) => {
             let command = prepare(move cmd, local_files) catch {
@@ -766,7 +781,7 @@ priv fn wait_retry(mut state: State, ops: std.sync.Channel<Op>, out: std.sync.Ch
             .Ok(op) if state.offline.len() >= 64 => {
                 let problem = "Connection queue full. Reconnect and try again"
                 let failure: Update = match op {
-                    .Send(origin, _) | .Compose(origin, _, _) | .Request(origin, _, _, _) | .Command(origin, _) | .Transfer(origin, _) |
+                    .Deliver(origin, _) | .Send(origin, _) | .Compose(origin, _, _) | .Request(origin, _, _, _) | .Command(origin, _) | .Transfer(origin, _) |
                     .ListTerminals(origin) | .CloseTerminal(origin, _) => .Failed(origin.clone(), problem.clone())
                     .Follow(handle, _) => .FeedStopped(handle, problem.clone())
                     _ => .Problem(problem.clone())

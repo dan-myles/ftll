@@ -21,12 +21,19 @@ pub struct PromptKey {
 
 @derive(Eq, std.Json)
 pub struct PromptCopy {
+    @std.Json(omit_empty) pub owner: Option<PromptKey> = .None
+    pub pending: bool = false
     pub version: str
     pub value: Prompt
     pub written_ms: i64 = 0
 }
 
 pub enum PromptJob {
+    Stage(u64, PromptKey, str, PromptSend)
+    Resume(u64, PromptKey, str)
+    Settle(u64, PromptKey, str, bool)
+    Scan(str)
+    Recover(u64, PromptKey, PromptEntry)
     Load(u64, PromptKey)
     Save(u64, PromptKey, str, Prompt)
     Delete(u64, PromptKey)
@@ -34,6 +41,8 @@ pub enum PromptJob {
 }
 
 pub enum PromptResult {
+    Prepared(u64, Outgoing)
+    Entries(str, Vec<PromptEntry>)
     Loaded(u64, Vec<PromptCopy>)
     Saved(u64, str)
     Failed(u64, str)
@@ -95,6 +104,12 @@ priv fn write_prompts(dir: str, path: str, copies: Vec<PromptCopy>) needs { std.
 // Clearing one editor cannot remove a newer revision owned by another.
 priv fn prompt_job(dir: str, path: str, job: PromptJob, now: i64) -> PromptResult
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, ftll.link.LinkError } {
+    match job {
+        .Stage(ticket, key, expected, send) => return .Prepared(ticket, stage_prompt(dir, path, key, expected, send, now)?)
+        .Resume(ticket, key, version) => return .Prepared(ticket, resume_prompt(dir, path, key, version)?)
+        .Settle(ticket, _, version, accepted) => return .Saved(ticket, settle_prompt(dir, path, version, accepted, now)?)
+        _ => ()
+    }
     // Leave an unreadable draft intact for manual recovery. Only move
     // regular files, and never replace a file if quarantine fails.
     let current = read_prompts(path) catch {
@@ -108,6 +123,7 @@ priv fn prompt_job(dir: str, path: str, job: PromptJob, now: i64) -> PromptResul
     }
     let removed: Vec<str> = []
     for copy in current {
+        if copy.pending && !(job is .Delete) { continue }
         if job is .Delete || copy.written_ms <= now - PROMPT_AGE_MS || (job is .Save(_, _, previous, _) && previous == copy.version) {
             for file in copy.value.files {
                 if owned_paste(dir, file) && !(job is .Save(_, _, _, next) && next.files.contains(file)) { removed.push(file.clone()) }
@@ -116,23 +132,29 @@ priv fn prompt_job(dir: str, path: str, job: PromptJob, now: i64) -> PromptResul
     }
     if job is .Delete(ticket, _) {
         delete_prompts(dir, path)?
+        for copy in current {
+            if copy.pending { delete_prompts(dir, body_path(dir, copy.version)?) ?? () }
+        }
         collect_pastes(dir, move removed)
         return .Saved(ticket, "")
     }
     let count = current.len()
     let copies: Vec<PromptCopy> = []
     let version = ""
-    if job is .Save(_, _, _, value) && value != (Prompt {}) {
+    if job is .Save(_, key, _, value) && value != (Prompt {}) {
         let id = std.Uuid.v4() catch { _ => fail ftll.link.LinkError.Closed }
         version = id.text()
-        copies.push(PromptCopy { version: version.clone(), value: value.clone(), written_ms: now })
+        copies.push(PromptCopy { owner: .Some(key.clone()), version: version.clone(), value: value.clone(), written_ms: now })
     }
+    let migrated = false
     for copy in move current {
+        if copy.pending { copies.push(move copy); continue }
+        if copy.owner.is_none() && job is .Load(_, key) { copy.owner = .Some(key.clone()); migrated = true }
         if copy.written_ms <= now - PROMPT_AGE_MS { continue }
         if job is .Save(_, _, expected, _) && expected == copy.version { continue }
         copies.push(move copy)
     }
-    if !version.is_empty() || copies.len() != count { write_prompts(dir, path, copies)? }
+    if migrated || !version.is_empty() || copies.len() != count { write_prompts(dir, path, copies)? }
     collect_pastes(dir, move removed)
     if job is .Save(ticket, _, _, _) { return .Saved(ticket, move version) }
     if job is .Load(ticket, _) { return .Loaded(ticket, move copies) }
@@ -145,11 +167,17 @@ priv fn prune_prompts(dir: str, now: i64) needs { std.sys.Fs, std.sys.Clock } {
         if entry.kind != .File { continue }
         // A kill before AtomicFile.commit can strand a private sibling.
         let path = "$dir/${entry.name}"
+        if entry.name.len() == 41 && entry.name.ends_with(".send") {
+            if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.modified.ns / 1000000 <= now - 86400000 {
+                abandoned.push(move path)
+            }
+            continue
+        }
         if owned_paste(dir, path) {
             if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.modified.ns / 1000000 <= now - 86400000 { abandoned.push(move path) }
             continue
         }
-        let orphan = entry.name.starts_with(".") && (entry.name.contains(".json.blood-tmp-") ||
+        let orphan = entry.name.starts_with(".") && (entry.name.contains(".json.blood-tmp-") || entry.name.contains(".send.blood-tmp-") ||
             (entry.name.starts_with(".pasted-") && entry.name.contains(".blood-tmp-")))
         if !orphan && !entry.name.ends_with(".unreadable") && (entry.name.len() != 69 || !entry.name.ends_with(".json")) { continue }
         let cutoff = now - (if orphan { 86400000 } else { PROMPT_AGE_MS })
@@ -159,6 +187,10 @@ priv fn prune_prompts(dir: str, now: i64) needs { std.sys.Fs, std.sys.Clock } {
         defer std.sys.Fs.Lock.release(move lock)
         let .Ok(latest) = try std.sys.Fs.lstat(path) else { continue }
         if latest.kind == .File && latest.modified.ns / 1000000 <= cutoff {
+            if entry.name.ends_with(".json") {
+                let existing: Option<Vec<PromptCopy>> = try read_prompts(path)
+                if existing is .Some(values) && values.any(|copy| copy.pending) { continue }
+            }
             delete_prompts(dir, path) ?? ()
         }
     }
@@ -178,6 +210,14 @@ pub fn prompt_worker(dir: str, jobs: std.sync.Channel<PromptJob>, results: std.s
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         let now = std.time.wall_ns() / 1000000
         let (ticket, path) = match job {
+            .Scan(scope) => {
+                if ready.is_some() && !scope.is_empty() {
+                    let entries = prompt_entries(folder, scope, now)
+                    let _ = results.send(.Entries(scope.clone(), move entries))
+                }
+                continue
+            }
+            .Recover(id, key, _) | .Stage(id, key, _, _) | .Resume(id, key, _) | .Settle(id, key, _, _) |
             .Load(id, key) | .Save(id, key, _, _) | .Delete(id, key) => (id, prompt_path(folder, key) ?? "")
             .Prune => { if ready.is_some() { prune_prompts(folder, now) }; continue }
         }
@@ -194,9 +234,20 @@ pub fn prompt_worker(dir: str, jobs: std.sync.Channel<PromptJob>, results: std.s
             let _ = results.send(.Failed(ticket, "The local draft folder is busy"))
             continue
         }
-        let result: Option<PromptResult> = try prompt_job(folder, path, job, now)
+        let result = if job is .Recover(ticket, key, entry) {
+            let copies: Option<Vec<PromptCopy>> = try recover_prompt(folder, path, key, entry, now)
+            if copies is .Some(values) { PromptResult.Loaded(ticket, move values) }
+            else { PromptResult.Failed(ticket, "Cannot recover this draft") }
+        } else { prompt_job(folder, path, job, now) catch {
+            ftll.link.LinkError.Protocol(reason) => PromptResult.Failed(ticket, reason.clone())
+            std.sys.IoError { .. } => PromptResult.Failed(ticket, "Cannot read or save the local draft")
+            ftll.link.LinkError.Closed | ftll.link.LinkError.Tls | ftll.link.LinkError.PinMismatch |
+            ftll.link.LinkError.Timeout | ftll.link.LinkError.InvalidFrame(_) | ftll.link.LinkError.InvalidHandshake |
+            ftll.link.LinkError.Refused(_) | ftll.link.LinkError.Io(_) | ftll.link.LinkError.LaneReset(_) =>
+                PromptResult.Failed(ticket, "Cannot prepare the local draft")
+        } }
         std.sys.Fs.Lock.release(move lock)
-        let _ = results.send(result ?? .Failed(ticket, "Cannot read or save the local draft"))
+        let _ = results.send(move result)
     }
 }
 

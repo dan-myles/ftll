@@ -79,7 +79,17 @@ priv fn preferences_turn(mut page: Page, blocked: bool, requests: std.sync.Chann
                 }
                 false
             }
-            .Resend(request, command, delivery) => ops.try_send(.Request(move origin, move request, .Core(move command), delivery)).is_ok()
+            .Resend(request, command, delivery) => {
+                if page.state.delivery.checking || !(command is .MessageSend { thread, .. } && thread == page.state.thread) { false }
+                else {
+                    page.state.delivery.retry = .Some(move request)
+                    page.state.delivery.serial = serial
+                    page.state.delivery.policy = delivery
+                    page.state.delivery.command = .Some(move command)
+                    page.state.delivery.checking = true
+                    true
+                }
+            }
             .Pair(name) => submit_role(choices, .Ask(move origin, move name))
             .CancelPair(name) => {
                 if page.reconnect is .Some(key) && page.state.preferences.host.pending.get_view(key) is .Some(.Join(_)) {

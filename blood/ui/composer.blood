@@ -63,7 +63,7 @@ priv fn has_conversation(app: App) -> bool {
 }
 
 priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Option<AfterSend> = .None) needs { Client, ui.WindowHost } {
-    if app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
+    if app.delivery.checking || app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
     let thread = app.thread.clone()
     let text = ""
     if !app.quote.is_empty() && app.editing.is_none() {
@@ -162,6 +162,7 @@ priv fn prompt_counter(draft: str) -> u64 {
 
 priv fn context_height(app: App) -> f32 {
     let n: u64 = 0
+    if app.delivery.checking || app.delivery.lost > 0 { n += 1 }
     if has_excerpts(app) { n += std.num.min(2, app.excerpts.len()) }
     if git_review_count(app) > 0 { n += 1 }
     if app.recovered > 0 { n += 1 }
@@ -181,6 +182,7 @@ priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: s
 
 priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    delivery_row(app, mut v)
     if app.recovered > 0 {
         v.row("recovery", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
             let title = if app.recovered == 1 { "Another saved draft" } else { "${app.recovered} other saved drafts" }

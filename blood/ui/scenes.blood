@@ -274,6 +274,12 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
         return .Some(move app)
     }
+    if name == "composer-checking" || name == "composer-moved" {
+        composer_scene(mut app, "composer-idle")
+        if name == "composer-checking" { app.delivery.checking = true }
+        else { app.delivery.lost = 1 }
+        return .Some(move app)
+    }
     if name == "composer-attachments" {
         composer_scene(mut app, "composer-idle")
         app.draft = "Check the labels in this diagram."

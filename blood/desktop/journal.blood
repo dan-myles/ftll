@@ -1,0 +1,174 @@
+namespace ftll.desktop
+
+priv struct PlannedSend {
+    origin: ftll.client.Origin
+    send: ftll.client.PromptSend
+}
+
+priv struct Journal {
+    scope: str = ""
+    lost: Vec<ftll.client.PromptEntry> = []
+    checking: Map<str, bool> = Map.new()
+    preparing: Map<u64, ftll.client.Origin> = Map.new()
+    flights: Map<ftll.client.Origin, str> = Map.new()
+    finishing: Map<u64, bool> = Map.new()
+    ready: Vec<ftll.client.Op> = []
+}
+
+priv fn plan_send(mut store: PromptStore, mut page: Page, owner: PromptOwner, mut slot: PromptSlot) {
+    if std.mem.replace(mut page.state.delivery.recover, false) {
+        if slot.pending || slot.dirty || page.state.delivery.checking || page.state.editing.is_some() || slot.value != (ftll.client.Prompt {}) {
+            page.state.problem = "Choose an empty composer to recover a draft"
+        } else if (try store.delivery.lost.pop()) is .Ok(entry) {
+            store.next += 1
+            store.waiting.insert(store.next, owner.clone())
+            slot.pending = true
+            store.queue.push(.Recover(store.next, owner.key.clone(), move entry))
+        }
+    }
+    let .Some(command) = std.mem.replace(mut page.state.delivery.command, .None) else { return }
+    let retry = std.mem.replace(mut page.state.delivery.retry, .None)
+    let serial = page.state.delivery.serial
+    if retry.is_none() {
+        let .Some(sent) = page.state.pending_submit else { page.state.delivery.checking = false; return }
+        serial = sent.serial
+    }
+    let origin = ftll.client.Origin { window: page.state.transcript.host, thread: page.state.thread.clone(), serial }
+    if store.delivery.checking.contains(owner.key.thread) {
+        if retry.is_some() { ftll.ui.preference_failed(mut page.state, serial, "Checking a previous message") }
+        else { ftll.ui.reject(mut page.state, serial, "Checking a previous message") }
+        return
+    }
+    let local_files = if retry.is_some() { 0 } else { page.state.attachments.len() }
+    let policy = std.mem.replace(mut page.state.delivery.policy, .Now)
+    store.delivery.checking.insert(owner.key.thread.clone(), true)
+    slot.submit = .Some(PlannedSend { origin, send: ftll.client.PromptSend {
+        draft: slot.value.clone(), command, local_files, retry, policy
+    } })
+}
+
+priv fn discover_prompts(mut desk: Desktop, scope: str, entries: Vec<ftll.client.PromptEntry>) {
+    if scope != desk.drafts.peer || scope != desk.prompts.delivery.scope { return }
+    desk.prompts.delivery.lost.clear()
+    let existing = Map.new<ftll.protocol.ThreadId, bool>()
+    if !entries.is_empty() {
+        for row in desk.store.threads { existing.insert(row.id.clone(), true) }
+    }
+    for entry in entries {
+        let id = ftll.protocol.ThreadId { value: entry.key.thread.clone() }
+        if !entry.pending {
+            if !existing.contains(id) { desk.prompts.delivery.lost.push(entry.clone()) }
+            continue
+        }
+        if desk.prompts.delivery.checking.contains(id.value) { continue }
+        desk.prompts.delivery.checking.insert(id.value.clone(), true)
+        desk.prompts.next += 1
+        let ticket = desk.prompts.next
+        let owner = PromptOwner { window: 0, key: entry.key.clone() }
+        desk.prompts.waiting.insert(ticket, move owner)
+        desk.prompts.delivery.preparing.insert(ticket, ftll.client.Origin { window: 0, thread: id, serial: ticket })
+        desk.prompts.queue.push(.Resume(ticket, entry.key.clone(), entry.version.clone()))
+    }
+}
+
+priv fn send_ready(mut store: PromptStore, ops: std.sync.Channel<ftll.client.Op>, scope: str) {
+    if scope.is_empty() || store.delivery.scope != scope || store.delivery.ready.is_empty() { return }
+    let queue = std.mem.replace(mut store.delivery.ready, [])
+    for op in move queue {
+        match ops.try_send(move op) {
+            .Err(.Full { item }) => store.delivery.ready.push(move item)
+            _ => ()
+        }
+    }
+}
+
+// Two windows can restore the same checkpoint. Retire only that
+// version in the other editors, leaving independent edits intact.
+priv fn retire_checkpoint(mut desk: Desktop, owner: PromptOwner, version: str) {
+    if version.is_empty() { return }
+    for i in 0..desk.pages.len() {
+        let window = desk.pages[i].id
+        if window == owner.window { continue }
+        let .Some(other) = desk.prompts.active.get_cloned(window) else { continue }
+        if other.key != owner.key { continue }
+        let .Some(slot) = desk.prompts.slots.remove(other) else { continue }
+        slot.alternatives.retain(|copy| copy.version != version)
+        desk.pages[i].state.recovered = slot.alternatives.len()
+        if slot.version == version && !slot.pending && !slot.dirty && prompt_equal(desk.pages[i].state, slot.value) {
+            slot.version = ""
+            slot.value = ftll.client.Prompt {}
+            prompt_restore(mut desk.pages[i].state, slot.value)
+        }
+        desk.prompts.slots.insert(move other, move slot)
+    }
+}
+
+priv fn journal_prepared(mut desk: Desktop, ticket: u64, move outgoing: ftll.client.Outgoing) {
+    let .Some(owner) = desk.prompts.waiting.remove(ticket) else { return }
+    let .Some(origin) = desk.prompts.delivery.preparing.remove(ticket) else { return }
+    if outgoing.key.scope != desk.drafts.peer { return }
+    if desk.prompts.slots.remove(owner) is .Some(slot) {
+        retire_checkpoint(mut desk, owner, slot.version)
+        slot.pending = false
+        slot.version = ""
+        if slot.dirty { prompt_write(mut desk.prompts, owner, mut slot) }
+        if slot.pending || desk.prompts.active.get_cloned(owner.window) == .Some(owner.clone()) {
+            desk.prompts.slots.insert(owner.clone(), move slot)
+        }
+    }
+    desk.prompts.delivery.flights.insert(origin.clone(), outgoing.id.value.clone())
+    desk.prompts.delivery.ready.push(.Deliver(move origin, move outgoing))
+}
+
+priv fn settle_delivery(mut desk: Desktop, origin: ftll.client.Origin, accepted: bool) -> bool {
+    let .Some(version) = desk.prompts.delivery.flights.remove(origin) else { return false }
+    let key = ftll.client.PromptKey { scope: desk.prompts.delivery.scope.clone(), thread: origin.thread.value.clone() }
+    desk.prompts.next += 1
+    let ticket = desk.prompts.next
+    desk.prompts.waiting.insert(ticket, PromptOwner { window: 0, key: key.clone() })
+    desk.prompts.delivery.finishing.insert(ticket, accepted)
+    desk.prompts.queue.push(.Settle(ticket, move key, move version, accepted))
+    true
+}
+
+priv fn journal_done(mut desk: Desktop, ticket: u64, result: ftll.client.PromptResult) -> bool {
+    let preparing = desk.prompts.delivery.preparing.remove(ticket)
+    let finishing = desk.prompts.delivery.finishing.remove(ticket)
+    if preparing.is_none() && finishing.is_none() { return false }
+    let .Some(owner) = desk.prompts.waiting.remove(ticket) else { return true }
+    if owner.key.scope != desk.drafts.peer { return true }
+    let thread = owner.key.thread
+    let _ = desk.prompts.delivery.checking.remove(thread)
+    if preparing.is_some() && desk.prompts.slots.remove(owner) is .Some(slot) {
+        slot.pending = false
+        // Saving a stale, unchanged version here would resurrect a
+        // checkpoint already claimed by a competing editor.
+        slot.dirty = slot.dirty || slot.staged_edit
+        prompt_write(mut desk.prompts, owner, mut slot)
+        desk.prompts.slots.insert(owner.clone(), move slot)
+    }
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.thread.value != thread { continue }
+        desk.pages[i].state.delivery.checking = false
+        if result is .Failed(_, reason) {
+            desk.pages[i].state.problem = reason.clone()
+            if preparing is .Some(origin) && origin.window == desk.pages[i].state.transcript.host {
+                if !local_failed(mut desk, origin, reason.clone()) { ftll.ui.reject(mut desk.pages[i].state, origin.serial, reason) }
+            } else if finishing.is_some() || owner.window == 0 { desk.pages[i].state.delivery.checking = true }
+        }
+        if finishing == .Some(false) && result is .Saved {
+            let active = PromptOwner { window: desk.pages[i].id, key: owner.key.clone() }
+            if desk.prompts.slots.remove(active) is .Some(slot) {
+                if !slot.pending && !slot.dirty {
+                    desk.prompts.next += 1
+                    slot.pending = true
+                    desk.prompts.waiting.insert(desk.prompts.next, active.clone())
+                    desk.prompts.queue.push(.Load(desk.prompts.next, owner.key.clone()))
+                }
+                desk.prompts.slots.insert(move active, move slot)
+            }
+        }
+    }
+    if finishing == .Some(false) { desk.prompts.queue.push(.Scan(owner.key.scope.clone())) }
+    true
+}

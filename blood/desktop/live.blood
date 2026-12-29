@@ -15,8 +15,10 @@ priv layer Live(move sender: std.sync.Sink<ftll.client.Op>, move upgrades: std.s
     fn dispatch(command: ftll.protocol.CoreCommand, context: ftll.ui.RequestContext) -> Vec<ftll.protocol.Event> fails { ftll.ui.Unavailable } {
         if context.thread.value.is_empty() && !(command is .ThreadCreate) { fail ftll.ui.Unavailable { reason: "Select a thread first" } }
         let origin = ftll.client.Origin { window: context.window, thread: context.thread.clone(), serial: context.serial }
-        let op: ftll.client.Op = if command is .MessageSend { .Compose(move origin, command.clone(), context.local_files) }
-            else { .Send(move origin, command.clone()) }
+        // A pending composer submission crosses the durable prompt worker
+        // before it can enter the transport queue.
+        if command is .MessageSend { return [] }
+        let op: ftll.client.Op = .Send(move origin, command.clone())
         if sink.try_send(move op).is_err() { fail ftll.ui.Unavailable { reason: "Client busy. Try again" } }
         []
     }
@@ -38,6 +40,17 @@ priv fn sidebar(mut app: ftll.ui.App) {
 }
 
 priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client, Cocoa } {
+    if update is .Reply(origin, reply) {
+        let confirmed = reply is .Core(.MessageSent | .MessageQueued | .Queued)
+        if settle_delivery(mut desk, origin, confirmed) && !confirmed {
+            deliver(mut desk, ops, .Failed(origin.clone(), "Unexpected reply to message"))
+            return
+        }
+    }
+    if update is .Unreachable(origin, _, _) { let _ = settle_delivery(mut desk, origin, false) }
+    if update is .Failed(origin, _) {
+        let _ = settle_delivery(mut desk, origin, false)
+    }
     if update is .Problem(reason) {
         for i in 0..desk.pages.len() {
             if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
@@ -71,6 +84,11 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             if desk.store.seq is .Some(seq) && seq >= record.seq { return }
             desk.store.apply(record)
             if record.event is .Core(.ThreadDeleted { thread }) {
+                for i in 0..desk.pages.len() {
+                    if desk.pages[i].state.thread == thread {
+                        prompt_observe(mut desk.prompts, mut desk.pages[i], desk.drafts.peer, 0)
+                    }
+                }
                 prompt_forget(mut desk.prompts, desk.drafts.peer, thread)
                 for i in 0..desk.pages.len() { deleted(mut desk.pages[i].state, thread) }
             }

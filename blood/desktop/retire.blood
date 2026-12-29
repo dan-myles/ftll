@@ -36,9 +36,9 @@ priv fn deleted(mut app: ftll.ui.App, id: ftll.protocol.ThreadId) {
     let _ = app.drafts.remove(id)
     let _ = app.conversations.remove(id)
     if app.thread != id { return }
-    let text = if app.editing.is_some() { std.mem.replace(mut app.saved_draft, "") } else { std.mem.replace(mut app.draft, "") }
+    // The prompt worker keeps the complete checkpoint under the old
+    // thread ID. A copy here would become an unrelated project draft.
     ftll.ui.reset_thread(mut app)
     app.thread = ftll.protocol.ThreadId { value: "" }
-    app.draft = move text
     app.problem = "This thread was deleted"
 }

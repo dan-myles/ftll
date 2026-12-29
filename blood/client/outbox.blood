@@ -1,0 +1,191 @@
+namespace ftll.client
+
+// Only a composer message can enter the journal. The request is written
+// first. Its sole commit point is the durable replacement of the matching
+// draft version with a pending copy. A stranded body is never replayed.
+pub struct PromptSend {
+    pub draft: Prompt
+    pub command: ftll.protocol.CoreCommand
+    pub local_files: u64
+    pub retry: Option<ftll.protocol.RequestId> = .None
+    pub policy: ftll.protocol.placement.Delivery = .Now
+}
+
+pub struct Outgoing {
+    pub key: PromptKey
+    pub id: ftll.protocol.RequestId
+    pub body: Vec<u8>
+}
+
+pub struct PromptEntry {
+    pub key: PromptKey
+    pub version: str
+    pub pending: bool
+    pub written_ms: i64
+}
+
+priv fn body_path(dir: str, id: str) -> str fails { ftll.link.LinkError } {
+    if id.len() != 36 { fail .Protocol("Invalid saved message ID") }
+    for c in id.chars() {
+        if !(c == 45 || (c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { fail .Protocol("Invalid saved message ID") }
+    }
+    "$dir/$id.send"
+}
+
+priv fn stage_prompt(dir: str, path: str, key: PromptKey, expected: str, send: PromptSend, now: i64) -> Outgoing
+    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, ftll.link.LinkError } {
+    if !(send.command is .MessageSend { thread, .. } && !key.thread.is_empty() && key.thread == thread.value) {
+        fail .Protocol("Message belongs to another thread")
+    }
+    let copies = read_prompts(path) catch { _ => fail .Protocol("Could not read drafts before sending") }
+    let keep: Vec<PromptCopy> = []
+    let found = expected.is_empty()
+    for copy in move copies {
+        if copy.version == expected && !copy.pending { found = true; continue }
+        if copy.pending { fail .Protocol("Checking a previous message") }
+        keep.push(move copy)
+    }
+    if !found { fail .Protocol("Draft changed in another window. Reopen this thread before sending") }
+    let id = if send.retry is .Some(existing) { existing.clone() } else { request_id()? }
+    let command = prepare(send.command.clone(), send.local_files)?
+    let request = ftll.protocol.ClientRequest { id: id.clone(), request: .Command(.Core(move command)), delivery: .Some(send.policy) }
+    let body = std.bytes.of_str(std.json.encode(request))
+    if body.len() + 13 > ftll.protocol.MAX_FRAME_BYTES { fail .Protocol("Message exceeds the frame limit") }
+    let file = body_path(dir, id.value)?
+    ftll.link.write_private(file, body)?
+    keep.push(PromptCopy { version: id.value.clone(), value: send.draft.clone(), owner: .Some(key.clone()), pending: true, written_ms: now })
+    write_prompts(dir, path, keep)?
+    Outgoing { key: key.clone(), id, body }
+}
+
+priv fn resume_prompt(dir: str, path: str, key: PromptKey, version: str) -> Outgoing
+    needs { std.sys.Fs } fails { std.sys.IoError, ftll.link.LinkError } {
+    let copies = read_prompts(path) catch { _ => fail .Protocol("Could not read saved message") }
+    let found = copies.any(|copy| copy.pending && copy.version == version && copy.owner == .Some(key.clone()))
+    if !found { fail .Protocol("The saved message has changed") }
+    let body = std.sys.Fs.read_regular_bounded_nofollow(body_path(dir, version)?, ftll.protocol.MAX_FRAME_BYTES)?
+    let text = body.to_str() catch { _ => fail .Protocol("Cannot read saved message") }
+    let request = std.json.decode<ftll.protocol.ClientRequest>(text) catch { _ => fail .Protocol("Invalid saved message") }
+    if request.id.value != version || !(request.request is .Command(.Core(.MessageSend { thread, .. })) && thread.value == key.thread) {
+        fail .Protocol("Saved message does not match this thread")
+    }
+    Outgoing { key: key.clone(), id: request.id.clone(), body: std.bytes.Bytes.into_vec(move body) }
+}
+
+priv fn settle_prompt(dir: str, path: str, version: str, accepted: bool, now: i64) -> str
+    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, ftll.link.LinkError } {
+    let copies = read_prompts(path) catch { _ => fail .Protocol("Cannot finish saving the message") }
+    let keep: Vec<PromptCopy> = []
+    let removed: Vec<str> = []
+    let found = false
+    let restored = ""
+    for copy in move copies {
+        if !copy.pending || copy.version != version { keep.push(move copy); continue }
+        found = true
+        if accepted { removed = move copy.value.files }
+        else {
+            restored = request_id()?.value
+            copy.pending = false
+            copy.version = restored.clone()
+            copy.written_ms = now
+            keep.push(move copy)
+        }
+    }
+    if found {
+        write_prompts(dir, path, keep)?
+        delete_prompts(dir, body_path(dir, version)?) ?? ()
+        collect_pastes(dir, move removed)
+    }
+    move restored
+}
+
+// Only expose drafts whose stored owner hashes back to this exact file.
+// Never infer the Construct from a thread title or a matching prompt.
+priv fn prompt_entries(dir: str, scope: str, now: i64) -> Vec<PromptEntry> needs { std.sys.Fs, ftll.link.OpenSsl } {
+    let entries: Vec<PromptEntry> = []
+    for file in std.sys.Fs.list(dir) ?? [] {
+        if file.kind != .File || file.name.len() != 69 || !file.name.ends_with(".json") { continue }
+        let path = "$dir/${file.name}"
+        let loaded: Option<Vec<PromptCopy>> = try read_prompts(path)
+        let .Some(copies) = loaded else { continue }
+        for copy in copies {
+            let .Some(key) = copy.owner else { continue }
+            if key.scope != scope || key.thread.is_empty() || (prompt_path(dir, key) ?? "") != path { continue }
+            if !copy.pending && copy.written_ms <= now - PROMPT_AGE_MS { continue }
+            entries.push(PromptEntry { key: key.clone(), version: copy.version.clone(), pending: copy.pending, written_ms: copy.written_ms })
+        }
+    }
+    move entries
+}
+
+// Copy first, then retire the source. A crash between the two durable
+// writes leaves the same version in both places, so a retry is idempotent.
+priv fn recover_prompt(dir: str, path: str, key: PromptKey, entry: PromptEntry, now: i64) -> Vec<PromptCopy>
+    needs { std.sys.Fs, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError } {
+    if key.scope != entry.key.scope || key.thread.is_empty() || key == entry.key { fail .Protocol("Choose another thread for this draft") }
+    let source = prompt_path(dir, entry.key)?
+    let from = read_prompts(source) catch { _ => fail .Protocol("Cannot read the previous draft") }
+    let into = read_prompts(path) catch { _ => fail .Protocol("Cannot read the destination draft") }
+    let keep: Vec<PromptCopy> = []
+    let found = false
+    for copy in move from {
+        if !copy.pending && copy.version == entry.version && copy.owner == .Some(entry.key.clone()) && copy.written_ms > now - PROMPT_AGE_MS {
+            found = true
+            copy.owner = .Some(key.clone())
+            copy.written_ms = now
+            if !into.any(|other| other.version == entry.version) { into.push(move copy) }
+        } else { keep.push(move copy) }
+    }
+    if !found { fail .Protocol("This draft is no longer available") }
+    write_prompts(dir, path, into)?
+    write_prompts(dir, source, keep)?
+    move into
+}
+
+test "a killed send keeps its exact request and attachments until confirmed or refused" {
+    provide { std.sys.Host, ftll.link.OpenSsl } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let root = temp.path()
+        prompt_folder(root)?
+        let dir = "$root/client/prompts"
+        let key = PromptKey { scope: "peer", thread: "first" }
+        let path = prompt_path(dir, key)?
+        let now = std.time.wall_ns() / 1000000
+        let file = "$root/file.txt"
+        ftll.link.write_private(file, [65])?
+        let value = Prompt { draft: "pea", files: [file.clone()] }
+        let .Saved(_, first) = prompt_job(dir, path, .Save(1, key.clone(), "", value.clone()), now)? else { fail ftll.link.LinkError.Closed }
+        let command = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: key.thread.clone() }, text: "pea", attachments: [.Path { path: file.clone() }] }
+        let send = PromptSend { command, draft: value.clone(), local_files: 1 }
+        let original = stage_prompt(dir, path, key, first, send, now)?
+        assert std.sys.Fs.stat(body_path(dir, original.id.value)?)?.mode & 0o777 == 0o600
+        std.sys.Fs.remove(file)?
+        let entries = prompt_entries(dir, "peer", now)
+        assert prompt_entries(dir, "other", now).is_empty() && entries.len() == 1 && entries[0].pending
+        let resumed = resume_prompt(dir, path, key, entries[0].version)?
+        assert original.id == resumed.id && original.body == resumed.body
+        let parsed = std.json.decode<ftll.protocol.ClientRequest>(std.text.from_utf8(resumed.body)?)?
+        let .Command(.Core(message)) = move parsed.request else { fail ftll.link.LinkError.Closed }
+        let .MessageSend { attachments, .. } = message else { fail ftll.link.LinkError.Closed }
+        assert attachments[0] is .Inline { data, .. } && data.bytes == [65]
+        let restored = settle_prompt(dir, path, original.id.value, false, now)?
+        assert read_prompts(path)?[0].value == value && !restored.is_empty()
+        let later = PromptSend { command: message.clone(), draft: value, local_files: 0, retry: .Some(original.id.clone()), policy: .WhenOnline { ttl: 60000 } }
+        let deferred = stage_prompt(dir, path, key, restored, later, now)?
+        assert deferred.id == original.id && resume_prompt(dir, path, key, deferred.id.value)?.body == deferred.body
+        let _ = prompt_job(dir, path, .Save(2, key.clone(), "", Prompt { draft: "new edit" }), now)?
+        let _ = settle_prompt(dir, path, deferred.id.value, true, now)?
+        let copies = read_prompts(path)?
+        assert copies.len() == 1 && copies[0].value.draft == "new edit"
+        assert !std.sys.Fs.exists(body_path(dir, deferred.id.value)?)?
+        let moved = PromptKey { scope: key.scope.clone(), thread: "replacement" }
+        let target = prompt_path(dir, moved)?
+        let available = prompt_entries(dir, key.scope, now)
+        let foreign = PromptKey { scope: "other", thread: "replacement" }
+        let crossed: Option<Vec<PromptCopy>> = try recover_prompt(dir, prompt_path(dir, foreign)?, foreign, available[0], now)
+        assert crossed.is_none()
+        assert recover_prompt(dir, target, moved, available[0], now)?[0].value.draft == "new edit"
+        assert !std.sys.Fs.exists(path)?
+    }
+}
