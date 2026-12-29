@@ -11,7 +11,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | appearance/print.rs |  | Missing |
 | chrome.rs | chrome.blood | Partial |
 | composer/attachments.rs | app.blood, ../desktop/mac.blood | Partial |
-| composer/context.rs |  | Missing |
+| composer/context.rs | composer.blood | Partial |
 | composer/input.rs | chrome.blood | Partial |
 | composer/keys.rs | chrome.blood | Partial |
 | composer/limits.rs |  | Missing |
@@ -21,9 +21,9 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/pickers.rs |  | Missing |
 | composer/popovers.rs |  | Missing |
 | composer/prefs.rs |  | Missing |
-| composer/queue.rs |  | Missing |
+| composer/queue.rs | composer.blood, client.blood | Partial |
 | composer/references.rs |  | Missing |
-| composer/scenes.rs |  | Missing |
+| composer/scenes.rs | scenes.blood | Partial |
 | composer/send_options.rs |  | Missing |
 | composer/suggestion.rs |  | Missing |
 | composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
@@ -73,7 +73,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood | Partial |
 | thread/output.rs |  | Missing |
-| thread/quote.rs |  | Missing |
+| thread/quote.rs | composer.blood | Partial |
 | thread/recovery.rs |  | Missing |
 | thread/scenes.rs | scenes.blood | Partial |
 | thread/side.rs |  | Missing |

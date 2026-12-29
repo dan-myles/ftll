@@ -1,0 +1,154 @@
+namespace ftll.ui
+
+@derive(Copy)
+pub enum QueueAction { Edit, Remove, Move(u32), Send }
+
+priv fn queue_action(mut app: App, id: ftll.protocol.QueuedId, action: QueueAction) needs { Client } {
+    let thread = app.thread.clone()
+    let command: ftll.protocol.CoreCommand = match action {
+        .Edit => {
+            for row in app.composer.queue {
+                if row.id == id && row.maybe_received != .Some(true) {
+                    if app.editing.is_none() { app.saved_draft = std.mem.replace(mut app.draft, "") }
+                    app.editing = .Some(id.clone())
+                    app.draft = row.text.clone()
+                    break
+                }
+            }
+            return
+        }
+        .Remove => .QueueRemove { thread, id: id.clone() }
+        .Move(to) => .QueueMove { thread, id: id.clone(), to }
+        .Send => .QueueSendNow { thread, id: id.clone() }
+    }
+    let _ = request(mut app, move command)
+}
+
+priv fn cancel_edit(mut app: App) {
+    if app.editing.is_none() { return }
+    app.editing = .None
+    app.draft = std.mem.replace(mut app.saved_draft, "")
+}
+
+priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, ui.WindowHost } {
+    let thread = app.thread.clone()
+    let text = ""
+    if !app.quote.is_empty() && app.editing.is_none() {
+        text.push("> ")
+        for c in app.quote.chars() {
+            std.text.push_char(mut text, c)
+            if c == 10 { text.push("> ") }
+        }
+        text.push("\n\n")
+    }
+    text.push(app.draft)
+    if text.trim().is_empty() && app.attachments.is_empty() { return }
+    let size: u64 = 0
+    for _ in text.chars() { size += 1 }
+    if size > ftll.protocol.MAX_PROMPT_CHARS { app.problem = "Message is too long"; return }
+    if app.editing is .Some(id) {
+        let command: ftll.protocol.CoreCommand = .QueueUpdate { thread, id: id.clone(), text: move text }
+        if request(mut app, move command) { cancel_edit(mut app) }
+        return
+    }
+    let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
+    let command: ftll.protocol.CoreCommand = .MessageSend { thread, text: move text, attachments: move files, delivery }
+    if !request(mut app, move command) { return }
+    app.draft = ""
+    app.quote = ""
+    app.attachments.clear()
+    app.transcript.follow = true
+    refresh(mut app)
+}
+
+priv fn quote_selection(mut app: App) {
+    let selection = app.transcript.selected_text()
+    if selection.trim().is_empty() { return }
+    let count: u64 = 0
+    app.quote = ""
+    for c in selection.chars() {
+        if count >= 20000 { break }
+        std.text.push_char(mut app.quote, c)
+        count += 1
+    }
+    app.transcript.anchor = app.transcript.head
+    app.context = false
+}
+
+priv fn queue_height(app: App) -> f32 {
+    if app.composer.queue.is_empty() { return 0.0 }
+    std.num.min(3, app.composer.queue.len()).to_f32() * ftll.design.SIZE_THREAD_LOCATION + ftll.design.SIZE_BAR * 2.0
+}
+
+priv fn context_height(app: App) -> f32 {
+    let n = app.attachments.len()
+    if !app.quote.is_empty() { n += 1 }
+    if !app.problem.is_empty() { n += 1 }
+    if app.editing.is_some() { n += 1 }
+    queue_height(app) + n.to_f32() * (ftll.design.SIZE_ROW + ftll.design.SPACE_X3)
+}
+
+priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str, move remove: Msg) {
+    v.row(key, ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
+        v.text_box("summary", text, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+        icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove", move remove)
+    }
+}
+
+priv fn composer_context(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem, .Dismiss) }
+    if app.editing.is_some() { context_row(mut v, t, "editing", "Editing queued message", .CancelEdit) }
+    if !app.quote.is_empty() { context_row(mut v, t, "quote", app.quote, .ClearQuote) }
+    for i in 0..app.attachments.len() { context_row(mut v, t, "attachment-$i", app.attachments[i], .Detach(i)) }
+}
+
+priv fn queue_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let queue = app.composer.queue
+    if queue.is_empty() { return }
+    let count = queue.len()
+    v.row("queue-heading", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "title", "Queue", ftll.design.FONT_BODY_STRONG, t.ink)
+        v.spacer("fill", .Fill, .Hug)
+        ftll.design.label(mut v, t, "count", if count == 1 { "1 message" } else { "$count messages" }, ftll.design.TEXT_CAPTION, t.ink3)
+    }
+    v.scroll("queue", ui.Box { h: .Fixed(queue_height(app) - ftll.design.SIZE_BAR * 2.0) }) { mut v =>
+        for i in 0..queue.len() {
+            let row = queue[i]
+            v.col_ix(i, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_LOCATION) }) { mut v =>
+                ftll.design.rule(mut v, t, "separator")
+                v.row("entry", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.icon(mut v, "pending", ftll.design.GLYPH_CLOCK, t.ink3)
+                    v.col("message", ui.Box {}) { mut v =>
+                        let summary = row.text[0..(row.text.find("\n") ?? row.text.len())].clone()
+                        if !row.attachments.is_empty() { summary.push("  +${row.attachments.len()} attached") }
+                        v.text_box("summary", summary, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+                        let state = if row.waiting_for_slot == .Some(true) { "Waiting for a slot" }
+                            else if row.returned == .Some(true) { "Returned to the front" }
+                            else if i == 0 { "Next" } else { "Waiting" }
+                        if row.error is .Some(error) { ftll.design.label(mut v, t, "error", error, ftll.design.TEXT_CAPTION, t.failure) }
+                        else { ftll.design.label(mut v, t, "state", state, ftll.design.TEXT_CAPTION, t.ink3) }
+                    }
+                    icon_button(mut v, t, "send", ftll.design.GLYPH_INLINE_PLAY, "Send now", .Queue(row.id.clone(), .Send))
+                    if row.maybe_received != .Some(true) { icon_button(mut v, t, "edit", ftll.design.GLYPH_PENCIL, "Edit", .Queue(row.id.clone(), .Edit)) }
+                    if i > 0 { icon_button(mut v, t, "up", ftll.design.GLYPH_ARROW_UP, "Move up", .Queue(row.id.clone(), .Move((i - 1).to_u32()))) }
+                    else { v.spacer("up", .Fixed(ftll.design.SIZE_ROW), .Hug) }
+                    if i + 1 < queue.len() { icon_button(mut v, t, "down", ftll.design.GLYPH_CHEVRON_DOWN, "Move down", .Queue(row.id.clone(), .Move((i + 1).to_u32()))) }
+                    else { v.spacer("down", .Fixed(ftll.design.SIZE_ROW), .Hug) }
+                    icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove", .Queue(row.id.clone(), .Remove))
+                }
+            }
+        }
+    }
+    v.row("queue-actions", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.spacer("fill", .Fill, .Hug)
+        if app.clearing.is_empty() {
+            ftll.design.button(mut v, t, "clear", "Clear", .AskClear)
+            ftll.design.button(mut v, t, "send", "Send next", .Queue(queue[0].id.clone(), .Send), ftll.design.Button { tone: .Primary })
+        } else {
+            ftll.design.button(mut v, t, "cancel", "Cancel", .CancelClear)
+            ftll.design.button(mut v, t, "confirm", "Clear queued messages", .ConfirmClear)
+        }
+    }
+}

@@ -5,6 +5,7 @@ pub struct App {
     run: Option<ftll.protocol.RunId> = .None
     open_items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     notice: Option<str> = .None
+    ordinals: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     terminal_title: str = "Terminal"
     terminal: Option<ui.terminal.PaneState> = .None
@@ -18,6 +19,13 @@ pub struct App {
     recent: Vec<str> = []
     demo: bool = false
     transcript: Transcript = Transcript {}
+    composer: ftll.protocol.ComposerState = ftll.protocol.ComposerState {}
+    clearing: Vec<ftll.protocol.QueuedId> = []
+    editing: Option<ftll.protocol.QueuedId> = .None
+    serial: u64 = 0
+    saved_draft: str = ""
+    quote: str = ""
+    problem: str = ""
     draft: str = ""
     attachments: Vec<str> = []
     clipboard: Option<str> = .None
@@ -42,6 +50,16 @@ pub enum Msg {
     Edit(str)
     Drop(str)
     Submit
+    Steer
+    Queue(ftll.protocol.QueuedId, QueueAction)
+    Quote
+    ClearQuote
+    CancelEdit
+    AskClear
+    CancelClear
+    ConfirmClear
+    Dismiss
+    Detach(u64)
     Stop
     Terminal
     Sidebar
@@ -114,7 +132,25 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .Middle => { if app.demo { app.status = "Middle click" } else { app.terminal = .Some(new_pane(app.theme.dark)) } }
         .Context => { if app.demo { app.status = "Right click" }; app.context = !app.context }
-        .Drop(path) => app.attachments.push(move path)
+        .Drop(path) => {
+            if app.attachments.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments" }
+            else if !app.attachments.contains(path) { app.attachments.push(move path) }
+        }
+        .Detach(i) => { let _ = app.attachments.remove(i) catch { std.NotFound {} => return } }
+        .Dismiss => app.problem = ""
+        .Quote => quote_selection(mut app)
+        .ClearQuote => app.quote = ""
+        .CancelEdit => cancel_edit(mut app)
+        .AskClear => app.clearing = [row.id.clone() for row in app.composer.queue]
+        .CancelClear => app.clearing.clear()
+        .ConfirmClear => {
+            while !app.clearing.is_empty() {
+                let id = app.clearing.pop() catch { std.NotFound {} => break }
+                let command: ftll.protocol.CoreCommand = .QueueRemove { thread: app.thread.clone(), id }
+                if !request(mut app, move command) { break }
+            }
+        }
+        .Queue(id, action) => queue_action(mut app, id, action)
         .Edit(value) => app.draft = move value
         .Quit => {
             let now = std.perf.now_ns()
@@ -127,19 +163,12 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .ClearQuit => {
             if std.perf.now_ns() >= app.quit_until { app.quit_until = 0 }
         }
-        .Submit => {
-            if !app.draft.trim().is_empty() || !app.attachments.is_empty() {
-                let event = Client.submit(app.thread, app.items.len(), app.draft, app.attachments)
-                apply(mut app, event)
-                refresh(mut app)
-                app.draft = ""
-                app.attachments.clear()
-            }
-        }
+        .Submit => submit(mut app, .Queue)
+        .Steer => submit(mut app, .Steer)
         .Stop => {
             if app.run is .Some(run) {
-                let event = Client.interrupt(app.thread, run)
-                apply(mut app, event)
+                let command: ftll.protocol.CoreCommand = .RunInterrupt { thread: app.thread.clone(), run: run.clone() }
+                let _ = request(mut app, move command)
             }
         }
         .Sidebar => app.sidebar = !app.sidebar
@@ -147,6 +176,13 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Query(text) => app.query = move text
         .Reset => {
             app.transcript = Transcript {}
+            app.composer = ftll.protocol.ComposerState {}
+            app.clearing.clear()
+            app.editing = .None
+            app.saved_draft = ""
+            app.quote = ""
+            app.problem = ""
+            app.ordinals.clear()
             app.items.clear()
             app.open_items.clear()
             app.status = "New thread"

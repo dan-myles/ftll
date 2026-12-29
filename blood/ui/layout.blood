@@ -179,7 +179,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     } else { 0.0 }
     let margins = if app.demo { ftll.design.SPACE_X8 } else { ftll.design.SPACE_X12 * 2.0 }
     let chrome = if app.demo { ftll.design.SPACE_X8 + ftll.design.SPACE_X4 + ftll.design.SIZE_THREAD + ftll.design.TEXT_UI.line_height }
-        else { ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_ROW }
+        else { context_height(app) + ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_ROW }
     let dock = if app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
     layout(mut app.transcript, app.theme, host, std.num.max(ftll.design.SIZE_ROW, width - sidebar - margins),
         std.num.max(ftll.design.SIZE_ROW, height - chrome - dock))

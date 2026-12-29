@@ -42,6 +42,10 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
     }
+    if name == "composer-idle" || name == "composer-queue" {
+        composer_scene(mut app, name)
+        return .Some(move app)
+    }
     if name == "markdown" {
         app.status = "Markdown showcase"
         item(mut app, .UserMessage { text: "Where do streamed deltas get joined, and how should I read the code?" })
@@ -100,4 +104,26 @@ pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { u
 
 priv fn markdown_sample() -> str {
     "A heading\n=========\n\nA paragraph with *emphasis across\ntwo lines* and café.\r\n\r\n1. First\n\n   Another paragraph\n\n   - Nested\n\n     ~~~blood\n     let x = 1\n     ~~~\n\n2. Second\n\n> A quote\n> spanning lines\n\n~~~blood\nlet y = 2\n~~~\n\n````blood\nlet z = 3\n````\n\nA | B\n--- | ---\na\\|b | `c|d`\n\nA [reference][guide].\n\n[guide]: https://example.org/\n"
+}
+
+priv fn composer_scene(mut app: App, name: str) {
+    app.thread = ftll.protocol.ThreadId { value: "t-sqlite" }
+    app.model = "DeepSeek V4.1 Flash Free"
+    app.status = "Event log in SQLite"
+    let running = name == "composer-queue"
+    item(mut app, .UserMessage { text: "Where does the daemon write events?", attachments: [
+        ftll.protocol.AttachmentMeta { name: "apps/daemon/src/store/mod.rs", kind: .File, size: .Some(4210) },
+        ftll.protocol.AttachmentMeta { name: "schema.png", kind: .Image, size: .Some(48120) }
+    ] })
+    item(mut app, .AssistantMessage { text: "`Store::append` writes each batch in one SQLite transaction.", streaming: running }, running)
+    if running {
+        let first = ftll.protocol.QueuedMessage { id: ftll.protocol.QueuedId { value: "q1" }, text: "Then add a test for a failed batch." }
+        let second = ftll.protocol.QueuedMessage {
+            id: ftll.protocol.QueuedId { value: "q2" }, text: "And document the migration.",
+            attachments: [ftll.protocol.AttachmentMeta { name: "notes.md", kind: .File, size: .Some(812) }]
+        }
+        apply(mut app, .Core(.QueueAdded { thread: ftll.protocol.ThreadId { value: "t-sqlite" }, message: move first }))
+        apply(mut app, .Core(.QueueAdded { thread: ftll.protocol.ThreadId { value: "t-sqlite" }, message: move second }))
+        app.draft = "Also check the receipts table"
+    }
 }

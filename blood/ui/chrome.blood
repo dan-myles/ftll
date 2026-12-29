@@ -6,6 +6,7 @@ priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: 
     }
     v.on_click(move msg)
     v.describe_click_label(label)
+    v.describe_label(label)
 }
 
 priv fn navigation(app: App, mut v: ui.View<Msg>) {
@@ -78,11 +79,13 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
     v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
-        for path in app.attachments { v.label(path) }
+        composer_context(app, mut v)
         let input = v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
         let hint = if app.run.is_some() { "Queue a follow-up…" } else { "Message Construct" }
         v.field("draft", hint, app.draft, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_CONTROL_LG) }, |move text| .Edit(move text))
         v.on_key(.Enter, ui.Mods {}, .Submit)
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
+        if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         v.row("controls", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.icon(mut v, "attach", ftll.design.GLYPH_PLUS, t.ink2)
             ftll.design.label(mut v, t, "model", app.model, ftll.design.TEXT_UI_STRONG, t.ink)
@@ -90,9 +93,12 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
             ftll.design.label(mut v, t, "mode", "Ask before changes", ftll.design.TEXT_UI, t.ink)
             v.spacer("fill", .Fill, .Hug)
-            if app.run.is_some() && app.draft.is_empty() {
+            if !app.draft.is_empty() || !app.attachments.is_empty() || app.run.is_none() {
+                icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit)
+            }
+            if app.run.is_some() {
                 icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop)
-            } else { icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit) }
+            }
         }
     }
 }
@@ -116,8 +122,14 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                     }
                 }
                 transcript_view(app, mut v)
-                if app.context { ftll.design.button(mut v, t, "copy", "Copy", .Copy) }
+                if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
+                    v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.button(mut v, t, "copy", "Copy", .Copy)
+                        ftll.design.button(mut v, t, "quote", "Quote", .Quote)
+                    }
+                }
                 if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+                queue_view(app, mut v)
                 composer(app, mut v)
             }
             if app.terminal is .Some(pane) {

@@ -32,7 +32,7 @@ estimates until visible. The anchor identifies a block and an offset inside it.
 A point stores a message index, block index and UTF-8 byte in displayed text.
 
 The desktop entry accepts `--scene demo`, `streaming`, `terminal-prompt`,
-`terminal-tests`, `markdown`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.
+`terminal-tests`, `composer-idle`, `composer-queue`, `markdown`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.
 Build `ftll.desktop.profile.main` separately with `--release` to measure the
 2× headless transcript. The profiler includes updates, text layout and the
 runner turn. It does not measure monitor presentation latency.
@@ -53,3 +53,8 @@ boundary. Preview parsing starts at the last emitted source offset. A forward
 reference can defer output until EOF, so the preview may include more than
 one paragraph. Reflow retains shaped lines before the last mutable break.
 Table cells use equal columns and copy with tabs.
+
+The Client service takes a protocol CoreCommand and returns the resulting
+events. RequestContext supplies the scripted layer with the active run,
+local item and command counters and any queued message being steered.
+The UI folds queue events with ftll.protocol.ComposerState.apply.
