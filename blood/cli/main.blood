@@ -11,6 +11,13 @@ pub fn main() -> u8 {
             "tools" => tools(rest)
             "path" => path_command(rest)
             "service" => service_command(rest)
+            "providers" | "provider" => {
+                if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(PROVIDERS_USAGE) }
+                providers(parse("providers",rest)?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $PROVIDERS_USAGE"); 2 }
+                    e => problem(e)
+                }
+            }
             "accounts" => {
                 if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(ACCOUNTS_USAGE) }
                 accounts(parse("accounts",rest)?) catch {

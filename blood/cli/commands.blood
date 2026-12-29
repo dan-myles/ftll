@@ -32,7 +32,9 @@ priv fn tools(args: [str]) -> u8 needs { std.sys.Stdio } {
 
 priv struct Args {
     local: Local
+    command: str
     words: Vec<str> = []
+    flags: Map<str,str> = Map.new()
     scopes: Option<Vec<ftll.protocol.machine.Scope>> = .None
     json: bool = false
 }
@@ -40,19 +42,21 @@ priv struct Args {
 priv fn parse(command: str, args: [str]) -> Args needs { std.sys.Env } fails { Usage } {
     let dir = ftll.construct.default_data_dir() catch { e => fail Usage { message: e.message.clone() } }
     let port = std.num.parse_u16(std.sys.Env.var("FTLL_PORT") ?? "7420") catch { _ => fail Usage { message: "FTLL_PORT needs a number" } }
-    let options = Args { local: Local { dir,port } }
+    let options = Args { command: command.clone(), local: Local { dir,port } }
     let i: u64 = 0
     while i < args.len() {
         let flag = args[i]
         i += 1
         if !flag.starts_with("--") { options.words.push(flag.clone()); continue }
-        if flag == "--json" && (command == "backup" || command == "accounts") { options.json = true; continue }
+        if command == "providers" && (flag == "--wait" || flag == "--all") { options.flags.insert(flag.clone(),""); continue }
+        if flag == "--json" && (command == "backup" || (command == "accounts" || command == "providers")) { options.json = true; continue }
         if i == args.len() { fail Usage { message: "$flag needs a value" } }
         let value = args[i]
         i += 1
         match flag {
             "--port" => options.local.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
             "--data-dir" => options.local.dir = value.clone()
+            _ if (command == "accounts" || command == "providers") => options.flags.insert(flag.clone(),value.clone())
             "--scopes" if command == "devices" => options.scopes = .Some(parse_scopes(value)?)
             _ => fail Usage { message: "unknown argument $flag" }
         }
@@ -82,4 +86,14 @@ priv fn call(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkErr
     let result = if error { "{\"error\":$body}" } else { move body }
     let status = print_line(std.json.format_pretty(result) ?? result.clone())
     if error { 1 } else { status }
+}
+
+priv fn only(args: Args, valid: [str]) fails { Usage } {
+    let keys = args.flags.keys()
+    keys.sort()
+    for key in keys {
+        let found = false
+        for flag in valid { if key == flag { found = true; break } }
+        if !found { fail Usage { message: "unknown argument $key" } }
+    }
 }

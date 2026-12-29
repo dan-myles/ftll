@@ -1,0 +1,154 @@
+namespace ftll.cli
+
+priv fn pretty(json: str) -> u8 needs { std.sys.Stdio } {
+    print_line(std.json.format_pretty(json) ?? json.clone())
+}
+
+priv fn input_value(name: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { ftll.link.LinkError } {
+    let raw = if std.sys.Stdio.is_tty(0) {
+        std.sys.Tty.prompt_no_echo("Value for $name (not shown): ",1048576) catch { _ => fail ftll.link.LinkError.Protocol("Cannot read a hidden value") }
+    } else {
+        std.sys.Stdio.read_all_bytes(1048576) catch { _ => fail ftll.link.LinkError.Protocol("Cannot read stdin") }
+    }
+    defer raw.zeroize()
+    let end = raw.len()
+    if end > 0 && raw.byte(end-1) == 10 { end -= 1 }
+    if end > 0 && raw.byte(end-1) == 13 { end -= 1 }
+    if end == 0 { fail ftll.link.LinkError.Protocol("the value is empty; nothing was stored") }
+    raw.to_str_range(0,end) catch { _ => fail ftll.link.LinkError.Protocol("Expected UTF-8") }
+}
+
+priv fn account_scope(args: Args) -> ftll.protocol.credential.Scope fails { Usage } {
+    let list = args.flags.get_cloned("--machines") ?? "all"
+    if list == "all" { return .All }
+    let machines: Vec<ftll.protocol.MachineId> = []
+    for raw in list.split(",") {
+        if !raw.trim().is_empty() { machines.push(ftll.protocol.MachineId { value: raw.trim() }) }
+    }
+    if machines.is_empty() { fail Usage { message: "--machines names machines, or all" } }
+    .Machines { machines: move machines }
+}
+
+priv fn account_op(args: Args) -> u8 needs { Client, std.sys.Tty } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    let action = w[0]
+    if action == "sign-in" && w.len() == 2 {
+        only(args,["--method","--machine","--label","--answer","--again"])?
+        return sign_in(args,true)?
+    }
+    if action == "thread" && (w.len() == 2 || w.len() == 3) { only(args,[])?; return login(args)? }
+    let key = if w.len() >= 2 { w[1].clone() } else { "" }
+    let id = ftll.protocol.credential.AccountId { value: key.clone() }
+    let what = "Added"
+    let command: ftll.protocol.credential.Command = match action {
+        "rename" if w.len() == 3 => {
+            only(args,[])?
+            what = "Renamed"
+            .Rename { id: move id,label: w[2].clone() }
+        }
+        "activate" if w.len() == 2 => {
+            only(args,["--machine"])?
+            what = "Agents now use"
+            let place: ftll.protocol.credential.Where = if args.flags.get_cloned("--machine") is .Some(m) {
+                .Machine { machine: ftll.protocol.MachineId { value: m.clone() } }
+            } else { .Everywhere }
+            .Activate { id: move id, on_: move place }
+        }
+        "remove" | "rm" if w.len() == 2 => { only(args,[])?; .Remove { id: move id } }
+        "limit" if w.len() == 2 => {
+            only(args,["--machines"])?
+            if args.flags.get_cloned("--machines").is_none() { fail Usage { message: "limit needs --machines A,B or --machines all" } }
+            what = "Updated"
+            .SetMachines { id: move id,scope: account_scope(args)? }
+        }
+        "add-key" if w.len() == 2 => {
+            only(args,["--label","--machines"])?
+            let scope = account_scope(args)?
+            let label = args.flags.get_cloned("--label") ?? key.clone()
+            let secret = ftll.protocol.credential.Secret.new(input_value("the $key key")?)
+            .AddKey { integration: key.clone(),label: move label,scope: move scope,key: move secret }
+        }
+        "add-endpoint" if w.len() == 2 => {
+            only(args,["--base-url","--models","--machines"])?
+            let .Some(url) = args.flags.get_cloned("--base-url") else { fail Usage { message: "add-endpoint needs --base-url" } }
+            let models: Vec<ftll.protocol.credential.EndpointModel> = []
+            let names = args.flags.get_cloned("--models") ?? ""
+            for part in names.split(",") {
+                if !part.trim().is_empty() { models.push(ftll.protocol.credential.EndpointModel { id: part.trim() }) }
+            }
+            let endpoint = ftll.protocol.credential.Endpoint { id: ftll.protocol.credential.provider_id(key),name: key.clone(),base_url: url.clone(),models: move models }
+            let scope = account_scope(args)?
+            let secret = ftll.protocol.credential.Secret.new(input_value("$key's key")?)
+            .AddEndpoint { endpoint: move endpoint,scope: move scope,key: move secret }
+        }
+        "local" | "import" if (action == "local" && w.len() == 1) || (action == "import" && w.len() >= 2) => {
+            if action == "local" { only(args,["--from"])? } else { only(args,["--from","--machines"])? }
+            let .Some(name) = args.flags.get_cloned("--from") else { fail Usage { message: "name the machine with --from" } }
+            let machine = ftll.protocol.MachineId { value: name.clone() }
+            if action == "local" { .Local { machine: move machine } } else {
+                let ids: Vec<str> = []
+                for i in 1..w.len() { ids.push(w[i].clone()) }
+                .Import { machine: move machine,credentials: move ids,scope: account_scope(args)? }
+            }
+        }
+        _ => fail Usage { message: "unknown accounts command ${std.json.encode(std.text.join(w," "))}" }
+    }
+    let bytes = request(args.local,"ftll accounts",.Account(move command))?
+    defer bytes.zeroize()
+    if action == "remove" || action == "rm" {
+        if args.json { return 0 }
+        return print_line("Removed $key from the construct and every machine. Revoke a key at its provider too: FTLL can't.")
+    }
+    let reply = std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) catch { _ => fail ftll.link.LinkError.Protocol("the construct answered something else") }
+    match reply {
+        .Account { account } => {
+            if args.json { return pretty(std.json.encode(account)) }
+            let text = "$what ${account.label} (${account.integration}, ${account.id.value})."
+            if action == "add-key" { text.push("\nEvery machine it goes to has it now, or as soon as it's online.") }
+            if action == "add-endpoint" && account.endpoint is .Some(endpoint) {
+                let names: Vec<str> = []
+                for m in endpoint.models { names.push("${endpoint.id}/${m.id}") }
+                text.push("\nModels: ${std.text.join(names," ")}")
+            }
+            print_line(text)
+        }
+        .Local { credentials,.. } => {
+            if args.json { return pretty(std.json.encode(credentials)) }
+            let rows: Vec<Vec<str>> = [["ID","PROVIDER","LABEL",""]]
+            for c in credentials { rows.push([c.id.clone(),c.integration.clone(),c.label.clone(),c.unsupported.clone() ?? "can be imported"]) }
+            print_line(columns(rows))
+        }
+        .Accounts { accounts } => {
+            if args.json { return pretty(std.json.encode(accounts)) }
+            for a in accounts { if print_line("Imported ${a.label} (${a.integration}, ${a.id.value}).") != 0 { return 1 } }
+            0
+        }
+        _ => fail ftll.link.LinkError.Protocol("the construct answered something else")
+    }
+}
+
+priv fn login(args: Args) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    let thread = ftll.protocol.ThreadId { value: args.words[1].clone() }
+    let reply = rpc(args.local,"ftll accounts",.Core(.ThreadLogins { thread: thread.clone() }))?
+    let .ThreadLogins { current,choices } = reply else { fail ftll.link.LinkError.Protocol("The machine did not list the thread's logins.") }
+    if args.words.len() == 3 {
+        let id = args.words[2]
+        let selection: ftll.protocol.credential.Selection = .Default
+        if id != "default" {
+            for c in choices { if c.pin.account.value == id { selection = .Pin(c.pin.clone()); break } }
+            if selection is .Default { fail ftll.link.LinkError.Protocol("That login is unavailable for this thread.") }
+        }
+        let updated = rpc(args.local,"ftll accounts",.Core(.ThreadLoginSet { thread: move thread,revision: current.revision,selection: move selection }))?
+        if !(updated is .Accepted) { fail ftll.link.LinkError.Protocol("The machine did not accept the login.") }
+        if args.json { return pretty(std.json.encode(updated)) }
+        return print_line("Thread login set to $id.")
+    }
+    if args.json { return pretty(std.json.encode(reply)) }
+    let label = if current.pin is .Some(pin) { pin.account.value.clone() } else { "machine default" }
+    let text = "Thread login: $label"
+    for c in choices {
+        text.push("\n${c.pin.account.value}  ${c.label}")
+        if c.active { text.push(" (machine default)") }
+    }
+    print_line(text)
+}

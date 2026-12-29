@@ -2,7 +2,7 @@ Package {
     ffi: Ffi {}
     name: "ftll.cli"
     entry: "ftll.cli.main"
-    caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler]
+    caps: [.Env,.Stdio,.Tty,.Clock,.Fs,.Net,.Process,.Random,.Scheduler]
     deps: [
         Dep { name: "ftll.accounts", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
         Dep { name: "ftll.autopilot", allow_ffi: true, caps: [.Env,.Stdio,.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }

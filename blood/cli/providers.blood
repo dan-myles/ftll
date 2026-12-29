@@ -1,0 +1,111 @@
+namespace ftll.cli
+
+priv const PROVIDERS_USAGE: str = r#"ftll providers [list] [--machine M] [--all]
+ftll providers sign-in PROVIDER [--method ID] [--machine M] [--wait]
+ftll providers cancel PROVIDER ATTEMPT [--machine M]
+(each takes --port N, --data-dir D and --json)"#
+
+priv fn provider_call(args: Args, move command: ftll.protocol.Command) -> ftll.protocol.provider.Reply
+    needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(args.local,"ftll ${args.command}",move command)?
+    defer bytes.zeroize()
+    std.json.decode_bytes<ftll.protocol.provider.Reply>(bytes) catch { _ => fail .Protocol("the machine answered something else") }
+}
+
+priv fn selected_machine(args: Args) -> Option<ftll.protocol.MachineId> {
+    if args.flags.get_cloned("--machine") is .Some(name) { return .Some(ftll.protocol.MachineId { value: name.clone() }) }
+    .None
+}
+
+priv fn providers(args: Args) -> u8 needs { Client, std.sys.Tty } fails { Usage,ftll.link.LinkError } {
+    let words = args.words
+    let machine = selected_machine(args)
+    if words.len() == 2 && words[0] == "sign-in" {
+        only(args,["--machine","--method","--wait"])?
+        return sign_in(args,false)?
+    }
+    if words.len() == 3 && words[0] == "cancel" {
+        only(args,["--machine"])?
+        let _ = request(args.local,"ftll providers",.Provider(.SignInCancel { machine: move machine,provider: words[1].clone(),attempt: words[2].clone() }))?
+        return print_line("Cancelled.")
+    }
+    if !words.is_empty() && (words.len() != 1 || words[0] != "list") { fail Usage { message: "unknown providers command" } }
+    only(args,["--machine","--all"])?
+    let .Catalog { catalog } = provider_call(args,.Provider(.List { machine: move machine }))? else { fail ftll.link.LinkError.Protocol("the machine answered something else") }
+    if args.json { return pretty(std.json.encode(catalog)) }
+    let output = "${catalog.harness} on ${catalog.machine.value}"
+    if catalog.default_model is .Some(model) { output.push(", default model $model") }
+    let rows: Vec<Vec<str>> = [["PROVIDER","STATE","ACCOUNTS","MODELS"]]
+    let rest: u64 = 0
+    for p in catalog.providers {
+        if args.flags.get_cloned("--all").is_none() && !p.ready && p.accounts.is_empty() { rest += 1; continue }
+        let state = if p.disabled == .Some(true) { "turned off" } else if p.ready { "ready" } else { "not signed in" }
+        let accounts: Vec<str> = []
+        for a in p.accounts { accounts.push(if a.active == .Some(true) { "${a.label} (in use)" } else { a.label.clone() }) }
+        let models: Vec<str> = []
+        for model in p.models { if models.len() == 4 { break }; models.push(p.model_ref(model)) }
+        let list = if models.is_empty() { "-" } else { std.text.join(models," ") }
+        if p.models.len() > 4 { list.push(" +${p.models.len()-4}") }
+        let names = if accounts.is_empty() { "-" } else { std.text.join(accounts,", ") }
+        rows.push([p.id.clone(),move state,move names,move list])
+    }
+    output.push("\n${columns(rows)}")
+    if rest > 0 { output.push("\n$rest more not signed in (--all lists them).") }
+    print_line(output)
+}
+
+priv fn sign_in(args: Args, account: bool) -> u8 needs { Client,std.sys.Tty } fails { ftll.link.LinkError } {
+    let name = args.words[1]
+    let machine = selected_machine(args)
+    let chosen = args.flags.get_cloned("--method")
+    if chosen.is_none() {
+        let .Catalog { catalog } = provider_call(args,.Provider(.List { machine: machine.clone() }))? else { fail .Protocol("the machine answered something else") }
+        for p in catalog.providers {
+            if p.id != name { continue }
+            for method in p.methods {
+                if (account && method.kind == .Oauth && method.id.is_some()) || (!account && method.startable == .Some(true)) {
+                    chosen = method.id.clone()
+                    break
+                }
+            }
+        }
+    }
+    let .Some(method) = chosen else { fail .Protocol("$name has no sign-in FTLL can start; add a key with `ftll accounts add-key $name`") }
+    let command: ftll.protocol.Command = if account {
+        let answers: Map<str,str> = Map.new()
+        let raw = args.flags.get_cloned("--answer") ?? ""
+        for part in raw.split(",") {
+            if (try part.find("=")) is .Ok(i) { answers.insert(part[0..i].trim(),part[i+1..part.len()].trim()) }
+        }
+        let again: Option<ftll.protocol.credential.AccountId> = if args.flags.get_cloned("--again") is .Some(id) {
+            .Some(ftll.protocol.credential.AccountId { value: id.clone() })
+        } else { .None }
+        .Account(.SignIn { integration: name.clone(),method: method.clone(),machine: move machine,answers: move answers,label: args.flags.get_cloned("--label"),account: move again })
+    } else { .Provider(.SignIn { provider: name.clone(),machine: move machine,method: method.clone() }) }
+    let .SignIn { sign_in } = provider_call(args,move command)? else { fail .Protocol("the machine answered something else") }
+    let paste = account && sign_in.paste == .Some(true)
+    if args.json {
+        if pretty(std.json.encode(sign_in)) != 0 { return 1 }
+    } else {
+        let place = if account { "(on ${sign_in.machine.value})" } else { "on ${sign_in.machine.value}" }
+        let text = "Sign in to $name $place:\n  open   ${sign_in.url}"
+        if sign_in.code is .Some(code) { text.push("\n  code   $code") }
+        else if !account || !sign_in.instructions.is_empty() { text.push("\n  ${sign_in.instructions}") }
+        if !account { text.push("\n  attempt ${sign_in.attempt}") }
+        if paste { text.push("\n  then paste the code the page shows here:") }
+        if print_line(text) != 0 { return 1 }
+    }
+    if !account && args.flags.get_cloned("--wait").is_none() { return 0 }
+    loop {
+        let next: ftll.protocol.provider.Command = if paste {
+            .SignInCode { machine: .Some(sign_in.machine.clone()),provider: name.clone(),attempt: sign_in.attempt.clone(),code: input_value("the code")? }
+        } else { .SignInWait { machine: .Some(sign_in.machine.clone()),provider: name.clone(),attempt: sign_in.attempt.clone() } }
+        let .SignInState { state } = provider_call(args,.Provider(move next))? else { fail .Protocol("the machine answered something else") }
+        match state {
+            .Pending => if paste { fail .Protocol("the sign-in is still waiting") }
+            .Expired => fail .Protocol("the sign-in ran out of time")
+            .Failed { message } => fail .Protocol(message.clone())
+            .Complete => return print_line(if account { "Signed in. The construct keeps the login and gives it to every machine." } else { "Signed in." })
+        }
+    }
+}

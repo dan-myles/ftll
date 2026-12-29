@@ -26,10 +26,11 @@ priv fn columns(rows: [Vec<str>]) -> str {
     output.trim_end()
 }
 
-priv fn accounts(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+priv fn accounts(args: Args) -> u8 needs { Client, std.sys.Tty } fails { Usage, ftll.link.LinkError } {
     if !args.words.is_empty() && (args.words.len() != 1 || args.words[0] != "list") {
-        fail Usage { message: "unknown accounts command ${std.json.encode(std.text.join(args.words," "))}" }
+        return account_op(args)?
     }
+    only(args,[])?
     let bytes = request(args.local,"ftll accounts",.Account(.List))?
     defer bytes.zeroize()
     let .Ok(.Accounts { accounts }) = try std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) else {

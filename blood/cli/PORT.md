@@ -22,8 +22,9 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - agent.rs, commands.blood implements tools, tools --json and owner call.
   Named agents, MCP stdio and reconnect with request replay are missing.
   help.blood lists the full reference interface, including pending commands.
-- accounts.rs, accounts.blood lists accounts and supports --json. Other
-  account commands are pending. Fleet and Routes share SSH state, route
+- accounts.rs and providers.rs, accounts.blood, account_ops.blood and
+  providers.blood implement credential and provider commands. Sign-in and
+  import still need live verification. Boat commands are missing. Fleet and Routes share SSH state, route
   provision and updates, and keep host installation disabled.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
