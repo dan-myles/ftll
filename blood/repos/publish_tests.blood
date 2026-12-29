@@ -31,13 +31,17 @@ test "publish consumes a matching approval and never replaces a concurrent push"
         let step = ftll.protocol.Publish { request: ftll.protocol.RequestId { value: "r" }, thread: ftll.protocol.ThreadId { value: "t" }, branch: "main", source: "main", commit: tip.clone() }
         let machine = ftll.protocol.MachineId { value: "worker" }
         let actions = Actions.new(machine,7)
-        actions.forward(mirror,step.request,.GitAction { action: .Push, thread: step.thread.clone() },step)?
+        let preview = ftll.worktree.preview(worker)?
+        actions.forward(mirror,step.request,.GitAction { action: .Push, thread: step.thread.clone(), reviewed: .Some(preview.digest.clone()) },step)?
         assert (try actions.take(8,machine,step)).is_err()
         let changed = step.clone()
         changed.branch = "elsewhere"
         assert (try actions.take(7,machine,changed)).is_err()
         let ticket = actions.take(7,machine,step)?
         assert (try actions.take(7,machine,step)).is_err()
+        let stale = ticket.clone()
+        stale.step.branch = "other"
+        assert (try check_review(stale,mirror)).is_err()
         let file = "$root/send"
         let (sent,created) = ftll.worktree.send_bundle(worker,"main",[base.clone()],file)?
         assert created && sent == tip

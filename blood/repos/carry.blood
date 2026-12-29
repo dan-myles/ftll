@@ -1,6 +1,7 @@
 namespace ftll.repos
 
 pub service Checkouts {
+    fn confirm(machine: ftll.protocol.MachineId, generation: u64, request: ftll.protocol.RequestId, serial: str) fails { ftll.construct.Rejected }
     fn database() -> str
     fn now() -> i64
     fn forward(request: str, cmd: ftll.protocol.Command) -> str fails { ftll.construct.Rejected }
@@ -130,7 +131,7 @@ pub fn handle(work: ftll.construct.Work) -> str
                 match cmd {
                     .RepoAdd { url, machine, destination } => return add(request,url.trim(),machine,destination)?
                     .GitHubBudget => return std.json.encode(ftll.protocol.ReposReply.Budget { budget: GitHub.budget() })
-                    .GitHubRepos => return std.json.encode(repositories()?)
+                    .GitHubRepos => return std.json.encode(discover())
                     _ => fail reject("Unknown repository request.")
                 }
             }
@@ -138,9 +139,23 @@ pub fn handle(work: ftll.construct.Work) -> str
                 return route(request,forge) catch { ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }, _ => fail reject("Cannot save the GitHub edit.") }
             }
             let cmd = std.json.decode<ftll.protocol.RepoCommand>(json) catch { _ => fail reject("Invalid repository request.") }
+            if cmd is .CloneRepos { query,.. } {
+                let .GitHub { repos,why,.. } = discover() else { fail reject("Missing repository list.") }
+                let rows = repos.clone()
+                if query is .Some(text) {
+                    let needle = std.text.ascii_lower_str(text.trim())
+                    rows.retain { item => std.text.ascii_lower_str(item.name).contains(needle) }
+                }
+                return std.json.encode(ftll.protocol.RepoReply.HostRepos { repos: rows,why: why.clone() })
+            }
             let .GitPublishOwners { project } = cmd else { fail reject("Expected publish owners.") }
             for item in Checkouts.projects()? {
-                if item.id == project && !item.sidebar.scratch { return std.json.encode(owners()?) }
+                if item.id == project && !item.sidebar.scratch {
+                    if !GitHub.budget().authenticated { return std.json.encode(ftll.protocol.RepoReply.PublishOwners { why: .Some("Sign in to GitHub on the Construct.") }) }
+                    return std.json.encode(owners() catch {
+                        ftll.construct.Rejected { message,.. } => ftll.protocol.RepoReply.PublishOwners { why: .Some(message.clone()) }
+                    })
+                }
             }
             fail reject("Unknown project.")
         }

@@ -26,13 +26,16 @@ Run `Clone.run` from the queue and clear the pending job on cancellation.
 Keep one `FetchState` per mirror under its lock and permit two upstream reads
 at a time. Reject redirects and keep tokens out of Git URLs, errors and logs.
 
-Create one `Actions` registry per authenticated satellite generation. At
-forward time pass the trusted approved revision and destination, never fields
-taken solely from an incoming satellite request. Call `publish` for the
-matching step and `finish` on completion. Keep a `Creation` per forwarded
-git.publish and discard it on disconnect. Provide credentials only through
-the construct. A lost push reply leaves the claim consumed. Review the remote
-before issuing a new request. Claims currently remain on disk.
+The server pins each outgoing git.action or git.publish to the selected
+satellite generation. Only one matching step can be in flight per request.
+The satellite validates the checkout and pre-push hooks. A reviewed push
+also carries the preview digest. The Construct recomputes it from the source,
+received commit, destination, tip, base and registered URL before pushing.
+For actions which create a commit, the commit ID first becomes available
+on the authenticated satellite. The Construct checks it against the received
+bundle. A PR uses the forwarded text and must match the published revision.
+A lost push reply leaves the claim consumed. Review the remote before
+issuing a new request. Claims currently remain on disk.
 
 Tests exercise a local Git round trip with ftll.worktree, URL rewriting,
 changed approvals, duplicate use, concurrent upstream moves, changed PR heads,
@@ -59,7 +62,12 @@ polling and app delivery still need a host. Autopilot uses fresh reads.
 The repos subject handles authenticated fetch, forge, review, issue and pull
 uplinks. Each requires a current link generation. Project reads also check
 the machine’s checkout and the recorded remote. Issue reads resolve the
-thread on that machine. Forwarded create and publish still require a trusted
-action from the broker and are not registered as independent uplinks.
+thread on that machine. The same origin check protects create and publish.
+The CLI handles clone.start, returns machine IDs on clone.list and removes
+a pending clone only after the satellite confirms cancellation. Thread moves
+recheck the URL and key under the placement lock and wait for the attached
+checkout to appear in the mirror.
 A disposable satellite registered on loopback, received the signed-out
 forge reply and was refused fetch and pull reads for an unknown project.
+It also attempted publication and creation without a pending forward.
+The Construct refused both.

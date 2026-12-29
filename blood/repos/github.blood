@@ -21,6 +21,14 @@ priv struct Remote {
     default_branch: Option<str> = .None
 }
 
+priv fn discover() -> ftll.protocol.ReposReply needs { GitHub } {
+    let budget = GitHub.budget()
+    if !budget.authenticated { return .GitHub { repos: [],budget,why: .Some("Sign in to GitHub on the Construct.") } }
+    repositories() catch {
+        ftll.construct.Rejected { message,.. } => .GitHub { repos: [], budget: GitHub.budget(), why: .Some(message.clone()) }
+    }
+}
+
 priv fn repositories() -> ftll.protocol.ReposReply needs { GitHub } fails { ftll.construct.Rejected } {
     let json = GitHub.request("GET","/user/repos?per_page=100&sort=pushed","",false)?
     let found = std.json.decode<Vec<Remote>>(json) catch { _ => fail reject("Invalid GitHub repository list.") }

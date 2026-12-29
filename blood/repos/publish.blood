@@ -4,6 +4,7 @@ pub struct Approval {
     priv machine: str
     priv url: str
     priv step: ftll.protocol.Publish
+    priv reviewed: Option<str> = .None
     priv expected: str
     priv directory: str
 }
@@ -15,7 +16,7 @@ priv fn approve(m: Mirror, machine: str, step: ftll.protocol.Publish) -> Approva
     Approval { directory: m.path.clone(), machine: machine.clone(), url: m.url.clone(), step: step.clone(), expected: m.tip(step.branch)? }
 }
 
-priv fn Approval.receive(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+priv fn receive_approved(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
     if approval.directory != m.path || authenticated != approval.machine || step != approval.step || m.url != approval.url {
         fail reject("No matching publish approval.")
     }
@@ -36,7 +37,28 @@ priv fn Approval.receive(approval: Approval, m: Mirror, authenticated: str, step
     if !expected.is_empty() { let _ = git(m.path, ["merge-base","--is-ancestor",expected.clone(),commit.clone()])? }
 }
 
-priv fn Approval.send(approval: Approval, m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+// Match worktree.preview. A new branch may have been reviewed against
+// the default branch's merge base, before any tracking ref existed.
+priv fn check_review(approval: Approval, m: Mirror) needs { std.sys.Process,std.sys.Env } fails { ftll.construct.Rejected } {
+    let .Some(reviewed) = approval.reviewed else { return }
+    let step = approval.step
+    let bases: Vec<str> = [approval.expected.clone()]
+    if approval.expected.is_empty() {
+        let base = git(m.path,["merge-base","--",step.commit.clone(),"HEAD"]) ?? ""
+        if oid(base) { bases.push(base) }
+    }
+    for base in bases {
+        let input = std.bytes.Bytes.new()
+        for part in [step.source.clone(),step.commit.clone(),"origin/${step.branch}",approval.expected.clone(),base.clone(),"${approval.url}\n"] {
+            input.push_str(part)
+            input.push_byte(0)
+        }
+        if std.enc.hex_32(std.crypto.sha256(input.view_of())) == reviewed { return }
+    }
+    fail reject("Push preview changed. Review the outgoing commits again.")
+}
+
+priv fn send_approved(approval: Approval, m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
     m.push_pinned(approval.step.branch,approval.expected,approval.step.commit)?
 }
 
@@ -54,23 +76,26 @@ pub fn Mirror.push_pinned(m: Mirror, branch: str, expected: str, commit: str)
 
 pub fn Approval.push(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
-    approval.receive(m,authenticated,step,bundle)?
-    approval.send(m)?
+    receive_approved(approval,m,authenticated,step,bundle)?
+    check_review(approval,m)?
+    send_approved(approval,m)?
 }
 
 pub fn Publication.repository(p: Publication) -> ftll.protocol.RepoKey { p.repo.clone() }
 
-priv fn first_push(p: Publication, m: Mirror, authenticated: str, project: ftll.protocol.ProjectId,
-    request: ftll.protocol.RequestId, branch: str, commit: str, bundle: Option<str>)
-    needs { GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+priv fn first_push(p: Publication, m: Mirror, machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId,
+    request: ftll.protocol.RequestId, branch: str, commit: str, bundle: Option<str>,generation: u64,serial: str)
+    needs { GitHub, Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let authenticated = machine.value
     if p.machine != authenticated || p.project != project.value || p.request != request.value ||
         p.repo != m.key || m.url != "https://${p.repo.as_str()}.git" { fail reject("Mismatched publication.") }
     let step = ftll.protocol.Publish { request: request.clone(), thread: ftll.protocol.ThreadId { value: project.value.clone() },
         source: branch.clone(), branch: branch.clone(), commit: commit.clone() }
     let approval = approve(m,authenticated,step)?
-    approval.receive(m,authenticated,step,bundle)?
+    receive_approved(approval,m,authenticated,step,bundle)?
     p.verify()?
-    approval.send(m)?
+    Checkouts.confirm(machine,generation,request,serial)?
+    send_approved(approval,m)?
 }
 
 // Exclusive creation also covers cloned tickets and simultaneous workers.

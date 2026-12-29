@@ -1,6 +1,8 @@
 namespace ftll.repos
 
 pub struct Session {
+    priv active: Map<str,str>
+    priv forwards: Map<str,Forward>
     priv locked: Set<str>
     priv fetched: Map<str,FetchState>
     priv clones: Vec<Clone>
@@ -11,7 +13,7 @@ pub struct Session {
 }
 
 pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> {
-    std.sync.Shared.new_mutex(Session { locked: Set.new(),fetched: Map.new(),clones: [],policy: Map.new() })
+    std.sync.Shared.new_mutex(Session { active: Map.new(),forwards: Map.new(),locked: Set.new(),fetched: Map.new(),clones: [],policy: Map.new() })
 }
 
 pub fn close(move state: std.sync.Shared<std.sync.Mutex<Session>>) {
@@ -39,6 +41,11 @@ priv fn snapshot(db: ftll.store.Db, dir: str) -> ftll.protocol.ShellSnapshot
 
 pub layer Routed(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,db: ftll.store.Db,live: view ftll.construct.Live): Checkouts
     needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random,std.sys.Fs,ftll.link.OpenSsl } {
+    fn confirm(machine: ftll.protocol.MachineId, generation: u64, request: ftll.protocol.RequestId, serial: str) fails { ftll.construct.Rejected } {
+        live.check_origin(machine.value,generation)?
+        let current = std.sync.Shared.with_mutex(state) { mut s => s.active.get_cloned(request.value) }
+        if current != .Some(serial.clone()) { fail reject("This Git action has expired.") }
+    }
     fn database() -> str { "${config.data_dir}/commander.sqlite" }
     fn now() -> i64 { now_ms() }
     fn root() -> str { config.data_dir.clone() }
@@ -181,8 +188,25 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
             let user = session_account(state,dir)?
             defer release(move user)
             provide { Http(state,dir,user),CachedGitHub } {
+                if cmd is .Publish { .. } | .RepoCreate { .. } { return write_uplink(state,host,generation,cmd)? }
                 return read_uplink(host,cmd,!user.token.is_empty())?
             }
+        }
+        if work is .Command { request,json,.. } && (try std.json.decode<ftll.protocol.Command>(json)) is .Ok(cmd) {
+            if cmd is .Repo(.CloneStart { url,parent,machine }) {
+                return add(request,url.trim(),machine,.Some(ftll.protocol.placement.CloneDestination { parent: parent.clone() }))?
+            }
+            if cmd is .Repo(.CloneList { machine }) { return clone_list(link,request,machine)? }
+            if cmd is .Repo(.CloneCancel { job,machine }) {
+                let host = match machine { .Some(value) => value.clone(), .None => Checkouts.home()? }
+                let .Repo(.Clone { job: item }) = ask_link(link,host.value,request,cmd)? else { fail reject("Missing cancellation result.") }
+                if item.id != job { fail reject("Mismatched cancellation result.") }
+                if item.state == .Cancelled { Checkouts.complete(host,job) }
+                let result = item.clone()
+                result.machine = .Some(host)
+                return std.json.encode(ftll.protocol.RepoReply.Clone { job: result })
+            }
+            if cmd is .Core(.GitAction { .. }) | .Repo(.GitPublish { .. }) { return dispatch_git(state,db,dir,link,request,cmd)? }
         }
         // A clone uses Git's own credentials. Do not unlock the GitHub vault
         // or run gh merely to send a repository to another machine.
@@ -193,4 +217,32 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
         defer release(move user)
         provide { Http(state,dir,user),CachedGitHub } { handle(work)? }
     }
+}
+
+priv fn clone_list(link: view ftll.construct.Live, request: str, named: Option<ftll.protocol.MachineId>) -> str
+    needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let hosts: Vec<str> = match named { .Some(host) => [host.value.clone()], .None => link.online()? }
+    let jobs: Vec<ftll.protocol.CloneJob> = []
+    let deadline = std.sys.Clock.now()+5000000000
+    for name in hosts {
+        let now = std.sys.Clock.now()
+        if now >= deadline { break }
+        let host = ftll.protocol.MachineId { value: name.clone() }
+        let id = ftll.protocol.RequestId { value: if named.is_some() { request.clone() } else { "$request~$name" } }
+        let envelope = ftll.protocol.ClientRequest.new(id,.Command(.Repo(.CloneList { machine: .Some(host.clone()) })))
+        let bytes = link.request(name,std.bytes.of_str(std.json.encode(envelope)),((deadline-now)/1000000+1).to_u32()) catch {
+            _ => { if named.is_some() { fail reject("Cannot list clones on this machine.") }; continue }
+        }
+        let .Ok(.Clones { jobs: items }) = try std.json.decode_bytes<ftll.protocol.RepoReply>(bytes) else {
+            if named.is_some() { fail reject("Invalid clone list.") }
+            continue
+        }
+        for item in items {
+            let job = item.clone()
+            job.machine = .Some(host.clone())
+            jobs.push(job)
+        }
+    }
+    jobs.sort_by { a,b => if a.started_at > b.started_at { .Less } else if a.started_at < b.started_at { .Greater } else { .Equal } }
+    std.json.encode(ftll.protocol.RepoReply.Clones { jobs })
 }

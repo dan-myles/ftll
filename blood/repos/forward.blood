@@ -1,0 +1,115 @@
+namespace ftll.repos
+
+// Only the command path can grant a forward. Never hold the session mutex
+// across an RPC. An uplink needs that same mutex while the sender waits.
+priv struct Forward {
+    serial: str
+    machine: ftll.protocol.MachineId
+    generation: u64
+    project: ftll.protocol.ProjectId
+    url: Option<str>
+    action: Option<ftll.protocol.CoreCommand> = .None
+    actions: Option<Actions> = .None
+    creation: Option<Creation> = .None
+}
+
+priv fn dispatch_git(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str,
+    link: view ftll.construct.Live, request: str, cmd: ftll.protocol.Command) -> str
+    needs { Host,Checkouts } fails { ftll.construct.Rejected } {
+    let routed = cmd.clone()
+    let target = ftll.construct.destination(db,dir,mut routed) catch { _ => fail reject("Cannot find this checkout.") }
+    let .Some(name) = target else { fail reject("Missing checkout machine.") }
+    let host = ftll.protocol.MachineId { value: name.clone() }
+    let generation = link.generation(name)?
+    let id = ftll.protocol.RequestId { value: request.clone() }
+    let permit = match routed {
+        .Core(.GitAction { action,thread,.. }) => {
+            if !action.pushes() { return std.json.encode(ask_link(link,name,request,routed)?) }
+            let p = Checkouts.checkout(host,thread)?
+            let .Core(command) = routed else { fail reject("Expected a Git action.") }
+            Forward { serial: request_id()?,machine: host.clone(),generation,project: p.id.clone(),url: p.remote.clone(),action: .Some(command.clone()) }
+        }
+        .Repo(command) => {
+            let creation = Creation.forward(generation,host,id,command)?
+            Forward { serial: request_id()?,machine: host.clone(),generation,project: creation.project.clone(),url: .None,creation: .Some(creation) }
+        }
+        _ => fail reject("Expected a Git operation.")
+    }
+    let serial = permit.serial.clone()
+    let granted = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.active.get_view(request).is_some() || s.active.len() >= 128 { false }
+        else {
+            s.active.insert(request.clone(),serial.clone())
+            s.forwards.insert(request.clone(),permit.clone())
+            true
+        }
+    }
+    if !granted { fail reject("A Git action is already pending.") }
+    defer std.sync.Shared.with_mutex(state) { mut s =>
+        let _ = s.active.remove(request)
+        let _ = s.forwards.remove(request)
+    }
+    let envelope = ftll.protocol.ClientRequest.new(id,.Command(routed.clone()))
+    let bytes = link.request_pinned(name,generation,std.bytes.of_str(std.json.encode(envelope)),120000)?
+    let result = std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail reject("Invalid Git action reply.") }
+    std.json.encode(result)
+}
+
+priv fn write_uplink(state: view std.sync.Shared<std.sync.Mutex<Session>>, machine: ftll.protocol.MachineId, generation: u64,
+    cmd: ftll.protocol.machine.Request) -> str needs { Host,Checkouts,GitHub } fails { ftll.construct.Rejected } {
+    let request = match cmd {
+        .Publish { value } => value.request.clone()
+        .RepoCreate { request,.. } => request.clone()
+        _ => fail reject("Expected a publication.")
+    }
+    let entry: Option<Forward> = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.forwards.get_view(request.value) is .Some(item) && item.machine == machine && item.generation == generation {
+            s.forwards.remove(request.value)
+        } else { .None }
+    }
+    let .Some(permit) = entry else { fail reject("No pending publication on this link.") }
+    let next = permit.clone()
+    let reply = match cmd {
+        .RepoCreate { project,step,.. } => {
+            let .Some(prev) = permit.creation else { fail reject("No creation approval.") }
+            let creation = prev.clone()
+            let key = creation.run(generation,machine,request,project,step,permit.serial) catch {
+                ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
+                _ => fail reject("Cannot record repository creation.")
+            }
+            next.creation = .Some(creation)
+            std.json.encode(key)
+        }
+        .Publish { value } => {
+            let .Some(command) = permit.action else { fail reject("No push approval.") }
+            let .GitAction { thread,.. } = command else { fail reject("Expected a Git action.") }
+            if thread != value.thread { fail reject("Thread changed.") }
+            let project = Checkouts.checkout(machine,thread)?
+            if project.id != permit.project || project.remote != permit.url { fail reject("Destination changed.") }
+            let actions = match permit.actions {
+                .Some(saved) => saved.clone()
+                .None => {
+                    let (key,url) = origin(project,machine)?
+                    Checkouts.lock(key)?
+                    defer Checkouts.unlock(key)
+                    let mirror = open(Checkouts.root(),url)?
+                    mirror.refresh()?
+                    let registry = Actions.new(machine,generation)
+                    let step = value.clone()
+                    step.base = .None
+                    registry.forward(mirror,request,command,step)?
+                    registry
+                }
+            }
+            let done = actions.publish(generation,machine,value,permit.serial)?
+            next.actions = .Some(actions)
+            std.json.encode(ftll.protocol.CoreReply.GitActionDone { done })
+        }
+        _ => fail reject("Expected a publication.")
+    }
+    // A timeout or replacement must not restore the old grant.
+    std.sync.Shared.with_mutex(state) { mut s =>
+        if s.active.get_cloned(request.value) == .Some(next.serial.clone()) { s.forwards.insert(request.value.clone(),next.clone()) }
+    }
+    reply
+}

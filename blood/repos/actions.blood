@@ -20,12 +20,14 @@ pub fn Actions.new(machine: ftll.protocol.MachineId, generation: u64) -> Actions
 
 pub fn Actions.forward(mut actions: Actions, m: Mirror, request: ftll.protocol.RequestId, command: ftll.protocol.CoreCommand, approved: ftll.protocol.Publish)
     needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
-    let .GitAction { action, thread, pr, .. } = command else { fail reject("Expected a Git action.") }
+    let .GitAction { action, thread, pr, reviewed, .. } = command else { fail reject("Expected a Git action.") }
     if !action.pushes() || request != approved.request || thread != approved.thread || actions.pending.get_view(request.value).is_some() {
         fail reject("No matching Git action.")
     }
     let text: Option<ftll.protocol.PrText> = if action.opens_pr() { pr.clone() } else { .None }
     let ticket = approve(m,actions.machine,approved)?
+    if reviewed.is_some() && action != .Push { fail reject("Only a push can use a preview.") }
+    ticket.reviewed = reviewed.clone()
     actions.pending.insert(request.value.clone(),Pending { approval: ticket, text })
 }
 

@@ -18,7 +18,7 @@ priv fn receive(m: Mirror, machine: ftll.protocol.MachineId, source: str, commit
     .Some(path)
 }
 
-pub fn Actions.publish(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, step: ftll.protocol.Publish)
+pub fn Actions.publish(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, step: ftll.protocol.Publish, serial: str)
     -> ftll.protocol.GitActionDone needs { Checkouts, GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
     if actions.machine != machine.value || actions.generation != generation { fail reject("Satellite link changed.") }
     let project = Checkouts.checkout(machine,step.thread)?
@@ -31,13 +31,19 @@ pub fn Actions.publish(mut actions: Actions, generation: u64, machine: ftll.prot
     if step.base.is_some() {
         mirror.refresh()?
         if mirror.tip(step.branch)? != step.commit { fail reject("Push this revision first.") }
+        Checkouts.confirm(machine,generation,step.request,serial)?
         let result = actions.pull(generation,machine,mirror,step)?
         return ftll.protocol.GitActionDone { pr: .Some(result) }
     }
     let approval = actions.take(generation,machine,step)?
     if approval.url != url || approval.directory != mirror.path { fail reject("Destination changed.") }
     let file = receive(mirror,machine,step.source,step.commit)?
-    approval.push(mirror,machine.value,step,file)?
+    receive_approved(approval,mirror,machine.value,step,file)?
+    check_review(approval,mirror)?
+    Checkouts.confirm(machine,generation,step.request,serial)?
+    let current = Checkouts.checkout(machine,step.thread)?
+    if current.id != project.id || current.remote != project.remote || current.repo != project.repo || current.sidebar.scratch { fail reject("Checkout changed during publication.") }
+    send_approved(approval,mirror)?
     ftll.protocol.GitActionDone { pushed: .Some("origin/${step.branch}") }
 }
 
@@ -58,7 +64,7 @@ pub fn Creation.forward(generation: u64, machine: ftll.protocol.MachineId, reque
     Creation { generation,machine: machine.clone(),request: request.clone(),project: project.clone(),command: command.clone() }
 }
 
-pub fn Creation.run(mut pending: Creation, generation: u64, machine: ftll.protocol.MachineId, request: ftll.protocol.RequestId, id: ftll.protocol.ProjectId, step: ftll.protocol.CreateStep)
+pub fn Creation.run(mut pending: Creation, generation: u64, machine: ftll.protocol.MachineId, request: ftll.protocol.RequestId, id: ftll.protocol.ProjectId, step: ftll.protocol.CreateStep, serial: str)
     -> ftll.protocol.RepoKey needs { ftll.store.Sqlite, Checkouts, GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
     if pending.generation != generation || pending.machine != machine || pending.request != request || pending.project != id {
         fail reject("No matching publication on this link.")
@@ -74,6 +80,7 @@ pub fn Creation.run(mut pending: Creation, generation: u64, machine: ftll.protoc
             pending.claimed = true
             let db = ftll.store.connect(Checkouts.database(),false)?
             defer ftll.store.close(move db)
+            Checkouts.confirm(machine,generation,request,serial)?
             let receipt = create(db,machine.value,request.value,project,pending.command,origin)?
             let key = receipt.repository()
             pending.receipt = .Some(receipt)
@@ -88,7 +95,7 @@ pub fn Creation.run(mut pending: Creation, generation: u64, machine: ftll.protoc
             defer Checkouts.unlock(key)
             let mirror = open(Checkouts.root(),"https://${key.as_str()}.git")?
             let file = receive(mirror,machine,branch,commit)?
-            first_push(receipt,mirror,machine.value,id,request,branch,commit,file)?
+            first_push(receipt,mirror,machine,id,request,branch,commit,file,generation,serial)?
             key
         }
     }
