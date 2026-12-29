@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv linear struct Relay {
+    data: str
     info: ftll.protocol.machine.Registration
     target: Option<ConstructTarget>
     jobs: std.sync.Sink<ReadJob>
@@ -67,7 +68,7 @@ priv fn write_reply(mut link: ftll.link.Link, stream: ftll.link.Stream, frame: f
 }
 
 priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
     fails { ftll.link.LinkError, std.sys.IoError, std.sys.DnsError, std.os.Errno } {
     let stream = open_route(relay.target)?
     defer stream.close()
@@ -75,6 +76,7 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
     let peer = stream.dial(hello)?
     let link = ftll.link.Link.new(true,hello.max_frame,peer.max_frame)?
     register(mut link,stream,peer,relay.info)?
+    update_registered(relay.data,ftll.link.VERSION)?
     if relay.jobs.try_send(.Open(slot,.Commander,peer.max_frame)) is .Err(_) { fail ftll.link.LinkError.Closed }
     let next = std.sys.Clock.now()+HEARTBEAT_NS
     loop {
@@ -110,7 +112,7 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
 }
 
 priv fn run_relay(move relay: Relay) -> bool
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } {
     defer close_relay(move relay)
     let .Ok(poll) = try std.sys.Poll.open() else { return false }
     defer { std.sys.Poll.close(mut poll) ?? () }
@@ -145,8 +147,8 @@ priv fn run_relay(move relay: Relay) -> bool
 
 // With no target the construct provided stdin and stdout. Closing that link
 // stops the process. A configured route reconnects with fresh subscription ids.
-pub fn uplink(move target: Option<ConstructTarget>, move info: ftll.protocol.machine.Registration) -> Listener
-    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+pub fn uplink(data: str, move target: Option<ConstructTarget>, move info: ftll.protocol.machine.Registration) -> Listener
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
     fails { std.sys.IoError } {
     let ready = std.sync.Channel.new<std.sys.Waker>(1)
     defer std.sync.Channel.close_drain(move ready,{ move w => std.sys.Waker.release(move w) })
@@ -155,7 +157,7 @@ pub fn uplink(move target: Option<ConstructTarget>, move info: ftll.protocol.mac
     let results = std.sync.Channel.new<ReadResult>(256)
     let sender = results.sink()
     errdefer std.sync.Sink.release(move sender)
-    let relay = Relay { info: move info, target: move target, jobs: jobs.sink(), results: move results, ready: ready.sink() }
+    let relay = Relay { data: data.clone(), info: move info, target: move target, jobs: jobs.sink(), results: move results, ready: ready.sink() }
     let worker = match std.sys.Thread.spawn(move relay,{ move input => run_relay(move input) }) {
         .Ok(handle) => move handle
         .Err(error) => { close_relay(move error.arg); fail error.error }

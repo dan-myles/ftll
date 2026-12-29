@@ -2,6 +2,8 @@ namespace ftll.satellite
 
 test "a thread file save checks its base and a replaced workspace never redirects reads" {
     provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite, CoreOnly } {
+        let leases = Vec.new_linear<ftll.files.EditorLease>()
+        defer Vec.drain_with(move leases) { move lease => lease.close() }
         let root = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move root) ?? () }
         let dir = std.sys.Fs.resolve(root.path())?
@@ -12,11 +14,11 @@ test "a thread file save checks its base and a replaced workspace never redirect
         let scope = ftll.protocol.FilesScope.Thread(ftll.protocol.ThreadId { value: "t" })
         let recorded = FileRoot { path: project.clone(), worktree: true }
         let read = ftll.protocol.FilesCommand.Read { scope: scope.clone(), path: "file" }
-        let .Workspace(.Content { file }) = files_command(dir,recorded,read)? else { fail ftll.store.Error.Invalid }
+        let .Workspace(.Content { file }) = files_command(mut leases,dir,recorded,read)? else { fail ftll.store.Error.Invalid }
         let save = ftll.protocol.FilesCommand.Write { scope: scope.clone(), path: "file", text: "two", base: file.hash.clone() }
-        let saved = files_command(dir,recorded,save)?
+        let saved = files_command(mut leases,dir,recorded,save)?
         assert saved is .Workspace(.Written { size: 3, .. })
-        assert (try files_command(dir,recorded,save)) is .Err(ftll.protocol.RpcError { code: .Conflict, .. })
+        assert (try files_command(mut leases,dir,recorded,save)) is .Err(ftll.protocol.RpcError { code: .Conflict, .. })
         assert std.sys.Fs.read_text("$project/file")? == "two"
         let db = ftll.store.open(":memory:",[satellite_subject()])?
         defer ftll.store.close(move db)
@@ -25,7 +27,7 @@ test "a thread file save checks its base and a replaced workspace never redirect
         assert db.receipt("write")? == .Some(outcome.clone())
         std.sys.Fs.rename(project,"$dir/old")?
         std.os.symlink(dir,project)?
-        assert (try files_command(dir,recorded,read)) is .Err(ftll.protocol.RpcError { code: .BadRequest, .. })
+        assert (try files_command(mut leases,dir,recorded,read)) is .Err(ftll.protocol.RpcError { code: .BadRequest, .. })
         assert std.sys.Fs.read_text("$dir/file")? == "outside"
     }
 }

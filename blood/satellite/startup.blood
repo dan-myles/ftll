@@ -18,11 +18,11 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
     let software = ftll.link.software()
     let machine = ftll.protocol.MachineId { value: config.machine.clone() }
     let info = registration(db,machine,software)?
-    if config.listen == .Stdio { return uplink(.None,move info)? }
+    if config.listen == .Stdio { return uplink(config.data_dir,.None,move info)? }
     let target = construct_target(config,ftll.keychain.open(config.data_dir),.None)?
     if target.is_some() {
         if target is .Some(dest) && dest.route is .Iroh(_,_) { fail ftll.link.LinkError.Protocol("Paired QUIC is unavailable") }
-        return uplink(move target,move info)?
+        return uplink(config.data_dir,move target,move info)?
     }
     let .Port(port) = config.listen else { fail ftll.link.LinkError.Protocol("No construct configured") }
     let local = welcome(machine,info.log,software)

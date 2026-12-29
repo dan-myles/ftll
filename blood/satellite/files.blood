@@ -41,7 +41,7 @@ priv fn writer_lock(data: str, canonical: str) -> std.os.Fd
     move fd
 }
 
-priv fn file_operation(data: str, canonical: str, root: std.os.DirFd, command: ftll.protocol.FilesCommand) -> ftll.protocol.Reply
+priv fn file_operation(mut leases: Vec<ftll.files.EditorLease>, data: str, canonical: str, root: std.os.DirFd, command: ftll.protocol.FilesCommand) -> ftll.protocol.Reply
     needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env }
     fails { ftll.files.Error, std.os.Errno, std.sys.IoError } {
     let reply: ftll.protocol.FilesReply = match command {
@@ -57,19 +57,21 @@ priv fn file_operation(data: str, canonical: str, root: std.os.DirFd, command: f
         .Editors { .. } => .Editors { editors: ftll.files.editors() }
         .Exist { paths, .. } => ftll.files.missing(root,paths)?
         .Open { path, editor, line, .. } => {
-            ftll.files.open_editor(root,path,editor,line)?
+            if leases.len() >= 32 { fail std.sys.io(.Invalid,"Too many open editor targets") }
+            let lease = ftll.files.open_editor(root,path,editor,line)?
+            leases.push_linear(move lease)
             return .Core(.Accepted)
         }
     }
     .Workspace(move reply)
 }
 
-pub fn files_command(data: str, scope: FileRoot, command: ftll.protocol.FilesCommand) -> ftll.protocol.Reply
+pub fn files_command(mut leases: Vec<ftll.files.EditorLease>, data: str, scope: FileRoot, command: ftll.protocol.FilesCommand) -> ftll.protocol.Reply
     needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env } fails { ftll.protocol.RpcError } {
     let path = scope.canonical()?
     let root = std.os.DirFd.open_dir_nofollow(path) catch { _ => fail ftll.protocol.RpcError { code: .NotFound, message: "The project folder is unavailable" } }
     defer root.close_quiet()
-    file_operation(data,path,root,command) catch {
+    file_operation(mut leases,data,path,root,command) catch {
         ftll.files.Error.Stale => fail ftll.protocol.RpcError { code: .Conflict, message: "The file changed since it was opened" }
         ftll.files.Error.TooLarge => fail ftll.protocol.RpcError.bad_request("File operation exceeds the size limit")
         std.os.Errno { code } => {

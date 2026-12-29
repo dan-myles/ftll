@@ -46,3 +46,21 @@ test "duplicate RPCs wait for one worker and replay the committed project" {
         assert db.receipt(request.value)? == .Some(receipt.clone()) && db.last_seq()? == 1
     }
 }
+
+test "credential replies and failures stay out of receipts and pending calls cannot cross peers" {
+    provide { std.sys.Host, ftll.store.Sqlite, Unavailable } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let request = ftll.protocol.RequestId { value: "private" }
+        let call = MachineCall { peer: .Commander, request: request.clone(), command: .Credentials(.Export { ids: [] }) }
+        let result = MachineResult { reply: .Core(.Accepted) }
+        assert commit_call(db,call,.Machine(move result),1,.None)?.starts_with("{\"Ok\":")
+        assert refuse_call(db,call,unsupported_feature("denied"))?.starts_with("{\"Err\":")
+        assert db.receipt(request.value)?.is_none()
+        let state = Scheduler { state: Orchestrator {} }
+        assert submit(mut state,1,1,call).is_none()
+        let other = MachineCall { peer: .Client, request: request.clone(), command: .Core(.ProjectList) }
+        assert submit(mut state,2,2,other) is .Some(.Frames(2,_,false))
+        assert submit(mut state,3,3,call) is .Some(.Frames(3,_,false))
+    }
+}
