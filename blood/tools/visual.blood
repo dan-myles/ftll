@@ -1,7 +1,7 @@
 namespace ftll.tools
 
 pub fn visual_subject() -> ftll.construct.Subject {
-    ftll.construct.Subject { name: "visual",steps: ["CREATE TABLE visual_renders (blob TEXT PRIMARY KEY, used_at INTEGER NOT NULL);"],commands: ["visual.render","visual.open"],events: [],jobs: [] }
+    ftll.construct.Subject { name: "visual",steps: ["CREATE TABLE visual_renders (blob TEXT PRIMARY KEY, used_at INTEGER NOT NULL);"],commands: ["visual.render","visual.open","artifact.preview","artifact.open","artifact.share"],events: [],jobs: [] }
 }
 
 priv fn source_of(text: str) -> ftll.protocol.VisualSource fails { ftll.construct.Rejected } {
@@ -120,7 +120,13 @@ priv fn open_visual(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,source:
 }
 
 pub fn serve_visual(dir: str,work: ftll.construct.Work,state: view std.sync.Shared<std.sync.Mutex<Runtime>>) -> str
-    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock } fails { ftll.construct.Rejected } {
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if work is .Command { json,.. } && (try std.json.decode<ftll.protocol.hub.artifact.Command>(json)) is .Ok(_) {
+        let pages = std.sync.Shared.with_mutex(state) { mut s => s.artifacts.share() }
+        defer ftll.construct.close_artifact_pages(move pages)
+        let base = std.sync.Shared.with_mutex(state) { mut s => s.base.clone() }
+        provide { ArtifactRenderer(state) } { return ftll.construct.serve_artifact(pages,dir,base,work)? }
+    }
     let now = std.time.wall_ns()/1000000
     match visual_input(work)? {
         .Open { source,dark } => open_visual(state,source,dark,now)?
@@ -131,4 +137,21 @@ pub fn serve_visual(dir: str,work: ftll.construct.Work,state: view std.sync.Shar
             save_render(db,ftll.construct.blobs(dir),png,now) catch { _ => fail invalid("Could not store the visual.") }
         }
     }
+}
+
+priv layer ArtifactRenderer(state: view std.sync.Shared<std.sync.Mutex<Runtime>>): ftll.construct.RenderArtifact {
+    fn page(title: str,html: str,dark: bool) -> str fails { ftll.construct.Rejected } {
+        browser_page(title,html,dark)?
+    }
+    fn preview(title: str,html: str,width: u32,dark: bool) -> ftll.construct.ArtifactPng fails { ftll.construct.Rejected } {
+        let png = ftll.tools.preview(state,title,html,width,dark)?
+        ftll.construct.ArtifactPng { bytes: move png.bytes,width: png.width,height: png.height,cut: png.cut }
+    }
+}
+
+pub fn artifact_http(state: view std.sync.Shared<std.sync.Mutex<Runtime>>,dir: str,request: ftll.construct.HttpRequest) -> ftll.construct.HttpReply
+    needs { ftll.store.Sqlite,std.sys.Fs,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let pages = std.sync.Shared.with_mutex(state) { mut s => s.artifacts.share() }
+    defer ftll.construct.close_artifact_pages(move pages)
+    provide { ArtifactRenderer(state) } { ftll.construct.artifact_http(pages,dir,request)? }
 }

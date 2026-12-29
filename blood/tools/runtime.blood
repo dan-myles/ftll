@@ -10,6 +10,7 @@ priv linear struct Slot {
 
 pub linear struct Runtime {
     priv base: str = ""
+    priv artifacts: std.sync.Shared<std.sync.Mutex<ftll.construct.ArtifactPages>>
     priv pages: Vec<Page> = []
     priv renderer: Option<std.sync.Sink<ftll.visual.Job>>
     priv checked: i64
@@ -17,7 +18,7 @@ pub linear struct Runtime {
 }
 
 pub fn runtime() -> std.sync.Shared<std.sync.Mutex<Runtime>> {
-    std.sync.Shared.new_mutex(Runtime { renderer: .None,checked: 0, slots: Vec.new_linear<Slot>() })
+    std.sync.Shared.new_mutex(Runtime { artifacts: ftll.construct.artifact_pages(),renderer: .None,checked: 0, slots: Vec.new_linear<Slot>() })
 }
 
 priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Rejected>) {
@@ -30,7 +31,8 @@ priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Reject
 
 pub fn close(move runtime: std.sync.Shared<std.sync.Mutex<Runtime>>) {
     std.sync.Shared.release_mutex_with(move runtime) { move state =>
-        let Runtime { slots,renderer,.. } = move state
+        let Runtime { slots,renderer,artifacts,.. } = move state
+        ftll.construct.close_artifact_pages(move artifacts)
         if move renderer is .Some(sink) { std.sync.Sink.release(move sink) }
         Vec.drain_with(move slots) { move slot =>
             notify_retries(move slot,.Err(invalid("The construct is stopping.")))
