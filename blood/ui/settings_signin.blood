@@ -59,6 +59,12 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             command.validate() catch { ftll.protocol.credential.Invalid { message } => { p.error = move message; return } }
             let response = Client.preferences(.Account(move command), p) catch { Unavailable { reason } => { p.error = move reason; return } }
             let .Provider(.SignIn { sign_in }) = response else { p.error = "Could not start sign-in."; return }
+            defer {
+                sign_in.url.zeroize()
+                sign_in.instructions.zeroize()
+                let code = std.mem.replace(mut sign_in.code, .None)
+                if move code is .Some(text) { text.zeroize() }
+            }
             if sign_in.provider != p.login.provider || sign_in.attempt.is_empty() { p.error = "Unexpected sign-in request."; return }
             p.login.result = ""
             // The client owns browser handoff. Retain only routing metadata.

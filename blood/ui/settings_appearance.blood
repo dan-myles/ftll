@@ -1,0 +1,39 @@
+namespace ftll.ui
+
+@derive(Copy) pub struct SystemAppearance {
+    dark: bool
+    reduced: bool
+    scale: f32
+}
+
+priv fn device_selection(p: Preferences, key: str) -> str {
+    let value = p.device.get(key, .Global) ?? .Null
+    value.as_str() ?? ""
+}
+
+pub fn apply_appearance(mut t: ftll.design.Theme, mut p: Preferences, system: SystemAppearance) {
+    p.system = .Some(system)
+    let dark = match device_selection(p, "appearance.theme") {
+        "light" => false
+        "dark" => true
+        _ => system.dark
+    }
+    if dark != t.dark {
+        let next = ftll.design.theme(dark)
+        next.language = t.language
+        next.blur = t.blur
+        next.solid = t.solid
+        t = move next
+    }
+    t.reduced_motion = match device_selection(p, "appearance.motion") {
+        "full" => false
+        "reduced" => true
+        _ => system.reduced
+    }
+    t.text_scale = system.scale * match device_selection(p, "appearance.text_size") {
+        "small" => 0.92
+        "large" => 1.12
+        _ => 1.0
+    }
+    t.texture = match device_selection(p, "appearance.texture") { "quiet" => .Quiet, "off" => .Off, _ => .Full }
+}
