@@ -348,3 +348,7 @@ pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
         .Post { project, .. } => project.clone(),
     }
 }
+
+pub fn TaskStatus.all() -> Vec<TaskStatus> { [.Todo, .InProgress, .InReview, .Done, .Cancelled] }
+pub fn PostKind.all() -> Vec<PostKind> { [.Note, .Status, .Decision, .Handoff, .Question, .Review] }
+pub fn Sort.all() -> Vec<Sort> { [.Priority, .Newest, .Updated] }

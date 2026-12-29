@@ -574,3 +574,6 @@ pub fn ssh_target(input: str) -> ftll.protocol.Pair<str, Option<u16>> fails { In
     name.push(host)
     ftll.protocol.Pair { first: move name, second: port }
 }
+
+pub fn Reach.all() -> Vec<Reach> { [.ThisMachine, .Lan] }
+pub fn Scope.all() -> Vec<Scope> { [.Read, .Operate, .Admin] }

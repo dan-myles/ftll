@@ -618,3 +618,6 @@ pub fn Kind.parse(text: str) -> Option<Kind> {
         _ => .None,
     }
 }
+
+pub fn Kind.all() -> Vec<Kind> { [.Mcp, .Skill, .Agent, .Rule, .Setting] }
+pub const SETTINGS: [str; 2] = ["model", "default_agent"]

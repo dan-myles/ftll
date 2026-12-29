@@ -262,3 +262,5 @@ pub const MAX_PER_PROJECT: u64 = 200
 pub const HOOK_PREFIX: str = "/hooks/"
 pub const MAX_HOOK_BODY: u64 = 64 * 1024
 pub const SHOWN_FIRES: u64 = 5
+
+pub fn Weekday.all() -> Vec<Weekday> { [.Mon, .Tue, .Wed, .Thu, .Fri, .Sat, .Sun] }

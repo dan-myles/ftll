@@ -383,3 +383,6 @@ pub fn Duty.name(x: Duty) -> str {
         .ThreeD => "3d",
     }
 }
+
+pub fn Duty.all() -> Vec<Duty> { [.Threads, .Builds, .Devices, .ThreeD] }
+pub const RUN_TOOLS: [str; 3] = ["simctl", "adb", "devicectl"]

@@ -363,3 +363,5 @@ pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
         .Kv { project, .. } => project.clone(),
     }
 }
+
+pub fn Kind.all() -> Vec<Kind> { [.Markdown, .Html, .Json, .Image, .CodeRef, .FileRef] }

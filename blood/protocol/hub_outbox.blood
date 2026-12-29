@@ -146,19 +146,19 @@ priv fn text_setting(values: ftll.protocol.settings.Values, key: str) -> str {
 
 pub fn Policy.resolve(values: ftll.protocol.settings.Values) -> Policy {
     let quiet: Option<QuietHours> = .None
-    if values.resolve("attention.quiet_hours", .None, .None).value.as_bool() ?? false {
-        if parse_clock(text_setting(values, "attention.quiet_from")) is .Some(start) {
-            if parse_clock(text_setting(values, "attention.quiet_to")) is .Some(end) {
+    if values.resolve(QUIET, .None, .None).value.as_bool() ?? false {
+        if parse_clock(text_setting(values, QUIET_FROM)) is .Some(start) {
+            if parse_clock(text_setting(values, QUIET_TO)) is .Some(end) {
                 quiet = .Some(QuietHours { from_: start, to: end })
             }
         }
     }
     Policy {
-        mode: Mode.parse(text_setting(values, "attention.mode")),
-        digest_minutes: minutes(values, "attention.digest_minutes", 1),
-        dedupe_minutes: minutes(values, "attention.dedupe_minutes", 0),
-        quiet, timezone: text_setting(values, "attention.timezone"),
-        away_minutes: minutes(values, "attention.away_minutes", 1),
+        mode: Mode.parse(text_setting(values, MODE)),
+        digest_minutes: minutes(values, DIGEST, 1),
+        dedupe_minutes: minutes(values, DEDUPE, 0),
+        quiet, timezone: text_setting(values, TIMEZONE),
+        away_minutes: minutes(values, AWAY, 1),
     }
 }
 
@@ -208,3 +208,13 @@ pub fn Ask.check(move ask: Ask) -> Ask fails { Invalid } {
 
 pub fn Ask.level(ask: Ask) -> Level { ask.level ?? .Attention }
 pub fn Notice.asks(notice: Notice) -> bool { !notice.options.is_empty() }
+
+pub fn Level.all() -> Vec<Level> { [.Silent, .Digest, .Attention, .Urgent] }
+pub const MODE: str = "attention.mode"
+pub const DIGEST: str = "attention.digest_minutes"
+pub const DEDUPE: str = "attention.dedupe_minutes"
+pub const QUIET: str = "attention.quiet_hours"
+pub const QUIET_FROM: str = "attention.quiet_from"
+pub const QUIET_TO: str = "attention.quiet_to"
+pub const TIMEZONE: str = "attention.timezone"
+pub const AWAY: str = "attention.away_minutes"

@@ -13,9 +13,17 @@ pub fn merge(detected: Vec<Label>, typed: Vec<Label>) -> Vec<Label> {
     result
 }
 
+pub struct Preset { pub name: str, pub duties: Vec<Duty> }
+
+pub fn presets() -> Vec<Preset> {
+    [
+        Preset { name: "thread-satellite", duties: [.Threads, .ThreeD] },
+        Preset { name: "build-machine", duties: [.Builds, .Devices, .ThreeD] },
+    ]
+}
+
 pub fn parse_duties(text: str) -> Vec<Duty> fails { InvalidLabel } {
-    if text == "thread-satellite" { return [.Threads, .ThreeD] }
-    if text == "build-machine" { return [.Builds, .Devices, .ThreeD] }
+    for preset in presets() { if text == preset.name { return preset.duties.clone() } }
     let duties: Vec<Duty> = []
     for word in std.text.replace(text, ",", " ").split(" ") {
         if word.is_empty() { continue }

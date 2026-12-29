@@ -261,3 +261,6 @@ pub fn Settings.wakes_per_hour(s: Settings) -> u32 { s.wakes_per_hour ?? WAKES_P
 pub fn Settings.rotate_turns(s: Settings) -> u32 { s.rotate_turns ?? ROTATE_TURNS }
 pub fn Settings.rotate_hours(s: Settings) -> u32 { s.rotate_hours ?? ROTATE_HOURS }
 pub fn Settings.fallback_model(s: Settings) -> str { s.fallback_model.clone() ?? FALLBACK_MODEL }
+
+pub fn UsageRole.all() -> Vec<UsageRole> { [.Orchestrator, .Worker, .Delegate, .Dream] }
+pub const PLANNER_LINE: str = "Role: orchestrator (ftll-captain: plan and delegate; no edits, no shell)."

@@ -751,3 +751,6 @@ pub fn Document.grains(document: Document) -> u32 {
     }
     total
 }
+
+pub fn Source.all() -> Vec<Source> { [.Thread, .Run, .Swarm, .Machine, .Pr, .Build, .Queue, .Usage, .Fleet, .Move] }
+pub const CHIEF: str = ftll.protocol.chief.ID

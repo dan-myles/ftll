@@ -320,3 +320,5 @@ impl std.Json for Priorities {
         fail std.json.Bad { at: 0, expected: "four priorities", found: .Missing }
     }
 }
+
+pub fn Status.all() -> Vec<Status> { [.Triage, .Todo, .InProgress, .Blocked, .Closed] }

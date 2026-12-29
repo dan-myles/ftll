@@ -108,10 +108,12 @@ pub fn McpRequest.validate(request: McpRequest) fails { Invalid } {
     let methods: Vec<str> = ["POST", "GET", "DELETE"]
     if !methods.contains(request.method) { fail Invalid { message: "Invalid MCP method" } }
     if request.body.len() > MAX_REQUEST { fail Invalid { message: "MCP request is too large" } }
-    let allowed: Vec<str> = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"]
-    if request.headers.len() > allowed.len() * 2 { fail Invalid { message: "Too many MCP headers" } }
+    if request.headers.len() > REQUEST_HEADERS.len * 2 { fail Invalid { message: "Too many MCP headers" } }
     for header in request.headers {
-        if !allowed.contains(header.first) || header.second.len() > 4096 {
+        let allowed = for name in REQUEST_HEADERS {
+            if header.first == name { break true }
+        } else { false }
+        if !allowed || header.second.len() > 4096 {
             fail Invalid { message: "Only MCP's own headers are passed on" }
         }
     }
@@ -153,3 +155,7 @@ pub fn McpResponse.error(status: u16, id: std.json.Value, message: str) -> McpRe
     body.push(r#","jsonrpc":"2.0"}"#)
     McpResponse { status, headers: [ftll.protocol.Pair { first: "content-type", second: "application/json" }], body: move body }
 }
+
+pub const TOOLS: [str; 6] = ["skills", "search", "describe", "call", "execute", "resume"]
+pub const REQUEST_HEADERS: [str; 5] = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"]
+pub const RESPONSE_HEADERS: [str; 5] = ["content-type", "mcp-session-id", "mcp-protocol-version", "retry-after", "cache-control"]

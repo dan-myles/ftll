@@ -234,3 +234,5 @@ pub fn Config.check(config: Config) fails { Invalid } {
     if config.cap_minutes < 1 || config.cap_minutes > MAX_CAP_MINUTES { fail Invalid { message: "Invalid time cap" } }
     if config.model is .Some(model) && (model.is_empty() || model.len() > 200) { fail Invalid { message: "Invalid model" } }
 }
+
+pub const DREAM_LINE: str = "Role: dream worker (read-only: no edits, no shell; memory through project_memory)."

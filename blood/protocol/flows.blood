@@ -111,3 +111,5 @@ pub fn Flows.flowing(flows: Flows) -> bool {
     for link in flows.links { if link.flowing() { return true } }
     false
 }
+
+pub fn FlowKind.all() -> Vec<FlowKind> { [.Turns, .Files, .Logs, .Terminals, .Devices, .Scenes] }

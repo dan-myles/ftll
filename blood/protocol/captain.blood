@@ -269,11 +269,13 @@ pub struct Invalid { pub message: str }
 pub fn crew_reads(path: str) -> bool { path == "CREW.md" || path.starts_with("skills/") }
 
 pub fn check_path(path: str) fails { Invalid } {
-    if path == "AGENTS.md" || path == "CREW.md" || path == "NOTES.md" || path == "memory/USER.md" { return }
+    if path == ftll.protocol.chief.PROFILE { return }
+    for file in ROOT_FILES { if path == file { return } }
     let parts = path.split("/")
-    let folders: Vec<str> = ["skills", "reports", "handoffs", "errands"]
-    if path.len() <= MAX_PATH && parts.len() == 2 && folders.contains(parts[0])
-        && !parts[1].starts_with(".") && parts[1].ends_with(".md") && ftll.protocol.is_plain(parts[1]) { return }
+    if path.len() <= MAX_PATH && parts.len() == 2 && !parts[1].starts_with(".")
+        && parts[1].ends_with(".md") && ftll.protocol.is_plain(parts[1]) {
+        for folder in FOLDERS { if folder == parts[0] { return } }
+    }
     fail Invalid { message: "Invalid Drive path" }
 }
 
@@ -352,3 +354,6 @@ pub fn check_id(id: CaptainId) fails { Invalid } {
 pub fn Command.changes_repositories(command: Command) -> bool {
     match command { .Repositories { .. } => true, .Create { repositories, .. } => !repositories.is_empty(), _ => false }
 }
+
+pub const ROOT_FILES: [str; 3] = [AGENTS, CREW, NOTES]
+pub const FOLDERS: [str; 4] = ["skills", "reports", "handoffs", "errands"]

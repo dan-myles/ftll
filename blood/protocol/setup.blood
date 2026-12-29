@@ -237,3 +237,6 @@ pub fn Step.previous(step: Step) -> Step {
         .Done => .Machines,
     }
 }
+
+pub fn Step.all() -> Vec<Step> { [.Welcome, .Commander, .Agent, .Accounts, .Import, .Tools, .Project, .Machines, .Done] }
+pub fn Source.all() -> Vec<Source> { [.Claude, .OpenCode, .Codex, .Cursor] }

@@ -292,3 +292,5 @@ pub fn names_request(text: str, id: u32) -> bool {
     }
     false
 }
+
+pub const FOLDERS: [str; 3] = ["facts", "topics", "episodic"]

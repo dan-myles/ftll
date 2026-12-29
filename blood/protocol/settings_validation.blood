@@ -69,7 +69,7 @@ pub fn otlp_endpoint(text: str) -> Option<OtlpEndpoint> fails { Invalid } {
     let host = for h in ["127.0.0.1", "localhost", "[::1]"] {
         if authority.starts_with(h) { break h.clone() }
     } else { fail Invalid { message: local.clone() } }
-    let port: u64 = 4318
+    let port = PORT.to_u64()
     if authority.len() > host.len() {
         if authority.byte(host.len()) != ':' { fail Invalid { message: local.clone() } }
         let digits = authority[host.len() + 1..authority.len()].clone()

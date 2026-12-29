@@ -268,3 +268,5 @@ pub enum Reply {
         assignments: Map<str, Vec<Level>>,
     },
 }
+
+pub const PORT: u16 = 4318
