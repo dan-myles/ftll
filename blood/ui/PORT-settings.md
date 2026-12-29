@@ -7,11 +7,11 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
 | settings/navigation.rs | settings_view | Directory and search work. History, tab layout and focus restoration differ. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
-| settings/view/preferences.rs | settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Device persistence, language and shortcut editing missing. |
-| settings/view/notifications.rs | settings_view | Schema controls only. Custom quiet hours, permissions and delivery preview missing. |
+| settings/view/preferences.rs | settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Host must connect device storage. Language and shortcut editing missing. |
+| settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. Permissions, time format and delivery preview differ. |
 | settings/view/boat.rs | settings_boat | Status, limits, scoped key entry and disconnect confirmation. Account site, spend breakdown and rental management missing. |
 | settings/view/catalog.rs | settings_catalog, settings_view | Schema fields and list editors. Discovery and model suggestions missing. |
-| settings/view/machines.rs | settings_fleet | Machine targets, network reach, fixed policy and diagnoses. Rename, removal and SSH controls missing. |
+| settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pairing shortcut and machine tile details missing. |
 | settings/view/projects.rs | settings_fleet | Per-project swarms and inbound messages. Remaining project-specific controls missing. |
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. Live key submission and sign-in missing. |
 | settings/accounts_view.rs | settings_vault | Rows, per-machine application state and version-matched meters. Expiry and reset times missing. |
@@ -25,9 +25,9 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/scenes.rs | settings_scenes, settings_service_scenes | All requested reference names render. Fixtures and data density differ. |
 | settings/secrets.rs | settings_vault | Masked entry, replacement, removal and store messages. Store switching and recovery missing. |
 | settings/secrets/access.rs | settings_access | Create scope, policy edit and recent use. Audit drill-down and dates missing. |
-| settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Connection status and dedicated detail view missing. |
+| settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Dedicated detail page available. Connection status missing. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
-| settings/this_mac.rs | settings_fleet | Role and backups. Service, migration, disconnect and uninstall workflows missing. |
+| settings/this_mac.rs | settings_fleet | Role, CLI installation request and backups. Service, migration, disconnect and uninstall workflows missing. |
 | settings/tools.rs | settings_tools | Add, edit with revision, delete, assign by level, test and send to Executor. Broker details and new-server initial loadout assignment incomplete. |
 | settings/updates.rs | settings_services | Check, release notes, install and errors. Scheduling and host update missing. |
 | settings/updates/fleet.rs | settings_services | Participant progress and retry. Live event stream and consent missing. |
@@ -51,15 +51,15 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 
 The shell routes PreferenceAction through Msg.Preferences. The scripted service uses Client.preferences and is confined to scene files. After a Shell snapshot, Area.Settings sends typed requests through the asynchronous desktop client. It tracks per-window serials, ignores superseded reads, checks the returned revision, level and value on writes and refreshes after a refused write. It requests the roster, network, diagnostics, accounts, usage, imports, secret overview and policies, Slack directory, updates, backups and MCP. Availability depends on the Construct handlers. No live machine was contacted.
 
-The host needs to confirm the chosen local role and call setup_local_ready after starting the Construct. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. Host discovery, pairing, start at login, device storage, sign-in, credential submission, Boat, swarm changes and reconnect still need integration. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Native secure paste and explicit wipe on window teardown still need host support.
+The desktop calls start_preferences once per live window. Drain take_preferences each turn by move. Map each PreferenceEffect to its worker using the window, serial and device revision. Deliver preference_result or preference_failed to the same window. Call close_preferences before discarding a window. Never clone or replay a pairing link. The first request loads only device settings. StartLocal is sent only after a local role choice. Its Connected reply invokes setup_local_ready. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. Device storage, CLI installation, discovery, pairing, start at login, reconnect and offline send need the desktop worker bindings. Live sign-in, key submission and Boat key entry need a secure client path. Fleet, queue and hub subscriptions provide the authoritative state for machine roles, notification pauses and swarm changes. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Native secure paste and the window teardown hook need host support.
 
 The tour uses design.tour_picture and design.topology. The host must read setup_illustration and call mount_setup with window-local image handles per slide. It can supply design.sand frames through setup_launch_frame. Motion playback and host registration remain missing. No filesystem calls belong in this package. The masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
 
-In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring a doctor report after Back and importing only a selected account. The Rust workspace checks passed.
+In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. The Rust workspace checks passed.
 
-A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.638 ms and maximum 1.053 ms. For 100 typing events in slack.project the 95th percentile was 0.676 ms and maximum 0.826 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
+A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.473 ms and maximum 1.333 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.738 ms and maximum 0.971 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
 The render pass used a temporary copy of the desktop host to load the bundled design images, upload the first link frame and call mount_setup. The normal desktop does not yet upload these assets. The launch capture shows the settled welcome screen. The 130 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
@@ -71,17 +71,17 @@ The render pass used a temporary copy of the desktop host to load the bundled de
 | client-upgrade-installing | 7.84 | 8.65 | Banner and pairing layout, status copy |
 | client-upgrade-join | 7.1 | 6.86 | Banner and pairing layout, status copy |
 | client-upgrade-staged | 10.96 | 11.3 | Banner and pairing layout, status copy |
-| client-upgrade-thread | 10.78 | 11.91 | Banner and pairing layout, status copy |
-| conn-back | 9.42 | 10.55 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-card | 13.76 | 25.81 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-client | 8.85 | 10.02 | Sidebar, route card, thread fixtures and recovery banner |
+| client-upgrade-thread | 10.79 | 11.92 | Banner and pairing layout, status copy |
+| conn-back | 9.43 | 10.56 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-card | 13.77 | 25.81 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-client | 8.86 | 10.02 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-connecting | 9.14 | 9.62 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here | 8.84 | 10.01 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here-card | 13.54 | 25.68 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-offline | 10.39 | 11.78 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-reconnecting | 10.54 | 11.92 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay | 8.86 | 10.02 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay-card | 13.81 | 25.89 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here | 8.85 | 10.02 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here-card | 13.55 | 25.68 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-offline | 10.4 | 11.79 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-reconnecting | 10.55 | 11.92 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay | 8.87 | 10.03 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay-card | 13.82 | 25.9 | Sidebar, route card, thread fixtures and recovery banner |
 | ob-account-usage | 9.09 | 8.61 | Provider choices, subscription sheets, meter detail |
 | ob-accounts | 9.21 | 8.71 | Provider choices, subscription sheets, meter detail |
 | ob-accounts-browser | 6.44 | 5.97 | Provider choices, subscription sheets, meter detail |
@@ -140,7 +140,7 @@ The render pass used a temporary copy of the desktop host to load the bundled de
 | ob-tour-swarm | 4.84 | 5.3 | Illustration position, notes, type and navigation |
 | ob-welcome | 7.77 | 7.28 | Topology scale, background, title bar and copy |
 | ob-welcome-starting | 6.49 | 5.73 | Topology scale, background, title bar and copy |
-| offline | 9.35 | 10.57 | Thread fixtures and queue controls |
+| offline | 9.36 | 10.58 | Thread fixtures and queue controls |
 | settings-account-usage | 11.3 | 12.16 | Account state, row actions, sheet geometry |
 | settings-accounts | 10.95 | 11.78 | Account state, row actions, sheet geometry |
 | settings-accounts-codex | 13.78 | 29.7 | Account state, row actions, sheet geometry |
@@ -154,12 +154,12 @@ The render pass used a temporary copy of the desktop host to load the bundled de
 | settings-diffs | 7.06 | 8.16 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs-split | 7.25 | 8.24 | Sidebar, tabs, type, controls and section spacing |
 | settings-directory | 11.93 | 26.83 | Sidebar, tabs, type, controls and section spacing |
-| settings-general | 7.8 | 8.73 | Sidebar, tabs, type, controls and section spacing |
-| settings-keybindings | 6.86 | 8.58 | Sidebar, tabs, type, controls and section spacing |
-| settings-machines | 9.41 | 10.88 | Machine list, network and role controls |
-| settings-machines-fixed | 9.89 | 11.34 | Machine list, network and role controls |
-| settings-notifications | 11.77 | 13.1 | Sidebar, tabs, type, controls and section spacing |
-| settings-notifications-hours | 11.84 | 13.28 | Sidebar, tabs, type, controls and section spacing |
+| settings-general | 7.66 | 8.59 | Sidebar, tabs, type, controls and section spacing |
+| settings-keybindings | 7.0 | 8.71 | Sidebar, tabs, type, controls and section spacing |
+| settings-machines | 7.6 | 8.87 | Machine list, network and role controls |
+| settings-machines-fixed | 7.95 | 9.21 | Machine list, network and role controls |
+| settings-notifications | 10.57 | 11.51 | Sidebar, tabs, type, controls and section spacing |
+| settings-notifications-hours | 10.63 | 12.0 | Sidebar, tabs, type, controls and section spacing |
 | settings-prices | 19.61 | 34.24 | Price sheet and underlying usage report |
 | settings-providers | 10.53 | 11.67 | Sidebar, tabs, type, controls and section spacing |
 | settings-providers-text | 10.53 | 11.76 | Sidebar, tabs, type, controls and section spacing |
@@ -175,8 +175,8 @@ The render pass used a temporary copy of the desktop host to load the bundled de
 | settings-sign-in-done | 14.13 | 30.63 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-failed | 14.17 | 30.82 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-paste | 13.81 | 29.36 | Sheet, provider metadata and challenge instructions |
-| settings-slack | 10.33 | 12.17 | Settings depth, picker and fields |
-| settings-slack-picker | 10.0 | 11.66 | Settings depth, picker and fields |
+| settings-slack | 9.58 | 11.48 | Settings depth, picker and fields |
+| settings-slack-picker | 9.81 | 11.42 | Settings depth, picker and fields |
 | settings-source-control | 7.65 | 9.35 | Sidebar, tabs, type, controls and section spacing |
 | settings-subscriptions | 14.74 | 19.27 | Sidebar, tabs, type, controls and section spacing |
 | settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |

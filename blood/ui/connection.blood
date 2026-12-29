@@ -95,6 +95,7 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
             load_service(mut p)
         }
         .Retry => {
+            if p.host.active { p.host.ask(.Reconnect, .Reconnect); return }
             let reply = Client.preferences(.Reconnect, p) catch { Unavailable { reason } => { p.error = move reason; return } }
             let .Connected(name) = reply else { p.error = "Could not reconnect."; return }
             let route = p.connection.route
@@ -110,6 +111,7 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
         .SendLater => {
             let .Some(unsent) = p.connection.unsent else { return }
             let request: PreferenceRequest = .Resend(unsent.request.clone(), unsent.command.clone(), .WhenOnline { ttl: WAIT_FOR_MACHINE_MS })
+            if p.host.active { p.host.ask(move request, .Resend(unsent.request.clone())); return }
             let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
             if reply is .Queued(id) && id == unsent.request {
                 p.connection.receipt = "1 message queued for ${unsent.machine}."

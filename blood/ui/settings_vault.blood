@@ -207,6 +207,11 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 let link = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
                 clear_vault(mut p.vault)
                 if !link.starts_with("ftll://") || link.len() <= 7 { link.zeroize(); p.error = "Enter a pairing link."; return }
+                if p.host.active {
+                    p.setup.busy = "Connecting"
+                    p.host.ask(.PairLink(ftll.protocol.credential.Secret.new(move link)), .Join(""))
+                    return
+                }
                 let request: PreferenceRequest = .PairLink(ftll.protocol.credential.Secret.new(move link))
                 let reply = try Client.preferences(request, p)
                 match move request { .PairLink(secret) => secret.zeroize(), _ => () }

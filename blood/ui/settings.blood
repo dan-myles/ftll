@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    host: PreferenceHost = PreferenceHost {}
     remote: RemoteSettings = RemoteSettings {}
     configure_slack: bool = false
     paused: Option<i64> = .None
@@ -44,6 +45,8 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    LoadDevice
+    InstallCli
     Pause(Option<i64>)
     Provision(ftll.protocol.provision.Command)
     Provider(ftll.protocol.provider.Command)
@@ -101,6 +104,7 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    InstallCli
     ConfigureSlack
     Pause(i64)
     Boat(BoatAction)
@@ -175,6 +179,14 @@ fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value
         }
         .Settings(.Set { key: key.clone(), level: p.level.clone(), value: value.clone(), expect: .Some(p.synced.rev) })
     }
+    if p.host.active && d.scope == .Device {
+        if !p.host.loaded { p.host.ask(.LoadDevice, .Read); p.error = "Wait for this device to load."; return }
+        if p.host.saving { p.error = "Wait for the previous change."; return }
+        p.host.saving = true
+        p.error = ""
+        p.host.ask(move request, .Write(key.clone(), value.clone(), p.device.rev))
+        return
+    }
     if p.remote.live && request is .Settings(command) {
         if !p.remote.loaded { p.error = "Wait for settings to load."; return }
         if p.remote.saving { p.error = "Wait for the previous change."; return }
@@ -213,6 +225,13 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         login_update(mut p, .Cancel)
     }
     match move action {
+        .InstallCli => {
+            if p.host.active && !p.host.installing {
+                p.error = ""
+                p.host.installing = true
+                p.host.ask(.InstallCli, .Install)
+            }
+        }
         .ConfigureSlack => { p.configure_slack = !p.configure_slack; p.refresh_rows() }
         .Pause(minutes) => pause_notifications(mut p, app.now_ms, minutes)
         .Boat(event) => boat_update(mut p, move event)

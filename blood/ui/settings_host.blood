@@ -1,0 +1,166 @@
+namespace ftll.ui
+
+// The window moves each effect exactly once to its host. Only routing and
+// confirmation metadata remains here while the device worker is running.
+pub struct PreferenceEffect {
+    pub serial: u64
+    pub request: PreferenceRequest
+    pub revision: u64
+}
+
+impl Show for PreferenceEffect {
+    fn show(_x: Self, mut s: str) { s.push("Preference effect (redacted)") }
+}
+
+pub enum PreferenceWait {
+    Read
+    Write(str, Option<std.json.Value>, u64)
+    Local
+    Nearby
+    Phrase(str)
+    Join(str)
+    Cancel
+    Login
+    Reconnect
+    Resend(ftll.protocol.RequestId)
+    Install
+}
+
+pub struct HostCall {
+    request: PreferenceRequest
+    wait: PreferenceWait
+    generation: u64
+}
+
+pub struct PreferenceHost {
+    active: bool = false
+    loaded: bool = false
+    saving: bool = false
+    installing: bool = false
+    installed: bool = false
+    generation: u64 = 0
+    calls: Vec<HostCall> = []
+    pending: Map<u64, PreferenceWait> = Map.new()
+    attempts: Map<u64, u64> = Map.new()
+}
+
+pub fn start_preferences(mut app: App) {
+    if app.preferences.host.active { return }
+    app.preferences.host.active = true
+    app.preferences.host.ask(.LoadDevice, .Read)
+}
+
+fn PreferenceHost.ask(mut host: PreferenceHost, move request: PreferenceRequest, move wait: PreferenceWait) {
+    host.calls.push(HostCall { request, wait, generation: host.generation })
+}
+
+priv fn setup_wait(wait: PreferenceWait) -> bool {
+    wait is .Local || wait is .Nearby || wait is .Phrase || wait is .Join || wait is .Login
+}
+
+pub fn take_preferences(mut app: App) -> Vec<PreferenceEffect> {
+    let effects: Vec<PreferenceEffect> = []
+    let calls = std.mem.replace(mut app.preferences.host.calls, [])
+    for call in move calls {
+        if setup_wait(call.wait) && call.generation != app.preferences.host.generation {
+            if move call.request is .PairLink(secret) { secret.zeroize() }
+            continue
+        }
+        app.serial += 1
+        let serial = app.serial
+        if setup_wait(call.wait) { app.preferences.host.attempts.insert(serial, app.preferences.host.generation) }
+        let revision = if call.wait is .Write(_, _, expected) { expected } else { app.preferences.device.rev }
+        app.preferences.host.pending.insert(serial, move call.wait)
+        effects.push(PreferenceEffect { serial, request: move call.request, revision })
+    }
+    move effects
+}
+
+priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
+    let .Some(wait) = p.host.pending.remove(serial) else { return .None }
+    if setup_wait(wait) {
+        if p.host.attempts.remove(serial) != .Some(p.host.generation) || !p.setup.open { return .None }
+        p.setup.busy = ""
+    }
+    if wait is .Write { p.host.saving = false }
+    if wait is .Install { p.host.installing = false }
+    .Some(move wait)
+}
+
+pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
+    let .Some(wait) = awaited(mut app.preferences, serial) else { return }
+    if wait is .Write { app.preferences.host.ask(.LoadDevice, .Read) }
+    if wait is .Cancel { return }
+    app.preferences.error = if wait is .Join || wait is .Phrase { "Could not join. Ask for a new pairing request." } else { move reason }
+}
+
+pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply) {
+    let .Some(wait) = awaited(mut app.preferences, serial) else {
+        if move reply is .Phrase(words) { words.zeroize() }
+        return
+    }
+    if reply is .Device(values) && (wait is .Read || wait is .Write) {
+        if wait is .Write(key, value, expected) {
+            if values.rev <= expected || values.rev < app.preferences.device.rev || values.get(key, .Global) != value {
+                app.preferences.error = "This device did not confirm the change."
+                app.preferences.host.ask(.LoadDevice, .Read)
+                return
+            }
+        }
+        if values.rev < app.preferences.device.rev { return }
+        app.preferences.host.loaded = true
+        app.preferences.device = values.clone()
+        let system = app.preferences.system ?? SystemAppearance { dark: app.theme.dark, scale: app.theme.text_scale, reduced: app.theme.reduced_motion }
+        apply_appearance(mut app.theme, mut app.preferences, system)
+        return
+    }
+    if wait is .Cancel { return }
+    match move reply {
+        .Connected(name) if wait is .Local && !name.is_empty() => setup_local_ready(mut app, name.clone())
+        .Nearby(names) if wait is .Nearby => {
+            app.preferences.setup.nearby = names.clone()
+            app.preferences.setup.selected = 0
+            app.preferences.setup.pairing = true
+        }
+        .Phrase(words) => {
+            if wait is .Phrase(name) && app.preferences.setup.nearby.get_cloned(app.preferences.setup.selected) == .Some(name.clone()) && std.text.split_whitespace(words).len() == 6 {
+                app.preferences.setup.phrase = words.clone(); words.zeroize()
+            } else { words.zeroize(); app.preferences.error = "Ask for a new pairing request." }
+        }
+        .Connected(name) if wait is .Join(expected) && !name.is_empty() && (expected.is_empty() || expected == name) => {
+            app.preferences.construct = name.clone()
+            app.preferences.local = false
+            app.preferences.setup.pairing = false
+            app.preferences.setup.step = .Done
+        }
+        .Connected(name) if wait is .Reconnect && !name.is_empty() => {
+            app.preferences.construct = name.clone()
+            app.preferences.connection.generation += 1
+            app.preferences.connection.phase = .Connected
+            app.preferences.connection.reason = ""
+        }
+        .Queued(id) if wait is .Resend(expected) && id == expected => {
+            if app.preferences.connection.unsent is .Some(item) && item.request == id {
+                app.preferences.connection.receipt = "1 message queued for ${item.machine}."
+                app.preferences.connection.unsent = .None
+            }
+        }
+        .Completed if wait is .Login => app.preferences.setup.login = false
+        .Completed if wait is .Install => app.preferences.host.installed = true
+        _ => {
+            if wait is .Write { app.preferences.host.ask(.LoadDevice, .Read) }
+            app.preferences.error = "The device did not confirm the change. Try again."
+        }
+    }
+}
+
+// The desktop calls this before discarding a window or replacing its identity.
+pub fn close_preferences(mut app: App) {
+    clear_vault(mut app.preferences.vault)
+    app.preferences.setup.phrase.zeroize()
+    let calls = std.mem.replace(mut app.preferences.host.calls, [])
+    for call in move calls {
+        if move call.request is .PairLink(secret) { secret.zeroize() }
+    }
+    app.preferences.host = PreferenceHost {}
+}

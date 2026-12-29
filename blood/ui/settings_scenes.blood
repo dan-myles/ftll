@@ -94,11 +94,11 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         p.page = .Machines
         p.fleet.admin = true
         p.fleet.loaded = true
-        for name in ["Iris", "studio", "pi"] {
+        for host in ["Iris", "studio", "pi"] {
             p.fleet.machines.push(ftll.protocol.machine.Machine {
-                id: ftll.protocol.MachineId { value: name.clone() }, name: name.clone(),
-                os: if name == "Iris" { "macOS" } else { "Linux" }, arch: "arm64", software: "FTLL",
-                log: ftll.protocol.LogId { value: name.clone() }, status: if name == "pi" { .Offline } else { .Online }, last_seen: 0
+                id: ftll.protocol.MachineId { value: host.clone() }, name: host.clone(),
+                os: if host == "Iris" { "macOS" } else { "Linux" }, arch: "arm64", software: "FTLL",
+                log: ftll.protocol.LogId { value: host.clone() }, status: if host == "pi" { .Offline } else { .Online }, last_seen: 0
             })
         }
         p.fleet.network = .Some(ftll.protocol.machine.Network { transport: "tcp", reach: .Some(.ThisMachine),
