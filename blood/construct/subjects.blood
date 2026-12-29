@@ -119,3 +119,15 @@ pub fn Subjects.run_job(subjects: Subjects, subject: str, job: str) needs { Hand
     }
     fail unsupported()
 }
+
+priv fn schedule_jobs(subjects: Subjects, jobs: std.sync.Channel<Task>, mut running: Map<(str,str),u64>, mut charges: Map<u64,str>, mut stamp: u64) {
+    for subject in subjects.all() {
+        for name in subject.jobs {
+            let key = (subject.name.clone(), name.clone())
+            if running.contains(key) { continue }
+            stamp += 1
+            let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Job { name: name.clone() }, notice: true }
+            if submit(jobs, mut charges, "background", move task) { running.insert(move key, stamp) }
+        }
+    }
+}

@@ -15,3 +15,14 @@ test "watching a terminal is read access and opening one needs operate" {
     assert required(std.json.Value.parse(r#"{"kind":"terminal_attach"}"#)?)? == "read"
     assert required(std.json.Value.parse(r#"{"kind":"terminal_attach","open":{}}"#)?)? == "operate"
 }
+
+test "outside callers cannot create or promote Construct scratch projects" {
+    let owner = Caller.Owner
+    let device = Caller.Device { id: "paired", scopes: ["read","operate","admin"] }
+    for tag in ["scratch.create","project.promote"] {
+        let request = std.json.Value.parse("{\"kind\":\"command\",\"command\":\"$tag\"}")?
+        assert required(request)? == "operate"
+        assert (try owner.allow(request)) is .Err(Rejected { code: "bad_request", .. })
+        assert (try device.allow(request)) is .Err(Rejected { code: "bad_request", .. })
+    }
+}

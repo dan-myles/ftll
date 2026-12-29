@@ -22,8 +22,10 @@ names. This keeps construct independent of the feature packages.
 - List event tags in `events`. Each name from `subjects.listeners(tag)`
   gets Work.Event with source log, sequence and encoded event. Deduplicate
   durable effects by source log and sequence.
-- List background tasks in `jobs`. The host starts Work.Job by name in
-  its task scope after recovery. Event and job results carry no reply body.
+- List background tasks in `jobs`. The listener offers each Work.Job once
+  per second. It skips a tick if the same subject and job are still running.
+  Run recovery before starting the listener. Jobs share the bounded handler
+  pool and receive Live. Event and job results carry no reply body.
   Keep database claims atomic and network waits outside write transactions.
 
 Pass the registered subjects to `open(path, subjects)` and move them into
@@ -32,9 +34,9 @@ host layer for `Handlers` and `std.tasks.PoolTasks` around
 `listener.listen(db, mut socket)`. A host with
 only core routes can provide `Handlers.Unavailable`, which rejects extensions.
 The command JSON includes the request's `kind` discriminator. Use
-`subjects.publish(log, record)` after committing an event and
-`subjects.run_job(subject, name)` for each registered task. The host owns
-event cursors and task lifetime.
+`subjects.publish(log, record)` after committing an event for event delivery.
+The host owns event cursors. Use `subjects.run_job(subject, name)` only for
+standalone invocation without the listener.
 
 ## Handler concurrency contract
 

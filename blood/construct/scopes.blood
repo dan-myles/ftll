@@ -170,4 +170,10 @@ pub fn Caller.allow(caller: Caller, request: std.json.Value) fails { Rejected } 
             fail Rejected { code: "forbidden", message: "This request needs the $scope scope" }
         }
     }
+    if field(request, "kind")? == "command" {
+        let tag = field(request, "command")?
+        if tag == "scratch.create" || tag == "project.promote" {
+            fail Rejected { code: "bad_request", message: "Only Construct makes scratch projects; add a git repository instead." }
+        }
+    }
 }

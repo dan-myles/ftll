@@ -46,7 +46,7 @@ priv fn handler(live: Live, jobs: std.sync.Channel<Task>, results: std.sync.Chan
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }
-        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, blob: task.blob.clone(), frame }
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, refresh: !(task.work is .Job { .. }), blob: task.blob.clone(), frame }
         if results.send(move done) is .Err(_) { return }
         wake.wake()
     }
@@ -114,6 +114,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
     // connection must not let one device occupy all available handlers.
     let charges: Map<u64, str> = Map.new()
     let pending: Map<(u64, u64), (u64, u64)> = Map.new()
+    let running: Map<(str, str), u64> = Map.new()
     loop {
         let events = host.wait(socket, listener.identity, welcome, refresh) { raw => peek_byte(raw) }?
         bridge_events(mut transport, bridge, mut events) { key, token, relay =>
@@ -200,6 +201,13 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             let .Ok(done) = results.try_recv() else { break }
             defer erase_input(.Frame(move done.frame))
             let _ = charges.remove(done.stamp)
+            if done.notice {
+                let finished: Option<(str,str)> = .None
+                for job in running.keys_view() {
+                    if running.lookup(job) == .Some(done.stamp) { finished = .Some(job.clone()); break }
+                }
+                if finished is .Some(key) { let _ = running.remove(key) }
+            }
             if done.refresh { state.fleet = .None; state.revision += 1 }
             if done.notice { continue }
             let key = (done.slot, done.id)
@@ -227,6 +235,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             sweep = now + 30000000000
         }
         if now >= refresh {
+            schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)
             reload_listener(mut host, mut socket, mut listener, bridge)
             let expired: Vec<(u64, u64)> = []
             for key in pending.keys_view() {
