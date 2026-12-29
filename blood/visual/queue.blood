@@ -1,0 +1,59 @@
+namespace ftll.visual
+
+pub fn style_version() -> u64 {
+    let version: u64 = 14695981039346656037
+    for s in [SHEET,DARK,LIGHT,"blood-svg-coretext-1"] {
+        for i in 0..s.len() { version = (version ^ s.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    }
+    version
+}
+
+pub linear struct Job {
+    priv clean: Clean,priv theme: Theme,priv width: u64,priv until: u64,
+    priv reply: std.sync.Sink<Result<Png,Error>>,
+}
+
+pub fn renderer() -> std.sync.Channel<Job> { std.sync.Channel.new<Job>(16) }
+
+priv fn discard_job(move job: Job) {
+    let Job { clean: _,theme: _,width: _,until: _,reply } = job
+    std.sync.Sink.release(move reply)
+}
+
+pub fn release(move r: std.sync.Channel<Job>) {
+    let jobs = move r
+    std.sync.Channel.close_drain(move jobs) { move job => discard_job(move job) }
+}
+
+// Run one worker per long-lived fork. The host owns the task scope and the fonts.
+pub fn worker(r: std.sync.Channel<Job>,sans: [u8],mono: [u8]) needs { Typography } {
+    loop {
+        let job: Job = try { r.recv()? } catch { std.sync.ChannelClosed {} => break }
+        let Job { clean,theme,width,until,reply } = job
+        defer std.sync.Sink.release(move reply)
+        if std.perf.now_ns() >= until { continue }
+        let result = try render_blocking(clean,theme,width,sans,mono)
+        let _ = reply.try_send(move result)
+    }
+}
+
+pub fn render(r: std.sync.Channel<Job>,clean: Clean,theme: Theme,width: u64) -> Png fails { Error } {
+    let until = std.perf.now_ns()+10000000000
+    let output = std.sync.Channel.new<Result<Png,Error>>(1)
+    defer std.sync.Channel.release(move output)
+    let job = Job { clean: clean.clone(),theme,width,until,reply: output.sink() }
+    match move r.try_send(move job) {
+        .Ok(_) => (),
+        .Err(.Full { item } | .Closed { item }) => {
+            discard_job(move item)
+            fail .Busy
+        },
+    }
+    let now = std.perf.now_ns()
+    if now >= until { fail .TooSlow }
+    match output.recv_timeout(until-now) {
+        .Ok(.Ok(png)) => png.clone(),
+        .Ok(.Err(e)) => fail e,
+        .Err(_) => fail .TooSlow,
+    }
+}

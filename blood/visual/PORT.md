@@ -6,7 +6,7 @@
 | assets/ftll.css, assets/tokens-dark.css, assets/tokens-light.css | styles.blood |
 | src/lib.rs, src/page.rs, src/chart.rs | page.blood |
 | src/sanitize.rs | sanitize.blood, sanitize_tests.blood |
-| src/render.rs | layout.blood, render.blood |
+| src/render.rs | layout.blood, render.blood, queue.blood |
 | src/svgtext.rs | layout.blood, text.blood |
 | examples/fixtures.rs | examples/fixtures.blood |
 | examples/spike.rs | dropped, Blitz feasibility measurement |
@@ -21,5 +21,8 @@ existing .snaps directory.
 Differences from Blitz include stricter markup rejection, no style blocks,
 no images, approximate line breaks, table columns and font weights, and limited
 support for CSS and transformed SVG labels. Browser export retains inline styles.
-Pending work includes cache versioning, a bounded worker queue and the caller
-deadline. Width, height, pixels, element count, bytes and depth are bounded.
+Width, height, pixels, element count, bytes and depth are bounded. Use
+style_version for the Blood cache. Call renderer(), fork worker with the two
+font buffers, and submit through render. The channel queues 16 jobs and a
+caller waits at most ten seconds. A timed-out native call finishes on its
+worker. Close the channel before joining workers, then release it.

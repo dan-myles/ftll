@@ -3,7 +3,7 @@ namespace ftll.visual
 pub const MAX_HTML: u64 = 61440
 pub const MAX_ELEMENTS: u64 = 20000
 @derive(Copy, Eq)
-pub enum Error { Size, Depth, Malformed, Forbidden, Render, Width }
+pub enum Error { Size, Depth, Malformed, Forbidden, Render, Width, Busy, TooSlow }
 pub struct Clean { priv body: str }
 
 priv fn permitted(name: str) -> bool {

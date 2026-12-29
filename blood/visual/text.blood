@@ -1,6 +1,6 @@
 namespace ftll.visual
 
-pub extern service Typography {
+pub shareable extern service Typography {
     fn data(allocator: u64, @ptr bytes: [u8], length: u64) -> u64 = "CFDataCreate"
     fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
     fn font(provider: u64) -> u64 = "CGFontCreateWithDataProvider"
