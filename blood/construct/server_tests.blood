@@ -159,7 +159,7 @@ test "live-only commands reject delayed delivery before subject dispatch" {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let listener = Listener.open(tmp.path(), ftll.link.Endpoint { host: "127.0.0.1", port: 43765 }, "home")?
-        let tags: Vec<str> = ["account.list", "secret.create", "config.status"]
+        let tags: Vec<str> = ["account.list", "secret.create", "config.status", "tool.secret_answer"]
         listener.subjects.register(Subject { name: "vault", commands: tags.clone(), events: [], jobs: [], steps: [] })?
         let session = Session { slot: 1, caller: .Owner, name: "local", satellite: false, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW) }
         for tag in tags {
@@ -172,5 +172,49 @@ test "live-only commands reject delayed delivery before subject dispatch" {
             assert refused
         }
         assert outbox_state(db, "r")?.is_none()
+    }
+}
+
+test "project moves honor swarm ownership and reorder joins online and queued machine replies" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        for name in ["a","b"] {
+            let log = "log_$name"
+            let mirror = ftll.store.open_mirror(mirror_path(dir,log)?,log,true)?
+            defer ftll.store.close(move mirror)
+            let event = std.json.decode<ftll.protocol.machine.Event>("{\"event\":\"machine.registered\",\"machine\":{\"id\":\"$name\",\"name\":\"work\",\"os\":\"macos\",\"arch\":\"aarch64\",\"software\":\"test\",\"log\":\"$log\",\"status\":\"online\",\"last_seen\":8}}")?
+            record_machine(db,event,8)?
+            let _ = db.execute("INSERT INTO mirrors(log,machine) VALUES(?1,?2)",[.Text(log.clone()),.Text(name.clone())])?
+            mirror.batch("INSERT INTO projects VALUES('p','/work','{}'); INSERT INTO threads VALUES('${name}1','p',0,'{}'),('${name}2','p',0,'{}')")?
+        }
+        let command = std.json.decode<ftll.protocol.Command>(r#"{"command":"thread.move_project","thread":"a1","project":"q","machine":"b"}"#)?
+        assert destination(db,dir,mut command)? == .Some("a")
+        db.batch("INSERT INTO hub_sessions(thread,project,machine,reason,at) VALUES('a1','p','a','start',1)")?
+        let refused = try { let _ = destination(db,dir,mut command)?; false } catch {
+            Rejected { code: "conflict", .. } => true
+            _ => ?
+        }
+        assert refused
+        assert move_owner(db,dir,"retired",.Some(ftll.protocol.MachineId { value: "b" }))? == "b"
+        let broker = Broker { sessions: Map.new(), feeds: Feeds.new() }
+        broker.feeds.links.insert("b",4)
+        let payload = std.bytes.of_str(r#"{"id":"order","request":{"kind":"command","command":"thread.reorder","threads":["b1","a2","gone","a1"]},"delivery":{"delivery":"when_online","ttl":60000}}"#)
+        let frames: Vec<ftll.link.Frame> = []
+        assert forward(mut broker,db,dir,3,7,60000,.Owner,payload,mut frames)?
+        assert broker.calls.len() == 2
+        let .Some(json) = db.optional("SELECT command FROM outbox WHERE request='order~a'",[])? else { fail ftll.store.Error.Invalid }
+        assert json.contains(r#"["a2","a1"]"#)
+        let online = std.json.decode_bytes<ftll.protocol.ClientRequest>(broker.calls[1].payload)?
+        assert online.id.value == "order~b" && broker.calls[1].generation == 4
+        collect(mut broker.calls,3,mut frames)
+        assert frames.is_empty() && broker.calls.len() == 2
+        broker.calls[1].result = .Some(error_frame(7,"conflict","busy"))
+        collect(mut broker.calls,3,mut frames)
+        assert frames.len() == 1 && frames[0] is .Error(7,_) && broker.calls.is_empty()
     }
 }

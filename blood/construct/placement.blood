@@ -41,18 +41,11 @@ priv fn checkout_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.Pro
     fail Rejected { code: "not_found", message: "No machine holds project ${project.value}" }
 }
 
-priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, project: ftll.protocol.ProjectId, model: Option<str>, wanted: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
-    let values = settings(db)?
-    let members: Vec<ftll.protocol.Repository> = []
-    if values.get(ftll.protocol.settings.REPOSITORIES, .Project { project: project.clone() }) is .Some(value) {
-        members = ftll.protocol.settings.repositories(value) catch { _ => fail bad_request() }
-        ftll.protocol.check_layout(project, members) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
-    }
-    let id = checkout_machine(db, dir, project, wanted, true, members)?
+priv fn pinned_model(values: ftll.protocol.settings.Values, id: str, project: ftll.protocol.ProjectId, model: Option<str>, moving: bool) -> Option<str> fails { Rejected } {
     let machine = ftll.protocol.MachineId { value: id.clone() }
     let pin = values.resolve("models.default", .Some(machine.clone()), .Some(project.clone()))
     let chosen = model.clone()
-    if chosen.is_none() && pin.source.is_some() { chosen = pin.value.as_str() }
+    if chosen.is_none() && pin.source.is_some() && (!moving || pin.source is .Some(.Project { .. })) { chosen = pin.value.as_str() }
     if chosen is .Some(name) {
         let pieces = name.split("/")
         if pieces.len() > 1 {
@@ -64,6 +57,35 @@ priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Comman
             }
         }
     }
+    chosen
+}
+
+priv fn move_owner(db: ftll.store.Db, dir: str, thread: str, source: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .Some(owner) = holder(db, dir, thread)? else {
+        if source is .Some(machine) { return machine.value.clone() }
+        fail Rejected { code: "not_found", message: "No such thread" }
+    }
+    let args: Vec<ftll.store.Value> = [.Text(thread.clone())]
+    let managed = db.integer("SELECT count(*) FROM hub_sessions WHERE thread=?1", args)? != 0
+    if !managed && db.integer("SELECT count(*) FROM sqlite_master WHERE name='captain_sessions'", [])? != 0 {
+        managed = db.integer("SELECT count(*) FROM captain_sessions WHERE thread=?1", args)? != 0
+    }
+    if !managed && db.integer("SELECT count(*) FROM sqlite_master WHERE name='tool_children'", [])? != 0 {
+        managed = db.integer("SELECT count(*) FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent JOIN hubs h ON h.project=s.project AND h.enabled=1 WHERE c.thread=?1", args)? != 0
+    }
+    if managed { fail Rejected { code: "conflict", message: "A swarm manages this thread. Move a standalone thread instead." } }
+    owner.machine.clone()
+}
+
+priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, project: ftll.protocol.ProjectId, model: Option<str>, wanted: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let values = settings(db)?
+    let members: Vec<ftll.protocol.Repository> = []
+    if values.get(ftll.protocol.settings.REPOSITORIES, .Project { project: project.clone() }) is .Some(value) {
+        members = ftll.protocol.settings.repositories(value) catch { _ => fail bad_request() }
+        ftll.protocol.check_layout(project, members) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+    }
+    let id = checkout_machine(db, dir, project, wanted, true, members)?
+    let chosen = pinned_model(values, id, project, model, false)?
     match command {
         .Core(.ThreadCreate { title, workspace, .. }) => {
             if workspace is .Repositories { .. } { fail bad_request() }
@@ -110,7 +132,12 @@ pub fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Comma
         return .Some(move id)
     }
     if command is .Core(.ProjectAttach { .. }) { fail bad_request() }
-    if command is .Core(.ThreadMoveProject { .. }) { fail unsupported() }
+    if command is .Core(.ThreadMoveProject { thread, project, model, machine }) {
+        let id = move_owner(db, dir, thread.value, machine)?
+        let chosen = pinned_model(settings(db)?, id, project, model, true)?
+        command = .Core(.ThreadMoveProject { thread: thread.clone(), project: project.clone(), model: chosen, machine: machine.clone() })
+        return .Some(move id)
+    }
     if !(command is .Core(_) || command is .Files(_)) { return .None }
     match command.target() {
         .Home => .Some(home_machine(machines(db)?, .None)?)

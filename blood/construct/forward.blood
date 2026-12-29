@@ -1,6 +1,7 @@
 namespace ftll.construct
 
 priv struct Call {
+    reorder: bool = false
     hub: Option<HubCall> = .None
     client: u64
     id: u64
@@ -57,10 +58,27 @@ priv fn forward_calls(mut calls: Vec<Call>, mut feed: Feed, input: Input, mut fr
 
 priv fn collect(mut calls: Vec<Call>, client: u64, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
+    let pending: Set<u64> = Set.new()
     for call in calls {
-        if call.client == client && now < call.expires && call.result is .Some(frame) { frames.push(frame.clone()) }
+        if call.client == client && call.reorder && call.result.is_none() && now < call.expires { let _ = pending.insert(call.id) }
     }
-    calls.retain { call => call.client != client || (call.result.is_none() && now < call.expires) }
+    let sent: Set<u64> = Set.new()
+    for call in calls {
+        if call.client != client || now >= call.expires || pending.contains(call.id) { continue }
+        if !call.reorder {
+            if call.result is .Some(frame) { frames.push(frame.clone()) }
+        } else if sent.insert(call.id) {
+            let result = ftll.link.Frame.Reply(call.id, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted)))
+            for part in calls {
+                if part.client == client && part.id == call.id && part.result is .Some(.Error(_, data)) {
+                    result = .Error(call.id, data.clone())
+                    break
+                }
+            }
+            frames.push(move result)
+        }
+    }
+    calls.retain { call => call.client != client || (now < call.expires && (call.result.is_none() || pending.contains(call.id))) }
 }
 
 priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id: u64, timeout: u32, caller: Caller, bytes: Vec<u8>, mut frames: Vec<ftll.link.Frame>) -> bool needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
@@ -78,6 +96,10 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
     let .Command(original) = request.request else { fail bad_request() }
     let checked = std.json.Value.parse(std.json.encode(request.request)) catch { _ => fail bad_request() }
     caller.allow(checked)?
+    if original is .Core(.ThreadReorder { threads }) {
+        reorder(mut state, db, dir, client, id, timeout, request, threads)?
+        return true
+    }
     let command = original.clone()
     let .Some(machine) = destination(db, dir, mut command)? else { return false }
     let key = request.id.value

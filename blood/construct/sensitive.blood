@@ -4,7 +4,7 @@ namespace ftll.construct
 // before handing it the command or looking for a route to a satellite.
 priv fn live_only(envelope: std.json.Value, tag: str) -> bool fails { Rejected } {
     let subject = if tag.starts_with("account.") { "accounts" }
-        else if tag.starts_with("secret.") { "secrets" }
+        else if tag.starts_with("secret.") || tag == "tool.secret_answer" { "secrets" }
         else if tag.starts_with("config.") { "configuration" }
         else { return false }
     if envelope.get_view("delivery") is .Some(policy) && !policy.is_null() && field(policy, "delivery")? != "now" {

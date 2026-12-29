@@ -1,0 +1,70 @@
+namespace ftll.construct
+
+// Resolve each mirror once. Rebuild the per-machine lists in the caller's
+// order, including duplicates, and skip missing or ambiguous owners.
+priv fn reorder_parts(db: ftll.store.Db, dir: str, threads: Vec<ftll.protocol.ThreadId>) -> Map<str,Vec<ftll.protocol.ThreadId>> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let wanted = std.json.encode(threads)
+    let pins: Map<str,str> = Map.new()
+    for r in db.query("SELECT thread,holder FROM transfer_moves WHERE thread IN (SELECT value FROM json_each(?1))", [.Text(wanted.clone())])? {
+        pins.insert(r[0].text()?, r[1].text()?)
+    }
+    let owners: Map<str,str> = Map.new()
+    for r in db.query("SELECT m.log,m.machine FROM mirrors m JOIN machines a ON a.id=m.machine AND m.log=a.json->>'$.log'", [])? {
+        let log = r[0].text()?
+        let mirror = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        for thread in mirror.strings("SELECT id FROM threads WHERE id IN (SELECT value FROM json_each(?1))", [.Text(wanted.clone())])? {
+            if pins.get_view(thread) is .Some(pin) && pin != log { continue }
+            let machine = if owners.contains(thread) { "" } else { r[1].text()? }
+            owners.insert(thread.clone(), move machine)
+        }
+    }
+    let parts: Map<str,Vec<ftll.protocol.ThreadId>> = Map.new()
+    for thread in threads {
+        let .Some(machine) = owners.get_view(thread.value) else { continue }
+        if machine.is_empty() { continue }
+        let list = parts.remove(machine) ?? []
+        list.push(thread.clone())
+        parts.insert(machine.to_owned(), move list)
+    }
+    parts
+}
+
+priv fn reorder(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id: u64, timeout: u32, request: ftll.protocol.ClientRequest, threads: Vec<ftll.protocol.ThreadId>) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let parts = reorder_parts(db, dir, threads)?
+    if parts.len() == 0 { fail Rejected { code: "not_found", message: "none of those threads exists" } }
+    if state.calls.len() + parts.len() > 1024 { fail Rejected { code: "internal", message: "Too many requests in flight. Try again later." } }
+    let names: Vec<str> = []
+    for machine in parts.keys_view() { names.push(machine.clone()) }
+    names.sort()
+    let expires = std.sys.Clock.now() + timeout.to_u64() * 1000000
+    let calls: Vec<Call> = []
+    for machine in names {
+        let suffix = if names.len() == 1 { "" } else { "~$machine" }
+        let key = "${request.id.value}$suffix"
+        let .Some(items) = parts.remove(machine) else { fail .Invalid }
+        let command = ftll.protocol.Command.Core(.ThreadReorder { threads: items.clone() })
+        let generation = state.feeds.links.lookup(machine)
+        let call = Call { client, id, generation: generation ?? 0, payload: [], entity: "machine:$machine", expires, reorder: true }
+        try {
+            if outbox_state(db,key)? is .Some(known) {
+                let _ = answer(known)?
+                call.result = .Some(.Reply(id,[]))
+            } else if generation.is_some() {
+                let outbound = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: key.clone() }, .Command(command.clone()))
+                call.payload = std.bytes.of_str(std.json.encode(outbound))
+            } else if request.policy() is .WhenOnline { ttl } {
+                if ttl > MAX_TTL.to_u64() { fail bad_request() }
+                let json = std.json.Value.parse(std.json.encode(command)) catch { _ => fail bad_request() }
+                let queued = enqueue(db,key,machine,json,.None,ttl.to_i64(),now_ms())?
+                let _ = answer(queued)?
+                call.result = .Some(.Reply(id,[]))
+            } else { fail Rejected { code: "unreachable", message: "$machine is offline." } }
+        } catch {
+            Rejected { code, message } => { call.result = .Some(error_frame(id,code,message)) }
+            _ => ?
+        }
+        calls.push(move call)
+    }
+    for call in calls { state.calls.push(call.clone()) }
+}
