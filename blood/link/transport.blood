@@ -147,15 +147,20 @@ pub fn Endpoint.connect(endpoint: Endpoint) -> std.os.Fd needs { std.sys.Net, st
 
 pub fn inherited(port: u16) -> Option<std.os.Fd> needs { std.sys.Env, std.os.Libc, std.sys.Net } fails { LinkError, std.os.Errno, std.sys.IoError } {
     if (std.sys.Env.var("FTLL_LISTEN_ON_STDIN") ?? "") != "1" { return .None }
-    let (dup_cloexec, accept_conn) = match std.os.target() {
-        .MacOs => (67i32, 2i32),
-        .Linux => (1030i32, 30i32),
+    let dup_cloexec = match std.os.target() {
+        .MacOs => 67i32,
+        .Linux => 1030i32,
         _ => fail .Protocol("inherited listeners need Unix"),
     }
     let fd = std.os.from_raw(std.os.Libc.fcntl(0, dup_cloexec, 3)?)
     errdefer std.sys.Net.close_quiet(move fd)
     let actual = std.sys.Net.local_port(fd)?
-    if actual == 0 || (port != 0 && port != actual) || std.os.get_option(fd, std.os.SOL_SOCKET, accept_conn)? == 0 {
+    // Darwin defines SO_ACCEPTCONN but rejects getsockopt for it. The
+    // first byte of TCP_CONNECTION_INFO is the TCP state (TCPS_LISTEN = 1).
+    let listening = if std.os.target() == .MacOs {
+        (std.os.get_option(fd, std.os.IPPROTO_TCP, std.os.TCP_CONNECTION_INFO)? & 0xff) == 1
+    } else { std.os.get_option(fd, std.os.SOL_SOCKET, 30)? != 0 }
+    if actual == 0 || (port != 0 && port != actual) || !listening {
         fail .Protocol("stdin is not listening on the requested port")
     }
     std.os.set_nonblocking(fd)?
