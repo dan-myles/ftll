@@ -1,16 +1,27 @@
 namespace ftll.client
 
 pub struct Store {
+    pub seq: Option<ftll.protocol.Seq> = .None
+    pub default_runtime_mode: ftll.protocol.RuntimeMode = .ApprovalRequired
+    pub agents: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    pub going: Map<ftll.protocol.ThreadId, Vec<ftll.protocol.RunId>> = Map.new()
     pub projects: Vec<ftll.protocol.Project> = []
     pub threads: Vec<ftll.protocol.Thread> = []
 }
 
 pub fn Store.reset(mut store: Store, move shell: ftll.protocol.ShellSnapshot) {
+    store.seq = .Some(shell.seq)
+    store.default_runtime_mode = shell.default_runtime_mode
+    store.agents.clear()
+    store.going.clear()
+    for id in shell.agents { store.agents.insert(id.clone(), true) }
     store.projects = move shell.projects
     store.threads = move shell.threads
 }
 
 pub fn Store.apply(mut store: Store, record: ftll.protocol.EventRecord) {
+    if store.seq is .Some(seq) && seq >= record.seq { return }
+    store.seq = .Some(record.seq)
     let .Core(event) = record.event else { return }
     match event {
         .ProjectAdded { project } | .ProjectUpdated { project } => {
@@ -23,23 +34,50 @@ pub fn Store.apply(mut store: Store, record: ftll.protocol.EventRecord) {
             store.forget(thread.id)
             store.threads.insert(0, thread.clone()) ?? ()
         }
-        .ThreadDeleted { thread } => store.forget(thread)
+        .ThreadDeleted { thread } => {
+            store.forget(thread)
+            let _ = store.agents.remove(thread)
+            let _ = store.going.remove(thread)
+        }
+        .ThreadLaunched { thread } => store.agents.insert(thread.clone(), true)
+        .DefaultRuntimeModeSet { mode } => store.default_runtime_mode = mode
+        .ProjectTrustSet { project, trust } => {
+            for i in 0..store.projects.len() {
+                if store.projects[i].id == project { store.projects[i].trust = trust; break }
+            }
+        }
+        .ThreadsReordered { threads } => {
+            let ranks: Map<ftll.protocol.ThreadId, u32> = Map.new()
+            for i in 0..threads.len() { ranks.insert(threads[i].clone(), i.to_u32()) }
+            for i in 0..store.threads.len() {
+                if ranks.lookup(store.threads[i].id) is .Some(rank) { store.threads[i].sidebar.set_rank(rank) }
+            }
+        }
+        .ItemUpserted | .ItemTextAppended => ()
         _ => {
             let .Some(id) = record.event.thread() else { return }
             for i in 0..store.threads.len() {
                 if store.threads[i].id != id { continue }
-                match event {
-                    .ThreadRenamed { title, .. } | .ThreadTitled { title, .. } => store.threads[i].title = title.clone()
-                    .ThreadStatusChanged { status, activity, .. } => {
-                        store.threads[i].status = status
-                        store.threads[i].activity = activity.clone()
-                    }
-                    .RunStarted { .. } => store.threads[i].status = .Running
-                    .RunFinished { .. } => store.threads[i].status = .Idle
-                    .ThreadRuntimeModeSet { mode, .. } => store.threads[i].runtime_mode = mode
-                    _ => return
+                let idle = false
+                if event is .RunStarted { run } {
+                    let runs = store.going.remove(id) ?? []
+                    runs.push(run.id.clone())
+                    store.going.insert(id.to_owned(), move runs)
                 }
+                if event is .RunFinished { run, .. } {
+                    let runs = store.going.remove(id) ?? []
+                    for j in 0..runs.len() {
+                        if runs[j] == run { let _ = runs.swap_remove(j) catch { std.NotFound {} => return }; break }
+                    }
+                    idle = runs.is_empty()
+                    if !idle { store.going.insert(id.to_owned(), move runs) }
+                }
+                if !change(mut store.threads[i], event, record.at, idle) { return }
                 store.threads[i].updated_at = record.at
+                if i != 0 {
+                    let row = store.threads.remove(i) catch { std.NotFound {} => return }
+                    store.threads.insert(0, move row) ?? ()
+                }
                 return
             }
         }
@@ -50,4 +88,53 @@ priv fn Store.forget(mut store: Store, id: ftll.protocol.ThreadId) {
     for i in 0..store.threads.len() {
         if store.threads[i].id == id { let _ = store.threads.remove(i) catch { std.NotFound {} => return }; return }
     }
+}
+
+// Only activity moves a thread to the top. Placement, unread and git
+// changes preserve the Construct's recency order.
+priv fn change(mut row: ftll.protocol.Thread, event: ftll.protocol.CoreEvent, at: i64, idle: bool) -> bool {
+    match event {
+        .ThreadRenamed { title, .. } | .ThreadTitled { title, .. } => {
+            row.title = title.clone()
+            row.sidebar.title_revision += 1
+            if event is .ThreadTitled { row.sidebar.title_source = .User }
+        }
+        .ThreadStatusChanged { status, activity, .. } => {
+            if activity.is_some() {
+                if row.status == .Running { row.activity = activity.clone() }
+                return false
+            }
+            row.activity = .None
+            row.status = status
+        }
+        .RunStarted { .. } => { row.status = .Running; row.activity = .None; row.sidebar.wake() }
+        .RunFinished { outcome_, .. } => {
+            if idle { row.status = ftll.protocol.ThreadStatus.after(outcome_) }
+            row.activity = .None
+            row.sidebar.run_finished(outcome_)
+        }
+        .ThreadRuntimeModeSet { mode, .. } => row.runtime_mode = mode
+        .ThreadPermissionsGranted { grants, .. } => { for grant in grants { row.grants.push(grant.clone()) } }
+        .ThreadPermissionRevoked { grant, .. } => {
+            let grants = std.mem.replace(mut row.grants, [])
+            for held in move grants { if held != grant { row.grants.push(move held) } }
+        }
+        .ThreadPlaced { place, .. } => { row.sidebar.place(place, at); return false }
+        .ThreadUnreadSet { unread, .. } => { row.sidebar.unread = unread; return false }
+        .ThreadGroupSet { group, .. } => { row.group = group.clone(); return false }
+        .ThreadPrLinked { pr, .. } | .ThreadPrUpdated { pr, .. } => { row.pr = .Some(pr.clone()); return false }
+        .ThreadPrUnlinked { .. } => { row.pr = .None; return false }
+        .ThreadLoginChanged { login, .. } => { row.login = .Some(login.clone()); return false }
+        .ThreadIssueSet { issue, .. } => { row.issue = issue.clone(); return false }
+        .ThreadResumeSet { resume, .. } => { row.resume_at = resume; return false }
+        .ThreadWorktreeParked { branch, .. } => {
+            if std.mem.replace(mut row.workspace, .None) is .Some(workspace) {
+                workspace.parked = branch.clone()
+                row.workspace = .Some(move workspace)
+            }
+            return false
+        }
+        _ => return false
+    }
+    true
 }

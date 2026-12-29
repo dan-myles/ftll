@@ -1,0 +1,41 @@
+namespace ftll.client
+
+// The host's handle survives reconnect. Each subscription on the wire gets
+// a fresh ID so an old notification cannot update a replacement view.
+priv fn follow(mut live: Session, stream: ftll.link.Stream, handle: u64, request: ftll.protocol.PlainRequest) needs {
+    std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock
+} fails { ftll.link.LinkError } {
+    let id = plain(mut live, stream, request.clone(), .Follow(handle))?
+    live.subscriptions.insert(move id, .Feed(handle))
+}
+
+priv fn unfollow(mut state: State, mut live: Session, stream: ftll.link.Stream, handle: u64) needs {
+    std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock
+} fails { ftll.link.LinkError } {
+    let _ = state.feeds.remove(handle)
+    for id in live.subscriptions.keys() {
+        if live.subscriptions.get_view(id) is .Some(.Feed(key)) && key == handle {
+            let _ = live.subscriptions.remove(id)
+            let _ = plain(mut live, stream, .Unsubscribe { subscription: id.clone() }, .Resize)?
+        }
+    }
+}
+
+priv fn feed_item(mut state: State, handle: u64, move item: ftll.protocol.StreamItem, out: std.sync.Channel<Update>) fails { ftll.link.LinkError } {
+    let .Some(request) = state.feeds.remove(handle) else { return }
+    let done = false
+    match item {
+        .Plain(.Grep { value }) => done = value.done.is_some()
+        .Canvas(change) => {
+            let .SubscribeCanvas { conversation, .. } = request else { fail .Protocol("Unexpected canvas event") }
+            let revision = match change {
+                .Snapshot { document, .. } => document.revision
+                .Patch { patch, .. } => patch.revision
+            }
+            request = .SubscribeCanvas { conversation: conversation.clone(), after: .Some(revision) }
+        }
+        _ => ()
+    }
+    if !done { state.feeds.insert(handle, move request) }
+    emit(out, .Feed(handle, move item))?
+}

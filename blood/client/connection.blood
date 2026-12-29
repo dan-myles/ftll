@@ -7,6 +7,10 @@ pub struct Origin {
 }
 
 pub enum Op {
+    Follow(u64, ftll.protocol.PlainRequest)
+    Unfollow(u64)
+    ListTerminals(Origin)
+    CloseTerminal(Origin, ftll.protocol.TerminalId)
     Observe(Watch)
     Stop(Watch)
     ScreenInput(str, ftll.protocol.fleet.Input)
@@ -19,6 +23,8 @@ pub enum Op {
 }
 
 pub enum Update {
+    Feed(u64, ftll.protocol.StreamItem)
+    FeedStopped(u64, str)
     Screen(str, Vec<u8>)
     Stage(ftll.protocol.ThreadId, ftll.protocol.SceneDown)
     Ended(Watch)
@@ -38,7 +44,7 @@ priv struct Cursor {
     log: Option<ftll.protocol.LogId> = .None
 }
 
-priv enum Topic { Shell, Thread(ftll.protocol.ThreadId) }
+priv enum Topic { Feed(u64), Shell, Thread(ftll.protocol.ThreadId) }
 
 priv struct Pending {
     origin: Origin
@@ -46,6 +52,7 @@ priv struct Pending {
 }
 
 priv struct State {
+    feeds: Map<u64, ftll.protocol.PlainRequest> = Map.new()
     media: Map<Watch, Option<ftll.protocol.SceneUp>> = Map.new()
     shells: Map<ftll.protocol.ThreadId, Pty> = Map.new()
     shell: Cursor = Cursor {}
@@ -53,7 +60,7 @@ priv struct State {
     pending: Map<ftll.protocol.RequestId, Pending> = Map.new()
 }
 
-priv enum Purpose { Media(Watch), Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
+priv enum Purpose { Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
 
 priv struct Flight {
     id: ftll.protocol.RequestId
@@ -97,6 +104,7 @@ priv fn plain(mut live: Session, stream: ftll.link.Stream, move request: ftll.pr
 
 priv fn subscribe(mut live: Session, stream: ftll.link.Stream, move topic: Topic, cursor: Cursor) needs { std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     let request: ftll.protocol.PlainRequest = match topic {
+        .Feed(_) => fail .InvalidHandshake
         .Shell => .SubscribeShell { after: cursor.after }
         .Thread(thread) => .SubscribeThread { thread: thread.clone(), after: cursor.after, log: cursor.log.clone() }
     }
@@ -112,6 +120,8 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     if welcome.machine.is_none() || welcome.log.is_none() { fail .Protocol("Construct has no event log") }
     let reset = state.shell.log != welcome.log
     if reset {
+        for handle in state.feeds.keys() { emit(out, .FeedStopped(handle, "Construct log changed"))? }
+        state.feeds.clear()
         state.media.clear()
         state.shells.clear()
         state.shell = Cursor { log: welcome.log.clone() }
@@ -121,6 +131,13 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     subscribe(mut live, stream, .Shell, state.shell)?
     for thread in state.watched.keys_view() {
         if state.watched.get_view(thread) is .Some(cursor) { subscribe(mut live, stream, .Thread(thread.clone()), cursor)? }
+    }
+    for handle in state.feeds.keys() {
+        let .Some(request) = state.feeds.get_view(handle) else { continue }
+        if request is .SubscribeGrep {
+            let _ = state.feeds.remove(handle)
+            emit(out, .FeedStopped(handle, "Search interrupted"))?
+        } else { follow(mut live, stream, handle, request)? }
     }
     for watch in state.media.keys_view() { watch_media(mut live, stream, watch)? }
     for thread in state.shells.keys_view() {
@@ -138,6 +155,7 @@ priv fn notify(mut state: State, live: Session, bytes: Vec<u8>, out: std.sync.Ch
     let .Stream { subscription, item } = std.json.decode<ftll.protocol.Notification>(text) catch { _ => fail .Protocol("Unreadable Construct event") }
     let .Some(topic) = live.subscriptions.get_view(subscription) else { return }
     match topic {
+        .Feed(handle) => feed_item(mut state, handle, move item, out)?
         .Shell => match move item {
             .Plain(.Shell { value }) => { state.shell.after = .Some(value.seq); emit(out, .Shell(move value))? }
             .Event(record) => {
@@ -183,6 +201,26 @@ priv fn incoming(stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Fr
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     match move op {
+        .Follow(handle, request) => {
+            match request {
+                .SubscribeGrep | .SubscribeFleet | .SubscribeHub | .SubscribeAutomations | .SubscribeQueue |
+                .SubscribeBoard | .SubscribeFlows | .SubscribeCanvas | .SubscribeLive | .SubscribeLog => ()
+                _ => { emit(out, .FeedStopped(handle, "Invalid subscription"))?; return }
+            }
+            unfollow(mut state, mut live, stream, handle)?
+            follow(mut live, stream, handle, request)?
+            state.feeds.insert(handle, move request)
+        }
+        .Unfollow(handle) => unfollow(mut state, mut live, stream, handle)?
+        .ListTerminals(origin) => {
+            let _ = plain(mut live, stream, .TerminalList { thread: origin.thread.clone() }, .Command(move origin))?
+        }
+        .CloseTerminal(origin, terminal) => {
+            if state.shells.get_view(origin.thread) is .Some(pty) && pty.terminal == terminal {
+                let _ = state.shells.remove(origin.thread)
+            }
+            let _ = plain(mut live, stream, .TerminalClose { thread: origin.thread.clone(), terminal }, .Command(move origin))?
+        }
         .Observe(watch) => {
             if state.media.contains(watch) { return }
             state.media.insert(watch.clone(), .None)
@@ -252,7 +290,12 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     let text = std.text.from_utf8(data) catch { _ => fail .InvalidHandshake }
     if failed {
         let reason = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .Protocol("Invalid error reply") }
-        if flight.purpose is .Command(origin) {
+        if flight.purpose is .Follow(handle) {
+            if live.subscriptions.remove(flight.id).is_some() {
+                let _ = state.feeds.remove(handle)
+                emit(out, .FeedStopped(handle, reason.message.clone()))?
+            }
+        } else if flight.purpose is .Command(origin) {
             let _ = state.pending.remove(flight.id)
             emit(out, .Failed(origin.clone(), reason.message.clone()))?
         } else { emit(out, .Problem(reason.message.clone()))? }
@@ -262,7 +305,7 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     match flight.purpose {
         .Media(watch) => media_reply(mut live, stream, state, watch, reply)?
         .Resize => ()
-        .Subscribe => if !(reply is .Core(.Subscribed)) { fail .Protocol("Expected subscription acknowledgement") }
+        .Follow(_) | .Subscribe => if !(reply is .Core(.Subscribed)) { fail .Protocol("Expected subscription acknowledgement") }
         .Command(origin) => {
             let _ = state.pending.remove(flight.id)
             emit(out, .Reply(origin.clone(), move reply))?

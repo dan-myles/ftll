@@ -127,3 +127,17 @@ pub fn pair_stdin() needs {
     let _ = pair(data, ftll.keychain.open(data), link, "FTLL desktop")?
     choose(dir, Choice { role: .Client }) catch { _ => fail .Protocol("Cannot save role") }
 }
+
+// Run on a scoped worker. Closing the receiving channel stops browsing.
+pub fn watch_nearby(events: std.sync.Channel<ftll.link.Seen>) needs {
+    std.sys.Net, std.sys.Clock, std.os.Libc
+} fails { std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+    let socket = ftll.link.mdns_socket()?
+    defer std.sys.Net.close_quiet(move socket)
+    let browser = ftll.link.Browser.new()
+    while !events.is_closed() {
+        if browser.next(socket, std.sys.Clock.now() + 250000000)? is .Some(event) {
+            if events.send(move event).is_err() { return }
+        }
+    }
+}
