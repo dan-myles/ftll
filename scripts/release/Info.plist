@@ -37,6 +37,12 @@
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>FTLL uses your local network to find nearby Constructs and let paired machines connect to this Mac.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ftll._udp</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

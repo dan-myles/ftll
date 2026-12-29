@@ -304,15 +304,13 @@ priv fn pair_target(listener: Listener,address: ftll.link.Endpoint,override_host
 }
 
 priv fn nearby_warning(kind: std.sys.IoKind) -> str {
-    let message = "Nearby discovery failed (${kind.message()})."
+    // macOS also reports EHOSTUNREACH while Local Network access is
+    // undecided. A missing route can mean the same thing, so check both.
     let denied = kind == .Denied || kind == .NotPermitted
     if std.os.target() == .MacOs && (denied || kind == .Other { code: std.os.EHOSTUNREACH }) {
-        message.push(" Check the LAN connection. Sign in to the Mac and allow FTLL under System Settings > Privacy & Security > Local Network.")
-    } else {
-        message.push(" Check that the LAN allows multicast DNS on UDP port 5353.")
+        return "Nearby discovery failed. On the Mac running the Construct, check the connection and allow FTLL or ftll in System Settings > Privacy & Security > Local Network. FTLL retries every 30 seconds."
     }
-    message.push(" FTLL will retry in 30 seconds.")
-    move message
+    "Nearby discovery failed (${kind.message()}). Check that the LAN allows multicast DNS on UDP port 5353. FTLL will retry in 30 seconds."
 }
 
 priv fn announce_nearby(listener: Listener,endpoint: ftll.link.Endpoint) -> Option<str>

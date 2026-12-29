@@ -15,6 +15,13 @@ ftll service install --role commander -- --listen lan
 a Mac with the app lists it under "On this network". Without it the construct listens on loopback
 only, and other machines reach it with a pairing link through its relay.
 
+On macOS, Nearby discovery needs Local Network permission on the Mac
+running the Construct. Sign in there and enable FTLL or `ftll` under
+System Settings > Privacy & Security > Local Network. If discovery still
+fails, check the LAN connection and multicast DNS on UDP port 5353.
+`ftll doctor` and Settings > Machines show the current warning.
+The Construct retries every 30 seconds.
+
 `ftll service install` makes it a per-user service that starts at login and comes back when it
 stops: a launchd agent on macOS (`~/Library/LaunchAgents/dev.ftll.commander.plist`), a systemd
 user unit on Linux. It needs no root and installs nothing else. Everything after `--` is passed

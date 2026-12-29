@@ -107,7 +107,7 @@ priv fn machine_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Ms
                 else { "Paired machines connect over encrypted links, directly when possible or through a relay." }
             ftll.design.paragraph(mut v, t, "help", help, t.ink2, ftll.design.TEXT_UI)
         }
-        if network.warning is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", warning, t.failure) }
+        if network.warning is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", t.word(warning), t.failure) }
     } else { ftll.design.paragraph(mut v, t, "checking", t.word("Asking the construct where it listens."), t.ink2) }
     ftll.design.button(mut v, t, "defaults", if p.fleet.defaults { t.word("Done") } else { t.word("Fleet defaults") }, .Preferences(.FleetDefaults))
     if p.fleet.defaults && p.level is .Global {

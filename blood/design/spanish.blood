@@ -4458,6 +4458,7 @@ priv fn es_30(english: str) -> str {
         "Local export is off by default" => "La exportación local está desactivada por defecto"
         "Looking up the pull request…" => "Buscando la PR…"
         "Move thread to another machine" => "Mover el hilo a otro equipo"
+        "Nearby discovery failed. On the Mac running the Construct, check the connection and allow FTLL or ftll in System Settings > Privacy & Security > Local Network. FTLL retries every 30 seconds." => "Falló la detección de equipos cercanos. En el Mac donde se ejecuta el Construct, comprueba la conexión y permite el acceso de FTLL o ftll en Ajustes del Sistema > Privacidad y seguridad > Red local. FTLL vuelve a intentarlo cada 30 segundos."
         "Network access is unavailable." => "Sin acceso a la red."
         "No commits on this branch yet." => "Esta rama aún no tiene commits."
         "No saved views in this project" => "Sin vistas guardadas en este proyecto"
